@@ -160,20 +160,23 @@ class ServiceTierEditorTests(unittest.TestCase):
     def test_unchanged_save_keeps_the_manifest_identical(self) -> None:
         manifest = _manifest()
         before = copy.deepcopy(manifest)
-        changed = ai_models._apply_service_tier_choices(manifest, {"qa_short_circuit": "default"})
+        # qa_short_circuit står på Fast (ägarbeslut 2026-12-10), domain_suggestions på standard.
+        changed = ai_models._apply_service_tier_choices(
+            manifest, {"qa_short_circuit": "priority", "domain_suggestions": "default"}
+        )
         self.assertEqual(changed, [])
         self.assertEqual(manifest, before)
 
     def test_priority_is_written_valid_and_default_removes_it(self) -> None:
         manifest = _manifest()
         changed = ai_models._apply_service_tier_choices(
-            manifest, {"qa_short_circuit": "priority", "live_review": "fast"}
+            manifest, {"domain_suggestions": "priority", "live_review": "fast"}
         )
-        self.assertEqual(changed, ["qa_short_circuit"])
-        entry = next(w for w in manifest["workloads"] if w["id"] == "qa_short_circuit")
+        self.assertEqual(changed, ["domain_suggestions"])
+        entry = next(w for w in manifest["workloads"] if w["id"] == "domain_suggestions")
         self.assertEqual(entry["serviceTier"], "priority")
         self.assertEqual(validate_manifest_or_error(manifest), [])
-        ai_models._apply_service_tier_choices(manifest, {"qa_short_circuit": "default"})
+        ai_models._apply_service_tier_choices(manifest, {"domain_suggestions": "default"})
         self.assertNotIn("serviceTier", entry)
 
     def test_schema_rejects_an_unknown_tier(self) -> None:

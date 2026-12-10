@@ -95,6 +95,36 @@ it("hands a refused or failed reply back to the chat as text, never for a direct
   expect(unavailable).toHaveBeenCalledOnce();
 });
 
+it("skips only the line a campaign pass may not say and stays for the next one (Bugbot #2096)", async () => {
+  const functions = sceneFunctions("api", "queueSpeech");
+  const line = {textContent: ""};
+  const unavailable = vi.fn();
+  const speakReady = vi.fn();
+  const readySpeech: Array<{text: string}> = [];
+  const refused = (reason?: string) => Response.json({error: "Alinas röst är inte tillgänglig just nu.", ...(reason ? {reason} : {})}, {status: 403});
+  const fetch = vi.fn()
+    .mockResolvedValueOnce(refused("script"))
+    .mockResolvedValueOnce(Response.json({status: "ready", text: "Första versionen är klar."}))
+    .mockResolvedValueOnce(refused());
+  const scene = {
+    fetch, config: {enabled: true, method: "visemes"}, connected: true, epoch: 0, readySpeech, phase: "A-IDLE", editing: false,
+    speechParts: (text: string) => [text], el: () => line, unavailable, reportBusy: vi.fn(),
+    showTranscript: vi.fn(), markActivity: vi.fn(), speakReady,
+  };
+  const queueSpeech = runInNewContext(functions + "\nqueueSpeech;", scene) as (body: {kind: string; text: string}) => Promise<boolean>;
+  // A chat reply outside the script: not said, and the scene does not go back to text.
+  expect(await queueSpeech({kind: "reply", text: "Här är din sajt med en ny meny."})).toBe(false);
+  expect(unavailable).not.toHaveBeenCalled();
+  expect(line.textContent).toBe("");
+  // The script's next line is still said.
+  expect(await queueSpeech({kind: "reply", text: "Första versionen är klar."})).toBe(true);
+  expect(readySpeech).toMatchObject([{text: "Första versionen är klar."}]);
+  expect(speakReady).toHaveBeenCalledOnce();
+  // A page with no script left still sends the scene back to text.
+  expect(await queueSpeech({kind: "reply", text: "Första versionen är klar."})).toBe(false);
+  expect(unavailable).toHaveBeenCalledOnce();
+});
+
 it.each([
   [true, false, 1],
   [false, false, 0],

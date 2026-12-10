@@ -29,19 +29,22 @@ describe("generateQaShortCircuitText", () => {
   });
 
   it("keeps the canonical model and original abort signal and records usage once", async () => {
+    vi.stubEnv("OPENAI_SERVICE_TIER", "");
     generateText.mockResolvedValue({ text: "  Kort svar.  ", usage: tokenUsage });
 
     await expect(
       generateQaShortCircuitText({ optimizedMessage: "Hur är färgen?", signal }),
     ).resolves.toBe("Kort svar.");
+    vi.unstubAllEnvs();
 
     expect(createDirectModel).toHaveBeenCalledWith(modelId);
     expect(generateText).toHaveBeenCalledTimes(1);
+    // Fast (priority) per the manifest: owner decision 2026-12-10.
     expect(generateText.mock.calls[0][0]).toMatchObject({
       model: { modelId },
       abortSignal: signal,
       maxOutputTokens: 8192,
-      providerOptions: { openai: { reasoningEffort: "medium" } },
+      providerOptions: { openai: { reasoningEffort: "medium", serviceTier: "priority" } },
     });
     expect(generateText.mock.calls[0][0].abortSignal).toBe(signal);
     expect(recordLlmUsage).toHaveBeenCalledTimes(1);

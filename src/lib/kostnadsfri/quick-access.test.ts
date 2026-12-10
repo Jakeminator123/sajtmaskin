@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { KostnadsfriPage } from "@/lib/db/services/shared";
-import { acceptsQuickKey, isQuickMailViewToken, newQuickDemo, quickEditingPaused, quickInviteUrl, quickSessionKey, readQuickDemo, readQuickDemoForReentry, sameQuickCompany } from "./quick-access";
+import { acceptsQuickKey, hasUnreadableQuickDemo, isQuickMailViewToken, newQuickDemo, quickEditingPaused, quickInviteUrl, quickSessionKey, readQuickDemo, readQuickDemoForReentry, sameQuickCompany } from "./quick-access";
 import { reserveQuickEdit, settleQuickEdit } from "./quick-edit";
 import { prepareQuickMailTokens } from "./quick-mail-link";
 import { prepareQuickSite } from "./quick-site";
@@ -86,6 +86,20 @@ describe("personal quick invite", () => {
       unsubscribedAt: new Date().toISOString() } } as KostnadsfriPage, later)).toBeNull();
     vi.stubEnv("QUICK_KOSTNADSFRI", "0");
     expect(readQuickDemoForReentry(opened, later)).toBeNull();
+  });
+  it("tells a stored draft that cannot be read apart from no draft to read", () => {
+    const { page, draft } = fixture();
+    const broken = { ...page, extra_data: { quickDemo: { ...draft, site: { companyName: 42 } } } } as unknown as KostnadsfriPage;
+    expect(readQuickDemo(broken)).toBeNull();
+    expect(hasUnreadableQuickDemo(broken)).toBe(true);
+    expect(hasUnreadableQuickDemo(page)).toBe(false);
+    expect(hasUnreadableQuickDemo({ ...page, extra_data: {} } as KostnadsfriPage)).toBe(false);
+    expect(hasUnreadableQuickDemo({ ...page, extra_data: { quickDemo: null } } as KostnadsfriPage)).toBe(false);
+    expect(hasUnreadableQuickDemo({ ...broken, status: "expired" } as KostnadsfriPage)).toBe(false);
+    expect(hasUnreadableQuickDemo({ ...broken, extra_data: { ...(broken.extra_data as object),
+      unsubscribedAt: new Date().toISOString() } } as KostnadsfriPage)).toBe(false);
+    vi.stubEnv("QUICK_KOSTNADSFRI", "0");
+    expect(hasUnreadableQuickDemo(broken)).toBe(false);
   });
   it("charges successful changes once, releases failures and fences stale workers", () => {
     const { draft } = fixture();

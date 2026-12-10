@@ -7,10 +7,13 @@ import { afterEach, describe, expect, it } from "vitest";
 import { REQUIRED_CURSOR_SECRET_IGNORES } from "./check-agent-context-budget.mjs";
 import {
   buildAllowRules,
+  buildAskRules,
+  buildDbAskRules,
   buildDenyRules,
   buildMcpConfig,
   buildRuleFiles,
   CLAUDE_ASK_RULES,
+  dbScripts,
   directNodeEntry,
   claudeProjectionDrift,
   EXCLUDED_RULES,
@@ -32,6 +35,7 @@ function fixture() {
     ".cursorignore",
     ".cursor/permissions.json",
     ".cursor/mcp.json.example",
+    "package.json",
   ]) {
     cpSync(join(repoRoot, path), join(root, path), { recursive: true });
   }
@@ -43,6 +47,33 @@ function fixture() {
 afterEach(() => {
   for (const root of fixtures.splice(0)) rmSync(root, { recursive: true, force: true });
 });
+
+/**
+ * Claude Codes matchning av ett enkelt skalkommando mot en regel, enligt
+ * https://code.claude.com/docs/en/permissions § Wildcard patterns: utan `*`
+ * exakt; `*` står för vilken text som helst; ett avslutande ` *` som enda
+ * wildcard träffar även kommandot utan argument; `:*` sist är samma som ` *`.
+ * PowerShell-regler matchas utan hänsyn till skiftläge.
+ */
+function claudeRuleMatches(rule: string, shell: "Bash" | "PowerShell", command: string) {
+  const parsed = /^(Bash|PowerShell)\((.*)\)$/u.exec(rule);
+  if (!parsed || parsed[1] !== shell) return false;
+  const fold = (text: string) => (shell === "PowerShell" ? text.toLowerCase() : text);
+  let pattern = fold(parsed[2]);
+  const cmd = fold(command);
+  if (pattern.endsWith(":*")) pattern = `${pattern.slice(0, -2)} *`;
+  const wildcards = pattern.split("*").length - 1;
+  if (wildcards === 0) return cmd === pattern;
+  if (wildcards === 1 && pattern.endsWith(" *")) {
+    const base = pattern.slice(0, -2);
+    return cmd === base || cmd.startsWith(`${base} `);
+  }
+  const source = pattern
+    .split("*")
+    .map((part) => part.replace(/[.+?^${}()|[\]\\]/gu, "\\$&"))
+    .join(".*");
+  return new RegExp(`^${source}$`, "u").test(cmd);
+}
 
 describe("Claude-projektionen", () => {
   it("är i synk med Cursor-källorna i repot", () => {
@@ -110,10 +141,7 @@ describe("Claude-projektionen", () => {
     expect(claudeProjectionDrift(root)).toContain("inaktuell: .claude/settings.json");
   });
 
-  it("frågar för databaskommandon och Claudes körbara konfiguration men inte för instruktionstext eller minnet", () => {
-    for (const rule of ["Bash(npm run db:*)", "PowerShell(npm run db:*)"]) {
-      expect(CLAUDE_ASK_RULES, rule).toContain(rule);
-    }
+  it("frågar för Claudes körbara konfiguration men inte för instruktionstext eller minnet", () => {
     // Ägarbeslut 2026-12-09: frågan finns kvar där en tyst ändring kan köra
     // kod eller läcka en nyckel. Plugins kan bära hooks och kod; commands kan
     // köra skal med `!` och förgodkänna verktyg; skills kan förgodkänna verktyg
@@ -138,7 +166,97 @@ describe("Claude-projektionen", () => {
       expect(rule).not.toMatch(/projects|\*\.md|rules|output-styles/u);
     }
     const settings = JSON.parse(readFileSync(join(repoRoot, ".claude/settings.json"), "utf8"));
-    expect(settings.permissions.ask).toEqual([...CLAUDE_ASK_RULES]);
+    expect(settings.permissions.ask).toEqual(buildAskRules(repoRoot));
+    expect(settings.permissions.ask).toEqual(expect.arrayContaining([...CLAUDE_ASK_RULES]));
+  });
+
+  // Ägarbeslut 2026-12-10: läsning av databasen frågar aldrig; skrivning,
+  // schemaändring och migration frågar fortfarande.
+  const READ_DB_SCRIPTS = [
+    "db:check-target",
+    "db:health",
+    "db:latest",
+    "db:latest:prod",
+    "db:migrate:additive-check",
+    "db:migrate:check",
+    "db:migrate:check:prod",
+    "db:perf-indexes:dry",
+    "db:redis-cache",
+    "db:schema-parity",
+  ];
+  const SHELLS = ["Bash", "PowerShell"] as const;
+  const invocations = (name: string) => [`npm run ${name}`, `npm run ${name} -- --x=1`];
+
+  it("släpper exakt de läsande db-skripten; varje nytt prefixträff måste granskas här", () => {
+    expect(dbScripts(repoRoot).read).toEqual(READ_DB_SCRIPTS);
+    expect(dbScripts(repoRoot).write).toEqual(
+      expect.arrayContaining([
+        "db:align-dev-preview",
+        "db:ensure",
+        "db:init",
+        "db:migrate",
+        "db:migrate:prod",
+        "db:perf-indexes",
+        "db:settle-stuck-verifications",
+      ]),
+    );
+  });
+
+  it("frågar för varje db-skript som inte är läsande, men aldrig för ett läsande", () => {
+    const settings = JSON.parse(readFileSync(join(repoRoot, ".claude/settings.json"), "utf8"));
+    const { ask, allow } = settings.permissions as { ask: string[]; allow: string[] };
+    const { write } = dbScripts(repoRoot);
+    for (const shell of SHELLS) {
+      for (const name of write) {
+        for (const command of invocations(name)) {
+          expect(
+            ask.some((rule) => claudeRuleMatches(rule, shell, command)),
+            `${shell}: ${command}`,
+          ).toBe(true);
+        }
+      }
+      for (const name of READ_DB_SCRIPTS) {
+        for (const command of invocations(name)) {
+          expect(
+            ask.filter((rule) => claudeRuleMatches(rule, shell, command)),
+            `${shell}: ${command}`,
+          ).toEqual([]);
+          expect(
+            allow.some((rule) => claudeRuleMatches(rule, shell, command)),
+            `${shell}: ${command}`,
+          ).toBe(true);
+        }
+      }
+    }
+  });
+
+  it("ett nytt db-skript frågar utan att någon lägger till en regel för hand", () => {
+    const root = fixture();
+    writeClaudeProjection(root);
+    const path = join(root, "package.json");
+    const pkg = JSON.parse(readFileSync(path, "utf8"));
+    pkg.scripts["db:wipe-dev"] = "node scripts/db/wipe.mjs";
+    writeFileSync(path, JSON.stringify(pkg));
+
+    expect(claudeProjectionDrift(root)).toContain("inaktuell: .claude/settings.json");
+    expect(buildDbAskRules(root)).toEqual(
+      expect.arrayContaining(["Bash(npm run db:wipe-dev *)", "PowerShell(npm run db:wipe-dev *)"]),
+    );
+  });
+
+  it("regelmodellen i testet följer exemplen i Claude Codes dokumentation", () => {
+    // https://code.claude.com/docs/en/permissions § Wildcard patterns.
+    expect(claudeRuleMatches("Bash(npm run build)", "Bash", "npm run build")).toBe(true);
+    expect(claudeRuleMatches("Bash(npm run build)", "Bash", "npm run build --watch")).toBe(false);
+    expect(claudeRuleMatches("Bash(ls *)", "Bash", "ls -la")).toBe(true);
+    expect(claudeRuleMatches("Bash(ls *)", "Bash", "ls")).toBe(true);
+    expect(claudeRuleMatches("Bash(ls *)", "Bash", "lsof")).toBe(false);
+    expect(claudeRuleMatches("Bash(ls*)", "Bash", "lsof")).toBe(true);
+    expect(claudeRuleMatches("Bash(ls:*)", "Bash", "lsof")).toBe(false);
+    expect(claudeRuleMatches("Bash(* --help *)", "Bash", "npm --help")).toBe(false);
+    expect(claudeRuleMatches("Bash(ls *)", "PowerShell", "ls -la")).toBe(false);
+    // Därför ersattes den tidigare frågan: den träffade inget db-skript.
+    expect(claudeRuleMatches("Bash(npm run db:*)", "Bash", "npm run db:migrate")).toBe(false);
   });
 
   it("ger PowerShell-cmdlets bara till PowerShell-verktyget", () => {

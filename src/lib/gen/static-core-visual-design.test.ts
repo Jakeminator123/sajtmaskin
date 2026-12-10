@@ -109,6 +109,23 @@ describe("static core visual-design contract", () => {
     expect(core).toMatch(/font pairings are the default/i);
   });
 
+  it("uses an icon where it carries meaning, still from Lucide (A10)", () => {
+    expect(core).toContain(
+      "Rounded cards, shadows, layered panels, icons and decorative effects are optional treatments",
+    );
+    expect(core).toContain(
+      "An icon earns its place in navigation, controls, contact details, status and short fact lists",
+    );
+    expect(core).toContain(
+      "a service or feature card can lead with a photo, a figure the customer supplied, or plain type instead",
+    );
+    expect(core).toContain("Lucide React for any icon you use.");
+    expect(core).not.toContain("Lucide React for all icons.");
+    // The import rule stays: an icon that is used comes from lucide-react, never inline SVG.
+    expect(core).toContain('Import all icons from `"lucide-react"`');
+    expect(core).toContain("NEVER use inline SVG for icons");
+  });
+
   it.each(dynamicContexts.map((dynamic, index) => ({ dynamic, index })))(
     "preserves core, changed request context and real length accounting ($index)",
     ({ dynamic, index }) => {
