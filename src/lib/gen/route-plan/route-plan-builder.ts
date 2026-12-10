@@ -2,7 +2,7 @@ import type { BuildIntent } from "@/lib/builder/build-intent";
 import { outsidePageSubject } from "@/lib/builder/page-subject";
 import { stripFocusPointAppendix } from "@/lib/builder/focus-point-prompt";
 import type { ScaffoldContractRoute, ScaffoldManifest } from "../scaffolds/types";
-import { dedupePlannedRoutesInPlaceByLocale } from "./locale-dedupe";
+import { dedupePlannedRoutesInPlaceByLocale, localeAlternatePath } from "./locale-dedupe";
 import { MAX_ROUTES_PER_GENERATION } from "./page-ceiling";
 import { countsTowardPageCeiling, normalizeRoutePath } from "./path-utils";
 import {
@@ -133,16 +133,22 @@ const FUNCTION_PAGE_INTENT =
  * Ägarbeslut 2026-12-10: an explicit page count counts the customer's own
  * pages. A route the scaffold's function requires (auth-pages `/login`,
  * ecommerce `/products`) comes on top of it. Feature exclusions still win.
+ * The route's locale alternate counts as the same page, because the locale
+ * dedupe keeps the brief's `/blogg` in place of the blog scaffold's `/blog`.
  */
 function collectCountExemptPaths(
   buildIntent: BuildIntent,
   resolvedScaffold: ScaffoldManifest | null,
   excludedPaths: ReadonlySet<string> | undefined,
 ): Set<string> {
-  return new Set(
-    [...collectScaffoldRequiredPaths(buildIntent, resolvedScaffold)]
-      .filter((path) => path !== "/" && !excludedPaths?.has(path)),
-  );
+  const exempt = new Set<string>();
+  for (const path of collectScaffoldRequiredPaths(buildIntent, resolvedScaffold)) {
+    if (path === "/" || excludedPaths?.has(path)) continue;
+    exempt.add(path);
+    const alternate = localeAlternatePath(path);
+    if (alternate && !excludedPaths?.has(alternate)) exempt.add(alternate);
+  }
+  return exempt;
 }
 
 function markFunctionPages(routes: PlannedRoute[], exemptPaths: ReadonlySet<string>): number {
@@ -520,8 +526,13 @@ export function buildRoutePlan(params: {
   // boost route counts upward (Math.max). Without this trim the user's
   // explicit "2 sidor" gets silently overridden when brief + scaffold +
   // patterns produce more. Trim happens in two passes:
-  //   pass 1: drop routes flagged required:false (rare — most adders use true)
+  //   pass 1: drop routes flagged required:false (rare — most adders use true,
+  //           optional scaffold routes use false)
   //   pass 2: drop routes that are not from the brief and not "/"
+  // Pass 1 counts every route, required function pages too, so an optional
+  // scaffold route (auth-pages `/signup`) never takes the slot that a function
+  // page on top of the count frees (granskningen av #2108, F4). Pass 2 counts
+  // the customer's own pages only.
   // Brief-origin routes are exempt here, but no longer survive the run: the
   // per-round ceiling below trims whatever is still over the stricter of the cap
   // and the ceiling, brief or not.
@@ -530,11 +541,11 @@ export function buildRoutePlan(params: {
   if (
     !useFollowUpFreeze &&
     earlyExplicitPageCount !== null &&
-    explicitCountScore() > earlyExplicitPageCount
+    countCeilingRoutes(routes) > earlyExplicitPageCount
   ) {
     for (
       let i = routes.length - 1;
-      i >= 0 && explicitCountScore() > earlyExplicitPageCount;
+      i >= 0 && countCeilingRoutes(routes) > earlyExplicitPageCount;
       i -= 1
     ) {
       const candidate = routes[i]!;
@@ -676,17 +687,35 @@ export function buildRoutePlan(params: {
       }
     }
   } else {
-    // Required scaffold routes neither count toward the explicit count nor
-    // get trimmed by it.
+    // Required scaffold routes, also under their locale alternate (`/blogg`
+    // for the blog scaffold's `/blog`), neither count toward the explicit
+    // count nor get trimmed by it.
+    const classifyStrict = (route: PlannedRoute): CeilingTrimClass => {
+      const cls = classify(route);
+      return cls !== "keep" && countExemptPaths.has(normalizeRoutePath(route.path)) ? "required" : cls;
+    };
     const countedScore = (current: PlannedRoute[]): number =>
-      countCeilingRoutes(current, (route) => classify(route) !== "required");
+      countCeilingRoutes(current, (route) => classifyStrict(route) !== "required");
     for (const cls of EXPLICIT_COUNT_TRIM_ORDER) {
       ceilingTrimmedCount += trimRoutesOverCeiling(
         routes,
         effectiveRouteCeiling,
         new Set([cls]),
-        classify,
+        classifyStrict,
         countedScore,
+      );
+    }
+    // The absolute brake holds here too (F2): required pages on top of the
+    // count never take the round past ABSOLUTE_MAX_ROUTES_PER_GENERATION.
+    // No scaffold requires more than one page today, so this never fires.
+    if (totalScore(routes) > ABSOLUTE_MAX_ROUTES_PER_GENERATION) {
+      absoluteCeilingApplied = true;
+      ceilingTrimmedCount += trimRoutesOverCeiling(
+        routes,
+        ABSOLUTE_MAX_ROUTES_PER_GENERATION,
+        new Set(["required"]),
+        classifyStrict,
+        totalScore,
       );
     }
   }

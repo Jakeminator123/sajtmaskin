@@ -355,8 +355,9 @@ export function createOwnEngineGenerationStream(
        */
       let providerFault: { message: string; code: string | null } | null = null;
       /**
-       * Our infrastructure failed in this stream: a thrown database or network
-       * error (`isOurFault`). Like `providerFault`, the turn is not the
+       * Our infrastructure failed in this stream: a database connection or
+       * network error thrown in the stream or in finalize, the fallback flush
+       * included (`isOurFault`). Like `providerFault`, the turn is not the
        * customer's failure. A pipeline `error` event never sets it, and
        * neither does a plain `Error` from finalize refusing the model's
        * answer: those cost a whole generation and stay the customer's turn,
@@ -1194,12 +1195,16 @@ export function createOwnEngineGenerationStream(
                   { recoveredAfterStreamAbort: true },
                 );
               }
-            } catch {
+            } catch (fallbackError) {
               if (postFinalizeError) {
                 safeError(postFinalizeError);
                 return;
               }
-              /* ignore finalize persistence errors in cleanup */
+              // The turn still ends without a version below; a database or
+              // network error here is ours by the same rule as in the stream.
+              noteStreamFault(classifyProviderError(fallbackError, "Engine streaming failed"), {
+                thrown: { error: fallbackError },
+              });
             }
           }
 

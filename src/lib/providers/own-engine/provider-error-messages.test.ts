@@ -1,7 +1,11 @@
 import { describe, expect, it } from "vitest";
+import { DrizzleQueryError } from "drizzle-orm/errors";
+import { APIConnectionError, APIConnectionTimeoutError } from "openai";
+import { DatabaseError } from "pg";
 
 import {
   classifyProviderError,
+  isInfrastructureError,
   isOurFault,
   OUTPUT_TRUNCATED_SV,
   PROVIDER_ERROR_CATALOG,
@@ -282,31 +286,58 @@ describe("customer text for a provider fault", () => {
 });
 
 // Jakobs beslut 2026-12-10: spärren räknar bara kundens egna misslyckanden.
+/**
+ * Real error objects as the libraries throw them (granskningsfynd F5): Drizzle
+ * wraps the driver's error in `DrizzleQueryError` (whose `.name` is "Error"),
+ * node-postgres sets `code` and `severity` on a `DatabaseError` after parsing
+ * the server's message, and `pg-pool`/`pg` throw plain `Error`s without a code
+ * for a connect timeout and a dropped connection.
+ */
+function pgError(code: string, message: string): DatabaseError {
+  const error = new DatabaseError(message, 0, "error");
+  Object.assign(error, { code, severity: "ERROR" });
+  return error;
+}
+const query = (cause: Error) => new DrizzleQueryError("insert into engine_messages ...", [], cause);
+
 describe("isOurFault", () => {
   it.each([
     ["a spent quota", { code: "insufficient_quota" }, true],
     ["a revoked key", { status: 401 }, true],
     ["a provider timeout", { status: 504 }, true],
     ["a capacity response", { code: "rate_limit_exceeded" }, true],
-    ["a Postgres error", Object.assign(new Error("connection terminated"), { code: "57P01", severity: "FATAL" }), true],
-    ["a failed query wrapping it", Object.assign(new Error("Failed query: insert"), {
-      name: "DrizzleQueryError",
-      cause: Object.assign(new Error("deadlock detected"), { code: "40P01", severity: "ERROR" }),
+    ["the pool's connect timeout", new Error("timeout exceeded when trying to connect"), true],
+    ["the pool's connect timeout inside a failed query", query(new Error("timeout exceeded when trying to connect")), true],
+    ["a dropped connection inside a failed query", query(new Error("Connection terminated unexpectedly")), true],
+    ["an admin shutdown (57P01) inside a failed query", query(pgError("57P01", "terminating connection due to administrator command")), true],
+    ["a deadlock (40P01) inside a failed query", query(pgError("40P01", "deadlock detected")), true],
+    ["too many connections (53300)", pgError("53300", "sorry, too many clients already"), true],
+    ["OpenAI's connection error", new APIConnectionError({ message: "Connection error." }), true],
+    ["OpenAI's connection timeout", new APIConnectionTimeoutError({ message: "Request timed out." }), true],
+    ["undici's fetch failure", new TypeError("fetch failed", {
+      cause: Object.assign(new Error("connect ECONNREFUSED 127.0.0.1:443"), { code: "ECONNREFUSED" }),
     }), true],
-    ["a network failure", Object.assign(new TypeError("fetch failed"), {
-      cause: Object.assign(new Error("connect ECONNREFUSED"), { code: "ECONNREFUSED" }),
-    }), true],
-    ["a socket reset", { code: "UND_ERR_SOCKET", message: "other side closed" }, true],
+    ["undici's socket error", Object.assign(new Error("other side closed"), { code: "UND_ERR_SOCKET" }), true],
     ["an unconfigured database", new Error("Database not configured. Set POSTGRES_URL."), true],
     ["too long a prompt", { code: "context_length_exceeded" }, false],
     ["a truncated answer", { code: "output_truncated" }, false],
     ["too large an upload", { status: 413 }, false],
+    ["a NUL byte in text (22021)", query(pgError("22021", 'invalid byte sequence for encoding "UTF8": 0x00')), false],
+    ["a \\u0000 escape in jsonb (22P05)", query(pgError("22P05", "unsupported Unicode escape sequence")), false],
+    ["a unique violation (23505)", query(pgError("23505", "duplicate key value violates unique constraint")), false],
+    ["a check violation (23514)", query(pgError("23514", "new row violates check constraint")), false],
+    ["an undefined column (42703)", query(pgError("42703", 'column "x" does not exist')), false],
     ["finalize refusing the registry block", new Error("Det valda registerblocket kunde inte verifieras i resultatfilerna."), false],
     ["finalize refusing the section", new Error("Kundens befintliga innehåll i den valda sektionen kunde inte verifieras för monteringen."), false],
     ["finalize refusing changed dossier bytes", new Error("[dossiers] post-removal-verbatim-mutation: x:y"), false],
-    ["a five-letter code without a severity", Object.assign(new Error("odd"), { code: "ABCDE" }), false],
-    ["a plain bug", new TypeError("Cannot read properties of undefined"), false],
+    ["a plain TypeError that is no fetch failure", new TypeError("Cannot read properties of undefined"), false],
   ])("%s", (_label, error, ours) => {
     expect(isOurFault(error, classifyProviderError(error))).toBe(ours);
+  });
+
+  it("does not trust a hand-set name: only real infrastructure errors count", () => {
+    const named = (name: string) => Object.assign(new Error("Failed query: insert"), { name });
+    expect(isInfrastructureError(named("DrizzleQueryError"))).toBe(false);
+    expect(isInfrastructureError(named("APIConnectionError"))).toBe(false);
   });
 });
