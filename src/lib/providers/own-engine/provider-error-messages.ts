@@ -19,6 +19,9 @@
  * observed in production. Unknown errors use a safe public fallback.
  */
 
+import { APIConnectionError } from "openai";
+import { isTransientDbError } from "@/lib/db/transient-error";
+
 export type ProviderErrorClassification = {
   /** User-facing Swedish message. Always set. */
   userMessage: string;
@@ -236,49 +239,54 @@ export function classifyProviderError(
   return { userMessage: fallback, code, permanent: false, providerFault: false };
 }
 
-/** Node and undici socket codes: the network between us and a service failed. */
+/**
+ * Network codes `isTransientDbError` does not list: undici's own socket and
+ * timeout codes, and a failed DNS lookup.
+ */
 const NETWORK_ERROR_CODES = new Set([
-  "ECONNRESET",
-  "ECONNREFUSED",
-  "ECONNABORTED",
-  "ETIMEDOUT",
   "ENOTFOUND",
-  "EAI_AGAIN",
-  "EPIPE",
-  "EHOSTUNREACH",
-  "ENETUNREACH",
   "UND_ERR_SOCKET",
   "UND_ERR_CONNECT_TIMEOUT",
   "UND_ERR_HEADERS_TIMEOUT",
   "UND_ERR_BODY_TIMEOUT",
 ]);
-/** Error names of the database layer and of the AI SDK's transport. */
-const INFRASTRUCTURE_ERROR_NAMES = new Set(["DrizzleQueryError", "APIConnectionError", "APIConnectionTimeoutError"]);
-const SQLSTATE = /^[0-9A-Z]{5}$/;
+
+function isNetworkFailure(node: object): boolean {
+  // The OpenAI SDK's transport failure; `.name` is "Error", so test the class.
+  if (node instanceof APIConnectionError) return true;
+  const code = (node as { code?: unknown }).code;
+  if (typeof code === "string" && NETWORK_ERROR_CODES.has(code)) return true;
+  // Undici's fetch: `TypeError("fetch failed")` with the socket error as `cause`.
+  return node instanceof TypeError && node.message === "fetch failed";
+}
+
+function isUnconfiguredDatabase(node: object): boolean {
+  const message = (node as { message?: unknown }).message;
+  return typeof message === "string" && message.startsWith("Database not configured.");
+}
 
 /**
  * True when the error, or one of its causes, comes from our infrastructure:
- * a Postgres error (node-postgres sets a SQLSTATE `code` and a `severity`),
- * Drizzle's query wrapper, an unconfigured database, or a network failure.
- * A plain `Error` is never infrastructure: finalize throws those when it
- * refuses the model's answer (`runner.ts`, `finalize-merge.ts`).
+ * - the database's connection or contention (`isTransientDbError`: class 08,
+ *   deadlock, too many connections, shutdown, pg-pool's connect timeout, a
+ *   dropped connection, socket codes), or an unconfigured database;
+ * - the network (OpenAI's `APIConnectionError`/`APIConnectionTimeoutError`,
+ *   undici's `fetch failed` and socket codes).
+ * A data or schema error from Postgres (22021, 22P05, 23505, 23514, 42703 …) is
+ * not ours: it comes from what the model produced. Neither is a plain `Error`:
+ * finalize throws those when it refuses the model's answer (`runner.ts`,
+ * `finalize-merge.ts`). Names are never trusted, only classes and codes.
  */
 export function isInfrastructureError(err: unknown): boolean {
-  return errorChain(err).some((node) => {
-    const e = node as { code?: unknown; severity?: unknown; name?: unknown; message?: unknown };
-    if (typeof e.code === "string" && NETWORK_ERROR_CODES.has(e.code)) return true;
-    if (typeof e.code === "string" && SQLSTATE.test(e.code) && typeof e.severity === "string") return true;
-    if (typeof e.name === "string" && INFRASTRUCTURE_ERROR_NAMES.has(e.name)) return true;
-    if (typeof e.message !== "string") return false;
-    return (e.name === "TypeError" && e.message === "fetch failed") || e.message.startsWith("Database not configured.");
-  });
+  if (isTransientDbError(err)) return true;
+  return errorChain(err).some((node) => isNetworkFailure(node) || isUnconfiguredDatabase(node));
 }
 
 /**
  * A turn that failed because of us, not the customer (Jakobs beslut
  * 2026-12-10): a provider fault in the catalog (`providerFault`: our account,
  * quota, a capacity or timeout response) or an infrastructure error
- * ({@link isInfrastructureError}: database, network). Everything else is the
+ * ({@link isInfrastructureError}: database connection, network). Everything else is the
  * customer's turn, like a silent model: catalog rows without `providerFault`
  * (too long a prompt, a truncated answer, too large an upload) and errors where
  * finalize refuses the model's answer, which cost a whole generation.
