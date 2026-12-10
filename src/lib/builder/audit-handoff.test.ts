@@ -141,6 +141,86 @@ describe("deriveAuditInitHints", () => {
     expect(withAddress("Storgatan 1, Kalmar", "Hitta hit med vår karta.")).toContain("map-display");
   });
 
+  it.each([
+    ["Se kartan längre ner.", "map-display"],
+    ["Våra kartor visar varje butik.", "map-display"],
+    ["Kartorna uppdateras varje vår.", "map-display"],
+    ["Bokningen bekräftas per mejl.", "booking"],
+    ["Bokningar tas emot dygnet runt.", "booking"],
+    ["Bokningarna syns i kalendern.", "booking"],
+    ["Galleriet visar våra projekt.", "gallery-lightbox"],
+    ["Två gallerier med äldre arbeten.", "gallery-lightbox"],
+    ["Bilderna öppnas i lightboxen.", "gallery-lightbox"],
+    // The last part of a Swedish compound is its head word.
+    ["Boka bord hos oss.", "booking"],
+    ["Boka tid hos oss.", "booking"],
+    ["Bordsbokning sker dygnet runt.", "booking"],
+    ["Tidsbokning i appen.", "booking"],
+    ["Onlinebokning finns.", "booking"],
+    ["En vägkarta visar vägen.", "map-display"],
+    ["Ett bildgalleri från bröllopet.", "gallery-lightbox"],
+    ["Fotogalleriet visar våra projekt.", "gallery-lightbox"],
+    // The joint form "boknings-" only occurs in words about booking.
+    ["Vi har ett bokningssystem.", "booking"],
+    ["Fyll i bokningsformulär nedan.", "booking"],
+    ["Se lediga tider i bokningskalender.", "booking"],
+    ["Vårt tidsbokningssystem är öppet.", "booking"],
+    ["Bokningssystemet öppnar i vår.", "booking"],
+  ] as const)("ORDTRUBB: the inflected form in %s still seeds %s", (content, id) => {
+    const result = sampleResult();
+    result.site_content!.description = "Vi säljer böcker.";
+    result.site_content!.services = ["Bokförsäljning"];
+    result.site_content!.sections = [{ name: "Om oss", content, type: "about" }];
+    result.content_strategy!.key_pages = ["Startsida", "Om oss"];
+    result.template_data!.must_have_sections = ["hero", "about"];
+    expect(deriveAuditInitHints(extractAuditHandoffPayload(result)).requestedCapabilities).toEqual([id]);
+  });
+
+  it.each([
+    "Sajten saknar sitemap.",
+    "Vår roadmap för nästa år.",
+    "Vi är en bokaffär i centrum.",
+    "Vi driver en bokhandel.",
+    "Vi hjälper till med bokföring.",
+    "Vi gör bokslut åt småföretag.",
+    "Vi säljer kartong och emballage.",
+    "Kunden bokade förra året.",
+    "Butiken ligger i gallerian.",
+    "Vår gallerist visar konsten.",
+    "Vi gör kartläggning av rutiner.",
+  ])("ORDTRUBB: a keyword only as the first part of a word, or an excepted English map word, seeds nothing in %s", (content) => {
+    const result = sampleResult();
+    result.site_content!.description = "Vi säljer böcker.";
+    result.site_content!.services = ["Bokförsäljning"];
+    result.site_content!.sections = [{ name: "Om oss", content, type: "about" }];
+    result.content_strategy!.key_pages = ["Startsida", "Om oss"];
+    result.template_data!.must_have_sections = ["hero", "about"];
+    expect(deriveAuditInitHints(extractAuditHandoffPayload(result)).requestedCapabilities).toEqual([]);
+  });
+
+  it("ORDTRUBB: a word must end with the keyword, so sitemap and bokaffär seed nothing", () => {
+    const withSection = (content: string) => {
+      const result = sampleResult();
+      result.site_content!.description = "Vi säljer böcker.";
+      result.site_content!.services = ["Bokförsäljning"];
+      result.site_content!.sections = [{ name: "Om oss", content, type: "about" }];
+      result.content_strategy!.key_pages = ["Startsida", "Om oss"];
+      result.template_data!.must_have_sections = ["hero", "about"];
+      return deriveAuditInitHints(extractAuditHandoffPayload(result)).requestedCapabilities;
+    };
+
+    expect(withSection("Sajten saknar sitemap.xml och en tydlig sitemap.")).not.toContain("map-display");
+    expect(withSection("Vi är en bokaffär i centrum.")).not.toContain("booking");
+    expect(withSection("Kunden bokade förra året.")).not.toContain("booking");
+    expect(withSection("Vår roadmap för nästa år.")).not.toContain("map-display");
+    expect(withSection("Kunden har bokat sin plats.")).not.toContain("booking");
+    expect(withSection("Vi säljer kartong och emballage.")).not.toContain("map-display");
+    expect(withSection("Boka tid hos oss.")).toContain("booking");
+    expect(withSection("Se vägen på Google Maps.")).toContain("map-display");
+    expect(withSection("Bokningen sker via Cal.com.")).toContain("booking");
+    expect(withSection("Se vårt galleri.")).toContain("gallery-lightbox");
+  });
+
   it("H05: seeds contact-form only from form wording, not from a contact section or 'kontakt'", () => {
     const withSection = (content: string) => {
       const result = sampleResult();

@@ -555,6 +555,28 @@ describe("generateSiteBriefObject system option", () => {
     expectSystemOptionWithoutSystemMessage(generateObjectMock.mock.calls[0][0]);
   });
 
+  it("ORDTRUBB: the map rule asks for an explicit map and does not name 'hitta hit' as a reason", async () => {
+    const { generateSiteBriefObject } = await loadModule();
+    generateObjectMock.mockResolvedValue({ object: MINIMAL_BRIEF, usage: {} });
+
+    await generateSiteBriefObject({
+      prompt: "Ett kafé",
+      normalizedModel: "openai/gpt-5.6-sol",
+      imageGenerations: false,
+      source: "dynamic_instructions",
+    });
+
+    const system = String(generateObjectMock.mock.calls[0][0].system);
+    const start = system.indexOf("Add `map-display`");
+    const end = system.indexOf("Use `physics-3d`", start);
+    expect(start).toBeGreaterThan(-1);
+    expect(end).toBeGreaterThan(start);
+    const mapRule = system.slice(start, end);
+    expect(mapRule).not.toMatch(/hitta\s+hit/i);
+    expect(mapRule).toContain("customer asks for a map");
+    expect(mapRule).toContain("a location heading or an address alone is NOT enough");
+  });
+
   it("does not leave a system-role message in the brief generateObject owner", () => {
     const source = readFileSync(
       join(dirname(fileURLToPath(import.meta.url)), "site-brief-generation.ts"),

@@ -69,7 +69,7 @@ export async function POST(request: NextRequest) {
       if (!hasSourceImage && VIDEO_GENERATION_OPTIONS[model].requiresSourceImage) {
         return videoJson({ error: "Den valda videomodellen kräver en startbild." }, 400);
       }
-      const price = await getVideoGenerationPrice(model);
+      const price = await getVideoGenerationPrice(model, hasSourceImage);
       const order = { ...parsed.data, model };
       const id = await orderVideoGeneration(userId, order, price, enabled);
       const job = await getVideoGenerationJob(userId, order.projectId, id);
