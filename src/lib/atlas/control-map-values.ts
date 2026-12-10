@@ -3,18 +3,26 @@
  * resolved constants the build uses — never from a copy and never straight
  * from the manifest. A model tier's value is the generator model after the
  * environment override (`resolvePhaseModel`), because an environment variable
- * outranks the manifest; the item says which of the two it came from.
+ * outranks the manifest; the item says which of the two it came from. The
+ * AI image's origin comes from the same resolvers `config.ts` applies, so a
+ * rejected environment value shows the code's default marked «kod».
  */
 
 import { DESIGN_LOOK_IDS, DESIGN_LOOKS, describeDesignLook } from "@/lib/builder/design-looks";
 import { DESIGN_THEME_MOODS, DESIGN_THEME_OPTIONS, THEME_PRESETS } from "@/lib/builder/theme-presets";
 import { getPhaseRoutingFromManifest } from "@/lib/ai-models/load-manifest";
-import { AI_OPENING_IMAGE_SETTINGS, FEATURES } from "@/lib/config";
+import {
+  AI_OPENING_IMAGE_ENV_KEYS,
+  AI_OPENING_IMAGE_RESOLVED,
+  type EnvSettingSource,
+} from "@/lib/config";
 import { getBuildProfileEnvKey } from "@/lib/gen/defaults";
 import { MAX_ROUTES_PER_GENERATION } from "@/lib/gen/route-plan/page-ceiling";
 import { ALINA_MAX_QUESTIONS } from "@/lib/kostnadsfri/alina-questions";
 import { MODEL_LABELS, SELECTABLE_MODEL_IDS, getBuildProfileId } from "@/lib/models/catalog";
 import { resolvePhaseModel } from "@/lib/models/phase-routing";
+import type { EnvStatus } from "./change-order";
+import { CONTROL_MAP } from "./control-map";
 
 /** Where a shown value comes from: an environment variable, the AI manifest, or the code itself. */
 export type ValueOrigin = "miljö" | "manifest" | "kod";
@@ -27,6 +35,8 @@ export interface ControlValueItem {
   /** CSS colours, shown as swatches. */
   swatches?: readonly string[];
   origin?: ValueOrigin;
+  /** A line under the value, e.g. that the environment's value was rejected. Never the value itself. */
+  note?: string;
 }
 
 /** Row id (A1–N4) → its current values. */
@@ -35,8 +45,30 @@ export type ControlValues = Readonly<Record<string, readonly ControlValueItem[]>
 /** Phase routing names this instead of a model when a phase follows the tier's own model. */
 const FOLLOWS_TIER = "selected_build_model";
 
+/**
+ * A trimmed, non-empty value wins: the rule `canonicalModelIdToOwnModelId`
+ * (models per tier) and `readStringEnv` in `gen/defaults.ts` (briefing models)
+ * apply. Neither rejects a value, so set means used.
+ */
 function envIsSet(key: string): boolean {
   return Boolean(process.env[key]?.trim());
+}
+
+/** The AI image's variables, with the source `config.ts` resolved for each. */
+const AI_OPENING_IMAGE_SOURCES: Readonly<Record<string, EnvSettingSource>> = {
+  [AI_OPENING_IMAGE_ENV_KEYS.enabled]: AI_OPENING_IMAGE_RESOLVED.enabled.source,
+  [AI_OPENING_IMAGE_ENV_KEYS.quality]: AI_OPENING_IMAGE_RESOLVED.quality.source,
+  [AI_OPENING_IMAGE_ENV_KEYS.budgetOre]: AI_OPENING_IMAGE_RESOLVED.budgetOre.source,
+};
+
+const STATUS_BY_SOURCE: Record<EnvSettingSource, EnvStatus> = { env: "satt", unset: "inte satt", rejected: "avvisad" };
+
+/** Every variable a row names (`envKeys`): set, unset or rejected where the page runs. Status words only. */
+export function readEnvStatus(): Record<string, EnvStatus> {
+  const keys = new Set(CONTROL_MAP.flatMap(({ envKeys = [] }) => envKeys));
+  return Object.fromEntries(
+    [...keys].map((key) => [key, STATUS_BY_SOURCE[AI_OPENING_IMAGE_SOURCES[key] ?? (envIsSet(key) ? "env" : "unset")]]),
+  );
 }
 
 /** J1: the model each tier in Byggval builds with, after the environment override. */
@@ -55,27 +87,28 @@ export function readTierModels(): ControlValueItem[] {
   });
 }
 
+/** «miljö» only when the environment's value is the one in force; a rejected value leaves the code's default. */
+function imageItem(label: string, value: string, key: string, source: EnvSettingSource): ControlValueItem {
+  return {
+    label,
+    value,
+    detail: key,
+    origin: source === "env" ? "miljö" : "kod",
+    ...(source === "rejected" ? { note: "Värdet i miljön avvisades; kodens standard gäller." } : {}),
+  };
+}
+
 function readAiOpeningImage(): ControlValueItem[] {
-  const origin = (key: string): ValueOrigin => (envIsSet(key) ? "miljö" : "kod");
+  const { enabled, quality, budgetOre } = AI_OPENING_IMAGE_RESOLVED;
   return [
-    {
-      label: "AI-bild i öppningen",
-      value: FEATURES.aiOpeningImage ? "På" : "Av",
-      detail: "SAJTMASKIN_AI_OPENING_IMAGE",
-      origin: origin("SAJTMASKIN_AI_OPENING_IMAGE"),
-    },
-    {
-      label: "Kvalitet",
-      value: AI_OPENING_IMAGE_SETTINGS.quality,
-      detail: "SAJTMASKIN_AI_OPENING_IMAGE_QUALITY",
-      origin: origin("SAJTMASKIN_AI_OPENING_IMAGE_QUALITY"),
-    },
-    {
-      label: "Tak per sajt",
-      value: `${(AI_OPENING_IMAGE_SETTINGS.budgetOre / 100).toLocaleString("sv-SE")} kr`,
-      detail: "SAJTMASKIN_AI_OPENING_IMAGE_BUDGET_SEK",
-      origin: origin("SAJTMASKIN_AI_OPENING_IMAGE_BUDGET_SEK"),
-    },
+    imageItem("AI-bild i öppningen", enabled.value ? "På" : "Av", AI_OPENING_IMAGE_ENV_KEYS.enabled, enabled.source),
+    imageItem("Kvalitet", quality.value, AI_OPENING_IMAGE_ENV_KEYS.quality, quality.source),
+    imageItem(
+      "Tak per sajt",
+      `${(budgetOre.value / 100).toLocaleString("sv-SE")} kr`,
+      AI_OPENING_IMAGE_ENV_KEYS.budgetOre,
+      budgetOre.source,
+    ),
   ];
 }
 

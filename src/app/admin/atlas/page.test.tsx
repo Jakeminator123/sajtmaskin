@@ -58,6 +58,18 @@ describe("/admin/atlas", () => {
     expect(search).not.toContain('data-testid="row-B7a"');
   });
 
+  it("separates targets from read-only context, and names the variables that outrank a default", async () => {
+    const area = await render({ omrade: "L" });
+    const l6 = area.slice(area.indexOf('data-testid="row-L6"'), area.indexOf('data-testid="row-L7"'));
+    const targets = l6.slice(l6.indexOf("Ändra här:"), l6.indexOf("Läs, ändra inte:"));
+    const context = l6.slice(l6.indexOf("Läs, ändra inte:"), l6.indexOf('data-testid="change-order-L6"'));
+    expect(targets).toContain("const CATALOG");
+    expect(targets).not.toContain("NO_INVENTION");
+    expect(context).toMatch(/<code>src\/lib\/kostnadsfri\/alina-plan\.ts<\/code>[\s\S]*NO_INVENTION/);
+    const k4 = await render({ q: "AI-bild i öppningen" });
+    expect(k4).toMatch(/data-testid="env-K4"[\s\S]*SAJTMASKIN_AI_OPENING_IMAGE_QUALITY[\s\S]*(satt här|inte satt här|satt men avvisad)/);
+  });
+
   it("shows current values with colour swatches and the model's origin", async () => {
     const html = await render({ omrade: "J" });
     expect(html).toMatch(/data-testid="row-J1"[\s\S]*data-testid="control-values"/);

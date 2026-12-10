@@ -2,7 +2,7 @@ import Link from "next/link";
 import { ChangeOrderButton } from "@/components/atlas/change-order-button";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
-import { githubBlobUrl, isCommitSha } from "@/lib/atlas/change-order";
+import { githubBlobUrl, isCommitSha, type EnvStatus } from "@/lib/atlas/change-order";
 import {
   CONTROL_AREAS,
   CONTROL_KIND_FILTERS,
@@ -15,8 +15,14 @@ import {
   type ControlAreaId,
   type ControlKind,
   type ControlRow,
+  type SourceRef,
 } from "@/lib/atlas/control-map";
-import { readControlValues, type ControlValueItem, type ValueOrigin } from "@/lib/atlas/control-map-values";
+import {
+  readControlValues,
+  readEnvStatus,
+  type ControlValueItem,
+  type ValueOrigin,
+} from "@/lib/atlas/control-map-values";
 import { atlasSourceRevision } from "@/lib/atlas/source-revision";
 
 const KIND_CLASS: Record<ControlKind, string> = {
@@ -32,7 +38,34 @@ const ORIGIN_CLASS: Record<ValueOrigin, string> = {
   kod: "border-border bg-muted/40 text-muted-foreground",
 };
 
+const ENV_STATUS_LABEL: Record<EnvStatus, string> = {
+  satt: "satt här",
+  "inte satt": "inte satt här",
+  avvisad: "satt men avvisad",
+};
+
+const ENV_STATUS_CLASS: Record<EnvStatus, string> = {
+  satt: ORIGIN_CLASS.miljö,
+  "inte satt": ORIGIN_CLASS.kod,
+  avvisad: "border-red-500/40 bg-red-500/10 text-red-700 dark:text-red-300",
+};
+
 const AREA_IDS = Object.keys(CONTROL_AREAS) as ControlAreaId[];
+
+function Sources({ refs, revision }: { refs: readonly SourceRef[]; revision: string }) {
+  return (
+    <ul className="flex flex-col gap-0.5">
+      {refs.map(({ file, symbol }) => (
+        <li key={`${file}-${symbol}`} className="text-[11px]">
+          <a href={githubBlobUrl(revision, file)} target="_blank" rel="noreferrer" className="break-all underline-offset-2 hover:underline">
+            <code>{file}</code>
+          </a>{" "}
+          <code className="text-muted-foreground break-all">· {symbol}</code>
+        </li>
+      ))}
+    </ul>
+  );
+}
 
 function Values({ items }: { items: readonly ControlValueItem[] }) {
   return (
@@ -56,6 +89,7 @@ function Values({ items }: { items: readonly ControlValueItem[] }) {
               <span className="font-medium">{item.label}</span>: {item.value}
             </span>
             {item.detail && <code className="text-muted-foreground break-all text-[10px]">{item.detail}</code>}
+            {item.note && <span className="text-[10px] text-red-700 dark:text-red-300">{item.note}</span>}
           </span>
           {item.origin && (
             <Badge variant="outline" className={`ml-auto ${ORIGIN_CLASS[item.origin]}`}>
@@ -72,11 +106,18 @@ function Row({
   row,
   values,
   revision,
+  envStatus,
 }: {
   row: ControlRow;
   values: readonly ControlValueItem[] | undefined;
   revision: string;
+  envStatus: Readonly<Record<string, EnvStatus>>;
 }) {
+  const editable = isEditable(row);
+  const rowEnv = Object.fromEntries((row.envKeys ?? []).map((key) => [key, envStatus[key] ?? "inte satt"])) as Record<
+    string,
+    EnvStatus
+  >;
   return (
     <li id={row.id} className="flex flex-col gap-1.5 rounded-md border px-3 py-2" data-testid={`row-${row.id}`}>
       <div className="flex flex-wrap items-center gap-2">
@@ -94,22 +135,35 @@ function Row({
       </p>
       {row.riskNote && <p className="text-muted-foreground text-xs">Om det blir fel: {row.riskNote}</p>}
       {values && <Values items={values} />}
-      <ul className="flex flex-col gap-0.5">
-        {row.sources.map(({ file, symbol }) => (
-          <li key={`${file}-${symbol}`} className="text-[11px]">
-            <a href={githubBlobUrl(revision, file)} target="_blank" rel="noreferrer" className="break-all underline-offset-2 hover:underline">
-              <code>{file}</code>
-            </a>{" "}
-            <code className="text-muted-foreground break-all">· {symbol}</code>
-          </li>
-        ))}
-      </ul>
+      {row.envKeys && (
+        <div className="flex flex-col gap-0.5 text-[11px]" data-testid={`env-${row.id}`}>
+          <span className="font-medium">Miljövariabler som går före koden:</span>
+          <ul className="flex flex-col gap-0.5">
+            {row.envKeys.map((key) => (
+              <li key={key} className="flex flex-wrap items-center gap-1.5">
+                <code className="break-all">{key}</code>
+                <Badge variant="outline" className={ENV_STATUS_CLASS[rowEnv[key] ?? "inte satt"]}>
+                  {ENV_STATUS_LABEL[rowEnv[key] ?? "inte satt"]}
+                </Badge>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+      {editable && <span className="text-[11px] font-medium">Ändra här:</span>}
+      <Sources refs={row.sources} revision={revision} />
+      {row.context && (
+        <>
+          <span className="text-[11px] font-medium">Läs, ändra inte:</span>
+          <Sources refs={row.context} revision={revision} />
+        </>
+      )}
       {row.view && (
         <Link href={CONTROL_VIEWS[row.view].href} className="text-xs underline">
           Mer i {CONTROL_VIEWS[row.view].label}
         </Link>
       )}
-      {isEditable(row) && <ChangeOrderButton row={row} revision={revision} />}
+      {editable && <ChangeOrderButton row={row} revision={revision} envStatus={rowEnv} />}
     </li>
   );
 }
@@ -126,6 +180,7 @@ export function ControlMapView({
   const filter = readControlFilter(searchParams);
   const rows = filterControlRows(CONTROL_MAP, filter);
   const values = readControlValues();
+  const envStatus = readEnvStatus();
   const revision = atlasSourceRevision(process.cwd());
   const editable = CONTROL_MAP.filter(isEditable).length;
   const locked = CONTROL_MAP.filter((row) => row.kind === "låst").length;
@@ -208,7 +263,7 @@ export function ControlMapView({
             <CardContent>
               <ul className="flex flex-col gap-2">
                 {inArea.map((row) => (
-                  <Row key={row.id} row={row} values={values[row.id]} revision={revision} />
+                  <Row key={row.id} row={row} values={values[row.id]} revision={revision} envStatus={envStatus} />
                 ))}
               </ul>
             </CardContent>

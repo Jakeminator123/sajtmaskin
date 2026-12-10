@@ -2,21 +2,30 @@
 
 import { useId, useState } from "react";
 import { Button } from "@/components/ui/button";
-import { buildChangeOrder } from "@/lib/atlas/change-order";
+import { buildChangeOrder, type EnvStatus } from "@/lib/atlas/change-order";
 import type { ControlRow } from "@/lib/atlas/control-map";
 
 type CopyState = "idle" | "copied" | "failed";
 
 /**
  * The owner's wish plus a copy button for one editable control-map row. The
- * order is built here from the row and the deployed revision; nothing is sent
- * or stored.
+ * order is built here from the row, the deployed revision and the status of
+ * the row's environment variables (status words from the server, never
+ * values); nothing is sent or stored.
  */
-export function ChangeOrderButton({ row, revision }: { row: ControlRow; revision: string }) {
+export function ChangeOrderButton({
+  row,
+  revision,
+  envStatus,
+}: {
+  row: ControlRow;
+  revision: string;
+  envStatus?: Readonly<Record<string, EnvStatus>>;
+}) {
   const [wish, setWish] = useState("");
   const [state, setState] = useState<CopyState>("idle");
   const wishId = useId();
-  const order = buildChangeOrder(row, { revision, wish });
+  const order = buildChangeOrder(row, { revision, wish, envStatus });
   if (!order) return null;
 
   return (

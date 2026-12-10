@@ -7,7 +7,7 @@ import path from "path";
 import { pickVercelAccessTokenFromEnv } from "@/lib/vercel";
 import { getAppBaseUrl } from "./app-url";
 import { getServerEnv } from "./env";
-import { isAffirmativeEnvValue, sanitizeEnvString } from "./env-affirmative";
+import { isAffirmativeEnvValue, parseEnvFlag, sanitizeEnvString } from "./env-affirmative";
 import { resolveOpenClawModelRoutingFlag } from "./openclaw/model-routing";
 
 const env = getServerEnv();
@@ -428,7 +428,7 @@ export const FEATURES = {
    * «AI-bilder» påslaget. Default OFF; slås på per miljö i Vercel.
    * Se `src/lib/gen/post-process/ai-opening-image.ts`.
    */
-  aiOpeningImage: isAffirmativeEnvValue(env.SAJTMASKIN_AI_OPENING_IMAGE),
+  aiOpeningImage: resolveAiOpeningImageEnabled(env.SAJTMASKIN_AI_OPENING_IMAGE).value,
 
   /**
    * Preview prewarm (host wake-up + install overlap). When ON, a NEW
@@ -569,19 +569,61 @@ export const AI_OPENING_IMAGE_DEFAULT_BUDGET_SEK = 15;
 /** Ett tak över 1 000 kr per sajt är ett skrivfel, inte ett beslut. */
 const AI_OPENING_IMAGE_MAX_BUDGET_SEK = 1_000;
 
+/**
+ * Var en miljöstyrd inställning fick sitt värde: ur variabeln, eller kodens
+ * standard för att variabeln saknas (`unset`) eller har ett värde som läsaren
+ * inte godtar (`rejected`). Styrkartan (`/admin/atlas`) visar det.
+ */
+export type EnvSettingSource = "env" | "unset" | "rejected";
+export type EnvSetting<T> = { value: T; source: EnvSettingSource };
+
+/** Bara ett ja-värde slår på bilden. Ett okänt värde räknas som av och rapporteras som avvisat. */
+export function resolveAiOpeningImageEnabled(value: string | undefined): EnvSetting<boolean> {
+  const flag = parseEnvFlag(value);
+  if (flag === "unset") return { value: false, source: "unset" };
+  if (flag === "unknown") return { value: false, source: "rejected" };
+  return { value: flag === "on", source: "env" };
+}
+
 /** `low` eller `medium`; allt annat ger standardvärdet. `high` är inte tillåtet för automatiska bilder. */
-export function readAiOpeningImageQuality(value: string | undefined): AiOpeningImageQuality {
+export function resolveAiOpeningImageQuality(value: string | undefined): EnvSetting<AiOpeningImageQuality> {
   const quality = sanitizeEnvString(value)?.toLowerCase();
-  return quality === "low" || quality === "medium" ? quality : AI_OPENING_IMAGE_DEFAULT_QUALITY;
+  if (!quality) return { value: AI_OPENING_IMAGE_DEFAULT_QUALITY, source: "unset" };
+  return quality === "low" || quality === "medium"
+    ? { value: quality, source: "env" }
+    : { value: AI_OPENING_IMAGE_DEFAULT_QUALITY, source: "rejected" };
+}
+
+export function readAiOpeningImageQuality(value: string | undefined): AiOpeningImageQuality {
+  return resolveAiOpeningImageQuality(value).value;
 }
 
 /** Kronor till öre. Tomt, ogiltigt eller utanför 0–1 000 kr ger standardvärdet; 0 stänger av bilderna. */
-export function readAiOpeningImageBudgetOre(value: string | undefined): number {
+export function resolveAiOpeningImageBudgetOre(value: string | undefined): EnvSetting<number> {
   const raw = sanitizeEnvString(value)?.replace(",", ".");
-  const sek = raw ? Number(raw) : Number.NaN;
+  if (!raw) return { value: Math.round(AI_OPENING_IMAGE_DEFAULT_BUDGET_SEK * 100), source: "unset" };
+  const sek = Number(raw);
   const valid = Number.isFinite(sek) && sek >= 0 && sek <= AI_OPENING_IMAGE_MAX_BUDGET_SEK;
-  return Math.round((valid ? sek : AI_OPENING_IMAGE_DEFAULT_BUDGET_SEK) * 100);
+  return { value: Math.round((valid ? sek : AI_OPENING_IMAGE_DEFAULT_BUDGET_SEK) * 100), source: valid ? "env" : "rejected" };
 }
+
+export function readAiOpeningImageBudgetOre(value: string | undefined): number {
+  return resolveAiOpeningImageBudgetOre(value).value;
+}
+
+/** Variablerna som styr byggets AI-bild. De går före kodens standardvärden ovan. */
+export const AI_OPENING_IMAGE_ENV_KEYS = {
+  enabled: "SAJTMASKIN_AI_OPENING_IMAGE",
+  quality: "SAJTMASKIN_AI_OPENING_IMAGE_QUALITY",
+  budgetOre: "SAJTMASKIN_AI_OPENING_IMAGE_BUDGET_SEK",
+} as const;
+
+/** De tre inställningarna med sitt ursprung, lästa en gång som resten av modulen. `FEATURES.aiOpeningImage` använder samma läsare. */
+export const AI_OPENING_IMAGE_RESOLVED = {
+  enabled: resolveAiOpeningImageEnabled(env[AI_OPENING_IMAGE_ENV_KEYS.enabled]),
+  quality: resolveAiOpeningImageQuality(env[AI_OPENING_IMAGE_ENV_KEYS.quality]),
+  budgetOre: resolveAiOpeningImageBudgetOre(env[AI_OPENING_IMAGE_ENV_KEYS.budgetOre]),
+} as const;
 
 /**
  * Byggets automatiska AI-bild (etapp B1/BILD 2), bakom `FEATURES.aiOpeningImage`.
@@ -590,8 +632,8 @@ export function readAiOpeningImageBudgetOre(value: string | undefined): number {
  *   `llm_usage` (fas `image`). Riktade bilder via Skapa media räknas inte.
  */
 export const AI_OPENING_IMAGE_SETTINGS = {
-  quality: readAiOpeningImageQuality(env.SAJTMASKIN_AI_OPENING_IMAGE_QUALITY),
-  budgetOre: readAiOpeningImageBudgetOre(env.SAJTMASKIN_AI_OPENING_IMAGE_BUDGET_SEK),
+  quality: AI_OPENING_IMAGE_RESOLVED.quality.value,
+  budgetOre: AI_OPENING_IMAGE_RESOLVED.budgetOre.value,
 } as const;
 
 /**
