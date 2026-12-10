@@ -41,6 +41,8 @@ export type QuickStartRecord = {
   sections?: string[];
   /** The style chosen on the cube (`alina-style.ts`). Absent when the draft's look leads. */
   style?: AlinaStyleId;
+  /** The plan's tick «Bara en sida, som utkastet». Absent: the builder's Auto. */
+  onePage?: true;
   /** Referrer form `kostnadsfri-klick/<variant>/<mailId>`. */
   correlation?: string;
   createdAt: number;
@@ -96,7 +98,8 @@ export function readQuickStartRecord(extra: unknown): QuickStartRecord | null {
       (record.correlation !== undefined && !isText(record.correlation, 120)) ||
       (record.sections !== undefined && (!Array.isArray(record.sections) || record.sections.length > 20 ||
         record.sections.some((id) => typeof id !== "string" || !SECTION_ID.test(id)))) ||
-      (record.style !== undefined && !readAlinaStyle(record.style))) return null;
+      (record.style !== undefined && !readAlinaStyle(record.style)) ||
+      (record.onePage !== undefined && record.onePage !== true)) return null;
   const answers = record.answers.map(readAnswer);
   if (answers.some((answer) => answer === null)) return null;
   // Each question once, in the order shown: strictly ascending positions.
@@ -112,6 +115,7 @@ export function readQuickStartRecord(extra: unknown): QuickStartRecord | null {
     answers: read,
     ...(record.sections !== undefined ? { sections: record.sections } : {}),
     ...(record.style !== undefined ? { style: record.style } : {}),
+    ...(record.onePage === true ? { onePage: true as const } : {}),
     ...(record.correlation !== undefined ? { correlation: record.correlation } : {}),
     createdAt: record.createdAt,
     consumedAt: record.consumedAt,

@@ -338,6 +338,21 @@ describe("private demo endpoint", () => {
       expect(api.builder).toHaveBeenLastCalledWith(expect.objectContaining({ editKey, start: undefined }));
     });
 
+    it("keeps the plan's one-page tick only as the literal true, and only with the mail token", async () => {
+      const startWith = async (onePage: unknown) => {
+        api.builder.mockImplementationOnce(async () => ({ marker: { projectId: "demo-project", chatId: "demo-chat" }, draft, quickStartId: null }));
+        const response = await send({ kind: "builder", start: { answers: [], onePage } }, { key: mailToken });
+        return { status: response.status, start: api.builder.mock.lastCall?.[0].start };
+      };
+      expect((await startWith(true)).start).toEqual({ answers: [], onePage: true });
+      // Unticked is no field at all; anything else is refused.
+      expect((await startWith(undefined)).start).toEqual({ answers: [] });
+      expect((await startWith(false)).status).toBe(400);
+      expect((await startWith("ja")).status).toBe(400);
+      expect((await send({ kind: "builder", editKey, start: { answers: [], onePage: true } })).status).toBe(200);
+      expect(api.builder).toHaveBeenLastCalledWith(expect.objectContaining({ editKey, start: undefined }));
+    });
+
     // H30 PR B: Alina's voice on the mail link's page, only where her questions show.
     describe("Alina's voice pass", () => {
       const passOf = (response: Response) =>

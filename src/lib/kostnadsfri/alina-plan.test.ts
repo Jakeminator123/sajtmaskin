@@ -3,6 +3,9 @@ import { describe, expect, it } from "vitest";
 import { MAX_ROUTES_PER_GENERATION } from "@/lib/gen/route-plan/route-plan-builder";
 import {
   ALINA_PLAN_KEYS,
+  ALINA_ONE_PAGE_HINT,
+  ALINA_ONE_PAGE_LABEL,
+  ALINA_ONE_PAGE_PLAN_LINE,
   ALINA_PLAN_PAGE_LIMIT,
   alinaPlanBuildHints,
   alinaPlanDefaults,
@@ -147,6 +150,18 @@ describe("the plan's text", () => {
     expect(alinaPlanLine(bygg, [], ["tjanster", "projekt", "offert"])).toContain("egna sidor");
     // The reason for a part and the page line stand together.
     expect(alinaPlanLine(bygg, [{ questionId: "action", choiceId: "offert" }])).toMatch(/eftersom .*högst fyra/);
+  });
+
+  it("promises one page when the visitor ticked it, and names the Auto ceiling in the tick's hint", () => {
+    expect(ALINA_ONE_PAGE_LABEL).toBe("Bara en sida, som utkastet");
+    expect(ALINA_ONE_PAGE_HINT).toBe("Annars bygger Alina upp till fyra sidor och använder utkastet som inspiration.");
+    // Ticked: the one-page line replaces the ceiling line, also for few parts.
+    expect(alinaPlanLine(bygg, [], undefined, true)).toContain(ALINA_ONE_PAGE_PLAN_LINE);
+    expect(alinaPlanLine(bygg, [], undefined, true)).not.toContain("högst fyra");
+    expect(alinaPlanPagesLine(2, true)).toBe(ALINA_ONE_PAGE_PLAN_LINE);
+    expect(alinaPlanLine(bygg, [], ["start", "kontakt"], true)).toContain("Första bygget gör en sida, som utkastet.");
+    // Unticked: as before.
+    expect(alinaPlanLine(bygg, [])).not.toContain("gör en sida");
   });
 
   it("drops a stored choice whole when it names a section the plan no longer has", () => {

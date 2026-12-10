@@ -97,6 +97,8 @@ export function QuickDemoPage({
   const [planToggles, setPlanToggles] = useState<AlinaPlanToggles>({});
   /** The style chosen on the cube's style side. Undefined: the draft's look leads. */
   const [style, setStyle] = useState<AlinaStyleId | undefined>(undefined);
+  /** The plan's tick «Bara en sida, som utkastet». Unticked: the builder's Auto. */
+  const [onePage, setOnePage] = useState(false);
   const [peek, setPeek] = useState(false);
   /** Alina's panel is shown again after «Titta på utkastet först». */
   const [returning, setReturning] = useState(false);
@@ -312,7 +314,7 @@ export function QuickDemoPage({
   // `start` bär Alinas svar och skickas bara från hennes byggknapp. Den som är
   // inloggad med ett annat konto byts till inbjudans konto av servern, utan steg
   // (ägarbeslut 2026-12-08).
-  async function openBuilder(start?: { answers: AlinaAnswerPayload[]; sections?: string[]; style?: AlinaStyleId }) {
+  async function openBuilder(start?: { answers: AlinaAnswerPayload[]; sections?: string[]; style?: AlinaStyleId; onePage?: true }) {
     const fromAlina = alinaQuestions || alinaReturning;
     // Sent before the request: the page navigates away on success. Once per
     // page load: a retry after `bygg-fel` must not replace the time to the
@@ -504,6 +506,7 @@ export function QuickDemoPage({
                 answers: orderedAnswers.map(alinaAnswerPayload),
                 ...(plannedIds.length > 0 ? { sections: plannedIds } : {}),
                 ...(style && remaining >= 1 ? { style } : {}),
+                ...(onePage && remaining >= 1 ? { onePage: true as const } : {}),
               })
             }
             onPeek={() => {
@@ -514,6 +517,8 @@ export function QuickDemoPage({
             onPlanToggle={(id, selected) => setPlanToggles((previous) => ({ ...previous, [id]: selected }))}
             style={style}
             onStyle={setStyle}
+            onePage={onePage}
+            onOnePage={setOnePage}
             returning={returning}
             voice={voicePlaying}
             onVoiceUnavailable={() => {
