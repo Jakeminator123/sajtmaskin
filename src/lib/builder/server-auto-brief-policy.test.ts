@@ -1,7 +1,9 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
+  CAMPAIGN_FIRST_BUILD_BRIEF_TIMEOUT_MS,
   createServerAutoBriefSignal,
   SERVER_AUTO_BRIEF_TIMEOUT_MS,
+  serverAutoBriefMissing,
   shouldRunServerAutoBrief,
 } from "./server-auto-brief-policy";
 
@@ -199,6 +201,52 @@ describe("shouldRunServerAutoBrief", () => {
   it("keeps Auto Brief's own budget well above the 8-15s suggestion", () => {
     expect(SERVER_AUTO_BRIEF_TIMEOUT_MS).toBe(70_000);
     expect(SERVER_AUTO_BRIEF_TIMEOUT_MS).toBeGreaterThan(15_000);
+  });
+
+  describe("deadlines (KAMPANJBRIEF)", () => {
+    // `AbortSignal.timeout` runs on Node's own timer; the stand-in uses the faked one.
+    let timeoutSpy: ReturnType<typeof vi.spyOn>;
+    beforeEach(() => {
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+      timeoutSpy = vi.spyOn(AbortSignal, "timeout").mockImplementation((ms: number) => {
+        const controller = new AbortController();
+        setTimeout(() => controller.abort(new DOMException("timeout", "TimeoutError")), ms);
+        return controller.signal;
+      });
+    });
+    afterEach(() => {
+      timeoutSpy.mockRestore();
+      vi.useRealTimers();
+    });
+
+    it("keeps 70 s for every caller that names no deadline of its own (init Auto Brief, eval)", () => {
+      const parent = new AbortController();
+      const signal = createServerAutoBriefSignal(parent.signal);
+      const bare = createServerAutoBriefSignal();
+      vi.advanceTimersByTime(69_999);
+      expect(signal.aborted).toBe(false);
+      expect(bare.aborted).toBe(false);
+      vi.advanceTimersByTime(1);
+      expect(signal.aborted).toBe(true);
+      expect(bare.aborted).toBe(true);
+      expect(serverAutoBriefMissing(parent.signal, signal)).toBe("timeout");
+    });
+
+    it("gives the campaign's first build 150 s, and the customer's abort still wins at once", () => {
+      expect(CAMPAIGN_FIRST_BUILD_BRIEF_TIMEOUT_MS).toBe(150_000);
+      const signal = createServerAutoBriefSignal(undefined, CAMPAIGN_FIRST_BUILD_BRIEF_TIMEOUT_MS);
+      vi.advanceTimersByTime(149_999);
+      expect(signal.aborted).toBe(false);
+      vi.advanceTimersByTime(1);
+      expect(signal.aborted).toBe(true);
+
+      const parent = new AbortController();
+      const campaign = createServerAutoBriefSignal(parent.signal, CAMPAIGN_FIRST_BUILD_BRIEF_TIMEOUT_MS);
+      expect(serverAutoBriefMissing(parent.signal, campaign)).toBe("error");
+      parent.abort();
+      expect(campaign.aborted).toBe(true);
+      expect(serverAutoBriefMissing(parent.signal, campaign)).toBe("aborted");
+    });
   });
 
   it("aborts the combined signal when the parent request aborts", () => {
