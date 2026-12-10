@@ -33,6 +33,7 @@ from backoffice.ai_workloads import (
     WORKLOAD_SCAFFOLD_WIZARD_PERSONA,
     resolve_model_alias,
     resolve_reasoning_effort,
+    resolve_service_tier,
 )
 
 _REPO_ROOT = Path(__file__).resolve().parents[1]
@@ -49,16 +50,11 @@ MAX_TOTAL_EXCERPT_CHARS = 24000
 
 OPENAI_CHAT_URL = "https://api.openai.com/v1/chat/completions"
 
-# Samma nivåregel som appen (`src/lib/openai/service-tier.ts`): utan
-# `service_tier` går anropet på OpenAI-projektets inställning, som har kört
-# Fast till dubbelt pris. `OPENAI_SERVICE_TIER` väljer; saknas eller ogiltigt
-# värde ger `default` (standard).
-OPENAI_SERVICE_TIERS = ("default", "auto", "flex", "priority")
-
-
-def _openai_service_tier() -> str:
-    raw = (os.environ.get("OPENAI_SERVICE_TIER") or "").strip().lower()
-    return raw if raw in OPENAI_SERVICE_TIERS else "default"
+# Utan `service_tier` går anropet på OpenAI-projektets inställning, som har
+# kört Fast till dubbelt pris. Nivån följer appens regel
+# (`src/lib/openai/service-tier.ts`) via `resolve_service_tier`: giltigt
+# `OPENAI_SERVICE_TIER`, sedan postens `serviceTier` i manifestet, sedan
+# `default`.
 
 # Modellvalen ägs av `config/ai_models/manifest.json` och läses via
 # `backoffice/ai_workloads.py` (Fas D) — ingen modell-id-lista i den här filen.
@@ -368,7 +364,7 @@ def _chat_payload(
         "model": model,
         "messages": messages,
         "max_completion_tokens": max_tokens,
-        "service_tier": _openai_service_tier(),
+        "service_tier": resolve_service_tier(_REPO_ROOT, workload_id),
     }
     if not _is_reasoning_model(model):
         payload["temperature"] = temperature

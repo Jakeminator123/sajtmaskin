@@ -557,9 +557,13 @@ function OnePageChoice({
   onChange: (checked: boolean) => void;
 }) {
   const hintId = useId();
+  const inputId = useId();
   return (
-    <label className="flex items-start gap-2 text-sm text-zinc-200">
+    // The hint stays outside the label, so a screen reader reads it once, as the
+    // description, and not also as part of the checkbox's name.
+    <div className="flex items-start gap-2 text-sm text-zinc-200">
       <input
+        id={inputId}
         type="checkbox"
         data-testid="alina-one-page"
         className="mt-0.5 size-4 shrink-0 accent-brand-teal"
@@ -569,12 +573,12 @@ function OnePageChoice({
         onChange={(event) => onChange(event.currentTarget.checked)}
       />
       <span className="flex flex-col gap-0.5">
-        {ALINA_ONE_PAGE_LABEL}
+        <label htmlFor={inputId}>{ALINA_ONE_PAGE_LABEL}</label>
         <span id={hintId} className="text-xs text-zinc-400">
           {ALINA_ONE_PAGE_HINT}
         </span>
       </span>
-    </label>
+    </div>
   );
 }
 
