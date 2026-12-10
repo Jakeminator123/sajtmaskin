@@ -372,8 +372,9 @@ const RULES: CapabilityRule[] = [
       // för att undvika false positives.
       // ORDTRUBB 2026-12-10: konto and register left ("konto på Instagram",
       // "Bolagsverkets register"); an account ask needs "registrera konto",
-      // as in `auth` in follow-up-capability-vocabulary.ts.
-      /\b(auth|login|sign.?up|sign.?in|password|forgot.?password|reset.?password|inloggning|registrer|registrera\s+konto|logga.?in|lösenord|session.?(store|cookie|token)|oauth|jwt)\b/i,
+      // as in `auth` in follow-up-capability-vocabulary.ts, plus "registrera
+      // ett konto", which the bare konto used to catch.
+      /\b(auth|login|sign.?up|sign.?in|password|forgot.?password|reset.?password|inloggning|registrer|registrera\s+(?:ett\s+)?konto|logga.?in|lösenord|session.?(store|cookie|token)|oauth|jwt)\b/i,
     ],
   },
   {

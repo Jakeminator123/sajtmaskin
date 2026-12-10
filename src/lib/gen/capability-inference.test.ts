@@ -325,6 +325,7 @@ describe("inferCapabilities", () => {
   it.each([
     ["Kunderna ska kunna logga in och se sina bokningar.", "needsAuth"],
     ["Besökare ska kunna registrera konto på sajten.", "needsAuth"],
+    ["Besökare ska kunna registrera ett konto på sajten.", "needsAuth"],
     ["Lägg till en återställning av lösenord.", "needsAuth"],
     ["Spara alla beställningar i Postgres.", "needsDatabase"],
     ["Spara inskicken i en databas.", "needsDatabase"],

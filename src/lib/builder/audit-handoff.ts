@@ -10,11 +10,7 @@ import { z } from "zod";
 import type { ThemeColors } from "@/lib/builder/theme-presets";
 import type { AuditResult } from "@/types/audit";
 import type { PublicAnalysReport } from "@/lib/audit/public-report";
-import {
-  containsUnicodeWord,
-  escapeRegexLiteral,
-  uWordRegex,
-} from "@/lib/utils/unicode-word-boundary";
+import { containsUnicodeWord, uWordRegex } from "@/lib/utils/unicode-word-boundary";
 
 export const AUDIT_HANDOFF_PAYLOAD_KIND = "audit" as const;
 
@@ -560,11 +556,22 @@ export function buildAuditBriefContext(
 }
 
 /**
- * Whole words only (ORDTRUBB 2026-12-10): a substring let "map" hit
- * "sitemap" and "boka" hit "bokaffär" and "bokade".
+ * ORDTRUBB 2026-12-10: a keyword must start a word and may end only in its
+ * own listed definite or plural forms. A substring let "map" hit "sitemap"
+ * and "boka" hit "bokaffär" and "bokade"; a keyword inside or at the end of a
+ * compound still does not count. Each entry is a hand-written regex source.
  */
-function mentions(haystack: string, needles: string[]): boolean {
-  return containsUnicodeWord(haystack, needles.map(escapeRegexLiteral));
+const AUDIT_GALLERY_WORDS = [
+  "galleri(?:et|er|erna)?",
+  "galler(?:y|ies)",
+  "portfolio(?:n|s)?",
+  "lightbox(?:en|ar|arna|es)?",
+];
+const AUDIT_MAP_WORDS = ["kart(?:a|an|or|orna)", "maps?", "hitta hit", "google maps"];
+const AUDIT_BOOKING_WORDS = ["boka", "bokning(?:en|ar|arna)?", "bookings?", "cal\\.com"];
+
+function mentions(haystack: string, wordSources: readonly string[]): boolean {
+  return containsUnicodeWord(haystack, wordSources);
 }
 
 /** Form wording in the analysis text, matched as whole words. */
@@ -623,16 +630,16 @@ export function deriveAuditInitHints(payload: AuditHandoffPayload): AuditInitHin
   }
   if (
     payload.site_content?.sections.some((section) => section.type === "portfolio") ||
-    mentions(haystack, ["galleri", "gallery", "portfolio", "lightbox"])
+    mentions(haystack, AUDIT_GALLERY_WORDS)
   ) {
     addCapability("gallery-lightbox");
   }
   // A postal address is contact information, not an order for a map
   // (ägarbeslut 2026-12-08).
-  if (mentions(haystack, ["karta", "map", "hitta hit", "google maps"])) {
+  if (mentions(haystack, AUDIT_MAP_WORDS)) {
     addCapability("map-display");
   }
-  if (mentions(haystack, ["boka", "bokning", "booking", "cal.com"])) {
+  if (mentions(haystack, AUDIT_BOOKING_WORDS)) {
     addCapability("booking");
   }
 

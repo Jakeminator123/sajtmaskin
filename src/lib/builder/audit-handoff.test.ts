@@ -141,6 +141,26 @@ describe("deriveAuditInitHints", () => {
     expect(withAddress("Storgatan 1, Kalmar", "Hitta hit med vår karta.")).toContain("map-display");
   });
 
+  it.each([
+    ["Se kartan längre ner.", "map-display"],
+    ["Våra kartor visar varje butik.", "map-display"],
+    ["Kartorna uppdateras varje vår.", "map-display"],
+    ["Bokningen bekräftas per mejl.", "booking"],
+    ["Bokningar tas emot dygnet runt.", "booking"],
+    ["Bokningarna syns i kalendern.", "booking"],
+    ["Galleriet visar våra projekt.", "gallery-lightbox"],
+    ["Två gallerier med äldre arbeten.", "gallery-lightbox"],
+    ["Bilderna öppnas i lightboxen.", "gallery-lightbox"],
+  ] as const)("ORDTRUBB: the inflected form in %s still seeds %s", (content, id) => {
+    const result = sampleResult();
+    result.site_content!.description = "Vi säljer böcker.";
+    result.site_content!.services = ["Bokförsäljning"];
+    result.site_content!.sections = [{ name: "Om oss", content, type: "about" }];
+    result.content_strategy!.key_pages = ["Startsida", "Om oss"];
+    result.template_data!.must_have_sections = ["hero", "about"];
+    expect(deriveAuditInitHints(extractAuditHandoffPayload(result)).requestedCapabilities).toEqual([id]);
+  });
+
   it("ORDTRUBB: matches whole words, so sitemap and bokaffär seed nothing", () => {
     const withSection = (content: string) => {
       const result = sampleResult();
@@ -155,6 +175,9 @@ describe("deriveAuditInitHints", () => {
     expect(withSection("Sajten saknar sitemap.xml och en tydlig sitemap.")).not.toContain("map-display");
     expect(withSection("Vi är en bokaffär i centrum.")).not.toContain("booking");
     expect(withSection("Kunden bokade förra året.")).not.toContain("booking");
+    expect(withSection("Vår roadmap för nästa år.")).not.toContain("map-display");
+    expect(withSection("Kunden har bokat sin plats.")).not.toContain("booking");
+    expect(withSection("Vi säljer kartong och emballage.")).not.toContain("map-display");
     expect(withSection("Boka tid hos oss.")).toContain("booking");
     expect(withSection("Se vägen på Google Maps.")).toContain("map-display");
     expect(withSection("Bokningen sker via Cal.com.")).toContain("booking");
