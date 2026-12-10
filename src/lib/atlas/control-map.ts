@@ -61,6 +61,7 @@ export const CONTROL_AREAS: Record<ControlAreaId, string> = {
 /** Admin views that show more about a row. Only pages that exist on `preview`. */
 export const CONTROL_VIEWS = {
   promptatlas: { href: "/admin/promptatlas", label: "Promptatlas" },
+  byggblock: { href: "/admin/byggblock", label: "Byggblock" },
   grundval: { href: "/admin/grundval", label: "Byggets grundval" },
 } as const;
 
@@ -279,22 +280,22 @@ export const CONTROL_MAP: readonly ControlRow[] = [
     sources: [s("src/lib/gen/system-prompt/init-variant.ts", "customerDirectedTypography"), s("src/lib/gen/autofix/rules/font-import-fixer.ts", "fixFontImport")] },
 
   // G. Building blocks (dossiers)
-  { id: "G1", area: "G", label: "Byggblockens instruktioner till kodmodellen", kind: "låst", risk: 4,
+  { id: "G1", area: "G", label: "Byggblockens instruktioner till kodmodellen", kind: "låst", risk: 4, view: "byggblock",
     reason: "Bevisas av dossierproven.", riskNote: "Fel import: blocket blir en tom stub.",
     sources: [s("data/dossiers/hard/stripe-checkout/instructions.md", "# How to integrate")] },
-  { id: "G2", area: "G", label: "Byggblockens manifest: kapabilitet, filer, beroenden, krav", kind: "låst", risk: 5,
+  { id: "G2", area: "G", label: "Byggblockens manifest: kapabilitet, filer, beroenden, krav", kind: "låst", risk: 5, view: "byggblock",
     reason: "Kontrakt med urvalet och dossierproven.",
     sources: [s("data/dossiers/hard/stripe-checkout/manifest.json", "\"capability\"")] },
-  { id: "G3", area: "G", label: "Byggblockens komponentfiler", kind: "låst", risk: 5,
+  { id: "G3", area: "G", label: "Byggblockens komponentfiler", kind: "låst", risk: 5, view: "byggblock",
     reason: "Koden som hamnar i kundens sajt.",
     sources: [s("data/dossiers/hard/stripe-checkout/components/checkout-button.tsx", "CheckoutButton")] },
-  { id: "G4", area: "G", label: "Urval av byggblock, avstängning i designläget, ordagrann kopia", kind: "visa", risk: 4,
+  { id: "G4", area: "G", label: "Urval av byggblock, avstängning i designläget, ordagrann kopia", kind: "visa", risk: 4, view: "byggblock",
     reason: "Logik.",
     sources: [s("src/lib/gen/dossiers/select.ts", "selectDossiersForRequest"), s("src/lib/gen/dossiers/f2-mute.ts", "getF2MutedIntegrationCapabilities"), s("src/lib/gen/dossiers/verbatim-policy.ts", "applyDossierVerbatimPolicy")] },
-  { id: "G5", area: "G", label: "Leverantörsregler (mönster i manifestet)", kind: "låst", risk: 4,
+  { id: "G5", area: "G", label: "Leverantörsregler (mönster i manifestet)", kind: "låst", risk: 4, view: "byggblock",
     reason: "Ska bort enligt plan (PR-11).", riskNote: "Fel leverantör väljs, till exempel för betalning.",
     sources: [s(MANIFEST, "\"providerRules\"")] },
-  { id: "G6", area: "G", label: "Byggplan för riktiga integrationer och SDK-spärren", kind: "låst", risk: 5,
+  { id: "G6", area: "G", label: "Byggplan för riktiga integrationer och SDK-spärren", kind: "låst", risk: 5, view: "byggblock",
     reason: "Säkerhet: nycklar och betalning.",
     sources: [s("src/lib/integrations/tier3-build-spec.ts", "deriveTier3BuildSpec"), s("config/integrations/tier3-sdk-deny.json", "\"categories\"")] },
   { id: "G7", area: "G", label: "Byggval: valda och uteslutna block", kind: "visa", risk: 2, view: "grundval",
