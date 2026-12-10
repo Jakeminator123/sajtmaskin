@@ -461,6 +461,22 @@ describe("ONE generation/cron postchecks core", () => {
     expect(rows).toContainEqual(expect.objectContaining({ category: "quality-gate:typecheck-advisory",
       meta: expect.objectContaining({ filesRevision: "r2" }) }));
   });
+  // Granskningen av #2114 (N10–N12): kedjan skickar importflaggan vidare, så ett
+  // importerat projekt med typfel får en info-rad och ingen publiceringsspärr.
+  it("gate switched off: an imported project's type errors give an info row, never the publish-lock advisory", async () => {
+    vi.mocked(gate.isQualityGateDisabledByEnv).mockReturnValue(true);
+    policy.postChecks.willRunQualityGate = true;
+    target.imported = true;
+    const check = { check: "typecheck", passed: false, exitCode: 2, output: "app/page.tsx(1,1): error TS2322: x", durationMs: 1 };
+    vi.mocked(gate.runQualityGateOnExportable).mockResolvedValue({ results: [check], verifyLaneDurationMs: 1,
+      firstFailureCheck: "typecheck", jobStartedAt: null, jobFinishedAt: null });
+    await runVersionPostchecks(input);
+    expect(gate.runQualityGateOnExportable).toHaveBeenCalledTimes(1);
+    const rows = vi.mocked(errors.createEngineVersionErrorLogs).mock.calls.flatMap(([batch]) => batch);
+    expect(rows).toContainEqual(expect.objectContaining({ category: "quality-gate:background-typecheck", level: "info",
+      meta: expect.objectContaining({ advisorySuppressed: "imported_repo" }) }));
+    expect(rows).not.toContainEqual(expect.objectContaining({ category: "quality-gate:typecheck-advisory" }));
+  });
   it("gate switched off: with a backgroundJob observer the chain resolves before the typecheck finishes", async () => {
     vi.mocked(gate.isQualityGateDisabledByEnv).mockReturnValue(true);
     policy.postChecks.willRunQualityGate = true;
