@@ -10,7 +10,7 @@ vi.mock("@/lib/db/services/generation-telemetry", () => ({
   createGenerationTelemetryRecord,
 }));
 
-const { persistTelemetryRecord } = await import("./persist-telemetry");
+const { persistTelemetryRecord, readDeploymentStamp } = await import("./persist-telemetry");
 
 type PersistParams = Parameters<typeof persistTelemetryRecord>[0];
 
@@ -133,6 +133,41 @@ describe("persistTelemetryRecord — dossier-val (Fas 0)", () => {
     expect(createGenerationTelemetryRecord.mock.calls[0][0].meta.interpretationFallback).toEqual({ reason: "timeout" });
     await persistTelemetryRecord(makeParams({ orchestrationStreamMeta: { variantId: "corporate-grid" } }));
     expect(createGenerationTelemetryRecord.mock.calls[1][0].meta).not.toHaveProperty("interpretationFallback");
+  });
+});
+
+// Driftkartan 2026-12-10: staging och lokala byggen delar DEV-databasen, och
+// vilken kod som byggde fanns bara i filloggen.
+describe("persistTelemetryRecord — miljö och commit", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    vi.unstubAllEnvs();
+    createGenerationTelemetryRecord.mockResolvedValue({ id: "tel_1" });
+  });
+
+  it("stämplar Vercels miljö och kort commit på raden", async () => {
+    vi.stubEnv("VERCEL_ENV", "preview");
+    vi.stubEnv("VERCEL_GIT_COMMIT_SHA", "c335dd2523e5f1a7b9d0c4e6f8a2b4c6d8e0f1a3");
+    await persistTelemetryRecord(makeParams());
+    expect(createGenerationTelemetryRecord.mock.calls[0][0].meta.deployment).toEqual({ env: "preview", commit: "c335dd252" });
+    vi.unstubAllEnvs();
+  });
+
+  it("utan Vercels variabler blir det local och ingen commit", async () => {
+    vi.stubEnv("VERCEL_ENV", "");
+    vi.stubEnv("VERCEL_GIT_COMMIT_SHA", "");
+    await persistTelemetryRecord(makeParams());
+    expect(createGenerationTelemetryRecord.mock.calls[0][0].meta.deployment).toEqual({ env: "local" });
+    vi.unstubAllEnvs();
+  });
+
+  it("sparar bara miljönamn och SHA, inget annat ur miljön", () => {
+    expect(readDeploymentStamp({ VERCEL_ENV: "production", VERCEL_GIT_COMMIT_SHA: "ABCDEF1234567" })).toEqual({
+      env: "production",
+      commit: "abcdef123",
+    });
+    expect(readDeploymentStamp({ VERCEL_ENV: "development", VERCEL_GIT_COMMIT_SHA: "not a sha; secret=1" })).toEqual({ env: "local" });
+    expect(readDeploymentStamp({ VERCEL_ENV: "my-custom-env" })).toEqual({ env: "local" });
   });
 });
 

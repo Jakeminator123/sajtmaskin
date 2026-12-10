@@ -51,6 +51,8 @@ function selectFoundations(where: SQL, limit: number, offset: number): SQL {
       t.meta->'buildSpec' AS build_spec,
       t.meta->'selectedDossierIds' AS selected_dossier_ids,
       t.meta->'interpretationFallback' AS interpretation_fallback,
+      t.meta->'deployment' AS deployment,
+      cb.campaign_brief,
       pl.model_tier AS prompt_model_tier,
       pl.build_method AS prompt_build_method,
       -- Same order as extractDesignThemePresetFromMeta: designTheme wins.
@@ -74,6 +76,15 @@ function selectFoundations(where: SQL, limit: number, offset: number): SQL {
       ORDER BY l.created_at ASC
       LIMIT 1
     ) pl ON true
+    -- The campaign's first build saves its brief outcome on its follow_up log
+    -- (#2166). Read it from that row, not from whichever log came first.
+    LEFT JOIN LATERAL (
+      SELECT l.meta->'campaignBrief' AS campaign_brief
+      FROM prompt_logs l
+      WHERE l.chat_id = c.id AND l.event = 'follow_up' AND l.meta->'campaignBrief' IS NOT NULL
+      ORDER BY l.created_at ASC
+      LIMIT 1
+    ) cb ON true
     LEFT JOIN LATERAL (
       SELECT el.meta->'routePlan' AS route_plan
       FROM engine_version_error_logs el
@@ -111,7 +122,9 @@ function toStored(row: Record<string, unknown>): StoredBuildFoundation {
             buildSpec: row.build_spec ?? null,
             selectedDossierIds: row.selected_dossier_ids ?? null,
             interpretationFallback: row.interpretation_fallback ?? null,
+            deployment: row.deployment ?? null,
           },
+    campaignBrief: row.campaign_brief ?? null,
     firstPromptLog: row.has_prompt_log
       ? {
           modelTier: str(row.prompt_model_tier),

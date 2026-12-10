@@ -19,7 +19,9 @@ const full: StoredBuildFoundation = {
     buildSpec: { generationMode: "init", scaffoldId: "landing-page", stylePack: "brand-led" },
     selectedDossierIds: ["calcom-booking"],
     interpretationFallback: null,
+    deployment: { env: "preview", commit: "c335dd252" },
   },
+  campaignBrief: null,
   firstPromptLog: { modelTier: "premium", buildMethod: "freeform", designTheme: "look-sera" },
   snapshotModelTier: "ultra",
   routePlan: {
@@ -52,6 +54,8 @@ describe("toBuildFoundationRow", () => {
       blocksFallback: null,
       modelTier: { label: "Hög", latestOnly: false },
       entry: "Fri text",
+      deployment: "preview · c335dd252",
+      campaignBrief: null,
     });
   });
 
@@ -62,6 +66,7 @@ describe("toBuildFoundationRow", () => {
       projectName: null,
       kostnadsfri: false,
       telemetry: null,
+      campaignBrief: null,
       firstPromptLog: null,
       snapshotModelTier: null,
       routePlan: null,
@@ -81,7 +86,50 @@ describe("toBuildFoundationRow", () => {
       blocksFallback: null,
       modelTier: null,
       entry: null,
+      deployment: null,
+      campaignBrief: null,
     });
+  });
+
+  // Driftkartan 2026-12-10: which deployment and code built the site.
+  it("shows the environment and commit, the environment alone for a local build", () => {
+    const local = toBuildFoundationRow({ ...full, telemetry: { ...full.telemetry!, deployment: { env: "local" } } });
+    expect(local.deployment).toBe("local");
+    const cases: Array<[unknown, string | null]> = [
+      [null, null],
+      ["preview", null],
+      [{ env: "staging" }, null],
+      [{ env: "preview", commit: "<script>" }, "preview"],
+    ];
+    for (const [deployment, shown] of cases) {
+      const row = toBuildFoundationRow({ ...full, telemetry: { ...full.telemetry!, deployment } });
+      expect(row.deployment, JSON.stringify(deployment)).toBe(shown);
+    }
+  });
+
+  // #2166: the campaign's brief outcome, saved on its follow_up log.
+  it("shows the brief outcome for a campaign build with and without a brief", () => {
+    const campaign = { ...full, kostnadsfri: true };
+    expect(
+      toBuildFoundationRow({ ...campaign, campaignBrief: { applied: true, missing: null, durationMs: 91_800, limitMs: 150_000 } })
+        .campaignBrief,
+    ).toEqual({ text: "Brief använd (92 s)", missing: false });
+    expect(
+      toBuildFoundationRow({ ...campaign, campaignBrief: { applied: false, missing: "timeout", durationMs: 150_000, limitMs: 150_000 } })
+        .campaignBrief,
+    ).toEqual({ text: "Brief uteblev: tidsgränsen (efter 150 s, gräns 150 s)", missing: true });
+    expect(
+      toBuildFoundationRow({ ...campaign, campaignBrief: { applied: false, missing: "aborted", durationMs: 4_200, limitMs: 150_000 } })
+        .campaignBrief?.text,
+    ).toBe("Brief uteblev: kunden avbröt (efter 4 s, gräns 150 s)");
+    // A campaign build from before #2166 saved nothing.
+    expect(toBuildFoundationRow({ ...campaign, campaignBrief: null }).campaignBrief).toEqual({ text: "Brief: saknas", missing: true });
+  });
+
+  it("shows nothing about a brief for a build that is not a campaign", () => {
+    const outcome = { applied: false, missing: "timeout", durationMs: 150_000, limitMs: 150_000 };
+    expect(toBuildFoundationRow({ ...full, kostnadsfri: false, campaignBrief: outcome }).campaignBrief).toBeNull();
+    expect(toBuildFoundationRow(full).campaignBrief).toBeNull();
   });
 
   it("does not read a missing block list as «none» on rows older than the field", () => {

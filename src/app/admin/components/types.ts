@@ -385,6 +385,8 @@ export interface GenerationBillingRowPayload {
   pricingVersion: string;
   priceBreakdown: unknown;
   promptExcerpt: string | null;
+  /** Our cost at the served service tier; `null` = level unknown (`readServedTierCost`). */
+  servedTier: { costMicroUsd: number; costOre: number; uncertainCalls: number } | null;
   createdAt: string;
   updatedAt: string;
 }

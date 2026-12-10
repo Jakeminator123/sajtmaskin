@@ -35,7 +35,16 @@ function FoundationRow({ row }: { row: BuildFoundationRow }) {
           {row.chatId}
         </Link>
       </td>
-      <td className="py-1.5 pr-2"><Value value={row.entry} /></td>
+      <td className="py-1.5 pr-2">
+        <Value value={row.entry} />
+        {row.campaignBrief && (
+          <div
+            className={`text-[11px] ${row.campaignBrief.missing ? "text-amber-700 dark:text-amber-300" : "text-muted-foreground"}`}
+          >
+            {row.campaignBrief.text}
+          </div>
+        )}
+      </td>
       <td className="py-1.5 pr-2"><Value value={row.target} /></td>
       <td className="py-1.5 pr-2"><Value value={row.scaffoldId} /></td>
       <td className="py-1.5 pr-2"><Value value={row.variantId} /></td>
@@ -68,6 +77,7 @@ function FoundationRow({ row }: { row: BuildFoundationRow }) {
           <Missing />
         )}
       </td>
+      <td className="py-1.5 pr-2 whitespace-nowrap"><Value value={row.deployment} /></td>
     </tr>
   );
 }
@@ -89,6 +99,7 @@ export function BuildFoundationTable({ rows }: { rows: BuildFoundationRow[] }) {
             <th className="py-1 pr-2">Sidor byggda</th>
             <th className="py-1 pr-2">Byggblock</th>
             <th className="py-1 pr-2">Modellnivå</th>
+            <th className="py-1 pr-2">Miljö · commit</th>
           </tr>
         </thead>
         <tbody>

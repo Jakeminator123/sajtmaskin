@@ -25,6 +25,25 @@ import {
   type ButtonContrastFinding,
 } from "@/lib/gen/autofix/rules/button-contrast-check";
 
+const SHORT_COMMIT = /^[0-9a-f]{7,40}$/i;
+
+/**
+ * Which deployment and code built the version (`meta.deployment`, read by
+ * `/admin/grundval`). Staging and local builds share the DEV database, so
+ * without it they cannot be told apart. Only the environment name and the
+ * commit: `production` and `preview` as Vercel names them, everything else
+ * (no Vercel, `vercel dev`, a pulled `.env.local`) is `local`. The commit is
+ * Vercel's own SHA, shortened, and left out when there is none.
+ */
+export function readDeploymentStamp(
+  env: Record<string, string | undefined> = process.env,
+): { env: "production" | "preview" | "local"; commit?: string } {
+  const vercelEnv = env.VERCEL_ENV?.trim().toLowerCase();
+  const name = vercelEnv === "production" || vercelEnv === "preview" ? vercelEnv : "local";
+  const sha = env.VERCEL_GIT_COMMIT_SHA?.trim() ?? "";
+  return SHORT_COMMIT.test(sha) ? { env: name, commit: sha.slice(0, 9).toLowerCase() } : { env: name };
+}
+
 export async function persistTelemetryRecord(params: {
   chatId: string;
   versionId: string;
@@ -169,6 +188,7 @@ export async function persistTelemetryRecord(params: {
       streamMs: Math.max(0, streamMs),
       postStreamSteps: finalizeStepTelemetry,
       repairPassIndex,
+      deployment: readDeploymentStamp(),
       ...(params.customerRenderSource ? { customerRenderSource: params.customerRenderSource } : {}),
       autofix: {
         fixCount: autoFixFixCount,

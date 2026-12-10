@@ -6,6 +6,9 @@
  * - scaffold, variant, hemsida/app, byggblock: the chat's FIRST
  *   `generation_telemetry` row (the init generation).
  * - säker standard (D2): `meta.interpretationFallback` on that row.
+ * - miljö och commit: `meta.deployment` on that row (`readDeploymentStamp`).
+ * - briefens utfall (kampanj): `meta.campaignBrief` on the campaign build's
+ *   `follow_up` prompt log (#2166).
  * - planned pages: `routePlan` on that version's `preflight:summary` log.
  * - built pages: `page.*` files in that version's `files_json`.
  * - look, modellnivå, ingång: the chat's first `prompt_logs` row (`create_chat`,
@@ -36,7 +39,11 @@ export interface StoredBuildFoundation {
     selectedDossierIds: unknown;
     /** `meta.interpretationFallback` (`{ reason }`); written only when the safe default applied (D2). */
     interpretationFallback: unknown;
+    /** `meta.deployment` (`{ env, commit? }`); written since this field arrived. */
+    deployment: unknown;
   } | null;
+  /** `meta.campaignBrief` of the chat's first `follow_up` log that has one (#2166). */
+  campaignBrief: unknown;
   /** The chat's first prompt log; retention keeps 200 per owner, so old ones are gone. */
   firstPromptLog: {
     modelTier: string | null;
@@ -73,6 +80,10 @@ export interface BuildFoundationRow {
   blocksFallback: string | null;
   modelTier: { label: string; latestOnly: boolean } | null;
   entry: string | null;
+  /** «preview · c335dd252», «local»; `null` when the build did not record it. */
+  deployment: string | null;
+  /** Campaign builds only: whether the brief came, or why not and after how long. */
+  campaignBrief: { text: string; missing: boolean } | null;
 }
 
 /**
@@ -161,6 +172,45 @@ function readBlocksFallback(telemetry: StoredBuildFoundation["telemetry"]): stri
   return `Säker standard: tolkningen svarade inte (${FALLBACK_REASON_LABEL[reason] ?? reason}), inga funktioner valdes ur texten`;
 }
 
+const DEPLOYMENT_ENVS = new Set(["production", "preview", "local"]);
+
+/** Only the stamp's own two fields, and only in the shape it is written in. */
+function readDeployment(telemetry: StoredBuildFoundation["telemetry"]): string | null {
+  const stamp = record(telemetry?.deployment);
+  const env = text(stamp?.env);
+  if (!env || !DEPLOYMENT_ENVS.has(env)) return null;
+  const commit = text(stamp?.commit);
+  return commit && /^[0-9a-f]{7,40}$/.test(commit) ? `${env} · ${commit}` : env;
+}
+
+const BRIEF_MISSING_LABEL: Record<string, string> = {
+  timeout: "tidsgränsen",
+  aborted: "kunden avbröt",
+  error: "ett fel",
+};
+
+function seconds(value: unknown): string | null {
+  return typeof value === "number" && Number.isFinite(value) && value >= 0 ? `${Math.round(value / 1000)} s` : null;
+}
+
+/**
+ * #2166: the campaign's first build runs a brief under its own deadline and
+ * saves the outcome. Shown for campaign builds only; one from before #2166
+ * has no outcome and says «saknas».
+ */
+function readCampaignBrief(row: StoredBuildFoundation): BuildFoundationRow["campaignBrief"] {
+  if (!row.kostnadsfri) return null;
+  const outcome = record(row.campaignBrief);
+  if (!outcome || typeof outcome.applied !== "boolean") return { text: "Brief: saknas", missing: true };
+  const took = seconds(outcome.durationMs);
+  if (outcome.applied) return { text: took ? `Brief använd (${took})` : "Brief använd", missing: false };
+  const reason = text(outcome.missing);
+  const limit = seconds(outcome.limitMs);
+  const why = reason ? (BRIEF_MISSING_LABEL[reason] ?? reason) : "okänd orsak";
+  const when = [took && `efter ${took}`, limit && `gräns ${limit}`].filter(Boolean).join(", ");
+  return { text: `Brief uteblev: ${why}${when ? ` (${when})` : ""}`, missing: true };
+}
+
 function readLook(row: StoredBuildFoundation): string | null {
   const log = row.firstPromptLog;
   const value = text(log?.designTheme);
@@ -212,5 +262,7 @@ export function toBuildFoundationRow(row: StoredBuildFoundation): BuildFoundatio
     blocksFallback: readBlocksFallback(telemetry),
     modelTier: readModelTier(row),
     entry: readEntry(row),
+    deployment: readDeployment(telemetry),
+    campaignBrief: readCampaignBrief(row),
   };
 }

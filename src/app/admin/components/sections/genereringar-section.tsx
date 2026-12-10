@@ -78,6 +78,30 @@ function BillingStatus({ value }: { value: string }) {
   return <StatusBadge tone={status.tone}>{status.label}</StatusBadge>;
 }
 
+export const SERVED_TIER_UNKNOWN = "nivå okänd";
+
+/**
+ * Our cost at the tier the provider actually served, next to the standard
+ * price above it. Fast costs about twice standard, so without it a Fast build
+ * looks half as expensive as it was.
+ */
+export function ServedTierCost({ row }: { row: Pick<GenerationBillingRowPayload, "servedTier"> }) {
+  const served = row.servedTier;
+  if (!served) {
+    return (
+      <span className="text-muted-foreground block text-xs" title="Inget anrop sparade vilken nivå som kördes; standardpriset kan vara för lågt">
+        Serverad nivå: {SERVED_TIER_UNKNOWN}
+      </span>
+    );
+  }
+  return (
+    <span className="text-muted-foreground block text-xs">
+      Serverad nivå: {formatSek(served.costOre)}
+      {served.uncertainCalls > 0 && ` (${formatCount(served.uncertainCalls)} anrop med okänd nivå räknade på standard)`}
+    </span>
+  );
+}
+
 function GenerationDetails({ row }: { row: GenerationBillingRowPayload }) {
   return (
     <TechnicalDetails summary="Visa kostnad och tokens">
@@ -406,9 +430,10 @@ export function GenereringarSection() {
                 <div className="mt-3 grid gap-2 text-sm sm:grid-cols-4">
                   <div>
                     <span className="text-muted-foreground block text-xs">
-                      Beräknad självkostnad
+                      Beräknad självkostnad (standardpris)
                     </span>
                     {formatSek(row.providerCostOre)}
+                    <ServedTierCost row={row} />
                   </div>
                   <div>
                     <span className="text-muted-foreground block text-xs">Påslag</span>X

@@ -41,6 +41,14 @@ describe("admin build foundation query", () => {
     expect(sent.params[0]!.slice(-2)).toEqual([BUILD_FOUNDATION_PAGE_SIZE + 1, 2 * BUILD_FOUNDATION_PAGE_SIZE]);
   });
 
+  it("reads the deployment stamp and the campaign brief's outcome from the build's own rows", async () => {
+    await listBuildFoundations(1);
+    const text = sent.queries[0]!.replace(/\s+/g, " ");
+    expect(text).toContain("t.meta->'deployment' AS deployment");
+    expect(text).toContain("SELECT l.meta->'campaignBrief' AS campaign_brief FROM prompt_logs l");
+    expect(text).toContain("l.event = 'follow_up' AND l.meta->'campaignBrief' IS NOT NULL");
+  });
+
   it("looks up one chat id as a bound parameter", async () => {
     await getBuildFoundation("chat_abcd");
     expect(sent.queries[0]).toContain("c.id = $");
