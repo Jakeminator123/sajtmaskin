@@ -218,3 +218,30 @@ describe("renderExistingRoutePagesBlock", () => {
     ).toEqual([]);
   });
 });
+
+// Ägarbeslut 2026-12-10: en vald sida plus de sidor funktionen kräver.
+describe("renderRoutePlanBlock — one chosen page plus function pages", () => {
+  it("puts the content on / and builds the required route as a function page", () => {
+    const lines = renderRoutePlanBlock({
+      routePlan: {
+        provenance: { primarySource: "brief", sources: ["brief", "scaffold"] },
+        siteType: "brochure",
+        reason: "fixture",
+        explicitPageCount: 1,
+        routes: [
+          { path: "/", name: "Hem", intent: "Start", required: true },
+          { path: "/login", name: "Logga in", intent: "Login", required: true },
+        ],
+      },
+      buildSpec: null,
+      isFollowUp: false,
+      chatId: "chat_one_page",
+      userPrompt: "create page",
+      resolvedScaffold: null,
+    });
+
+    const output = lines.join("\n");
+    expect(output).toContain("**One page plus function pages:**");
+    expect(output).not.toContain("Do not collapse this into a single long landing page");
+  });
+});

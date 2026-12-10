@@ -61,6 +61,7 @@ vi.mock("@/lib/utils/debug", () => ({
 
 import { ChangeNotAppliedError, PartialFileOutputError } from "@/lib/gen/stream/finalize-version/errors";
 import { createCommitCreditsOnce } from "@/lib/api/engine/chats/credits-handler";
+import { OUR_FAULT_LOG_PREFIX } from "@/lib/db/chat-repository/generation-logs";
 import { createOwnEngineGenerationStream } from "./generation-stream";
 import { runOwnEngineStreamPostFinalize } from "./generation-stream-post-finalize";
 import { devLogAppend } from "@/lib/logging/dev-log";
@@ -1282,6 +1283,130 @@ describe("createOwnEngineGenerationStream (golden SSE)", () => {
     expect(loggedModel).toBe("gpt-5.4");
     expect(success).toBe(false);
     expect(String(message)).toContain("invalid_api_key");
+    // Jakobs beslut 2026-12-10: the campaign's failed attempts skip our faults.
+    expect(String(message).startsWith(OUR_FAULT_LOG_PREFIX)).toBe(true);
+  });
+
+  // Jakobs beslut 2026-12-10: spärren räknar bara kundens egna misslyckanden.
+  // The stream marks a turn that failed because of us once; the customer's own
+  // failures and the pipeline's diagnoses of the model's answer stay unmarked.
+  describe("marks a turn that failed because of us for the campaign guard", () => {
+    const ourFaultRows = () => logGenerationMock.mock.calls
+      .filter((call) => String(call[5] ?? "").startsWith(OUR_FAULT_LOG_PREFIX));
+
+    it.each([
+      ["a spent quota", { message: "Quota", code: "insufficient_quota" }],
+      ["a provider timeout", { message: "Gateway timeout", status: 504 }],
+      ["a capacity response", { message: "Overloaded", code: "rate_limit_exceeded" }],
+    ])("%s", async (_label, error) => {
+      await collectSseEvents(createOwnEngineGenerationStream(providerFaultParams("chat_ours", error)));
+      expect(ourFaultRows()).toHaveLength(1);
+      expect(ourFaultRows()[0]?.[0]).toBe("chat_ours");
+    });
+
+    /** A Postgres error as node-postgres throws it: a SQLSTATE `code` and a `severity`. */
+    const dbError = () => Object.assign(new Error("terminating connection due to administrator command"), {
+      code: "57P01",
+      severity: "FATAL",
+    });
+    /** Undici's network failure: `fetch failed` with the socket error as `cause`. */
+    const networkError = () => Object.assign(new TypeError("fetch failed"), {
+      cause: Object.assign(new Error("read ECONNRESET"), { code: "ECONNRESET" }),
+    });
+    /** Drizzle's wrapper around the driver's error. */
+    const drizzleError = () => Object.assign(new Error("Failed query: insert into engine_versions"), {
+      name: "DrizzleQueryError",
+      cause: dbError(),
+    });
+
+    it.each([
+      ["a database error", dbError],
+      ["a network error", networkError],
+      ["a failed query", drizzleError],
+    ])("%s thrown in the stream", async (_label, makeError) => {
+      const error = makeError();
+      await collectSseEvents(createOwnEngineGenerationStream({
+        ...providerFaultParams("chat_our_infra", {}),
+        pipelineStream: new ReadableStream({ start(controller) { controller.error(error); } }),
+      }));
+      expect(ourFaultRows()).toHaveLength(1);
+      expect(String(ourFaultRows()[0]?.[5])).toBe(`${OUR_FAULT_LOG_PREFIX}Engine streaming failed`);
+      expect(String(ourFaultRows()[0]?.[5])).not.toMatch(/Failed query|57P01|ECONNRESET/);
+    });
+
+    /** The model answered and finalize threw; the fallback flush runs finalize once more. */
+    function finalizeParams(chatId: string) {
+      return {
+        ...providerFaultParams(chatId, {}),
+        pipelineStream: pipelineStreamFromSsePayload(
+          formatSSEEvent("content", { text: "generated output" }) + formatSSEEvent("done", {}),
+        ),
+      };
+    }
+    const registryRefusal = () => new Error("Det valda registerblocket kunde inte verifieras i resultatfilerna.");
+    const dossierRefusal = () => new Error("[dossiers] post-removal-verbatim-mutation: cross-file repair mutated canonical bytes for x:y");
+
+    it("a database error thrown by finalize, also when the fallback throws it again", async () => {
+      finalizeAndSaveVersionMock.mockRejectedValueOnce(dbError()).mockRejectedValueOnce(dbError());
+      await collectSseEvents(createOwnEngineGenerationStream(finalizeParams("chat_finalize_db")));
+      expect(finalizeAndSaveVersionMock).toHaveBeenCalledTimes(2);
+      expect(ourFaultRows()).toHaveLength(1);
+    });
+
+    it("once for a partial version saved after finalize threw a database error", async () => {
+      finalizeAndSaveVersionMock.mockRejectedValueOnce(dbError());
+      await collectSseEvents(createOwnEngineGenerationStream(finalizeParams("chat_finalize_db_partial")));
+      expect(finalizeAndSaveVersionMock).toHaveBeenCalledTimes(2);
+      expect(ourFaultRows()).toHaveLength(1);
+    });
+
+    it.each([
+      ["the registry block", registryRefusal],
+      ["the dossier bytes", dossierRefusal],
+    ])("not when finalize refuses the model's answer (%s), also when the fallback throws it again", async (_label, refusal) => {
+      finalizeAndSaveVersionMock.mockRejectedValueOnce(refusal()).mockRejectedValueOnce(refusal());
+      await collectSseEvents(createOwnEngineGenerationStream(finalizeParams("chat_finalize_refused")));
+      expect(finalizeAndSaveVersionMock).toHaveBeenCalledTimes(2);
+      expect(ourFaultRows()).toHaveLength(0);
+    });
+
+    it("not for a partial version saved after finalize refused the model's answer", async () => {
+      finalizeAndSaveVersionMock.mockRejectedValueOnce(registryRefusal());
+      await collectSseEvents(createOwnEngineGenerationStream(finalizeParams("chat_finalize_refused_partial")));
+      expect(finalizeAndSaveVersionMock).toHaveBeenCalledTimes(2);
+      expect(ourFaultRows()).toHaveLength(0);
+    });
+
+    it("not for a bug in our code that is no infrastructure fault", async () => {
+      const error = new TypeError("Cannot read properties of undefined (reading 'path')");
+      await collectSseEvents(createOwnEngineGenerationStream({
+        ...providerFaultParams("chat_plain_bug", {}),
+        pipelineStream: new ReadableStream({ start(controller) { controller.error(error); } }),
+      }));
+      expect(ourFaultRows()).toHaveLength(0);
+    });
+
+    it("once for a partial version saved after a provider fault", async () => {
+      await collectSseEvents(createOwnEngineGenerationStream({
+        ...providerFaultParams("chat_partial_ours", {}),
+        pipelineStream: pipelineStreamFromSsePayload(
+          formatSSEEvent("content", { text: "generated output" }) +
+            formatSSEEvent("error", { message: "Upstream 502", status: 502, providerFault: true }),
+        ),
+      }));
+      expect(finalizeAndSaveVersionMock).toHaveBeenCalledTimes(1);
+      expect(ourFaultRows()).toHaveLength(1);
+    });
+
+    it.each([
+      ["too long a prompt", { message: "Too long", code: "context_length_exceeded" }],
+      ["a truncated answer", { message: "Truncated", code: "output_truncated" }],
+      ["a silent model", { message: "Model produced no text events (silent output)." }],
+      ["an aborted model answer", { message: "Modellens svar avbröts innan någon kod kom fram." }],
+    ])("not for %s", async (_label, error) => {
+      await collectSseEvents(createOwnEngineGenerationStream(providerFaultParams("chat_customer", error)));
+      expect(ourFaultRows()).toHaveLength(0);
+    });
   });
 
   it("does not expose raw pipeline diagnostics in public SSE or dev logs", async () => {

@@ -2,7 +2,9 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
+  ALINA_INIT_ROUTE,
   OPENCLAW_LANE_PRICE_MODELS,
+  openClawRouteAllowsFast,
   resetOpenClawModelRoutingFlagWarning,
   resolveOpenClawModelRoute,
   resolveOpenClawModelRoutingFlag,
@@ -93,5 +95,23 @@ describe("OPENCLAW_LANE_PRICE_MODELS (H23)", () => {
       balanced: primary("OPENCLAW_MODEL_BALANCED"),
       fast: primary("OPENCLAW_MODEL_FAST"),
     });
+  });
+});
+
+describe("openClawRouteAllowsFast (Fast bara för korta svar, 2026-12-10)", () => {
+  it.each([
+    [{ enabled: true, surface: "chat", routingIntent: "greeting" }, true],
+    [{ enabled: true, surface: "chat", routingIntent: "general" }, true],
+    [{ enabled: true, surface: "chat", routingIntent: "general", codeContextMode: "manifest" }, false],
+    [{ enabled: true, surface: "chat", routingIntent: "review" }, false],
+    [{ enabled: true, surface: "chat", routingIntent: "general", turnNeed: "change", canAct: true }, false],
+    [{ enabled: true, surface: "chat", routingIntent: "general", codeContextMode: "full" }, false],
+    [{ enabled: false, surface: "chat", routingIntent: "greeting" }, false],
+  ] as const)("%o → Fast %s", (input, allowed) => {
+    expect(openClawRouteAllowsFast(resolveOpenClawModelRoute(input))).toBe(allowed);
+  });
+
+  it("never allows Fast on Alina's own profile", () => {
+    expect(openClawRouteAllowsFast(ALINA_INIT_ROUTE)).toBe(false);
   });
 });

@@ -89,7 +89,7 @@ interface GeneratedConfig {
       utilityModel: string;
       skipBootstrap: boolean;
       skills: string[];
-      models: Record<string, { agentRuntime?: { id: string }; params?: { thinking: string } }>;
+      models: Record<string, { agentRuntime?: { id: string }; params?: { thinking?: string; serviceTier?: string } }>;
     };
     entries: Record<string, {
       workspace: string;
@@ -294,6 +294,34 @@ describe.skipIf(!shell)("docker-entrypoint.sh config generation", { timeout: 30_
     expect(alina.workspace).not.toBe(config.agents.entries.sajtagenten.workspace);
     expect(alina.agentDir).not.toBe(config.agents.entries.sajtagenten.agentDir);
     expect(alina.model).toEqual(config.agents.defaults.model);
+  });
+
+  // A call without service_tier runs on the OpenAI project's setting, which
+  // has served Fast at twice the standard price (2026-12-09). Every OpenAI
+  // model therefore names its tier; only the paid per-request Fast route
+  // (`/v1/chat/completions/fast`) overrides it with priority inside OpenClaw.
+  it("sends every OpenAI model on the standard tier by default", () => {
+    const models = bootAndReadConfig({}).agents.defaults.models;
+    expect(Object.keys(models).length).toBeGreaterThan(0);
+    for (const [model, settings] of Object.entries(models)) {
+      expect({ model, tier: settings.params?.serviceTier }).toEqual({ model, tier: "default" });
+    }
+    // The fast lane keeps its thinking level next to the tier.
+    expect(models["openai/gpt-6.2-sol"].params).toEqual({ serviceTier: "default", thinking: "low" });
+  });
+
+  it("follows OPENAI_SERVICE_TIER like the app and ignores an invalid value", () => {
+    const tiers = (env: Record<string, string>) =>
+      [...new Set(Object.values(bootAndReadConfig(env).agents.defaults.models)
+        .map((settings) => settings.params?.serviceTier))];
+    expect(tiers({ OPENAI_SERVICE_TIER: " Flex " })).toEqual(["flex"]);
+    expect(tiers({ OPENAI_SERVICE_TIER: "fast" })).toEqual(["default"]);
+  });
+
+  it("leaves a non-OpenAI model without an OpenAI tier", () => {
+    const models = bootAndReadConfig({ OPENCLAW_MODEL_FAST_FALLBACK: "anthropic/claude-test" }).agents.defaults.models;
+    expect(models["anthropic/claude-test"].params?.serviceTier).toBeUndefined();
+    expect(models["openai/gpt-6.2-astra"].params?.serviceTier).toBe("default");
   });
 
   it("enforces bounded session retention on the persistent disk", () => {

@@ -238,6 +238,12 @@ startsidan, och byggets underlag säger samma sak, så att taket inte skär bort
 en vald del. Första bygget följer byggarens Auto (ägarbeslut 2026-12-10): inget
 sidantal skickas, så scaffoldens obligatoriska sidor (till exempel `/login`)
 får byggas över taket.
+Under delarna finns rutan «Bara en sida, som utkastet» (2026-12-10, Jakobs idé
+med koordinatorns förval): urkryssad gäller byggarens Auto. Ikryssad skickas
+`start.onePage: true`, sparas i `extra_data.quickStart.onePage` och når första
+bygget som byggarens eget strikta sidantal 1 (`pageCountHint`), med ruttplanens
+regler för strikt sidantal; planen säger då att alla delar blir avsnitt på en
+sida.
 Medan byggaren öppnas visar sidan en överlämning med planen och att första
 versionen är en ren startpunkt. Källa: `src/lib/kostnadsfri/alina-plan.ts`.
 Alinas bild på kuben är en liten stillbild (`public/images/alina-portratt.webp`),
@@ -262,6 +268,19 @@ gratisplats: avbrutna och misslyckade byggen, en version som lämnade tillbaka
 platsen, men också svar på en integrationsfråga och betalda turer. Skyddet kan
 alltså ta slut på gratisändringarna tidigare, men det stoppar aldrig ett betalt
 bygge. En version som väntar på verifiering håller sin plats och räknas inte.
+En tur som misslyckades på grund av oss räknas varken mot de tre försöken eller
+mot dygnstaket (Jakobs beslut 2026-12-10). Det gäller leverantörsfel, slut
+kvot, timeout och kapacitetssvar (`providerFault`) och fel i vår infrastruktur:
+databas- och nätverksfel (`isOurFault` och `isInfrastructureError` i
+`provider-error-messages.ts`). Strömmen märker en sådan tur
+med en misslyckad rad i `engine_generation_logs` som börjar med
+`OUR_FAULT_LOG_PREFIX`, och båda räknarna drar av de raderna. Kundens egna
+misslyckanden räknas som förut: för lång beställning, avklippt svar, en modell
+som inte svarade, en avbruten tur, en version som lämnade tillbaka platsen och
+ett fel där finalize underkänner modellens svar (till exempel ett byggblock som
+inte kunde verifieras i resultatfilerna), också när en delversion sparas efteråt.
+Ett annat undantag i vår kod som inte är databas eller nätverk räknas också som
+kundens tur.
 Gratis gäller bara Låg, Mellan och Hög, och sedan 2026-12-07 på alla vägar:
 kreditgrinden skickar körningens nivå till kampanjpolicyn, och i en byggare från
 mejlets direktlänk lämnar uppföljningsströmmen dessutom kampanjen utanför

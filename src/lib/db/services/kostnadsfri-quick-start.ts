@@ -269,5 +269,6 @@ export async function readCampaignFirstBuildInput(input: {
     answers: record?.answers ?? [],
     sections: record?.sections ?? [],
     style: record?.style,
+    ...(record?.onePage ? { onePage: true as const } : {}),
   };
 }

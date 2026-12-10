@@ -119,8 +119,42 @@ function canonicalizeSoleInitEquivalentPaths(
 
 /** Absolute brake: required is most protected (trimmed last). */
 const ABSOLUTE_CEILING_TRIM_ORDER = ["guessed", "brief", "named", "required"] as const;
-/** Explicit page count: named is most protected (trimmed last). */
-const EXPLICIT_COUNT_TRIM_ORDER = ["guessed", "brief", "required", "named"] as const;
+/**
+ * Explicit page count (ägarbeslut 2026-12-10): required scaffold routes sit on
+ * top of the count and are never trimmed here, so named is trimmed last.
+ */
+const EXPLICIT_COUNT_TRIM_ORDER = ["guessed", "brief", "named"] as const;
+
+/** Appended to the intent of a required scaffold route kept above an explicit page count. */
+const FUNCTION_PAGE_INTENT =
+  "The customer chose a page count; this page comes on top because the site's function requires it. Keep it focused on that function.";
+
+/**
+ * Ägarbeslut 2026-12-10: an explicit page count counts the customer's own
+ * pages. A route the scaffold's function requires (auth-pages `/login`,
+ * ecommerce `/products`) comes on top of it. Feature exclusions still win.
+ */
+function collectCountExemptPaths(
+  buildIntent: BuildIntent,
+  resolvedScaffold: ScaffoldManifest | null,
+  excludedPaths: ReadonlySet<string> | undefined,
+): Set<string> {
+  return new Set(
+    [...collectScaffoldRequiredPaths(buildIntent, resolvedScaffold)]
+      .filter((path) => path !== "/" && !excludedPaths?.has(path)),
+  );
+}
+
+function markFunctionPages(routes: PlannedRoute[], exemptPaths: ReadonlySet<string>): number {
+  let marked = 0;
+  for (let i = 0; i < routes.length; i += 1) {
+    const route = routes[i]!;
+    if (!exemptPaths.has(normalizeRoutePath(route.path)) || !countsTowardPageCeiling(route.path)) continue;
+    routes[i] = { ...route, intent: `${route.intent} ${FUNCTION_PAGE_INTENT}` };
+    marked += 1;
+  }
+  return marked;
+}
 
 function classifyCeilingTrim(
   route: PlannedRoute,
@@ -129,7 +163,6 @@ function classifyCeilingTrim(
   namedNames: Set<string>,
   scaffoldRequiredPaths: Set<string>,
   briefRoutePaths: Set<string>,
-  trimOrder: readonly CeilingTrimClass[],
 ): CeilingTrimClass {
   const path = normalizeRoutePath(route.path);
   if (path === "/" || frozenRoutePaths.has(path)) return "keep";
@@ -142,13 +175,13 @@ function classifyCeilingTrim(
   if (briefRoutePaths.has(path)) matches.push("brief");
   if (matches.length === 0) return "guessed";
 
-  // Among matching classes, pick the one trimmed last in the active order
-  // (= most protected). Named+required therefore becomes required at the
-  // absolute brake and named under an explicit page count.
+  // Among matching classes, pick the most protected one. Named+required is
+  // therefore required: kept at the absolute brake and on top of an explicit
+  // page count.
   let best: CeilingTrimClass = matches[0]!;
   let bestIdx = -1;
   for (const cls of matches) {
-    const idx = trimOrder.indexOf(cls);
+    const idx = (ABSOLUTE_CEILING_TRIM_ORDER as readonly CeilingTrimClass[]).indexOf(cls);
     if (idx > bestIdx) {
       bestIdx = idx;
       best = cls;
@@ -446,12 +479,20 @@ export function buildRoutePlan(params: {
     requestedExplicitPageCount !== null && !useFollowUpFreeze
       ? Math.min(requestedExplicitPageCount, MAX_ROUTES_PER_GENERATION)
       : requestedExplicitPageCount;
+  // Required scaffold routes come on top of an explicit init page count and
+  // never count toward it (ägarbeslut 2026-12-10).
+  const countExemptPaths =
+    !useFollowUpFreeze && earlyExplicitPageCount !== null
+      ? collectCountExemptPaths(buildIntent, resolvedScaffold, excludedFeatureRoutePaths)
+      : new Set<string>();
+  const countsTowardExplicitCount = (route: PlannedRoute): boolean =>
+    !countExemptPaths.has(normalizeRoutePath(route.path));
   const pathsBeforeScaffoldDefaults = new Set(
     routes.map((route) => normalizeRoutePath(route.path)),
   );
   const skipScaffoldDefaults =
     earlyExplicitPageCount !== null &&
-    countCeilingRoutes(routes) >= earlyExplicitPageCount;
+    countCeilingRoutes(routes, countsTowardExplicitCount) >= earlyExplicitPageCount;
   if (!useFollowUpFreeze && !skipScaffoldDefaults) {
     // A home-only brief describes the main screen. Once the brief or customer
     // specifies other destinations, keep optional demo routes out of that plan.
@@ -460,6 +501,9 @@ export function buildRoutePlan(params: {
       explicitNamedPages.length > 0
     );
     applyScaffoldDefaults(buildIntent, resolvedScaffold, routes, excludedFeatureRoutePaths, !workspaceHasPagePlan);
+  } else if (!useFollowUpFreeze) {
+    // The count is already met: only the routes the scaffold requires join.
+    applyScaffoldDefaults(buildIntent, resolvedScaffold, routes, excludedFeatureRoutePaths, false);
   }
   const scaffoldAddedPaths = new Set(
     routes
@@ -482,26 +526,28 @@ export function buildRoutePlan(params: {
   // per-round ceiling below trims whatever is still over the stricter of the cap
   // and the ceiling, brief or not.
   let trimmedRouteCount = 0;
+  const explicitCountScore = (): number => countCeilingRoutes(routes, countsTowardExplicitCount);
   if (
     !useFollowUpFreeze &&
     earlyExplicitPageCount !== null &&
-    countCeilingRoutes(routes) > earlyExplicitPageCount
+    explicitCountScore() > earlyExplicitPageCount
   ) {
     for (
       let i = routes.length - 1;
-      i >= 0 && countCeilingRoutes(routes) > earlyExplicitPageCount;
+      i >= 0 && explicitCountScore() > earlyExplicitPageCount;
       i -= 1
     ) {
       const candidate = routes[i]!;
       if (!countsTowardPageCeiling(candidate.path)) continue;
       if (candidate.required) continue;
+      if (!countsTowardExplicitCount(candidate)) continue;
       if (normalizeRoutePath(candidate.path) === "/") continue;
       routes.splice(i, 1);
       trimmedRouteCount += 1;
     }
     for (
       let i = routes.length - 1;
-      i >= 0 && countCeilingRoutes(routes) > earlyExplicitPageCount;
+      i >= 0 && explicitCountScore() > earlyExplicitPageCount;
       i -= 1
     ) {
       const candidate = routes[i]!;
@@ -509,6 +555,7 @@ export function buildRoutePlan(params: {
       if (!countsTowardPageCeiling(normalizedPath)) continue;
       if (normalizedPath === "/") continue;
       if (briefRoutePaths.has(normalizedPath)) continue;
+      if (countExemptPaths.has(normalizedPath)) continue;
       routes.splice(i, 1);
       trimmedRouteCount += 1;
     }
@@ -536,11 +583,11 @@ export function buildRoutePlan(params: {
   // so the least user-driven routes go first. Unnamed brief pages are still
   // trimmed at the soft ceiling. Init rounds keep prompt-named pages and required
   // scaffold companions above 4, then cut at ABSOLUTE_MAX_ROUTES_PER_GENERATION
-  // (guessed → brief → named → required). An explicit lower count still wins and
-  // cuts required BEFORE named. A route that matches several classes is
-  // classified as the match trimmed last in the active order (= most protected),
-  // so named+required stays required at the absolute brake and named under an
-  // explicit page count — see both branches below.
+  // (guessed → brief → named → required). An explicit lower count still wins
+  // over guessed, brief and named pages (in that order), but required scaffold
+  // routes sit on top of it and are never cut there (ägarbeslut 2026-12-10). A
+  // route that matches several classes is classified as its most protected
+  // match, so named+required is required in both branches below.
   const effectiveRouteCeiling =
     !useFollowUpFreeze && earlyExplicitPageCount !== null
       ? Math.min(MAX_ROUTES_PER_GENERATION, earlyExplicitPageCount)
@@ -558,9 +605,6 @@ export function buildRoutePlan(params: {
     !useFollowUpFreeze &&
     (earlyExplicitPageCount === null ||
       earlyExplicitPageCount >= MAX_ROUTES_PER_GENERATION);
-  const trimOrder = allowCeilingExemptions
-    ? ABSOLUTE_CEILING_TRIM_ORDER
-    : EXPLICIT_COUNT_TRIM_ORDER;
   const classify = (route: PlannedRoute): CeilingTrimClass => {
     // Level 3 is not a ceiling class — leave classifyCeilingTrim's
     // named/required/brief/guessed semantics untouched.
@@ -572,7 +616,6 @@ export function buildRoutePlan(params: {
       namedNames,
       scaffoldRequiredPaths,
       briefRoutePaths,
-      trimOrder,
     );
   };
   const totalScore = (current: PlannedRoute[]): number =>
@@ -633,16 +676,23 @@ export function buildRoutePlan(params: {
       }
     }
   } else {
+    // Required scaffold routes neither count toward the explicit count nor
+    // get trimmed by it.
+    const countedScore = (current: PlannedRoute[]): number =>
+      countCeilingRoutes(current, (route) => classify(route) !== "required");
     for (const cls of EXPLICIT_COUNT_TRIM_ORDER) {
       ceilingTrimmedCount += trimRoutesOverCeiling(
         routes,
         effectiveRouteCeiling,
         new Set([cls]),
         classify,
-        totalScore,
+        countedScore,
       );
     }
   }
+  const functionPageCount = allowCeilingExemptions || useFollowUpFreeze
+    ? 0
+    : markFunctionPages(routes, countExemptPaths);
   const ceilingRouteCount = countCeilingRoutes(routes);
   const retainedAboveSoftCeiling =
     allowCeilingExemptions && ceilingRouteCount > MAX_ROUTES_PER_GENERATION
@@ -662,7 +712,7 @@ export function buildRoutePlan(params: {
   const explicitPageCount = earlyExplicitPageCount;
   const explicitPageCountActive =
     explicitPageCount !== null &&
-    explicitPageCount > ceilingRouteCount &&
+    explicitPageCount > countCeilingRoutes(routes, countsTowardExplicitCount) &&
     !useFollowUpFreeze;
   const explicitPageCountTrimmed = trimmedRouteCount > 0;
 
@@ -686,7 +736,15 @@ export function buildRoutePlan(params: {
       ? "Prompt analysis suggests a multi-route build; keep real App Router pages instead of collapsing everything into one page."
       : "Prompt analysis suggests a compact default route structure unless the model has strong evidence to add more pages.";
 
+  const functionPageReason = functionPageCount > 0
+    ? ` Kept ${functionPageCount} route(s) on top of the chosen ${explicitPageCount} page(s) because the site's function requires them; build them as focused function pages and put all other requested content on the chosen page(s).`
+    : "";
   const reason = (() => {
+    if (functionPageReason) {
+      return ceilingTrimmedCount > 0
+        ? `${baseReason} Page count of ${effectiveRouteCeiling} applied: trimmed ${ceilingTrimmedCount} route(s).${functionPageReason}`
+        : `${baseReason}${functionPageReason}`;
+    }
     if (absoluteCeilingApplied && ceilingTrimmedCount > 0) {
       return `${baseReason} Per-round page ceiling of ${effectiveRouteCeiling} waived for explicitly named or required routes; absolute ceiling of ${ABSOLUTE_MAX_ROUTES_PER_GENERATION} applied: trimmed ${ceilingTrimmedCount} route(s). Remaining pages can be added in a later round.`;
     }
@@ -711,7 +769,7 @@ export function buildRoutePlan(params: {
     siteType: inferSiteType(buildIntent, effectiveRouteCount, productWorkspace),
     reason,
     routes,
-    ...(explicitPageCount !== null && (explicitPageCountActive || explicitPageCountTrimmed)
+    ...(explicitPageCount !== null && (explicitPageCountActive || explicitPageCountTrimmed || functionPageCount > 0)
       ? { explicitPageCount }
       : {}),
   };

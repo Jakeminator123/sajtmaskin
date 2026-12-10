@@ -63,6 +63,18 @@ function parsePositiveInt(name, value) {
   return Number(trimmed);
 }
 
+// A call without service_tier runs on the OpenAI project's own setting
+// (`auto`), which has served Fast at twice the standard price. Same env and
+// values as the app (`src/lib/openai/service-tier.ts`); missing or anything
+// else is `default`. OpenClaw sends it as an inherited default: the paid
+// per-request Fast route still asks for `priority` on that run.
+const OPENAI_SERVICE_TIERS = ["default", "auto", "flex", "priority"];
+function parseOpenAIServiceTier(value) {
+  const tier = value.trim().toLowerCase();
+  return OPENAI_SERVICE_TIERS.includes(tier) ? tier : "default";
+}
+const openAIServiceTier = parseOpenAIServiceTier(env("OPENAI_SERVICE_TIER"));
+
 const targetUrl = parseHttpUrl(
   "SAJTAGENT_TARGET_SITE_URL",
   env("SAJTAGENT_TARGET_SITE_URL", "http://localhost:3000"),
@@ -107,14 +119,21 @@ const allModels = unique([
   ...fast.fallbacks,
 ]);
 const modelSettings = Object.fromEntries(
-  allModels.map((model) => [
-    model,
-    {
-      // Keep OpenAI lanes on the built-in tools policy and API-key Responses route.
-      ...(model.startsWith("openai/") ? { agentRuntime: { id: "openclaw" } } : {}),
-      ...(model === fast.primary ? { params: { thinking: "low" } } : {}),
-    },
-  ]),
+  allModels.map((model) => {
+    const openAI = model.startsWith("openai/");
+    const params = {
+      ...(openAI ? { serviceTier: openAIServiceTier } : {}),
+      ...(model === fast.primary ? { thinking: "low" } : {}),
+    };
+    return [
+      model,
+      {
+        // Keep OpenAI lanes on the built-in tools policy and API-key Responses route.
+        ...(openAI ? { agentRuntime: { id: "openclaw" } } : {}),
+        ...(Object.keys(params).length ? { params } : {}),
+      },
+    ];
+  }),
 );
 const workspace = path.join(openClawDir, "workspace-sajtagenten");
 
@@ -231,5 +250,6 @@ process.stdout.write(
   `[entrypoint] Config written — agents=${Object.keys(config.agents.entries).join(",")}, ` +
     `models=${strong.primary}|${balanced.primary}|${fast.primary}, ` +
     `heartbeat=${config.agents.defaults.heartbeat.every}, ` +
+    `openaiServiceTier=${openAIServiceTier}, ` +
     `maxConcurrent=${config.agents.defaults.maxConcurrent}\n`,
 );

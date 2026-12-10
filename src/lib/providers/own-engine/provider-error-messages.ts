@@ -235,3 +235,54 @@ export function classifyProviderError(
   }
   return { userMessage: fallback, code, permanent: false, providerFault: false };
 }
+
+/** Node and undici socket codes: the network between us and a service failed. */
+const NETWORK_ERROR_CODES = new Set([
+  "ECONNRESET",
+  "ECONNREFUSED",
+  "ECONNABORTED",
+  "ETIMEDOUT",
+  "ENOTFOUND",
+  "EAI_AGAIN",
+  "EPIPE",
+  "EHOSTUNREACH",
+  "ENETUNREACH",
+  "UND_ERR_SOCKET",
+  "UND_ERR_CONNECT_TIMEOUT",
+  "UND_ERR_HEADERS_TIMEOUT",
+  "UND_ERR_BODY_TIMEOUT",
+]);
+/** Error names of the database layer and of the AI SDK's transport. */
+const INFRASTRUCTURE_ERROR_NAMES = new Set(["DrizzleQueryError", "APIConnectionError", "APIConnectionTimeoutError"]);
+const SQLSTATE = /^[0-9A-Z]{5}$/;
+
+/**
+ * True when the error, or one of its causes, comes from our infrastructure:
+ * a Postgres error (node-postgres sets a SQLSTATE `code` and a `severity`),
+ * Drizzle's query wrapper, an unconfigured database, or a network failure.
+ * A plain `Error` is never infrastructure: finalize throws those when it
+ * refuses the model's answer (`runner.ts`, `finalize-merge.ts`).
+ */
+export function isInfrastructureError(err: unknown): boolean {
+  return errorChain(err).some((node) => {
+    const e = node as { code?: unknown; severity?: unknown; name?: unknown; message?: unknown };
+    if (typeof e.code === "string" && NETWORK_ERROR_CODES.has(e.code)) return true;
+    if (typeof e.code === "string" && SQLSTATE.test(e.code) && typeof e.severity === "string") return true;
+    if (typeof e.name === "string" && INFRASTRUCTURE_ERROR_NAMES.has(e.name)) return true;
+    if (typeof e.message !== "string") return false;
+    return (e.name === "TypeError" && e.message === "fetch failed") || e.message.startsWith("Database not configured.");
+  });
+}
+
+/**
+ * A turn that failed because of us, not the customer (Jakobs beslut
+ * 2026-12-10): a provider fault in the catalog (`providerFault`: our account,
+ * quota, a capacity or timeout response) or an infrastructure error
+ * ({@link isInfrastructureError}: database, network). Everything else is the
+ * customer's turn, like a silent model: catalog rows without `providerFault`
+ * (too long a prompt, a truncated answer, too large an upload) and errors where
+ * finalize refuses the model's answer, which cost a whole generation.
+ */
+export function isOurFault(err: unknown, classified: ProviderErrorClassification): boolean {
+  return classified.providerFault || isInfrastructureError(err);
+}
