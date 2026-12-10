@@ -19,7 +19,8 @@ import { withRateLimit } from "@/lib/rate-limit";
  * vägen spåras inte mer än förut. Mejl-id:t är aktiveringsmejlets, ur
  * inbjudans serverägda markör, aldrig ur något webbläsaren skickar.
  *
- * Svarar 204 utan kropp; 403 när beviset saknas.
+ * Svarar 204 utan kropp; 403 när beviset saknas; 503 när kontot eller inbjudan
+ * inte kan läsas eller loggen inte kan skrivas.
  */
 
 const headers = { "Cache-Control": "private, no-store", "X-Robots-Tag": "noindex, nofollow" };
@@ -43,11 +44,23 @@ export async function POST(request: NextRequest) {
     const parsed = builderFunnelBatchSchema.safeParse(json);
     if (!parsed.success) return status(400);
 
-    const user = await getCurrentUser(request).catch(() => null);
+    let user: Awaited<ReturnType<typeof getCurrentUser>>;
+    try {
+      user = await getCurrentUser(request);
+    } catch {
+      console.error("[kostnadsfri/steg] Kunde inte läsa kontot");
+      return status(503);
+    }
     if (!user || !isUnclaimedCampaignAccount(user)) return status(403);
     const receipt = readSignedKostnadsfriCampaignReceipt(request.cookies.get(KOSTNADSFRI_CAMPAIGN_COOKIE)?.value);
     if (!receipt || user.email !== kostnadsfriCampaignEmail(receipt.slug)) return status(403);
-    const page = await getKostnadsfriPageBySlug(receipt.slug).catch(() => null);
+    let page: Awaited<ReturnType<typeof getKostnadsfriPageBySlug>>;
+    try {
+      page = await getKostnadsfriPageBySlug(receipt.slug);
+    } catch {
+      console.error("[kostnadsfri/steg] Kunde inte läsa inbjudan");
+      return status(503);
+    }
     const marker = page ? readQuickBuilderCampaignMarker(page.extra_data) : null;
     if (!page || marker?.origin !== "mail") return status(403);
 
