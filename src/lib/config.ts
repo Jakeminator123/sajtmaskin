@@ -422,8 +422,9 @@ export const FEATURES = {
   refuseDossierStubs: isAffirmativeEnvValue(env.SAJTMASKIN_REFUSE_DOSSIER_STUBS),
 
   /**
-   * Etapp B1: en enkel AI-bild (`gpt-image-2`, low) i öppningen när
-   * fotosökningen inte gav något foto. Gäller bara byggen där kunden har
+   * Etapp B1: en AI-bild (`gpt-image-2`, kvalitet och tak i
+   * `AI_OPENING_IMAGE_SETTINGS`) i öppningen när fotosökningen inte gav
+   * något foto, eller när motivet ber om en tecknad eller illustrerad bild. Gäller bara byggen där kunden har
    * «AI-bilder» påslaget. Default OFF; slås på per miljö i Vercel.
    * Se `src/lib/gen/post-process/ai-opening-image.ts`.
    */
@@ -560,6 +561,37 @@ export const FEATURES = {
 
   // Required for asset materialization and shared preview flows
   useVercelBlob: Boolean(env.BLOB_READ_WRITE_TOKEN),
+} as const;
+
+export type AiOpeningImageQuality = "low" | "medium";
+export const AI_OPENING_IMAGE_DEFAULT_QUALITY: AiOpeningImageQuality = "medium";
+export const AI_OPENING_IMAGE_DEFAULT_BUDGET_SEK = 15;
+/** Ett tak över 1 000 kr per sajt är ett skrivfel, inte ett beslut. */
+const AI_OPENING_IMAGE_MAX_BUDGET_SEK = 1_000;
+
+/** `low` eller `medium`; allt annat ger standardvärdet. `high` är inte tillåtet för automatiska bilder. */
+export function readAiOpeningImageQuality(value: string | undefined): AiOpeningImageQuality {
+  const quality = sanitizeEnvString(value)?.toLowerCase();
+  return quality === "low" || quality === "medium" ? quality : AI_OPENING_IMAGE_DEFAULT_QUALITY;
+}
+
+/** Kronor till öre. Tomt, ogiltigt eller utanför 0–1 000 kr ger standardvärdet; 0 stänger av bilderna. */
+export function readAiOpeningImageBudgetOre(value: string | undefined): number {
+  const raw = sanitizeEnvString(value)?.replace(",", ".");
+  const sek = raw ? Number(raw) : Number.NaN;
+  const valid = Number.isFinite(sek) && sek >= 0 && sek <= AI_OPENING_IMAGE_MAX_BUDGET_SEK;
+  return Math.round((valid ? sek : AI_OPENING_IMAGE_DEFAULT_BUDGET_SEK) * 100);
+}
+
+/**
+ * Byggets automatiska AI-bild (etapp B1/BILD 2), bakom `FEATURES.aiOpeningImage`.
+ * - `quality`: OpenAI-kvaliteten. Medium ger «okej» bilder ($0,041 liggande).
+ * - `budgetOre`: tak per sajt i vår kostnad före påslag, summerat ur
+ *   `llm_usage` (fas `image`). Riktade bilder via Skapa media räknas inte.
+ */
+export const AI_OPENING_IMAGE_SETTINGS = {
+  quality: readAiOpeningImageQuality(env.SAJTMASKIN_AI_OPENING_IMAGE_QUALITY),
+  budgetOre: readAiOpeningImageBudgetOre(env.SAJTMASKIN_AI_OPENING_IMAGE_BUDGET_SEK),
 } as const;
 
 /**

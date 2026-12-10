@@ -24,7 +24,7 @@ import {
   type StockPhotoRole,
 } from "./priority-stock-photo";
 import { stockPhotoOrder } from "./stock-photo-exclusions";
-import type { OpeningAiImage } from "./ai-opening-image";
+import { openingImagePreference, type OpeningAiImage, type OpeningAiImageRequest } from "./ai-opening-image";
 
 // Match quoted URLs, unquoted CSS url(), or a static placeholder appended to
 // a single local preview-base variable. Keep the surrounding quotes/parens.
@@ -361,7 +361,27 @@ export async function materializeImages(
           : null;
         const order = priority.role === "hero" && homeFiles && !homeFiles.has(match.file ?? "") ? "" : options.originalPrompt ?? "";
         const search = prioritySearchKeys.has(cacheKey);
-        let selected: SelectedPhoto | null = customer ??
+        // B1/BILD 2: only the opening's photo slot, never in place of a
+        // customer's photo, a named Unsplash id or a trusted source URL.
+        const aiOpeningImage = search && match.opening && !customer && !priority.explicitId && !priority.directUrl
+          ? options.aiOpeningImage : undefined;
+        const preference = openingImagePreference(priority.subject);
+        const askAi = async (reason: OpeningAiImageRequest["reason"]): Promise<SelectedPhoto | null> => {
+          const generated = await aiOpeningImage?.({
+            subject: priority.subject,
+            avoid: [priority.avoid, ...stockPhotoOrder(priority.subject).excluded].filter(Boolean).join(", "),
+            mood: priority.mood,
+            width: priority.width,
+            height: priority.height,
+            style: preference.style,
+            reason,
+          });
+          return generated ? { ...generated, source: "ai-generated" } : null;
+        };
+        // A subject a stock photo cannot give (drawn, illustrated, 3D style, an
+        // explicit AI image) asks for the AI image before the search.
+        const preferred = aiOpeningImage && preference.preferred ? await askAi("preferred") : null;
+        let selected: SelectedPhoto | null = customer ?? preferred ??
           (search ? await resolvePriorityStockPhoto(priority, accessKey, order) : null);
         // The brief's English search for the requested opening subject. It runs
         // only after that subject's own search and verified photos found nothing,
@@ -374,19 +394,9 @@ export async function materializeImages(
             .filter(Boolean).join(", ");
           selected = await resolvePriorityStockPhoto({ ...priority, subject: searchQuery, avoid }, accessKey, order);
         }
-        // B1: only the opening's photo slot, only after the search found
-        // nothing, never in place of a customer's photo or a named Unsplash id.
-        if (!selected && search && match.opening && !customer && !priority.explicitId && !priority.directUrl &&
-            options.aiOpeningImage) {
-          const generated = await options.aiOpeningImage({
-            subject: priority.subject,
-            avoid: [priority.avoid, ...stockPhotoOrder(priority.subject).excluded].filter(Boolean).join(", "),
-            mood: priority.mood,
-            width: priority.width,
-            height: priority.height,
-          });
-          if (generated) selected = { ...generated, source: "ai-generated" };
-        }
+        // After the search found nothing. A preferred image that already failed
+        // is not asked for twice.
+        if (!selected && aiOpeningImage && !preference.preferred) selected = await askAi("missing-photo");
         const binding: PriorityPhotoBinding | undefined = selected ? {
           role: priority.role,
           opening: match.opening,

@@ -53,6 +53,8 @@
     "SAJTMASKIN_F2_PRODUCT_POSTCHECK",
     "SAJTMASKIN_REFUSE_DOSSIER_STUBS",
     "SAJTMASKIN_AI_OPENING_IMAGE",
+    "SAJTMASKIN_AI_OPENING_IMAGE_BUDGET_SEK",
+    "SAJTMASKIN_AI_OPENING_IMAGE_QUALITY",
     "SAJTMASKIN_PREVIEW_PREWARM",
     "SAJTMASKIN_POSTCHECKS_SCHEDULE_ENABLED",
     "SAJTMASKIN_RATE_LIMIT_ALLOW_MEMORY_IN_PROD",
@@ -252,6 +254,8 @@
     "SAJTMASKIN_F2_PRODUCT_POSTCHECK",
     "SAJTMASKIN_REFUSE_DOSSIER_STUBS",
     "SAJTMASKIN_AI_OPENING_IMAGE",
+    "SAJTMASKIN_AI_OPENING_IMAGE_BUDGET_SEK",
+    "SAJTMASKIN_AI_OPENING_IMAGE_QUALITY",
     "SAJTMASKIN_PREVIEW_PREWARM",
     "SAJTMASKIN_LLM_FIXER_TIMEOUT_MS",
     "SAJTMASKIN_LLM_FIXER_TIMEOUT_RETRY_MS",
@@ -548,7 +552,19 @@
       "key": "SAJTMASKIN_AI_OPENING_IMAGE",
       "classification": "optional_runtime",
       "recommendedVercelTargets": ["development", "preview", "production"],
-      "notes": "Etapp B1, default off. When true/1, a build whose opening has a photo slot and whose stock-photo search found nothing gets one simple AI image (OpenAI gpt-image-2, quality low, about $0.005) instead of the striped fallback, at most 2 per finalize. Only for builds with the customer's 'AI-bilder' switch on; needs OPENAI_API_KEY and BLOB_READ_WRITE_TOKEN. The cost is logged in llm_usage (phase image) and so is part of the build price. Enable on preview first. Source: src/lib/gen/post-process/ai-opening-image.ts (FEATURES.aiOpeningImage)."
+      "notes": "Etapp B1, default off. When true/1, a build whose opening has a photo slot and whose stock-photo search found nothing gets an AI image (OpenAI gpt-image-2, quality from SAJTMASKIN_AI_OPENING_IMAGE_QUALITY, default medium, about $0.041) instead of the striped fallback, at most 2 per finalize and within SAJTMASKIN_AI_OPENING_IMAGE_BUDGET_SEK per site. A subject that names a drawn, illustrated or 3D style, or asks for an AI image, gets one even when a photo exists; the customer's photo and a named Unsplash id always win. Only for builds with the customer's 'AI-bilder' switch on; needs OPENAI_API_KEY and BLOB_READ_WRITE_TOKEN. The cost is logged in llm_usage (phase image) and so is part of the build price. Enable on preview first. Source: src/lib/gen/post-process/ai-opening-image.ts (FEATURES.aiOpeningImage)."
+    },
+    {
+      "key": "SAJTMASKIN_AI_OPENING_IMAGE_QUALITY",
+      "classification": "optional_runtime",
+      "recommendedVercelTargets": ["development", "preview", "production"],
+      "notes": "BILD 2. OpenAI quality for the build's automatic AI image: low (about $0.005) or medium (default, about $0.041 landscape, $0.053 square). Anything else, high included, reads as medium. Only read when SAJTMASKIN_AI_OPENING_IMAGE is on. Source: src/lib/config.ts (AI_OPENING_IMAGE_SETTINGS.quality)."
+    },
+    {
+      "key": "SAJTMASKIN_AI_OPENING_IMAGE_BUDGET_SEK",
+      "classification": "optional_runtime",
+      "recommendedVercelTargets": ["development", "preview", "production"],
+      "notes": "BILD 2. Cap in SEK, our cost before markup, for automatic AI images per site (chat), summed from llm_usage phase image. Default 15; 0 turns the images off; empty, invalid or above 1000 reads as 15. When the cap is reached the opening gets the photo or the striped fallback. Images ordered in Skapa media do not count. Source: src/lib/config.ts (AI_OPENING_IMAGE_SETTINGS.budgetOre), src/lib/gen/post-process/ai-opening-image.ts."
     },
     {
       "key": "SAJTMASKIN_PREVIEW_PREWARM",

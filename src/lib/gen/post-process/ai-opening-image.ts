@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { put } from "@vercel/blob";
-import { FEATURES } from "@/lib/config";
+import { AI_OPENING_IMAGE_SETTINGS, FEATURES, type AiOpeningImageQuality } from "@/lib/config";
 import { IMAGE_GENERATION_MIME_TYPE, IMAGE_GENERATION_MODEL, type ImageGenerationFormat } from "@/lib/media/image-generation-contract";
 import { generateOpenAiImage, getImageGenerationCredentials, ImageModerationError } from "@/lib/media/image-generation-provider";
 import { getLlmUsageContext, recordLlmUsage } from "@/lib/observability/llm-usage";
@@ -8,30 +8,51 @@ import { buildBlobPath } from "@/lib/vercel/blob-service";
 import { warnLog } from "@/lib/utils/debug";
 
 /**
- * Etapp B1: en enkel AI-bild i öppningen när fotosökningen inte gav något foto.
+ * Etapp B1 och BILD 2: en AI-bild i öppningen.
  *
  * - Bakom `SAJTMASKIN_AI_OPENING_IMAGE` (av som standard) och kundens reglage
  *   «AI-bilder» (`imageGenerations`).
- * - `gpt-image-2`, kvalitet `low`: $0,005 för liggande och stående, $0,006 för
- *   kvadrat (OpenAI:s bildguide, «Historical output costs», 2026-12-10).
- * - Högst `MAX_AI_OPENING_IMAGES_PER_BUILD` bilder per finalize.
+ * - När: fotosökningen gav inget foto, eller motivet ber om något ett stockfoto
+ *   inte ger (tecknat, illustrerat, 3D-stil, en uttrycklig AI-bild). Kundens
+ *   eget foto och ett namngivet Unsplash-id vinner alltid (materializern).
+ * - `gpt-image-2`, kvalitet i `AI_OPENING_IMAGE_SETTINGS.quality` (medium som
+ *   standard: $0,041 liggande/stående, $0,053 kvadrat; low $0,005/$0,006.
+ *   OpenAI:s bildguide, «Historical output costs», 2026-12-10).
+ * - Tak: högst `MAX_AI_OPENING_IMAGES_PER_BUILD` per finalize, och per sajt
+ *   `AI_OPENING_IMAGE_SETTINGS.budgetOre` i vår kostnad före påslag, summerat
+ *   ur `llm_usage` (fas `image`). Är taket nått blir det foto eller reservyta.
  * - Kostnaden skrivs i `llm_usage` (fas `image`) och ingår därför i byggets
  *   pris. Ingen egen kreditrad.
- * - Ett fel, en nekad beställning eller en tidsgräns ger reservytan som förut.
- * - Bilden ligger i finalizens kritiska väg: högst 45 s för bilden och 15 s
- *   för uppladdningen, gånger två bilder.
+ * - Ett fel, en nekad beställning, en tidsgräns eller ett oläsbart tak ger
+ *   reservytan som förut.
+ * - Bilden ligger i finalizens kritiska väg. Medium liggande tog 25–27 s i tre
+ *   mätningar (2026-12-10), så bilden får 45 s och uppladdningen 15 s.
  */
 export const MAX_AI_OPENING_IMAGES_PER_BUILD = 2;
-export const AI_OPENING_IMAGE_QUALITY = "low";
 export const AI_OPENING_IMAGE_TIMEOUT_MS = 45_000;
 export const AI_OPENING_IMAGE_UPLOAD_TIMEOUT_MS = 15_000;
 
+/** Bildens utdata per kvalitet och format (bildguiden, 2026-12-10), plus prompten. */
+const OUTPUT_COST_MICRO_USD: Record<AiOpeningImageQuality, Record<ImageGenerationFormat, number>> = {
+  low: { landscape: 5_000, portrait: 5_000, square: 6_000 },
+  medium: { landscape: 41_000, portrait: 41_000, square: 53_000 },
+};
+const PROMPT_ALLOWANCE_MICRO_USD = 1_000;
+
+export function estimateOpeningImageCostMicroUsd(quality: AiOpeningImageQuality, format: ImageGenerationFormat): number {
+  return OUTPUT_COST_MICRO_USD[quality][format] + PROMPT_ALLOWANCE_MICRO_USD;
+}
+
+export type OpeningImageStyle = "photo" | "illustrated";
 export type OpeningAiImageRequest = {
   subject: string;
   avoid?: string;
   mood?: string;
   width: number;
   height: number;
+  style?: OpeningImageStyle;
+  /** `preferred`: motivet ber om en AI-bild; `missing-photo`: sökningen missade. */
+  reason?: "preferred" | "missing-photo";
 };
 export type OpeningAiImage = (request: OpeningAiImageRequest) => Promise<{ url: string; query: string } | null>;
 
@@ -42,63 +63,142 @@ export function openingImageFormat(width: number, height: number): ImageGenerati
   return "square";
 }
 
-/** Miljö, föremål och händer. Aldrig ansikten, personer i fokus, text eller märken. */
+const NOT_A_LETTER_BEFORE = "(?<![\\p{L}\\p{N}])";
+const NOT_A_LETTER_AFTER = "(?![\\p{L}\\p{N}])";
+const words = (pattern: string) => new RegExp(NOT_A_LETTER_BEFORE + "(?:" + pattern + ")" + NOT_A_LETTER_AFTER, "iu");
+
+/** Stilar ett stockfoto inte ger. «3D» bara som stil, inte en 3D-skrivare. */
+const ILLUSTRATED_STYLE = words([
+  "illustr\\p{L}*", "tecknad\\p{L}*", "tecknat", "cartoon\\p{L}*", "animerad\\p{L}*", "animerat", "animated", "anime",
+  "akvarell\\p{L}*", "watercolou?r\\p{L}*", "vektorgrafik", "vector (?:art|style|illustration)", "isometri\\p{L}*",
+  "pixel ?art", "claymation", "seriestil", "serieteckning\\p{L}*", "comic(?: book)? style",
+  "3d[- ](?:stil|style|render\\p{L}*|grafik|illustr\\p{L}*|animer\\p{L}*|figur\\p{L}*)", "(?:rendered in|rendrad i) 3d",
+].join("|"));
+/** Motiv som inte finns som foto, eller en uttrycklig beställning av en AI-bild. */
+const NOT_STOCKABLE = words([
+  "ai[- ]?(?:bild\\p{L}*|genererad\\p{L}*|image|generated)", "genererad bild", "generated image",
+  "surreal\\p{L}*", "fantasy", "fantasi(?:bild|värld|landskap)\\p{L}*", "sci-fi", "science fiction",
+].join("|"));
+
+/**
+ * Deterministiskt och utan modellanrop: ber motivet om något ett stockfoto
+ * inte ger? Då får bygget skapa en AI-bild även när sökningen hittar ett foto.
+ */
+export function openingImagePreference(subject: string): { preferred: boolean; style: OpeningImageStyle } {
+  const illustrated = ILLUSTRATED_STYLE.test(subject);
+  return { preferred: illustrated || NOT_STOCKABLE.test(subject), style: illustrated ? "illustrated" : "photo" };
+}
+
+/**
+ * Miljö, föremål och händer. Aldrig ansikten, personer i fokus, text eller
+ * märken. Reglerna står efter motivet och går före det, eftersom briefen kan
+ * styra motivet mot personer («frisör som klipper en kund»).
+ */
 export function buildOpeningImagePrompt(request: OpeningAiImageRequest): string {
   const clean = (value: string | undefined) => (value ?? "").replace(/\s+/g, " ").trim().slice(0, 200);
+  const illustrated = request.style === "illustrated";
   return [
-    "Photorealistic photo for the opening section of a small business website.",
+    illustrated
+      ? "Illustration for the opening section of a small business website, drawn in the visual style the subject names."
+      : "Photorealistic photo for the opening section of a small business website.",
     `Subject: ${clean(request.subject)}.`,
     clean(request.mood) && `Mood: ${clean(request.mood)}.`,
-    "Show the place, objects or hands at work. No faces and no person as the main subject.",
+    "These rules override the subject:",
+    "Show the place, objects or hands at work.",
+    "No faces, no portraits and no person as the main subject. If the subject names people, show their place, tools or hands instead.",
     "No text, letters, signs, logos or brand names anywhere in the image.",
     clean(request.avoid) && `Avoid: ${clean(request.avoid)}.`,
-    "Natural light, calm composition with room for a headline.",
+    illustrated
+      ? "Calm composition with room for a headline."
+      : "Natural light, calm composition with room for a headline.",
   ].filter(Boolean).join(" ");
+}
+
+/** Vad som återstår av sajtens tak, i mikro-USD. `null` när taket inte går att läsa. */
+async function readBudgetLeftMicroUsd(chatId: string): Promise<number | null> {
+  try {
+    // Dynamiskt: `@/lib/db/client` kastar vid import utan databas, och den här
+    // modulen laddas av hela finalize-kedjan.
+    const [{ sumChatImageCostMicroUsd }, { getGenerationBillingSettings }] = await Promise.all([
+      import("@/lib/db/services/llm-usage"),
+      import("@/lib/db/services/generation-billing"),
+    ]);
+    const [spentMicroUsd, settings] = await Promise.all([
+      sumChatImageCostMicroUsd(chatId),
+      getGenerationBillingSettings(),
+    ]);
+    const budgetMicroUsd = Math.floor((AI_OPENING_IMAGE_SETTINGS.budgetOre * 1_000_000) / settings.usdToSekOre);
+    return budgetMicroUsd - spentMicroUsd;
+  } catch {
+    return null;
+  }
 }
 
 /**
  * Returnerar en bildskapare för ett bygge, eller `undefined` när flaggan,
- * reglaget eller nycklarna saknas. Skaparen kastar aldrig.
+ * reglaget, nycklarna eller chatten saknas. Skaparen kastar aldrig.
  */
 export function createOpeningAiImage(input: {
   chatId?: string | null;
   imageGenerations?: boolean;
 }): OpeningAiImage | undefined {
-  if (!FEATURES.aiOpeningImage || input.imageGenerations !== true) return undefined;
+  if (!FEATURES.aiOpeningImage || input.imageGenerations !== true || !input.chatId) return undefined;
   const credentials = getImageGenerationCredentials();
   if (!credentials) return undefined;
+  const chatId = input.chatId;
+  const quality = AI_OPENING_IMAGE_SETTINGS.quality;
   let used = 0;
+  let reservedMicroUsd = 0;
+  let budgetLeft: Promise<number | null> | undefined;
 
   return async (request) => {
     if (used >= MAX_AI_OPENING_IMAGES_PER_BUILD || !request.subject.trim()) return null;
     used += 1;
+    const format = openingImageFormat(request.width, request.height);
+    const estimate = estimateOpeningImageCostMicroUsd(quality, format);
+    budgetLeft ??= readBudgetLeftMicroUsd(chatId);
+    const left = await budgetLeft;
+    if (left === null || left - reservedMicroUsd < estimate) {
+      warnLog("images", "AI opening image skipped, the site's image budget is used up or unreadable", {
+        reason: left === null ? "budget_unreadable" : "budget_reached",
+      });
+      return null;
+    }
+    reservedMicroUsd += estimate;
     const prompt = buildOpeningImagePrompt(request);
-    const owner = getLlmUsageContext().userId ?? input.chatId ?? "build";
+    const owner = getLlmUsageContext().userId ?? chatId;
     const startedAt = Date.now();
     try {
       const image = await generateOpenAiImage(credentials.apiKey, {
         prompt,
-        format: openingImageFormat(request.width, request.height),
-        quality: AI_OPENING_IMAGE_QUALITY,
+        format,
+        quality,
         userId: owner,
         signal: AbortSignal.timeout(AI_OPENING_IMAGE_TIMEOUT_MS),
       });
       // OpenAI har tagit betalt nu, så raden skrivs även om uppladdningen
-      // fallerar: den behövs för avstämningen mot OpenAI. En bild som aldrig
-      // når sidan skrivs med `ok: false`, och den raden räknas inte i kundens
-      // pris (`buildGenerationQuote` hoppar över `ok === false`).
+      // fallerar: den behövs för avstämningen mot OpenAI och för sajtens tak.
+      // En bild som aldrig når sidan skrivs med `ok: false`, och den raden
+      // räknas inte i kundens pris (`buildGenerationQuote` hoppar över
+      // `ok === false`).
       const recordCost = (delivered: boolean) => recordLlmUsage({
         phase: "image",
         model: image.model,
         priceModel: IMAGE_GENERATION_MODEL,
+        chatId,
         usage: { inputTokens: image.usage.inputTokens, outputTokens: image.usage.outputTokens },
         durationMs: Date.now() - startedAt,
         ...(!delivered && { ok: false, errorCode: "blob_put_failed" }),
-        meta: { kind: "opening-fallback", quality: AI_OPENING_IMAGE_QUALITY, delivered },
+        meta: {
+          kind: request.reason === "preferred" ? "opening-preferred" : "opening-fallback",
+          quality,
+          style: request.style ?? "photo",
+          delivered,
+        },
       });
       const digest = createHash("sha256").update(image.bytes).digest("hex").slice(0, 32);
       const path = buildBlobPath("builds", `oppning-${digest}.webp`, {
-        projectId: input.chatId ?? "chat",
+        projectId: chatId,
         category: "ai-images",
       });
       let blob: Awaited<ReturnType<typeof put>>;
