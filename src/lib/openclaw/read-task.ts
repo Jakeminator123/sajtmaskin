@@ -25,12 +25,28 @@ import { buildInspectPointsDataBlock } from "@/lib/builder/focus-point-prompt";
 import { readInspectSvgTarget } from "@/lib/builder/inspect-svg-target";
 
 /**
- * Markeringen kommer från kundens sajt via klienten. Varje textfält blir en
- * rad och kortas till samma tak som fångsten sätter (160 tecken för text och
- * rubrik, 400 för selektorer), så blocket har ett fast värsta fall.
+ * Markeringen kommer från kundens sajt via klienten. Varje sträng i en punkt,
+ * också de i `svgTarget`, går först genom `cleanFocusPointStrings`: osynliga
+ * formattecken (nollbreddstecken, U+FEFF med flera) tas bort och alla
+ * radbrytande tecken och styrtecken blir mellanslag. Därefter kan ingen text
+ * bryta sin rad eller likna blockets öppnings- och stängningsrad med dolda
+ * tecken. Varje fält kortas sedan till samma tak som fångsten sätter (160
+ * tecken för text och rubrik, 400 för selektorer), så blocket har ett fast
+ * värsta fall. Byggmotorns väg rensas inte här.
  */
+const FOCUS_INVISIBLE = /\p{Cf}/gu;
+const FOCUS_BREAK_OR_CONTROL = /[\s\u0000-\u001f\u007f-\u009f\u2028\u2029]+/g;
+function cleanFocusText(value: string): string {
+  return value.replace(FOCUS_INVISIBLE, "").replace(FOCUS_BREAK_OR_CONTROL, " ");
+}
+function cleanFocusPointStrings(value: unknown, depth = 0): unknown {
+  if (typeof value === "string") return cleanFocusText(value);
+  if (!value || typeof value !== "object" || depth > 3) return value;
+  if (Array.isArray(value)) return value.map((entry) => cleanFocusPointStrings(entry, depth + 1));
+  return Object.fromEntries(Object.entries(value).map(([key, entry]) => [key, cleanFocusPointStrings(entry, depth + 1)]));
+}
 const focusText = (max: number) => z.string()
-  .transform((value) => value.replace(/[\s\u0000-\u001f\u007f]+/g, " ").trim().slice(0, max))
+  .transform((value) => value.trim().slice(0, max))
   .nullish().transform((value) => value || null);
 const focusNumber = z.number().min(-100_000).max(100_000);
 const focusPointSchema = z.object({
@@ -59,12 +75,30 @@ const focusPointSchema = z.object({
   clip: z.object({ x: focusNumber, y: focusNumber, width: focusNumber, height: focusNumber }).optional(),
   source: z.enum(["worker", "local"]).optional(),
 });
+type FocusPoint = z.output<typeof focusPointSchema>;
+/** Lika många punkter som bilagor. Klienten skickar den senaste markeringen först. */
+const FOCUS_POINTS_MAX = 3;
+
+/**
+ * En fråga till Alina faller aldrig på markeringen: ogiltiga punkter hoppas
+ * över, och av de giltiga följer de tre första med.
+ */
+function readFocusPoints(raw: unknown): FocusPoint[] | undefined {
+  if (!Array.isArray(raw)) return undefined;
+  const points: FocusPoint[] = [];
+  for (const entry of raw) {
+    if (points.length === FOCUS_POINTS_MAX) break;
+    const point = focusPointSchema.safeParse(cleanFocusPointStrings(entry));
+    if (point.success) points.push(point.data);
+  }
+  return points;
+}
 
 const taskSchema = z.object({
   search: z.boolean().optional(),
   reviewCurrentSite: z.boolean().optional(),
   attachmentIds: z.array(z.number().int().positive().safe()).max(3).optional(),
-  focusPoints: z.array(focusPointSchema).max(3).optional(),
+  focusPoints: z.unknown().optional().transform(readFocusPoints),
   source: z.object({
     url: z.string().url().max(2_048),
     passage: z.string().max(900),
