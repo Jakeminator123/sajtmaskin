@@ -227,6 +227,14 @@ describe("KostnadsfriFunnelDetailSection", () => {
       .toEqual(["Registrerade sig (kontot sparat)", "1", "33 %", "3 %", "1"]);
   });
 
+  it("says the funnel log covers at most the last 180 days, also for Senaste året and Allt", () => {
+    renderCard(funnel({ detail: detail() }));
+    const section = screen.getByRole("region", { name: "Detaljtratten" });
+    expect(section.textContent).toContain(
+      "Trattloggen sparas i 180 dagar. Klick, tider, röst och knapptryck täcker därför högst de senaste 180 dagarna, även när perioden är Senaste året eller Allt.",
+    );
+  });
+
   it("lists the questions with who left and the median time to answer", () => {
     renderCard(funnel({ detail: detail() }));
     const table = screen.getByRole("table", { name: "Frågorna i detalj" });

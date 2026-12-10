@@ -18,6 +18,13 @@
  */
 import { z } from "zod/v4";
 
+/**
+ * Raderna sparas i 180 dagar (issue #2051). Det dagliga jobbet
+ * `GET /api/kostnadsfri/funnel-retention` raderar äldre rader; inga aggregat
+ * sparas, så adminens detaljtratt täcker högst de senaste 180 dagarna.
+ */
+export const KOSTNADSFRI_FUNNEL_RETENTION_DAYS = 180;
+
 /** Bara servern skriver dessa. */
 export const KOSTNADSFRI_SERVER_FUNNEL_EVENTS = ["klick"] as const;
 

@@ -8,6 +8,7 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { CAMPAIGN_REGISTER_INTENTS, type CampaignRegisterIntent } from "@/lib/kostnadsfri/campaign-account";
+import { KOSTNADSFRI_FUNNEL_RETENTION_DAYS } from "@/lib/kostnadsfri/funnel-events";
 import {
   KOSTNADSFRI_DETAIL_CTAS,
   KOSTNADSFRI_DETAIL_STAGES,
@@ -210,6 +211,11 @@ export function KostnadsfriFunnelDetailSection({ detail }: { detail: Kostnadsfri
   return (
     <section aria-label="Detaljtratten" className="space-y-4">
       <h3 className="text-sm font-semibold">Detaljtratten</h3>
+      <p className="text-muted-foreground text-xs">
+        Trattloggen sparas i {KOSTNADSFRI_FUNNEL_RETENTION_DAYS} dagar. Klick, tider, röst och
+        knapptryck täcker därför högst de senaste {KOSTNADSFRI_FUNNEL_RETENTION_DAYS} dagarna, även
+        när perioden är Senaste året eller Allt.
+      </p>
       {!detail.available && (
         <Alert>
           <AlertTitle>Trattloggen kunde inte läsas</AlertTitle>

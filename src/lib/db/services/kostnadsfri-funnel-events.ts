@@ -1,4 +1,4 @@
-import { and, desc, eq, gt, gte, inArray, sql } from "drizzle-orm";
+import { and, desc, eq, gt, gte, inArray, lt, sql } from "drizzle-orm";
 import { db } from "@/lib/db/client";
 import {
   engineGenerationLogs,
@@ -8,6 +8,7 @@ import {
 import { isInviteSlug } from "@/lib/kostnadsfri/analytics-paths";
 import {
   FUNNEL_VISIT_ID_RE,
+  KOSTNADSFRI_FUNNEL_RETENTION_DAYS,
   funnelEventValue,
   isKostnadsfriFunnelEvent,
   kostnadsfriFunnelEnv,
@@ -167,4 +168,57 @@ export async function readKostnadsfriBuildLogs(chatIds: readonly string[]): Prom
     }
   }
   return result;
+}
+
+/** Rader per DELETE. Små batchar håller varje sats kort och låser lite. */
+export const KOSTNADSFRI_FUNNEL_PRUNE_BATCH_SIZE = 1_000;
+/** Högst så många batchar per körning; resten tas nästa dag. */
+export const KOSTNADSFRI_FUNNEL_PRUNE_MAX_BATCHES = 50;
+
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+/** Rader skapade före den här tidpunkten är äldre än gränsen i `KOSTNADSFRI_FUNNEL_RETENTION_DAYS`. */
+export function kostnadsfriFunnelRetentionCutoff(now: Date = new Date()): Date {
+  return new Date(now.getTime() - KOSTNADSFRI_FUNNEL_RETENTION_DAYS * DAY_MS);
+}
+
+type FunnelPruner = Pick<typeof db, "select" | "delete">;
+
+export type KostnadsfriFunnelPruneResult = {
+  cutoff: Date;
+  deleted: number;
+  batches: number;
+  /** false = taket för batchar nåddes och äldre rader kan finnas kvar till nästa körning. */
+  complete: boolean;
+};
+
+/**
+ * Raderar rader äldre än {@link KOSTNADSFRI_FUNNEL_RETENTION_DAYS} dagar, i
+ * batchar om högst `batchSize` rader (äldst id först, via indexet på
+ * `created_at`). Varje batch är en egen sats, så ett avbrott lämnar bara
+ * resten till nästa körning. Kastar vid DB-fel.
+ */
+export async function pruneKostnadsfriFunnelEvents(
+  input: { now?: Date; batchSize?: number; maxBatches?: number } = {},
+  database: FunnelPruner = db,
+): Promise<KostnadsfriFunnelPruneResult> {
+  assertDbConfigured();
+  const cutoff = kostnadsfriFunnelRetentionCutoff(input.now);
+  const batchSize = Math.max(1, Math.floor(input.batchSize ?? KOSTNADSFRI_FUNNEL_PRUNE_BATCH_SIZE));
+  const maxBatches = Math.max(1, Math.floor(input.maxBatches ?? KOSTNADSFRI_FUNNEL_PRUNE_MAX_BATCHES));
+  let deleted = 0;
+  let batches = 0;
+  while (batches < maxBatches) {
+    const expired = database
+      .select({ id: funnel.id })
+      .from(funnel)
+      .where(lt(funnel.created_at, cutoff))
+      .orderBy(funnel.id)
+      .limit(batchSize);
+    const removed = await database.delete(funnel).where(inArray(funnel.id, expired)).returning({ id: funnel.id });
+    batches += 1;
+    deleted += removed.length;
+    if (removed.length < batchSize) return { cutoff, deleted, batches, complete: true };
+  }
+  return { cutoff, deleted, batches, complete: false };
 }

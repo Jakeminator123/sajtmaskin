@@ -25,7 +25,7 @@ export default function PrivacyPage() {
           <h1 className="text-foreground mb-2 text-3xl font-semibold tracking-tight">
             Integritetspolicy
           </h1>
-          <p className="text-muted-foreground mb-10 text-sm">Senast uppdaterad: 2026-12-08</p>
+          <p className="text-muted-foreground mb-10 text-sm">Senast uppdaterad: 2026-12-10</p>
 
           <div className="prose-sm space-y-8">
             <Section title="1. Personuppgiftsansvarig">
@@ -108,7 +108,8 @@ export default function PrivacyPage() {
                 eller publicera sajten, när registreringen är klar och om åtgärden sedan fortsatte.
                 Uppgifterna kopplas till er inbjudan och mejlet ni fick, inte till IP-adress eller
                 webbläsarens kännetecken, och inget av detta sparas i er webbläsare. De används
-                bara för att utvärdera och förbättra testet.
+                bara för att utvärdera och förbättra testet. Registreringarna av länken, svaren,
+                tiderna, rösten och knapparna raderas automatiskt efter 180 dagar.
               </p>
               <p>
                 För urval och relevant företagskontakt är den rättsliga grunden intresseavvägning
