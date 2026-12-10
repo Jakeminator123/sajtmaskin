@@ -50,8 +50,13 @@ export const PROOF_STATE_LABEL: Record<BuildingBlockProofState, string> = {
   unverified: "Inte bekräftat",
 };
 
-/** Bevisnivåerna i `verification-evidence.mjs`. */
-const LEVEL_LABEL: Record<string, string> = { build: "bygge", demo: "demo", live: "live" };
+/** Bevisnivåerna i `verification-evidence.mjs` (`EVIDENCE_LEVELS`), som sidan säger dem. */
+export const EVIDENCE_LEVEL_LABEL: Record<string, string> = {
+  build: "bygge",
+  demo: "demo",
+  config: "konfigurationsprov",
+  live: "live",
+};
 
 export interface BuildingBlockEvidence {
   date: string;
@@ -228,7 +233,7 @@ function toEvidence(record: unknown): BuildingBlockEvidence | null {
   return {
     date: text("date"),
     levels: Array.isArray(value.levels)
-      ? value.levels.filter((level): level is string => typeof level === "string").map((level) => LEVEL_LABEL[level] ?? level)
+      ? value.levels.filter((level): level is string => typeof level === "string").map((level) => EVIDENCE_LEVEL_LABEL[level] ?? level)
       : [],
     runUrl: text("runUrl"),
     commit: text("commit"),

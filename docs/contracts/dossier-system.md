@@ -731,16 +731,22 @@ requires `data/dossiers/_evidence/<id>.json`, owned by
   "date": "<same as manifest lastVerified>",
   "commit": "<git SHA the pass ran on>",
   "contentHash": "sha256:<npm run dossiers:check-freshness -- --content-hash stripe-checkout>",
-  "levels": ["build", "demo", "live"],
+  "levels": ["build", "demo", "config"],
   "runUrl": "https://<link to the run or the recorded pass>"
 }
 ```
 
 `contentHash` is a sha256 over the manifest without `lastVerified` and
 `verificationStatus`, plus `instructions.md` and every `files[]` file (key
-order and CRLF/LF do not count). `levels` names what the pass proved: `build` (checklist point 1), `demo`
-(point 2) and `live` (points 3-5); a `hard` dossier needs all three, a `soft`
-dossier `build` and `demo`. `dossiers:validate-all` (blocking on every PR)
+order and CRLF/LF do not count). `levels` names what the pass proved: `build`
+(checklist point 1), `demo` (point 2), `config` (point 3, without a provider
+account) and `live` (points 4-5, against a test account; it includes the
+wrong-key check of point 3). Owner decision 2026-12-10: a `hard` dossier with
+`envVars` needs `build`, `demo` and `config` or `live`, so it is accepted
+without a provider account; `live` is a separate badge on top, added when a
+test account exists. Records with `build, demo, live` stay valid. A `hard`
+dossier without `envVars` and a `soft` dossier need `build` and `demo`
+(`requiredEvidenceLevels` in `verification-evidence.mjs`). `dossiers:validate-all` (blocking on every PR)
 requires an explicit `verificationStatus` and rejects `accepted` without a
 well-formed record. A later change to the manifest, `instructions.md` or a
 shipped file makes the hash differ: validate-all only warns, and the freshness check reports the
@@ -753,12 +759,16 @@ Do **not** bump `lastVerified` just to make CI green. A completed pass means:
 1. the dossier materializes and production-builds without provider secrets;
 2. its key-less path (`demoDescription`) remains usable and honest with missing or
    placeholder values;
-3. for a hard dossier, the primary F3 flow works with credentials from a
-   dedicated provider sandbox/test account;
-4. a missing/invalid key takes the documented calm error or degraded path and
-   never leaks a provider response or secret;
-5. if the dossier ships a webhook route, signature rejection and one valid
-   sandbox event have both been exercised;
+3. for a hard dossier, made-up but well-formed values (a wrong key, an address
+   that answers nothing, a made-up but accepted Cal.com link) take the
+   documented calm error, degraded or configured path, the page still answers
+   without a 5xx, and no provider response or secret leaks (level `config`);
+   the same check must reject the demo-mode answer, so a green check shows
+   that the value was read;
+4. only for the `live` badge: the primary F3 flow works with credentials from
+   a dedicated provider sandbox/test account;
+5. only for the `live` badge: if the dossier ships a webhook route, signature
+   rejection and one valid sandbox event have both been exercised;
 6. official `envVars[].setupUrl` links still lead to the page where each value
    can be obtained, and dependency/API usage still matches current official
    provider documentation.
@@ -767,14 +777,18 @@ The [dossier-acceptance workflow](../../.github/workflows/dossier-acceptance.yml
 automates the first, keyless layer for **every dossier that ships files —
 hard AND soft** (instructions-only dossiers have nothing to build and are
 skipped). It installs, typechecks and production-builds the full catalog on
-every PR to `master` (promote), weekly and on manual runs. Pushes to
-`preview` and unlabelled PRs to `preview` never run the matrix (owner
-decisions 2026-10-22 and 2026-12-08): they still classify the diff against the
-materialization contract (`scripts/dossiers/acceptance-paths.mjs`), log which
-dossiers promote will build, and publish the required `dossier-acceptance`
-aggregate as green with reason `deferred-to-promote`. A `preview` PR with the
+every PR to `master` (promote), weekly and on manual runs. Pushes and merges
+to `preview` never run the matrix (owner decisions 2026-10-22, 2026-12-08 and
+2026-12-10): they still classify the diff against the materialization
+contract (`scripts/dossiers/acceptance-paths.mjs`), log which dossiers
+promote will build, and publish the required `dossier-acceptance` aggregate as
+green with reason `deferred-to-promote`. A `preview` PR that edits files under
+`data/dossiers/<class>/<id>/` (the manifest included) builds exactly those
+dossiers without a label (`dossier-edit-affected`); more than eight edited
+dossiers are left to promote with a notice, and shared materializer inputs in
+the same diff are still proven first in promote. A `preview` PR with the
 `ci-tung` label builds the dossiers its diff touches (the full catalog when the
-diff touches shared materializer inputs). Without the label a dossier change is
+diff touches shared materializer inputs). A `preview` PR without either is
 first proven in the promote PR. The same workflow materializes
 the exact dossier files on the selected existing acceptance scaffold
 (`landing-page` by default; `ecommerce` for Stripe, `dashboard` for Postgres,
@@ -786,20 +800,38 @@ dependency ranges, then runs `tsc --noEmit`
 and a production build with only the pipeline's harmless preview placeholders.
 Every file-shipping dossier has a page there or an entry with its reason in
 `ACCEPTANCE_UNMOUNTED_DOSSIERS`; `acceptance-project.test.ts` enforces it.
-The same workflow checks every
+Right after the build, every hard dossier runs the keyless config probe
+(`node scripts/dossiers/provider-live.mjs keyless <id> <project>`): the
+built site is started without keys and its own route or acceptance page must
+answer in demo mode, then with the made-up values in `KEYLESS_CONFIG_ENV`
+(rebuilt first when a value is `NEXT_PUBLIC_*`, since those are baked in at
+build) it must give the answer in `KEYLESS_PROBES`, keep the page on the
+site without a 5xx, and echo no made-up server key. Every config check must
+also reject the demo-mode answer (`configDistinctFromDemo`), so it cannot
+turn green without the value being read; Cal.com uses a made-up link that the
+block accepts and that must appear in the rendered page. `vercel-analytics`
+has no values, and its demo check requires that the page's own Next scripts
+inject both analytics scripts. The step reads no secret
+and uses no GitHub environment. Build and demo failures are red for every hard
+dossier; a red config probe is red only for an `accepted` dossier and a
+warning for an `unverified` one, which stays unconfirmed. The run uploads the
+result and an evidence-record draft per hard dossier
+(`keyless-evidence-<id>-<attempt>`; in a PR its `commit` is the PR head, not
+GitHub's temporary merge commit); a record is committed by hand after
+review. The same workflow checks every
 resolved dependency range against npm and runs the evidence/freshness gate.
 
-This is build acceptance, not proof that Clerk login, Stripe checkout or a
-provider webhook actually completed. The credentialed provider/webhook layer
-stays explicit until the repository has isolated sandbox accounts and narrowly
-scoped secrets for that provider; a skipped or unavailable live test is never
-treated as green evidence. For group I (`stripe-checkout`,
+This is build and configuration acceptance, not proof that Clerk login,
+Stripe checkout or a provider webhook actually completed. That credentialed
+layer is the separate `live` badge and stays explicit until the repository
+has isolated sandbox accounts and narrowly scoped secrets for that provider;
+a skipped or unavailable live test is never treated as green evidence. For group I (`stripe-checkout`,
 `resend-contact-form`, `calcom-booking`, `visitor-counter`) the manual
 `.github/workflows/provider-live.yml` runs that layer against Sajtmaskin's own
 test accounts in the GitHub environment `provider-live`
 (`scripts/dossiers/provider-live.mjs`): each block is materialized and built
 without secrets, then its own API routes are called in demo, live and
-wrong-key mode. Cal.com has no route in the block, so only the event link is
+wrong-key mode (a green wrong-key check also proves `config`). Cal.com has no route in the block, so only the event link is
 checked against cal.com, not that the embed shows times. The run uploads
 evidence-record drafts; a record is committed by hand after review. Materialize one case locally with
 `npm run dossiers:acceptance:materialize -- --id=<id> --out=<empty-dir>`.

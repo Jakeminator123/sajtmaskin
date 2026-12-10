@@ -16,6 +16,7 @@ import { pathToFileURL } from "node:url";
 
 import {
   computeDossierContentHashFromDir,
+  manifestHasEnvVars,
   readEvidenceRecord,
   validateEvidenceRecord,
 } from "./verification-evidence.mjs";
@@ -39,8 +40,10 @@ function utcDay(date) {
  *
  * `evidence` is the parsed `_evidence/<id>.json` record (null when absent) and
  * `contentHash` the dossier's current hash; both only matter for `accepted`.
+ * `hasEnvVars` (default true) says whether a hard dossier needs `config` or
+ * `live` (verification-evidence.mjs `requiredEvidenceLevels`).
  *
- * @param {{ dossiers: Array<{ id: string, class: "hard" | "soft", lastVerified: unknown, verificationStatus?: unknown, evidence?: unknown, evidenceError?: string, contentHash?: string }>, policy: { hardMaxAgeDays: number, softMaxAgeDays: number, warningWindowDays: number }, now?: Date }} input
+ * @param {{ dossiers: Array<{ id: string, class: "hard" | "soft", lastVerified: unknown, verificationStatus?: unknown, evidence?: unknown, evidenceError?: string, contentHash?: string, hasEnvVars?: boolean }>, policy: { hardMaxAgeDays: number, softMaxAgeDays: number, warningWindowDays: number }, now?: Date }} input
  */
 export function evaluateVerificationFreshness({ dossiers, policy, now = new Date() }) {
   const current = [];
@@ -77,6 +80,7 @@ export function evaluateVerificationFreshness({ dossiers, policy, now = new Date
       id: dossier.id,
       dossierClass: dossier.class,
       lastVerified: dossier.lastVerified,
+      hasEnvVars: dossier.hasEnvVars,
     });
     if (evidenceProblems.length > 0) {
       invalid.push({ ...dossier, reason: "invalid-evidence", problems: evidenceProblems });
@@ -136,6 +140,7 @@ export function listDossiers(root) {
         class: klass,
         lastVerified: manifest.lastVerified,
         verificationStatus: manifest.verificationStatus,
+        hasEnvVars: manifestHasEnvVars(manifest),
         evidence: record,
         ...(error ? { evidenceError: error } : {}),
         contentHash: computeDossierContentHashFromDir(dossierDir, manifest),

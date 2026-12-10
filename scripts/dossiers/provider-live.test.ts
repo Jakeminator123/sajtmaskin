@@ -1,6 +1,10 @@
-import { readFileSync } from "node:fs";
+// @vitest-environment node
+// Blockens serverfiler körs som på servern; `test:workflow` väljer samma miljö.
+import { readdirSync, readFileSync } from "node:fs";
+import { createElement } from "react";
+import { renderToString } from "react-dom/server";
 import ts from "typescript";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import {
   evaluateProviderLiveWorkflow,
@@ -8,17 +12,32 @@ import {
 } from "../workflow/check-contract.mjs";
 import {
   ALL_PROVIDER_SECRET_NAMES,
+  ANALYTICS_SCRIPT_MARKERS,
   assertStripeTestMode,
+  blockingFailures,
+  CALCOM_PROBE_LINK,
+  configDistinctFromDemo,
+  draftCommit,
   envForDossier,
   envWithoutSecrets,
+  KEYLESS_CONFIG_ENV,
+  KEYLESS_PROBES,
+  keylessCleanEnv,
+  keylessEnvNames,
   missingSecrets,
   normalizeCalLink,
+  pageScriptPaths,
+  pageStaysOnSite,
   PROVIDER_LIVE_DOSSIERS,
   PROVIDER_LIVE_SECRETS,
   provenLevels,
   stripeSessionIdFromUrl,
   WRONG_KEY_ENV,
 } from "./provider-live.mjs";
+
+// Blockens serverfiler importerar paketet `server-only`, som bara den
+// genererade sajten installerar.
+vi.mock("server-only", () => ({}));
 
 const ENV_SECRETS = [
   "STRIPE_SECRET_KEY",
@@ -118,13 +137,342 @@ describe("provider-live: hemligheter och grindar", () => {
   it("räknar en nivå bara när alla dess kontroller är gröna, och live kräver felnyckelprovet", () => {
     const ok = (mode: string) => ({ mode, name: mode, ok: true, detail: "" });
     const bad = (mode: string) => ({ mode, name: mode, ok: false, detail: "" });
-    expect(provenLevels([ok("build"), ok("demo"), ok("live"), ok("wrong-key")])).toEqual(["build", "demo", "live"]);
+    expect(provenLevels([ok("build"), ok("demo"), ok("live"), ok("wrong-key")])).toEqual(["build", "demo", "config", "live"]);
+    // Det kontolösa provet: felnyckelprovet ensamt ger config, aldrig live.
+    expect(provenLevels([ok("build"), ok("demo"), ok("wrong-key")])).toEqual(["build", "demo", "config"]);
+    expect(provenLevels([ok("build"), ok("demo"), ok("wrong-key"), bad("wrong-key")])).toEqual(["build", "demo"]);
     expect(provenLevels([ok("build"), ok("demo"), ok("live"), bad("wrong-key")])).toEqual(["build", "demo"]);
     expect(provenLevels([ok("build"), ok("live"), bad("live")])).toEqual(["build"]);
     expect(provenLevels([bad("setup")])).toEqual([]);
     // Ett avbrutet prov bevisar inget, och live utan felnyckelprov räknas inte.
     expect(provenLevels([ok("build"), ok("live"), ok("wrong-key"), bad("setup")])).toEqual([]);
     expect(provenLevels([ok("build"), ok("live")])).toEqual(["build"]);
+  });
+});
+
+type Manifest = { envVars?: Array<{ key: string; required?: boolean }>; verificationStatus?: string };
+const HARD_ROOT = "data/dossiers/hard";
+const hardManifests: Record<string, Manifest> = Object.fromEntries(
+  readdirSync(HARD_ROOT, { withFileTypes: true })
+    .filter((entry) => entry.isDirectory())
+    .map((entry) => [entry.name, JSON.parse(readFileSync(`${HARD_ROOT}/${entry.name}/manifest.json`, "utf8")) as Manifest]),
+);
+const fakeEnv = KEYLESS_CONFIG_ENV as Record<string, Record<string, string>>;
+type ProbeCheck = { name: string; ok: (r: ProbeResponse) => boolean };
+const probes = KEYLESS_PROBES as Record<string, {
+  request?: { path: string; method?: string; body?: unknown };
+  demo?: ProbeCheck;
+  config?: ProbeCheck;
+  page?: { scripts?: boolean; demo?: ProbeCheck; config?: ProbeCheck };
+}>;
+type ProbeResponse = { status: number; json: unknown; text: string; location: string | null; scripts?: string };
+
+/** Blockets eget svar i samma form som CI-provet läser. */
+async function asProbeResponse(res: Response): Promise<ProbeResponse> {
+  const text = await res.text();
+  let json: unknown = null;
+  try {
+    json = JSON.parse(text);
+  } catch {
+    json = null;
+  }
+  return { status: res.status, json, text, location: res.headers.get("location") };
+}
+
+/** Blockets egen Cal.com-regel, transpilerad ur komponenten. */
+function blockNormalizeCalLink(): (value?: string) => string | null {
+  const source = readFileSync("data/dossiers/hard/calcom-booking/components/booking-calendar.tsx", "utf8");
+  const start = source.indexOf("function normalizeCalLink(");
+  const end = source.indexOf("\n}\n", start);
+  const js = ts.transpileModule(source.slice(start, end + 2), { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
+  return new Function(`${js}\nreturn normalizeCalLink;`)() as (value?: string) => string | null;
+}
+
+describe("kontolöst läge: falska värden och väntade svar", () => {
+  it("har ett prov för varje hårt block och falska värden för varje block med nycklar", () => {
+    expect(Object.keys(probes).sort()).toEqual(Object.keys(hardManifests).sort());
+    const withKeys = Object.entries(hardManifests).filter(([, manifest]) => (manifest.envVars ?? []).length > 0).map(([id]) => id);
+    expect(Object.keys(fakeEnv).sort()).toEqual(withKeys.sort());
+    for (const [id, values] of Object.entries(fakeEnv)) {
+      const declared = (hardManifests[id].envVars ?? []).map((envVar) => envVar.key);
+      const required = (hardManifests[id].envVars ?? []).filter((envVar) => envVar.required).map((envVar) => envVar.key);
+      expect(declared, id).toEqual(expect.arrayContaining(Object.keys(values)));
+      expect(Object.keys(values), id).toEqual(expect.arrayContaining(required));
+      // Ett block med nycklar har ett konfigurationsprov, i routen eller på sidan.
+      expect(Boolean(probes[id].config ?? probes[id].page?.config), id).toBe(true);
+    }
+  });
+
+  it("använder bara värden som syns vara påhittade och aldrig når en riktig tjänst med en riktig nyckel", () => {
+    const calLink = blockNormalizeCalLink();
+    for (const [id, values] of Object.entries(fakeEnv)) {
+      for (const [name, value] of Object.entries(values)) {
+        const decoded = value.startsWith("pk_test_") ? Buffer.from(value.slice(8), "base64").toString("utf8") : "";
+        const fake =
+          /0{10,}/u.test(value) ||
+          /@127\.0\.0\.1:9\/|^https?:\/\/127\.0\.0\.1:9$/u.test(value) ||
+          /@example\.com>?$/u.test(value) ||
+          decoded.endsWith(".invalid$") ||
+          // Provets egen länk, som blocket godtar; utan webbläsare anropas inte Cal.com.
+          (name === "NEXT_PUBLIC_CALCOM_LINK" && value === CALCOM_PROBE_LINK && calLink(value) === value);
+        expect(fake, `${id} ${name}`).toBe(true);
+        expect(value, `${id} ${name}`).not.toMatch(/placeholder|not[_-]?a?[_-]?real|dummy|changeme/iu);
+      }
+    }
+  });
+
+  it("tar bort varje env-namn som ett hårt block läser ur demolägets miljö", () => {
+    const names = keylessEnvNames();
+    for (const manifest of Object.values(hardManifests)) {
+      for (const envVar of manifest.envVars ?? []) expect(names).toContain(envVar.key);
+    }
+    expect(names).toEqual(expect.arrayContaining(["KV_REST_API_URL", "KV_REST_API_TOKEN", ...ALL_PROVIDER_SECRET_NAMES]));
+    const env = Object.fromEntries(names.map((name) => [name, "riktigt-värde"]));
+    expect(keylessCleanEnv({ ...env, PATH: "/bin" })).toEqual({ PATH: "/bin" });
+  });
+
+  it("godtar en sida som svarar eller stannar på sajten, aldrig 5xx eller en omdirigering bort", () => {
+    const base = "http://127.0.0.1:3420";
+    const page = (status: number, location: string | null = null) => ({ status, json: null, text: "", location });
+    expect(pageStaysOnSite(page(200), base)).toBe(true);
+    expect(pageStaysOnSite(page(307, "/konto"), base)).toBe(true);
+    expect(pageStaysOnSite(page(307, `${base}/`), base)).toBe(true);
+    expect(pageStaysOnSite(page(307, "https://sajtmaskin-prov.clerk.invalid/v1/client/handshake"), base)).toBe(false);
+    expect(pageStaysOnSite(page(500), base)).toBe(false);
+    expect(pageStaysOnSite(page(404), base)).toBe(false);
+  });
+
+  it("stoppar CI för bygge och demoläge alltid, för konfigurationsprovet bara på ett godkänt block", () => {
+    const check = (mode: string, ok: boolean) => ({ mode, name: mode, ok, detail: "" });
+    const redConfig = [check("build", true), check("demo", true), check("wrong-key", false)];
+    expect(blockingFailures(redConfig, "unverified")).toEqual([]);
+    expect(blockingFailures(redConfig, "accepted")).toEqual([redConfig[2]]);
+    for (const mode of ["build", "demo", "setup"]) {
+      expect(blockingFailures([check(mode, false)], "unverified"), mode).toHaveLength(1);
+    }
+  });
+});
+
+describe("kontolöst läge: falska värden lämnar blockets demoläge", () => {
+  afterEach(() => {
+    vi.unstubAllEnvs();
+  });
+
+  it("passerar varje blocks egen konfigurationsgrind, också Cal.com-länkens", async () => {
+    const withEnv = (id: string) => {
+      for (const [name, value] of Object.entries(fakeEnv[id])) vi.stubEnv(name, value);
+    };
+    withEnv("visitor-counter");
+    const visits = await import("../../data/dossiers/hard/visitor-counter/components/lib/visits/config");
+    expect(visits.getVisitStoreConfig()).toEqual({ url: "https://127.0.0.1:9", token: fakeEnv["visitor-counter"].UPSTASH_REDIS_REST_TOKEN });
+    withEnv("vercel-blob-media");
+    const media = await import("../../data/dossiers/hard/vercel-blob-media/components/lib/media-storage/config");
+    expect(media.isMediaStorageConfigured()).toBe(true);
+    withEnv("supabase-auth");
+    const supabase = await import("../../data/dossiers/hard/supabase-auth/components/lib/supabase/config");
+    expect(supabase.isSupabaseAuthConfigured()).toBe(true);
+    const clerk = await import("../../data/dossiers/hard/clerk-auth/components/clerk-provider-shell");
+    expect(clerk.isLikelyValidClerkPublishableKey(fakeEnv["clerk-auth"].NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY)).toBe(true);
+    withEnv("postgres-drizzle");
+    const db = await import("../../data/dossiers/hard/postgres-drizzle/components/lib/db/index");
+    expect(db.isDbConfigured()).toBe(true);
+    expect(blockNormalizeCalLink()(fakeEnv["calcom-booking"].NEXT_PUBLIC_CALCOM_LINK)).toBe(CALCOM_PROBE_LINK);
+  });
+});
+
+describe("kontolöst läge: ett grönt konfigurationsprov visar att värdet lästes", () => {
+  const html = (text: string, scripts?: string): ProbeResponse => ({ status: 200, json: null, text, location: null, scripts });
+
+  afterEach(() => {
+    vi.unstubAllEnvs();
+    vi.unstubAllGlobals();
+    vi.resetModules();
+  });
+
+  it("godkänner ett konfigurationsprov bara när samma kontroll underkänner demolägets svar", () => {
+    const always = { name: "alltid grön", ok: () => true };
+    const strict = { name: "kräver värdet", ok: (r: ProbeResponse) => r.text.includes("värdet") };
+    expect(configDistinctFromDemo(always, html("demo"))).toBe(false);
+    expect(configDistinctFromDemo(strict, html("demo"))).toBe(true);
+    expect(configDistinctFromDemo(strict, undefined)).toBe(false);
+  });
+
+  // Blockets riktiga komponent ritad som på servern, utan nätanrop. Grön bara
+  // om blocket läser NEXT_PUBLIC_CALCOM_LINK och ritar inbäddningen för den.
+  it("bokning (calcom-booking): den påhittade länken lämnar demoläget och syns i den ritade sidan", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => {
+      throw new Error("inget nätanrop i provet");
+    }));
+    const render = async (link: string) => {
+      vi.resetModules();
+      vi.stubEnv("NEXT_PUBLIC_CALCOM_LINK", link);
+      const { BookingCalendar } = await import("../../data/dossiers/hard/calcom-booking/components/booking-calendar");
+      return html(renderToString(createElement(BookingCalendar, { title: "Boka ett samtal", description: "Välj en tid som passar dig." })));
+    };
+    const page = probes["calcom-booking"].page!;
+    const demo = await render("");
+    const config = await render(fakeEnv["calcom-booking"].NEXT_PUBLIC_CALCOM_LINK);
+    expect(page.demo!.ok(demo)).toBe(true);
+    expect(page.config!.ok(config), config.text.slice(0, 300)).toBe(true);
+    expect(page.demo!.ok(config)).toBe(false);
+    expect(configDistinctFromDemo(page.config!, demo)).toBe(true);
+    expect(config.text).toContain(`href="https://cal.com/${CALCOM_PROBE_LINK}"`);
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
+  it("analys (vercel-analytics): kräver att sidans skript lägger in båda analysskripten", () => {
+    const demo = probes["vercel-analytics"].page!.demo!;
+    // Paketens egen kod, som bundlern lägger i sidans skript.
+    const packages = [
+      readFileSync("node_modules/@vercel/analytics/dist/react/index.mjs", "utf8"),
+      readFileSync("node_modules/@vercel/speed-insights/dist/next/index.mjs", "utf8"),
+    ].join("\n");
+    for (const marker of ANALYTICS_SCRIPT_MARKERS) expect(packages).toContain(marker);
+    expect(demo.ok(html("<main><h1>Välkommen</h1></main>"))).toBe(false);
+    expect(demo.ok(html("<main><h1>Välkommen</h1></main>", ""))).toBe(false);
+    expect(demo.ok(html("<main></main>", readFileSync("node_modules/@vercel/analytics/dist/react/index.mjs", "utf8")))).toBe(false);
+    expect(demo.ok(html("<main><h1>Välkommen</h1></main>", packages))).toBe(true);
+    expect(demo.ok({ ...html("", packages), status: 500 })).toBe(false);
+  });
+
+  it("hittar sidans Next-skript i skripttaggarna och i RSC-datat, utan dubbletter", () => {
+    const page = [
+      '<script src="/_next/static/chunks/webpack-1a2b.js" async=""></script>',
+      '<script src="/_next/static/chunks/app/dossier-acceptance/page-9f8e.js" async=""></script>',
+      'self.__next_f.push([1,"2:I[4567,[\\"177\\",\\"static/chunks/app/dossier-acceptance/page-9f8e.js\\",\\"88\\",\\"static/chunks/88-c0ffee.js\\"],\\"AnalyticsProviders\\"]"])',
+      '<link rel="stylesheet" href="/_next/static/css/app.css">',
+    ].join("\n");
+    expect(pageScriptPaths(page)).toEqual([
+      "/_next/static/chunks/88-c0ffee.js",
+      "/_next/static/chunks/app/dossier-acceptance/page-9f8e.js",
+      "/_next/static/chunks/webpack-1a2b.js",
+    ]);
+    expect(pageScriptPaths("<main>ingen skripttagg</main>")).toEqual([]);
+  });
+
+  it("knyter utkastet till PR:ens head, inte GitHubs tillfälliga merge-commit", () => {
+    const head = "a".repeat(40);
+    const merge = "b".repeat(40);
+    const event = () => ({ pull_request: { head: { sha: head } } });
+    expect(draftCommit({ GITHUB_EVENT_NAME: "pull_request", GITHUB_EVENT_PATH: "event.json", GITHUB_SHA: merge }, event)).toBe(head);
+    expect(draftCommit({ GITHUB_EVENT_NAME: "workflow_dispatch", GITHUB_EVENT_PATH: "event.json", GITHUB_SHA: merge }, event)).toBe(merge);
+    expect(draftCommit({ GITHUB_EVENT_NAME: "pull_request", GITHUB_EVENT_PATH: "event.json", GITHUB_SHA: merge }, () => {
+      throw new Error("ingen fil");
+    })).toBe(merge);
+  });
+});
+
+describe("kontolöst läge: blockets lugna fel med falsk nyckel, utan nätanrop", () => {
+  const providerAnswer = (status: number, body: unknown) =>
+    new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
+  const post = (path: string, body: unknown) =>
+    new Request(`http://localhost${path}`, {
+      method: "POST",
+      headers: { "content-type": "application/json", origin: "http://localhost" },
+      body: JSON.stringify(body),
+    });
+
+  /** Bara blockets falska värden; alla andra blocknamn är tomma, som i CI. */
+  function useFakeEnv(id: string) {
+    for (const name of keylessEnvNames()) vi.stubEnv(name, "");
+    for (const [name, value] of Object.entries(fakeEnv[id])) vi.stubEnv(name, value);
+  }
+
+  /** Blockets svar mot tabellen som CI använder: lugnt fel, inte demo, inget falskt värde i svaret. */
+  function expectCalmError(id: string, res: ProbeResponse) {
+    expect(probes[id].config!.ok(res), `${id}: ${res.status} ${res.text.slice(0, 200)}`).toBe(true);
+    expect(probes[id].demo!.ok(res), id).toBe(false);
+    for (const [name, value] of Object.entries(fakeEnv[id])) {
+      if (!name.startsWith("NEXT_PUBLIC_")) expect(res.text, `${id} ${name}`).not.toContain(value);
+    }
+  }
+
+  afterEach(() => {
+    vi.unstubAllEnvs();
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+    vi.doUnmock("stripe");
+    vi.resetModules();
+  });
+
+  it("betalning (stripe-checkout): nyckeln når SDK:n och avvisningen blir 500 checkout-failed", async () => {
+    useFakeEnv("stripe-checkout");
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const keys: string[] = [];
+    // Stripes SDK går inte genom fetch; den byts ut så att inget anrop lämnar testet.
+    vi.doMock("stripe", () => ({
+      default: class {
+        constructor(key: string) {
+          keys.push(key);
+        }
+        checkout = {
+          sessions: {
+            create: async () => {
+              throw Object.assign(new Error("Invalid API Key provided: sk_test_****0000"), { type: "StripeAuthenticationError", statusCode: 401 });
+            },
+          },
+        };
+      },
+    }));
+    const { POST } = await import("../../data/dossiers/hard/stripe-checkout/components/api/checkout-session/route");
+    const res = await asProbeResponse(await POST(post("/api/checkout-session", probes["stripe-checkout"].request!.body)));
+    expect(keys).toEqual([fakeEnv["stripe-checkout"].STRIPE_SECRET_KEY]);
+    expectCalmError("stripe-checkout", res);
+  });
+
+  it.each([
+    ["resend-contact-form", "api.resend.com", "/api/contact", { statusCode: 401, name: "validation_error", message: "API key is invalid" }],
+    ["mailchimp-newsletter", "us1.api.mailchimp.com", "/api/newsletter-subscribe", { title: "API Key Invalid", detail: "Your API key may be invalid." }],
+  ])("e-post (%s): leverantören nekar nyckeln och blocket svarar lugnt", async (id, host, path, rejection) => {
+    useFakeEnv(id);
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const calls: string[] = [];
+    vi.stubGlobal("fetch", vi.fn(async (input: string | URL | Request) => {
+      calls.push(new URL(String(input instanceof Request ? input.url : input)).host);
+      return providerAnswer(401, rejection);
+    }));
+    const route = id === "resend-contact-form"
+      ? await import("../../data/dossiers/hard/resend-contact-form/components/api/contact/route")
+      : await import("../../data/dossiers/hard/mailchimp-newsletter/components/api/newsletter-subscribe/route");
+    const res = await asProbeResponse(await route.POST(post(path, probes[id].request!.body) as never));
+    expect(calls).toEqual([host]);
+    expectCalmError(id, res);
+  });
+
+  it("AI (openai-chat): OpenAI nekar nyckeln och chatten får en fast felrad utan leverantörens text", async () => {
+    useFakeEnv("openai-chat");
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const calls: string[] = [];
+    vi.stubGlobal("fetch", vi.fn(async (input: string | URL | Request) => {
+      calls.push(new URL(String(input instanceof Request ? input.url : input)).host);
+      return providerAnswer(401, {
+        error: { message: "Incorrect API key provided: sk-0000****0000.", type: "invalid_request_error", code: "invalid_api_key" },
+      });
+    }));
+    const { POST } = await import("../../data/dossiers/hard/openai-chat/components/api/chat/route");
+    const res = await asProbeResponse(await POST(post("/api/chat", probes["openai-chat"].request!.body)));
+    expect(calls).toEqual(["api.openai.com"]);
+    expectCalmError("openai-chat", res);
+  });
+
+  // Routen importerar `@/lib/visits/...`, som bara den genererade sajten har;
+  // här provas serverdelen som routen fångar till 502 visits-read-failed.
+  // Routen själv provas av CI-steget på den byggda sajten.
+  it("statistik (visitor-counter): falsk adress och nyckel ger ett fel som routen fångar, utan nyckeln i texten", async () => {
+    useFakeEnv("visitor-counter");
+    const calls: string[] = [];
+    vi.stubGlobal("fetch", vi.fn(async (input: string | URL | Request) => {
+      calls.push(new URL(String(input instanceof Request ? input.url : input)).host);
+      throw new TypeError("fetch failed");
+    }));
+    const { readVisitStats } = await import("../../data/dossiers/hard/visitor-counter/components/lib/visits/server");
+    const error = await readVisitStats().then(() => null, (reason: unknown) => reason);
+    expect(calls).toEqual(["127.0.0.1:9"]);
+    expect(error).toBeInstanceOf(Error);
+    expect(String(error)).not.toContain(fakeEnv["visitor-counter"].UPSTASH_REDIS_REST_TOKEN);
+    const routeSource = readFileSync("data/dossiers/hard/visitor-counter/components/api/visits/route.ts", "utf8");
+    expect(routeSource).toContain('{ ok: false, error: "visits-read-failed" }, { status: 502 }');
   });
 });
 
