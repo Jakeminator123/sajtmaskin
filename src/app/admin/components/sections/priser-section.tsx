@@ -601,7 +601,7 @@ export function PriserSection() {
                 />
               </CreditGroup>
 
-              <CreditGroup title="Generering per modell">
+              <CreditGroup title="Bygge per modell: fast pris när ingen version avräknas (även golv för startkravet)">
                 {CANONICAL_MODEL_IDS.map((tier) => (
                   <CreditRow
                     key={`create-${tier}`}
@@ -626,7 +626,7 @@ export function PriserSection() {
                 ))}
               </CreditGroup>
 
-              <CreditGroup title="Follow-up per modell">
+              <CreditGroup title="Ändring per modell: fast pris när ingen version avräknas (även golv för startkravet)">
                 {CANONICAL_MODEL_IDS.map((tier) => (
                   <CreditRow
                     key={`refine-${tier}`}

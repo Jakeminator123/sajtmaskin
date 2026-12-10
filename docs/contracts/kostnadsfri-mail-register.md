@@ -477,8 +477,11 @@ samma kohort:
 - engagemang: synlig tid, återbesök (minst 30 minuter efter första besöket), röst, byggaren, misslyckade byggen och byggtid;
 - knapptryck och samma tratt per kampanj, bransch och dag.
 
-Ett steg räknas som nått när mottagaren nått det eller ett senare steg. Första
-bygget klart räknas när genereringsloggen (`engine_generation_logs`) har en
+Ett steg räknas som nått när mottagaren nått det eller ett senare steg. Undantagen
+är fråga och första bygget klart (`KOSTNADSFRI_DETAIL_DIRECT_STAGES`): sedan kuben
+kräver bygget inga svar, och registreringsrutan öppnas också efter ett misslyckat
+bygge, så de räknas bara när mottagaren nådde dem och jämförs med närmaste steg
+som krävs. Första bygget klart räknas när genereringsloggen (`engine_generation_logs`) har en
 lyckad körning efter mejlets `byggstart` för byggarchatten, eller när
 `completedEdits` är minst 1. Kunde trattloggen inte läsas är
 `detail.available=false` och stegtratten visas som förut.

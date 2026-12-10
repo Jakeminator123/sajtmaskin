@@ -76,7 +76,7 @@ export const ADMIN_SECTIONS: readonly AdminSection[] = [
   {
     href: "/admin/kostnadsfri",
     label: "Kostnadsfri",
-    description: "Skapa mejllänkar med lösenord och se vilka företag som besökt sin länk.",
+    description: "Kampanjmejlens register, besök och tratt. Klassiska länkar med lösenord skapas också här.",
     icon: Link2,
     kind: "write",
   },
@@ -104,7 +104,7 @@ export const ADMIN_SECTIONS: readonly AdminSection[] = [
   {
     href: "/admin/loggar",
     label: "Loggar",
-    description: "Körningsloggar från appen och sparade promptar.",
+    description: "Lokal körningslogg (bara i dev) och sparade promptar.",
     icon: FileText,
     kind: "read",
   },

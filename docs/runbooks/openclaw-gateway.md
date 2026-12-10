@@ -92,7 +92,12 @@ Bootloggens `Config written` visar `openaiServiceTier=…`.
 | Anrop | Nivå |
 | --- | --- |
 | Alla agentmål och hjälpmodellen på `/v1/chat/completions` (chatt, tips, råd, demo, sammanfattning efter bygget, läsrundor, armerade väckningar) | `default` |
-| Kundens val «Snabbare svar» på `/v1/chat/completions/fast` | `priority`, men appen skickar dit bara turer som routas till snabbspåret (`openClawRouteAllowsFast`, Jakob 2026-12-10). Normal- och stark-turer, `alina-init` och allt när routingen är av går på `default`. |
+| Kundens val «Snabbare svar» på `/v1/chat/completions/fast`: frågor och småprat | `priority` på snabbspåret och på normalspårets korta frågor med bara filmanifest (`openClawRouteAllowsFast`, koordinatorns beslut 2026-12-10, alternativ B) |
+| Kundens val, tunga turer | `default` på samma spår och modell: starka spåret (bygge, ändring med befogenhet, reparation, granskning, buggjakt, debug, inklistrad kod, bilaga, «läs koden»), `alina-init`, turer med kod i kontexten (sidans utdrag vid «förklara» eller «kod», hela koden, även en liten sajts kod som läggs med automatiskt), uppslag (filer, webb, register, domän, blockkälla) efter kundens senaste tur och turer med bilaga, med eller utan befogenheter |
+
+Valet visas bara när modellroutingen är på (`fastModeSupported` i
+`/api/openclaw/health`); utan routing går varje tur på starka spåret och får
+aldrig Fast. Inställningens text i byggarens meny räknar upp samma undantag.
 
 OpenClaw behandlar `serviceTier` som ett ärvt standardvärde: körningens
 `fastMode` från Fast-routen vinner och ger `priority` för just den turen

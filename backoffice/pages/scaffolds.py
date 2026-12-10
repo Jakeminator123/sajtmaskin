@@ -567,7 +567,7 @@ def _render_termguide() -> None:
         st.info(
             "En **scaffold** är en runtime-startpunkt (filshell + manifest) som own-engine "
             "bygger vidare på. **Varianter** är visuella uttryck inom en scaffold "
-            "(redigeras i Scaffold Lifecycle). Builderns Mallar-tab (v0-mallar i Blob) "
+            "(redigeras i Scaffold Lifecycle). Mallarna på sajtens /templates (v0-mallar i Blob) "
             "är ett separat system."
         )
 
