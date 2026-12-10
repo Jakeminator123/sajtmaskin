@@ -6,7 +6,9 @@
  * Enheten är mottagaren (ett mejl-id i kohorten), som i resten av tratten.
  * Ett steg räknas som nått när mottagaren nått det eller ett senare steg, så att
  * tratten alltid faller och besök från före klickloggen inte ser ut att ha
- * hoppat över klicket. Var mottagaren stannade är det sista steget den nådde.
+ * hoppat över klicket. Stegen i `KOSTNADSFRI_DETAIL_DIRECT_STAGES` (frågorna och
+ * första bygget klart) krävs inte för nästa steg och räknas bara när de nåddes.
+ * Var mottagaren stannade är det sista steget den nådde.
  */
 import type { KostnadsfriBuildLog, KostnadsfriFunnelFact } from "@/lib/db/services/kostnadsfri-funnel-events";
 import type { KostnadsfriStepEvent } from "./analytics-paths";
@@ -14,6 +16,7 @@ import type { KostnadsfriFunnelEvent } from "./funnel-events";
 import { isQuickThemeId, QUICK_THEMES, quickThemeForIndustry } from "./quick-site-themes";
 import {
   KOSTNADSFRI_DETAIL_CTAS,
+  KOSTNADSFRI_DETAIL_DIRECT_STAGES,
   KOSTNADSFRI_DETAIL_STAGES,
   type KostnadsfriDetailRow,
   type KostnadsfriDetailStage,
@@ -131,10 +134,10 @@ export function buildKostnadsfriFunnelDetail(input: {
     return (input.buildLogs.get(outcome.chatId) ?? []).filter((log) => log.at.getTime() >= startedAt.getTime());
   };
 
-  const stageOf = (id: string): number => {
+  const reachedOf = (id: string): Record<KostnadsfriDetailStage, boolean> => {
     const outcome = input.outcomes.get(id);
     const runs = buildRuns(id);
-    const reached: Record<KostnadsfriDetailStage, boolean> = {
+    return {
       accepted: true,
       clicked: has(id, "klick"),
       loaded: has(id, "sidvisning") || step(id, "alina"),
@@ -146,6 +149,8 @@ export function buildKostnadsfriFunnelDetail(input: {
       registerOpened: outcome?.registerOpened === true,
       accountSaved: outcome?.accountSaved === true,
     };
+  };
+  const lastStage = (reached: Record<KostnadsfriDetailStage, boolean>): number => {
     let last = 0;
     KOSTNADSFRI_DETAIL_STAGES.forEach((stage, index) => {
       if (reached[stage]) last = index;
@@ -153,12 +158,21 @@ export function buildKostnadsfriFunnelDetail(input: {
     return last;
   };
 
-  const stageByMail = new Map(input.cohort.map((mail) => [mail.messageId, stageOf(mail.messageId)]));
+  const reachedByMail = new Map(input.cohort.map((mail) => [mail.messageId, reachedOf(mail.messageId)]));
+  const stageByMail = new Map(
+    [...reachedByMail].map(([messageId, reached]) => [messageId, lastStage(reached)]),
+  );
   const row = (key: string, label: string, mails: readonly FunnelDetailCohortMail[]): KostnadsfriDetailRow => {
     const reached = emptyReached();
     for (const mail of mails) {
       const last = stageByMail.get(mail.messageId) ?? 0;
-      for (const stage of KOSTNADSFRI_DETAIL_STAGES) if ((STAGE_INDEX.get(stage) ?? 0) <= last) reached[stage] += 1;
+      const own = reachedByMail.get(mail.messageId);
+      for (const stage of KOSTNADSFRI_DETAIL_STAGES) {
+        const counted = KOSTNADSFRI_DETAIL_DIRECT_STAGES.has(stage)
+          ? own?.[stage] === true
+          : (STAGE_INDEX.get(stage) ?? 0) <= last;
+        if (counted) reached[stage] += 1;
+      }
     }
     return { key, label, reached };
   };
