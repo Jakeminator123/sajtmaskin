@@ -29,8 +29,33 @@ function flattenFileNodes(nodes: FileNode[]): FileNode[] {
   return flat;
 }
 
+const HTML_ENTITIES: Record<string, string> = { nbsp: " ", amp: "&", lt: "<", gt: ">", quot: '"', apos: "'" };
+
+/**
+ * Den statiska texten före elementets första barn. Bara text utanför `{…}`
+ * räknas. Ett uttryck som inte stängs före nästa tagg (`{items.map((i) => (`,
+ * `{visa &&`) är kod, inte text: allt från det ostängda `{` släpps. Annars
+ * blev koden elementets «text» och rätt element hoppades över i
+ * matchCapturedElement för att texten inte liknade sidans.
+ */
 function normalizeText(value: string): string | null {
-  const cleaned = value.replace(/\{[^}]*\}/g, " ").replace(/\s+/g, " ").trim();
+  let staticText = "";
+  let depth = 0;
+  for (const char of value) {
+    if (char === "{") depth += 1;
+    else if (char === "}") depth = Math.max(0, depth - 1);
+    else if (depth === 0) staticText += char;
+    if (char === "}" && depth === 0) staticText += " ";
+  }
+  const cleaned = staticText
+    .replace(/&(#x[0-9a-f]+|#\d+|[a-z]+);/gi, (entity, name: string) => {
+      const lower = name.toLowerCase();
+      if (!lower.startsWith("#")) return HTML_ENTITIES[lower] ?? entity;
+      const code = lower.startsWith("#x") ? Number.parseInt(lower.slice(2), 16) : Number(lower.slice(1));
+      return code > 0 && code <= 0x10ffff ? String.fromCodePoint(code) : " ";
+    })
+    .replace(/\s+/g, " ")
+    .trim();
   if (!cleaned) return null;
   return cleaned.slice(0, 140);
 }
@@ -181,7 +206,8 @@ export function matchCapturedElement(
       continue;
     }
 
-    if (hint.id && item.idAttribute && hint.id === item.idAttribute) {
+    const idMatches = Boolean(hint.id && item.idAttribute && hint.id === item.idAttribute);
+    if (idMatches) {
       score += 50;
     }
 
@@ -190,7 +216,14 @@ export function matchCapturedElement(
     }
 
     if (hint.text && item.text) {
-      score += textSimilarity(hint.text, item.text) * 35;
+      const similarity = textSimilarity(hint.text, item.text);
+      // Olika synlig text är ett annat element. Utan regeln vann en skiplänk
+      // `<a>` i app/layout.tsx på tagg och delade klasser över knappen
+      // `<Button asChild><Link>` i app/page.tsx (staging 2026-12-10).
+      // Ett `id` som stämmer väger tyngre: källans starttext kan bytas när
+      // sidan körs («Laddar…» blir «Öppet nu»).
+      if (similarity === 0 && !idMatches) continue;
+      score += similarity * 35;
     }
 
     if (score <= 30) continue;

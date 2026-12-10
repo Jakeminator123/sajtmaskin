@@ -1452,6 +1452,28 @@ describe("ChatInterface — Alina i samma input", () => {
     expect(within(group).getByRole("radio", { name: "Auto" }).getAttribute("aria-checked")).toBe("true");
   });
 
+  // ALINAPEK3 (staging 2026-12-10, steg 5): utkastet ligger kvar tills
+  // byggmotorn tagit emot turen. Under tiden sa etiketten «väntar på pågående
+  // bygge», som om ändringen skulle skickas en gång till.
+  it("säger att ändringen skickas medan bygget den startade tar emot den", async () => {
+    sajtagent.value = makeAgent();
+    let accept: (() => void) | undefined;
+    const onSendMessage = vi.fn((_m: string, options?: MessageOptions) => {
+      accept = options?.onTurnAccepted;
+      return new Promise<never>(() => {});
+    });
+    const view = render(<ComposerUnderTest chatId="chat_1" onSendMessage={onSendMessage} />);
+    fireEvent.click(screen.getByRole("radio", { name: "Bygg" }));
+    await typeAndSend("Byt rubriken till Välkommen");
+    expect(onSendMessage).toHaveBeenCalledTimes(1);
+    view.rerender(<ComposerUnderTest chatId="chat_1" onSendMessage={onSendMessage} isBusy />);
+    const hint = () => screen.getByTestId("composer-route-hint").textContent ?? "";
+    expect(hint()).toContain("Ändring – skickas");
+    expect(hint()).not.toContain("väntar på pågående bygge");
+    act(() => accept?.());
+    expect((screen.getByRole("textbox", { name: "Skriv en uppdatering" }) as HTMLTextAreaElement).value).toBe("");
+  });
+
   it("håller inputen öppen under ett bygge för frågor, men spärrar byggvägen", async () => {
     const agent = makeAgent();
     sajtagent.value = agent;
@@ -1800,6 +1822,54 @@ it("ger Alina markeringens element och källfil, men inte bildens pixlar som tex
   const readTask = vi.mocked(agent.send).mock.calls[0]?.[1]?.readTask;
   expect(readTask?.focusPoints).toEqual([expect.objectContaining({ element, source: "local" })]);
   expect(JSON.stringify(readTask)).not.toContain("data:image");
+});
+
+// ALINAPEK3 (staging 2026-12-10, steg 4a): «Skicka punkt till chatten» från
+// inspektörsbron ger en punkt utan bild. Läget Fråga spärrade den, så selektor
+// och källfil nådde aldrig Alina.
+describe("en punkt från inspektörsbron, utan bild", () => {
+  const element = { tag: "span", id: null, className: "font-semibold", text: "Se lediga lektionstider", ariaLabel: null,
+    role: null, href: null, selector: "main > section > a > span", nearestHeading: "Privatlektioner i tennis",
+    sourcePath: "app/page.tsx", sourceLine: 41 };
+  const bridgePoint = (detail: Record<string, unknown> = {}) => act(() => {
+    window.dispatchEvent(new CustomEvent(INSPECT_CAPTURE_EVENT, { detail: {
+      id: "bridge-1", demoUrl: "https://preview.example/chat_1", xPercent: 12, yPercent: 70,
+      viewportWidth: 1200, viewportHeight: 800, pointSummary: "Bridge: <span> vid 12%/70%", element, source: "local", ...detail,
+    } }));
+  });
+
+  it.each(["Fråga", "Auto"])("når Alina i %s med selektor, text och källfil, och rutan töms", async (mode) => {
+    const agent = makeAgent(); sajtagent.value = agent;
+    const build = vi.fn();
+    render(<ComposerUnderTest chatId="chat_1" projectId="project_1" onSendMessage={build} />);
+    fireEvent.click(screen.getByRole("radio", { name: mode }));
+    bridgePoint();
+    const question = "Vilket element är det här och i vilken fil finns det?";
+    fireEvent.change(screen.getByRole("textbox", { name: "Skriv en uppdatering" }), { target: { value: question } });
+    expect(screen.getByTestId("composer-route-hint").textContent).toContain("Fråga – ändrar inget");
+    await typeAndSend(question);
+    expect(agent.send).toHaveBeenCalledExactlyOnceWith(question, expect.objectContaining({
+      allowBuild: false, restrictBuild: true,
+      readTask: { focusPoints: [expect.objectContaining({ element, source: "local", demoUrl: "https://preview.example/chat_1" })] },
+    }));
+    expect(build).not.toHaveBeenCalled();
+    expect(screen.queryByText("Markerade punkter från preview")).toBeNull();
+    expect((screen.getByRole("textbox", { name: "Skriv en uppdatering" }) as HTMLTextAreaElement).value).toBe("");
+  });
+
+  // Spärren står kvar där den har ett skäl (#1937): en bild som laddas upp
+  // eller inte kom fram skulle annars tyst saknas i frågan. Se också
+  // «does not silently omit a … capture when asking Alina».
+  it("spärrar fortfarande en punkt vars bild laddas upp", async () => {
+    const agent = makeAgent(); sajtagent.value = agent;
+    vi.stubGlobal("fetch", vi.fn(() => new Promise<Response>(() => {})));
+    render(<ComposerUnderTest chatId="chat_1" projectId="project_1" mediaEnabled onSendMessage={vi.fn()} />);
+    fireEvent.click(screen.getByRole("radio", { name: "Fråga" }));
+    act(() => completedCapture("uploading", { element, source: "local" }));
+    fireEvent.change(screen.getByRole("textbox", { name: "Skriv en uppdatering" }), { target: { value: "Vad är det här?" } });
+    expect(screen.getByTestId("composer-route-hint").textContent).toContain("kan inte skickas med markerade punkter");
+    expect(agent.send).not.toHaveBeenCalled();
+  });
 });
 
 describe("capture uploads belong to the current composer and point instance", () => {
