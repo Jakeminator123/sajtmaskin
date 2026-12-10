@@ -207,23 +207,48 @@ topp mellan två mätningar kan fortfarande passera instansgränsen.
 Render dödade gatewayen för minnesbrist (`oomKilled`, 2 GiB) fem gånger
 2026-11-27–12-10, tre av dem kl. 03:00 UTC (1/12, 3/12, 10/12) direkt efter
 memory-cores nattjobb «dreaming». Jobbet loggade `candidates=0, applied=0`
-varje natt; kundminnet ligger i samtalstranskripten. Grundnivån växer ändå
-cirka 200 MB per dygn mellan omstarterna, och det är inte löst.
+varje natt; kundminnet ligger i samtalstranskripten. Mätt i Renders
+mätvärden och loggar (utredningen 2026-12-10):
+
+- Grundnivån hoppade från 0,3–0,4 GB till cirka 1,1 GB vid uppgraderingen
+  till OpenClaw 2026.10.34 (deploy 2026-11-27), inte när `alina-init` kom.
+- Minnet växer cirka 180–250 MB per dygn mellan omstarterna, oavsett trafik.
+  Det är inte löst.
+- Kraschen utlöses när modellkatalogens omhämtning (var 6:e timme, bland
+  annat 03:47 svensk tid, +50–180 MB en stund) och dreaming (04:00 svensk
+  tid, +150–200 MB) krockar på en uppvuxen grundnivå.
+- Utan dreaming väntas taket ändå nås efter cirka 4–5 dygn utan omstart
+  (skattning). Avstängningen nedan ersätter **inte** en planerad omstart;
+  den är ett ägarbeslut (Render-cron eller API, före 03:47 svensk tid).
 
 `generate-config.mjs` skriver därför `plugins.entries`:
 
 | Plugin | Läge | Skäl |
 | --- | --- | --- |
-| `memory-core` | på, `dreaming.enabled: false` | Minnesplatsen behålls; bara nattjobbet stängs av (standard i 2026.10.34 är på) |
+| `memory-core` | på, `dreaming.enabled: false` | Minnesplatsen behålls; bara nattjobbet stängs av (standard i 2026.10.34 är på). Med profilen `minimal` saknar agenterna `memory_search`, så dreaming kan aldrig hitta kandidater |
 | `openai` | på | Alla modellspår |
 | `anthropic` | på | En `OPENCLAW_MODEL_*`-överstyrning kan peka på en Anthropic-modell |
 | `device-pair` | på | Dashboard-inloggningens godkännande |
-| `browser`, `canvas`, `cua-computer`, `file-transfer`, `geolocation`, `github`, `linux-node`, `ollama`, `talk-voice`, `xai` | av | Profilen `minimal` med `session_status` ger agenterna inga av deras verktyg, ingen nod är parkopplad, ingen modell använder `ollama`/`xai`, och appen anropar bara `/health`, `/v1/models` och chattvägarna. Alinas röst går via talservern, inte `talk-voice` |
+| `browser`, `cua-computer`, `talk-voice`, `xai` | av | Agentverktyg (`browser`, `computer`, `talk_voice`, xAI:s sök- och kodverktyg) som profilen `minimal` med `session_status` inte släpper fram. `cua-computer` kräver dessutom en bildmodell och uttrycklig aktivering; `talk-voice` har ingen `talk`-konfiguration här, och Alinas röst går via talservern. Ingen modell använder `xai/` |
+| `canvas`, `file-transfer`, `linux-node` | av | Gäller parkopplade noder (macOS-paneler, filer, Linux-notiser); ingen nod är parkopplad |
+| `geolocation`, `github` | av | Bara dashboarden: stad i enhetslistan och förhandsvisning/läsare för publika GitHub-länkar. Inga agentverktyg i 2026.10.34 |
+| `ollama` | av | Provider; ingen `ollama/`-modell |
 
-Följder: dashboardens enhetslista visar ingen stad (`geolocation`) och inga
+Appen anropar bara `/health`, `/v1/models` och chattvägarna. Följder:
+dashboardens enhetslista visar ingen stad (`geolocation`) och inga
 GitHub-förhandsvisningar (`github`). Ska en `OPENCLAW_MODEL_*` någon gång peka
 på `xai/` eller `ollama/` måste pluginet först tas bort ur listan. Ändringen
 når gatewayen först när `infra/openclaw/**` releasas till `master`.
+
+Modellkatalogens omhämtning (`models.catalogRefresh.enabled`) är **på** med
+avsikt. Avstängd ignorerar gatewayen även den nedladdade katalogen, och
+snabbspårets reservmodell `openai/gpt-6.1-terra` finns bara där, inte i
+paketets egen katalog (kontrollerat i 2026.10.34). Stäng inte av den förrän
+reservkedjan är provad utan katalogen.
+
+**Återställning:** reverta ändringen i `generate-config.mjs` och släpp den
+till `master`. Konfigurationen skrivs om från generatorn vid varje start, så
+nästa deploy slår på dreaming och pluginen igen. Ingen ändring i Render behövs.
 
 ### Se minnesnivån
 
@@ -248,6 +273,8 @@ når gatewayen först när `infra/openclaw/**` releasas till `master`.
    `doctor --fix`). Större plan, planerad daglig omstart eller ändrade
    gränser kräver ägarens beslut. `NODE_OPTIONS=--max-old-space-size` hjälper
    inte: det mesta minnet ligger i arbetstrådar och utanför huvudtrådens heap.
+5. En omstart påverkar development, staging och produktion samtidigt: alla
+   pekar på samma gateway.
 
 ## Version och uppgradering
 
@@ -256,6 +283,15 @@ OpenClaw-version som repot har verifierat. Ändra pinnen i en egen PR, kontrolle
 release notes och kör minst det riktade entrypoint-testet samt checklistan ovan.
 Använd inte `openclaw@latest` i produktion: en rebuild av oförändrad kod ska
 inte kunna ändra auth- eller configsemantik.
+
+Vid varje versionsbyte: kontrollera listan över avstängda plugin-id:n
+(`UNUSED_PLUGINS` i `generate-config.mjs`) mot den nya versionens manifest,
+`dist/extensions/<id>/openclaw.plugin.json`, och läs bootloggens
+`http server listening (N plugins: …)` efter deployen. `openclaw config validate`
+godtar okända plugin-id:n, så ett omdöpt plugin slås annars på igen utan att
+någon märker det. Kontrollera också att `memory-core` fortfarande har
+`dreaming.enabled` i sitt `configSchema`; där fångar valideringen en borttagen
+nyckel och stoppar bygget.
 
 ## Identitet efter ändring av persona
 
