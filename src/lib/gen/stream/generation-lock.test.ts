@@ -10,12 +10,14 @@ import {
   acquireChatGenerationLock,
   acquireUserGenerationLock,
   bindUserGenerationLockToResponse,
+  CHAT_GENERATION_LOCK_TTL_SECONDS,
+  CHAT_WRITE_LOCK_TTL_SECONDS,
   USER_GENERATION_LOCK_TTL_SECONDS,
   bindChatGenerationLockToResponse,
   chatGenerationLockFailureResponse,
-  isChatGenerationLockHeld,
   releaseChatGenerationLock,
   resetChatGenerationLocksForTests,
+  withChatWriteLock,
   type AcquireChatGenerationLockResult,
   type ChatGenerationLock,
 } from "./generation-lock";
@@ -61,22 +63,130 @@ describe("chat generation lock", () => {
     });
   });
 
-  it("läser chattlåset utan att ta det, i minnet och i Redis", async () => {
-    expect(await isChatGenerationLockHeld("chat-peek")).toBe(false);
-    const lock = expectAcquired(await acquireChatGenerationLock("chat-peek"));
-    expect(await isChatGenerationLockHeld("chat-peek")).toBe(true);
-    expect(await isChatGenerationLockHeld("chat-other")).toBe(false);
-    await releaseChatGenerationLock(lock);
-    expect(await isChatGenerationLockHeld("chat-peek")).toBe(false);
-    expectAcquired(await acquireChatGenerationLock("chat-peek"));
+  it("en skrivare som inte är ett bygge skriver aldrig medan bygget håller chattlåset", async () => {
+    const build = expectAcquired(await acquireChatGenerationLock("chat-write"));
+    const write = vi.fn(async () => "saved");
+    expect(await withChatWriteLock("chat-write", write)).toEqual({ status: "held" });
+    expect(write).not.toHaveBeenCalled();
+    // Refusing must not take or drop the build's lock.
+    expect(await acquireChatGenerationLock("chat-write")).toEqual({ status: "held" });
+    await releaseChatGenerationLock(build);
+    expect(await withChatWriteLock("chat-write", write)).toEqual({ status: "written", value: "saved" });
+    expectAcquired(await acquireChatGenerationLock("chat-write"));
+  });
 
-    const exists = vi.fn().mockResolvedValueOnce(1).mockRejectedValueOnce(new Error("redis down"));
-    const set = vi.fn();
-    getRedis.mockReturnValue({ exists, set });
-    expect(await isChatGenerationLockHeld("chat-redis")).toBe(true);
-    expect(exists).toHaveBeenCalledWith("test:generation-lock:chat-redis");
-    expect(await isChatGenerationLockHeld("chat-redis")).toBe(false);
-    expect(set).not.toHaveBeenCalled();
+  it("stänger luckan: ett bygge som startar medan skrivaren sparar får 409, och låset släpps när sparningen är klar", async () => {
+    let finishSave!: () => void;
+    const saving = new Promise<void>((resolve) => { finishSave = resolve; });
+    const write = withChatWriteLock("chat-gap", async () => {
+      await saving;
+      return "v2";
+    });
+    // The build arrives between the writer's check and its save.
+    await Promise.resolve();
+    expect(await acquireChatGenerationLock("chat-gap")).toEqual({ status: "held" });
+    finishSave();
+    expect(await write).toEqual({ status: "written", value: "v2" });
+    expectAcquired(await acquireChatGenerationLock("chat-gap"));
+  });
+
+  it("två samtidiga skrivare i samma chatt: exakt en sparar", async () => {
+    let finishSave!: () => void;
+    const saving = new Promise<void>((resolve) => { finishSave = resolve; });
+    const saves: string[] = [];
+    const writer = (name: string) => withChatWriteLock("chat-race", async () => {
+      await saving;
+      saves.push(name);
+      return name;
+    });
+    const both = Promise.all([writer("restore"), writer("files")]);
+    finishSave();
+    const results = await both;
+    expect(results.filter((result) => result.status === "written")).toHaveLength(1);
+    expect(results.filter((result) => result.status === "held")).toHaveLength(1);
+    expect(saves).toHaveLength(1);
+  });
+
+  it("en andra skrivare som kommer medan den första sparar får held och skriver inget, och låset är fritt efteråt", async () => {
+    let finishSave!: () => void;
+    const saving = new Promise<void>((resolve) => { finishSave = resolve; });
+    let entered!: () => void;
+    const firstIsSaving = new Promise<void>((resolve) => { entered = resolve; });
+    const first = withChatWriteLock("chat-overlap", async () => {
+      entered();
+      await saving;
+      return "restore";
+    });
+    await firstIsSaving;
+    const secondWrite = vi.fn(async () => "files");
+    expect(await withChatWriteLock("chat-overlap", secondWrite)).toEqual({ status: "held" });
+    expect(secondWrite).not.toHaveBeenCalled();
+    finishSave();
+    expect(await first).toEqual({ status: "written", value: "restore" });
+    expect(await withChatWriteLock("chat-overlap", secondWrite)).toEqual({ status: "written", value: "files" });
+  });
+
+  it("släpper låset när sparningen kastar, och felet når anroparen", async () => {
+    await expect(withChatWriteLock("chat-throw", async () => {
+      throw new Error("db down");
+    })).rejects.toThrow("db down");
+    expectAcquired(await acquireChatGenerationLock("chat-throw"));
+  });
+
+  it("en skrivare som dör mitt i sparningen spärrar bara byggen i skrivarens korta TTL", async () => {
+    vi.useFakeTimers();
+    void withChatWriteLock("chat-crash", () => new Promise<never>(() => {}));
+    await Promise.resolve();
+    expect(await acquireChatGenerationLock("chat-crash")).toEqual({ status: "held" });
+    vi.advanceTimersByTime(CHAT_WRITE_LOCK_TTL_SECONDS * 1000 + 1);
+    expect(CHAT_WRITE_LOCK_TTL_SECONDS).toBeLessThan(CHAT_GENERATION_LOCK_TTL_SECONDS);
+    expectAcquired(await acquireChatGenerationLock("chat-crash"));
+  });
+
+  it("i Redis: samma chattnyckel med SET NX och kort TTL, kontrollerad release, och ett bygge och en skrivare samtidigt ger exakt en vinnare", async () => {
+    const values = new Map<string, string>();
+    const set = vi.fn(async (key: string, token: string) => {
+      if (values.has(key)) return null;
+      values.set(key, token);
+      return "OK";
+    });
+    const evaluate = vi.fn(async (_script: string, _count: number, key: string, token: string) => {
+      if (values.get(key) !== token) return 0;
+      values.delete(key);
+      return 1;
+    });
+    getRedis.mockReturnValue({ set, eval: evaluate });
+
+    let finishSave!: () => void;
+    const saving = new Promise<void>((resolve) => { finishSave = resolve; });
+    const write = vi.fn(async () => { await saving; return "v2"; });
+    const [written, build] = await Promise.all([
+      withChatWriteLock("chat-redis", write),
+      (async () => {
+        await Promise.resolve();
+        const result = await acquireChatGenerationLock("chat-redis");
+        finishSave();
+        return result;
+      })(),
+    ]);
+    expect(written).toEqual({ status: "written", value: "v2" });
+    expect(build).toEqual({ status: "held" });
+    expect(set).toHaveBeenCalledWith(
+      "test:generation-lock:chat-redis", expect.any(String), "EX", CHAT_WRITE_LOCK_TTL_SECONDS, "NX",
+    );
+    expect(values.has("test:generation-lock:chat-redis")).toBe(false);
+
+    const holder = expectAcquired(await acquireChatGenerationLock("chat-redis"));
+    expect(await withChatWriteLock("chat-redis", write)).toEqual({ status: "held" });
+    expect(write).toHaveBeenCalledOnce();
+    expect(values.get("test:generation-lock:chat-redis")).toBe(holder.token);
+  });
+
+  it("i Redis: ett Redis-fel skriver utan lås, som den läsande kontrollen gjorde förut", async () => {
+    getRedis.mockReturnValue({ set: vi.fn().mockRejectedValue(new Error("redis down")), eval: vi.fn() });
+    expect(await withChatWriteLock("chat-redis-down", async () => "saved")).toEqual({
+      status: "written", value: "saved",
+    });
   });
 
   it("mappar held till 409 och unavailable till 503", async () => {

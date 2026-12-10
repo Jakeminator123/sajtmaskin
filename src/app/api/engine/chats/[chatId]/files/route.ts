@@ -16,6 +16,10 @@ import {
 import { inferFileLanguage } from "@/lib/utils/infer-file-language";
 import { versionBusyResponseIfLeaseHeld } from "@/lib/api/version-busy-response";
 import {
+  chatGenerationLockFailureResponse,
+  withChatWriteLock,
+} from "@/lib/gen/stream/generation-lock";
+import {
   PREVIEW_HOST_FILE_BUDGET,
   isSafeRelativePath,
   validateFilesJson,
@@ -92,11 +96,15 @@ async function loadOwnEngineFilesForChat(req: Request, chatId: string, versionId
  * `promoted`/`passed` verdict on the row belonged to the previous contents,
  * so the write also resets the row to `draft`/`pending` (post-#351 P1:
  * a promoted F3 version must not stay deploy-green after an in-place edit).
+ *
+ * A build running in the chat saves its version from the base it read when it
+ * started, so an in-place edit saved now is missing from the newest version:
+ * same gate as every writer that is not a build (`held` → the build's 409).
  */
-async function saveOwnEngineFiles(versionId: string, files: CodeFile[]) {
-  return updateVersionFiles(versionId, JSON.stringify(files), {
+async function saveOwnEngineFiles(chatId: string, versionId: string, files: CodeFile[]) {
+  return withChatWriteLock(chatId, () => updateVersionFiles(versionId, JSON.stringify(files), {
     invalidateVerification: true,
-  });
+  }));
 }
 
 export async function GET(req: Request, { params }: { params: Promise<{ chatId: string }> }) {
@@ -194,8 +202,11 @@ export async function PUT(req: Request, { params }: { params: Promise<{ chatId: 
       return NextResponse.json({ error: "Updated files exceed the preview file budget" }, { status: 400 });
     }
 
-    const updated = await saveOwnEngineFiles(scopedVersion.version.id, nextFiles);
-    if (!updated) {
+    const updated = await saveOwnEngineFiles(chatId, scopedVersion.version.id, nextFiles);
+    if (updated.status === "held") {
+      return chatGenerationLockFailureResponse("held", { chatId });
+    }
+    if (!updated.value) {
       return NextResponse.json({ error: "Failed to update version files" }, { status: 500 });
     }
 
@@ -260,8 +271,11 @@ export async function PATCH(req: Request, { params }: { params: Promise<{ chatId
       return NextResponse.json({ error: "Updated files exceed the preview file budget" }, { status: 400 });
     }
 
-    const updated = await saveOwnEngineFiles(loaded.scopedVersion.version.id, nextFiles);
-    if (!updated) {
+    const updated = await saveOwnEngineFiles(chatId, loaded.scopedVersion.version.id, nextFiles);
+    if (updated.status === "held") {
+      return chatGenerationLockFailureResponse("held", { chatId });
+    }
+    if (!updated.value) {
       return NextResponse.json({ error: "Failed to update version files" }, { status: 500 });
     }
 
@@ -310,8 +324,11 @@ export async function DELETE(req: Request, { params }: { params: Promise<{ chatI
     }
 
     const updatedFiles = loaded.existingFiles.filter((file) => file.path !== fileName);
-    const updated = await saveOwnEngineFiles(loaded.scopedVersion.version.id, updatedFiles);
-    if (!updated) {
+    const updated = await saveOwnEngineFiles(chatId, loaded.scopedVersion.version.id, updatedFiles);
+    if (updated.status === "held") {
+      return chatGenerationLockFailureResponse("held", { chatId });
+    }
+    if (!updated.value) {
       return NextResponse.json({ error: "Failed to update version files" }, { status: 500 });
     }
 
