@@ -109,7 +109,7 @@ export default function PrivacyPage() {
                 Uppgifterna kopplas till er inbjudan och mejlet ni fick, inte till IP-adress eller
                 webbläsarens kännetecken, och inget av detta sparas i er webbläsare. De används
                 bara för att utvärdera och förbättra testet. Registreringarna av länken, svaren,
-                tiderna, rösten och knapparna raderas automatiskt efter 180 dagar.
+                tiderna, rösten och knapparna raderas automatiskt efter två år.
               </p>
               <p>
                 För urval och relevant företagskontakt är den rättsliga grunden intresseavvägning

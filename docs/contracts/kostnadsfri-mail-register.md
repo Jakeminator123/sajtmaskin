@@ -370,19 +370,19 @@ Klientens händelser buntas (högst 20 per anrop, 4 kB) och skickas med
 Händelserna skickas utan cookie-samtycke, som stegen på mejlvägen (beslut D6),
 och integritetspolicyns avsnitt 3a räknar upp dem (ägarbeslut 2026-12-08).
 
-**Lagringstid 180 dagar** (uppdrag 2026-12-10, issue #2051). Rader äldre än
-`KOSTNADSFRI_FUNNEL_RETENTION_DAYS` (180, i `src/lib/kostnadsfri/funnel-events.ts`)
+**Lagringstid två år, 730 dagar** (Jakob 2026-12-10, issue #2051). Rader äldre än
+`KOSTNADSFRI_FUNNEL_RETENTION_DAYS` (730, i `src/lib/kostnadsfri/funnel-events.ts`)
 raderas av det dagliga jobbet `GET /api/kostnadsfri/funnel-retention` (`crons` i
 `vercel.json`, 03:17 UTC, samma `CRON_SECRET`-skydd som de andra jobben). Jobbet
 raderar i batchar om 1 000 rader, äldst id först via indexet på `created_at`, och
 högst 50 batchar per körning; resten tas nästa dag. Alla miljöers rader (`env`)
 gallras lika. Inga aggregat sparas: detaljtratten i adminen (klick, tider, röst
-och knapptryck) täcker därför högst de senaste 180 dagarna, även när perioden är
-Senaste året eller Allt, och sidan säger det. Stegen i `page_views` och
+och knapptryck) täcker därför högst de senaste 730 dagarna, även när perioden är
+Allt, och sidan säger det. Stegen i `page_views` och
 mejlregistret berörs inte. Vercel kör schemalagda jobb bara på
 produktionsdeploymenten, så raderingen börjar när koden släpps till `master`.
-Tabellen fick sina första rader 2026-12-08, så ingen rad blir äldre än 180 dagar
-före 2027-06-06. Integritetspolicyns avsnitt 3a anger lagringstiden.
+Tabellen fick sina första rader 2026-12-08, så ingen rad blir äldre än 730 dagar
+före 2028-12-07; den första raderingen sker tidigast vid körningen den dagen. Integritetspolicyns avsnitt 3a anger lagringstiden.
 
 **Registreringen vid åtgärd.** Raden «Spara kontot» finns inte längre;
 kampanjkontot registreras när kunden trycker på Ladda ner, Exportera till GitHub

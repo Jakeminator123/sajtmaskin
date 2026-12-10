@@ -46,23 +46,23 @@ describe("pruneKostnadsfriFunnelEvents", () => {
   const remaining = () => sqlite.prepare("select created_at from kostnadsfri_funnel_events order by id").all()
     .map((row) => String(row.created_at));
 
-  it("keeps 180 days as the one limit", () => {
-    expect(KOSTNADSFRI_FUNNEL_RETENTION_DAYS).toBe(180);
-    expect(kostnadsfriFunnelRetentionCutoff(now).toISOString()).toBe("2026-06-13T03:17:00.000Z");
+  it("keeps 730 days, two years, as the one limit", () => {
+    expect(KOSTNADSFRI_FUNNEL_RETENTION_DAYS).toBe(730);
+    expect(kostnadsfriFunnelRetentionCutoff(now).toISOString()).toBe("2024-12-10T03:17:00.000Z");
   });
 
-  it("deletes only rows older than 180 days, in small batches", async () => {
-    for (let i = 0; i < 5; i += 1) event(daysAgo(181 + i));
-    event(daysAgo(180, 1)); // a millisecond past the limit
-    const boundary = daysAgo(180); // exactly at the limit: kept
+  it("deletes only rows older than 730 days, in small batches", async () => {
+    for (let i = 0; i < 5; i += 1) event(daysAgo(731 + i));
+    event(daysAgo(730, 1)); // a millisecond past the limit
+    const boundary = daysAgo(730); // exactly at the limit: kept
     event(boundary);
-    event(daysAgo(179));
+    event(daysAgo(729));
     event(now);
 
     const result = await pruneKostnadsfriFunnelEvents({ now, batchSize: 2 }, database);
 
     expect(result).toEqual({ cutoff: boundary, deleted: 6, batches: 4, complete: true });
-    expect(remaining()).toEqual([boundary.toISOString(), daysAgo(179).toISOString(), now.toISOString()]);
+    expect(remaining()).toEqual([boundary.toISOString(), daysAgo(729).toISOString(), now.toISOString()]);
     expect(statements).toHaveLength(4);
     for (const statement of statements) {
       expect(statement).toMatch(/^delete from "kostnadsfri_funnel_events" where .* in \(select .* limit \$2\) returning/);
@@ -70,7 +70,7 @@ describe("pruneKostnadsfriFunnelEvents", () => {
   });
 
   it("stops at the batch cap and leaves the rest for the next run", async () => {
-    for (let i = 0; i < 7; i += 1) event(daysAgo(200 + i));
+    for (let i = 0; i < 7; i += 1) event(daysAgo(800 + i));
     event(daysAgo(1));
 
     const first = await pruneKostnadsfriFunnelEvents({ now, batchSize: 2, maxBatches: 2 }, database);

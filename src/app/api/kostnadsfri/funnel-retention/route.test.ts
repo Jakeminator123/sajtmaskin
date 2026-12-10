@@ -33,7 +33,7 @@ describe("GET /api/kostnadsfri/funnel-retention", () => {
 
   it("prunes with the cron secret and reports the count", async () => {
     mocks.prune.mockResolvedValue({
-      cutoff: new Date("2026-06-13T03:17:00.000Z"),
+      cutoff: new Date("2024-12-10T03:17:00.000Z"),
       deleted: 1200,
       batches: 2,
       complete: true,
@@ -44,7 +44,7 @@ describe("GET /api/kostnadsfri/funnel-retention", () => {
       deleted: 1200,
       batches: 2,
       complete: true,
-      cutoff: "2026-06-13T03:17:00.000Z",
+      cutoff: "2024-12-10T03:17:00.000Z",
     });
     expect(mocks.prune).toHaveBeenCalledTimes(1);
   });

@@ -7,7 +7,7 @@ export const maxDuration = 60;
 
 /**
  * Dagligt jobb (`crons` i `vercel.json`): raderar trattloggens rader äldre än
- * 180 dagar i små batchar (issue #2051). Samma skydd som de andra
+ * 730 dagar (två år) i små batchar (issue #2051). Samma skydd som de andra
  * schemalagda jobben: utan `CRON_SECRET` eller med fel hemlighet svarar det 401.
  */
 export async function GET(request: Request) {
