@@ -572,6 +572,88 @@ describe("QuickDemoPage med Alinas frågor (mejlets korta länk)", () => {
     expect(bodyOf(fetchMock.mock.calls.find((call) => bodyOf(call).kind === "builder"))).toEqual({ kind: "builder" });
   });
 
+  // Återbesök (ägarbeslut 2026-12-10): när bygget har börjat eller är klart går
+  // mejllänken direkt till byggaren med den byggda sajten.
+  describe("återbesök när bygget finns", () => {
+    const builderCalls = (fetchMock: ReturnType<typeof answerFlow>) =>
+      fetchMock.mock.calls.map(bodyOf).filter((body) => body.kind === "builder");
+    let original: Location;
+    let assign: ReturnType<typeof vi.fn>;
+    let replace: ReturnType<typeof vi.fn>;
+    beforeEach(() => {
+      original = window.location;
+      assign = vi.fn();
+      replace = vi.fn();
+      Object.defineProperty(window, "location", { configurable: true, value: { ...original, hash: "", origin: original.origin, assign, replace } });
+    });
+    afterEach(() => {
+      Object.defineProperty(window, "location", { configurable: true, value: original });
+    });
+
+    it("går direkt till byggaren utan skissens frågor och utan en ny start, och lämnar inte sidan i historiken", async () => {
+      const fetchMock = answerFlow(
+        { remaining: 2, canStart: true, canEdit: false, inBuilder: true, built: true },
+        async () => new Response(JSON.stringify({ url: "/builder?project=p&chatId=c" }), { status: 200 }),
+      );
+      render(<QuickDemoPage {...mailProps} />);
+      await waitFor(() => expect(replace).toHaveBeenCalledWith(expect.stringContaining("/builder?project=p&chatId=c")));
+      expect(assign).not.toHaveBeenCalled();
+      // Samma anrop som «Fortsätt där ni slutade», utan Alinas start: inget nytt bygge.
+      expect(builderCalls(fetchMock)).toEqual([{ kind: "builder" }]);
+      expect(screen.getByTestId("alina-start-panel").textContent).toContain("Öppnar byggaren …");
+      expect(screen.queryByRole("heading", { name: alina.questions[0].prompt })).toBeNull();
+      expect(screen.queryByRole("button", { name: /Fortsätt där ni slutade|Öppna sajten i byggaren|Titta på utkastet/ })).toBeNull();
+    });
+
+    it("visar skissen och «Fortsätt där ni slutade» som förut när inget bygge har börjat", async () => {
+      const fetchMock = answerFlow({ remaining: 2, canStart: true, canEdit: true, inBuilder: true, built: false });
+      render(<QuickDemoPage {...mailProps} />);
+      expect(await screen.findByRole("button", { name: "Fortsätt där ni slutade" })).toBeTruthy();
+      await act(async () => {});
+      expect(builderCalls(fetchMock)).toEqual([]);
+      expect(replace).not.toHaveBeenCalled();
+    });
+
+    it("visar sidan som förut med skälet när byggaren inte öppnas, och går inte vidare igen efter bakåtknappen", async () => {
+      const fetchMock = answerFlow(
+        { remaining: 2, canStart: true, canEdit: true, inBuilder: true, built: true },
+        async () => new Response(JSON.stringify({ error: "Byggaren kunde inte öppnas. Försök igen." }), { status: 503 }),
+      );
+      render(<QuickDemoPage {...mailProps} />);
+      // Väntearket byts mot Alinas vanliga ark när anropet har nekats.
+      await screen.findByRole("button", { name: "Fortsätt där ni slutade" });
+      const panel = screen.getByRole("complementary", { name: "Alina, Sajtmaskins sajtagent" });
+      expect(within(panel).getByRole("alert").textContent).toBe("Byggaren kunde inte öppnas. Försök igen.");
+      window.dispatchEvent(Object.assign(new Event("pageshow"), { persisted: true }));
+      expect(await screen.findByRole("button", { name: "Fortsätt där ni slutade" })).toBeTruthy();
+      await act(async () => {});
+      expect(builderCalls(fetchMock)).toHaveLength(1);
+      expect(replace).not.toHaveBeenCalled();
+    });
+
+    it("säger samma sak som förut när servern nekar länken", async () => {
+      answerFlow(
+        { remaining: 2, canStart: true, canEdit: false, inBuilder: true, built: true },
+        async () => new Response(JSON.stringify({ error: "Den privata länken är inte tillgänglig." }), { status: 403 }),
+      );
+      render(<QuickDemoPage {...mailProps} />);
+      await waitFor(() => expect(screen.getByRole("complementary").textContent).toContain("länken kan inte längre starta ett bygge"));
+      expect(screen.getByText("Den privata länken är inte tillgänglig.")).toBeTruthy();
+      expect(replace).not.toHaveBeenCalled();
+    });
+
+    it("går inte vidare av sig själv från den långa nyckeln, bara från mejlets korta länk", async () => {
+      Object.defineProperty(window, "location", { configurable: true,
+        value: { ...original, hash: "#demo=" + "e".repeat(43), origin: original.origin, assign, replace } });
+      const fetchMock = answerFlow({ remaining: 2, canStart: true, canEdit: true, inBuilder: true, built: true });
+      render(<QuickDemoPage {...props} />);
+      expect((await screen.findAllByRole("button", { name: "Fortsätt i byggaren" })).length).toBeGreaterThan(0);
+      await act(async () => {});
+      expect(builderCalls(fetchMock)).toEqual([]);
+      expect(replace).not.toHaveBeenCalled();
+    });
+  });
+
   // Återinträde (ägarbeslut 2026-12-07): past the proposal's time limit the server
   // refuses the download, so the page does not offer it.
   it("erbjuder ingen nedladdning efter förslagets tidsgräns, bara byggaren", async () => {
