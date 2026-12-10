@@ -263,6 +263,15 @@ const TOOLS = {
     sources: ["src/lib/openclaw/video-proposal.ts"],
     decisions: [],
   },
+  propose_image_generation: {
+    group: "Föreslå",
+    what: "Öppnar **Skapa media**, fliken Bild, ifylld med hennes förslag på bild och format.",
+    power: null,
+    direct: "Aldrig. Kunden ser priset och beställer i formuläret.",
+    cost: "Priset visas och godkänns av kunden",
+    sources: ["src/lib/openclaw/image-proposal.ts"],
+    decisions: [],
+  },
   fill_text_field: {
     group: "Föreslå",
     what: "Fyller komposern med en föreslagen text.",
@@ -455,8 +464,8 @@ const FORBIDDEN: ForbiddenEntry[] = [
   },
   {
     rule: "Beställa video, köpa domän eller dra credits utanför byggarens vanliga väg",
-    how: "Video beställs och godkänns av kunden i panelen. Domänköp sker i byggaren.",
-    sources: ["src/lib/openclaw/video-proposal.ts", "src/lib/openclaw/web-lookup.ts"],
+    how: "Video och bild beställs och godkänns av kunden i panelen. Domänköp sker i byggaren.",
+    sources: ["src/lib/openclaw/video-proposal.ts", "src/lib/openclaw/image-proposal.ts", "src/lib/openclaw/web-lookup.ts"],
     decisions: [],
   },
   {
@@ -979,6 +988,7 @@ function renderCosts(decisions: DecisionIndex): string[] {
     ["Röst och bild", "Sajtmaskin, inom dygnstak och talserverns månadsbroms.", ["src/lib/avatar/alina-speech-budget.ts"], [DECISION.rost, DECISION.manadstak]],
     ["Förslagssidan och rådkortet", "Ingen: fast manus utan modellanrop.", ["src/lib/kostnadsfri/alina-questions.ts", "src/lib/kostnadsfri/alina-build-guide.ts"], [DECISION.direktlank]],
     ["Video", "Kunden, efter att ha sett och godkänt priset.", ["src/lib/openclaw/video-proposal.ts"], []],
+    ["Bild i Skapa media", "Kunden, efter att ha sett och godkänt priset.", ["src/lib/openclaw/image-proposal.ts"], []],
   ];
   return [
     "| Vad | Vem betalar | Källa | Beslut |",

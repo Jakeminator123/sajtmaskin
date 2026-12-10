@@ -7,6 +7,7 @@ import {
   IMAGE_GENERATION_FORMATS,
   IMAGE_GENERATION_PROMPT_MAX_LENGTH,
   type ImageGenerationFormat,
+  type ImageGenerationIntent,
   type ImageGenerationMedia,
   type ImageGenerationOrder,
   type ImageGenerationResponse,
@@ -36,6 +37,8 @@ async function readJson<T>(url: string, init?: RequestInit): Promise<T> {
 type Props = {
   projectId?: string;
   chatId?: string | null;
+  /** Ett förslag fyller bara i formuläret; kunden ser priset och beställer själv. */
+  intent?: ImageGenerationIntent;
   onSaved?: (image: ImageGenerationMedia) => void;
 };
 
@@ -44,10 +47,10 @@ type Props = {
  * format och ser priset i krediter innan beställningen. Bilden sparas i
  * mediebiblioteket och märks som AI-genererad.
  */
-export function ImageGenerationForm({ projectId, chatId, onSaved }: Props) {
+export function ImageGenerationForm({ projectId, chatId, intent, onSaved }: Props) {
   const [config, setConfig] = useState<ImageGenerationsResponse & { projectId: string }>();
-  const [prompt, setPrompt] = useState("");
-  const [format, setFormat] = useState<ImageGenerationFormat>("landscape");
+  const [prompt, setPrompt] = useState(intent?.prompt ?? "");
+  const [format, setFormat] = useState<ImageGenerationFormat>(intent?.format ?? "landscape");
   const [image, setImage] = useState<ImageGenerationMedia>();
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);

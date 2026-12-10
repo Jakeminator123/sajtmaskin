@@ -39,6 +39,12 @@ export interface ImageGenerationMedia {
   mimeType: string;
 }
 
+/** Ett ifyllt förslag (till exempel från Sajtagenten). Bär aldrig pris eller mandat. */
+export interface ImageGenerationIntent {
+  prompt: string;
+  format?: ImageGenerationFormat;
+}
+
 export interface ImageGenerationOrder {
   projectId: string;
   prompt: string;

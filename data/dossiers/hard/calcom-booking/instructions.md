@@ -4,7 +4,7 @@ Use for real appointment availability via Cal.com.
 
 # How to integrate
 
-Mount `<BookingCalendar />`; configure the public event path and retain its hosted fallback link.
+Mount `<BookingCalendar />`; configure the public event path and retain its hosted fallback link. Omit `description` for an honest default per mode.
 
 # UX rules
 
@@ -16,11 +16,11 @@ Mount `<BookingCalendar />`; configure the public event path and retain its host
 
 # Avoid
 
-Do not accept full URLs, invent API keys, or fake bookings in demo mode.
+Do not accept full URLs, invent API keys, or fake bookings in demo mode. No copy may promise a confirmed booking; demo mode books nothing.
 
 # Verification
 
-- With `NEXT_PUBLIC_CALCOM_LINK` missing and with a preview placeholder, the sample calendar renders and every time button opens an honest demo dialog; no request to Cal.com creates a booking.
+- With `NEXT_PUBLIC_CALCOM_LINK` missing and with a preview placeholder, the sample calendar renders and every time button opens an honest demo dialog; no request to Cal.com creates a booking, and no text on the surface says the booking is confirmed.
 - With a real public event path, the inline calendar loads, shows the correct event and available times, and the fallback link opens the same event on `cal.com`.
 - Complete one booking using a dedicated test event: verify time zone, calendar conflict blocking, confirmation page/email and cancellation/reschedule links.
 - Test narrow mobile and desktop widths, keyboard navigation, focus return after the demo dialog, Escape-to-close and reduced-motion/browser privacy settings.

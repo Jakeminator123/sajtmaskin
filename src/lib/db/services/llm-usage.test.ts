@@ -16,7 +16,8 @@ vi.mock("@/lib/db/client", () => ({
     }),
     select: () => ({ from: () => ({ where: (where: unknown) => {
       updateWhere.value = where;
-      return { limit: () => Promise.resolve(returningRows.value) };
+      const rows = Promise.resolve(returningRows.value);
+      return { limit: () => rows, then: rows.then.bind(rows) };
     } }) }),
     update: () => ({
       set: () => ({
@@ -37,6 +38,7 @@ import {
   attachVersionToUnassignedLlmUsage,
   createLlmUsageRecord,
   hasRecordedBriefUsageClaim,
+  sumChatImageCostMicroUsd,
 } from "./llm-usage";
 
 describe("createLlmUsageRecord (H23)", () => {
@@ -107,6 +109,20 @@ describe("attachVersionToUnassignedLlmUsage", () => {
     expect(sql).toContain("->> 'claimkey'");
     expect(params).toContain("parallel-a");
     expect(params).not.toContain("parallel-b");
+  });
+});
+
+describe("sumChatImageCostMicroUsd (BILD 2)", () => {
+  it("sums the site's image rows only, paid failures included", async () => {
+    returningRows.value = [{ total: "84000" } as never];
+    await expect(sumChatImageCostMicroUsd("chat-1")).resolves.toBe(84_000);
+    const { sql, params } = renderWhere();
+    expect(params).toEqual(["chat-1", "image"]);
+    expect(sql).toContain('"llm_usage"."chat_id" = $1');
+    expect(sql).toContain('"llm_usage"."phase" = $2');
+    expect(sql).not.toContain('"ok"');
+    returningRows.value = [];
+    await expect(sumChatImageCostMicroUsd("chat-1")).resolves.toBe(0);
   });
 });
 

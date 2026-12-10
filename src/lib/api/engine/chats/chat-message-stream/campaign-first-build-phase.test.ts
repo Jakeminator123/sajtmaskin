@@ -1,11 +1,17 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { TRANSIENT_DB_RETRY_AFTER_SECONDS } from "@/lib/db/transient-error";
 import { buildRoutePlan, MAX_ROUTES_PER_GENERATION } from "@/lib/gen/route-plan/route-plan-builder";
 import { getScaffoldById } from "@/lib/gen/scaffolds/registry";
 import { ALINA_PLAN_PAGE_LIMIT } from "@/lib/kostnadsfri/alina-plan";
 import { prepareQuickSite } from "@/lib/kostnadsfri/quick-site";
+import { OUR_FAULT_PERMANENT_SV, OUR_FAULT_TRANSIENT_SV } from "@/lib/providers/own-engine/provider-error-messages";
 import { parseChatRequestMeta } from "../parse-chat-request-meta";
-import { runCampaignFirstBuildPhase } from "./campaign-first-build-phase";
+import {
+  CAMPAIGN_DRAFT_UNAVAILABLE_CODE,
+  classifyCampaignDraftReadError,
+  runCampaignFirstBuildPhase,
+} from "./campaign-first-build-phase";
 
 // The brief's model pass and the invitation's stored draft are the phase's two
 // outside dependencies; everything else (scaffold pre-match, design
@@ -39,7 +45,7 @@ const stored = {
   sections: ["start", "tjanster", "offert", "kontakt"],
 };
 
-function run(parsedMeta = parseChatRequestMeta({ buildIntent: "website" })) {
+function stop(parsedMeta = parseChatRequestMeta({ buildIntent: "website" })) {
   return runCampaignFirstBuildPhase({
     chatId: "chat_1",
     projectId: "project_1",
@@ -50,6 +56,13 @@ function run(parsedMeta = parseChatRequestMeta({ buildIntent: "website" })) {
     req: new Request("https://sajtmaskin.test/api/engine/chats/chat_1/stream", { method: "POST" }),
     parsedMeta,
   }).then((result) => ({ result, parsedMeta }));
+}
+
+/** The phase applied or stepped aside; a stop (a `Response`) fails the test. */
+async function run(parsedMeta?: ReturnType<typeof parseChatRequestMeta>) {
+  const { result, parsedMeta: meta } = await stop(parsedMeta);
+  expect(result).not.toBeInstanceOf(Response);
+  return { result: result as Exclude<typeof result, Response>, parsedMeta: meta };
 }
 
 describe("runCampaignFirstBuildPhase", () => {
@@ -179,17 +192,67 @@ describe("runCampaignFirstBuildPhase", () => {
     expect(explicit.parsedMeta.pageCountHint).toBe(1);
   });
 
-  it("steps aside when the stored draft cannot be described, instead of failing the turn", async () => {
-    inputMock.mockResolvedValue({ ...stored, site: null as never });
-    expect((await run()).result).toBeNull();
+  it("steps aside for a chat no invitation points at: the phase does not apply", async () => {
+    inputMock.mockResolvedValue(null);
+    const { result, parsedMeta } = await run();
+    expect(result).toBeNull();
+    expect(parsedMeta.brief).toBeFalsy();
     expect(briefMock).not.toHaveBeenCalled();
   });
 
-  it("steps aside for a chat no invitation points at, or when the draft cannot be read", async () => {
-    inputMock.mockResolvedValue(null);
-    expect((await run()).result).toBeNull();
-    inputMock.mockRejectedValue(new Error("database unavailable"));
-    expect((await run()).result).toBeNull();
-    expect(briefMock).not.toHaveBeenCalled();
+  describe("when the invitation's draft cannot be read", () => {
+    let warn: ReturnType<typeof vi.spyOn>;
+    let error: ReturnType<typeof vi.spyOn>;
+    beforeEach(() => {
+      warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+      error = vi.spyOn(console, "error").mockImplementation(() => {});
+    });
+    afterEach(() => {
+      warn.mockRestore();
+      error.mockRestore();
+    });
+
+    async function stopped() {
+      const { result, parsedMeta } = await stop();
+      expect(result).toBeInstanceOf(Response);
+      expect(briefMock).not.toHaveBeenCalled();
+      expect(parsedMeta.brief).toBeFalsy();
+      const response = result as Response;
+      return { response, body: await response.json() as Record<string, unknown> };
+    }
+
+    it("stops the turn on a dropped connection, as our passing fault the customer may retry", async () => {
+      inputMock.mockRejectedValue(Object.assign(new Error("Connection terminated unexpectedly"), { code: "ECONNRESET" }));
+      const { response, body } = await stopped();
+      expect(response.status).toBe(503);
+      expect(response.headers.get("Retry-After")).toBe(String(TRANSIENT_DB_RETRY_AFTER_SECONDS));
+      expect(body).toMatchObject({ code: CAMPAIGN_DRAFT_UNAVAILABLE_CODE, failureClass: "transient", error: OUR_FAULT_TRANSIENT_SV });
+      expect(String(warn.mock.calls[0]?.[0])).toContain("class=transient");
+    });
+
+    it("stops the turn on any other read error, as our fault that a retry does not fix", async () => {
+      inputMock.mockRejectedValue(new Error("column \"extra_data\" does not exist"));
+      const { response, body } = await stopped();
+      expect(response.status).toBe(500);
+      expect(body).toMatchObject({ code: CAMPAIGN_DRAFT_UNAVAILABLE_CODE, failureClass: "unexpected", error: OUR_FAULT_PERMANENT_SV });
+      expect(String(error.mock.calls[0]?.[0])).toContain("class=unexpected");
+    });
+
+    it("stops the turn when the stored draft cannot be described, instead of building without it", async () => {
+      inputMock.mockResolvedValue({ ...stored, site: null as never });
+      const { response, body } = await stopped();
+      expect(response.status).toBe(500);
+      expect(body).toMatchObject({ code: CAMPAIGN_DRAFT_UNAVAILABLE_CODE, failureClass: "undescribable" });
+      expect(String(error.mock.calls[0]?.[0])).toContain("class=undescribable");
+    });
+  });
+});
+
+describe("classifyCampaignDraftReadError", () => {
+  it("tells a passing connection fault from our other infrastructure and from a plain bug", () => {
+    expect(classifyCampaignDraftReadError(Object.assign(new Error("x"), { code: "57P01" }))).toBe("transient");
+    expect(classifyCampaignDraftReadError(new Error("timeout exceeded when trying to connect"))).toBe("transient");
+    expect(classifyCampaignDraftReadError(new Error("Database not configured."))).toBe("infrastructure");
+    expect(classifyCampaignDraftReadError(new Error("boom"))).toBe("unexpected");
   });
 });

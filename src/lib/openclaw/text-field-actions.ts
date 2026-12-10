@@ -4,6 +4,7 @@ import {
 } from "./quick-edit-action";
 
 import { parseOpenClawVideoProposal, type OpenClawVideoProposal } from "./video-proposal";
+import { parseOpenClawImageProposal, type OpenClawImageProposal } from "./image-proposal";
 import { parseAgentBuildReferences, type AgentBuildReferences } from "./agent-build-order";
 import { parseActionSourceImageUrls } from "./source-page";
 import { parseProposeComponentsAction, type OpenClawProposeComponentsAction } from "./component-proposal";
@@ -130,6 +131,7 @@ export type OpenClawAction =
   | OpenClawReadFilesAction
   | OpenClawSearchCodeAction
   | OpenClawVideoProposal
+  | OpenClawImageProposal
   | OpenClawApplyQuickEditAction
   | OpenClawProposeComponentsAction
   | OpenClawSearchComponentsAction
@@ -362,6 +364,12 @@ function parseOpenClawAction(value: unknown): OpenClawActionParseResult {
     return parsed
       ? { action: parsed, error: null }
       : { action: null, error: "Videoförslaget saknar en giltig beskrivning." };
+  }
+  if (type === "propose_image_generation") {
+    const parsed = parseOpenClawImageProposal(value as Record<string, unknown>);
+    return parsed
+      ? { action: parsed, error: null }
+      : { action: null, error: "Bildförslaget saknar en giltig beskrivning." };
   }
   if (type === "propose_components") {
     // Förslag är ren visning: inget skrivs förrän kunden väljer ett alternativ.

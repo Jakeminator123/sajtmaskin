@@ -49,11 +49,11 @@ type Mapping = { sv: string; permanent: boolean; providerFault?: boolean };
  * Our fault, and it will not pass by itself (spent balance, revoked key,
  * missing permission, retired model): trying again right away cannot help.
  */
-const OUR_FAULT_PERMANENT_SV =
+export const OUR_FAULT_PERMANENT_SV =
   "Något gick fel hos Sajtmaskin, inte hos dig. Det hjälper inte att försöka igen direkt, eftersom vi först måste rätta felet. Försök igen senare.";
 
 /** Our fault, but passing (overload, timeout, a server error upstream). */
-const OUR_FAULT_TRANSIENT_SV =
+export const OUR_FAULT_TRANSIENT_SV =
   "Något gick tillfälligt fel hos Sajtmaskin, inte hos dig. Försök igen om en liten stund.";
 
 /** Public text for `output_truncated`; `stream-format.ts` emits it directly. */

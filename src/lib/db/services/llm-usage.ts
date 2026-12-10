@@ -59,6 +59,20 @@ export async function hasRecordedBriefUsageClaim(userId: string, claimKey: strin
   return rows.length > 0;
 }
 
+/**
+ * Vår kostnad för en sajts automatiska AI-bilder (fas `image`), i mikro-USD.
+ * Rader med `ok: false` räknas med: OpenAI tog betalt även när bilden inte
+ * nådde sidan. Taket i `ai-opening-image.ts` läser den här summan.
+ */
+export async function sumChatImageCostMicroUsd(chatId: string): Promise<number> {
+  assertDbConfigured();
+  const rows = await db
+    .select({ total: sql<string | number | null>`COALESCE(SUM(${llmUsage.cost_microusd}), 0)` })
+    .from(llmUsage)
+    .where(and(eq(llmUsage.chat_id, chatId), eq(llmUsage.phase, "image")));
+  return Number(rows[0]?.total ?? 0);
+}
+
 export async function createLlmUsageRecord(record: CreateLlmUsageRecord): Promise<LlmUsageRow> {
   assertDbConfigured();
   const hasTokenUsage = [

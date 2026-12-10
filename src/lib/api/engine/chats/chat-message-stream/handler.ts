@@ -873,6 +873,9 @@ export async function handleMessageStreamRequest(
                 parsedMeta,
               })
             : null;
+        // The invitation's draft could not be read: stop before the user row,
+        // so the turn is ours and never the customer's failed attempt.
+        if (campaignFirstBuild instanceof Response) return attachSessionCookie(campaignFirstBuild);
         if (campaignFirstBuild) {
           metaBrief = campaignFirstBuild.brief ?? metaBrief;
           optimizedMessage = [optimizedMessage, campaignFirstBuild.context].join("\n\n");

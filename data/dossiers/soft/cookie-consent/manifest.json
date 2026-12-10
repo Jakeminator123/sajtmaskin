@@ -6,7 +6,7 @@
   "codeFidelity": "rewritable",
   "complexity": "simple",
   "defaultForCapability": true,
-  "summary": "Cookie consent banner with equal accept/reject buttons, per-category choices (statistics, marketing) and a footer control to change the answer. The answer is stored in the visitor's browser only. ConsentGate and useConsent() keep analytics, pixels and third-party embeds from loading until the visitor has said yes. No packages, no external service. Only for customers who explicitly ask for a cookie banner or consent handling.",
+  "summary": "Cookie consent banner with equal accept/reject buttons, per-category choices (statistics, marketing) and a footer control to change the answer, stored in the visitor's browser only. ConsentGate and useConsent() keep analytics, pixels and embeds from loading until the visitor says yes. Pass gated content as its own \"use client\" component: an <img> or <iframe> written inside the gate in a server component is preloaded before consent. No packages, no external service. Only for customers who explicitly ask for a cookie banner or consent handling.",
   "summarySv": "Visar en cookie-ruta där besökaren kan godkänna, neka eller välja kategori, och en länk i sidfoten för att ändra sig. Statistik och inbäddat innehåll från andra tjänster laddas först efter ett ja. Svaret sparas bara i besökarens webbläsare. Välj det när sajten använder cookies som kräver samtycke.",
   "envVars": [],
   "dependencies": [],

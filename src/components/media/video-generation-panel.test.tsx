@@ -209,6 +209,16 @@ describe("H29: Skapa media", () => {
     expect(fetchMock.mock.calls.every(([, init]) => init?.method !== "POST")).toBe(true);
   });
 
+  it("opens on Bild, filled in from the agent's image proposal, and orders nothing (BILD 2)", async () => {
+    const fetchMock = quoteFetch();
+    vi.stubGlobal("fetch", fetchMock);
+    render(<VideoGenerationPanel chatId="chat-a" imageIntent={{ prompt: "Tecknad trädgård" }} onClose={vi.fn()} />);
+    expect(await screen.findByRole("button", { name: "Skapa bild för 1 krediter" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Bild" }).getAttribute("aria-pressed")).toBe("true");
+    expect((screen.getByLabelText("Beskriv bilden") as HTMLTextAreaElement).value).toBe("Tecknad trädgård");
+    expect(fetchMock.mock.calls.every(([, init]) => init?.method !== "POST")).toBe(true);
+  });
+
   it("shows every option's price and keeps the image-only model unavailable without a start image", async () => {
     vi.stubGlobal("fetch", quoteFetch());
     render(<VideoGenerationPanel projectId="site-a" onClose={vi.fn()} />);

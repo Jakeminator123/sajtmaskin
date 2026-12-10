@@ -9,12 +9,19 @@
  * som underlag. Underlaget når briefen och kodgenereringen, aldrig det sparade
  * chattmeddelandet.
  */
+import { NextResponse } from "next/server";
 import { createServerAutoBriefSignal } from "@/lib/builder/server-auto-brief-policy";
 import { tryGenerateServerAutoBrief } from "@/lib/builder/site-brief-generation";
 import { readCampaignFirstBuildInput } from "@/lib/db/services/kostnadsfri-quick-start";
+import { isTransientDbError, TRANSIENT_DB_RETRY_AFTER_SECONDS } from "@/lib/db/transient-error";
 import { generationAbortSignal } from "@/lib/gen/stream/generation-work";
 import { buildCampaignFirstBuildContext } from "@/lib/kostnadsfri/campaign-first-build";
 import type { CanonicalModelId } from "@/lib/models/catalog";
+import {
+  isInfrastructureError,
+  OUR_FAULT_PERMANENT_SV,
+  OUR_FAULT_TRANSIENT_SV,
+} from "@/lib/providers/own-engine/provider-error-messages";
 import { debugLog } from "@/lib/utils/debug";
 import type { ParsedChatRequestMeta } from "../parse-chat-request-meta";
 import { prepareCampaignBriefRequest } from "./campaign-brief-request";
@@ -33,8 +40,59 @@ export interface CampaignFirstBuildPhaseResult {
 }
 
 /**
+ * Why the phase could not read the invitation's draft. Every class is ours:
+ * the read and the stored draft are Sajtmaskin's, nothing the customer wrote.
+ * - `transient`: a dropped connection or lock contention
+ *   (`isTransientDbError`); trying again soon can help.
+ * - `infrastructure`: our database or network otherwise
+ *   (`isInfrastructureError`).
+ * - `unexpected`: anything else in the read, such as a query bug.
+ * - `undescribable`: the stored draft was read, but this code cannot describe it.
+ */
+export type CampaignDraftFailureClass = "transient" | "infrastructure" | "unexpected" | "undescribable";
+
+/** The response's `code`, so a client and a log search can tell this stop apart. */
+export const CAMPAIGN_DRAFT_UNAVAILABLE_CODE = "campaign_draft_unavailable";
+
+export function classifyCampaignDraftReadError(error: unknown): Exclude<CampaignDraftFailureClass, "undescribable"> {
+  if (isTransientDbError(error)) return "transient";
+  if (isInfrastructureError(error)) return "infrastructure";
+  return "unexpected";
+}
+
+/**
+ * Stops the turn before the code generation when the draft could not be read.
+ * Building on the message alone would silently drop the company's confirmed
+ * choices. The handler returns this before it writes the customer's user row,
+ * so the stop counts neither against the campaign's three failed attempts nor
+ * against the day's cap (Jakobs beslut 2026-12-10: only the customer's own
+ * failures count), and no credits are committed.
+ */
+function campaignDraftUnavailable(failure: CampaignDraftFailureClass, chatId: string, error: unknown): Response {
+  const transient = failure === "transient";
+  const detail = error instanceof Error ? error.message : String(error);
+  const line = `[campaign-first-build] Stopped the first build: the invitation's draft could not be read (class=${failure}, chatId=${chatId}):`;
+  if (transient) console.warn(line, detail);
+  else console.error(line, detail);
+  return NextResponse.json(
+    {
+      error: transient ? OUR_FAULT_TRANSIENT_SV : OUR_FAULT_PERMANENT_SV,
+      code: CAMPAIGN_DRAFT_UNAVAILABLE_CODE,
+      failureClass: failure,
+      retryAfter: transient ? TRANSIENT_DB_RETRY_AFTER_SECONDS : null,
+    },
+    {
+      status: transient ? 503 : 500,
+      ...(transient && { headers: { "Retry-After": String(TRANSIENT_DB_RETRY_AFTER_SECONDS) } }),
+    },
+  );
+}
+
+/**
  * `null` when the chat is not the one an invitation's builder points at: the
  * turn then runs as an ordinary first code generation on the message alone.
+ * A `Response` when it is, but the draft could not be read or described: the
+ * handler returns it and the turn stops (`campaignDraftUnavailable`).
  * A failed brief pass still returns the context, so the build keeps the
  * company's facts and answers.
  */
@@ -48,15 +106,15 @@ export async function runCampaignFirstBuildPhase(params: {
   req: Request;
   /** Mutated in place: the brief and its design candidates are routed into orchestration. */
   parsedMeta: ParsedChatRequestMeta;
-}): Promise<CampaignFirstBuildPhaseResult | null> {
+}): Promise<CampaignFirstBuildPhaseResult | Response | null> {
   const { chatId, message, parsedMeta } = params;
   let input: Awaited<ReturnType<typeof readCampaignFirstBuildInput>>;
   try {
     input = await readCampaignFirstBuildInput({ projectId: params.projectId, chatId });
   } catch (error) {
-    console.warn("[campaign-first-build] Could not read the invitation's draft:", error instanceof Error ? error.message : error);
-    return null;
+    return campaignDraftUnavailable(classifyCampaignDraftReadError(error), chatId, error);
   }
+  // Not an invitation's builder chat: the phase does not apply.
   if (!input) return null;
   // The plan's tick «Bara en sida, som utkastet» is the builder's own strict page
   // count 1, read by the brief and the route plan. Without it the builder's Auto holds.
@@ -67,9 +125,8 @@ export async function runCampaignFirstBuildPhase(params: {
   try {
     context = buildCampaignFirstBuildContext(input);
   } catch (error) {
-    // A stored draft this code cannot describe: the turn goes on as an ordinary follow-up.
-    console.warn("[campaign-first-build] Could not build the context:", error instanceof Error ? error.message : error);
-    return null;
+    // A stored draft this code cannot describe: ours, and trying again does not help.
+    return campaignDraftUnavailable("undescribable", chatId, error);
   }
   const { request, candidates, scaffoldId } = prepareCampaignBriefRequest({ message, context, style: input.style, parsedMeta });
   const startedAt = Date.now();
