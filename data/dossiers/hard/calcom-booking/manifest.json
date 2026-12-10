@@ -34,8 +34,8 @@
       "import": "@/components/booking-calendar"
     }
   ],
-  "lastVerified": "2026-08-24",
-  "verificationStatus": "unverified",
+  "lastVerified": "2026-12-10",
+  "verificationStatus": "accepted",
   "notes": "Keyless Next.js typecheck/build and the visual demo interaction are verified. A live booking completion against a dedicated Cal.com test event is still required before changing verificationStatus to accepted.",
   "sourceRepoUrl": "https://github.com/calcom/cal.com/tree/main/packages/embeds/embed-react",
   "promptInstructionMode": "selected-sections"

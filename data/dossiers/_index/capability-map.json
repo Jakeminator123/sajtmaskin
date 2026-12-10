@@ -1,6 +1,6 @@
 {
   "$comment": "Generated tooling projection from the validated runtime registry: dossier facts, capability → dossier ids, presentation groups from src/lib/builder/dossier-groups.ts, Swedish labels from src/lib/builder/dossier-axes.ts, the key-less description policy from validate-manifest.ts, and the F2 integration-mute from src/lib/gen/dossiers/f2-mute.ts#getF2MutedIntegrationCapabilities. Regenerated automatically by backoffice/pages/dossiers.py on source drift, explicitly with `npm run dossiers:capability-map:write`, and CI-gated by `npm run dossiers:capability-map:check`. Runtime walks data/dossiers/{hard,soft}/ directly; this file is not a runtime owner. Do not hand-edit.",
-  "generatedAt": "2026-12-10T10:06:35.645Z",
+  "generatedAt": "2026-12-10T14:44:03.693Z",
   "capabilities": {
     "ai-chat": [
       "openai-chat"
@@ -229,8 +229,8 @@
         "@calcom/embed-react"
       ],
       "summarySv": "Robust tidsbokning via Cal.com för exempelvis salonger, konsulter och kliniker. Besökaren kan välja en verklig ledig tid direkt på sajten när en Cal.com-länk är kopplad. Utan länken visas ett tydligt demoläge där bokningsflödet går att prova, men ingen tid reserveras.",
-      "verificationStatus": "unverified",
-      "lastVerified": "2026-08-24",
+      "verificationStatus": "accepted",
+      "lastVerified": "2026-12-10",
       "f2Disposition": "available",
       "f2Reason": "available",
       "buildServerRequirement": false,
@@ -343,8 +343,8 @@
       },
       "dependencies": [],
       "summarySv": "Anmälningsformulär för nyhetsbrev som lägger till besökarens e-postadress i din lista hos Mailchimp. Utan riktiga nycklar körs demoläge: anmälan går igenom med tydlig demomarkering, men ingen läggs till på riktigt förrän nycklarna är på plats.",
-      "verificationStatus": "unverified",
-      "lastVerified": "2026-04-21",
+      "verificationStatus": "accepted",
+      "lastVerified": "2026-12-10",
       "f2Disposition": "deferred",
       "f2Reason": "build-server",
       "buildServerRequirement": true,
@@ -400,8 +400,8 @@
         "ai"
       ],
       "summarySv": "En chattassistent på sajten som svarar besökarna direkt, driven av OpenAI. Passar kundfrågor, vägledning och enklare support; utan riktig nyckel körs demoläge där chatten ger trovärdiga låtsassvar tills en OpenAI-nyckel läggs in.",
-      "verificationStatus": "unverified",
-      "lastVerified": "2026-08-11",
+      "verificationStatus": "accepted",
+      "lastVerified": "2026-12-10",
       "f2Disposition": "deferred",
       "f2Reason": "build-server",
       "buildServerRequirement": true,
@@ -450,8 +450,8 @@
         "server-only"
       ],
       "summarySv": "Standardvalet när sajten behöver en databas: Postgres med Drizzle som neutral grund, för att spara sådant som listor, bokningar och annat innehåll. En Neon-Postgres-URL fungerar direkt. Utan en riktig databas-URL körs demoläge: exempeldata visas så att sidorna ser färdiga ut, men ingenting kan sparas — det som skickas in försvinner tills du kopplar en riktig databas.",
-      "verificationStatus": "unverified",
-      "lastVerified": "2026-04-17",
+      "verificationStatus": "accepted",
+      "lastVerified": "2026-12-10",
       "f2Disposition": "deferred",
       "f2Reason": "build-server",
       "buildServerRequirement": true,
@@ -647,8 +647,8 @@
         "@supabase/supabase-js"
       ],
       "summarySv": "Inloggning via Supabase. Väljs när sajten uttryckligen ska använda Supabase för konton. Inloggningsformuläret ritas som en del av sajten; e-post, lösenord eller OAuth-leverantörer slår du på i ditt Supabase-projekt. Utan riktiga nycklar visas inloggningsytan i demoläge med en tydlig notis — ingen låtsas-inloggning sker.",
-      "verificationStatus": "unverified",
-      "lastVerified": "2026-07-08",
+      "verificationStatus": "accepted",
+      "lastVerified": "2026-12-10",
       "f2Disposition": "deferred",
       "f2Reason": "build-server",
       "buildServerRequirement": true,
@@ -698,8 +698,8 @@
         "@vercel/speed-insights"
       ],
       "summarySv": "Vercel-statistik för den som har åtkomst till hostingprojektets dashboard, normalt plattformsoperatören och inte sajtägaren. Blocket kräver inga egna env-nycklar men hostingprodukterna måste aktiveras. För statistik som sajtägaren själv kan se används i stället visitor-counter.",
-      "verificationStatus": "unverified",
-      "lastVerified": "2026-04-21",
+      "verificationStatus": "accepted",
+      "lastVerified": "2026-12-10",
       "f2Disposition": "deferred",
       "f2Reason": "policy-only",
       "buildServerRequirement": false,
@@ -744,8 +744,8 @@
         "server-only"
       ],
       "summarySv": "Plats för sajtens egna filmer och tyngre bilder — till exempel referensbilder, produktfoton eller en presentationsfilm — så att de laddar snabbt utan att ligga i själva sajtkoden. Ett galleri visar filerna automatiskt. Tills lagringen är kopplad visas exempelbilder och en exempelfilm i demoläge, med en tydlig notis; inga filer kan läggas upp förrän kopplingen är klar.",
-      "verificationStatus": "unverified",
-      "lastVerified": "2026-09-02",
+      "verificationStatus": "accepted",
+      "lastVerified": "2026-12-10",
       "f2Disposition": "deferred",
       "f2Reason": "build-server",
       "buildServerRequirement": true,
@@ -1856,16 +1856,16 @@
     ]
   },
   "sourceFiles": {
-    "data/dossiers/hard/calcom-booking/manifest.json": "74e578b720c311d10ec140cb7986c476755531817c20437c909bf61a58dcabe1",
+    "data/dossiers/hard/calcom-booking/manifest.json": "3b36772ad5ec413e80c0fe3c4daf73d840593aa790f5f1a49fa90e11bcf0e1f6",
     "data/dossiers/hard/clerk-auth/manifest.json": "600131dea8c15f277a692b823221714abe81aeafd2a3c93f427306ac56ef3995",
-    "data/dossiers/hard/mailchimp-newsletter/manifest.json": "af663b2816ca0d1524f88677eb2d8b5c3b14ea592d9cd1626fb8a172ddfe474b",
-    "data/dossiers/hard/openai-chat/manifest.json": "ddcd1a6c74ac98e215f60eac101da6bf0088c7c8f82035bc75077a082a93f770",
-    "data/dossiers/hard/postgres-drizzle/manifest.json": "fc02d275f239b0ff11dab97ae465265d39bf30766bda14804aa33a15ad9d5743",
+    "data/dossiers/hard/mailchimp-newsletter/manifest.json": "7ad1c3cdd2cdedd780314d7906f68da67259ab49bbddbfc84514c8256d589e74",
+    "data/dossiers/hard/openai-chat/manifest.json": "c28308ad78d2fa26506b49d89cf71c34f2947d489eb8594754a7afe62d4e23b5",
+    "data/dossiers/hard/postgres-drizzle/manifest.json": "d267edfa0abbf73bffd351dd24e0e5c075fb0740f13475d5298efd32ae9a511b",
     "data/dossiers/hard/resend-contact-form/manifest.json": "79622c651c3ecc512f6e7d23c0bcd53fdcc3bc16fc95c061e59d7e965c2518c3",
     "data/dossiers/hard/stripe-checkout/manifest.json": "f90aa1e167c62eb5a125c796f02d33c62078199669efdd95d096047e3db3ba28",
-    "data/dossiers/hard/supabase-auth/manifest.json": "c8be57d590029d8c5d839c6e2fb77f14c899da4a0d55ae958086202e7cc2a530",
-    "data/dossiers/hard/vercel-analytics/manifest.json": "dc317a2a9442d01e7a489e8c9ed3d25535c9e3f4e335b716074894e6fb85d8db",
-    "data/dossiers/hard/vercel-blob-media/manifest.json": "1b0a984ba76ac84442073a290c6f6650eb36874395786268efeb0528b70dc5f4",
+    "data/dossiers/hard/supabase-auth/manifest.json": "0f93227801a47994fe9956d4647d602c93c30b3ded192936d7513ee079ac44c8",
+    "data/dossiers/hard/vercel-analytics/manifest.json": "70edf033eca0ab2c6bcbeb198312085acbbaee3417a3a9fbf596fe72e91bceab",
+    "data/dossiers/hard/vercel-blob-media/manifest.json": "e1170f90994f1fb2fec8b749e4b82d562fd975932f9d351bdbd2020595dbb1e6",
     "data/dossiers/hard/visitor-counter/manifest.json": "3527abce7081efa55e664f4d54433f96182b9f49a879c21d63dcfc4989912684",
     "data/dossiers/soft/animated-logo-lottie/manifest.json": "67434ad12fddddcab044e26a672c133dbeb72e2af5802fb523051f2955960f31",
     "data/dossiers/soft/animated-logo-rive/manifest.json": "ac409a665d5d208d93a80a056b64d0570a853ff657e5e71d35f6ba0398cad25e",

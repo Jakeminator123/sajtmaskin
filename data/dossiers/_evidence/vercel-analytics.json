@@ -1,0 +1,9 @@
+{
+  "id": "vercel-analytics",
+  "date": "2026-12-10",
+  "commit": "f81d48dd224d19be82ce51f5f06a33938b44d50b",
+  "contentHash": "sha256:a4996d66fc7855d083150865cb11c195a96763e6dda18be45c028eecc8b3aa64",
+  "levels": ["build", "demo"],
+  "runUrl": "https://github.com/Jakeminator123/sajtmaskin/actions/runs/48569278785",
+  "notes": "Kontolöst prov i dossier-acceptance med påhittade värden, ingen hemlighet. ok build: projektet byggdes med next build; ok demo: /dossier-acceptance svarar utan 5xx och stannar på sajten; ok demo: sidans skript lägger in Vercel Analytics och Speed Insights"
+}
