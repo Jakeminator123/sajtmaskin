@@ -7,11 +7,12 @@
  * and is held to the code by `prompt-atlas.test.ts`.
  */
 import { applyBriefColorPalette, applyBriefTypography } from "@/lib/builder/brief-build-choices";
+import { resolveBuildIntentWithScaffold } from "@/lib/builder/build-intent";
 import { DESIGN_LOOK_IDS, getDesignLook } from "@/lib/builder/design-looks";
 import { getDesignThemeLabel, getThemeColors, resolveThemePalette, type DesignTheme } from "@/lib/builder/theme-presets";
 import { deriveBuildSpec } from "@/lib/gen/build-spec";
 import { resolveBuildDesignPlan } from "@/lib/gen/build-spec/design-plan";
-import { inferCapabilities } from "@/lib/gen/capability-inference";
+import { buildCapabilityHints, inferCapabilities } from "@/lib/gen/capability-inference";
 import { inferPreGenerationContracts } from "@/lib/gen/contract/pre-generation-contracts";
 import { resolveTemplateForGeneration } from "@/lib/gen/orchestrate/finalize-prompts";
 import { buildRoutePlan } from "@/lib/gen/route-plan/route-plan-builder";
@@ -25,6 +26,19 @@ import { customerDirectedTypography } from "@/lib/gen/system-prompt/init-variant
 import { PROMPT_ATLAS_EXAMPLES, findDynamicSection, type DynamicSectionEntry } from "./prompt-atlas-registry";
 
 export const NO_LOOK = "ingen";
+
+/**
+ * The one production scenario the atlas renders. Its fields are the
+ * orchestration inputs the preview mirrors, and the production comparison test
+ * feeds the same values to `resolveOrchestrationBase`.
+ */
+export const PROMPT_ATLAS_SCENARIO = {
+  label: "Första bygget av en hemsida, scaffold vald manuellt (Byggval), designfas",
+  buildIntent: "website",
+  generationMode: "init",
+  scaffoldMode: "manual",
+  lifecycleStage: "design",
+} as const;
 
 export interface PromptAtlasSelection {
   scaffoldId: string;
@@ -52,6 +66,8 @@ export interface PromptAtlasBlock {
 
 export interface PromptAtlasPreview {
   selection: PromptAtlasSelection;
+  /** The scenario's website intent, or `app` when the chosen scaffold is an app scaffold. */
+  buildIntent: "website" | "app";
   staticFragments: Array<{ path: string; text: string; chars: number }>;
   staticChars: number;
   separator: string;
@@ -95,11 +111,11 @@ export function listPromptAtlasOptions(scaffoldId: string): PromptAtlasOptions {
 }
 
 /**
- * First build with Byggval scaffold (manual), the chosen variant pinned and the
- * look as the design theme, mirroring `finalize-prompts.ts` for those inputs
- * (brief palette/typography, variant template). Dossiers, customer
- * interpretation and design plan need model output and are left out; their
- * sections are listed in the registry instead.
+ * `PROMPT_ATLAS_SCENARIO` with the chosen variant pinned and the look as the
+ * design theme, mirroring `resolve-base.ts` and `finalize-prompts.ts` for those
+ * inputs (capability hints, UI recipe browsing, brief palette/typography,
+ * variant template). Dossiers and customer interpretation need model output and
+ * are left out; their sections are listed in the registry instead.
  */
 export function buildPromptAtlasPreview(selection: PromptAtlasSelection): PromptAtlasPreview {
   const example = PROMPT_ATLAS_EXAMPLES.find(({ id }) => id === selection.exampleId) ?? PROMPT_ATLAS_EXAMPLES[0]!;
@@ -107,20 +123,26 @@ export function buildPromptAtlasPreview(selection: PromptAtlasSelection): Prompt
   const variant = getVariantById(scaffold?.id, selection.variantId);
   const designLook = selection.lookId === NO_LOOK ? null : getDesignLook(selection.lookId);
   const brief = example.brief as Brief & Record<string, unknown>;
-  const buildIntent = "website" as const;
+  const { generationMode, scaffoldMode, lifecycleStage } = PROMPT_ATLAS_SCENARIO;
+  // Like `resolve-base.ts`: a manually chosen app scaffold turns the website build into an app build.
+  const buildIntent = resolveBuildIntentWithScaffold(null, PROMPT_ATLAS_SCENARIO.buildIntent, scaffoldMode, scaffold?.id) === "app"
+    ? "app" as const
+    : PROMPT_ATLAS_SCENARIO.buildIntent;
   const routePlan = buildRoutePlan({
     prompt: example.prompt,
     buildIntent,
     brief,
     resolvedScaffold: scaffold,
-    generationMode: "init",
+    generationMode,
   });
   const capabilities = inferCapabilities(example.prompt);
+  // Same hints as `resolve-base.ts` (design stage, no removals on a first build).
+  const capabilityHints = buildCapabilityHints(capabilities, { lifecycleStage }) ?? undefined;
   const preGenerationContracts = inferPreGenerationContracts({ prompt: example.prompt, buildIntent, brief, capabilities });
   const derivedBuildSpec = deriveBuildSpec({
     prompt: example.prompt,
     buildIntent,
-    generationMode: "init",
+    generationMode,
     resolvedScaffold: scaffold,
     routePlan,
     preGenerationContracts,
@@ -135,22 +157,22 @@ export function buildPromptAtlasPreview(selection: PromptAtlasSelection): Prompt
     decisions: [],
     excludedCapabilities: [],
     routes: routePlan.routes.map(({ path }) => path),
-    mode: "init",
+    mode: generationMode,
     buildIntent,
     considerCompositions: false,
   });
   const buildSpec = designPlan ? { ...derivedBuildSpec, designPlan } : derivedBuildSpec;
   const serializeMode = resolveScaffoldSerializeMode({
-    generationMode: "init",
+    generationMode,
     contextPolicy: buildSpec.contextPolicy,
     buildIntent,
-    scaffoldMode: "manual",
+    scaffoldMode,
     scaffoldId: scaffold?.id ?? null,
     siteKind: scaffold?.siteKind ?? null,
   });
   const scaffoldContext = scaffold
     ? serializeScaffoldForPrompt(scaffold, serializeMode, {
-        generationMode: "init",
+        generationMode,
         maxChars: serializeMode === "inspirational" ? 10_000 : buildSpec.tokenBudgets.scaffoldChars,
         contextPolicy: buildSpec.contextPolicy,
         routePlan,
@@ -172,14 +194,14 @@ export function buildPromptAtlasPreview(selection: PromptAtlasSelection): Prompt
     : null;
   const effectiveBrief = applyBriefTypography(applyBriefColorPalette(brief, colorThemeOverride), lookFonts);
   const { inspiration: variantTemplateInspiration } = resolveTemplateForGeneration(
-    { resolvedMode: "init", scaffoldId: scaffold?.id ?? null, searchCatalog: true },
+    { resolvedMode: generationMode, scaffoldId: scaffold?.id ?? null, searchCatalog: true },
     variant,
     { prompt: example.prompt, brief },
   );
 
   const dynamic = buildDynamicContext({
     intent: buildIntent,
-    generationMode: "init",
+    generationMode,
     explicitStorefront: scaffold?.id === "ecommerce",
     userPrompt: example.prompt,
     brief: effectiveBrief as Brief,
@@ -192,6 +214,9 @@ export function buildPromptAtlasPreview(selection: PromptAtlasSelection): Prompt
     resolvedVariant: variant,
     variantTemplateInspiration,
     scaffoldContext,
+    capabilityHints,
+    // `resolve-base.ts` lets a website's first build browse UI recipes (`canBrowseRecipes`).
+    canBrowseUiRecipes: true,
     routePlan,
     preGenerationContracts,
     buildSpec,
@@ -215,6 +240,7 @@ export function buildPromptAtlasPreview(selection: PromptAtlasSelection): Prompt
 
   return {
     selection,
+    buildIntent,
     staticFragments,
     staticChars: fragments.map(({ text }) => text).join(separator).length,
     separator: SYSTEM_PROMPT_SEPARATOR,
