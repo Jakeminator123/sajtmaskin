@@ -10,6 +10,13 @@ const finalizeAndSaveVersionMock = vi.hoisted(() => vi.fn());
 const addMessageMock = vi.hoisted(() => vi.fn());
 const failVersionVerificationMock = vi.hoisted(() => vi.fn());
 const logGenerationMock = vi.hoisted(() => vi.fn());
+const establishGenerationBillingMock = vi.hoisted(() => vi.fn());
+const settleGenerationBillingMock = vi.hoisted(() => vi.fn());
+vi.mock("@/lib/db/services/generation-billing", () => ({
+  establishGenerationBilling: establishGenerationBillingMock,
+  reattributeGenerationBillingUsage: vi.fn(),
+  settleGenerationBilling: settleGenerationBillingMock,
+}));
 vi.mock("./generation-stream-post-finalize", async (importOriginal) => {
   const actual = await importOriginal<typeof import("./generation-stream-post-finalize")>();
   return { ...actual, runOwnEngineStreamPostFinalize: vi.fn(actual.runOwnEngineStreamPostFinalize) };
@@ -52,7 +59,8 @@ vi.mock("@/lib/utils/debug", () => ({
   errorLog: vi.fn(),
 }));
 
-import { PartialFileOutputError } from "@/lib/gen/stream/finalize-version/errors";
+import { ChangeNotAppliedError, PartialFileOutputError } from "@/lib/gen/stream/finalize-version/errors";
+import { createCommitCreditsOnce } from "@/lib/api/engine/chats/credits-handler";
 import { createOwnEngineGenerationStream } from "./generation-stream";
 import { runOwnEngineStreamPostFinalize } from "./generation-stream-post-finalize";
 import { devLogAppend } from "@/lib/logging/dev-log";
@@ -231,18 +239,62 @@ describe("createOwnEngineGenerationStream (golden SSE)", () => {
     expect(events.find((event) => event.event === "meta")?.data).not.toHaveProperty("requestDeadlineEpochMs");
   });
 
-  // Spår O: post-finalize jämför de sparade filerna med basen för att säga
-  // att en helt backad följdändring inte genomfördes. Utan basen blir det tyst.
-  it("hands the follow-up base to post-finalize so a fully reverted change can be reported", async () => {
-    const previousFiles = [{ path: "app/page.tsx", language: "tsx", content: "export default () => <main>Saved</main>" }];
-    finalizeAndSaveVersionMock.mockResolvedValueOnce(mockFinalizeResult);
-    await collectSseEvents(createOwnEngineGenerationStream({
+  // Ägarbeslut 2026-12-10: vakten backade hela följdändringen. Finalize
+  // sparade bara kvittot; ingen version, ingen debitering och inga postchecks.
+  describe("a follow-up whose every change the guards reverted", () => {
+    const reason = "Ändringsskyddet stoppade den eftersom den tog bort en illustration, och jag kunde inte bekräfta att du bad om det.";
+    const receipt = `Jag kunde inte genomföra ändringen. Sajten är kvar som förut. ${reason}`;
+    const reverted = () => new ChangeNotAppliedError({
+      chatId: "chat_reverted_followup", messageId: "msg_receipt", reason, turnSummary: receipt, baseVersionId: "ver_previous",
+    });
+    const params = (overrides: Partial<Parameters<typeof createOwnEngineGenerationStream>[0]> = {}) => ({
       ...providerFaultParams("chat_reverted_followup", {}),
-      previousFiles,
+      previousFiles: [{ path: "app/page.tsx", language: "tsx", content: "export default () => <main>Saved</main>" }],
       previousVersionId: "ver_previous",
       pipelineStream: pipelineStreamFromSsePayload(formatSSEEvent("content", { text: "generated" }) + formatSSEEvent("done", {})),
-    }));
-    expect(runOwnEngineStreamPostFinalize).toHaveBeenCalledWith(expect.objectContaining({ previousFiles }));
+      ...overrides,
+    });
+
+    it("ends calmly without a version, charges nothing and completes the order", async () => {
+      finalizeAndSaveVersionMock.mockRejectedValueOnce(reverted());
+      const onCompleted = vi.fn(async () => {});
+      const onConfirmedNoArtifact = vi.fn(async () => {});
+      const events = await collectSseEvents(createOwnEngineGenerationStream(params({ onCompleted, onConfirmedNoArtifact })));
+      expect(events.find((event) => event.event === "turn-summary")?.data).toEqual({ text: receipt });
+      expect(events.at(-1)).toEqual({
+        event: "done",
+        data: expect.objectContaining({
+          chatId: "chat_reverted_followup", versionId: null, messageId: "msg_receipt", awaitingInput: false,
+          reason: "change_not_applied", changeNotApplied: { reason }, baseVersionId: "ver_previous",
+        }),
+      });
+      expect(events.some((event) => event.event === "error")).toBe(false);
+      expect(commitCredits).not.toHaveBeenCalled();
+      expect(runOwnEngineStreamPostFinalize).not.toHaveBeenCalled();
+      expect(onCompleted).toHaveBeenCalledWith(undefined);
+      expect(onConfirmedNoArtifact).not.toHaveBeenCalled();
+      expect(devLogAppend).toHaveBeenCalledWith("in-progress", expect.objectContaining({
+        type: "site.change_not_applied", chatId: "chat_reverted_followup", baseVersionId: "ver_previous",
+      }));
+    });
+
+    // Samma kreditgrind som byggrouten: en vanlig kund och en kampanjkund i
+    // snabbfasen. Inget av dem når saldot eller kampanjens gratistur.
+    it.each([
+      ["a regular customer", undefined],
+      ["a campaign customer on a free turn", { entitlementId: "ent_1", phase: "quick_followup_2" }],
+    ])("charges %s nothing", async (_label, campaignBenefit) => {
+      const commit = vi.fn(async () => {});
+      const realCommitCredits = createCommitCreditsOnce({
+        ok: true, user: { id: "user_1" }, isTest: false, commit, ...(campaignBenefit && { campaignBenefit }),
+      } as never);
+      finalizeAndSaveVersionMock.mockRejectedValueOnce(reverted());
+      const events = await collectSseEvents(createOwnEngineGenerationStream(params({ commitCredits: realCommitCredits })));
+      expect(events.at(-1)?.data).toMatchObject({ versionId: null, reason: "change_not_applied" });
+      expect(commit).not.toHaveBeenCalled();
+      expect(establishGenerationBillingMock).not.toHaveBeenCalled();
+      expect(settleGenerationBillingMock).not.toHaveBeenCalled();
+    });
   });
 
   it("emits chatId, meta, forwarded content, then done with version after pipeline done", async () => {

@@ -3,7 +3,7 @@ import {
   type DetectedIntegration,
 } from "@/lib/gen/detect-integrations";
 import { resolveIntegrationIdentityKey } from "@/lib/integrations/suggestion-display";
-import { CustomerFormReplacementScopeError } from "./finalize-version/errors";
+import { ChangeNotAppliedError, CustomerFormReplacementScopeError } from "./finalize-version/errors";
 
 import {
   EmptyGenerationError,
@@ -79,6 +79,8 @@ export interface FinalizeOrHandleEmptyGenerationParams {
     error: PartialFileOutputError,
   ) => Promise<void>;
   handleCustomerFormScopeError?: (error: CustomerFormReplacementScopeError) => Promise<void>;
+  /** The guards reverted the whole follow-up; only the receipt was saved. */
+  handleChangeNotApplied?: (error: ChangeNotAppliedError) => Promise<void>;
 }
 
 export async function finalizeOrHandleEmptyGeneration({
@@ -87,6 +89,7 @@ export async function finalizeOrHandleEmptyGeneration({
   handleEmptyGeneration,
   handlePartialFileOutput,
   handleCustomerFormScopeError,
+  handleChangeNotApplied,
 }: FinalizeOrHandleEmptyGenerationParams): Promise<FinalizeResult | null> {
   try {
     return await finalizeAndSaveVersion(finalizeParams);
@@ -101,6 +104,10 @@ export async function finalizeOrHandleEmptyGeneration({
     }
     if (error instanceof CustomerFormReplacementScopeError && handleCustomerFormScopeError) {
       await handleCustomerFormScopeError(error);
+      return null;
+    }
+    if (error instanceof ChangeNotAppliedError && handleChangeNotApplied) {
+      await handleChangeNotApplied(error);
       return null;
     }
     throw error;

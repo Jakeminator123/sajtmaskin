@@ -1,5 +1,5 @@
 import { trackGenerationWork } from "@/lib/gen/stream/generation-work";
-import { BUILDER_STREAM_PING_INTERVAL_MS } from "@/lib/gen/stream/builder-stream-contract";
+import { BUILDER_STREAM_PING_INTERVAL_MS, CHANGE_NOT_APPLIED_REASON } from "@/lib/gen/stream/builder-stream-contract";
 import { previewUrlField } from "@/lib/api/preview-url-contract";
 import { formatSSEEvent } from "@/lib/streaming";
 import { parseSSEBuffer, SuspenseLineProcessor } from "@/lib/gen/stream/sse-parser";
@@ -12,7 +12,7 @@ import type { BuildSpec } from "@/lib/gen/build-spec";
 import type { GenerationFinalizeInput } from "@/lib/gen/generation-input-package";
 import type { OrchestrationContract } from "@/lib/gen/orchestration-contract";
 import { finalizeOrHandleEmptyGeneration } from "@/lib/gen/stream/shared-own-engine-helpers";
-import type { CustomerFormReplacementScopeError } from "@/lib/gen/stream/finalize-version/errors";
+import type { ChangeNotAppliedError, CustomerFormReplacementScopeError } from "@/lib/gen/stream/finalize-version/errors";
 import { applyPostMergeF3DetailCardEvidence } from "@/lib/gen/stream/f3-detail-card";
 import {
   buildF3AwaitingInputUiPart,
@@ -485,6 +485,42 @@ export function createOwnEngineGenerationStream(
         await finishWithoutVersion("customer_form_scope_unresolved", { awaitingInput: false, confirmedFailure: true });
       };
 
+      // Ägarbeslut 2026-12-10: the guards reverted the whole follow-up, so
+      // finalize saved only the receipt. No version, so no `commitCredits`
+      // (neither credits nor the campaign's free turn) and no postchecks,
+      // preview, product-postcheck or live review. The base stays current.
+      const handleChangeNotApplied = async (error: ChangeNotAppliedError) => {
+        didSendDone = true;
+        if (error.turnSummary) {
+          safeEnqueue(enc.encode(formatSSEEvent("turn-summary", { text: error.turnSummary })));
+        }
+        safeEnqueue(
+          enc.encode(
+            formatSSEEvent("done", {
+              chatId,
+              versionId: null,
+              messageId: error.messageId,
+              ...previewUrlField(null),
+              awaitingInput: false,
+              toolCalls: Array.from(toolCallNames),
+              reason: CHANGE_NOT_APPLIED_REASON,
+              changeNotApplied: { reason: error.reason },
+              ...(error.baseVersionId ? { baseVersionId: error.baseVersionId } : {}),
+            }),
+          ),
+        );
+        devLogAppend("in-progress", {
+          type: "site.change_not_applied",
+          chatId,
+          baseVersionId: error.baseVersionId,
+          reason: CHANGE_NOT_APPLIED_REASON,
+          message: error.reason,
+        });
+        devLogFinalizeSite();
+        // The receipt is saved and nothing else will be: the order is done.
+        await confirmCompletion();
+      };
+
       const handleEmptyGeneration = async (reason: string, error: EmptyGenerationError) => {
         const toolCalls = Array.from(toolCallNames);
         warnLog("engine", "No code emitted before finalize", {
@@ -808,7 +844,6 @@ export function createOwnEngineGenerationStream(
             },
             recoveredAfterStreamAbort: options?.recoveredAfterStreamAbort === true,
             repairPassIndex: targetVersionId ? 1 : 0,
-            previousFiles: previousFiles ?? null,
           });
         } catch (error) {
           if (!doneEmitted) postFinalizeError = error;
@@ -936,6 +971,7 @@ export function createOwnEngineGenerationStream(
                   handleEmptyGeneration,
                   handlePartialFileOutput,
                   handleCustomerFormScopeError,
+                  handleChangeNotApplied,
                 });
                 if (!finalized) break;
 
@@ -1046,6 +1082,7 @@ export function createOwnEngineGenerationStream(
                 handleEmptyGeneration,
                 handlePartialFileOutput,
                 handleCustomerFormScopeError,
+                handleChangeNotApplied,
               });
               if (!bufFinalized) break;
 
@@ -1078,6 +1115,7 @@ export function createOwnEngineGenerationStream(
                 handleEmptyGeneration,
                 handlePartialFileOutput,
                 handleCustomerFormScopeError,
+                handleChangeNotApplied,
               });
               if (fallbackFinalized) {
                 // The saved row is not a recovered failure until the mark is
