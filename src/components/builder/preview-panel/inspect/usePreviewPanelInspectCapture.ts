@@ -4,7 +4,9 @@ import { dispatchInspectCaptureEvent } from "@/lib/builder/inspect-events";
 import { readInspectSvgTarget } from "@/lib/builder/inspect-svg-target";
 import { buildFileTree } from "@/lib/builder/file-tree";
 import {
+  focusPointSourceFields,
   matchCapturedElement,
+  matchCapturedElementWithCandidates,
   type JsxElementRegistryItem,
   type RegistryMatch,
 } from "@/lib/builder/jsx-element-registry";
@@ -157,17 +159,17 @@ export function usePreviewPanelInspectCapture(options: {
           return;
         }
 
-        const codeMatch = matchCapturedElement(elementRegistryRef.current, {
+        const codeResult = matchCapturedElementWithCandidates(elementRegistryRef.current, {
           tag: el.tag,
           id: el.id,
           className: el.className,
           text: el.text,
           selector: el.selector,
         });
+        const codeMatch = codeResult.match;
         setLastCodeMatch(codeMatch);
 
-        const sourcePath = codeMatch?.item.filePath ?? null;
-        const sourceLine = codeMatch?.item.lineNumber ?? null;
+        const { sourcePath, sourceLine, sourceLineCandidates } = focusPointSourceFields(codeResult);
         const matchHint = sourcePath
           ? ` → ${sourcePath}${sourceLine != null ? `:${sourceLine}` : ""}`
           : "";
@@ -192,6 +194,7 @@ export function usePreviewPanelInspectCapture(options: {
             nearestHeading: null,
             sourcePath,
             sourceLine,
+            ...(sourceLineCandidates && { sourceLineCandidates }),
           },
           source: "local",
         });
@@ -341,15 +344,17 @@ export function usePreviewPanelInspectCapture(options: {
           return;
         }
 
-        const codeMatch = data?.element
-          ? matchCapturedElement(elementRegistryRef.current, {
+        const codeResult = data?.element
+          ? matchCapturedElementWithCandidates(elementRegistryRef.current, {
               tag: data.element.tag,
               id: data.element.id,
               className: data.element.className,
               text: data.element.text,
               selector: data.element.selector,
             })
-          : null;
+          : { match: null, candidates: null };
+        const codeMatch = codeResult.match;
+        const codeSource = focusPointSourceFields(codeResult);
         setLastCodeMatch(codeMatch);
 
         const svgTarget = readInspectSvgTarget(data?.element?.svgTarget);
@@ -374,8 +379,9 @@ export function usePreviewPanelInspectCapture(options: {
                 href: data.element.href || null,
                 selector: data.element.selector || null,
                 nearestHeading: data.element.nearestHeading || null,
-                sourcePath: codeMatch?.item.filePath ?? null,
-                sourceLine: codeMatch?.item.lineNumber ?? null,
+                sourcePath: codeSource.sourcePath,
+                sourceLine: codeSource.sourceLine,
+                ...(codeSource.sourceLineCandidates && { sourceLineCandidates: codeSource.sourceLineCandidates }),
                 ...(svgTarget && { svgTarget }),
               }
             : undefined,

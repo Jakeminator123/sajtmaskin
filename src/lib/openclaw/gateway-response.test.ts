@@ -5,7 +5,9 @@ import {
   describeGatewayError,
   extractGatewayAssistantText,
   formatOpenClawChatStreamEndLog,
+  openClawRateLimitAnswer,
   parseGatewayStream,
+  retryAfterSeconds,
   type GatewayStreamEvent,
 } from "./gateway-response";
 
@@ -304,5 +306,27 @@ describe("formatOpenClawChatStreamEndLog", () => {
     expect(line).toContain("contentForms=delta_string");
     expect(line).not.toContain("prefix=");
     expect(line).not.toMatch(/user@|lösen|secret|Bearer /i);
+  });
+});
+
+// Fel 12 (staging 2026-12-10): beskedet när gränsen nås.
+describe("openClawRateLimitAnswer och retryAfterSeconds", () => {
+  const now = new Date(2026, 11, 10, 20, 37, 10);
+
+  it("säger att gränsen för markerade frågor är nådd, när kunden kan fråga igen och att inget försvinner", () => {
+    expect(openClawRateLimitAnswer({ readTaskLimit: true, retryAfterSeconds: 1370, now })).toBe(
+      "Du har nått gränsen för frågor med markering, bilaga eller källa. Du kan fråga igen om 23 minuter, kl. 21.00. " +
+      "Din text och det du har markerat eller bifogat ligger kvar i rutan.");
+    expect(openClawRateLimitAnswer({ readTaskLimit: true, retryAfterSeconds: null, now })).toContain("Du kan fråga igen om en stund.");
+    expect(openClawRateLimitAnswer({ readTaskLimit: false, retryAfterSeconds: 12, now })).toBe(
+      "Du har skickat många frågor på kort tid. Du kan fråga igen om en minut. Din text ligger kvar i rutan.");
+  });
+
+  it("läser Retry-After som sekunder eller datum, annars svarets retryAfter", () => {
+    const at = Date.UTC(2026, 11, 10, 20, 0, 0);
+    expect(retryAfterSeconds("1380", 5)).toBe(1380);
+    expect(retryAfterSeconds("Thu, 10 Dec 2026 20:10:00 GMT", null, at)).toBe(600);
+    expect(retryAfterSeconds(null, 61.2)).toBe(62);
+    expect(retryAfterSeconds("snart", "60")).toBeNull();
   });
 });

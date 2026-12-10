@@ -21,6 +21,9 @@ import {
   consumeGatewayStream,
   logOpenClawChatStreamEnd,
   OPENCLAW_CHAT_LIMIT,
+  OPENCLAW_READ_TASK_LIMIT,
+  openClawRateLimitAnswer,
+  retryAfterSeconds,
   OPENCLAW_DISPATCH_HEADER,
   OPENCLAW_FAST_UNAVAILABLE,
   OPENCLAW_DISPATCH_NOT_STARTED,
@@ -504,9 +507,13 @@ export function useOpenClawChat() {
             errText.trimStart().startsWith("<!DOCTYPE") ||
             errText.trimStart().startsWith("<html");
           let detail = "";
+          let parsedCode: unknown = null;
+          let parsedRetryAfter: unknown = null;
           if (errText && !looksLikeHtml) {
             try {
               const parsed = JSON.parse(errText);
+              parsedCode = parsed?.code;
+              parsedRetryAfter = parsed?.retryAfter;
               if (parsed?.code === OPENCLAW_FAST_UNAVAILABLE && typeof parsed.error === "string") {
                 options?.onFastModeUnavailable?.();
                 updateAssistantMessage(placeholderId, parsed.error.slice(0, 280));
@@ -526,6 +533,15 @@ export function useOpenClawChat() {
             } catch {
               detail = errText.replace(/\s+/g, " ").trim().slice(0, 280);
             }
+          }
+          // Fel 12: en gräns som nås får ett svenskt besked med väntetid, inte
+          // «fel (429)» och serverns engelska text.
+          if (res.status === 429) {
+            updateAssistantMessage(placeholderId, openClawRateLimitAnswer({
+              readTaskLimit: parsedCode === OPENCLAW_READ_TASK_LIMIT,
+              retryAfterSeconds: retryAfterSeconds(res.headers.get("Retry-After"), parsedRetryAfter),
+            }));
+            return;
           }
           const friendly =
             res.status === 404

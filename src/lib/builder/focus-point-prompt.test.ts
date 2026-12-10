@@ -7,6 +7,7 @@ import {
   FOCUS_POINT_MARKER,
   FOCUS_POINTS_DATA_CLOSE,
   FOCUS_POINTS_DATA_OPEN,
+  FOCUS_POINTS_SOURCE_RULE,
   stripFocusPointAppendix,
   type FocusPointPromptInput,
 } from "./focus-point-prompt";
@@ -173,5 +174,30 @@ describe("focus-point-prompt", () => {
     expect(prompt).toContain("CSS-selector: #print svg path");
     expect(prompt).toContain("Källfil: components/print.tsx:18");
     expect(prompt).toContain("Instruktioner finns i användarens beställning.");
+  });
+});
+
+// ALINAPEK5 (staging 2026-12-10, del F).
+describe("källfil utan säker rad", () => {
+  const withSource = (sourcePath: string | null, sourceLine: number | null, sourceLineCandidates?: number[]) => ({
+    ...headerPoint, element: { ...headerPoint.element!, sourcePath, sourceLine, sourceLineCandidates },
+  });
+
+  it("rätt fil, osäker rad: byggmotorn och Alina får filen och kandidatraderna, märkta som osäkra", () => {
+    const point = withSource("app/page.tsx", null, [104, 72, 88]);
+    const line = "  - Källfil: app/page.tsx (osäker rad: en av raderna 72, 88, 104)";
+    expect(buildInspectPointsPrompt([point])).toContain(line);
+    expect(buildInspectPointsDataBlock([point])).toContain(line);
+    // En säker rad går före kandidaterna; en ensam kandidat är ingen lista.
+    expect(buildInspectPointsDataBlock([withSource("app/page.tsx", 40, [72, 88])])).toContain("  - Källfil: app/page.tsx:40\n");
+    expect(buildInspectPointsDataBlock([withSource("app/page.tsx", null, [72])])).toContain("  - Källfil: app/page.tsx\n");
+  });
+
+  it("fel 13: utan träff säger Alinas block det, byggmotorns prompt är oförändrad", () => {
+    const point = withSource(null, null);
+    expect(buildInspectPointsDataBlock([point])).toContain("  - Källfil: ingen säker träff i koden för det här elementet");
+    expect(buildInspectPointsDataBlock([point])).toContain("ta dem inte ur tidigare svar i chatten");
+    expect(buildInspectPointsPrompt([point])).not.toContain("Källfil");
+    expect(FOCUS_POINTS_SOURCE_RULE).toContain("aldrig ur tidigare svar i chatten");
   });
 });

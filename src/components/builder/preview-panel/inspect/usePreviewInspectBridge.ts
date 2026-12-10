@@ -5,9 +5,12 @@ import { dispatchInspectCaptureEvent } from "@/lib/builder/inspect-events";
 import { readInspectSvgTarget, type InspectSvgTarget } from "@/lib/builder/inspect-svg-target";
 import type { BridgeSectionCandidate } from "@/lib/builder/section-analyzer";
 import {
-  matchCapturedElement,
+  focusPointSourceFields,
+  matchCapturedElementWithCandidates,
   type JsxElementRegistryItem,
   type RegistryMatch,
+  type RegistryMatchResult,
+  type SourceLineCandidates,
 } from "@/lib/builder/jsx-element-registry";
 import {
   useCallback,
@@ -50,6 +53,8 @@ export type BridgeElement = {
 export type BridgePick = {
   element: BridgeElement & { tag: string };
   match: RegistryMatch | null;
+  /** Ingen säker rad, men filen är entydig (se matchCapturedElementWithCandidates). */
+  candidates?: SourceLineCandidates | null;
   rect: BridgeRect | null;
   click: { x: number; y: number };
   viewport: { w: number; h: number };
@@ -67,7 +72,11 @@ export type BridgeRegion = {
    * rulla hit först, annars pekar rektangeln på fel del av dokumentet.
    */
   scroll: { x: number; y: number };
-  elements: Array<{ element: BridgeElement & { tag: string }; match: RegistryMatch | null }>;
+  elements: Array<{
+    element: BridgeElement & { tag: string };
+    match: RegistryMatch | null;
+    candidates?: SourceLineCandidates | null;
+  }>;
 };
 
 type BridgeIdentityStamp = {
@@ -116,13 +125,15 @@ function originForUrl(url: string | null): string | null {
 function matchForElement(
   registry: JsxElementRegistryItem[],
   element: BridgeElement,
-): RegistryMatch | null {
-  return matchCapturedElement(registry, {
+): RegistryMatchResult {
+  return matchCapturedElementWithCandidates(registry, {
     tag: element.tag,
     id: element.id,
     className: element.className,
     text: element.text,
     selector: element.selector,
+    alt: element.alt,
+    src: element.src,
   });
 }
 
@@ -132,13 +143,15 @@ function matchForElement(
  * ETT av menyvalen och inte längre det enda som händer vid ett klick.
  */
 export function dispatchBridgeInspectPoint(pick: BridgePick, previewUrl: string | null): void {
-  const { element, match, rect, click, viewport } = pick;
+  const { element, match, candidates = null, rect, click, viewport } = pick;
   const vw = viewport.w || rect?.width || 1;
   const vh = viewport.h || rect?.height || 1;
   const xPercent = Number(((click.x / vw) * 100).toFixed(2));
   const yPercent = Number(((click.y / vh) * 100).toFixed(2));
-  const sourcePath = match?.item.filePath || element.sourcePath || null;
-  const sourceLine = match?.item.lineNumber ?? null;
+  const { sourcePath, sourceLine, sourceLineCandidates } = focusPointSourceFields(
+    { match, candidates },
+    element.sourcePath || null,
+  );
   const svgTarget = readInspectSvgTarget(element.svgTarget);
   const matchHint = sourcePath
     ? ` → ${sourcePath}${sourceLine != null ? `:${sourceLine}` : ""}`
@@ -164,6 +177,7 @@ export function dispatchBridgeInspectPoint(pick: BridgePick, previewUrl: string 
       nearestHeading: element.nearestHeading ?? null,
       sourcePath,
       sourceLine,
+      ...(sourceLineCandidates && { sourceLineCandidates }),
       ...(svgTarget && { svgTarget }),
     },
     source: "local",
@@ -467,10 +481,7 @@ export function usePreviewInspectBridge(options: {
         if (!rect) return;
         const elements = raw
           .filter((item): item is BridgeElement & { tag: string } => Boolean(item?.tag))
-          .map((item) => ({
-            element: item,
-            match: matchForElement(elementRegistryRef.current, item),
-          }));
+          .map((item) => ({ element: item, ...matchForElement(elementRegistryRef.current, item) }));
         setInspectStatus(`${elements.length} element markerade i ytan.`);
         onRegion?.({
           rect,
@@ -488,7 +499,7 @@ export function usePreviewInspectBridge(options: {
         const el = data.payload;
         if (!el?.tag) return;
 
-        const match = matchForElement(elementRegistryRef.current, el);
+        const { match, candidates } = matchForElement(elementRegistryRef.current, el);
         setLastCodeMatch(match);
 
         const rect = el.rect ?? null;
@@ -510,6 +521,7 @@ export function usePreviewInspectBridge(options: {
         onPick?.({
           element: el as BridgeElement & { tag: string },
           match,
+          candidates,
           rect,
           click: { x: cx, y: cy },
           viewport: { w: vw, h: vh },

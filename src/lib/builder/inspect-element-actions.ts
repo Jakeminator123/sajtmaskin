@@ -1,4 +1,5 @@
 import type { QuickEditClientOp } from "@/lib/builder/engine-files-patch";
+import { sourceTagNames } from "@/lib/builder/jsx-element-registry";
 
 /**
  * Klassificering av ett element som användaren pekat ut i previewen.
@@ -106,6 +107,8 @@ function lineStartIndex(content: string, lineNumber: number): number {
 }
 
 type OpeningTag = {
+  /** Taggens namn som det står i källan (`Link` för sidans `a`). */
+  name: string;
   /** Index för `<`. */
   start: number;
   /** Index för `>`. */
@@ -152,6 +155,7 @@ function scanOpeningTag(content: string, tagStart: number, tag: string): Opening
       const selfClosing = content[index - 1] === "/";
       const attributesEnd = selfClosing ? index - 1 : index;
       return {
+        name: tag,
         start: tagStart,
         end: index,
         attributes: content.slice(tagStart + 1 + tag.length, attributesEnd),
@@ -163,6 +167,12 @@ function scanOpeningTag(content: string, tagStart: number, tag: string): Opening
   return null;
 }
 
+/**
+ * Starttaggen på registrets rad. Sidans tagg kan heta något annat i källan
+ * (`a` står som `<Link>`, `img` som `<Image>`), och attributen kan stå på
+ * nästa rad (`<button` ensamt på raden). Båda gav «Vi hittade inte elementet»
+ * fast punkten till Alina hade rätt fil och rad (staging 2026-12-10, fel 14).
+ */
 function findOpeningTagOnLine(
   content: string,
   lineNumber: number,
@@ -173,10 +183,11 @@ function findOpeningTagOnLine(
   const lineEndRaw = content.indexOf("\n", start);
   const lineEnd = lineEndRaw === -1 ? content.length : lineEndRaw;
   const line = content.slice(start, lineEnd);
-  const pattern = new RegExp(`<${escapeRegExp(tag)}(?=[\\s/>])`, "gi");
+  const names = sourceTagNames(tag).map(escapeRegExp).join("|");
+  const pattern = new RegExp(`<(${names})(?=[\\s/>]|$)`, "gi");
   let match = pattern.exec(line);
   while (match) {
-    const scanned = scanOpeningTag(content, start + match.index, tag);
+    const scanned = scanOpeningTag(content, start + match.index, match[1] ?? tag);
     if (scanned) return scanned;
     match = pattern.exec(line);
   }
@@ -280,7 +291,10 @@ export function classifyInspectedElement(params: {
   return {
     editText: classifyText(element, location, fileContent, opening),
     replaceImage: classifyImage(element, location, fileContent, opening),
-    deleteElement,
+    // Borttagningen letar efter taggen som den står i källan (`Link`, inte `a`).
+    deleteElement: deleteElement.available
+      ? { available: true, target: { ...deleteElement.target, tagName: opening.name } }
+      : deleteElement,
   };
 }
 

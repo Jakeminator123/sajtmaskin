@@ -1,5 +1,11 @@
 import { describe, expect, it } from "vitest";
-import { buildJsxElementRegistry, matchCapturedElement } from "./jsx-element-registry";
+import {
+  buildJsxElementRegistry,
+  focusPointSourceFields,
+  matchCapturedElement,
+  matchCapturedElementWithCandidates,
+  sourceTagNames,
+} from "./jsx-element-registry";
 
 // ALINAPEK3 (staging 2026-12-10, fel 4): knappen «Se lediga lektionstider» är
 // `<Button asChild><Link>` i app/page.tsx. Registret ser bara gemena taggar,
@@ -494,5 +500,126 @@ describe("riktiga fall från granskningens svep", () => {
       file("app/c.tsx", ['<p className="lead">Hej där</p>']),
     ]);
     expect(matchCapturedElement(registry, { tag: "p", text: "Hej där", className: "lead" })?.item.filePath).toBe("app/c.tsx");
+  });
+});
+
+// ALINAPEK5 (staging 2026-12-10, del F): bilder med samma klasser (fel 15) och
+// «rätt fil, osäker rad» när toppen är delad i en och samma fil.
+describe("ALINAPEK5: alt och src, och rätt fil med osäker rad", () => {
+  const file = (path: string, content: string[]) => ({
+    name: path.split("/").pop()!, path, type: "file" as const, content: content.join("\n"),
+  });
+  // Tre `Image` med samma klasser i KM Tennis app/page.tsx (version 3, rad 72,
+  // 122 och 145). Den första har `src` ur ett uttryck men ett fast `alt`.
+  const tennis = file("app/page.tsx", [
+    '<figure className="relative isolate">',
+    "  <Image",
+    '    src={`${process.env.NEXT_PUBLIC_PREVIEW_BASE_PATH ?? ""}/court-study.svg`}',
+    '    alt="En grön tennisracket och två tennisbollar på en solvarm, terrakottafärgad bana."',
+    "    width={760}",
+    '    className="h-full w-full object-cover"',
+    "  />",
+    "</figure>",
+    "<article>",
+    "  <Image",
+    '    src="https://images.unsplash.com/photo-1554068865?w=850&h=490&fit=crop&q=80"',
+    '    alt="En tennisspelare tränar sin forehand på en utomhusbana."',
+    '    className="h-full w-full object-cover"',
+    "  />",
+    "</article>",
+    '<article id="traningsupplagg">',
+    "  <Image",
+    '    src="https://images.unsplash.com/photo-1768360647?w=850&h=490&fit=crop&q=80"',
+    "    alt={bild.alt}",
+    '    className="h-full w-full object-cover"',
+    "  />",
+    "</article>",
+  ]);
+  const cover = "h-full w-full object-cover";
+
+  it("fel 15: ett fast alt skiljer öppningsbilden från tvillingarna, fast src kommer ur ett uttryck", () => {
+    const registry = buildJsxElementRegistry([tennis]);
+    expect(registry.filter((item) => item.tag === "img").map((item) => [item.lineNumber, item.alt, item.src])).toEqual([
+      [2, "En grön tennisracket och två tennisbollar på en solvarm, terrakottafärgad bana.", null],
+      [10, "En tennisspelare tränar sin forehand på en utomhusbana.", "https://images.unsplash.com/photo-1554068865?w=850&h=490&fit=crop&q=80"],
+      [17, null, "https://images.unsplash.com/photo-1768360647?w=850&h=490&fit=crop&q=80"],
+    ]);
+    const hit = matchCapturedElement(registry, {
+      tag: "img", className: cover, text: null,
+      alt: "En grön tennisracket och två tennisbollar på en solvarm, terrakottafärgad bana.",
+      src: "/court-study.svg",
+    });
+    expect(hit?.item).toMatchObject({ filePath: "app/page.tsx", lineNumber: 2 });
+  });
+
+  it("fel 15: ett fast src skiljer tvillingen vars alt kommer ur ett uttryck, också när Next.js skrivit om adressen", () => {
+    const registry = buildJsxElementRegistry([tennis]);
+    const optimized = `/_next/image?url=${encodeURIComponent("https://images.unsplash.com/photo-1768360647?w=850&h=490&fit=crop&q=80")}&w=1920&q=75`;
+    expect(matchCapturedElement(registry, { tag: "img", className: cover, text: null, alt: "Racket vid baslinjen", src: optimized })
+      ?.item.lineNumber).toBe(17);
+    expect(matchCapturedElement(registry, {
+      tag: "img", className: cover, text: null, src: "https://images.unsplash.com/photo-1554068865?w=850&h=490&fit=crop&q=80",
+    })?.item.lineNumber).toBe(10);
+  });
+
+  it("fel 15: värden ur uttryck och andra attribut räknas inte, och bryggans kortade värde räcker", () => {
+    const registry = buildJsxElementRegistry([file("app/galleri.tsx", [
+      '<img data-src="/a.jpg" alt={rubrik} className="bild" />',
+      '<img src="/b.jpg" data-alt="Skål" className="bild" />',
+      `<img alt="${"Lång beskrivning ".repeat(12).trim()}" className="bild" />`,
+    ])]);
+    expect(registry.map((item) => [item.alt, item.src])).toEqual([
+      [null, null], [null, "/b.jpg"], ["Lång beskrivning ".repeat(12).trim(), null],
+    ]);
+    // `data-src` är inte `src`: ingen bild får extra poäng, toppen är delad.
+    expect(matchCapturedElement(registry, { tag: "img", className: "bild", src: "/a.jpg", alt: "Skål" })).toBeNull();
+    expect(matchCapturedElement(registry, {
+      tag: "img", className: "bild", alt: "Lång beskrivning ".repeat(12).trim().slice(0, 160),
+    })?.item.lineNumber).toBe(3);
+  });
+
+  it("rätt fil, osäker rad: lika toppkandidater i samma fil ger filen och raderna, ingen säker träff", () => {
+    const registry = buildJsxElementRegistry([tennis]);
+    const result = matchCapturedElementWithCandidates(registry, { tag: "img", className: cover, text: null });
+    expect(result).toEqual({ match: null, candidates: { filePath: "app/page.tsx", lineNumbers: [2, 10, 17] } });
+    expect(matchCapturedElement(registry, { tag: "img", className: cover, text: null })).toBeNull();
+    expect(focusPointSourceFields(result)).toEqual({ sourcePath: "app/page.tsx", sourceLine: null, sourceLineCandidates: [2, 10, 17] });
+  });
+
+  it("fel fil är värre än ingen: lika toppkandidater i olika filer ger varken fil eller rader", () => {
+    const registry = buildJsxElementRegistry([
+      file("app/page.tsx", ['<Image src="/a.svg" alt={a} className="h-full w-full object-cover" />']),
+      file("components/product-card.tsx", ['<Image src={b} alt={b} className="h-full w-full object-cover" />']),
+    ]);
+    expect(matchCapturedElementWithCandidates(registry, { tag: "img", className: cover, src: "/c.svg" }))
+      .toEqual({ match: null, candidates: null });
+  });
+
+  it("fler än tio lika rader i samma fil ger ingen träff, två på samma rad ger raden", () => {
+    const many = buildJsxElementRegistry([file("app/lista.tsx", Array.from({ length: 11 }, () => '<li className="rad">Punkt</li>'))]);
+    expect(matchCapturedElementWithCandidates(many, { tag: "li", className: "rad", text: "Punkt" }))
+      .toEqual({ match: null, candidates: null });
+    const ten = buildJsxElementRegistry([file("app/lista.tsx", Array.from({ length: 10 }, () => '<li className="rad">Punkt</li>'))]);
+    expect(matchCapturedElementWithCandidates(ten, { tag: "li", className: "rad", text: "Punkt" }).candidates?.lineNumbers)
+      .toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
+    const sameLine = buildJsxElementRegistry([file("app/rad.tsx", ['<p><b className="x">A</b> och <b className="x">A</b></p>'])]);
+    expect(matchCapturedElementWithCandidates(sameLine, { tag: "b", className: "x", text: "A" }).match?.item)
+      .toMatchObject({ filePath: "app/rad.tsx", lineNumber: 1 });
+  });
+
+  it("sidans egen källmärkning vinner över kandidater i en annan fil", () => {
+    const candidates = { filePath: "app/page.tsx", lineNumbers: [2, 10] };
+    expect(focusPointSourceFields({ match: null, candidates }, "components/hero.tsx"))
+      .toEqual({ sourcePath: "components/hero.tsx", sourceLine: null });
+    expect(focusPointSourceFields({ match: null, candidates }, "app/page.tsx"))
+      .toEqual({ sourcePath: "app/page.tsx", sourceLine: null, sourceLineCandidates: [2, 10] });
+    expect(focusPointSourceFields({ match: null, candidates: null })).toEqual({ sourcePath: null, sourceLine: null });
+  });
+
+  it("sourceTagNames: sidans a, img och button kan stå som Link, Image och Button", () => {
+    expect(sourceTagNames("a")).toEqual(["a", "Link"]);
+    expect(sourceTagNames("IMG")).toEqual(["img", "Image"]);
+    expect(sourceTagNames("button")).toEqual(["button", "Button"]);
+    expect(sourceTagNames("h1")).toEqual(["h1"]);
   });
 });

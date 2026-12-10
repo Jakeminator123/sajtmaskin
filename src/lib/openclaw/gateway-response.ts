@@ -19,6 +19,42 @@ export const OPENCLAW_FAST_UNAVAILABLE = "fast_mode_unavailable";
 /** A refused turn whose `error` is a finished Swedish answer for the customer
  * (Alina's daily caps, H04). The chat shows it as is, without an error code. */
 export const OPENCLAW_CHAT_LIMIT = "chat_limit";
+/** 429 from the read task's bucket (`openclaw:read-task`): questions with a
+ * marking, an attachment, a source page, a web search or a site review. */
+export const OPENCLAW_READ_TASK_LIMIT = "read_task_limit";
+
+/** Seconds from `Retry-After` (seconds or an HTTP date), else the body's `retryAfter`. */
+export function retryAfterSeconds(header: string | null, bodyValue: unknown, now = Date.now()): number | null {
+  const fromHeader = header?.trim() ?? "";
+  if (/^\d+$/.test(fromHeader)) return Number(fromHeader);
+  const date = fromHeader ? Date.parse(fromHeader) : Number.NaN;
+  if (Number.isFinite(date)) return Math.max(0, Math.ceil((date - now) / 1000));
+  return typeof bodyValue === "number" && Number.isFinite(bodyValue) && bodyValue >= 0 ? Math.ceil(bodyValue) : null;
+}
+
+/**
+ * The chat's answer to a 429 (fel 12): Swedish, says the limit is reached,
+ * when the customer can ask again and that nothing they wrote is lost (the
+ * composer keeps text, markings and attachments when a turn is refused).
+ */
+export function openClawRateLimitAnswer(options: {
+  readTaskLimit: boolean;
+  retryAfterSeconds: number | null;
+  now?: Date;
+}): string {
+  const seconds = options.retryAfterSeconds;
+  let when = "Du kan fråga igen om en stund.";
+  if (seconds !== null && seconds <= 60) {
+    when = "Du kan fråga igen om en minut.";
+  } else if (seconds !== null) {
+    const at = new Date((options.now ?? new Date()).getTime() + seconds * 1000);
+    const clock = `${String(at.getHours()).padStart(2, "0")}.${String(at.getMinutes()).padStart(2, "0")}`;
+    when = `Du kan fråga igen om ${Math.ceil(seconds / 60)} minuter, kl. ${clock}.`;
+  }
+  return options.readTaskLimit
+    ? `Du har nått gränsen för frågor med markering, bilaga eller källa. ${when} Din text och det du har markerat eller bifogat ligger kvar i rutan.`
+    : `Du har skickat många frågor på kort tid. ${when} Din text ligger kvar i rutan.`;
+}
 export type OpenClawDispatchOutcome = "not-started" | "started" | "uncertain";
 
 export interface GatewayErrorDescription {

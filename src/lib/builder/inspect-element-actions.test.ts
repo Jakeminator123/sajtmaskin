@@ -182,6 +182,80 @@ describe("classifyInspectedElement — borttagning", () => {
   });
 });
 
+// Fel 14 (staging 2026-12-10): menyn sa «Vi hittade inte elementet i sidans
+// kod» för länkar och knappar fast punkten till Alina hade rätt fil och rad.
+// Registret läser `<Link>` som sidans `a` och `<button` ensamt på raden;
+// menyn letade bara efter `<a` följt av mellanslag på samma rad.
+describe("classifyInspectedElement — samma koppling som punkten till Alina", () => {
+  const notFound = { available: false, reason: "Vi hittade inte elementet i sidans kod." };
+
+  it("hittar `<Link>` för sidans `a`, och borttagningen får källans taggnamn", () => {
+    const content = [
+      "<footer>",
+      '  <Link href="/turneringar" className="hover:underline">Turneringar</Link>',
+      "</footer>",
+    ].join("\n");
+    const actions = classifyInspectedElement({
+      element: element({ tag: "a", ownText: "Turneringar", text: "Turneringar" }),
+      location: { filePath: "components/site-footer.tsx", lineNumber: 2 },
+      fileContent: content,
+    });
+    expect(actions.editText).toMatchObject({ available: true, target: { find: "Turneringar", lineNumber: 2 } });
+    expect(actions.replaceImage).toEqual({ available: false, reason: "Det här elementet är ingen bild." });
+    expect(actions.deleteElement).toEqual({
+      available: true,
+      target: { filePath: "components/site-footer.tsx", lineNumber: 2, tagName: "Link" },
+    });
+  });
+
+  it("hittar knappen när attributen står på raderna under `<Button`, och `<Image>` för sidans `img`", () => {
+    const content = [
+      "{DEMO_TIMES.map((time) => (",
+      "  <button",
+      "    key={time}",
+      '    type="button"',
+      "    onClick={(event) => {",
+      "      setSelectedTime(time);",
+      "    }}",
+      '    className="rounded-xl border px-4 py-3"',
+      "  >",
+      "    {time}",
+      "  </button>",
+      "))}",
+      "<Image",
+      '  src="/court-study.svg"',
+      '  alt="Bana"',
+      "/>",
+    ].join("\n");
+    const button = classifyInspectedElement({
+      element: element({ tag: "button", ownText: "10:30", text: "10:30" }),
+      location: { filePath: "components/booking-calendar.tsx", lineNumber: 2 },
+      fileContent: content,
+    });
+    expect(button.editText).toEqual({ available: false, reason: "Texten hämtas från en annan del av koden." });
+    expect(button.replaceImage).toEqual({ available: false, reason: "Det här elementet är ingen bild." });
+    expect(button.deleteElement).toMatchObject({ available: true, target: { tagName: "button" } });
+
+    const image = classifyInspectedElement({
+      element: element({ tag: "img", src: "/court-study.svg" }),
+      location: { filePath: "components/booking-calendar.tsx", lineNumber: 13 },
+      fileContent: content,
+    });
+    expect(image.replaceImage).toMatchObject({ available: true, target: { currentSrc: "/court-study.svg", lineNumber: 13 } });
+    expect(image.deleteElement).toMatchObject({ available: true, target: { tagName: "Image" } });
+  });
+
+  it("säger fortfarande att elementet saknas när raden har en annan tagg", () => {
+    const actions = classifyInspectedElement({
+      element: element({ tag: "a", ownText: "Hem", text: "Hem" }),
+      location: { filePath: FILE, lineNumber: 1 },
+      fileContent: '<Linked href="/">Hem</Linked>\n<abbr>a</abbr>',
+    });
+    expect(actions.editText).toEqual(notFound);
+    expect(actions.replaceImage).toEqual(notFound);
+  });
+});
+
 describe("op-byggarna", () => {
   it("en literal textändring ger exakt en replace_text mot rätt fil och rad", () => {
     const file = [
