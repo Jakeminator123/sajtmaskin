@@ -125,6 +125,13 @@ export const ADMIN_SECTIONS: readonly AdminSection[] = [
     icon: Layers,
     kind: "read",
   },
+  {
+    href: "/admin/atlas",
+    label: "Styrkarta",
+    description: "Allt som styr kundernas sajter: vad som får ändras, vad som är låst och varför, och aktuella värden.",
+    icon: Compass,
+    kind: "read",
+  },
 ] as const;
 
 /** Longest-prefix match so `/admin/data` wins over `/admin` on sub-paths. */

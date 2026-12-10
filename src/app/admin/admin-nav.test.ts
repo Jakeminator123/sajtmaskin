@@ -37,6 +37,7 @@ describe("admin navigation", () => {
       "/admin/loggar",
       "/admin/promptatlas",
       "/admin/grundval",
+      "/admin/atlas",
     ];
     for (const href of known) {
       const relative = href === "/admin" ? "" : href.replace("/admin/", "");
