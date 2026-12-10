@@ -100,6 +100,8 @@ export async function saveMediaLibraryItem(
   projectId?: string,
   description?: string,
   tags?: string[],
+  /** Runs in the insert's transaction; a throw rolls the row back. */
+  afterInsert?: (tx: MediaTransaction, item: MediaLibraryItem) => Promise<void>,
 ): Promise<MediaLibraryItem> {
   const fileType = resolveMediaFileType(mimeType);
   return withMediaQuota(userId, fileType, projectId, async (tx) => {
@@ -117,6 +119,7 @@ export async function saveMediaLibraryItem(
       project_id: projectId || null,
       created_at: new Date(),
     }).returning();
+    await afterInsert?.(tx, item);
     return item;
   });
 }

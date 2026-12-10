@@ -14,7 +14,11 @@ import {
   InvalidImageOutputError,
   storeGeneratedImage,
 } from "./image-generation-provider";
-import { refundImageGeneration, reserveImageGeneration } from "./image-generation-store";
+import {
+  markImageGenerationDelivered,
+  refundImageGeneration,
+  reserveImageGeneration,
+} from "./image-generation-store";
 import { MediaUploadPolicyError } from "./upload-policy-error";
 
 export const IMAGE_MODERATION_REFUNDED =
@@ -22,7 +26,10 @@ export const IMAGE_MODERATION_REFUNDED =
 export const IMAGE_FAILED_REFUNDED = "Bilden kunde inte skapas. Krediterna har återförts.";
 export const IMAGE_STORAGE_REFUNDED = "Bilden kunde inte sparas. Krediterna har återförts.";
 export const IMAGE_ALREADY_REFUNDED = "Beställningen misslyckades och krediterna har återförts. Gör en ny beställning.";
-export const IMAGE_IN_PROGRESS = "Bilden skapas redan. Vänta en stund och försök igen.";
+export const IMAGE_IN_PROGRESS =
+  "Beställningen är inte avslutad. Om den avbröts återförs krediterna automatiskt inom 15 minuter.";
+export const IMAGE_OTHER_SITE = "Beställningen hör till en annan sajt. Gör en ny beställning.";
+export const IMAGE_REMOVED = "Bilden från beställningen har redan sparats och sedan tagits bort. Gör en ny beställning.";
 
 /** Taggen som märker bilden som AI-genererad i mediebiblioteket. */
 export const AI_GENERATED_MEDIA_TAG = "ai-genererad";
@@ -41,6 +48,8 @@ export async function orderImageGeneration(
   if (reservation.kind === "done") return { image: reservation.image, credits: reservation.credits };
   if (reservation.kind === "refunded") throw new ImageGenerationError(IMAGE_ALREADY_REFUNDED, 409);
   if (reservation.kind === "in_progress") throw new ImageGenerationError(IMAGE_IN_PROGRESS, 423);
+  if (reservation.kind === "other_site") throw new ImageGenerationError(IMAGE_OTHER_SITE, 409);
+  if (reservation.kind === "removed") throw new ImageGenerationError(IMAGE_REMOVED, 409);
 
   const owner = { userId, projectId: order.projectId, filename: imageGenerationFilename(order.requestId) };
   let stored = false;
@@ -56,12 +65,17 @@ export async function orderImageGeneration(
     const item = await saveMediaLibraryItem(
       userId, blob.filename, blob.filename, blob.path, IMAGE_GENERATION_MIME_TYPE, blob.size, blob.url,
       order.projectId, order.prompt, [AI_GENERATED_MEDIA_TAG, image.model],
+      // The delivery receipt commits with the library row, or neither does.
+      (tx) => markImageGenerationDelivered(tx, userId, order.requestId),
     );
     return {
       image: { id: String(item.id), url: blob.url, filename: blob.filename, mimeType: IMAGE_GENERATION_MIME_TYPE },
       credits,
     };
   } catch (error) {
+    // Delivered orders are never refunded and their Blob stays; the retry
+    // returns the saved image.
+    if (!await refundImageGeneration(userId, order.requestId)) throw error;
     if (stored) {
       try {
         await cleanupGeneratedImage(credentials.blobToken, owner);
@@ -69,7 +83,6 @@ export async function orderImageGeneration(
         console.error("[ImageGeneration] Unbound Blob cleanup failed");
       }
     }
-    await refundImageGeneration(userId, order.requestId, credits);
     if (error instanceof ImageModerationError) throw new ImageGenerationError(IMAGE_MODERATION_REFUNDED, 422);
     if (error instanceof MediaUploadPolicyError) {
       throw new ImageGenerationError(error.message + " Krediterna har återförts.", 400);

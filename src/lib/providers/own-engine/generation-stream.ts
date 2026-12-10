@@ -366,11 +366,19 @@ export function createOwnEngineGenerationStream(
       let internalFault: { message: string; code: string | null } | null = null;
       const noteStreamFault = (
         classified: ReturnType<typeof classifyProviderError>,
-        options: { forcedProviderFault?: boolean; thrown?: { error: unknown } } = {},
+        options: {
+          forcedProviderFault?: boolean;
+          thrown?: { error: unknown };
+          /** The pipeline's verdict on an `error` event: our network or database. */
+          infrastructureFault?: boolean;
+        } = {},
       ) => {
         if (classified.providerFault || options.forcedProviderFault) {
           providerFault = { message: classified.userMessage, code: classified.code };
-        } else if (options.thrown && isOurFault(options.thrown.error, classified) && !postFinalizeError) {
+        } else if (
+          (options.infrastructureFault || (options.thrown && isOurFault(options.thrown.error, classified))) &&
+          !postFinalizeError
+        ) {
           // A post-finalize failure is the campaign's own refusal of an
           // ineligible version (`credits-handler.ts`) or a billing write; we
           // cannot tell them apart here, so it keeps counting as before.
@@ -830,15 +838,16 @@ export function createOwnEngineGenerationStream(
         // in runOwnEngineStreamPostFinalize so both sides agree.
         repairPassIndex: targetVersionId ? 1 : 0,
         accumulatedThinking: accumulatedThinkingRef?.current ?? null,
-        // Builder client always runs post-check quality-gate after `done`
-        // (or after queued autofix), so finalize can safely skip duplicate
-        // warm-tsc when that lane already includes `typecheck`.
+        // Serverns efterkontroll (`runVersionPostchecks`) äger versionens enda
+        // VM-typkontroll efter `done`, så finalize hoppar över dubbel warm-tsc.
         willRunQualityGate: true,
-        // Wave 7 R2 guard: stark signal att quality-gate faktiskt är
-        // planerad. Utan denna flagga kör finalize warm-tsc ändå även om
-        // `willRunQualityGate` råkar vara true — se fast-path.ts för
-        // guard-logik. Builder-streamen är det enda callsite idag som
-        // garanterat har post-check quality-gate efter `done`.
+        // Wave 7 R2 guard: stark signal att en typkontroll nedströms faktiskt
+        // är planerad. Den gäller även med SAJTMASKIN_DISABLE_QUALITY_GATE:
+        // då kör kedjan en loggande typkontroll i bakgrunden
+        // (`runBackgroundDesignTypecheck`) i stället för RenderGate. Värdet
+        // följer därför inte flaggan: `false` skulle inte ändra F2 (warm-tsc
+        // kräver SAJTMASKIN_PRE_VM_TYPECHECK) men tvinga en andra typkontroll
+        // i F3 (`forceTsc` i fast-path.ts).
         qualityGatePlanned: true,
         ...extra,
       });
@@ -1028,8 +1037,13 @@ export function createOwnEngineGenerationStream(
                 );
                 errorLog("engine", "Pipeline stream failed", data);
                 // The pipeline already classified this once; trust its verdict
-                // when present so a fault cannot be lost in re-wrapping.
-                noteStreamFault(classified, { forcedProviderFault: data?.providerFault === true });
+                // when present so a fault cannot be lost in re-wrapping. Our
+                // network in the model call is ours for the campaign guard,
+                // never a provider fault, so the charge stays as it was.
+                noteStreamFault(classified, {
+                  forcedProviderFault: data?.providerFault === true,
+                  infrastructureFault: data?.infrastructureFault === true,
+                });
                 fallbackVerificationSummary = `Återställd ofullständig version efter streamfel: ${classified.userMessage}`;
                 safeEnqueue(
                   enc.encode(

@@ -112,7 +112,7 @@ export function ImageGenerationForm({ projectId, chatId, onSaved }: Props) {
       onSaved?.(result.image);
     } catch (reason: unknown) {
       if (signal.aborted) return;
-      // 423: the same order is still running. 4xx and 502 are settled, and a
+      // 423: the same order is not settled yet. 4xx and 502 are settled, and a
       // 502 has already been refunded. Anything else may have been charged, so
       // the next click repeats the same order ID.
       const status = reason instanceof RequestError ? reason.status : 0;
