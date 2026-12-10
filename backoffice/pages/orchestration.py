@@ -174,6 +174,7 @@ ANVÄNDARENS PROMPT
         "auth-pages": "Authentication",
         "app-shell": "SaaS / Multi-Tenant",
         "base-nextjs": "Starter",
+        "projekt-bas-app": "Starter / projektbas",
     }
     rows = []
     for m in manifests:
