@@ -57,6 +57,28 @@ describe("buildDynamicContext", () => {
     expect(result.blocks.find((block) => block.key === "brief_locked_design_values"))
       .toMatchObject({ priority: 94, required: true, kept: true });
   });
+  it("gives the campaign's first build its own file surface, and every other build today's (SKISSGOLV)", () => {
+    const surface = (generationMode: "init" | "followUp", campaignFirstBuild?: boolean) =>
+      buildDynamicContext({
+        intent: "website", generationMode, userPrompt: "Bygg en sajt för en snickerifirma",
+        ...(campaignFirstBuild !== undefined && { campaignFirstBuild }),
+        buildSpec: {
+          buildIntent: "website", generationMode, changeScope: "redesign",
+          contextPolicy: "normal", verificationPolicy: "standard", stage: "design",
+          qualityTarget: "premium", scaffoldId: "landing-page", routePlanSummary: "1 route",
+          stylePack: "editorial", referenceCategories: [], forbiddenPatterns: [],
+          tokenBudgets: { scaffoldChars: 3_000, refsChars: 1_500, systemContextChars: 240_000, systemContextTokens: 60_000 },
+        },
+      }).context;
+    const campaign = surface("init", true);
+    expect(campaign).toContain("aim for <= 20 app-surface files");
+    expect(campaign).toContain("Write each section of the start page as its own component file under `components/`");
+    const plain = surface("init");
+    expect(plain).not.toContain("aim for <= 20");
+    expect(surface("init", false)).toBe(plain);
+    expect(surface("followUp", true)).toBe(surface("followUp"));
+    expect(surface("followUp", true)).not.toContain("aim for <= 20");
+  });
   it("renders the Build Intent wording of the BuildSpec stage next to the stage contract", () => {
     const context = (stage: BuildSpec["stage"]) =>
       buildDynamicContext({

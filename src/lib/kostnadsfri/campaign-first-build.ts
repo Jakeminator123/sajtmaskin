@@ -8,6 +8,7 @@ import {
   type NormalizedAlinaAnswer,
 } from "./alina-start-prompt";
 import { withoutContacts } from "./contact-details";
+import { startPageFloor } from "./draft-floor";
 import { DRAFT_LAYOUTS, draftLookLayout, withDraftLook, type DraftLookId } from "./draft-look";
 import type { QuickSite } from "./quick-site";
 import { QUICK_THEMES } from "./quick-site-themes";
@@ -39,21 +40,24 @@ export type CampaignFirstBuildInput = {
    */
   look?: DraftLookId;
   /**
-   * The plan's tick «Bara en sida, som utkastet». The build gets it as the
-   * builder's strict page count 1 (`campaign-first-build-phase.ts`); this text
-   * tells the brief and the code generation the same.
+   * One page, from an older client's tick: the plan no longer has the tick,
+   * since one page is the first build's default (ägarbeslut 2026-12-10). The
+   * build still gets it as the builder's strict page count 1
+   * (`campaign-first-build-phase.ts`); this text tells the brief and the code
+   * generation the same.
    */
   onePage?: true;
 };
 
 const ACTIVITY_MAX = 600;
 /**
- * Above the longest context the blocks' own caps allow (about 6 900 characters
- * with the draft's typefaces, header and section order), so the cap is a
- * backstop and never cuts a block. The rules and the draft stand first all the
- * same: whatever is cut is cut from the end.
+ * Above the longest context the blocks' own caps allow (about 9 600 characters
+ * with every part chosen and the start page's sections with their
+ * instructions, SKISSGOLV), so the cap is a backstop and never cuts a block.
+ * The rules and the draft stand first all the same: whatever is cut is cut
+ * from the end.
  */
-const CONTEXT_MAX = 7_500;
+const CONTEXT_MAX = 12_000;
 
 const PALETTE_ROLES = ["background", "text", "muted text", "line", "deep surface", "accent", "light accent"] as const;
 
@@ -110,6 +114,17 @@ function colours(palette: readonly string[]): string {
   return palette.map((colour, index) => `${PALETTE_ROLES[index]} ${colour}`).join(", ");
 }
 
+/**
+ * The themed draft's primary button, as `quick-site-themed-styles.ts` draws it
+ * (the test holds them together): the accent with white text, and on the dark
+ * layout (`.l1`) the light accent with text in the deep colour.
+ */
+export function draftPrimaryButton(palette: readonly string[], layout: 0 | 1 | 2): string {
+  return layout === 1
+    ? `light accent ${palette[6]} with text in the deep colour ${palette[4]}`
+    : `accent ${palette[5]} with white text`;
+}
+
 /** Free text from the register or the draft: without contact details (D3), then quoted. */
 function quotedPublic(value: string, max: number): string {
   return quoted(withoutContacts(cleanText(value)), max);
@@ -163,6 +178,7 @@ function draftLines(site: QuickSite, lookChosen: boolean): string[] {
   lines.unshift(`- Theme: ${quoted(theme.label, 60)}`);
   lines.push(
     `- Colours: ${colours(palette)}`,
+    `- Primary button: ${draftPrimaryButton(palette, draftLookLayout(site.look as DraftLookId))}, in the hero and wherever the main call to action repeats`,
     `- Typefaces: headings ${typeface}${theme.upper ? ", uppercase" : ""}, weight ${theme.display.weight}; body text ${BODY_TYPEFACE}`,
     `- Header and hero: a header bar with a monogram, the name and a short menu; ${DRAFT_LAYOUTS[draftLookLayout(site.look as DraftLookId)].cue}`,
     `- Section order: ${order.join(", ")}, then a footer with the company's name`,
@@ -179,9 +195,10 @@ function draftLines(site: QuickSite, lookChosen: boolean): string[] {
 
 /**
  * When the draft leads the first build's look (beslut 2026-12-10, SKISSREF):
- * with «Som utkastet» on Alina's cube, the choice that promises «Färgerna och
+ * with «Som skissen» on Alina's cube, the choice that promises «Färgerna och
  * tonen bakom korten». A chosen style promises another look, so the style
- * leads then and the draft stays a reference for colours and order only.
+ * leads the look then; the draft's sections and their order stay the floor
+ * (`DRAFT_FLOOR_RULE`).
  * When the draft leads, its picture goes to the code generation and the
  * catalog template's picture does not; the template's code excerpts still do
  * (`campaign-first-build-phase.ts`, `subordinateTemplateToCampaignDraft`).
@@ -191,22 +208,77 @@ export function campaignDraftLeads(input: Pick<CampaignFirstBuildInput, "style">
 }
 
 /**
- * The server's context for the first build. It goes to the brief and to the
- * code generation, never into the stored chat message. All company and
- * customer text stands quoted under a data heading.
- */
-/**
  * Ägarbeslut 2026-12-10: when the draft leads, it is still a sketch. The site
- * looks like it, but is far more worked out; the catalog template's code
- * excerpts (`subordinateTemplateToCampaignDraft`) and the brief give the depth.
+ * looks like it, but is far more worked out. The look comes from the draft; the
+ * sections from the draft's floor (`DRAFT_FLOOR_RULE`); the depth from
+ * `FIRST_BUILD_DEPTH_RULES`. The catalog template's code excerpts still go
+ * along (`subordinateTemplateToCampaignDraft`) and may shape components.
  */
 export const DRAFT_LEADS_RULES = [
-  "- LOOK follows the draft: its colours, typefaces, header and hero layout, heading and section order, as described under the draft heading below, lead wherever the company's answers and chosen parts do not say otherwise, so the company recognises its site. The only picture supplied is the draft's.",
-  "- DEPTH follows the catalog template and the brief: the site must be far more worked out than the draft, with more content in every section, real components and interactions (forms, tabs, accordions, carousels, motion, where they fit) and the functions the company chose. Take structure from the catalog template's code excerpts under «Variant Template Inspiration» when present, and from the scaffold. Do not copy the draft's simplicity, and do not copy the draft's markup.",
-  "- On a conflict, the draft wins on look and the catalog template wins on structure.",
+  "- LOOK follows the draft: its colours, typefaces, header and hero layout and its headings, as described under the draft heading below, lead wherever the company's answers do not say otherwise, so the company recognises its site. The only picture supplied is the draft's.",
+  "- The catalog template's code excerpts under «Variant Template Inspiration», when present, may shape the components inside the sections. Do not copy the draft's simplicity, and do not copy the draft's markup.",
+  "- On a conflict, the draft wins on look and on its sections and their order; the catalog template only shapes components.",
 ].join("\n");
 
 /**
+ * SKISSGOLV (ägarbeslut 2026-12-10): the draft's sections are the start page's
+ * floor, in the draft's order, whatever the style. Only a part the company took
+ * out on the cube removes its section; the chosen parts add sections
+ * (`draft-floor.ts`).
+ */
+export const DRAFT_FLOOR_RULE =
+  "- SECTIONS: the draft gives the start page's sections and their order, and the parts the company chose add to them; only a part the company took out on the cube removes the draft's section for it. Build every section listed under «The start page's sections», in that order, whatever the style.";
+
+/**
+ * SKISSGOLV: depth as a measurable floor, for every campaign first build. The
+ * rule against invented facts above stands unchanged; depth comes from
+ * structure and function.
+ */
+export const FIRST_BUILD_DEPTH_RULES = [
+  "- DEPTH is measured, because the draft is only a sketch: every section gets a heading, a short introduction and a component of its own with real structure, such as cards that open to show what is included, a numbered step-by-step process, a checklist, a form with choices and validation, tabs or an accordion. One or two sentences is never a section.",
+  "- Build at least three sections beyond the draft's and at least two interactive components besides the contact form (tabs, accordion, filter, stepper, image viewer or similar). The start page carries at least 400 words of visible text.",
+  "- The depth comes from structure and function, never from invented facts: where a fact is missing, show a clearly marked placeholder the company fills in, or write what is true without company facts (how an order goes, what the customer should have ready).",
+].join("\n");
+
+/** How many sections beyond the draft's the start page gets at least (SKISSGOLV). */
+export const SECTIONS_BEYOND_DRAFT = 3;
+
+/** «1. «Det här gör vi.» (the draft's offer; the part «Tjänster», id "tjanster"): …» */
+function floorLines(input: CampaignFirstBuildInput, site: QuickSite): string[] {
+  const { sections, removed } = startPageFloor(site, input.answers, input.sections);
+  const lines = sections.map((section, index) => {
+    const title = section.kind === "hero"
+      ? "Hero"
+      : section.heading !== undefined
+        ? quotedPublic(section.heading, 80)
+        : section.source === "part" ? quoted(section.label ?? section.part ?? "", 60) : "Offer";
+    const origin = section.source === "part"
+      ? "a part the company chose that the draft lacks"
+      : section.kind === "hero"
+        ? "the draft's hero, with the heading above"
+        : `the draft's ${SECTION_NAMES[section.kind ?? "feature"]}${section.label ? `; the part ${quoted(section.label, 60)}` : ""}`;
+    const anchor = section.part && section.part !== "start" ? `, id "${section.part}"` : "";
+    return `${index + 1}. ${title} (${origin}${anchor}): ${section.hint}`;
+  });
+  const beyond = sections.filter((section) => section.source === "part").length;
+  const more = Math.max(0, SECTIONS_BEYOND_DRAFT - beyond);
+  return [
+    "The draft's sections are the floor: every one of them stands on the start page, in the draft's order, built far deeper than in the draft. The parts the company chose add sections where they belong. Each line is one section and what it must hold.",
+    ...lines,
+    more > 0
+      ? `Then add at least ${more} more section${more === 1 ? "" : "s"} of your own, chosen from the brief and the company's answers, each with a component of its own, where they fit before the contact section. The start page then has at least ${sections.length + more} sections.`
+      : `The start page has at least ${sections.length} sections; add more where the brief calls for them.`,
+    ...(removed.length > 0
+      ? [`The company took these parts out on the cube: ${removed.map((label) => quoted(label, 60)).join(", ")}. Add no section for them.`]
+      : []),
+  ];
+}
+
+/**
+ * The server's context for the first build. It goes to the brief and to the
+ * code generation, never into the stored chat message. All company and
+ * customer text stands quoted under a data heading.
+ *
  * `draftLeads` is the send path's own decision (the cube's style, or a style the
  * request carries, takes the lead from the draft); it defaults to the cube alone.
  */
@@ -229,16 +301,15 @@ export function buildCampaignFirstBuildContext(
   ].filter((line): line is string => Boolean(line));
   const answers = answerLines(input);
   // The labels and instructions are the server's own (`alina-plan.ts`), not customer text.
-  const plan = alinaPlanBuildHints(site, input.answers, input.sections)
-    .map((section) => `- ${section.label}: ${section.hint}`);
+  const plan = alinaPlanBuildHints(site, input.answers, input.sections);
   // The route plan cuts pages over its ceiling from the end, so without this the
   // last parts (contact among them) could vanish. The cube says the same (`alinaPlanLine`).
   const onePage = input.onePage === true;
   const pageLimit = !onePage && plan.length > ALINA_PLAN_PAGE_LIMIT
     ? ALINA_PLAN_PAGE_LIMIT === 1
       // Ägarbeslut 2026-12-10: the first build is one page; the route plan saves the rest as suggestions.
-      ? "This first build makes the start page only, plus the pages the site's function requires, which the route plan lists. Every part is a section on the start page, with navigation to its section: leave no part out."
-      : `This first build makes at most ${ALINA_PLAN_PAGE_LIMIT} pages, the start page included, and the earliest parts in this order get them. Every part without a page of its own is a section on the start page: leave no part out.`
+      ? "This first build makes the start page only, plus the pages the site's function requires, which the route plan lists. Every section below stands on the start page, with navigation to it: leave none out."
+      : `This first build makes at most ${ALINA_PLAN_PAGE_LIMIT} pages, the start page included, and the earliest chosen parts get them. Every section below still stands on the start page, in this order; a part with a page of its own keeps its section there and links to the page.`
     : null;
   // The cue and the label are the server's own (`alina-style.ts`), not customer text.
   const style = readAlinaStyle(input.style);
@@ -247,13 +318,12 @@ export function buildCampaignFirstBuildContext(
     "- Write all visible copy in plain, concrete Swedish.",
     "- Never invent facts about the company: no prices, reviews, opening hours, staff, history, phone numbers, e-mail addresses or street addresses. Where the company must fill something in, show a clearly marked placeholder.",
     style
-      ? `- The company chose the style «${style.cue}» (shown to them as «${style.label}»). Let it lead layout, typography, spacing and mood. Keep the draft's colour family only where it suits that style, keep the draft's section order where the chosen parts allow, and do not copy the draft's markup: build proper sections, real layout depth and imagery from the scaffold.`
+      ? `- The company chose the style «${style.cue}» (shown to them as «${style.label}»). Let it lead layout, typography, spacing and mood. Keep the draft's colour family only where it suits that style, keep the start page's sections and their order as listed below, and do not copy the draft's markup: build proper sections, real layout depth and imagery from the scaffold.`
       : draftLeads
         ? DRAFT_LEADS_RULES
-        : "- The company chose a style in the builder. Let it lead layout, typography, spacing and mood. Keep the draft's colour family only where it suits that style, keep the draft's section order where the chosen parts allow, and do not copy the draft's markup: build proper sections, real layout depth and imagery from the scaffold.",
-    plan.length > 0
-      ? "- Where the chosen parts differ from the draft's sections, the chosen parts decide which parts exist and their order; a part the draft also has keeps the draft's look."
-      : null,
+        : "- The company chose a style in the builder. Let it lead layout, typography, spacing and mood. Keep the draft's colour family only where it suits that style, keep the start page's sections and their order as listed below, and do not copy the draft's markup: build proper sections, real layout depth and imagery from the scaffold.",
+    DRAFT_FLOOR_RULE,
+    FIRST_BUILD_DEPTH_RULES,
     primaryAction
       ? `- Make the answer under «Besökaren ska kunna» the primary call to action in the header, the hero and the closing section.${plan.length > 0 ? " When the chosen parts have no part for it, the call to action leads to the contact part." : ""}`
       : null,
@@ -270,16 +340,12 @@ export function buildCampaignFirstBuildContext(
     ["### The draft the company saw (design reference, not code)", ...draftLines(site, lookChosen)].join("\n"),
     ["### Company (public register)", ...company].join("\n"),
     answers.length > 0 ? ["### The company's answers", ...answers].join("\n") : null,
-    plan.length > 0
-      ? [
-          "### The site's parts, chosen by the company",
-          onePage
-            ? "Build exactly these parts, in this order, each as a section of the one page. Add no other main parts, unless the customer's own message asks for one."
-            : "Build exactly these parts, in this order, each as its own section or page. Add no other main parts, unless the customer's own message asks for one.",
-          ...(pageLimit ? [pageLimit] : []),
-          ...plan,
-        ].join("\n")
-      : null,
+    [
+      "### The start page's sections, in this order",
+      ...(onePage ? ["Every section below is a section of the one page."] : []),
+      ...(pageLimit ? [pageLimit] : []),
+      ...floorLines(input, site),
+    ].join("\n"),
   ].filter((block): block is string => Boolean(block)).join("\n\n");
   return context.length <= CONTEXT_MAX ? context : capText(context, CONTEXT_MAX);
 }

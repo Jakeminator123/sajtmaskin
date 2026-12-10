@@ -305,13 +305,34 @@ export function renderGenerationProfileBlock(buildSpec: BuildSpec | null | undef
   return profileLines;
 }
 
+/**
+ * The campaign's first build (SKISSGOLV, ägarbeslut 2026-12-10): the start page
+ * carries the draft's sections and at least three more, each with a component
+ * of its own, so the surface is larger than a simple website's 8 to 12 files.
+ * Measured in the SKISSGOLV runs; every other build keeps its budget.
+ */
+export const CAMPAIGN_FIRST_BUILD_SURFACE_FILES = 20;
+
 export function renderFileSurfaceBudgetBlock(params: {
   buildSpec: BuildSpec | null | undefined;
   routeCount: number;
   scaffoldId?: string | null;
+  /** The campaign's first build, init only (`campaign-first-build-phase.ts`). */
+  campaignFirstBuild?: boolean;
 }): string[] {
   const { buildSpec, routeCount, scaffoldId } = params;
   if (!buildSpec) return [];
+  if (params.campaignFirstBuild && buildSpec.generationMode === "init") {
+    return [
+      "## File Surface Budget",
+      "",
+      `- **Generated surface budget:** aim for <= ${CAMPAIGN_FIRST_BUILD_SURFACE_FILES} app-surface files for this generation (${routeCount} route${routeCount === 1 ? "" : "s"}, scaffold: ${scaffoldId ?? "none"}). The start page carries many deep sections.`,
+      "- Write each section of the start page as its own component file under `components/`, and let the page file only import and order them; add shared pieces where sections repeat them.",
+      "- Do not emit scaffold-owned files, placeholder API routes, icons, config files, or duplicated theme/layout files unless explicitly required by the user.",
+      "- `finalProjectFiles` may be higher after scaffold/finalize materialization.",
+      "",
+    ];
+  }
   const simpleWebsite =
     buildSpec.buildIntent === "website" &&
     buildSpec.stage === "design" &&

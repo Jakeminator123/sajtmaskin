@@ -1,0 +1,230 @@
+/**
+ * Skissens sektioner som golv för kampanjens första bygge (ägarbeslut
+ * 2026-12-10, SKISSGOLV): «Även då ska skissen vara just en skiss. Den sajt som
+ * byggs ska likna den mycket, men vara betydligt mer avancerad och djupgående
+ * än skissen.»
+ *
+ * Varje sektion kunden såg i skissen står på startsidan, i skissens ordning.
+ * Enda undantaget är en sektion vars del i Alinas plan kunden själv bockade ur
+ * på kuben (förvald, sedan borttagen). Delar kunden valt som skissen saknar
+ * läggs in som egna sektioner där de hör hemma. Kopplingen skissektion ↔ del är
+ * fasta tabeller per tema och sektionsslag nedan: struktur, inga ordlistor och
+ * ingen textmatchning. Testet håller tabellerna ihop med temaregistret.
+ *
+ * Gäller sektioner och ordning också när kunden valt en annan stil än «Som
+ * skissen»; utseendet följer då stilvalet (`campaign-first-build.ts`).
+ */
+import {
+  alinaPlanBuildHints,
+  alinaPlanPartHint,
+  buildAlinaPlan,
+  type AlinaPlanAnswer,
+  type AlinaPlanPartId,
+} from "./alina-plan";
+import type { QuickSite } from "./quick-site";
+import { quickDraftSections, type QuickDraftSection, type ThemedQuickSite } from "./quick-site-themed";
+import type { QuickThemeId } from "./quick-site-themes";
+import type { QuickFeaturePlacement } from "./quick-themes/types";
+
+export type { AlinaPlanPartId };
+
+/** Where on the page a section belongs: the draft's own order, from the hero (0) to the contact section (4). */
+type Zone = 0 | 1 | 2 | 3 | 4;
+
+/** The draft's fixed kinds of section and the part of Alina's plan each one is. */
+export const DRAFT_KIND_PART = {
+  hero: "start",
+  steps: "arbetssatt",
+  about: "om-oss",
+  contact: "kontakt",
+} as const satisfies Record<Exclude<QuickDraftSection["kind"], "offer" | "feature">, AlinaPlanPartId>;
+
+/** The draft's offer section, per theme: the part that lists what the company offers. */
+export const DRAFT_OFFER_PART: Readonly<Record<QuickThemeId, AlinaPlanPartId>> = {
+  bygg: "tjanster",
+  fastighet: "tjanster",
+  handel: "sortiment",
+  industri: "tjanster",
+  it: "tjanster",
+  kreativ: "tjanster",
+  mat: "utbud",
+  natur: "tjanster",
+  original: "tjanster",
+  radgivning: "tjanster",
+  service: "tjanster",
+  transport: "tjanster",
+  utbildning: "tjanster",
+  vard: "tjanster",
+};
+
+/** The photo templates' offer section (`quick-site.ts`), with the theme their plan follows (`alina-plan.ts`). */
+export const PHOTO_OFFER_PART: Readonly<Record<string, AlinaPlanPartId>> = {
+  cafe: "utbud",
+  barber: "tjanster",
+  wilderness: "tjanster",
+};
+
+/**
+ * The theme's own sections (`slots.features`), per theme and feature id: the
+ * part the section is, or `null` for a section of the draft's own that no part
+ * covers (it then always stands). A feature missing here also always stands;
+ * the test requires every feature of every theme and subtype to be listed.
+ */
+export const DRAFT_FEATURE_PART: Readonly<Record<QuickThemeId, Readonly<Record<string, AlinaPlanPartId | null>>>> = {
+  bygg: { offert: "offert" },
+  fastighet: { objekt: "lediga", hyresgaster: "faq" },
+  handel: { handla: null },
+  industri: { specifikation: null, omraden: null },
+  it: { teknik: null },
+  kreativ: { arbeten: "projekt" },
+  mat: { besok: "hitta", evenemang: null },
+  natur: { "hitta-hit": "hitta" },
+  original: {},
+  radgivning: { uppdrag: null, "forsta-samtalet": "bokning" },
+  service: { upplagg: null },
+  transport: { forfragan: "bokning" },
+  utbildning: { "tva-vagar": "kunder", "for-vem": "kunder", forfragan: null },
+  vard: { "for-vem": "kunder", besok: "hitta" },
+};
+
+const KIND_ZONE: Readonly<Record<Exclude<QuickDraftSection["kind"], "feature">, Zone>> = {
+  hero: 0,
+  offer: 1,
+  steps: 2,
+  about: 3,
+  contact: 4,
+};
+
+const PLACEMENT_ZONE: Readonly<Record<QuickFeaturePlacement, Zone>> = {
+  "after-offer": 1,
+  "after-steps": 2,
+  "after-about": 3,
+};
+
+/** Where a chosen part the draft lacks goes: at the end of its zone, in the plan's order. */
+export const PART_ZONE: Readonly<Record<AlinaPlanPartId, Zone>> = {
+  start: 0,
+  tjanster: 1,
+  utbud: 1,
+  sortiment: 1,
+  lediga: 1,
+  projekt: 1,
+  kunder: 1,
+  arbetssatt: 2,
+  offert: 2,
+  bokning: 2,
+  omrade: 3,
+  hitta: 3,
+  "om-oss": 3,
+  faq: 3,
+  kontakt: 4,
+};
+
+/** The instruction for a section of the draft's own that no part covers. */
+export const DRAFT_ONLY_SECTION_HINT =
+  "The draft's own section with this heading, built out into a real component (a checklist, cards, tabs or a short guide), with content that is true without company facts.";
+
+export type StartPageSection = {
+  /** `draft`: a section the company saw in the draft. `part`: a chosen part the draft lacks. */
+  source: "draft" | "part";
+  /** The draft's kind of section. Absent for a part the draft lacks. */
+  kind?: QuickDraftSection["kind"];
+  /** The heading on the draft: company text, to be quoted. Absent for the photo templates' offer and for a part. */
+  heading?: string;
+  /** The part of Alina's plan the section is. */
+  part?: AlinaPlanPartId;
+  /** The part's label as the company saw it on the cube, when its plan has the part. */
+  label?: string;
+  /** The server's instruction for the section. */
+  hint: string;
+};
+
+export type StartPageFloor = {
+  /** The start page's sections, in order: the draft's floor with the chosen parts it lacks. */
+  sections: StartPageSection[];
+  /** The labels of the parts the company took out on the cube: preselected, then removed. */
+  removed: string[];
+};
+
+type DraftSectionRef = { kind: QuickDraftSection["kind"]; heading?: string; zone: Zone; part: AlinaPlanPartId | null };
+
+function isThemed(site: QuickSite): site is ThemedQuickSite {
+  return typeof (site as Partial<ThemedQuickSite>).category === "string";
+}
+
+/** The draft's sections with the part each one is, in the page's order. */
+function draftSectionRefs(site: QuickSite): DraftSectionRef[] {
+  if (!isThemed(site)) {
+    // A photo template: the hero and the offer beside its second photograph, then a footer.
+    const offer = PHOTO_OFFER_PART[String(site.template)] ?? null;
+    return [
+      { kind: "hero", heading: site.heading.replace(/\s*\n+\s*/g, " "), zone: 0, part: "start" },
+      { kind: "offer", zone: 1, part: offer },
+    ];
+  }
+  const features = DRAFT_FEATURE_PART[site.template] ?? {};
+  return quickDraftSections(site).map((section) => {
+    if (section.kind === "feature") {
+      const id = section.feature?.id ?? "";
+      return {
+        kind: "feature",
+        heading: section.heading,
+        zone: section.feature ? PLACEMENT_ZONE[section.feature.placement] : 2,
+        part: Object.hasOwn(features, id) ? features[id] : null,
+      };
+    }
+    const part = section.kind === "offer" ? DRAFT_OFFER_PART[site.template] : DRAFT_KIND_PART[section.kind];
+    return { kind: section.kind, heading: section.heading, zone: KIND_ZONE[section.kind], part };
+  });
+}
+
+/**
+ * The start page's sections for the campaign's first build. `chosen` is the
+ * stored choice (`CampaignFirstBuildInput.sections`); a choice the plan no
+ * longer accepts counts as no choice (`alinaPlanBuildHints`), and without a
+ * choice nothing is taken out and nothing is added: the draft alone is the floor.
+ */
+export function startPageFloor(
+  site: QuickSite,
+  answers: ReadonlyArray<AlinaPlanAnswer>,
+  chosen: ReadonlyArray<string>,
+): StartPageFloor {
+  const plan = buildAlinaPlan(site as { template: string; variant?: string }, answers);
+  const picked = alinaPlanBuildHints(site as { template: string; variant?: string }, answers, chosen).map((part) => part.id);
+  const choiceMade = picked.length > 0;
+  const pickedSet = new Set(picked);
+  const removedParts = new Set(choiceMade
+    ? plan.filter((part) => part.selected && !pickedSet.has(part.id)).map((part) => part.id)
+    : []);
+  const labels = new Map(plan.map((part) => [part.id, part.label]));
+
+  const draft = draftSectionRefs(site);
+  const draftParts = new Set(draft.flatMap((section) => (section.part ? [section.part] : [])));
+  const sections: Array<StartPageSection & { zone: Zone }> = draft
+    .filter((section) => !section.part || !removedParts.has(section.part))
+    .map((section) => ({
+      source: "draft" as const,
+      kind: section.kind,
+      ...(section.heading !== undefined && { heading: section.heading }),
+      ...(section.part && { part: section.part }),
+      ...(section.part && labels.has(section.part) && { label: labels.get(section.part) }),
+      hint: section.part ? alinaPlanPartHint(section.part) : DRAFT_ONLY_SECTION_HINT,
+      zone: section.zone,
+    }));
+
+  // A chosen part the draft lacks goes at the end of its zone, in the plan's order.
+  for (const id of picked) {
+    const part = id as AlinaPlanPartId;
+    if (draftParts.has(part)) continue;
+    const zone = PART_ZONE[part];
+    const at = sections.findIndex((section) => section.zone > zone);
+    const entry = { source: "part" as const, part, label: labels.get(part), hint: alinaPlanPartHint(part), zone };
+    if (at === -1) sections.push(entry);
+    else sections.splice(at, 0, entry);
+  }
+
+  return {
+    sections: sections.map(({ zone: _zone, ...section }) => section),
+    removed: plan.filter((part) => removedParts.has(part.id)).map((part) => part.label),
+  };
+}

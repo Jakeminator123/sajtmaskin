@@ -195,6 +195,10 @@ export async function runCampaignFirstBuildPhase(params: {
   // build to app (`resolveBuildIntentWithScaffold`), whatever the request sent.
   parsedMeta.buildMethod = "kostnadsfri";
   parsedMeta.buildIntent = "website";
+  // SKISSGOLV (ägarbeslut 2026-12-10): the start page carries the draft's
+  // sections and more, each in a component of its own, so this build gets a
+  // larger file surface than other builds (`renderFileSurfaceBudgetBlock`).
+  parsedMeta.campaignFirstBuild = true;
   // An older client's tick for one page is the builder's own strict page count 1,
   // read by the brief and the route plan; it plans the same pages as the default.
   // The tick wins over a count the request carries, because the build text below

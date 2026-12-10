@@ -215,6 +215,14 @@ export interface OrchestrationInput {
    */
   campaignDraftLeads?: boolean;
   /**
+   * The campaign's first build, whatever the style (SKISSGOLV, ägarbeslut
+   * 2026-12-10). Init only: the start page carries the draft's sections and
+   * more, each in a component of its own, so the file surface budget is the
+   * campaign's own (`renderFileSurfaceBudgetBlock`). Every other build keeps
+   * its surface.
+   */
+  campaignFirstBuild?: boolean;
+  /**
    * Optional alias catalog for `## Media Catalog`. Callers that already
    * compressed uploads/URLs into aliases pass them here so the receipt
    * matches the prompt. Empty/omitted is the normal path today.

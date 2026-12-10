@@ -464,6 +464,8 @@ export async function finalizeOrchestrationPrompts(
     capabilityHints: base.capabilityHints,
     resolvedScaffold: base.resolvedScaffold,
     routePlan: base.routePlan,
+    // SKISSGOLV: the campaign's first build only, never a follow-up or a repair.
+    ...(input.campaignFirstBuild === true && resolvedMode === "init" && { campaignFirstBuild: true }),
     preGenerationContracts: base.preGenerationContracts,
     tier3BuildSpec: input.tier3BuildSpec,
     tier3ApprovedProviders: input.dossierProviderHints,
