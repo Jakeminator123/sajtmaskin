@@ -152,9 +152,11 @@ export function stripeSessionIdFromUrl(raw) {
 /**
  * Nivåerna ett block bevisade: ett läge räknas bara när det hade minst en
  * kontroll och alla var gröna. Ett avbrutet prov (`setup`-fel) bevisar ingen
- * nivå. Ett grönt felnyckelprov (`wrong-key`) ger `config`, och live kräver
- * att även felnyckelprovet kördes och var grönt. Cal.com-blocket har ingen
- * route med demoläge.
+ * nivå. Ett grönt felnyckelprov (`wrong-key`) ger `config` bara om minst en
+ * av dess kontroller är en konfigurationskontroll (`kind: "config"`): att
+ * sidan svarar och att inget läcker bevisar inte att värdet prövades. Live
+ * kräver att även felnyckelprovet kördes och var grönt. Cal.com-blocket har
+ * ingen route med demoläge.
  */
 export function provenLevels(checks) {
   if (checks.some((c) => c.mode === "setup" && !c.ok)) return [];
@@ -162,11 +164,12 @@ export function provenLevels(checks) {
     const inMode = checks.filter((c) => c.mode === mode);
     return inMode.length > 0 && inMode.every((c) => c.ok);
   };
+  const configProven = passed("wrong-key") && checks.some((c) => c.mode === "wrong-key" && c.kind === "config");
   const levels = [];
   if (passed("build")) levels.push("build");
   if (passed("demo")) levels.push("demo");
-  if (passed("wrong-key")) levels.push("config");
-  if (passed("live") && passed("wrong-key")) levels.push("live");
+  if (configProven) levels.push("config");
+  if (passed("live") && configProven) levels.push("live");
   return levels;
 }
 
@@ -476,8 +479,8 @@ function recorder(dossierId) {
   const checks = [];
   return {
     checks,
-    check(mode, name, ok, detail = "") {
-      checks.push({ mode, name, ok: Boolean(ok), detail });
+    check(mode, name, ok, detail = "", kind = undefined) {
+      checks.push({ mode, name, ok: Boolean(ok), detail, ...(kind ? { kind } : {}) });
       console.log(`${ok ? "OK " : "FEL"} ${dossierId} [${mode}] ${name}${detail ? ` (${detail})` : ""}`);
     },
   };
@@ -599,7 +602,10 @@ function prepare(env) {
 async function probe(dossierId, env) {
   if (!PROVIDER_LIVE_DOSSIERS.includes(dossierId)) throw new Error(`okänt block: ${dossierId}`);
   const root = workRoot(env);
-  const { checks, check } = recorder(dossierId);
+  const { checks, check: record } = recorder(dossierId);
+  // Liveprovets felnyckelkontroller är blockets svar på den påhittade nyckeln,
+  // alltså konfigurationskontroller.
+  const check = (mode, name, ok, detail = "") => record(mode, name, ok, detail, mode === "wrong-key" ? "config" : undefined);
   const runLabel = env.GITHUB_RUN_ID ? `körning ${env.GITHUB_RUN_ID}` : `lokal ${new Date().toISOString()}`;
   try {
     const missing = missingSecrets(dossierId, env);
@@ -754,6 +760,49 @@ function serverOnlyFakeValues(dossierId) {
 }
 
 /**
+ * Om blockets post i `KEYLESS_PROBES` har en konfigurationskontroll som
+ * provet faktiskt kör: routens `config` kräver en `request`, annars sidans.
+ */
+export function hasConfigCheck(spec) {
+  return Boolean((spec?.request && spec?.config) || spec?.page?.config);
+}
+
+/**
+ * Kontrollerna för ett läge av det kontolösa provet, ur svaren som läget
+ * hämtade (`seen.request`, `seen.page`). Ren funktion. I felnyckelläget får
+ * blockets egna kontroller och «värdet lästes» `kind: "config"`; bara de kan
+ * ge nivån `config` (`provenLevels`).
+ */
+export function keylessChecks({ spec, mode, seen, demoResponses = {}, baseUrl, secrets = [] }) {
+  const key = mode === "demo" ? "demo" : "config";
+  const kind = mode === "wrong-key" ? "config" : undefined;
+  const out = [];
+  const add = (name, ok, detail = "", checkKind = undefined) =>
+    out.push({ mode, name, ok: Boolean(ok), detail, ...(checkKind ? { kind: checkKind } : {}) });
+  const readCheck = (config, target) => {
+    if (mode !== "wrong-key" || !config) return;
+    const demo = demoResponses[target];
+    add(`${config.name}: demolägets svar underkänns av samma kontroll (värdet lästes)`, configDistinctFromDemo(config, demo), demo ? `demoläget: HTTP ${demo.status}` : "inget svar från demoläget", "config");
+  };
+  if (seen.request && spec.request && spec[key]) {
+    add(spec[key].name, spec[key].ok(seen.request), `HTTP ${seen.request.status}`, kind);
+    readCheck(spec.config, "request");
+  }
+  if (seen.page) {
+    add(`${ACCEPTANCE_PAGE_PATH} svarar utan 5xx och stannar på sajten`, pageStaysOnSite(seen.page, baseUrl), `HTTP ${seen.page.status}`);
+    if (spec.page?.[key]) {
+      const detail = spec.page.scripts ? `HTTP ${seen.page.status}, ${pageScriptPaths(seen.page.text).length} skript lästa` : `HTTP ${seen.page.status}`;
+      add(spec.page[key].name, spec.page[key].ok(seen.page), detail, kind);
+      readCheck(spec.page.config, "page");
+    }
+  }
+  if (mode === "wrong-key") {
+    add("inget svar visar de falska nycklarna", Object.values(seen).every((r) => secrets.every((value) => !r.text.includes(value))));
+  }
+  return out;
+}
+
+/**
  * Ett läge av det kontolösa provet mot den byggda sajten. Returnerar svaren
  * (`request`, `page`) så att konfigurationsläget kan visa att samma kontroll
  * underkänner demolägets svar, alltså att värdet lästes.
@@ -762,32 +811,16 @@ async function keylessMode({ dossierId, mode, projectRoot, serverEnv, root, chec
   const spec = KEYLESS_PROBES[dossierId];
   const key = mode === "demo" ? "demo" : "config";
   const seen = {};
-  const readCheck = (config, target) => {
-    if (mode !== "wrong-key" || !config) return;
-    const demo = demoResponses[target];
-    check(mode, `${config.name}: demolägets svar underkänns av samma kontroll (värdet lästes)`, configDistinctFromDemo(config, demo), demo ? `demoläget: HTTP ${demo.status}` : "inget svar från demoläget");
-  };
   let server = null;
   try {
     server = await startServer({ projectRoot, env: serverEnv, port: 3420, logPath: join(root, `${dossierId}-keyless-${mode}.log`) });
-    if (spec.request && spec[key]) {
-      const res = await probeHttp(server.baseUrl, spec.request);
-      seen.request = res;
-      check(mode, spec[key].name, spec[key].ok(res), `HTTP ${res.status}`);
-      readCheck(spec.config, "request");
-    }
+    if (spec.request && spec[key]) seen.request = await probeHttp(server.baseUrl, spec.request);
     const page = await probeHttp(server.baseUrl, { path: ACCEPTANCE_PAGE_PATH, page: true });
     if (spec.page?.scripts) page.scripts = await pageScripts(server.baseUrl, page.text);
     seen.page = page;
-    check(mode, `${ACCEPTANCE_PAGE_PATH} svarar utan 5xx och stannar på sajten`, pageStaysOnSite(page, server.baseUrl), `HTTP ${page.status}`);
-    if (spec.page?.[key]) {
-      const detail = spec.page.scripts ? `HTTP ${page.status}, ${pageScriptPaths(page.text).length} skript lästa` : `HTTP ${page.status}`;
-      check(mode, spec.page[key].name, spec.page[key].ok(page), detail);
-      readCheck(spec.page.config, "page");
-    }
-    if (mode === "wrong-key") {
-      const secrets = serverOnlyFakeValues(dossierId);
-      check(mode, "inget svar visar de falska nycklarna", Object.values(seen).every((r) => secrets.every((value) => !r.text.includes(value))));
+    const secrets = mode === "wrong-key" ? serverOnlyFakeValues(dossierId) : [];
+    for (const c of keylessChecks({ spec, mode, seen, demoResponses, baseUrl: server.baseUrl, secrets })) {
+      check(c.mode, c.name, c.ok, c.detail, c.kind);
     }
   } catch (error) {
     check(mode, "provet kördes klart", false, error instanceof Error ? error.message : "fel");
@@ -821,6 +854,9 @@ async function keyless(dossierId, projectRootArg, env) {
     const fake = KEYLESS_CONFIG_ENV[dossierId];
     if (manifestHasEnvVars(manifest) !== Boolean(fake)) {
       throw new Error("KEYLESS_CONFIG_ENV stämmer inte med manifestets envVars");
+    }
+    if (fake && !hasConfigCheck(KEYLESS_PROBES[dossierId])) {
+      throw new Error("blocket har värden men ingen konfigurationskontroll som körs i KEYLESS_PROBES");
     }
     check("build", "projektet byggdes med next build", existsSync(join(projectRoot, ".next", "BUILD_ID")));
     const demoResponses = await keylessMode({ dossierId, mode: "demo", projectRoot, serverEnv: cleanEnv, root, check });

@@ -1,6 +1,7 @@
 import { getPromptAssistModelLabel } from "@/lib/builder/defaults";
 import { MODEL_LABELS, isCanonicalModelId } from "@/lib/models/catalog";
 import { useEffect } from "react";
+import { usePreviewPageNavigator } from "@/components/builder/preview-panel/pages/preview-page-navigator";
 import type { BuilderViewModel } from "../useBuilderPageController";
 import {
   OPENCLAW_CONTEXT_CODE_MAX_CHARS,
@@ -66,6 +67,9 @@ export function useShellDevContextEffects(
     return () => observer.disconnect();
   }, []);
 
+  // Sidan förhandsvisningen visar nu, som panelen publicerar den (null utan förhandsvisning).
+  const previewRoute = usePreviewPageNavigator()?.activeRoute ?? null;
+
   useEffect(() => {
     const selectedModelLabel = isCanonicalModelId(vm.selectedModelTier)
       ? MODEL_LABELS[vm.selectedModelTier]
@@ -78,6 +82,9 @@ export function useShellDevContextEffects(
       buildMethod: vm.buildMethod,
       activeVersionId: vm.activeVersionId,
       demoUrl: vm.currentPreviewUrl,
+      previewRoute,
+      // Byggvals färgval (id); servern slår upp namnet (`server-context.ts`).
+      designTheme: vm.designTheme,
       selectedModelTier: vm.selectedModelTier,
       selectedModelLabel,
       promptAssistModel: vm.promptAssistModel,
@@ -128,6 +135,8 @@ export function useShellDevContextEffects(
     vm.buildMethod,
     vm.activeVersionId,
     vm.currentPreviewUrl,
+    previewRoute,
+    vm.designTheme,
     vm.selectedModelTier,
     vm.promptAssistModel,
     vm.promptAssistDeep,

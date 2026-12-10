@@ -20,8 +20,10 @@ import {
   draftCommit,
   envForDossier,
   envWithoutSecrets,
+  hasConfigCheck,
   KEYLESS_CONFIG_ENV,
   KEYLESS_PROBES,
+  keylessChecks,
   keylessCleanEnv,
   keylessEnvNames,
   missingSecrets,
@@ -135,8 +137,8 @@ describe("provider-live: hemligheter och grindar", () => {
   });
 
   it("räknar en nivå bara när alla dess kontroller är gröna, och live kräver felnyckelprovet", () => {
-    const ok = (mode: string) => ({ mode, name: mode, ok: true, detail: "" });
-    const bad = (mode: string) => ({ mode, name: mode, ok: false, detail: "" });
+    const ok = (mode: string) => ({ mode, name: mode, ok: true, detail: "", ...(mode === "wrong-key" ? { kind: "config" } : {}) });
+    const bad = (mode: string) => ({ mode, name: mode, ok: false, detail: "", ...(mode === "wrong-key" ? { kind: "config" } : {}) });
     expect(provenLevels([ok("build"), ok("demo"), ok("live"), ok("wrong-key")])).toEqual(["build", "demo", "config", "live"]);
     // Det kontolösa provet: felnyckelprovet ensamt ger config, aldrig live.
     expect(provenLevels([ok("build"), ok("demo"), ok("wrong-key")])).toEqual(["build", "demo", "config"]);
@@ -147,6 +149,14 @@ describe("provider-live: hemligheter och grindar", () => {
     // Ett avbrutet prov bevisar inget, och live utan felnyckelprov räknas inte.
     expect(provenLevels([ok("build"), ok("live"), ok("wrong-key"), bad("setup")])).toEqual([]);
     expect(provenLevels([ok("build"), ok("live")])).toEqual(["build"]);
+  });
+
+  it("ger aldrig config när felnyckelläget bara hade sidans och läckans kontroller", () => {
+    const ok = (mode: string, kind?: string) => ({ mode, name: mode, ok: true, detail: "", ...(kind ? { kind } : {}) });
+    // Sidan svarade och inget läckte, men ingen konfigurationskontroll kördes.
+    expect(provenLevels([ok("build"), ok("demo"), ok("wrong-key"), ok("wrong-key")])).toEqual(["build", "demo"]);
+    expect(provenLevels([ok("build"), ok("demo"), ok("live"), ok("wrong-key")])).toEqual(["build", "demo"]);
+    expect(provenLevels([ok("build"), ok("demo"), ok("wrong-key"), ok("wrong-key", "config")])).toEqual(["build", "demo", "config"]);
   });
 });
 
@@ -198,9 +208,32 @@ describe("kontolöst läge: falska värden och väntade svar", () => {
       const required = (hardManifests[id].envVars ?? []).filter((envVar) => envVar.required).map((envVar) => envVar.key);
       expect(declared, id).toEqual(expect.arrayContaining(Object.keys(values)));
       expect(Object.keys(values), id).toEqual(expect.arrayContaining(required));
-      // Ett block med nycklar har ett konfigurationsprov, i routen eller på sidan.
-      expect(Boolean(probes[id].config ?? probes[id].page?.config), id).toBe(true);
+      // Ett block med nycklar har ett konfigurationsprov som körs: routens
+      // `config` kräver en `request`, annars sidans `config`.
+      expect(hasConfigCheck(probes[id]), id).toBe(true);
     }
+  });
+
+  // Granskarens mutation (R1): en post med `config` men utan `request` gav
+  // förut nivåerna build, demo och config utan att någon konfigurationskontroll kördes.
+  it("kör en konfigurationskontroll för varje block med värden, och utan den blir det ingen config", () => {
+    const answer = { status: 200, json: { ok: true }, text: "<main>sidan</main>", location: null };
+    const base = "http://127.0.0.1:3420";
+    const passed = [
+      { mode: "build", name: "bygge", ok: true, detail: "" },
+      { mode: "demo", name: "demo", ok: true, detail: "" },
+    ];
+    for (const id of Object.keys(fakeEnv)) {
+      const spec = probes[id];
+      const seen = { ...(spec.request ? { request: answer } : {}), page: answer };
+      const checks = keylessChecks({ spec, mode: "wrong-key", seen, demoResponses: { request: answer, page: answer }, baseUrl: base });
+      expect(checks.some((c: { kind?: string }) => c.kind === "config"), id).toBe(true);
+    }
+    const withoutRequest = { ...probes["postgres-drizzle"], request: undefined };
+    expect(hasConfigCheck(withoutRequest)).toBe(false);
+    const checks = keylessChecks({ spec: withoutRequest, mode: "wrong-key", seen: { page: answer }, baseUrl: base });
+    expect(checks.every((c: { ok: boolean }) => c.ok)).toBe(true);
+    expect(provenLevels([...passed, ...checks])).toEqual(["build", "demo"]);
   });
 
   it("använder bara värden som syns vara påhittade och aldrig når en riktig tjänst med en riktig nyckel", () => {
