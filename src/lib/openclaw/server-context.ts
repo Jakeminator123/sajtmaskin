@@ -12,6 +12,7 @@ import {
   type OpenClawCodeContextMode,
 } from "@/lib/openclaw/chat-context-policy";
 import { resolveFileContext } from "@/lib/openclaw/resolve-file-context";
+import { getDesignThemeLabel, normalizeDesignTheme } from "@/lib/builder/theme-presets";
 
 /**
  * H23 (ägarbeslut 2026-12-07): en liten sajt skickas hel, automatiskt, till en
@@ -173,6 +174,12 @@ export function buildOpenClawContextBlock(
   pushField("Byggmetod", ctx.buildMethod);
   pushField("Aktiv version", ctx.activeVersionId);
   pushField("Demo-URL", ctx.demoUrl, OPENCLAW_CONTEXT_URL_MAX_CHARS);
+  pushField("Öppen sida i förhandsvisningen", ctx.previewRoute);
+  // Klienten skickar bara id:t; namnet slås upp här, så fältet bär ingen fri text.
+  // Auto (`off`) säger inget om sajten och utelämnas.
+  const designThemeLabel = ctx.designTheme === "custom" ? "Egen palett"
+    : typeof ctx.designTheme === "string" ? getDesignThemeLabel(normalizeDesignTheme(ctx.designTheme)) : null;
+  if (designThemeLabel) parts.push(`Valt tema i Byggval (gäller nästa bygge): ${designThemeLabel}`);
   pushField("Audit-URL", ctx.auditUrl, OPENCLAW_CONTEXT_URL_MAX_CHARS);
   pushField("Senast analyserad URL", ctx.auditedUrl, OPENCLAW_CONTEXT_URL_MAX_CHARS);
   pushField("Byggprofil", ctx.selectedModelLabel);

@@ -1,4 +1,5 @@
 import { isExplicitOpenClawSiteReview } from "@/lib/builder/composer-route";
+import type { FocusPointPromptInput } from "@/lib/builder/focus-point-prompt";
 import { isExplicitOpenClawWebSearch, type SelectedSourcePage } from "./source-page";
 
 export interface OpenClawReadTask {
@@ -6,6 +7,8 @@ export interface OpenClawReadTask {
   reviewCurrentSite?: boolean;
   attachmentIds?: number[];
   source?: SelectedSourcePage;
+  /** Markerade element i förhandsvisningen: samma uppgifter som byggmotorn får. */
+  focusPoints?: FocusPointPromptInput[];
 }
 
 export function resolveOpenClawReadTask(text: string, task?: OpenClawReadTask): OpenClawReadTask | undefined {
