@@ -4,6 +4,7 @@
  */
 import { z } from "zod";
 import { generateObject } from "ai";
+import { workloadOpenAIServiceTierOption } from "@/lib/ai-models/workload-reasoning";
 import { emailLiterals, normalizeTelephone, phoneLiterals } from "@/lib/builder/customer-contact-order";
 import { parseCodeProject, type CodeFile } from "@/lib/gen/parser";
 import { resolveHtmlInterfaceTag } from "@/lib/gen/autofix/rules/dom-builtin-jsx-fixer";
@@ -688,16 +689,20 @@ export function resolveVerifierProviderOptions(params: {
   if (isAnthropicModel(modelId)) {
     return buildAnthropicProviderOptions({ modelId, thinking, effort: reasoningEffort ?? "low" });
   }
+  // Fast per the manifest (owner decision 2026-12-10): the verifier runs before the version is saved.
+  const serviceTier = workloadOpenAIServiceTierOption("post_generation_verifier");
   if (thinking) {
     return {
       openai: {
         reasoningEffort: clampOpenAIReasoningEffort(modelId, reasoningEffort ?? "low"),
         ...(reasoningMode ? { reasoningMode } : {}),
+        ...serviceTier,
       },
     };
   }
   const effort = resolveOpenAIReasoningEffort(modelId, reasoningEffort);
-  return effort ? { openai: { reasoningEffort: effort } } : undefined;
+  const openai = { ...(effort ? { reasoningEffort: effort } : {}), ...serviceTier };
+  return Object.keys(openai).length > 0 ? { openai } : undefined;
 }
 
 export function isVerifierPassEnabled(): boolean {

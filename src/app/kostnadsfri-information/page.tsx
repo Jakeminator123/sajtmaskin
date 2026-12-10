@@ -124,7 +124,8 @@ export default function KostnadsfriInformationPage() {
                   Det här ingår utan kostnad per inbjudet företag. Får ni ett färdigt förslag ingår
                   förslaget och tre ändringar i byggaren, i upp till 30 dagar från att ni först ser
                   förslaget. Får ni guiden ingår ett första bygge och en ändring av samma hemsida.
-                  Gratisbyggena gäller upp till nivån Hög, som är förvald. Extra hög och Super ingår inte.
+                  Gratisbyggena gäller upp till nivån Hög. Mellan är förvald, och Hög går att välja.
+                  Extra hög och Super ingår inte.
                   Att öppna länken igen ger inga nya gratisändringar. Koden kan ni ladda ner.
                 </p>
               </Section>

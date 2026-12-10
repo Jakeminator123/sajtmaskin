@@ -1,4 +1,4 @@
-import { describe, expect, it, vi, beforeEach } from "vitest";
+import { afterEach, describe, expect, it, vi, beforeEach } from "vitest";
 
 const streamTextMock = vi.hoisted(() => vi.fn());
 const getOpenAIModelMock = vi.hoisted(() => vi.fn(() => ({ id: "mock-model" })));
@@ -31,7 +31,11 @@ describe("runLlmFixer merge behavior", () => {
     getOpenAIModelMock.mockClear();
     devLogAppendMock.mockReset();
     recordLlmUsageMock.mockReset();
+    // These cases check the effort. The fixer's Fast tier from the manifest is
+    // covered in src/lib/ai-models/workload-service-tier.test.ts.
+    vi.stubEnv("OPENAI_SERVICE_TIER", "default");
   });
+  afterEach(() => vi.unstubAllEnvs());
 
   it("merges fixed files deterministically by parsed path", async () => {
     const original = [

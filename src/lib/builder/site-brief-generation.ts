@@ -8,6 +8,7 @@ import {
     getPerTierBriefingFromManifest,
     type BuildProfileId,
 } from "@/lib/ai-models/load-manifest";
+import { workloadOpenAIServiceTierOption } from "@/lib/ai-models/workload-reasoning";
 import {
     attachBriefReasoningSummary,
     extractGenerateObjectReasoning,
@@ -1170,6 +1171,24 @@ export async function tryGenerateServerAutoBrief(params: {
   }
 }
 
+/**
+ * Provider options for the customer interpretation calls (v1, v2 and its
+ * shadow): low effort on reasoning models, and the brief's service tier
+ * (`brief_structured`, Fast since the owner decision 2026-12-10), since they
+ * run in the brief phase before code generation starts.
+ */
+export function interpretationProviderOptions(
+  provider: ReturnType<typeof resolvePromptAssistProvider>,
+  normalizedModel: string,
+): { providerOptions?: { openai: { reasoningEffort?: "low"; serviceTier?: string } } } {
+  if (provider !== "openai") return {};
+  const openai = {
+    ...(supportsOpenAIReasoningSummary(normalizedModel) ? { reasoningEffort: "low" as const } : {}),
+    ...workloadOpenAIServiceTierOption("brief_structured"),
+  };
+  return Object.keys(openai).length > 0 ? { providerOptions: { openai } } : {};
+}
+
 /** Own limits for the shadow call; it never shares the v1 call's budget. */
 const SHADOW_INTERPRETATION_TIMEOUT_MS = 8_000;
 const SHADOW_INTERPRETATION_MAX_OUTPUT_TOKENS = 3_000;
@@ -1224,9 +1243,7 @@ async function generateCustomerInterpretation(args: {
       prompt: siteNow ? `${order}\n\n${siteNow}` : order,
       maxOutputTokens: SHADOW_INTERPRETATION_MAX_OUTPUT_TOKENS,
       maxRetries: 0,
-      ...(args.provider === "openai" && supportsOpenAIReasoningSummary(args.normalized)
-        ? { providerOptions: { openai: { reasoningEffort: "low" } } }
-        : {}),
+      ...interpretationProviderOptions(args.provider, args.normalized),
       abortSignal: args.signal
         ? AbortSignal.any([args.signal, AbortSignal.timeout(SHADOW_INTERPRETATION_TIMEOUT_MS)])
         : AbortSignal.timeout(SHADOW_INTERPRETATION_TIMEOUT_MS),
@@ -1296,9 +1313,7 @@ async function runCustomerInterpretationShadow(args: {
       prompt: siteNow ? `${order}\n\n${siteNow}` : order,
       maxOutputTokens: SHADOW_INTERPRETATION_MAX_OUTPUT_TOKENS,
       maxRetries: 0,
-      ...(args.provider === "openai" && supportsOpenAIReasoningSummary(args.normalized)
-        ? { providerOptions: { openai: { reasoningEffort: "low" } } }
-        : {}),
+      ...interpretationProviderOptions(args.provider, args.normalized),
       abortSignal: args.signal
         ? AbortSignal.any([args.signal, AbortSignal.timeout(SHADOW_INTERPRETATION_TIMEOUT_MS)])
         : AbortSignal.timeout(SHADOW_INTERPRETATION_TIMEOUT_MS),
@@ -1399,9 +1414,7 @@ export async function tryGenerateCustomerIntent(params: {
       prompt: `ORIGINAL CUSTOMER ORDER:\n${JSON.stringify(prompt)}`,
       maxOutputTokens: 2_500,
       maxRetries: 0,
-      ...(provider === "openai" && supportsOpenAIReasoningSummary(normalized)
-        ? { providerOptions: { openai: { reasoningEffort: "low" } } }
-        : {}),
+      ...interpretationProviderOptions(provider, normalized),
       abortSignal: params.signal
         ? AbortSignal.any([params.signal, AbortSignal.timeout(8_000)])
         : AbortSignal.timeout(8_000),

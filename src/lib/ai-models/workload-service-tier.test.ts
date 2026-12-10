@@ -114,6 +114,97 @@ describe("service tier per workload", () => {
   });
 });
 
+describe("build steps on Fast (owner decision 2026-12-10, «Mellan + Fast»)", () => {
+  const savedTier = process.env.OPENAI_SERVICE_TIER;
+  const savedKey = process.env.OPENAI_API_KEY;
+  let bodies: Array<Record<string, unknown>>;
+
+  beforeEach(() => {
+    delete process.env.OPENAI_SERVICE_TIER;
+    process.env.OPENAI_API_KEY = "test-key";
+    bodies = [];
+    // Records the request body and refuses the call (400 is not retried).
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (_input: string | URL | Request, init?: RequestInit) => {
+        bodies.push(JSON.parse(String(init?.body)) as Record<string, unknown>);
+        return new Response(JSON.stringify({ error: { message: "test stop", type: "invalid_request_error" } }), {
+          status: 400,
+          headers: { "content-type": "application/json" },
+        });
+      }),
+    );
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    if (savedTier === undefined) delete process.env.OPENAI_SERVICE_TIER;
+    else process.env.OPENAI_SERVICE_TIER = savedTier;
+    if (savedKey === undefined) delete process.env.OPENAI_API_KEY;
+    else process.env.OPENAI_API_KEY = savedKey;
+  });
+
+  async function sendWith(options: object): Promise<unknown> {
+    await generateText({ model: getOpenAIModel("gpt-6.2-sol"), prompt: "hej", maxRetries: 0, ...options }).catch(() => null);
+    return bodies.at(-1)?.service_tier;
+  }
+
+  it("code generation sends priority, plan mode keeps the standard tier", async () => {
+    const { generateCode } = await import("@/lib/gen/engine");
+    for (const usagePhase of ["codegen", "planner"] as const) {
+      const stream = generateCode({
+        prompt: "Bygg en sida",
+        systemPrompt: "Du bygger hemsidor.",
+        model: "gpt-6.2-astra",
+        thinking: false,
+        usagePhase,
+      });
+      await new Response(stream).text();
+    }
+    expect(bodies.map((body) => body.service_tier)).toEqual(["priority", "default"]);
+  });
+
+  it("the fixer sends priority in finalize and in the server repair loop", async () => {
+    const { runLlmFixer } = await import("@/lib/gen/autofix/llm-fixer");
+    for (const workload of ["autofix_llm", "server_verify_repair_llm"] as const) {
+      await runLlmFixer("// FILE: app/page.tsx\nexport default 1", ["syntax error"], { model: "gpt-6.2-sol", workload });
+    }
+    await runLlmFixer("// FILE: app/page.tsx\nexport default 1", ["syntax error"], { model: "gpt-6.2-sol" });
+    expect(bodies.map((body) => body.service_tier)).toEqual(["priority", "priority", "priority"]);
+  });
+
+  it("the verifier, the brief and the customer interpretation send priority", async () => {
+    const { resolveVerifierProviderOptions } = await import("@/lib/gen/verify/verifier-pass");
+    const { openaiBriefReasoningProviderOptions } = await import("@/lib/builder/deep-brief-visibility");
+    const { interpretationProviderOptions } = await import("@/lib/builder/site-brief-generation");
+
+    for (const thinking of [false, true]) {
+      const verifier = resolveVerifierProviderOptions({ modelId: "gpt-6.2-sol", thinking });
+      expect(await sendWith({ providerOptions: verifier })).toBe("priority");
+    }
+    expect(await sendWith({ providerOptions: openaiBriefReasoningProviderOptions("gpt-6.2-sol") })).toBe("priority");
+    expect(interpretationProviderOptions("openai", "gpt-6.2-sol")).toEqual({
+      providerOptions: { openai: { reasoningEffort: "low", serviceTier: "priority" } },
+    });
+    expect(await sendWith(interpretationProviderOptions("openai", "gpt-6.2-sol"))).toBe("priority");
+    expect(interpretationProviderOptions("anthropic", "claude-opus-5.5")).toEqual({});
+  });
+
+  it("an Alina workload sends the same standard tier as before", async () => {
+    expect(resolveWorkloadServiceTier("openclaw_source_answer")).toBe("default");
+    expect(workloadResponsesReasoning("openclaw_source_answer", "gpt-6.2-sol")).toEqual({
+      reasoning: { effort: "medium" },
+    });
+    expect(await sendWith(workloadOpenAIProviderOptions("openclaw_source_answer", "gpt-6.2-sol"))).toBe("default");
+  });
+
+  it("a set OPENAI_SERVICE_TIER still overrides the build steps", async () => {
+    process.env.OPENAI_SERVICE_TIER = "default";
+    const { interpretationProviderOptions } = await import("@/lib/builder/site-brief-generation");
+    expect(await sendWith(interpretationProviderOptions("openai", "gpt-6.2-sol"))).toBe("default");
+  });
+});
+
 describe("service tier wiring", () => {
   const WIRING_RE =
     /workloadOpenAIProviderOptions|workloadResponsesReasoning|workloadChatReasoningEffort|workloadOpenAIServiceTierOption|resolve_service_tier/;
@@ -142,15 +233,25 @@ describe("service tier wiring", () => {
     }
   });
 
-  it("runs only the owner-approved short workloads on Fast (decision 2026-12-10)", () => {
+  it("runs only the owner-approved workloads on Fast (decisions 2026-12-10)", () => {
     // Fast costs about twice the standard price. Another workload on a
     // non-default tier needs its own owner decision in docs/decisions/README.md.
+    // Short answers («Fast för korta arbetslaster») and the build steps between
+    // click and saved version («Mellan + Fast»). Alina's workloads stay standard.
     const tiered = Object.fromEntries(
       manifest.workloads
         .filter((workload) => workload.serviceTier !== undefined)
         .map((workload) => [workload.id, workload.serviceTier]),
     );
-    expect(tiered).toEqual({ prompt_rewrite: "priority", qa_short_circuit: "priority" });
+    expect(tiered).toEqual({
+      prompt_rewrite: "priority",
+      qa_short_circuit: "priority",
+      brief_structured: "priority",
+      own_engine_codegen: "priority",
+      autofix_llm: "priority",
+      server_verify_repair_llm: "priority",
+      post_generation_verifier: "priority",
+    });
   });
 
   it("no call site passes the AI SDK spread as the providerOptions value", () => {

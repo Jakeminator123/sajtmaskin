@@ -195,8 +195,8 @@ describe("openQuickBuilder transaction", () => {
     expect(files.find(file => file.path === "app/page.tsx")?.content).toMatch(/<h1[ >]/);
     expect(files.find(file => file.path === "app/page.tsx")?.content).not.toMatch(/iframe|dangerouslySetInnerHTML/);
     expect(rows.projectData).toEqual([expect.objectContaining({ project_id: projectId, chat_id: chatId, current_code: files.find(file => file.path === "app/page.tsx")?.content })]);
-    // H19: kampanjens gratisbygge startar på förvalet Hög.
-    expect(JSON.parse(String(rows.chats[0].orchestration_snapshot))).toMatchObject({ importedRepoMode: true, lastVersionId: initialVersionId, modelTier: "premium" });
+    // Kampanjens gratisbygge startar på förvalet Mellan (ägarbeslut 2026-12-10, ändrar H19).
+    expect(JSON.parse(String(rows.chats[0].orchestration_snapshot))).toMatchObject({ importedRepoMode: true, lastVersionId: initialVersionId, modelTier: "max" });
     expect(rows.telemetry).toEqual([expect.objectContaining({ version_id: initialVersionId, chat_id: chatId, preview_success: null })]);
     expect(rows.events).toEqual([`/kostnadsfri/${slug}/demokonto`, `/kostnadsfri/${slug}/skapad`]);
     expect(effects.invalidate).toHaveBeenCalledOnce();
