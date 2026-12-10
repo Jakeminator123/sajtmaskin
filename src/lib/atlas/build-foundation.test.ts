@@ -112,6 +112,13 @@ describe("toBuildFoundationRow", () => {
       .toBe("Färgtema violet");
   });
 
+  it("reads a stored prompt log without a look as Auto, but not before the field existed", () => {
+    const auto = { ...full, firstPromptLog: { ...full.firstPromptLog!, designTheme: null } };
+    expect(toBuildFoundationRow(auto).look).toBe("Auto");
+    expect(toBuildFoundationRow({ ...auto, chatCreatedAt: "2026-03-01T00:00:00.000Z" }).look).toBeNull();
+    expect(toBuildFoundationRow({ ...full, firstPromptLog: null }).look).toBeNull();
+  });
+
   it("reads hemsida/app from the explicit build choice when telemetry has no intent", () => {
     const row = toBuildFoundationRow({
       ...full,

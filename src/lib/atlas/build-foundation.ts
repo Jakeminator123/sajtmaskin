@@ -7,7 +7,8 @@
  *   `generation_telemetry` row (the init generation).
  * - planned pages: `routePlan` on that version's `preflight:summary` log.
  * - built pages: `page.*` files in that version's `files_json`.
- * - look, modellnivå, ingång: the chat's first `prompt_logs` row; a campaign
+ * - look, modellnivå, ingång: the chat's first `prompt_logs` row (`create_chat`,
+ *   or for a campaign the `follow_up` its first build writes); a campaign
  *   build is recognised by its entitlement or its `kostnadsfri_draft` version.
  *
  * Everything not stored stays `null` and renders as «saknas». Nothing is inferred.
@@ -76,6 +77,12 @@ export interface BuildFoundationRow {
  */
 export const BLOCKS_RECORDED_FROM = "2026-07-16T00:00:00.000Z";
 
+/**
+ * The prompt log carries `meta.designTheme` since e5004848f (2026-03-11); a
+ * two-week margin covers the promote. Older logs without it stay «saknas».
+ */
+export const LOOK_RECORDED_FROM = "2026-03-25T00:00:00.000Z";
+
 /** Page files under `app/` (optionally `src/app/`), as written in `files_json`. */
 export const PAGE_FILE_PATH_PATTERN = '"path"\\s*:\\s*"((?:src/)?app/(?:[^"]*/)?page\\.(?:tsx|jsx|ts|js))"';
 
@@ -132,9 +139,15 @@ function readBlocks(telemetry: StoredBuildFoundation["telemetry"]): string[] | n
   return null;
 }
 
-function readLook(designTheme: string | null | undefined): string | null {
-  const value = text(designTheme);
-  if (!value) return null;
+function readLook(row: StoredBuildFoundation): string | null {
+  const log = row.firstPromptLog;
+  const value = text(log?.designTheme);
+  if (!value) {
+    // The builder writes `designTheme` only when a look or color was picked
+    // (useCreateChat/useSendMessage), and the campaign's first build never
+    // sends one. A stored log without the key therefore means Auto.
+    return log && Date.parse(row.chatCreatedAt) >= Date.parse(LOOK_RECORDED_FROM) ? "Auto" : null;
+  }
   if (value.toLowerCase() === "off") return "Ingen";
   // A color cluster (`violet`, `green`) is not a look; name it as what it is.
   return getDesignLook(value)?.label ?? `Färgtema ${value}`;
@@ -167,7 +180,7 @@ export function toBuildFoundationRow(row: StoredBuildFoundation): BuildFoundatio
     company: text(row.projectName),
     scaffoldId: text(telemetry?.scaffoldId) ?? text(buildSpec?.scaffoldId),
     variantId: text(telemetry?.variantId),
-    look: readLook(row.firstPromptLog?.designTheme),
+    look: readLook(row),
     target: intent ? (TARGET_LABEL[intent] ?? null) : null,
     plannedRoutes,
     builtRoutes,
