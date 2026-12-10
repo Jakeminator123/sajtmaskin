@@ -48,7 +48,7 @@ import {
 import { alinaConversation, alinaIdentity, alinaVersionConversation } from "@/lib/openclaw/alina-scope";
 import type { getCurrentUser } from "@/lib/auth/auth";
 import { extractBriefSummaryFromSnapshot } from "@/lib/gen/orchestration-snapshot";
-import { ALINA_INIT_ROUTE } from "@/lib/openclaw/model-routing";
+import { ALINA_INIT_ROUTE, openClawRouteAllowsFast } from "@/lib/openclaw/model-routing";
 import {
   limitOpenClawGuestMessages,
   validateOpenClawChatMessages,
@@ -372,8 +372,10 @@ export async function POST(req: NextRequest) {
       clientMessages = bounded;
     }
 
-    const fastMode = body.fastMode === true && !guest;
-    if (fastMode && !(typeof body.context?.chatId === "string" && body.context.chatId.trim())) {
+    // The customer's opt-in. Whether this turn actually runs on Fast is decided
+    // after the model route below (`openClawRouteAllowsFast`).
+    const fastRequested = body.fastMode === true && !guest;
+    if (fastRequested && !(typeof body.context?.chatId === "string" && body.context.chatId.trim())) {
       return NextResponse.json({ error: "Öppna din byggarchatt för att använda OpenAI Fast." }, { status: 403 });
     }
 
@@ -388,7 +390,7 @@ export async function POST(req: NextRequest) {
     const registryAdvice = !labVoice && typeof body.context?.chatId === "string" && adviceTurn?.role === "user"
       ? registryAdviceKind(adviceTurn.content)
       : null;
-    if (labVoice && !fastMode && !body.context?.chatId && latestTurn?.role === "user") {
+    if (labVoice && !fastRequested && !body.context?.chatId && latestTurn?.role === "user") {
       const direct = alinaArithmeticAnswer(latestTurn.content);
       if (direct) return singleAnswer(direct, true);
     }
@@ -449,7 +451,7 @@ export async function POST(req: NextRequest) {
     } | null = null;
 
     const expectedFilesRevision = body.context?.expectedFilesRevision;
-    if ((!greeting || fastMode || expectedFilesRevision !== undefined) && body.context && typeof body.context === "object") {
+    if ((!greeting || fastRequested || expectedFilesRevision !== undefined) && body.context && typeof body.context === "object") {
       const reviewChatId =
         typeof body.context.chatId === "string" ? body.context.chatId : null;
       const reviewVersionId =
@@ -525,7 +527,7 @@ export async function POST(req: NextRequest) {
           : getEngineChatByIdForRequest(req, cid);
         return (await lookup.catch(() => null)) ? { chatId: cid, versionId: null } : null;
       };
-      if (fastMode && reviewChatId && !(await verifyOwnership(reviewChatId, null))) {
+      if (fastRequested && reviewChatId && !(await verifyOwnership(reviewChatId, null))) {
         return NextResponse.json({ error: "OpenAI Fast kräver åtkomst till byggarchatten." }, { status: 403 });
       }
 
@@ -732,6 +734,10 @@ export async function POST(req: NextRequest) {
           repairOnly: body.repairOnly === true,
           hasAttachment: Boolean(carriedImages),
         });
+    // Jakob 2026-12-10: Fast only for short answers. A turn routed to the
+    // balanced or strong model (code, review, build) runs on the standard tier
+    // even with the opt-in on; the gateway's config pins that tier.
+    const fastMode = fastRequested && openClawRouteAllowsFast(modelRoute);
     // PR-10 (`alinaContextModel`, rad 60, 61 och 63): shadow only. The choice
     // above stands; the log says what structured signals alone would pick.
     const signals = contextSignals;

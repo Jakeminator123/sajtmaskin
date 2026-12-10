@@ -23,7 +23,16 @@ Purpose and architecture
   advertises POST /v1/chat/completions/fast when chat completions are enabled.
   The Fast route sets the native per-run fastMode option on the selected agent.
   Successful JSON responses and accepted SSE streams confirm it with the same
-  header. POST /v1/chat/completions retains the upstream default.
+  header. POST /v1/chat/completions sends the configured service tier.
+- OpenAI service tier: generate-config.mjs sets params.serviceTier on every
+  openai/* model from OPENAI_SERVICE_TIER, the same env and values as the app
+  (default, auto, flex, priority; missing or unknown -> default). A call
+  without service_tier would run on the OpenAI project's setting, which has
+  served Fast at twice the standard price. OpenClaw treats serviceTier as an
+  inherited default: the Fast route's per-run fastMode still sends priority.
+  The app only uses the Fast route for turns on the light lane
+  (openClawRouteAllowsFast); balanced, strong and alina-init turns go to the
+  standard route. The boot log line "Config written" shows openaiServiceTier.
 - The image build verifies the original module hashes before applying the
   version-specific patch. Recheck these routes and the outbound OpenAI
   service_tier on each OpenClaw upgrade.
@@ -74,6 +83,8 @@ Committed safe defaults in render.yaml:
 - OPENCLAW_GATEWAY_PORT=10000
 - OPENCLAW_GATEWAY_BIND=loopback (also enforced for existing Render services)
 - OPENCLAW_HEARTBEAT_EVERY=0m
+
+Optional, not in the Blueprint: OPENAI_SERVICE_TIER (unset = default).
 - OPENCLAW_MODEL_PRIMARY=openai/gpt-6.2-astra
 - OPENCLAW_MODEL_FALLBACK=openai/gpt-6.2-sol
 - OPENCLAW_MODEL_BALANCED=openai/gpt-6.2-sol
