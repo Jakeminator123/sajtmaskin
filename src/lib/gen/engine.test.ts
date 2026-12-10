@@ -1,6 +1,6 @@
 // @vitest-environment node
 import { register } from "tsx/cjs/api";
-import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 
 const streamTextMock = vi.fn();
 const getOpenAIModelMock = vi.fn();
@@ -54,9 +54,14 @@ async function loadEngineModule() {
 
 afterEach(() => {
   vi.resetModules();
+  vi.unstubAllEnvs();
 });
 
 describe("generateCode providerOptions", () => {
+  // These cases check the effort. Code generation's Fast tier from the manifest
+  // is covered in src/lib/ai-models/workload-service-tier.test.ts.
+  beforeEach(() => vi.stubEnv("OPENAI_SERVICE_TIER", "default"));
+
   it("markerar endast det oförändrade kodregelblocket för Anthropic-cachen", async () => {
     // Next loads the server's TypeScript core loader with a lazy CommonJS require.
     const unregister = register();

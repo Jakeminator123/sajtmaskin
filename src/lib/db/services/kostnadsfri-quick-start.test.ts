@@ -141,7 +141,8 @@ afterEach(() => {
 describe("consumeQuickStart", () => {
   it("releases the composed prompt exactly once and records byggstart in the same transaction", async () => {
     const first = await consume();
-    expect(first).toMatchObject({ status: "started", modelTier: "premium", baseVersionId: versionId, httpStatus: 200 });
+    // The first build runs on the new-build default Mellan (owner decision 2026-12-10), not Hög.
+    expect(first).toMatchObject({ status: "started", modelTier: "max", baseVersionId: versionId, httpStatus: 200 });
     if (first.status !== "started") throw new Error("unreachable");
     expect(first.prompt).toContain("Provekafé AB");
     expect(first.prompt).toContain("«Vi bakar allt själva»");

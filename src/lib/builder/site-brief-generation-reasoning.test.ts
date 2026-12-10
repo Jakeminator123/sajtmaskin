@@ -480,8 +480,9 @@ describe("generateSiteBriefObject reasoning", () => {
     });
 
     expect(generateObjectMock).toHaveBeenCalledTimes(1);
+    // Fast for the brief (manifest serviceTier, owner decision 2026-12-10).
     expect(generateObjectMock.mock.calls[0][0].providerOptions).toEqual({
-      openai: { reasoningSummary: "detailed", reasoningEffort: "high" },
+      openai: { reasoningSummary: "detailed", reasoningEffort: "high", serviceTier: "priority" },
     });
     expect(result.reasoningSummary).toBe("Jag lägger hero och meny.");
     expect(result.brief.reasoningSummary).toBe("Jag lägger hero och meny.");
@@ -603,10 +604,10 @@ describe("generateSiteBriefObject system option", () => {
     expectSystemOptionWithoutSystemMessage(generateObjectMock.mock.calls[0][0]);
     expectSystemOptionWithoutSystemMessage(generateObjectMock.mock.calls[1][0]);
     expect(generateObjectMock.mock.calls[0][0].providerOptions).toEqual({
-      openai: { reasoningSummary: "detailed", reasoningEffort: "high" },
+      openai: { reasoningSummary: "detailed", reasoningEffort: "high", serviceTier: "priority" },
     });
     expect(generateObjectMock.mock.calls[1][0].providerOptions).toEqual({
-      openai: { reasoningSummary: "detailed", reasoningEffort: "high", strictJsonSchema: false },
+      openai: { reasoningSummary: "detailed", reasoningEffort: "high", serviceTier: "priority", strictJsonSchema: false },
     });
     expect(String(generateObjectMock.mock.calls[1][0].system)).toContain(
       "Keep your response concise",

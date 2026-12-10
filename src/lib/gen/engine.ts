@@ -1,5 +1,6 @@
 import { stepCountIs, streamText, type ModelMessage, type SystemModelMessage, type ToolSet } from "ai";
 
+import { workloadOpenAIServiceTierOption } from "@/lib/ai-models/workload-reasoning";
 import { resolveOwnEngineModelId } from "@/lib/models/catalog";
 import {
   clampOpenAIReasoningEffort,
@@ -220,6 +221,16 @@ export function generateCode(
     if (minimumEffort) {
       providerOptions = { openai: { reasoningEffort: minimumEffort } };
       reasoningClampReason = "thinking_disabled_minimum";
+    }
+  }
+  if (!anthropic) {
+    // OpenAI service tier from the manifest: code generation runs on Fast
+    // (owner decision 2026-12-10); plan mode keeps its own workload's tier.
+    const serviceTier = workloadOpenAIServiceTierOption(
+      usagePhase === "planner" ? "plan_mode_planner" : "own_engine_codegen",
+    );
+    if (serviceTier.serviceTier) {
+      providerOptions = { ...providerOptions, openai: { ...providerOptions?.openai, ...serviceTier } };
     }
   }
 
