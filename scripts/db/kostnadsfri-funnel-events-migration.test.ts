@@ -34,7 +34,7 @@ describe("kostnadsfri funnel events migration", () => {
     expect(sql).toMatch(/env TEXT NOT NULL CHECK \(env IN \('production', 'preview', 'development'\)\)/);
   });
 
-  it("keeps the log backend-only and append-only", () => {
+  it("keeps the log backend-only and gives service_role read and insert only", () => {
     expect(sql).toMatch(/ENABLE ROW LEVEL SECURITY/i);
     expect(sql).toMatch(/REVOKE ALL ON TABLE public\.kostnadsfri_funnel_events FROM anon/i);
     expect(sql).toMatch(/REVOKE ALL ON TABLE public\.kostnadsfri_funnel_events FROM authenticated/i);
