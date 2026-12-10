@@ -19,7 +19,7 @@ import {
 } from "drizzle-orm/pg-core";
 import type { CreditPriceOverrides } from "@/lib/credits/pricing";
 import type { KostnadsfriCampaignPhase } from "@/lib/kostnadsfri/quick-builder-campaign";
-import type { VideoGenerationStatus } from "@/lib/media/video-generation-contract";
+import type { VideoGenerationModel, VideoGenerationStatus } from "@/lib/media/video-generation-contract";
 
 // Re-export timestamptz helper so call-sites use the correct Drizzle type.
 // All timestamp columns in this repo must be TIMESTAMPTZ (with timezone) so that
@@ -427,9 +427,11 @@ export const videoGenerationJobs = pgTable(
     // Preserve the paid order and its refund if the project/source is deleted.
     project_id: text("project_id").notNull(),
     request_id: text("request_id").notNull(),
-    source_media_id: bigint("source_media_id", { mode: "bigint" }).notNull(),
-    source_url: text("source_url").notNull(),
+    // Both null for text to video (alter-video-generation-jobs-text-to-video.sql).
+    source_media_id: bigint("source_media_id", { mode: "bigint" }),
+    source_url: text("source_url"),
     prompt: text("prompt").notNull(),
+    model: text("model").$type<VideoGenerationModel>().notNull().default("gen4_turbo"),
     status: text("status").$type<VideoGenerationStatus>().notNull().default("pending"),
     credits: integer("credits").notNull(),
     provider_cost_ore: integer("provider_cost_ore").notNull(),
@@ -447,6 +449,8 @@ export const videoGenerationJobs = pgTable(
     statusCheck: check("video_generation_jobs_status_check",
       sql`${table.status} in ('pending', 'processing', 'succeeded', 'failed')`),
     creditsCheck: check("video_generation_jobs_credits_check", sql`${table.credits} > 0`),
+    sourceCheck: check("video_generation_jobs_source_check",
+      sql`(${table.source_media_id} is null) = (${table.source_url} is null)`),
     userRequest: uniqueIndex("video_generation_jobs_user_request_unique").on(table.user_id, table.request_id),
     ownerProject: index("idx_video_generation_jobs_owner_project").on(table.user_id, table.project_id, table.created_at),
     activeUser: index("idx_video_generation_jobs_active_user").on(table.user_id)

@@ -8,11 +8,13 @@ import { prepareGeneratedVideoInBuilder, type VideoBuilderHandoff } from "@/lib/
 import { getBuilderBridge } from "@/lib/openclaw/builder-bridge";
 import { ImageGenerationForm } from "./image-generation-form";
 import {
-  VIDEO_FROM_TEXT_ENABLED,
+  defaultVideoGenerationModel,
+  VIDEO_GENERATION_OPTIONS,
   VIDEO_GENERATION_PROMPT_MAX_LENGTH,
   VIDEO_GENERATION_SOURCE_MIME_TYPES,
   parseVideoGenerationMediaId,
   type VideoGenerationJob,
+  type VideoGenerationModel,
   type VideoGenerationOrder,
   type VideoGenerationsResponse,
   type VideoGenerationResponse,
@@ -21,8 +23,6 @@ import {
 type SourceImage = { id: string; filename: string; mimeType: string; fileType: string; projectId: string | null };
 type MediaLibraryImage = Omit<SourceImage, "id"> & { id: unknown };
 type Context = VideoGenerationsResponse & { projectId: string; images: SourceImage[] };
-/** En beställning utan startbild finns bara när video från text är påslagen. */
-type PanelOrder = Omit<VideoGenerationOrder, "sourceMediaId"> & { sourceMediaId?: string };
 type MediaKind = "video" | "image";
 type Props = {
   projectId?: string;
@@ -36,11 +36,6 @@ type Props = {
   /** Fliken Bild sparade en ny bild i mediebiblioteket. */
   onImageSaved?: (image: ImageGenerationMedia) => void;
   allowBuilderHandoff?: boolean;
-  /**
-   * Startbilden är valfri och videon kan skapas från bara beskrivningen.
-   * Följer `VIDEO_FROM_TEXT_ENABLED`; prop:en finns för tester.
-   */
-  allowTextOnly?: boolean;
 };
 
 const ENDPOINT = "/api/media/video-generations";
@@ -70,24 +65,25 @@ function isActive(job: VideoGenerationJob | undefined) {
 
 /**
  * «Skapa media»: video och bild på ett ställe (H29 B). Video beställs här med
- * pris som visas och godkänns före beställningen. Fliken Bild skapar en bild
- * ur en beskrivning (`ImageGenerationForm`).
+ * pris som visas och godkänns före beställningen. Kunden väljer Runway-modell;
+ * startbilden är valfri utom för modeller som kräver en. Fliken Bild skapar en
+ * bild ur en beskrivning (`ImageGenerationForm`).
  */
 export function VideoGenerationPanel({
   projectId, chatId, intent, imageIntent, onClose, onSaved, onImageSaved, requestId, allowBuilderHandoff = false,
-  allowTextOnly = VIDEO_FROM_TEXT_ENABLED,
 }: Props) {
   const [kind, setKind] = useState<MediaKind>(imageIntent ? "image" : "video");
   const [context, setContext] = useState<Context>();
   const [prompt, setPrompt] = useState(intent?.prompt ?? "");
   const [sourceId, setSourceId] = useState(intent?.sourceMediaId ?? "");
+  const [chosenModel, setChosenModel] = useState<VideoGenerationModel>();
   const [job, setJob] = useState<VideoGenerationJob>();
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const [prepared, setPrepared] = useState(false);
   const [handoff, setHandoff] = useState<VideoBuilderHandoff>();
   const scope = useRef<AbortController>(null);
-  const order = useRef<PanelOrder>(null);
+  const order = useRef<VideoGenerationOrder>(null);
   const orderedAgainstVersion = useRef<string | undefined>(undefined);
   const posting = useRef(false);
   const paidJobId = useRef<string | null>(null);
@@ -136,15 +132,24 @@ export function VideoGenerationPanel({
     return () => controller.abort();
   }, [chatId, projectId]);
 
+  const hasSource = Boolean(sourceId && context?.images.some((image) => image.id === sourceId));
+  // The customer's choice while it works with the chosen input, otherwise the
+  // cheapest option that does (an image-only model needs a start image).
+  const model = chosenModel && (hasSource || !VIDEO_GENERATION_OPTIONS[chosenModel].requiresSourceImage)
+    ? chosenModel : defaultVideoGenerationModel(hasSource);
+  const quote = context?.quotes.find((candidate) => candidate.model === model);
+
   const submit = useCallback(async (maxCredits: number) => {
     const signal = scope.current?.signal;
-    if (!signal || signal.aborted || !context?.enabled || posting.current || paidJobId.current) return;
+    if (!signal || signal.aborted || !context?.enabled || !quote || posting.current || paidJobId.current) return;
     const source = context.images.find((image) => image.id === sourceId);
-    if ((!source && !allowTextOnly) || !prompt.trim() || prompt.trim().length > VIDEO_GENERATION_PROMPT_MAX_LENGTH || context.quote.credits > maxCredits) return;
+    if ((!source && quote.requiresSourceImage) || !prompt.trim() ||
+        prompt.trim().length > VIDEO_GENERATION_PROMPT_MAX_LENGTH || quote.credits > maxCredits) return;
     // After an ambiguous network failure, repeat precisely the same order ID.
-    const next: PanelOrder = order.current ?? {
+    const next: VideoGenerationOrder = order.current ?? {
       projectId: context.projectId,
       ...(source ? { sourceMediaId: source.id } : {}),
+      model: quote.model,
       prompt: prompt.trim(),
       requestId: requestId ?? crypto.randomUUID(),
       maxCredits,
@@ -181,22 +186,22 @@ export function VideoGenerationPanel({
       posting.current = false;
       if (!signal.aborted) setBusy(false);
     }
-  }, [allowTextOnly, chatId, context, prompt, requestId, retryOrder, sourceId]);
+  }, [chatId, context, prompt, quote, requestId, retryOrder, sourceId]);
 
   const approvedCredits = intent?.approvedCredits;
   useEffect(() => {
     // Only while the Video tab, with its price line, is what the customer sees.
     if (kind !== "video" || autoTried.current || approvedCredits === undefined || !context?.enabled ||
-        context.quote.credits > approvedCredits || !intent?.sourceMediaId ||
+        !quote || quote.credits > approvedCredits || !intent?.sourceMediaId ||
         sourceId !== intent.sourceMediaId || prompt !== intent.prompt || !prompt.trim()) return;
     // The budget is explicit in the user’s command. The price is shown before
     // sending and the API receives the same pre-approved cap.
     const timer = window.setTimeout(() => {
       autoTried.current = true;
-      void submit(context.quote.credits);
+      void submit(quote.credits);
     }, 0);
     return () => window.clearTimeout(timer);
-  }, [approvedCredits, context, intent?.prompt, intent?.sourceMediaId, kind, prompt, sourceId, submit]);
+  }, [approvedCredits, context, intent?.prompt, intent?.sourceMediaId, kind, prompt, quote, sourceId, submit]);
 
   useEffect(() => {
     if (!job || !isActive(job) || !context || job.projectId !== context.projectId) return;
@@ -281,37 +286,54 @@ export function VideoGenerationPanel({
       {error && <p role="alert">{error}</p>}
       {!context && !error && <p role="status">Hämtar pris och startbilder…</p>}
       {context && !context.enabled && <p role="status">Videogenerering är inte aktiverad i den här miljön.</p>}
-      {context && (context.enabled || job) && <p>{context.quote.durationSeconds} sekunders video · {job?.credits ?? context.quote.credits} krediter</p>}
-      {context?.enabled && approvedCredits !== undefined && (!job || context.quote.credits <= approvedCredits) && (
-        <p>{context.quote.credits <= approvedCredits
+      {quote && (context?.enabled || job) && <p>{quote.durationSeconds} sekunders video · {job?.credits ?? quote.credits} krediter</p>}
+      {context?.enabled && quote && approvedCredits !== undefined && (!job || quote.credits <= approvedCredits) && (
+        <p>{quote.credits <= approvedCredits
           ? `Godkänt budgettak för videon ${approvedCredits} krediter`
           : `Videopriset överstiger ditt budgettak på ${approvedCredits} krediter. En ny beställning kräver ditt godkännande.`}</p>
       )}
-      {context?.enabled && !job && (
+      {context?.enabled && quote && !job && (
         <form className="space-y-2" onSubmit={(event) => {
           event.preventDefault();
-          void submit(order.current?.maxCredits ?? context.quote.credits);
+          void submit(order.current?.maxCredits ?? quote.credits);
         }}>
           {intent?.insert && <p>
             Du kan öppna ett avgiftsfritt byggutkast när videon är klar. Infogningen startar när du själv skickar en byggtur.
             {intent.placement ? ` Placering: ${intent.placement}` : ""}
           </p>}
           <label className="block">
-            {allowTextOnly ? "Startbild (valfri)" : "Startbild från mediebanken"}
-            <select className="block w-full rounded border bg-background p-2 text-foreground" required={!allowTextOnly} value={sourceId}
+            Startbild (valfri)
+            <select className="block w-full rounded border bg-background p-2 text-foreground" value={sourceId}
               disabled={busy || retryOrder} onChange={(event) => setSourceId(event.currentTarget.value)}>
-              <option value="">{allowTextOnly ? "Ingen startbild, bara beskrivningen" : "Välj en startbild"}</option>
+              <option value="">Ingen startbild, bara beskrivningen</option>
               {context.images.map((image) => <option key={image.id} value={image.id}>{image.filename}</option>)}
             </select>
           </label>
-          {!context.images.length && !allowTextOnly && <p>Ladda upp en PNG-, JPEG- eller WebP-bild i mediebanken för att börja.</p>}
+          <fieldset className="space-y-1" disabled={busy || retryOrder}>
+            <legend>Videomodell</legend>
+            {context.quotes.map((option) => {
+              const details = VIDEO_GENERATION_OPTIONS[option.model];
+              const unavailable = option.requiresSourceImage && !hasSource;
+              return (
+                <label key={option.model} className={`flex items-start gap-2 ${unavailable ? "opacity-60" : ""}`}>
+                  <input type="radio" name="video-model" value={option.model} className="mt-1"
+                    checked={model === option.model} disabled={unavailable}
+                    onChange={() => setChosenModel(option.model)} />
+                  <span>
+                    {details.label} · {option.durationSeconds} s · {option.credits} krediter
+                    <span className="text-muted-foreground block text-xs">{details.description}</span>
+                  </span>
+                </label>
+              );
+            })}
+          </fieldset>
           <label className="block">
-            Beskriv hur videon ska röra sig
+            Beskriv videon
             <textarea className="block w-full rounded border bg-background p-2 text-foreground" required rows={2} maxLength={VIDEO_GENERATION_PROMPT_MAX_LENGTH}
               value={prompt} disabled={busy || retryOrder} onChange={(event) => setPrompt(event.currentTarget.value)} />
           </label>
-          <Button type="submit" size="sm" className="max-sm:h-11" disabled={busy || (!sourceId && !allowTextOnly) || !prompt.trim() || prompt.trim().length > VIDEO_GENERATION_PROMPT_MAX_LENGTH}>
-            {busy ? "Beställer…" : retryOrder ? "Kontrollera samma beställning" : `Beställ video för ${context.quote.credits} krediter`}
+          <Button type="submit" size="sm" className="max-sm:h-11" disabled={busy || (quote.requiresSourceImage && !hasSource) || !prompt.trim() || prompt.trim().length > VIDEO_GENERATION_PROMPT_MAX_LENGTH}>
+            {busy ? "Beställer…" : retryOrder ? "Kontrollera samma beställning" : `Beställ video för ${quote.credits} krediter`}
           </Button>
         </form>
       )}

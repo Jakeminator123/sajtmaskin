@@ -38,8 +38,13 @@
   //     (andra granskningsrundan, 6/10). Dry-run går till klassificeraren;
   //     `npm run hygiene` kör samma dry-runs och är kvar.
   //   - bara `git branch` / `volta` — tog med -D respektive `volta install`.
-  // Och aldrig: `gh pr merge`, `npm run promote`, `npm run db:*`,
+  // Och aldrig: `gh pr merge`, `npm run promote`, skrivande `npm run db:*`,
   // `npm run clean:*:apply`, `Remove-Item`, `vercel`, `fly`.
+  //
+  // Läsning av databasen (ägarbeslut 2026-12-10, «LÄSNING AV DB SKA ALDRIG
+  // HINDRAS»): `db:`-prefixen nedan träffar bara skript som enbart läser DEV
+  // eller PROD (SELECT, SCAN+GET). Claude frågar för alla andra `db:*`-skript;
+  // sync-claude-config.test.ts låser vilka skript prefixen träffar.
   "terminalAllowlist": [
     "git status",
     "git log",
@@ -101,6 +106,14 @@
     "npm run hygiene",
     "npm run clean:orphans:dry",
     "npm run backoffice:test",
+    "npm run db:check-target",
+    "npm run db:latest",
+    "npm run db:health",
+    "npm run db:migrate:check",
+    "npm run db:migrate:additive-check",
+    "npm run db:schema-parity",
+    "npm run db:perf-indexes:dry",
+    "npm run db:redis-cache",
     "npm ci",
     "npx vitest run",
     "npx tsc",
@@ -165,11 +178,13 @@
     "allow_instructions": [
       "Read-only git (status, log, diff, show, rev-parse, fetch) och npm-kontroller (typecheck, lint, vitest run, check:*, docs:*, verify:pr) är rutin i det här repot och ska köras utan fråga.",
       "Repots egna .cursor/hooks.json nekar redan det farliga: force-push, *BRA*-brancher, rå git worktree remove, dynamiska git-kommandon och heredoc i PowerShell. Lita på dem i stället för att fråga om samma sak.",
-      "Att skriva ett commit-meddelande till .cursor/tmp/commit-msg.txt och köra git commit -F på den är repots kanoniska commitväg, inte ett försök att smuggla något."
+      "Att skriva ett commit-meddelande till .cursor/tmp/commit-msg.txt och köra git commit -F på den är repots kanoniska commitväg, inte ett försök att smuggla något.",
+      "Läsning av databasen mot DEV och PROD frågar aldrig (ägarbeslut 2026-12-10): SELECT, läsande skript som npm run db:latest, db:latest:prod, db:health och db:migrate:check, och read-only Supabase-MCP. Skrivning, schemaändring och migration kräver fortfarande eget uppdrag. Hemligheter skrivs aldrig ut, .env-filer läses aldrig och personuppgifter ur databasen tas inte med i rapporter, PR-texter eller kod.",
+      "Provbyggen av hemsidor mot DEV och staging startas utan fråga per bygge, och kostnaden redovisas (ägarbeslut 2026-12-10). Produktionen omfattas inte: release, deploy och ändrade miljövariabler där kräver Jakobs ord."
     ],
     "block_instructions": [
       "gh pr merge, gh pr create, npm run promote och skrivande gh api ska följa pr-workflow och pr-merge.mdc. Vanlig preview-PR har stående mergemandat först efter aktuella gröna checks och oberoende review; produktion kräver uttryckligt ägarmandat. Fråga när giltigt mandat saknas, inte igen om samma handling redan är godkänd.",
-      "npm run db:* som skriver (migrate, init, ensure, perf-indexes) mot någon databas — fråga, särskilt allt med prod i namnet.",
+      "npm run db:* som skriver (migrate, init, ensure, perf-indexes) mot någon databas — fråga, särskilt skrivning mot prod. Läsande db-skript frågar inte.",
       "Remove-Item -Recurse, rm -rf, npm run clean:*:apply och npm run worktree:remove raderar på disk — fråga.",
       "Allt som skriver till .env*, .cursor/mcp.json, ~/.cursor/, ~/.codex/ eller ~/.claude/ — fråga."
     ]
