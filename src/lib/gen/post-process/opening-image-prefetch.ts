@@ -35,7 +35,6 @@ const OPENING_HEIGHT = 900;
 const OPENING_MOBILE = { mobileWidth: 375, mobileHeight: 500 };
 
 type PrefetchPlanInput = {
-  chatId?: string | null;
   imageGenerations?: boolean;
   buildSpec?: BuildSpec | null;
   originalPrompt?: string;
@@ -46,7 +45,9 @@ type PrefetchPlanInput = {
 /**
  * Om bygget startar öppningens AI-bild med kodgenereringen, utan sökningen:
  *
- * - flaggan, kundens reglage, chatten och nycklarna (`openingAiImageAvailable`);
+ * - flaggan, kundens reglage och nycklarna (`openingAiImageAvailable`). Ingen
+ *   chatt: ett första bygge skriver prompten innan chatten skapas, och
+ *   `startOpeningImagePrefetch` får den riktiga chatten;
  * - planen begär motivet (`openingSubjectSource`), och en bildledd plan bara i
  *   ett första bygge (en ändring behåller oftast sin öppningsbild);
  * - inget kundfoto, inget namngivet Unsplash-id i ordern, ingen reparation.

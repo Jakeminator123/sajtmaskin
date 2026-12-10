@@ -32,6 +32,7 @@ import {
   createOpeningAiImageSession,
   estimateOpeningImageCostMicroUsd,
   MAX_AI_OPENING_IMAGES_PER_BUILD,
+  openingAiImageAvailable,
   openingImageFormat,
   openingImagePreference,
 } from "./ai-opening-image";
@@ -193,6 +194,19 @@ it("is off for the prefetch too unless the flag, the switch, the chat and the ke
   expect(createOpeningAiImageSession({ imageGenerations: true })).toBeUndefined();
   mocks.features.aiOpeningImage = false;
   expect(createOpeningAiImageSession({ chatId: "c", imageGenerations: true })).toBeUndefined();
+});
+
+// AIBILDSPILL: a first build writes its prompt before its chat exists, so the
+// prompt's check needs no chat. The image itself still needs one.
+it("is available to the prompt without a chat, on the flag, the switch and the keys", () => {
+  expect(openingAiImageAvailable({ imageGenerations: true })).toBe(true);
+  expect(createOpeningAiImageSession({ imageGenerations: true })).toBeUndefined();
+  expect(openingAiImageAvailable({ imageGenerations: false })).toBe(false);
+  expect(openingAiImageAvailable({})).toBe(false);
+  mocks.credentials.mockReturnValueOnce(null);
+  expect(openingAiImageAvailable({ imageGenerations: true })).toBe(false);
+  mocks.features.aiOpeningImage = false;
+  expect(openingAiImageAvailable({ imageGenerations: true })).toBe(false);
 });
 
 it("hands finalize the prefetched image for the same subject and format, made once", async () => {

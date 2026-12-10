@@ -173,13 +173,13 @@ const sameImage = (a: OpeningAiImageRequest, b: OpeningAiImageRequest) =>
   openingImageFormat(a.width, a.height) === openingImageFormat(b.width, b.height);
 
 /**
- * Kan bygget få en AI-bild alls: flaggan, kundens reglage, chatten och
- * nycklarna. Samma villkor som `createOpeningAiImageSession`; läses också
- * innan prompten skrivs (`plansOpeningImagePrefetch`).
+ * Kan bygget få en AI-bild alls: flaggan, kundens reglage och nycklarna.
+ * Läses innan prompten skrivs (`plansOpeningImagePrefetch`). Chatten krävs
+ * inte här: ett första bygge skriver prompten innan chatten skapas.
+ * `createOpeningAiImageSession` kräver chatten utöver detta.
  */
-export function openingAiImageAvailable(input: { chatId?: string | null; imageGenerations?: boolean }): boolean {
-  return FEATURES.aiOpeningImage && input.imageGenerations === true && !!input.chatId &&
-    getImageGenerationCredentials() !== null;
+export function openingAiImageAvailable(input: { imageGenerations?: boolean }): boolean {
+  return FEATURES.aiOpeningImage && input.imageGenerations === true && getImageGenerationCredentials() !== null;
 }
 
 /**

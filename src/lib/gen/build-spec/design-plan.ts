@@ -408,7 +408,7 @@ export function resolveBuildDesignPlan(input: {
   const pendingOpening = fallback.find((option) => option.direction === "image-led");
   if (pendingOpening && !hasImage) {
     pendingOpening.opening = typeOpening.opening;
-    pendingOpening.visualRole = "A photo may lead after the requested subject is matched and the source is available. Use a graphic opening with the same headline and action if no match is available.";
+    pendingOpening.visualRole = PENDING_OPENING_VISUAL_ROLE;
   }
   const unique = new Map<DesignComposition["direction"], DesignComposition>();
   for (const option of [...provided, ...fallback]) {
@@ -469,6 +469,10 @@ export const OPENING_PHOTO_SLOT_URL = "/placeholder.svg?role=hero&width=1440&hei
  * The prefetch starts only when the system prompt carries this exact text.
  */
 export const OPENING_PHOTO_SLOT_INSTRUCTION = `The opening's requestedSubject gets a photo after generation, so the opening has a photo slot instead of its graphic fallback. Put exactly one image with the literal src "${OPENING_PHOTO_SLOT_URL}" in a sibling <figure data-stock-photo-frame> next to or behind the homepage heading, keep the photo box landscape, and draw no illustration or SVG artwork in its place. The server fills the slot with that subject, or replaces it with a quiet panel when no image is available.`;
+/** An image-led fallback composition's role while its opening photo is not yet chosen. */
+const PENDING_OPENING_VISUAL_ROLE = "A photo may lead after the requested subject is matched and the source is available. Use a graphic opening with the same headline and action if no match is available.";
+/** The photo slot's composition role, in place of `PENDING_OPENING_VISUAL_ROLE`'s graphic opening. */
+const OPENING_PHOTO_SLOT_VISUAL_ROLE = "The requested subject's photo leads the opening from its photo slot, beside the same headline and action.";
 
 export function formatVersionDesignPlan(
   plan: DesignPlan | undefined,
@@ -486,6 +490,11 @@ export function formatVersionDesignPlan(
     const { searchQuery: _searchQuery, ...opening } = design.imagery.opening;
     design.imagery = { ...design.imagery, opening };
   }
+  const photoSlot = input.openingPhotoSlot === true && !!plan.imagery?.opening.requestedSubject;
+  // The slot replaces the pending composition's graphic opening too, so the plan does not contradict it.
+  if (photoSlot && design.composition?.visualRole === PENDING_OPENING_VISUAL_ROLE) {
+    design.composition = { ...design.composition, visualRole: OPENING_PHOTO_SLOT_VISUAL_ROLE };
+  }
   // The saved evidence is the original quote. It can cover two roles even
   // after one was superseded. Only active instructions belong in codegen.
   const instruction = ({ evidence: _evidence, ...active }: CustomerDesignDecision) => active;
@@ -499,7 +508,7 @@ export function formatVersionDesignPlan(
       "Where the composition leaves treatment open, choose a focal motif, heading and body contrast, and background, text and accent roles suited to the first viewport and the visitor's task.",
       "Treat sectionNeeds as scoped design guidance. Use supplied content and available assets, size for text and touch, and support keyboard use and reduced motion. A local React component may use CSS, SVG illustrations, 2D Canvas or Web Audio when the task benefits. Keep browser APIs in a client component and start audio on user action. Follow existing component and dependency contracts.",
     ] : []),
-    ...(input.openingPhotoSlot && plan.imagery?.opening.requestedSubject ? [OPENING_PHOTO_SLOT_INSTRUCTION]
+    ...(photoSlot ? [OPENING_PHOTO_SLOT_INSTRUCTION]
       : !input.inherit && plan.imagery ? [
         "An imagery requestedSubject is an asset need. Use selected as the bound source when present. If the opening has no selected source, use its graphic or typographic fallback.",
       ] : []),

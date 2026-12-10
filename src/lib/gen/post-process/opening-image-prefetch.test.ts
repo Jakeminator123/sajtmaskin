@@ -94,11 +94,11 @@ it("starts no image when the code generation was not asked for the opening's pho
 it("plans the image, and so the slot, on the same conditions as the prefetch, never with the flag off", () => {
   const plan = (buildPlan: Plan = {}, extra: Partial<Parameters<typeof plansOpeningImagePrefetch>[0]> = {}) =>
     plansOpeningImagePrefetch({
-      chatId: "c", imageGenerations: true, buildSpec: spec(buildPlan),
+      imageGenerations: true, buildSpec: spec(buildPlan),
       originalPrompt: "En hemsida för vår bilverkstad", isFollowUp: false, isRepair: false, ...extra,
     });
   expect(plan()).toBe(true);
-  expect(mocks.available).toHaveBeenLastCalledWith(expect.objectContaining({ chatId: "c", imageGenerations: true }));
+  expect(mocks.available).toHaveBeenLastCalledWith(expect.objectContaining({ imageGenerations: true }));
   expect(plan({ selected: { source: "customer-upload" } })).toBe(false);
   expect(plan({ selected: { source: "customer-choice" } })).toBe(false);
   expect(plan({}, { originalPrompt: "Använd https://unsplash.com/photos/abc-XYZ123def45 som hero" })).toBe(false);

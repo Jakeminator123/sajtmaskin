@@ -476,8 +476,8 @@ export async function finalizeOrchestrationPrompts(
   );
   // AIBILDSPILL: when the opening's AI image will start with the code, the
   // model is asked for its photo slot. The prefetch then reads this prompt.
+  // No chat id: a first build writes this prompt before its chat exists.
   const openingPhotoSlot = plansOpeningImagePrefetch({
-    chatId: input.chatId,
     imageGenerations,
     buildSpec: base.buildSpec,
     originalPrompt: input.originalCustomerPrompt ?? input.rawPrompt ?? prompt,

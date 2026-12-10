@@ -49,10 +49,13 @@ vi.mock("../scaffold-variants", async (importOriginal) => {
   };
 });
 
-const openingImageMocks = vi.hoisted(() => ({ available: vi.fn(() => false) }));
-vi.mock("@/lib/gen/post-process/ai-opening-image", async (importOriginal) => ({
-  ...await importOriginal<typeof import("@/lib/gen/post-process/ai-opening-image")>(),
-  openingAiImageAvailable: openingImageMocks.available,
+// The real `openingAiImageAvailable` runs; only the image keys are stubbed.
+const openingImageMocks = vi.hoisted(() => ({
+  credentials: vi.fn((): { apiKey: string; blobToken: string } | null => null),
+}));
+vi.mock("@/lib/media/image-generation-provider", async (importOriginal) => ({
+  ...await importOriginal<typeof import("@/lib/media/image-generation-provider")>(),
+  getImageGenerationCredentials: openingImageMocks.credentials,
 }));
 
 // Testa den riktiga keyword-matchningen utan nätberoende till Blob/OpenAI.
@@ -71,6 +74,7 @@ import {
 import { resolveOrchestrationBase } from "./resolve-base";
 import { buildGenerationInputPackage } from "./generation-package";
 import { OPENING_PHOTO_SLOT_INSTRUCTION, OPENING_PHOTO_SLOT_URL, resolveBuildDesignPlan } from "../build-spec/design-plan";
+import { FEATURES } from "@/lib/config";
 
 const noCapabilities: InferredCapabilities = {
   needsMotion: false,
@@ -155,12 +159,15 @@ describe("the opening's photo slot in the code prompt", () => {
     visualRole: "Verkstadsfotot bär öppningen", mobile: "Rubrik, knapp, foto", sectionOrder: ["Verkstaden", "Tjänster"],
     rhythm: "Lugn öppning", signature: "Verktygsvagnen återkommer",
   };
+  const features = FEATURES as { aiOpeningImage: boolean };
+  const flagBefore = features.aiOpeningImage;
+  // Like the first build's caller (`create-chat-stream-post.ts`), the input
+  // carries no chat id: the chat is created after the prompt is written.
   async function finalizeImageLed(overrides: Record<string, unknown> = {}) {
     const input = {
       ...followUpInput({ previousFilesCount: 0 }),
       generationMode: "init" as const,
       prompt: "En hemsida för vår bilverkstad",
-      chatId: "chat-aibild",
       imageGenerations: true,
       ...overrides,
     };
@@ -172,31 +179,49 @@ describe("the opening's photo slot in the code prompt", () => {
       },
       decisions: [], excludedCapabilities: [], assets: [], routes: ["/"], mode: "init", considerCompositions: true,
     });
-    inspirationMocks.resolve.mockReturnValueOnce({
-      inspiration: null, decision: { status: "skipped", templateId: null, reason: "Testval." },
-    });
     return finalizeOrchestrationPrompts({ ...base, buildSpec: { ...base.buildSpec, designPlan } }, input);
   }
 
+  beforeEach(() => {
+    features.aiOpeningImage = true;
+    openingImageMocks.credentials.mockReturnValue({ apiKey: "k", blobToken: "b" });
+    inspirationMocks.resolve.mockReturnValue({
+      inspiration: null, decision: { status: "skipped", templateId: null, reason: "Testval." },
+    });
+  });
   afterEach(() => {
-    openingImageMocks.available.mockReset().mockReturnValue(false);
+    features.aiOpeningImage = flagBefore;
+    openingImageMocks.credentials.mockReset().mockReturnValue(null);
+    inspirationMocks.resolve.mockReset();
   });
 
-  it("asks for the slot when the build's AI image will start with the code", async () => {
-    openingImageMocks.available.mockReturnValue(true);
+  it("asks for the slot in a first build, whose chat does not exist yet", async () => {
     const { engineSystemPrompt } = await finalizeImageLed();
     expect(engineSystemPrompt).toContain(OPENING_PHOTO_SLOT_INSTRUCTION);
     expect(engineSystemPrompt).not.toContain(FALLBACK_LINE);
-    expect(openingImageMocks.available).toHaveBeenCalledWith(expect.objectContaining({ chatId: "chat-aibild", imageGenerations: true }));
   });
 
-  it("keeps the graphic fallback with the flag off, and for a customer's named photo", async () => {
-    for (const prompt of [await finalizeImageLed(), await (async () => {
-      openingImageMocks.available.mockReturnValue(true);
-      return finalizeImageLed({ prompt: "Använd https://unsplash.com/photos/abc-XYZ123def45 som hero" });
-    })()]) {
-      expect(prompt.engineSystemPrompt).toContain(FALLBACK_LINE);
-      expect(prompt.engineSystemPrompt).not.toContain(OPENING_PHOTO_SLOT_URL);
+  it("keeps the graphic fallback with the flag off, without the switch or keys, and for a customer's named photo", async () => {
+    const prompts = [await finalizeImageLed({ prompt: "Använd https://unsplash.com/photos/abc-XYZ123def45 som hero" })];
+    prompts.push(await finalizeImageLed({ imageGenerations: false }));
+    openingImageMocks.credentials.mockReturnValue(null);
+    prompts.push(await finalizeImageLed());
+    features.aiOpeningImage = false;
+    openingImageMocks.credentials.mockReturnValue({ apiKey: "k", blobToken: "b" });
+    prompts.push(await finalizeImageLed());
+    for (const { engineSystemPrompt } of prompts) {
+      expect(engineSystemPrompt).toContain(FALLBACK_LINE);
+      expect(engineSystemPrompt).not.toContain(OPENING_PHOTO_SLOT_URL);
+    }
+  });
+
+  // An image-led follow-up keeps its opening, so the prefetch never starts there.
+  it("asks for no slot on an image-led follow-up", async () => {
+    for (const overrides of [{}, { followUpIntent: "clear-redesign" }]) {
+      const { engineSystemPrompt } = await finalizeImageLed({
+        ...followUpInput(overrides), prompt: "Gör startsidan modernare med mer luft och starkare färger", imageGenerations: true,
+      });
+      expect(engineSystemPrompt).not.toContain(OPENING_PHOTO_SLOT_URL);
     }
   });
 });

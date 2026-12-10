@@ -312,9 +312,31 @@ describe("the opening's photo slot when the build's AI image starts with the cod
 
   it("asks for no slot when the plan requests no opening subject", () => {
     const { imagery: _imagery, ...withoutImagery } = pending;
-    const prompt = formatVersionDesignPlan(withoutImagery, { inherit: false, currentDecisions: [], openingPhotoSlot: true })!;
-    expect(prompt).not.toContain(OPENING_PHOTO_SLOT_URL);
-    expect(prompt).toBe(formatVersionDesignPlan(withoutImagery, { inherit: false, currentDecisions: [] }));
+    const withoutSubject = { ...pending, imagery: { opening: { ...pending.imagery!.opening, requestedSubject: null } } };
+    for (const plan of [withoutImagery, withoutSubject]) {
+      const prompt = formatVersionDesignPlan(plan, { inherit: false, currentDecisions: [], openingPhotoSlot: true })!;
+      expect(prompt).not.toContain(OPENING_PHOTO_SLOT_URL);
+      expect(prompt).toBe(formatVersionDesignPlan(plan, { inherit: false, currentDecisions: [] }));
+    }
+  });
+
+  // Without a brief composition the fallback image-led composition told the
+  // model to draw a graphic opening, against the slot line above it.
+  it("gives the pending image-led composition the photo slot's role instead of its graphic opening", () => {
+    const { designCompositions: _compositions, ...briefWithoutCompositions } = initial.brief;
+    const fallback = resolveBuildDesignPlan({
+      ...initial,
+      assets: [],
+      brief: { ...briefWithoutCompositions, imagery: { needsImages: true, suggestedSubjects: ["Matsal i kvällsljus"] } },
+    })!;
+    expect(fallback.composition?.direction).toBe("image-led");
+    const graphicOpening = "Use a graphic opening with the same headline and action if no match is available.";
+    expect(formatVersionDesignPlan(fallback, { inherit: false, currentDecisions: [] })).toContain(graphicOpening);
+    const slot = formatVersionDesignPlan(fallback, { inherit: false, currentDecisions: [], openingPhotoSlot: true })!;
+    expect(slot).toContain(OPENING_PHOTO_SLOT_INSTRUCTION);
+    expect(slot).not.toContain(graphicOpening);
+    expect(slot).toContain("The requested subject's photo leads the opening from its photo slot");
+    expect(fallback.composition?.visualRole).toContain(graphicOpening);
   });
 
   // The flag off (production, local development): the prompt character for character as before.
