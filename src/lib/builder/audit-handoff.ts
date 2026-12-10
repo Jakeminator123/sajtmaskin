@@ -566,25 +566,32 @@ export function buildAuditBriefContext(
  * in words about booking; the false friends came from the short stem "bok".
  * English compounds ending in "map" that are not maps ("sitemap", "roadmap",
  * …) are listed as exceptions. Each entry is a hand-written regex source.
+ * ORDTRUBB2: the Swedish noun forms may also take a genitive -s
+ * ("Bokningens", "Kartans", "Galleriets"); booking also counts the present
+ * and passive verb forms "bokar"/"bokas" (so "avbokar" and "ombokar" too) and
+ * the service name Bokadirekt. "bokade" stays out: it describes past
+ * bookings, not a booking feature.
  */
 function auditWordEndPattern(sources: readonly string[]): RegExp {
   return new RegExp(`(?:${sources.join("|")})${UNICODE_WB_RIGHT}`, "iu");
 }
 
 const AUDIT_GALLERY_PATTERN = auditWordEndPattern([
-  "galleri(?:et|er|erna)?",
+  "galleri(?:et|er|erna)?s?",
   "galler(?:y|ies)",
   "portfolio(?:n|s)?",
-  "lightbox(?:en|ar|arna|es)?",
+  "lightbox(?:en|ar|arna)?s?",
+  "lightboxes",
 ]);
 const AUDIT_MAP_PATTERN = auditWordEndPattern([
-  "kart(?:a|an|or|orna)",
+  "kart(?:a|an|or|orna)s?",
   "(?<!site|road|mind|heat|bit)maps?",
   "hitta hit",
 ]);
 const AUDIT_BOOKING_PATTERN = auditWordEndPattern([
-  "boka",
-  "bokning(?:en|ar|arna)?",
+  "bok(?:a|ar|as)",
+  "bokadirekt",
+  "bokning(?:en|ar|arna)?s?",
   "boknings\\p{L}+",
   "bookings?",
   "cal\\.com",

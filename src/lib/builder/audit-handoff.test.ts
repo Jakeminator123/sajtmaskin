@@ -166,6 +166,17 @@ describe("deriveAuditInitHints", () => {
     ["Se lediga tider i bokningskalender.", "booking"],
     ["Vårt tidsbokningssystem är öppet.", "booking"],
     ["Bokningssystemet öppnar i vår.", "booking"],
+    // ORDTRUBB2: genitive -s on the Swedish noun forms.
+    ["Bokningens tid visas i mejlet.", "booking"],
+    ["Alla bokningarnas tider syns här.", "booking"],
+    ["Kartans markörer visar butikerna.", "map-display"],
+    ["Galleriets bilder är nya.", "gallery-lightbox"],
+    // ORDTRUBB2: present and passive verb forms, and Bokadirekt.
+    ["Du bokar tid direkt här.", "booking"],
+    ["Tider bokas online.", "booking"],
+    ["Kunden avbokar via länken.", "booking"],
+    ["Du ombokar enkelt.", "booking"],
+    ["Vi finns på Bokadirekt.", "booking"],
   ] as const)("ORDTRUBB: the inflected form in %s still seeds %s", (content, id) => {
     const result = sampleResult();
     result.site_content!.description = "Vi säljer böcker.";
@@ -188,6 +199,9 @@ describe("deriveAuditInitHints", () => {
     "Butiken ligger i gallerian.",
     "Vår gallerist visar konsten.",
     "Vi gör kartläggning av rutiner.",
+    "Varje bokstav är handmålad.",
+    "Spara sidan som bokmärke.",
+    "Kunden har bokat sin plats.",
   ])("ORDTRUBB: a keyword only as the first part of a word, or an excepted English map word, seeds nothing in %s", (content) => {
     const result = sampleResult();
     result.site_content!.description = "Vi säljer böcker.";
