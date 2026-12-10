@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import {
   classifyProviderError,
+  isOurFault,
   OUTPUT_TRUNCATED_SV,
   PROVIDER_ERROR_CATALOG,
 } from "./provider-error-messages";
@@ -277,5 +278,35 @@ describe("customer text for a provider fault", () => {
       expect(result.userMessage).not.toMatch(/prompt|scope|trunkera|kontext|provider|OpenAI/i);
     }
     expect(classifyProviderError({ code: "output_truncated" }).userMessage).toBe(OUTPUT_TRUNCATED_SV);
+  });
+});
+
+// Jakobs beslut 2026-12-10: spärren räknar bara kundens egna misslyckanden.
+describe("isOurFault", () => {
+  it.each([
+    ["a spent quota", { code: "insufficient_quota" }, true],
+    ["a revoked key", { status: 401 }, true],
+    ["a provider timeout", { status: 504 }, true],
+    ["a capacity response", { code: "rate_limit_exceeded" }, true],
+    ["a Postgres error", Object.assign(new Error("connection terminated"), { code: "57P01", severity: "FATAL" }), true],
+    ["a failed query wrapping it", Object.assign(new Error("Failed query: insert"), {
+      name: "DrizzleQueryError",
+      cause: Object.assign(new Error("deadlock detected"), { code: "40P01", severity: "ERROR" }),
+    }), true],
+    ["a network failure", Object.assign(new TypeError("fetch failed"), {
+      cause: Object.assign(new Error("connect ECONNREFUSED"), { code: "ECONNREFUSED" }),
+    }), true],
+    ["a socket reset", { code: "UND_ERR_SOCKET", message: "other side closed" }, true],
+    ["an unconfigured database", new Error("Database not configured. Set POSTGRES_URL."), true],
+    ["too long a prompt", { code: "context_length_exceeded" }, false],
+    ["a truncated answer", { code: "output_truncated" }, false],
+    ["too large an upload", { status: 413 }, false],
+    ["finalize refusing the registry block", new Error("Det valda registerblocket kunde inte verifieras i resultatfilerna."), false],
+    ["finalize refusing the section", new Error("Kundens befintliga innehåll i den valda sektionen kunde inte verifieras för monteringen."), false],
+    ["finalize refusing changed dossier bytes", new Error("[dossiers] post-removal-verbatim-mutation: x:y"), false],
+    ["a five-letter code without a severity", Object.assign(new Error("odd"), { code: "ABCDE" }), false],
+    ["a plain bug", new TypeError("Cannot read properties of undefined"), false],
+  ])("%s", (_label, error, ours) => {
+    expect(isOurFault(error, classifyProviderError(error))).toBe(ours);
   });
 });

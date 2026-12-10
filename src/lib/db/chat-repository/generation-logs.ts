@@ -4,6 +4,15 @@ import { eq } from "drizzle-orm";
 import type { GenerationLog } from "./types";
 import { uuid, toRow } from "./internal";
 
+/**
+ * Prefix of `error_message` on the failed row of a turn that failed because
+ * of us, not the customer (`isOurFault` in `provider-error-messages.ts`,
+ * written once per turn by `generation-stream.ts`). The campaign's free-build
+ * guard (`kostnadsfri-free-build-guard.ts`) leaves those turns out of the
+ * three failed attempts and out of the day's cap (Jakobs beslut 2026-12-10).
+ */
+export const OUR_FAULT_LOG_PREFIX = "[our fault] ";
+
 export async function logGeneration(
   chatId: string,
   model: string,
