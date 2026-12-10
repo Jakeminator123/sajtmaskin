@@ -6,10 +6,15 @@
  *
  * Varje sektion kunden såg i skissen står på startsidan, i skissens ordning.
  * Enda undantaget är en sektion vars del i Alinas plan kunden själv bockade ur
- * på kuben (förvald, sedan borttagen). Delar kunden valt som skissen saknar
- * läggs in som egna sektioner där de hör hemma. Kopplingen skissektion ↔ del är
- * fasta tabeller per tema och sektionsslag nedan: struktur, inga ordlistor och
- * ingen textmatchning. Testet håller tabellerna ihop med temaregistret.
+ * på kuben. Delar kunden valt som skissen saknar läggs in som egna sektioner
+ * där de hör hemma. Kopplingen skissektion ↔ del är fasta tabeller per tema,
+ * undertyp och sektionsslag nedan: struktur, inga ordlistor och ingen
+ * textmatchning. Ingen del får två sektioner. Testet låser kopplingen för varje
+ * tema och undertyp efter vad skissens sektion visar.
+ *
+ * Kuben visar det som byggs (samordnarens beslut 2026-12-10, SKISSGOLV2): en
+ * del som skissen har en sektion för är förvald på kuben (`alinaPlanSiteFor`),
+ * och att bocka ur den tar bort sektionen som vilken del som helst.
  *
  * Gäller sektioner och ordning också när kunden valt en annan stil än «Som
  * skissen»; utseendet följer då stilvalet (`campaign-first-build.ts`).
@@ -20,8 +25,9 @@ import {
   buildAlinaPlan,
   type AlinaPlanAnswer,
   type AlinaPlanPartId,
+  type AlinaPlanSite,
 } from "./alina-plan";
-import type { QuickSite } from "./quick-site";
+import { photoOfferHeading, type QuickSite } from "./quick-site";
 import { quickDraftSections, type QuickDraftSection, type ThemedQuickSite } from "./quick-site-themed";
 import type { QuickThemeId } from "./quick-site-themes";
 import type { QuickFeaturePlacement } from "./quick-themes/types";
@@ -57,6 +63,17 @@ export const DRAFT_OFFER_PART: Readonly<Record<QuickThemeId, AlinaPlanPartId>> =
   vard: "tjanster",
 };
 
+/**
+ * Subtypes («theme/variant») whose plan names the offer otherwise: a maker, a
+ * hire firm and a car dealer list what they have, not services, and their plans
+ * have no «Tjänster» (`alina-plan.ts`).
+ */
+export const DRAFT_OFFER_PART_BY_VARIANT: Readonly<Record<string, AlinaPlanPartId>> = {
+  "industri/produkt": "sortiment",
+  "industri/uthyrning": "sortiment",
+  "transport/bilhandel": "sortiment",
+};
+
 /** The photo templates' offer section (`quick-site.ts`), with the theme their plan follows (`alina-plan.ts`). */
 export const PHOTO_OFFER_PART: Readonly<Record<string, AlinaPlanPartId>> = {
   cafe: "utbud",
@@ -80,11 +97,25 @@ export const DRAFT_FEATURE_PART: Readonly<Record<QuickThemeId, Readonly<Record<s
   mat: { besok: "hitta", evenemang: null },
   natur: { "hitta-hit": "hitta" },
   original: {},
-  radgivning: { uppdrag: null, "forsta-samtalet": "bokning" },
+  // «Bra att ha tänkt på.» is a checklist before the first meeting, not the booking.
+  radgivning: { uppdrag: null, "forsta-samtalet": null },
   service: { upplagg: null },
   transport: { forfragan: "bokning" },
   utbildning: { "tva-vagar": "kunder", "for-vem": "kunder", forfragan: null },
   vard: { "for-vem": "kunder", besok: "hitta" },
+};
+
+/**
+ * Subtypes («theme/variant») whose section of the same id shows something else
+ * than the theme's: they override the theme's row, the rest of it stands.
+ */
+export const DRAFT_FEATURE_PART_BY_VARIANT: Readonly<Record<string, Readonly<Record<string, AlinaPlanPartId | null>>>> = {
+  // «Så beställer ni.»: what to tell when ordering (occasion, guests, delivery), the quote request's checklist.
+  "mat/catering": { besok: "offert" },
+  // «Berätta vad ni söker.»: an interest form for a car, not a test-drive booking.
+  "transport/bilhandel": { forfragan: null },
+  // «Vi vänder oss till.» beside «För arbetsgivare och kandidater.», which is the plan's «kunder».
+  "utbildning/bemanning": { "for-vem": null },
 };
 
 const KIND_ZONE: Readonly<Record<Exclude<QuickDraftSection["kind"], "feature">, Zone>> = {
@@ -129,7 +160,7 @@ export type StartPageSection = {
   source: "draft" | "part";
   /** The draft's kind of section. Absent for a part the draft lacks. */
   kind?: QuickDraftSection["kind"];
-  /** The heading on the draft: company text, to be quoted. Absent for the photo templates' offer and for a part. */
+  /** The heading on the draft, kept word for word: company or theme text, to be quoted. Absent for a part. */
   heading?: string;
   /** The part of Alina's plan the section is. */
   part?: AlinaPlanPartId;
@@ -144,6 +175,12 @@ export type StartPageFloor = {
   sections: StartPageSection[];
   /** The labels of the parts the company took out on the cube: preselected, then removed. */
   removed: string[];
+  /**
+   * The labels of every part of the cube's plan the company did not choose,
+   * the removed ones among them: the build adds no section for them, not even
+   * as a new section of its own (SKISSGOLV2 T3). Empty without a choice.
+   */
+  unchosen: string[];
 };
 
 type DraftSectionRef = { kind: QuickDraftSection["kind"]; heading?: string; zone: Zone; part: AlinaPlanPartId | null };
@@ -152,30 +189,50 @@ function isThemed(site: QuickSite): site is ThemedQuickSite {
   return typeof (site as Partial<ThemedQuickSite>).category === "string";
 }
 
-/** The draft's sections with the part each one is, in the page's order. */
+/**
+ * The draft's sections with the part each one is, in the page's order. A part
+ * is one section: should two sections ever map to the same part, the first is
+ * the part and the later one stands as the draft's own section.
+ */
 function draftSectionRefs(site: QuickSite): DraftSectionRef[] {
   if (!isThemed(site)) {
     // A photo template: the hero and the offer beside its second photograph, then a footer.
     const offer = PHOTO_OFFER_PART[String(site.template)] ?? null;
+    const offerHeading = photoOfferHeading(String(site.template));
     return [
       { kind: "hero", heading: site.heading.replace(/\s*\n+\s*/g, " "), zone: 0, part: "start" },
-      { kind: "offer", zone: 1, part: offer },
+      { kind: "offer", ...(offerHeading && { heading: offerHeading }), zone: 1, part: offer },
     ];
   }
-  const features = DRAFT_FEATURE_PART[site.template] ?? {};
+  const key = site.variant ? `${site.template}/${site.variant}` : "";
+  const features = { ...DRAFT_FEATURE_PART[site.template], ...(key ? DRAFT_FEATURE_PART_BY_VARIANT[key] : undefined) };
+  const offer = (key && DRAFT_OFFER_PART_BY_VARIANT[key]) || DRAFT_OFFER_PART[site.template];
+  const seen = new Set<AlinaPlanPartId>();
   return quickDraftSections(site).map((section) => {
-    if (section.kind === "feature") {
-      const id = section.feature?.id ?? "";
-      return {
-        kind: "feature",
-        heading: section.heading,
-        zone: section.feature ? PLACEMENT_ZONE[section.feature.placement] : 2,
-        part: Object.hasOwn(features, id) ? features[id] : null,
-      };
-    }
-    const part = section.kind === "offer" ? DRAFT_OFFER_PART[site.template] : DRAFT_KIND_PART[section.kind];
-    return { kind: section.kind, heading: section.heading, zone: KIND_ZONE[section.kind], part };
+    const mapped = section.kind === "feature"
+      ? (Object.hasOwn(features, section.feature?.id ?? "") ? features[section.feature!.id] : null)
+      : section.kind === "offer" ? offer : DRAFT_KIND_PART[section.kind];
+    const part = mapped && !seen.has(mapped) ? mapped : null;
+    if (part) seen.add(part);
+    const zone = section.kind !== "feature" ? KIND_ZONE[section.kind]
+      : section.feature ? PLACEMENT_ZONE[section.feature.placement] : 2;
+    return { kind: section.kind, heading: section.heading, zone, part };
   });
+}
+
+/** The parts of Alina's plan the draft has a section for, in the draft's order. */
+export function draftPlanParts(site: QuickSite): AlinaPlanPartId[] {
+  return draftSectionRefs(site).flatMap((section) => (section.part ? [section.part] : []));
+}
+
+/**
+ * The site Alina's plan is built from for this draft: its theme, its subtype
+ * and the parts its sketch shows, which the cube then preselects. Server-side:
+ * the page hands the parts to the cube (`AlinaStart.planDraftParts`).
+ */
+export function alinaPlanSiteFor(site: QuickSite): AlinaPlanSite {
+  const variant = isThemed(site) ? site.variant : undefined;
+  return { template: String(site.template), ...(variant && { variant }), draftParts: draftPlanParts(site) };
 }
 
 /**
@@ -189,8 +246,10 @@ export function startPageFloor(
   answers: ReadonlyArray<AlinaPlanAnswer>,
   chosen: ReadonlyArray<string>,
 ): StartPageFloor {
-  const plan = buildAlinaPlan(site as { template: string; variant?: string }, answers);
-  const picked = alinaPlanBuildHints(site as { template: string; variant?: string }, answers, chosen).map((part) => part.id);
+  // The plan as the cube showed it: a part the draft has is preselected, so unticking it takes it out.
+  const planSite = alinaPlanSiteFor(site);
+  const plan = buildAlinaPlan(planSite, answers);
+  const picked = alinaPlanBuildHints(planSite, answers, chosen).map((part) => part.id);
   const choiceMade = picked.length > 0;
   const pickedSet = new Set(picked);
   const removedParts = new Set(choiceMade
@@ -226,5 +285,6 @@ export function startPageFloor(
   return {
     sections: sections.map(({ zone: _zone, ...section }) => section),
     removed: plan.filter((part) => removedParts.has(part.id)).map((part) => part.label),
+    unchosen: choiceMade ? plan.filter((part) => !part.locked && !pickedSet.has(part.id)).map((part) => part.label) : [],
   };
 }

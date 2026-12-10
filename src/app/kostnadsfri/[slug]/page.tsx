@@ -14,6 +14,7 @@ import { isThemedQuickSite } from "@/lib/kostnadsfri/quick-site-themed";
 import { QUICK_THEMES } from "@/lib/kostnadsfri/quick-site-themes";
 import { draftLookOptions } from "@/lib/kostnadsfri/draft-look";
 import { buildAlinaStart, buildPersonalAlinaStart } from "@/lib/kostnadsfri/alina-questions";
+import { draftPlanParts } from "@/lib/kostnadsfri/draft-floor";
 import { alinaAudience } from "@/lib/avatar/alina-audience";
 
 /**
@@ -80,8 +81,10 @@ export default async function KostnadsfriSlugPage({ params, searchParams }: Page
           // förslaget som förut. Med `campaign` i ALINA_AVATAR_AUDIENCE hälsar
           // hon kontaktpersonen med förnamn (H30 PR B); namnet når aldrig
           // byggprompten.
-          const alina = query.visa.length !== 27 ? undefined
+          const start = query.visa.length !== 27 ? undefined
             : alinaAudience().campaign ? buildPersonalAlinaStart(quick.site, page) : buildAlinaStart(quick.site);
+          // Kuben visar det som byggs (SKISSGOLV2): delarna skissen har en sektion för är förvalda.
+          const alina = start && { ...start, planDraftParts: draftPlanParts(quick.site) };
           // Utkastets sex utseenden, för väljaren på Alinas kub: bara ett branschtemat utkast.
           const draftLooks = alina && isThemedQuickSite(quick.site)
             ? { site: quick.site, options: draftLookOptions(QUICK_THEMES[quick.site.template].palettes) }

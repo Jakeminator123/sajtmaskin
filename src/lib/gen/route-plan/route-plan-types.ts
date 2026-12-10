@@ -63,9 +63,13 @@ export interface RoutePlan {
    * "customer-parts" when the suggestions are the parts the customer chose on
    * the mail link (`pageTopics`): those parts are already full sections of the
    * start page through the campaign context, so no short teaser section or
-   * teaser instruction is added for them. Omitted for the plan's own left-out pages.
+   * teaser instruction is added for them. "campaign" for the campaign's first
+   * build without chosen parts: its left-out pages are sections built like the
+   * start page's others, the draft's own section on the topic when it has one,
+   * never short teasers (SKISSGOLV2). Omitted for the plan's own left-out pages
+   * on every other build.
    */
-  suggestedPagesSource?: "customer-parts";
+  suggestedPagesSource?: "customer-parts" | "campaign";
   /**
    * With suggestions only: brief page paths the plan renamed to the scaffold's
    * route (`/produkter` → `/products`), so the brief scoping keeps their pages.

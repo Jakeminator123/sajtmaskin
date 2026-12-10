@@ -69,6 +69,11 @@ const themes = {
   },
 } as const;
 
+/** The heading over a photo template's offer, as its draft shows it (`draft-floor.ts`). */
+export function photoOfferHeading(template: string): string | undefined {
+  return Object.hasOwn(themes, template) ? themes[template as keyof typeof themes].section : undefined;
+}
+
 function normalized(text: string) {
   return text.toLocaleLowerCase("sv-SE").normalize("NFKD").replace(/\p{M}/gu, "").trim();
 }

@@ -203,13 +203,22 @@ vara just en skiss. Den sajt som byggs ska likna den mycket, men vara betydligt
 mer avancerad och djupgående än skissen.»). Underlaget räknar upp startsidans
 sektioner i skissens ordning, oavsett stil: varje sektion i skissen blir kvar,
 utom den vars del kunden kryssade ur på kuben (en del som var förvald men inte
-valdes; underlaget nämner de urkryssade delarna). Valda delar som skissen
-saknar blir egna sektioner där de hör hemma (efter erbjudandet, arbetssättet,
-platsen eller före kontakten). Kopplingen mellan skissens sektion och planens
-del är en fast tabell per tema i kod, utan ordlistor och utan textmatchning
-(`src/lib/kostnadsfri/draft-floor.ts`). Bygget lägger till minst tre sektioner
-utöver skissens (valda delar som skissen saknar räknas in) och minst två
-interaktiva delar utöver kontaktformuläret, och startsidan bär minst 400 ord.
+valdes; underlaget nämner de urkryssade delarna). Kuben visar det som byggs: en
+del som skissen har en sektion för är förvald (`alinaPlanSiteFor`,
+`AlinaStart.planDraftParts`), och att kryssa ur den tar bort sektionen. Valda
+delar som skissen saknar blir egna sektioner där de hör hemma (efter
+erbjudandet, arbetssättet, platsen eller före kontakten). Kopplingen mellan
+skissens sektion och planens del är en fast tabell per tema och undertyp i kod,
+utan ordlistor och utan textmatchning, och ingen del får två sektioner
+(`src/lib/kostnadsfri/draft-floor.ts`). Varje sektion ur skissen behåller
+skissens rubrik ordagrant, i alla teman och i fotomallarna. Underlaget räknar
+upp kubens delar som kunden lämnat urkryssade, och bygget lägger inte till dem,
+inte heller som nya sektioner. Bygget lägger till minst två nya sektioner som
+varken finns i skissen eller är en vald del, och fler när det behövs för minst
+sju sektioner med öppningen inräknad (samordnarens beslut 2026-12-10). En ny
+sektion fungerar utan företagsfakta; en sektion som mest vore platshållare
+räknas inte. Bygget har minst två interaktiva delar utöver kontaktformuläret,
+och startsidan bär minst 400 ord.
 Varje sektion får rubrik, inledning och en egen komponent med verklig
 uppbyggnad, och varje dels instruktion säger vilken. Djupet kommer från
 uppbyggnad och funktion, aldrig från påhittade uppgifter: reglerna mot
@@ -289,8 +298,8 @@ scenen syns för kunden lämnar kortet sitt porträtt. Källa:
 `src/lib/kostnadsfri/alina-build-voice.ts` och `src/app/api/alina/[...path]/route.ts`.
 
 Alinas byggplan (ägarbeslut 2026-12-08): när ett bygge kommer att starta visar
-Alina på ritningens sida vilka delar sajten får, förvalda efter branschtema
-och svaret på vad besökarna ska göra. Kunden tar bort eller lägger till med ett
+Alina på ritningens sida vilka delar sajten får, förvalda efter branschtema,
+skissens sektioner och svaret på vad besökarna ska göra. Kunden tar bort eller lägger till med ett
 tryck; startsidan och kontakten finns alltid med. Planen är fast per tema och,
 där temats egen plan inte passar, per undertyp (`tema/variant`, till exempel
 `utbildning/bemanning`), utan modellanrop, som frågorna (D2). Valet skickas som `start.sections`. Servern
@@ -307,7 +316,9 @@ så att ingen vald del faller bort. Varje vald del utom startsidan sparas som
 sidförslag med planens svenska namn och beskrivning (`alinaPlanPageTopics`,
 `parsedMeta.pageTopics`). Inget sidantal skickas, så scaffoldens obligatoriska
 sidor (till exempel `/login`) läggs ovanpå den enda sidan.
-De valda delarna blir hela avsnitt på startsidan, inte korta. Kortet har ingen
+De valda delarna blir hela avsnitt på startsidan, inte korta. Utan valda delar
+får kampanjens första bygge inte heller ruttplanens korta avsnitt för sidor som
+sparas till senare (`suggestedPagesSource: "campaign"`). Kortet har ingen
 ruta för en sida längre: med en sida som standard ändrade den inget kunden
 kunde märka (#2165, 2026-12-10). Servern tar fortfarande emot
 `start.onePage: true` från äldre klienter, sparar den i

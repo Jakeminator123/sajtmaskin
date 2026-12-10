@@ -165,6 +165,29 @@ describe("the plan's text", () => {
     expect(alinaPlanPartHint("faq")).toContain("in an accordion");
   });
 
+  it("asks the hero for the facts the context gives and no more, never a set number (SKISSGOLV2)", () => {
+    const hint = alinaPlanPartHint("start");
+    expect(hint).toContain("only the short facts the context gives");
+    expect(hint).toContain("fewer when fewer are known, none when none are, never a filler fact");
+    expect(hint).toContain("where when the place is known");
+    expect(hint).not.toMatch(/\b(three|four|3|4)\b/);
+  });
+
+  it("preselects every part the sketch shows, and only the defaults change (SKISSGOLV2)", () => {
+    // Mat does not preselect «Om oss»; a sketch with an about section does.
+    expect(alinaPlanDefaults({ template: "mat" })).not.toContain("om-oss");
+    const shown = { template: "mat", draftParts: ["start", "utbud", "hitta", "om-oss", "kontakt"] };
+    expect(alinaPlanDefaults(shown)).toEqual(["start", "utbud", "hitta", "bokning", "om-oss", "kontakt"]);
+    // A part the plan does not have is not added, and the rows and labels stand.
+    expect(buildAlinaPlan({ ...shown, draftParts: ["arbetssatt"] })).toEqual(buildAlinaPlan({ template: "mat" }));
+    expect(buildAlinaPlan(shown).map((part) => [part.id, part.label]))
+      .toEqual(buildAlinaPlan({ template: "mat" }).map((part) => [part.id, part.label]));
+    // What the visitor may choose and what the build gets do not depend on it.
+    expect(normalizeAlinaPlan(shown, [], ["utbud"])).toEqual(normalizeAlinaPlan({ template: "mat" }, [], ["utbud"]));
+    expect(alinaPlanBuildHints(shown, [], ["start", "om-oss", "kontakt"]))
+      .toEqual(alinaPlanBuildHints({ template: "mat" }, [], ["start", "om-oss", "kontakt"]));
+  });
+
   it("keeps each part's rule against invented facts word for word", () => {
     const rules: Array<[AlinaPlanPartId, string]> = [
       ["tjanster", "Never invent company-specific facts; where the company must fill something in, show a clearly marked placeholder."],

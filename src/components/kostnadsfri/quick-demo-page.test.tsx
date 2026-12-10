@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { resetAlinaAvatarConfigForTests } from "@/lib/avatar/use-alina-config";
 import { ALINA_CLOSING_LINES, alinaQuestionCountText, buildAlinaStart } from "@/lib/kostnadsfri/alina-questions";
 import { alinaOpeningLine } from "@/lib/kostnadsfri/alina-voice-lines";
+import { draftPlanParts } from "@/lib/kostnadsfri/draft-floor";
 import { draftLookOptions } from "@/lib/kostnadsfri/draft-look";
 import { renderThemedQuickSiteHtml, type ThemedQuickSite } from "@/lib/kostnadsfri/quick-site-themed";
 import { QUICK_THEMES } from "@/lib/kostnadsfri/quick-site-themes";
@@ -395,6 +396,20 @@ describe("QuickDemoPage med Alinas frågor (mejlets korta länk)", () => {
       start: { answers: [], sections: ["start", "tjanster", "bokning", "omrade", "kontakt"] },
     });
     releaseBuild(new Response(JSON.stringify({ error: "Försök igen." }), { status: 503 }));
+    await within(panel).findByRole("alert");
+  });
+
+  it("förväljer på kuben de delar skissen har en sektion för, och skickar dem (SKISSGOLV2)", async () => {
+    const fetchMock = answerFlow({ remaining: 3, canStart: true, inBuilder: false }, async () => new Response(JSON.stringify({ error: "Försök igen." }), { status: 503 }));
+    // Transport förväljer inte «Om oss», men skissen har en om-sektion: kuben visar den ikryssad.
+    expect(draftPlanParts(site)).toContain("om-oss");
+    render(<QuickDemoPage {...mailProps} alina={{ ...alina, planDraftParts: draftPlanParts(site) }} />);
+    await screen.findByRole("heading", { name: alina.questions[0].prompt });
+    const panel = screen.getByRole("complementary", { name: "Alina, Sajtmaskins sajtagent" });
+    fireEvent.click(within(panel).getByRole("button", { name: "Bygg vår sajt" }));
+    await screen.findByTestId("alina-handoff");
+    const builderCall = fetchMock.mock.calls.find((call) => bodyOf(call).kind === "builder");
+    expect(bodyOf(builderCall).start.sections).toEqual(["start", "tjanster", "bokning", "omrade", "om-oss", "kontakt"]);
     await within(panel).findByRole("alert");
   });
 

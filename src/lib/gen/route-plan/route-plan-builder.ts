@@ -277,6 +277,12 @@ export function buildRoutePlan(params: {
    * kept page is saved.
    */
   pageTopics?: readonly SuggestedPage[] | null;
+  /**
+   * The campaign's first build (SKISSGOLV). Without chosen parts its left-out
+   * pages are still saved, but never as short teaser sections: the start page
+   * follows the draft and goes deeper (`suggestedPagesSource: "campaign"`).
+   */
+  campaignFirstBuild?: boolean;
 }): RoutePlan {
   const { prompt: rawPrompt, buildIntent, brief, resolvedScaffold, generationMode, existingRoutePaths = [], locale = "sv", pageCountHint = null } = params;
   // Focus-point appendix identifies *which element* was marked (e.g. link text
@@ -833,12 +839,20 @@ export function buildRoutePlan(params: {
   const suggestedPages = savesTopics
     ? topicSuggestions.map((page) => ({ ...page, path: normalizeRoutePath(page.path) }))
     : firstBuildDefault ? describeSuggestedPages(leftOutRoutes, brief, briefPathAliases) : [];
+  // The campaign's first build never gets the short teaser sections, with or without chosen parts.
+  const suggestedPagesSource = suggestedPages.length === 0 ? undefined
+    : savesTopics ? "customer-parts" as const
+    : params.campaignFirstBuild === true ? "campaign" as const
+    : undefined;
 
   const defaultCountReason = firstBuildDefault
     ? `First build default: ${requestedExplicitPageCount} page(s) unless the customer chose a count. ` +
-      (suggestedPages.length > 0 && savesTopics
+      (suggestedPagesSource === "customer-parts"
         // The mail link's chosen parts: full sections, as the campaign context describes them.
         ? `The chosen parts (${suggestedPages.map((page) => page.name).join(", ")}) become full sections on / with in-page anchors; they are suggestions for later pages, not pages now.`
+        : suggestedPagesSource === "campaign"
+        // The campaign's first build without chosen parts: the draft leads the start page.
+        ? `Other planned topics (${suggestedPages.map((page) => page.name).join(", ")}) become sections on / with in-page anchors, built like the start page's other sections; they are suggestions for later rounds, not pages now.`
         : suggestedPages.length > 0
         ? `Other planned topics (${suggestedPages.map((page) => page.name).join(", ")}) become short sections on / with in-page anchors; they are suggestions for later rounds, not pages now.`
         : "Build the requested content as sections on / with in-page anchors.")
@@ -902,7 +916,7 @@ export function buildRoutePlan(params: {
       ? { explicitPageCount, pageCountSource: firstBuildDefault ? "default" as const : "customer" as const }
       : {}),
     ...(suggestedPages.length > 0 ? { suggestedPages } : {}),
-    ...(suggestedPages.length > 0 && savesTopics ? { suggestedPagesSource: "customer-parts" as const } : {}),
+    ...(suggestedPagesSource ? { suggestedPagesSource } : {}),
     ...(suggestedPages.length > 0 && Object.keys(briefPathAliases).length > 0 ? { briefPathAliases } : {}),
   };
 }
