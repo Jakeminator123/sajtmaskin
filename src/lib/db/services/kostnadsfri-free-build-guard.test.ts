@@ -240,6 +240,15 @@ describe("admission counters (SQL run against SQLite)", () => {
       expect(await countFailedQuickFreeAttempts(tx, "mail-b")).toBe(0);
     });
 
+    it("does not lend yesterday's mark a turn that started after it", async () => {
+      // Turn A: admitted 23:58 Stockholm yesterday, our failure logged 00:03.
+      message("mail-a", "2026-12-06T22:58:00.000Z");
+      failedLog("mail-a", "2026-12-06T23:03:00.000Z", `${OUR_FAULT_LOG_PREFIX}Engine streaming failed`);
+      // Turn B: same chat, starts 00:10 today and counts.
+      message("mail-a", "2026-12-06T23:10:00.000Z");
+      expect(await countQuickFreeBuildsToday(tx, new Date("2026-12-07T08:00:00.000Z"))).toBe(1);
+    });
+
     it("gives back only turns that started today, not one admitted before midnight", async () => {
       // Admitted 23:58 Stockholm yesterday (not counted today); our failure is logged 00:03.
       message("mail-a", "2026-12-06T22:58:00.000Z");

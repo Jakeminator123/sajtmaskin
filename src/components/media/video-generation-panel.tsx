@@ -2,9 +2,11 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
+import type { ImageGenerationMedia } from "@/lib/media/image-generation-contract";
 import type { VideoGenerationIntent } from "@/lib/media/video-generation-intent";
 import { prepareGeneratedVideoInBuilder, type VideoBuilderHandoff } from "@/lib/media/video-builder-action";
 import { getBuilderBridge } from "@/lib/openclaw/builder-bridge";
+import { ImageGenerationForm } from "./image-generation-form";
 import {
   defaultVideoGenerationModel,
   VIDEO_GENERATION_OPTIONS,
@@ -29,6 +31,8 @@ type Props = {
   requestId?: string;
   onClose: () => void;
   onSaved?: (job: VideoGenerationJob) => void;
+  /** Fliken Bild sparade en ny bild i mediebiblioteket. */
+  onImageSaved?: (image: ImageGenerationMedia) => void;
   allowBuilderHandoff?: boolean;
 };
 
@@ -60,11 +64,11 @@ function isActive(job: VideoGenerationJob | undefined) {
 /**
  * «Skapa media»: video och bild på ett ställe (H29 B). Video beställs här med
  * pris som visas och godkänns före beställningen. Kunden väljer Runway-modell;
- * startbilden är valfri utom för modeller som kräver en. En egen bildgenerator
- * finns inte; fliken Bild säger hur bygget skaffar bilder i stället.
+ * startbilden är valfri utom för modeller som kräver en. Fliken Bild skapar en
+ * bild ur en beskrivning (`ImageGenerationForm`).
  */
 export function VideoGenerationPanel({
-  projectId, chatId, intent, onClose, onSaved, requestId, allowBuilderHandoff = false,
+  projectId, chatId, intent, onClose, onSaved, onImageSaved, requestId, allowBuilderHandoff = false,
 }: Props) {
   const [kind, setKind] = useState<MediaKind>("video");
   const [context, setContext] = useState<Context>();
@@ -274,10 +278,7 @@ export function VideoGenerationPanel({
         ))}
       </div>
       {kind === "image" ? (
-        <p role="status" className="text-muted-foreground text-xs leading-5">
-          En egen bildgenerator finns inte än. Med AI-bilder påslaget under Verktyg lägger bygget själv in bilder
-          som passar sajten. Beskriv i chatten vilken bild du vill ha, eller ladda upp en egen med plusknappen.
-        </p>
+        <ImageGenerationForm projectId={projectId} chatId={chatId} onSaved={onImageSaved} />
       ) : (
       <>
       {error && <p role="alert">{error}</p>}

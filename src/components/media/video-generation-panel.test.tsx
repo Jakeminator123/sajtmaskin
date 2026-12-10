@@ -27,6 +27,9 @@ function quoteFetch({
         ],
       });
     }
+    if (input.startsWith("/api/media/image-generations")) {
+      return Response.json({ enabled: true, model: "gpt-image-2", quotes: { landscape: 1, portrait: 1, square: 2 } });
+    }
     if (init?.method === "POST") return Response.json({ job: outcome });
     return Response.json({
       enabled,
@@ -188,7 +191,7 @@ it("suppresses a late paid response after a chat switch", async () => {
 });
 
 describe("H29: Skapa media", () => {
-  it("has Video and Bild in one place; Bild explains how the build gets images and orders nothing", async () => {
+  it("has Video and Bild in one place; Bild shows the image price and orders nothing on its own", async () => {
     const fetchMock = quoteFetch();
     vi.stubGlobal("fetch", fetchMock);
     render(<VideoGenerationPanel projectId="site-a" onClose={vi.fn()} />);
@@ -197,7 +200,8 @@ describe("H29: Skapa media", () => {
     expect(screen.getByRole("button", { name: "Video" }).getAttribute("aria-pressed")).toBe("true");
 
     fireEvent.click(screen.getByRole("button", { name: "Bild" }));
-    expect(screen.getByRole("status").textContent).toContain("En egen bildgenerator finns inte än");
+    expect(await screen.findByRole("button", { name: "Skapa bild för 1 krediter" })).toBeTruthy();
+    expect(screen.getByRole("radio", { name: "Kvadrat · 2 krediter" })).toBeTruthy();
     expect(screen.queryByRole("button", { name: /Beställ video/ })).toBeNull();
 
     fireEvent.click(screen.getByRole("button", { name: "Video" }));

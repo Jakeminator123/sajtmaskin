@@ -2,6 +2,7 @@ import {
   Activity,
   CircleDollarSign,
   Coins,
+  Compass,
   Database,
   FileText,
   Key,
@@ -106,6 +107,14 @@ export const ADMIN_SECTIONS: readonly AdminSection[] = [
     label: "Loggar",
     description: "Lokal körningslogg (bara i dev) och sparade promptar.",
     icon: FileText,
+    kind: "read",
+  },
+  {
+    href: "/admin/promptatlas",
+    label: "Promptatlas",
+    description:
+      "Kodmodellens systemprompt per scaffold, variant och look, och vem som bestämmer integrationer, hero och typsnitt.",
+    icon: Compass,
     kind: "read",
   },
 ] as const;

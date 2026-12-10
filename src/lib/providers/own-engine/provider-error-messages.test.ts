@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { APICallError, RetryError } from "ai";
 import { DrizzleQueryError } from "drizzle-orm/errors";
 import { APIConnectionError, APIConnectionTimeoutError } from "openai";
 import { DatabaseError } from "pg";
@@ -299,6 +300,18 @@ function pgError(code: string, message: string): DatabaseError {
   return error;
 }
 const query = (cause: Error) => new DrizzleQueryError("insert into engine_messages ...", [], cause);
+/** What `streamText` leaves after three failed attempts: no `cause`, no status. */
+function retryError(statusCode: number): RetryError {
+  const attempt = () => new APICallError({
+    message: `HTTP ${statusCode}`, url: "https://api.openai.com/v1/responses",
+    requestBodyValues: {}, statusCode, isRetryable: statusCode !== 400,
+  });
+  return new RetryError({
+    message: `Failed after 3 attempts. Last error: HTTP ${statusCode}`,
+    reason: "maxRetriesExceeded",
+    errors: [attempt(), attempt(), attempt()],
+  });
+}
 
 describe("isOurFault", () => {
   it.each([
@@ -336,11 +349,42 @@ describe("isOurFault", () => {
     ["pg's connect timeout", new Error("timeout expired"), true],
     ["a client no longer queryable", new Error("Client has encountered a connection error and is not queryable"), true],
     ["the pool's own connection timeout", new Error("Connection terminated due to connection timeout"), true],
-    ["a refusal quoting the model's text with a pg phrase", new Error('Dossier path conflict: "app/connection terminated unexpectedly/page.tsx"'), false],
+    ["a refusal quoting the model's text with a pg phrase", new Error('Dossier path conflict: "app/Connection terminated unexpectedly/page.tsx"'), false],
+    ["a refusal quoting the pool's text mid-message", new Error("Kunde inte spara: Cannot use a pool after calling end on the pool"), false],
     ["a refusal starting with model text", Object.assign(new Error("Connection terminated unexpectedly"), { code: "DOSSIER_CONFLICT" }), false],
     ["a failed query whose params carry a pg phrase", new DrizzleQueryError("insert into engine_messages ...", ["Connection terminated unexpectedly"], pgError("22021", "invalid byte sequence")), false],
     ["a failed query whose params carry another pg phrase", new DrizzleQueryError("insert into engine_messages ...", ["sorry, too many clients already"], pgError("23514", "new row violates check constraint")), false],
     ["a pg error quoting the value", query(pgError("22P02", 'invalid input syntax for type uuid: "connection terminated"')), false],
+    // Granskningsfynd N5 på #2115: infrastructure the customer cannot cause.
+    ["a read-only database after failover (25006)", query(pgError("25006", "cannot execute INSERT in a read-only transaction")), true],
+    ["a rotated database password (28P01)", query(pgError("28P01", 'password authentication failed for user "postgres"')), true],
+    ["a missing schema (3F000)", query(pgError("3F000", 'schema "x" does not exist')), true],
+    // Granskningsfynd P5 på #2120.
+    ["a missing database (3D000)", query(pgError("3D000", 'database "x" does not exist')), true],
+    // Granskningsfynd P3 på #2120: `errors` is followed only for Error
+    // instances, never for a list of validation issues that carry a code.
+    ["a validation error whose issues carry a socket code", Object.assign(new Error("Invalid input"), {
+      errors: [{ code: "ECONNRESET", message: "Expected string" }],
+    }), false],
+    // Granskningsfynd P4 på #2120: Drizzle's wrapper never decides by text,
+    // also if its message stops opening with "Failed query:".
+    ["a failed query whose message opens with a pg phrase", Object.assign(
+      new DrizzleQueryError("insert into engine_messages ...", [], pgError("22021", "invalid byte sequence")),
+      { message: "Connection terminated unexpectedly" },
+    ), false],
+    ["a pool used after end", new Error("Cannot use a pool after calling end on the pool"), true],
+    ["pg's SSL handshake failure", new Error("There was an error establishing an SSL connection"), true],
+    ["a server without SSL", new Error("The server does not support SSL connections"), true],
+    ["another transaction state (25P02) stays the customer's", query(pgError("25P02", "current transaction is aborted")), false],
+    // Granskningsfynd N1 på #2115: the attempts of a RetryError decide.
+    ["a provider 503 after three attempts", retryError(503), true],
+    ["a provider 429 after three attempts", retryError(429), true],
+    ["a dropped network on every attempt", new RetryError({
+      message: "Failed after 3 attempts. Last error: fetch failed",
+      reason: "maxRetriesExceeded",
+      errors: [new TypeError("fetch failed"), new TypeError("fetch failed"), new TypeError("fetch failed")],
+    }), true],
+    ["a refused request after retries", retryError(400), false],
     ["finalize refusing the registry block", new Error("Det valda registerblocket kunde inte verifieras i resultatfilerna."), false],
     ["finalize refusing the section", new Error("Kundens befintliga innehåll i den valda sektionen kunde inte verifieras för monteringen."), false],
     ["finalize refusing changed dossier bytes", new Error("[dossiers] post-removal-verbatim-mutation: x:y"), false],

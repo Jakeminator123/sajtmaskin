@@ -1,4 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { APICallError, streamText } from "ai";
+import { MockLanguageModelV3 } from "ai/test";
 import { DrizzleQueryError } from "drizzle-orm/errors";
 import { APIConnectionError, APIConnectionTimeoutError } from "openai";
 import { DatabaseError } from "pg";
@@ -1341,6 +1343,64 @@ describe("createOwnEngineGenerationStream (golden SSE)", () => {
       expect(String(ourFaultRows()[0]?.[5])).not.toMatch(/Failed query|57P01|ECONNRESET/);
     });
 
+    // Granskningsfynd P1 på #2120: a network failure inside the model call
+    // reaches the pipeline as an `error` event, not as a thrown error. Real
+    // `streamText` with the AI SDK's mock model, through the SSE formatter.
+    const connectionReset = () => new TypeError("fetch failed", {
+      cause: Object.assign(new Error("read ECONNRESET"), { code: "ECONNRESET" }),
+    });
+    it.each([
+      ["fetch failed on all three attempts as the stream starts", () => new MockLanguageModelV3({
+        doStream: async () => {
+          // What provider-utils throws when fetch fails; the header only keeps the retries short.
+          throw new APICallError({
+            message: "Cannot connect to API: fetch failed", url: "https://api.openai.com/v1/responses",
+            requestBodyValues: {}, isRetryable: true, cause: connectionReset(),
+            responseHeaders: { "retry-after-ms": "1" },
+          });
+        },
+      })],
+      ["a socket dropped in the middle of the stream", () => new MockLanguageModelV3({
+        doStream: async () => ({
+          stream: new ReadableStream({
+            start(controller) {
+              controller.enqueue({ type: "stream-start", warnings: [] });
+              controller.enqueue({ type: "text-start", id: "t" });
+              controller.enqueue({ type: "text-delta", id: "t", delta: "Jag bygger sidan" });
+              controller.error(new TypeError("terminated", {
+                cause: Object.assign(new Error("other side closed"), { code: "UND_ERR_SOCKET" }),
+              }));
+            },
+          }),
+        }),
+      })],
+    ])("%s, reported as an error event", async (_label, makeModel) => {
+      const result = streamText({ model: makeModel(), prompt: "x", onError: () => {} });
+      await collectSseEvents(createOwnEngineGenerationStream({
+        ...providerFaultParams("chat_network_event", {}),
+        pipelineStream: createCodeGenSSEStream(result, { meta: { chatId: "chat_network_event" } }),
+      }));
+      expect(ourFaultRows()).toHaveLength(1);
+      expect(ourFaultRows()[0]?.[0]).toBe("chat_network_event");
+    });
+
+    it("not for the customer's own refused request reported as an error event", async () => {
+      const model = new MockLanguageModelV3({
+        doStream: async () => {
+          throw new APICallError({
+            message: "Invalid value", url: "https://api.openai.com/v1/responses",
+            requestBodyValues: {}, statusCode: 400, isRetryable: false,
+          });
+        },
+      });
+      const result = streamText({ model, prompt: "x", onError: () => {} });
+      await collectSseEvents(createOwnEngineGenerationStream({
+        ...providerFaultParams("chat_customer_event", {}),
+        pipelineStream: createCodeGenSSEStream(result, { meta: { chatId: "chat_customer_event" } }),
+      }));
+      expect(ourFaultRows()).toHaveLength(0);
+    });
+
     it("not for a data error (NUL byte) thrown in the stream", async () => {
       const error = nulByte();
       await collectSseEvents(createOwnEngineGenerationStream({
@@ -1367,7 +1427,7 @@ describe("createOwnEngineGenerationStream (golden SSE)", () => {
     // Granskningsfynd F9 på #2110: the model's text never decides.
     it.each([
       ["a finalize refusal quoting the model's text", () =>
-        new Error('Dossier path conflict: "app/connection terminated unexpectedly/page.tsx"')],
+        new Error('Dossier path conflict: "app/Connection terminated unexpectedly/page.tsx"')],
       ["a failed query whose params carry the model's text", () =>
         new DrizzleQueryError("insert into engine_messages ...", ["Connection terminated unexpectedly"],
           pgError("22021", 'invalid byte sequence for encoding "UTF8": 0x00'))],

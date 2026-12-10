@@ -510,7 +510,7 @@ async function buildEngineReadiness(
   const typecheckAdvisoryItem = buildTypecheckAdvisoryBlocker(
     resolveDeployTypecheckAdvisoryGate({
       version,
-      latestGateAdvisoryChecks: resolveLatestGateAdvisoryChecks(errorLogs),
+      latestGateAdvisoryChecks: resolveLatestGateAdvisoryChecks(errorLogs, { currentFilesRevision: version.files_revision ?? null }),
     }),
     Boolean(lifecycleItem && lifecycleItem.severity === "blocker"),
   );
@@ -544,7 +544,7 @@ async function buildEngineReadiness(
     resolvePackageTreePublishGate({
       files: versionRows,
       publishFiles: publishRows,
-      latestGateAdvisoryChecks: resolveLatestGateAdvisoryChecks(errorLogs),
+      latestGateAdvisoryChecks: resolveLatestGateAdvisoryChecks(errorLogs, { currentFilesRevision: version.files_revision ?? null }),
       errorLogs,
       filesRevision: version.files_revision ?? null,
     }),

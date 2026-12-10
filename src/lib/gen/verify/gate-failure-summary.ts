@@ -111,14 +111,31 @@ export function isLatestGateVerdictGreen(errorLogs: VersionErrorLog[]): boolean 
 const GATE_VERDICT_CATEGORIES: ReadonlySet<string> = new Set([
   "preflight:quality-gate",
   "quality-gate:typecheck-advisory",
+  // Log-only background typecheck while the F2 gate is off: a clean run
+  // (`meta.passed`) clears an older advisory for the same files revision.
+  "quality-gate:background-typecheck",
 ]);
+
+/**
+ * Whether a log row is a gate verdict that applies to the current files.
+ * A row stamped with another `meta.filesRevision` describes older or newer
+ * files and is skipped; a row without a stamp (gate/server-verify rows) keeps
+ * the historic newest-wins reading. An inconclusive background run (lane down,
+ * killed compiler) is no verdict and never clears an earlier one.
+ */
+function isApplicableGateVerdict(log: VersionErrorLog, currentFilesRevision: string | null): boolean {
+  if (typeof log.category !== "string" || !GATE_VERDICT_CATEGORIES.has(log.category)) return false;
+  if (readLogMetaBoolean(log.meta, "inconclusive") === true) return false;
+  const rowRevision = readLogMetaString(log.meta, "filesRevision");
+  return !(currentFilesRevision && rowRevision && rowRevision !== currentFilesRevision);
+}
 
 export function resolveLatestGateAdvisoryChecks(
   errorLogs: VersionErrorLog[],
+  options: { currentFilesRevision?: string | null } = {},
 ): string[] {
-  const latestVerdict = errorLogs.find(
-    (log) => typeof log.category === "string" && GATE_VERDICT_CATEGORIES.has(log.category),
-  );
+  const currentFilesRevision = options.currentFilesRevision ?? null;
+  const latestVerdict = errorLogs.find((log) => isApplicableGateVerdict(log, currentFilesRevision));
   if (!latestVerdict) return [];
   const explicitChecks = readLogMetaStringArray(
     latestVerdict.meta,
