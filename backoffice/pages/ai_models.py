@@ -1,9 +1,18 @@
 from __future__ import annotations
 
 import json
+import os
 from typing import Any
 
 import streamlit as st
+
+from backoffice.ai_workloads import (
+    DEFAULT_SERVICE_TIER,
+    OPENAI_SERVICE_TIERS,
+    parse_service_tier,
+    service_tier_price_factor,
+    service_tier_wired,
+)
 
 from backoffice.shared import (
     AVAILABLE_PHASE_MODELS,
@@ -1098,11 +1107,105 @@ def _render_workloads(manifest: dict[str, Any]) -> None:
                 "effectiveModel": effective_model,
                 "modelSource": model_source,
                 "fallbackModels": ", ".join(fallback_models) or "—",
+                "serviceTier": str(workload.get("serviceTier") or DEFAULT_SERVICE_TIER),
                 "authEnv": ", ".join(workload.get("authEnv") or []),
                 "förklaring": model_note,
             }
         )
     st.dataframe(rows, width="stretch", hide_index=True, height=520)
+
+
+SERVICE_TIER_LABELS_SV = {
+    "default": "default · standard",
+    "priority": "priority · Fast (snabbare)",
+    "flex": "flex · långsammare och billigare",
+    "auto": "auto · OpenAI-projektets inställning",
+}
+
+
+def _price_factor_label(factor: float | None, tier: str) -> str:
+    if tier == "auto":
+        return "okänt (projektets inställning har gett Fast)"
+    if factor is None:
+        return "pris saknas i pricing.json"
+    return f"{factor:g}×".replace(".", ",")
+
+
+def _apply_service_tier_choices(manifest: dict[str, Any], choices: dict[str, str]) -> list[str]:
+    """Skriv valda nivåer i manifestet. ``default`` tar bort fältet, så en
+    post utan val och en post med standardval ser likadana ut. Returnerar de
+    poster som ändrades."""
+    changed: list[str] = []
+    for workload_id, choice in choices.items():
+        workload = find_workload(manifest, workload_id)
+        tier = parse_service_tier(choice)
+        if not workload or not tier:
+            continue
+        before = workload.get("serviceTier")
+        if tier == DEFAULT_SERVICE_TIER:
+            workload.pop("serviceTier", None)
+        else:
+            workload["serviceTier"] = tier
+        if workload.get("serviceTier") != before:
+            changed.append(workload_id)
+    return changed
+
+
+def _render_service_tiers(ctx: BackofficeContext, man_path, manifest: dict[str, Any]) -> None:
+    st.markdown("### OpenAI-nivå per workload (service tier)")
+    st.caption(
+        "Standard är `default`. `priority` är Fast: snabbare svar till ungefär dubbelt pris. "
+        "Ett giltigt `OPENAI_SERVICE_TIER` i miljön överstyr alla poster. Sparat val gäller "
+        "efter commit och deploy, som andra manifeständringar."
+    )
+    env_tier = parse_service_tier(os.environ.get("OPENAI_SERVICE_TIER"))
+    if env_tier:
+        st.warning(
+            f"`OPENAI_SERVICE_TIER={env_tier}` är satt i backofficens miljö och överstyr valen här "
+            "för backofficens egna anrop. Appens nivå avgörs av miljön där den körs (Vercel)."
+        )
+    choices: dict[str, str] = {}
+    unwired: list[dict[str, str]] = []
+    for workload in manifest.get("workloads") or []:
+        if not isinstance(workload, dict) or not str(workload.get("provider", "")).startswith("openai"):
+            continue
+        workload_id = str(workload.get("id", ""))
+        if not service_tier_wired(ctx.repo_root, workload):
+            unwired.append({"id": workload_id, "titel": str(workload.get("title", ""))})
+            continue
+        current = parse_service_tier(workload.get("serviceTier")) or DEFAULT_SERVICE_TIER
+        model = str(workload.get("defaultModel") or "").strip()
+        col_name, col_tier, col_price = st.columns([3, 2, 2])
+        col_name.markdown(f"**{workload.get('title', workload_id)}**  \n`{workload_id}` · {human_model_label(model) if model else '—'}")
+        choice = col_tier.selectbox(
+            "Nivå",
+            OPENAI_SERVICE_TIERS,
+            index=OPENAI_SERVICE_TIERS.index(current),
+            format_func=lambda tier: SERVICE_TIER_LABELS_SV.get(tier, tier),
+            key=f"service_tier_{workload_id}",
+            label_visibility="collapsed",
+        )
+        factor = service_tier_price_factor(ctx.repo_root, model, choice) if model else None
+        col_price.markdown(f"Pris mot standard: **{_price_factor_label(factor, choice)}**")
+        choices[workload_id] = choice
+
+    if st.button("Spara nivåer", type="primary"):
+        changed = _apply_service_tier_choices(manifest, choices)
+        if changed:
+            _guard_manifest_or_stop(manifest)
+            write_json(man_path, manifest)
+            _flash("success", "Sparat nivå för: " + ", ".join(changed))
+        else:
+            _flash("info", "Inga nivåer ändrades.")
+        st.rerun()
+
+    if unwired:
+        st.markdown("#### Följer den globala nivån")
+        st.caption(
+            "Koden för de här posterna skickar ingen egen nivå. De får `OPENAI_SERVICE_TIER` "
+            "eller `default`, och ett `serviceTier` i manifestet skulle inte märkas."
+        )
+        st.dataframe(unwired, width="stretch", hide_index=True)
 
 
 def _render_manifest_json(ctx: BackofficeContext, man_path, manifest: dict[str, Any]) -> None:
@@ -1137,6 +1240,7 @@ def render(ctx: BackofficeContext) -> None:
             "Repair / budget / timeout",
             "Per-tier policy",
             "Övriga route-modeller",
+            "Nivå (Fast/standard)",
             "Workloads",
             "Modellatlas",
             "manifest.json",
@@ -1162,6 +1266,8 @@ def render(ctx: BackofficeContext) -> None:
         _render_per_tier_briefing(manifest)
     elif models_part == "Övriga route-modeller":
         _render_other_route_models(man_path, manifest)
+    elif models_part == "Nivå (Fast/standard)":
+        _render_service_tiers(ctx, man_path, manifest)
     elif models_part == "Workloads":
         _render_workloads(manifest)
     elif models_part == "Modellatlas":

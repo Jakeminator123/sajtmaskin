@@ -242,7 +242,8 @@ Under delarna finns rutan «Bara en sida, som utkastet» (2026-12-10, Jakobs id�
 med koordinatorns förval): urkryssad gäller byggarens Auto. Ikryssad skickas
 `start.onePage: true`, sparas i `extra_data.quickStart.onePage` och når första
 bygget som byggarens eget strikta sidantal 1 (`pageCountHint`), med ruttplanens
-regler för strikt sidantal; planen säger då att alla delar blir avsnitt på en
+regler för strikt sidantal; rutan vinner över ett sidantal som begäran redan
+har med sig; planen säger då att alla delar blir avsnitt på en
 sida.
 Medan byggaren öppnas visar sidan en överlämning med planen och att första
 versionen är en ren startpunkt. Källa: `src/lib/kostnadsfri/alina-plan.ts`.
