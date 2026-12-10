@@ -1,5 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { describeQuickEditHardError, patchEngineChatFile, quickEditChatFiles } from "./engine-files-patch";
+import {
+  describeQuickEditHardError,
+  patchEngineChatFile,
+  QUICK_EDIT_BUILD_IN_PROGRESS_MESSAGE,
+  quickEditChatFiles,
+} from "./engine-files-patch";
 
 type FetchCall = { url: string; method: string; body: Record<string, unknown> | null };
 
@@ -274,6 +279,29 @@ describe("engine-files-patch · Fast Edit Lane", () => {
       expect(result.ok).toBe(true);
       expect(calledQuickEdit()).toBe(false);
       expect(calledFilesPatch()).toBe(true);
+    });
+
+    it("shows the calm build-in-progress text, never the bare token, when the in-place save meets a running build", async () => {
+      vi.stubEnv("NEXT_PUBLIC_SAJTMASKIN_QUICK_EDIT", "");
+      stubFetch((call) => {
+        if (call.url.endsWith("/files") && call.method === "PATCH") {
+          // The chat lock's own 409 body (`chatGenerationLockFailureResponse("held")`).
+          return jsonResponse({
+            error: "generation_in_progress", reason: "generation_in_progress",
+            message: "En generation pågår redan för den här sajten. Vänta tills den är klar.", chatId: "chat_1",
+          }, 409);
+        }
+        throw new Error(`Unexpected fetch: ${call.method} ${call.url}`);
+      });
+
+      const result = await patchEngineChatFile({
+        chatId: "chat_1",
+        versionId: "ver_3",
+        fileName: "app/page.tsx",
+        content: "next",
+      });
+
+      expect(result).toEqual({ ok: false, error: QUICK_EDIT_BUILD_IN_PROGRESS_MESSAGE });
     });
 
     it("returns the new minor versionId and preview metadata on quick-edit success", async () => {

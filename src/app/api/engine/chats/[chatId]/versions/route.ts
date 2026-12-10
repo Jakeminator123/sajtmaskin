@@ -20,6 +20,10 @@ import {
 } from "@/lib/db/services/version-errors";
 import { previewUrlField } from "@/lib/api/preview-url-contract";
 import { transientDbResponseIfRetryable } from "@/lib/api/transient-db-response";
+import {
+  chatGenerationLockFailureResponse,
+  withChatWriteLock,
+} from "@/lib/gen/stream/generation-lock";
 import { readRunStatusForChat } from "@/lib/logging/run-status-reader";
 import { readAll } from "@/lib/logging/event-bus";
 import { selectVersionStatus } from "@/lib/logging/event-bus-projection";
@@ -472,7 +476,10 @@ export async function POST(req: Request, ctx: { params: Promise<{ chatId: string
     // not stranded generation output — the browser resume-verify lane must not
     // auto-promote them (they follow the manual verify/publish flow). Same
     // nullable edit_kind column as "quick_edit"/"imported_repo".
-    const { version: restoredVersion } = await addAssistantMessageAndCreateDraftVersion(
+    // A build running in this chat saves its version from its old base, so a
+    // restore saved now would not be the newest version: same gate and 409 as
+    // every writer that is not a build.
+    const restored = await withChatWriteLock(engineChat.id, () => addAssistantMessageAndCreateDraftVersion(
       engineChat.id,
       action === "rollback"
         ? `Rolled back to snapshot from version ${versionToRestore.version_number}.`
@@ -491,10 +498,13 @@ export async function POST(req: Request, ctx: { params: Promise<{ chatId: string
             ? versionToRestore.selected_dossier_env_keys
             : null,
       },
-    );
+    ));
+    if (restored.status === "held") {
+      return chatGenerationLockFailureResponse("held", { chatId: engineChat.id });
+    }
     return NextResponse.json({
       success: true,
-      versionId: restoredVersion.id,
+      versionId: restored.value.version.id,
       ...previewUrlField(null),
     });
   } catch (err) {
