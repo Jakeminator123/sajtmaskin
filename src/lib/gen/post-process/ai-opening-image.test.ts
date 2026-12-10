@@ -29,6 +29,7 @@ import {
   AI_OPENING_IMAGE_UPLOAD_TIMEOUT_MS,
   buildOpeningImagePrompt,
   createOpeningAiImage,
+  createOpeningAiImageSession,
   estimateOpeningImageCostMicroUsd,
   MAX_AI_OPENING_IMAGES_PER_BUILD,
   openingImageFormat,
@@ -179,6 +180,115 @@ it("makes no image when the budget is zero or cannot be read", async () => {
   mocks.spent.mockRejectedValue(new Error("db down"));
   await expect(createOpeningAiImage({ chatId: "c", imageGenerations: true })!(request)).resolves.toBeNull();
   expect(mocks.generate).not.toHaveBeenCalled();
+  warn.mockRestore();
+});
+
+// BILD 2 B: one creator per build, shared by the prefetched image and finalize.
+const prefetchRequest = { ...request, style: "photo" as const, reason: "missing-photo" as const };
+const newSession = (signal?: AbortSignal) => createOpeningAiImageSession({ chatId: "c", imageGenerations: true, signal })!;
+
+it("is off for the prefetch too unless the flag, the switch, the chat and the keys are there", () => {
+  expect(createOpeningAiImageSession({ chatId: "c", imageGenerations: true })).toBeDefined();
+  expect(createOpeningAiImageSession({ chatId: "c", imageGenerations: false })).toBeUndefined();
+  expect(createOpeningAiImageSession({ imageGenerations: true })).toBeUndefined();
+  mocks.features.aiOpeningImage = false;
+  expect(createOpeningAiImageSession({ chatId: "c", imageGenerations: true })).toBeUndefined();
+});
+
+it("hands finalize the prefetched image for the same subject and format, made once", async () => {
+  const session = newSession();
+  session.prefetch(Promise.resolve(prefetchRequest));
+  await expect(session.generate({ ...prefetchRequest, width: 1600, avoid: "people, crowds" })).resolves.toEqual({
+    url: expect.stringContaining("/ai-images/oppning-"), query: request.subject,
+  });
+  expect(mocks.generate).toHaveBeenCalledOnce();
+  await session.settle();
+  expect(mocks.record).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+    phase: "image", meta: expect.objectContaining({ delivered: true, prefetched: true }),
+  }));
+  expect(mocks.record.mock.calls[0][0]).not.toHaveProperty("ok");
+});
+
+it("logs a prefetched image finalize never took as unused: in the site's cap, not in the price", async () => {
+  const session = newSession();
+  session.prefetch(Promise.resolve(prefetchRequest));
+  await session.settle();
+  expect(mocks.generate).toHaveBeenCalledOnce();
+  expect(mocks.record).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+    phase: "image", chatId: "c", usage: { inputTokens: 80, outputTokens: 158 },
+    ok: false, errorCode: "opening_image_unused",
+    meta: expect.objectContaining({ delivered: false, prefetched: true }),
+  }));
+  await session.settle();
+  expect(mocks.record).toHaveBeenCalledOnce();
+});
+
+it("logs nothing at the end when there was no prefetched image or finalize took it", async () => {
+  const plain = newSession();
+  await plain.settle();
+  plain.prefetch(Promise.resolve(null));
+  await plain.settle();
+  expect(mocks.generate).not.toHaveBeenCalled();
+  expect(mocks.record).not.toHaveBeenCalled();
+});
+
+it("makes finalize's own image when the request differs from the prefetch, both under the same two-image cap", async () => {
+  const session = newSession();
+  session.prefetch(Promise.resolve(prefetchRequest));
+  const portrait = { ...prefetchRequest, width: 375, height: 500 };
+  await expect(session.generate(portrait)).resolves.not.toBeNull();
+  await expect(session.generate({ ...prefetchRequest, subject: "Annat motiv" })).resolves.toBeNull();
+  expect(mocks.generate).toHaveBeenCalledTimes(2);
+  expect(mocks.generate.mock.calls.map(([, call]) => call.format)).toEqual(["landscape", "portrait"]);
+  await session.settle();
+  expect(mocks.record.mock.calls.map(([row]) => row.errorCode ?? "delivered").sort()).toEqual(["delivered", "opening_image_unused"]);
+});
+
+it("reserves the prefetched image in the site's budget before finalize asks for another", async () => {
+  const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+  mocks.spent.mockResolvedValue(1_500_000 - 60_000);
+  const session = newSession();
+  session.prefetch(Promise.resolve(prefetchRequest));
+  await expect(session.generate({ ...prefetchRequest, width: 800, height: 800 })).resolves.toBeNull();
+  expect(mocks.generate).toHaveBeenCalledOnce();
+  expect(mocks.spent).toHaveBeenCalledOnce();
+  warn.mockRestore();
+});
+
+it("lets a finalize that comes before the prefetch's decision wait for it instead of ordering its own", async () => {
+  let decide!: (next: typeof prefetchRequest | null) => void;
+  const session = newSession();
+  session.prefetch(new Promise((resolve) => { decide = resolve; }));
+  const asked = session.generate(prefetchRequest);
+  await Promise.resolve();
+  expect(mocks.generate).not.toHaveBeenCalled();
+  decide(prefetchRequest);
+  await expect(asked).resolves.not.toBeNull();
+  expect(mocks.generate).toHaveBeenCalledOnce();
+});
+
+it("gives finalize its own image when the prefetch decided against one", async () => {
+  const session = newSession();
+  session.prefetch(Promise.resolve(null));
+  await expect(session.generate(prefetchRequest)).resolves.not.toBeNull();
+  expect(mocks.generate).toHaveBeenCalledOnce();
+  expect(mocks.record.mock.calls[0][0].meta).not.toHaveProperty("prefetched");
+});
+
+it("stops the image call and the upload when the build is stopped", async () => {
+  const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+  const build = new AbortController();
+  const session = newSession(build.signal);
+  session.prefetch(Promise.resolve(prefetchRequest));
+  await session.settle();
+  const imageSignal = mocks.generate.mock.calls[0][1].signal as AbortSignal;
+  const uploadSignal = mocks.put.mock.calls[0][2].abortSignal as AbortSignal;
+  expect([imageSignal.aborted, uploadSignal.aborted]).toEqual([false, false]);
+  build.abort();
+  expect([imageSignal.aborted, uploadSignal.aborted]).toEqual([true, true]);
+  // A build already stopped orders nothing more.
+  await expect(session.generate({ ...prefetchRequest, width: 375, height: 500 })).resolves.toBeNull();
+  expect(mocks.generate).toHaveBeenCalledOnce();
   warn.mockRestore();
 });
 

@@ -8,6 +8,8 @@ import { getCompositionRecipeTools, type RecipeDiscoveryTrace } from "@/lib/gen/
 import type { CodeFile } from "@/lib/gen/parser";
 import { createGenerationPipeline, type PipelineOptions } from "@/lib/gen/engine";
 import { getAgentTools } from "@/lib/gen/agent-tools";
+import { startOpeningImagePrefetch } from "@/lib/gen/post-process/opening-image-prefetch";
+import { trackGenerationWork } from "@/lib/gen/stream/generation-work";
 import { resolvePhaseThinking } from "@/lib/models/phase-routing";
 import type { CanonicalModelId } from "@/lib/models/catalog";
 import {
@@ -78,58 +80,78 @@ export function createOwnEnginePipelineAndGenerationStream(
   // Finalization stores the summary the user opted to see.
   const accumulatedThinkingRef: { current: string | null } = { current: null };
   input.onGenerationStarted?.();
-  const pipelineStream = createGenerationPipeline({
-    prompt: input.pipeline.prompt,
-    systemPrompt: input.pipeline.systemPrompt,
-    model: input.pipeline.model,
-    thinking: generatorThinking.thinking,
-    showReasoningSummary,
-    reasoningEffort: generatorThinking.reasoningEffort,
-    reasoningMode: generatorThinking.reasoningMode,
-    abortSignal: input.pipeline.abortSignal,
-    tools,
-    maxSteps: input.pipeline.maxSteps ?? 4,
-    chatHistory: input.pipeline.chatHistory,
-    referenceAttachments: input.pipeline.referenceAttachments,
-    maxTokens: input.pipeline.maxTokens,
-    meta: {
-      chatId: input.chatId,
-      versionId: input.targetVersionId ?? undefined,
-      modelId: input.engineModel,
-    },
-    onAccumulatedThinking: (thinkingText) => {
-      accumulatedThinkingRef.current = thinkingText;
-    },
-  });
-  return createOwnEngineGenerationStream({
-    onConfirmedNoArtifact: input.onConfirmedNoArtifact,
-    onCompleted: input.onCompleted,
-    requestDeadlineEpochMs: input.requestDeadlineEpochMs,
+  // BILD 2 B: when the plan already knows the opening's subject, its AI image
+  // runs alongside the code generation instead of inside finalize.
+  const openingAiImageSession = startOpeningImagePrefetch({
     chatId: input.chatId,
-    pipelineStream,
-    abortSignal: input.pipeline.abortSignal,
-    meta: { ...input.meta, thinking: showReasoningSummary, ...(discovery && { recipeDiscovery: discovery }) },
-    engineModel: input.engineModel,
-    optimizedMessage: input.optimizedMessage,
-    rawPrompt: input.rawPrompt,
-    engineIntent: input.engineIntent,
-    generationInput: input.generationInput,
+    imageGenerations: input.generationInput.imageGenerations,
     buildSpec: input.generationInput.buildSpec,
-    routePlan: input.generationInput.routePlan,
-    orchestrationContract: input.generationInput.orchestrationContract,
-    resolvedScaffold: input.generationInput.resolvedScaffold,
-    urlMap: input.urlMap,
-    commitCredits: input.commitCredits,
-    previousFiles: input.previousFiles,
-    previousVersionId: input.previousVersionId,
-    previousFilesRevision: input.previousFilesRevision,
-    previousSelectedDossierEnvKeys: input.previousSelectedDossierEnvKeys,
-    lineageHash: input.generationInput.lineageHash,
-    targetVersionId: input.targetVersionId,
-    lifecycleParentVersionId: input.lifecycleParentVersionId,
-    f3PriorToolOnlyRounds: input.f3PriorToolOnlyRounds,
-    f3PriorSuggestedProviders: input.f3PriorSuggestedProviders,
-    f3PriorRequestedEnvKeys: input.f3PriorRequestedEnvKeys,
-    accumulatedThinkingRef,
+    originalPrompt: input.rawPrompt ?? input.optimizedMessage,
+    isFollowUp: input.generationInput.buildSpec?.generationMode === "followUp" || Boolean(input.previousFiles?.length),
+    isRepair: Boolean(input.targetVersionId),
+    signal: input.pipeline.abortSignal,
   });
+  try {
+    const pipelineStream = createGenerationPipeline({
+      prompt: input.pipeline.prompt,
+      systemPrompt: input.pipeline.systemPrompt,
+      model: input.pipeline.model,
+      thinking: generatorThinking.thinking,
+      showReasoningSummary,
+      reasoningEffort: generatorThinking.reasoningEffort,
+      reasoningMode: generatorThinking.reasoningMode,
+      abortSignal: input.pipeline.abortSignal,
+      tools,
+      maxSteps: input.pipeline.maxSteps ?? 4,
+      chatHistory: input.pipeline.chatHistory,
+      referenceAttachments: input.pipeline.referenceAttachments,
+      maxTokens: input.pipeline.maxTokens,
+      meta: {
+        chatId: input.chatId,
+        versionId: input.targetVersionId ?? undefined,
+        modelId: input.engineModel,
+      },
+      onAccumulatedThinking: (thinkingText) => {
+        accumulatedThinkingRef.current = thinkingText;
+      },
+    });
+    return createOwnEngineGenerationStream({
+      onConfirmedNoArtifact: input.onConfirmedNoArtifact,
+      onCompleted: input.onCompleted,
+      requestDeadlineEpochMs: input.requestDeadlineEpochMs,
+      chatId: input.chatId,
+      pipelineStream,
+      abortSignal: input.pipeline.abortSignal,
+      meta: { ...input.meta, thinking: showReasoningSummary, ...(discovery && { recipeDiscovery: discovery }) },
+      engineModel: input.engineModel,
+      optimizedMessage: input.optimizedMessage,
+      rawPrompt: input.rawPrompt,
+      engineIntent: input.engineIntent,
+      generationInput: input.generationInput,
+      buildSpec: input.generationInput.buildSpec,
+      routePlan: input.generationInput.routePlan,
+      orchestrationContract: input.generationInput.orchestrationContract,
+      resolvedScaffold: input.generationInput.resolvedScaffold,
+      urlMap: input.urlMap,
+      commitCredits: input.commitCredits,
+      previousFiles: input.previousFiles,
+      previousVersionId: input.previousVersionId,
+      previousFilesRevision: input.previousFilesRevision,
+      previousSelectedDossierEnvKeys: input.previousSelectedDossierEnvKeys,
+      lineageHash: input.generationInput.lineageHash,
+      targetVersionId: input.targetVersionId,
+      lifecycleParentVersionId: input.lifecycleParentVersionId,
+      f3PriorToolOnlyRounds: input.f3PriorToolOnlyRounds,
+      f3PriorSuggestedProviders: input.f3PriorSuggestedProviders,
+      f3PriorRequestedEnvKeys: input.f3PriorRequestedEnvKeys,
+      accumulatedThinkingRef,
+      ...(openingAiImageSession && { openingAiImageSession }),
+    });
+  } catch (error) {
+    // The stream settles the image when its run ends. A build that never got
+    // that far would leave a paid image without a cost row, outside the cap:
+    // it is logged unused once it lands, and the build stays alive until then.
+    if (openingAiImageSession) void trackGenerationWork(() => openingAiImageSession.settle());
+    throw error;
+  }
 }

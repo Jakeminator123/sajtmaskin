@@ -442,6 +442,65 @@ describe("createOwnEngineGenerationStream (golden SSE)", () => {
     expect(finalizeArg.accumulatedThinking).toBe("I picked the hero scaffold because…");
   });
 
+  describe("BILD 2 B: the opening image started with the code", () => {
+    const streamParams = (chatId: string, payload: string) => ({
+      chatId,
+      pipelineStream: pipelineStreamFromSsePayload(payload),
+      meta: {
+        modelId: "gpt-5.4", modelTier: "pro", buildProfileId: "default", buildProfileLabel: "Default",
+        enginePath: "own-engine", thinking: false,
+      },
+      engineModel: "gpt-5.4",
+      requestDeadlineEpochMs: 1_700_000_900_000,
+      optimizedMessage: "build me a page",
+      engineIntent: "website" as const,
+      buildSpec: {
+        buildIntent: "website", generationMode: "init", changeScope: "redesign", scaffoldId: null,
+        routePlanSummary: "prompt:one-page:/", stylePack: "brand-led", qualityTarget: "standard", stage: "design",
+        verificationPolicy: "standard", contextPolicy: "normal", referenceCategories: ["marketing-sites"],
+        forbiddenPatterns: ["leave_bracket_placeholders"],
+        tokenBudgets: { scaffoldChars: 48_000, refsChars: 24_000, systemContextChars: 96_000 },
+      } as Parameters<typeof createOwnEngineGenerationStream>[0]["buildSpec"],
+      routePlan: null,
+      resolvedScaffold: null,
+      urlMap: {},
+      commitCredits,
+    });
+    const done = formatSSEEvent("content", { text: "code" }) + formatSSEEvent("done", { promptTokens: 1, completionTokens: 1 });
+
+    it("hands finalize the build's creator and settles the image once the run has ended", async () => {
+      let finishSettle!: () => void;
+      const settle = vi.fn(() => new Promise<void>((resolve) => { finishSettle = resolve; }));
+      const session = { generate: vi.fn(), prefetch: vi.fn(), settle };
+      const executionFinished = vi.fn();
+      await runWithGenerationWork(async (completion) => {
+        const out = createOwnEngineGenerationStream({ ...streamParams("chat_prefetch", done), openingAiImageSession: session });
+        await collectSseEvents(out);
+        expect(finalizeAndSaveVersionMock.mock.calls[0]?.[0].openingAiImage).toBe(session.generate);
+        await vi.waitFor(() => expect(settle).toHaveBeenCalledOnce());
+        const execution = completion()!.then(executionFinished);
+        await new Promise((resolve) => setTimeout(resolve, 0));
+        expect(executionFinished).not.toHaveBeenCalled();
+        finishSettle();
+        await execution;
+        expect(executionFinished).toHaveBeenCalledOnce();
+      });
+    });
+
+    it("settles the image also when finalize fails", async () => {
+      finalizeAndSaveVersionMock.mockRejectedValue(new Error("finalize failed"));
+      const session = { generate: vi.fn(), prefetch: vi.fn(), settle: vi.fn(async () => {}) };
+      await collectSseEventsUntilError(createOwnEngineGenerationStream({ ...streamParams("chat_prefetch_fail", done), openingAiImageSession: session }))
+        .catch(() => undefined);
+      await vi.waitFor(() => expect(session.settle).toHaveBeenCalledOnce());
+    });
+
+    it("leaves a build without a prefetched image exactly as before", async () => {
+      await collectSseEvents(createOwnEngineGenerationStream(streamParams("chat_no_prefetch", done)));
+      expect(finalizeAndSaveVersionMock.mock.calls[0]?.[0]).not.toHaveProperty("openingAiImage");
+    });
+  });
+
   it("turns tool-only suggestIntegration output into explicit awaiting input", async () => {
     const EmptyGenerationError = (await import("@/lib/gen/stream/finalize-version"))
       .EmptyGenerationError;

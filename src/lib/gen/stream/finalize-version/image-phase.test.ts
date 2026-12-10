@@ -40,3 +40,15 @@ it("hands the image step an AI image when the switch is on", async () => {
   await runDeepImageMaterialization({ content: "<main />", maxReplacements: 4, chatId: "c", imageGenerations: true });
   expect(mocks.materializeImages.mock.calls[0][1].aiOpeningImage).toBeTypeOf("function");
 });
+
+// BILD 2 B: the build's creator with its prefetched image replaces this step's own.
+it("hands the image step the build's prefetching creator when there is one", async () => {
+  const openingAiImage = vi.fn();
+  await runDeepImageMaterialization({ content: "<main />", maxReplacements: 4, chatId: "c", imageGenerations: true, openingAiImage });
+  expect(mocks.materializeImages.mock.calls[0][1].aiOpeningImage).toBe(openingAiImage);
+});
+
+it("never uses the prefetching creator when the switch is off", async () => {
+  await runDeepImageMaterialization({ content: "<main />", maxReplacements: 4, chatId: "c", imageGenerations: false, openingAiImage: vi.fn() });
+  expect(mocks.materializeImages.mock.calls[0][1]).not.toHaveProperty("aiOpeningImage");
+});

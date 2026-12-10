@@ -2,7 +2,8 @@ import type { BuildSpec } from "@/lib/gen/build-spec";
 import type { CodeFile } from "@/lib/gen/parser";
 import { homepagePhotoScope } from "@/lib/gen/post-process/homepage-photo-scope";
 import { materializeImages, type MaterializeResult } from "@/lib/gen/post-process/image-materializer";
-import { createOpeningAiImage } from "@/lib/gen/post-process/ai-opening-image";
+import { createOpeningAiImage, type OpeningAiImage } from "@/lib/gen/post-process/ai-opening-image";
+import { openingSubjectSource } from "@/lib/gen/post-process/opening-image-prefetch";
 import { addGalleryPhotoCredits } from "@/lib/gen/post-process/gallery-photo-literals";
 import {
   addStockPhotoCredits,
@@ -32,15 +33,18 @@ export async function runDeepImageMaterialization(params: {
   /** The customer's «AI-bilder» switch for this build. Absent means off. */
   imageGenerations?: boolean;
   chatId?: string;
+  /**
+   * BILD 2 B: the build's image creator when its opening image was started
+   * with the code generation. Absent: this step makes its own, as before.
+   */
+  openingAiImage?: OpeningAiImage;
 }) {
   const { content, buildSpec, previousFiles, originalPrompt, maxReplacements } = params;
-  const aiOpeningImage = createOpeningAiImage({ chatId: params.chatId, imageGenerations: params.imageGenerations });
+  const aiOpeningImage = (params.imageGenerations === true ? params.openingAiImage : undefined) ??
+    createOpeningAiImage({ chatId: params.chatId, imageGenerations: params.imageGenerations });
   const openingImage = buildSpec?.designPlan?.imagery?.opening;
   const homepageFiles = homepagePhotoScope(content, previousFiles);
-  const requestOpening = (buildSpec?.changeScope !== "copy" && buildSpec?.designPlan?.composition?.direction === "image-led") ||
-    buildSpec?.designPlan?.sectionDecisions.some((decision) => decision.aspect === "imagery" && decision.action === "change" &&
-      decision.description === openingImage?.requestedSubject &&
-      (!decision.route || decision.route === "/") && originalPrompt?.includes(decision.evidence));
+  const requestOpening = openingSubjectSource(buildSpec, originalPrompt) !== null;
   const activeOpening = openingImage && (requestOpening ? openingImage : { ...openingImage, requestedSubject: null });
   const customerPhotoUrls = new Set(buildSpec?.designPlan?.assets.flatMap(({ url }) => url ? [url] : []));
   const candidates = ensureRequestedOpeningPhoto(

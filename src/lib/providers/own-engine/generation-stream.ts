@@ -10,6 +10,7 @@ import {
 } from "@/lib/gen/stream/finalize-version";
 import type { BuildSpec } from "@/lib/gen/build-spec";
 import type { GenerationFinalizeInput } from "@/lib/gen/generation-input-package";
+import type { OpeningAiImageSession } from "@/lib/gen/post-process/ai-opening-image";
 import type { OrchestrationContract } from "@/lib/gen/orchestration-contract";
 import { finalizeOrHandleEmptyGeneration } from "@/lib/gen/stream/shared-own-engine-helpers";
 import type { ChangeNotAppliedError, CustomerFormReplacementScopeError } from "@/lib/gen/stream/finalize-version/errors";
@@ -203,6 +204,11 @@ export interface GenerationStreamParams {
    * the assistant message so the chain-of-thought survives a page refresh.
    */
   accumulatedThinkingRef?: { current: string | null };
+  /**
+   * BILD 2 B: the opening image started with the code generation. Finalize
+   * takes it; at the end of the run an image nobody took is logged unused.
+   */
+  openingAiImageSession?: OpeningAiImageSession;
 }
 
 export function createOwnEngineGenerationStream(
@@ -236,6 +242,7 @@ export function createOwnEngineGenerationStream(
     f3PriorRequestedEnvKeys,
     accumulatedThinkingRef,
     requestDeadlineEpochMs,
+    openingAiImageSession,
   } = params;
 
   const engineStartedAt = Date.now();
@@ -256,7 +263,7 @@ export function createOwnEngineGenerationStream(
       pipelineReader.cancel().catch(() => {});
     },
     async start(controller) {
-      return trackGenerationWork(async () => {
+      const run = trackGenerationWork(async () => {
       const enc = new TextEncoder();
       let sseBuffer = "";
       let accumulatedContent = "";
@@ -811,6 +818,7 @@ export function createOwnEngineGenerationStream(
         originalPrompt: rawPrompt ?? optimizedMessage,
         buildIntent: engineIntent,
         generationInput,
+        ...(openingAiImageSession && { openingAiImage: openingAiImageSession.generate }),
         buildSpec,
         routePlan,
         orchestrationContract,
@@ -1240,6 +1248,13 @@ export function createOwnEngineGenerationStream(
         safeClose();
       }
       });
+      // BILD 2 B: whatever way the run ends, a prefetched opening image that
+      // finalize did not take is logged unused. Tracked, so the platform keeps
+      // the invocation alive until the image has settled.
+      if (openingAiImageSession) {
+        void trackGenerationWork(() => run.catch(() => {}).then(() => openingAiImageSession.settle()));
+      }
+      return run;
     },
   });
 }

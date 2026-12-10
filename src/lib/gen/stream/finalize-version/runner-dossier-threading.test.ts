@@ -208,7 +208,16 @@ describe("decided generation input → finalize", () => {
       for (const imageGenerations of [false, undefined, true]) {
         await expect(run(decidedInput({ imageGenerations }))).rejects.toBe(stop);
         expect(prepare.mock.calls.at(-1)?.[0].imageGenerations).toBe(imageGenerations === true);
+        expect(prepare.mock.calls.at(-1)?.[0]).not.toHaveProperty("openingAiImage");
       }
+      // BILD 2 B: the build's prefetching creator reaches the finalize's image step.
+      const openingAiImage = vi.fn();
+      await expect(finalizeAndSaveVersion({
+        accumulatedContent: "<main>Generated</main>", chatId: "decided-ai-image", model: "gpt-5.4",
+        resolvedScaffold: null, urlMap: {}, startedAt: Date.now(), runAutofix: false,
+        generationInput: decidedInput({ imageGenerations: true }), openingAiImage,
+      })).rejects.toBe(stop);
+      expect(prepare.mock.calls.at(-1)?.[0].openingAiImage).toBe(openingAiImage);
     } finally {
       prepare.mockRestore();
     }
