@@ -27,7 +27,7 @@ const QUICK_START_URL = "/api/kostnadsfri/quick-start";
 
 /** Shown when a start was handed back after the send did not get going. */
 export const QUICK_START_RETRY_MESSAGE =
-  "Det första bygget kom inte i gång. Utkastet finns kvar.";
+  "Det första bygget kom inte i gång. Skissen finns kvar.";
 export const QUICK_START_RETRY_LABEL = "Försök igen";
 /** One retry on screen at a time; leaving the chat or the builder removes it. */
 export const QUICK_START_RETRY_TOAST_ID = "sajtmaskin-quick-start-retry";

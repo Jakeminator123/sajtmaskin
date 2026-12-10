@@ -37,12 +37,12 @@ p:last-child{margin:0;color:#555}
 
 const goneHtml = page(
   "Länken fungerar inte längre",
-  "Sajtförslaget som länken pekade på har gått ut eller tagits bort.",
-  "Vill du se förslaget igen? Svara på mejlet du fick, så skickar vi en ny länk.",
+  "Skissen som länken pekade på har gått ut eller tagits bort.",
+  "Vill du se skissen igen? Svara på mejlet du fick, så skickar vi en ny länk.",
 );
 const unavailableHtml = page(
-  "Sajtförslaget kunde inte öppnas just nu",
-  "Något gick fel hos oss när vi skulle hämta förslaget.",
+  "Skissen kunde inte öppnas just nu",
+  "Något gick fel hos oss när vi skulle hämta skissen.",
   "Prova länken igen om en liten stund. Fungerar den fortfarande inte kan du svara på mejlet, så hjälper vi dig.",
 );
 

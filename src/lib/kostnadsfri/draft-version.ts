@@ -18,5 +18,5 @@ export const KOSTNADSFRI_DRAFT_EDIT_KIND = "kostnadsfri_draft";
 export const KOSTNADSFRI_DRAFT_NEEDS_BUILD = {
   error: "draft_needs_first_build",
   reason: "draft_needs_first_build",
-  message: "Utkastet är en förlaga och kan inte repareras eller få integrationer. Be först om en första version av sajten.",
+  message: "Skissen är en förlaga och kan inte repareras eller få integrationer. Be först om en första version av sajten.",
 } as const;

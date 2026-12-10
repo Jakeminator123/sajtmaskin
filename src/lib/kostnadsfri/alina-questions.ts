@@ -405,10 +405,10 @@ export function buildAlinaIntro(site: QuickSite, options?: AlinaStartOptions): A
   const place = isThemed(site) && site.place ? oneLine(site.place, 40) : null;
   // Greeted by first name (H30 PR B), she names the company in the draft line instead.
   const firstName = options?.personal ? options.contactFirstName : undefined;
-  // Says at once what the greyed page is: a first draft of their site, from the register.
+  // Says at once what the greyed page is: a first sketch of their site, from the register.
   const draft = firstName
-    ? `Jag har gjort ett första utkast till sajten för ${brand} utifrån registret`
-    : "Jag har gjort ett första utkast till er sajt utifrån registret";
+    ? `Jag har gjort en första skiss till sajten för ${brand} utifrån registret`
+    : "Jag har gjort en första skiss till er sajt utifrån registret";
   const known = categoryLabel && place
     ? `${draft}: ${categoryLabel} i ${place}.`
     : categoryLabel
@@ -534,9 +534,12 @@ export function alinaQuestionCountText(count: number, free: boolean, personal?: 
 /** Alina's last line once the questions are done (the panel shows it, the scene may say it). */
 export const ALINA_CLOSING_LINES = {
   /** No free change left: the builder opens, nothing is built by itself. */
-  open: "Tack. Utkastet öppnas i byggaren, där ni kan fortsätta.",
-  /** Every question skipped, or none asked. */
-  asIs: "Då bygger jag vidare på utkastet som det är och gör en första riktig version åt er.",
+  open: "Tack. Skissen öppnas i byggaren, där ni kan fortsätta.",
+  /**
+   * Every question skipped, or none asked. The build starts from scratch with the
+   * sketch as a reference (`draft-version.ts`), so it never says it builds on it.
+   */
+  asIs: "Då gör jag en första riktig version åt er, med skissen som förlaga.",
   answered: "Tack, nu vet jag vad jag ska bygga vidare på. Jag gör en första riktig version av sajten åt er.",
 } as const;
 

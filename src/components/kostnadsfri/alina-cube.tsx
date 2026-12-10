@@ -503,7 +503,7 @@ export function DraftLookPicker({ looks, disabled = false }: { looks: AlinaDraft
   return (
     <div role="group" aria-labelledby={headingId} aria-describedby={hintId} data-testid="draft-looks" className="flex flex-col gap-1.5">
       <p id={headingId} className="text-sm font-medium text-zinc-100">
-        Utkastets utseende
+        Skissens utseende
       </p>
       <div className="grid grid-cols-6 gap-1.5">
         {looks.options.map((option) => {
@@ -523,7 +523,7 @@ export function DraftLookPicker({ looks, disabled = false }: { looks: AlinaDraft
               onClick={() => looks.onPick(option.look)}
             >
               <LookThumb look={option.look} colours={option.colours} />
-              <span className="sr-only">{`${draftLookName(option.look)}${option.look === looks.own ? ", utkastets eget" : ""}`}</span>
+              <span className="sr-only">{`${draftLookName(option.look)}${option.look === looks.own ? ", skissens eget" : ""}`}</span>
               <span aria-hidden="true">{DRAFT_LAYOUTS[draftLookLayout(option.look)].label}</span>
             </button>
           );
@@ -568,7 +568,7 @@ function StyleSide({
           onClick={() => onStyle(undefined)}
         >
           <span>
-            <span className="block font-medium">Som utkastet</span>
+            <span className="block font-medium">Som skissen</span>
             <span className="block text-xs text-zinc-400 lg:max-2xl:hidden">Färgerna och tonen bakom korten</span>
           </span>
           <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-brand-teal/15 px-2 py-0.5 text-[0.6875rem] font-medium text-brand-teal">
@@ -690,11 +690,11 @@ function firstBuildText(remaining: number): string {
   if (left >= 3) return "Det första bygget ingår utan kostnad. Efter det har ni två fria ändringar kvar.";
   if (left === 2) return "Det första bygget ingår utan kostnad. Efter det har ni en fri ändring kvar.";
   if (left === 1) return "Det första bygget ingår utan kostnad och använder den sista fria ändringen.";
-  return "De fria ändringarna är redan använda, så bygget startar inte av sig självt. Utkastet öppnas i byggaren, där ni kan fortsätta.";
+  return "De fria ändringarna är redan använda, så bygget startar inte av sig självt. Skissen öppnas i byggaren, där ni kan fortsätta.";
 }
 
 export const ALINA_BLUEPRINT_LINE =
-  "Utkastet bakom korten är en ritning, inte den färdiga sajten. Den byggs från grunden med era svar och de här delarna.";
+  "Skissen bakom korten är en ritning, inte den färdiga sajten. Sajten byggs från grunden med era svar och de här delarna.";
 
 /** Shown while some question is still open and a build will start: it can start all the same. */
 export const ALINA_OPEN_LINE = "Svara i den ordning ni vill. Det ni lämnar tomt väljer jag, och ni kan bygga när ni är redo.";
@@ -717,8 +717,10 @@ function Handoff({
     answered > 0
       ? `${answered === 1 ? "Ert svar" : `Era ${answered === 2 ? "två" : "tre"} svar`} följer med till byggaren`
       : "Uppgifterna ur registret följer med till byggaren",
-    parts ? `Sajten får ${parts}` : "Utkastets färger och ton följer med som förlaga",
-    ...(lookLabel ? [`Utkastet följer med i utseendet ${lookLabel.toLocaleLowerCase("sv-SE")}`] : []),
+    parts ? `Sajten får ${parts}` : "Skissens färger och ton följer med som förlaga",
+    // The build gets the chosen look's colours and its top as a described reference,
+    // never the sketch's markup (`campaign-first-build.ts`, `draftLines`).
+    ...(lookLabel ? [`Färgerna och toppen i utseendet ${lookLabel.toLocaleLowerCase("sv-SE")} följer med som förlaga`] : []),
     ...(styleLabel ? [`Stilen blir ${styleLabel.toLocaleLowerCase("sv-SE")}`] : []),
   ];
   return (
@@ -802,7 +804,7 @@ export function AlinaCube({
   onOnePage?: (onePage: boolean) => void;
   /** The draft's looks, for a themed draft (`draft-look.ts`). Shown on the style side. */
   looks?: AlinaDraftLooks;
-  /** Shown again after «Titta på utkastet först»: take focus, do not re-announce the log. */
+  /** Shown again after «Titta på skissen först»: take focus, do not re-announce the log. */
   returning?: boolean;
   /**
    * Alina's scene says her lines aloud (H30 PR B): the page's state offered
@@ -1077,7 +1079,7 @@ export function AlinaCube({
                 </button>
                 {!building ? (
                   <button type="button" className={quiet} onClick={onPeek}>
-                    Titta på utkastet först
+                    Titta på skissen först
                   </button>
                 ) : null}
               </div>
@@ -1086,7 +1088,7 @@ export function AlinaCube({
         >
           <div className="flex shrink-0 flex-col gap-1.5 lg:w-80">
             <h2 id={planHeadingId} className="text-base font-semibold text-zinc-50">
-              {free ? "Så byggs sajten" : "Utkastet öppnas i byggaren"}
+              {free ? "Så byggs sajten" : "Skissen öppnas i byggaren"}
             </h2>
             {free ? <p className="text-sm text-zinc-300">{ALINA_BLUEPRINT_LINE}</p> : null}
           </div>

@@ -69,7 +69,7 @@ export const homepageHeroCopy = {
 export const homepageTrustPoints = [
   {
     title: "Du får en riktig hemsida",
-    body: "Ett utkast du kan titta på, ändra och publicera — inte en statisk skiss.",
+    body: "Ett utkast med riktig kod som du kan titta på, ändra och publicera.",
   },
   {
     title: "Egen domän går att koppla",
@@ -243,7 +243,7 @@ export const landingJourneySteps = [
     number: "03",
     scenePosition: 2,
     title: "Se ett första utkast",
-    description: "Du får en riktig hemsida att titta på — inte en statisk skiss.",
+    description: "Du får en riktig hemsida med kod att titta på och ändra i.",
     bullets: ["Förhandsgranska direkt", "Be om ändringar i vanlig text"],
   },
   {

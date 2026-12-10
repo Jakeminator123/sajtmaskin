@@ -98,7 +98,7 @@ export async function openQuickBuilder(input: Input) {
     const live = page && readQuickDemo(page);
     const draft = live || (page && readQuickDemoForReentry(page));
     if (!draft || !acceptsQuickKey(page, draft, input.viewKey, "view")) {
-      throw new QuickBuilderUnavailable(403, "Sajtförslaget är inte tillgängligt.");
+      throw new QuickBuilderUnavailable(403, "Skissen är inte tillgänglig.");
     }
     const signedSession =
       draft.demoUserId === input.userId &&
@@ -199,12 +199,12 @@ export async function openQuickBuilder(input: Input) {
       database: tx,
       modelTier: DEFAULT_MODEL_ID,
     });
-    // Alinas start (ägarbeslut 2026-12-08): utkastet är en referens, och bygget
+    // Alinas start (ägarbeslut 2026-12-08): skissen är en referens, och bygget
     // som följer är chattens första riktiga generering. Utan hennes svar är
-    // utkastet som förut ett importerat repo som kunden ändrar i.
+    // skissen som förut ett importerat repo som kunden ändrar i.
     const introduction = alinaStart
-      ? `Här är utkastet för ${site.companyName}. Det första bygget gör en riktig första version av sajten utifrån era svar. Se den som en ren startpunkt: säg sedan vad ni vill ändra, lägga till eller ta bort, så bygger vi vidare.`
-      : `Här är sajtförslaget för ${site.companyName}. Beskriv vad du vill ändra i designen, innehållet eller funktionerna – till exempel «lägg in vårt telefonnummer och vår e-post», «byt till blå färger» eller «skriv om rubriken».`;
+      ? `Här är skissen för ${site.companyName}. Det första bygget gör en riktig första version av sajten utifrån era svar. Se den som en ren startpunkt: säg sedan vad ni vill ändra, lägga till eller ta bort, så bygger vi vidare.`
+      : `Här är skissen för ${site.companyName}. Beskriv vad du vill ändra i designen, innehållet eller funktionerna – till exempel «lägg in vårt telefonnummer och vår e-post», «byt till blå färger» eller «skriv om rubriken».`;
     const { version } = await chatRepo.addAssistantMessageAndCreateDraftVersion(
       chat.id,
       introduction,

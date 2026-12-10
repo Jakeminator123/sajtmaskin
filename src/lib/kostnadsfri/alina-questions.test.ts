@@ -213,17 +213,17 @@ describe("buildAlinaIntro", () => {
     expect(intro.lines.length).toBeLessThanOrEqual(2);
   });
 
-  it("säger i varje variant att det grå är ett första utkast till sajten", () => {
+  it("säger i varje variant att det grå är en första skiss till sajten", () => {
     const variants = [
       themed(),
       themed({ place: undefined }),
       photo,
     ];
     for (const site of variants) {
-      expect(buildAlinaIntro(site).lines[1]).toMatch(/^Jag har gjort ett första utkast till er sajt utifrån registret/);
+      expect(buildAlinaIntro(site).lines[1]).toMatch(/^Jag har gjort en första skiss till er sajt utifrån registret/);
     }
     expect(buildAlinaIntro(themed()).lines[1]).toBe(
-      "Jag har gjort ett första utkast till er sajt utifrån registret: Snickeri & inredning i Umeå.",
+      "Jag har gjort en första skiss till er sajt utifrån registret: Snickeri & inredning i Umeå.",
     );
   });
 
@@ -373,17 +373,17 @@ describe("alinaContactFirstName", () => {
 });
 
 describe("Alinas personliga hälsning (H30 PR B)", () => {
-  it("hälsar med förnamnet och nämner företaget i utkastraden", () => {
+  it("hälsar med förnamnet och nämner företaget i skissraden", () => {
     const start = buildAlinaStart(themed(), { personal: true, contactFirstName: "Jakob" });
     expect(start.personal).toBe(true);
     expect(start.intro.lines).toEqual([
       "Hej Jakob, jag är Alina.",
-      "Jag har gjort ett första utkast till sajten för Norrlands Snickeri utifrån registret: Snickeri & inredning i Umeå.",
+      "Jag har gjort en första skiss till sajten för Norrlands Snickeri utifrån registret: Snickeri & inredning i Umeå.",
     ]);
     expect(buildAlinaIntro(themed({ place: undefined, category: "" }), { personal: true, contactFirstName: "Jakob" }).lines[1])
-      .toBe("Jag har gjort ett första utkast till sajten för Norrlands Snickeri utifrån registret.");
+      .toBe("Jag har gjort en första skiss till sajten för Norrlands Snickeri utifrån registret.");
     expect(buildAlinaIntro(themed({ category: "" }), { personal: true, contactFirstName: "Jakob" }).lines[1])
-      .toBe("Jag har gjort ett första utkast till sajten för Norrlands Snickeri utifrån registret, där ni finns i Umeå.");
+      .toBe("Jag har gjort en första skiss till sajten för Norrlands Snickeri utifrån registret, där ni finns i Umeå.");
   });
 
   it("behåller dagens rader när förnamnet saknas, och utan personal", () => {
@@ -392,7 +392,7 @@ describe("Alinas personliga hälsning (H30 PR B)", () => {
     expect(plain).not.toHaveProperty("personal");
     expect(plain.intro.lines).toEqual([
       "Hej Norrlands Snickeri, jag är Alina.",
-      "Jag har gjort ett första utkast till er sajt utifrån registret: Snickeri & inredning i Umeå.",
+      "Jag har gjort en första skiss till er sajt utifrån registret: Snickeri & inredning i Umeå.",
     ]);
   });
 
@@ -418,8 +418,10 @@ describe("Alinas personliga hälsning (H30 PR B)", () => {
   });
 
   it("delar avslutsrepliken oförändrad", () => {
-    expect(alinaClosingLine(false, true)).toBe("Tack. Utkastet öppnas i byggaren, där ni kan fortsätta.");
-    expect(alinaClosingLine(true, false)).toBe("Då bygger jag vidare på utkastet som det är och gör en första riktig version åt er.");
+    expect(alinaClosingLine(false, true)).toBe("Tack. Skissen öppnas i byggaren, där ni kan fortsätta.");
+    // Felsyftning 1 (2026-12-10): the build never builds on the sketch, it uses it as a reference.
+    expect(alinaClosingLine(true, false)).toBe("Då gör jag en första riktig version åt er, med skissen som förlaga.");
+    expect(alinaClosingLine(true, false)).not.toMatch(/bygger jag vidare/);
     expect(alinaClosingLine(true, true)).toBe("Tack, nu vet jag vad jag ska bygga vidare på. Jag gör en första riktig version av sajten åt er.");
     expect(Object.values(ALINA_CLOSING_LINES)).toHaveLength(3);
   });

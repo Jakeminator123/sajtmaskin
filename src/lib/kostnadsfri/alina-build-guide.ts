@@ -53,14 +53,14 @@ const SECTION_TIP_MAX = 2;
 export const ALINA_BUILD_GOAL_PROMPT = "Vad ska sajten hjälpa er med först?";
 
 /**
- * Kortets huvud medan första bygget pågår. Förhandsvisningen visar utkastet
+ * Kortets huvud medan första bygget pågår. Förhandsvisningen visar skissen
  * som version 1 under nästan hela bygget, så kortet säger att det är ritningen
  * och ungefär hur länge det tar. Tiden är mätt: 6–8,5 minuter från klick till
  * färdigt bygge, median 7,8 (30 byggen 2026-12-09). Ändras byggtiden märkbart
  * ska texten följa med. Högst två rader i kortets huvud, så att målfrågans
  * val syns utan rullning.
  */
-export const ALINA_BUILD_WAIT_NOTE = "Bilden är utkastet. Den riktiga sajten byggs nu, 6–8 minuter.";
+export const ALINA_BUILD_WAIT_NOTE = "Bilden är skissen. Den riktiga sajten byggs nu, 6–8 minuter.";
 
 type Copy = { title: string; text: string };
 
