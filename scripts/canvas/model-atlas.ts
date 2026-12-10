@@ -463,11 +463,15 @@ function extraTasks(root: string, workloads: Workload[]): Task[] {
       layer: "tools",
       title: "Skapa en beställd video",
       explanation:
-        "Mediebanken startar Runway efter att användaren har bekräftat priset och startbilden.",
+        "Mediebanken startar Runway efter att användaren har valt modell och bekräftat priset. Startbilden är valfri utom för Gen-4 Turbo.",
       kind: "model",
-      source: "VIDEO_GENERATION_MODEL",
-      paths: [video, "src/lib/media/video-generation-provider.ts"],
-      route: route(sourceLiteral(root, video, "VIDEO_GENERATION_MODEL")),
+      source: "VIDEO_GENERATION_TEXT_MODEL",
+      paths: [video, "src/lib/media/video-generation-provider.ts", "src/lib/media/video-generation-cost.ts"],
+      route: route(
+        sourceLiteral(root, video, "VIDEO_GENERATION_TEXT_MODEL"),
+        undefined,
+        [sourceLiteral(root, video, "VIDEO_GENERATION_IMAGE_MODEL"), "gen4.5"].filter((id): id is string => Boolean(id)),
+      ),
     });
   const operations: [string, Layer, string, string, string][] = [
     [

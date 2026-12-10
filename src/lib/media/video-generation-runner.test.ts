@@ -41,7 +41,7 @@ function claim(status: "pending" | "processing", taskId: string | null = null, p
   return {
     job: {
       id: "job", status, user_id: "owner", project_id: "site",
-      source_url: "https://owner.example/source.png", prompt: "Move",
+      source_url: "https://owner.example/source.png", prompt: "Move", model: "gen4_turbo",
       provider_task_id: taskId, created_at: new Date(), poll_failures: pollFailures,
     },
     leaseId: "lease",
@@ -67,12 +67,25 @@ describe("video generation worker", () => {
     const results = await Promise.all([advanceVideoGeneration("job"), advanceVideoGeneration("job")]);
     expect(results.some((result) => result !== null && result >= 5_000)).toBe(true);
     expect(mocks.submitRunwayVideo).toHaveBeenCalledExactlyOnceWith("test-api", {
-      prompt: "Move", sourceUrl: "https://owner.example/source.png",
+      model: "gen4_turbo", prompt: "Move", sourceUrl: "https://owner.example/source.png",
     });
     expect(mocks.deferVideoGeneration.mock.calls).toEqual([
       [pending, expect.any(Number), { providerTaskId: "runway-task" }],
       [pending, expect.any(Number), { providerTaskId: "runway-task" }],
     ]);
+  });
+
+  it("submits a stored text-to-video order with its paid model and no start image", async () => {
+    const pending = claim("pending");
+    const textOnly = { ...pending, job: { ...pending.job, source_url: null, model: "veo3.1_fast" } };
+    mocks.claimVideoGeneration.mockResolvedValueOnce(textOnly);
+    await advanceVideoGeneration("job");
+    expect(mocks.submitRunwayVideo).toHaveBeenCalledExactlyOnceWith("test-api", {
+      model: "veo3.1_fast", prompt: "Move", sourceUrl: null,
+    });
+    expect(mocks.deferVideoGeneration).toHaveBeenCalledExactlyOnceWith(
+      textOnly, expect.any(Number), { providerTaskId: "runway-task" },
+    );
   });
 
   it("starts and finishes background polling without an owner polling the job", async () => {

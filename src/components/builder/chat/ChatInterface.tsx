@@ -20,7 +20,6 @@ import {
 import { MediaDrawer } from "@/components/media/media-drawer";
 import { VideoGenerationPanel } from "@/components/media/video-generation-panel";
 import { resolveVideoGenerationIntent, type VideoGenerationIntent } from "@/lib/media/video-generation-intent";
-import { VIDEO_FROM_TEXT_ENABLED } from "@/lib/media/video-generation-contract";
 import { BUILDER_VIDEO_DRAFT_EVENT, resumeVideoInsertion, type BuilderVideoDraft } from "@/lib/media/video-builder-action";
 import { TextUploader } from "@/components/media/text-uploader";
 import { Button } from "@/components/ui/button";
@@ -1368,9 +1367,7 @@ export function ChatInterface({
     ? {
         tone: "agent" as const,
         label: "Skapa video",
-        hint: VIDEO_FROM_TEXT_ENABLED
-          ? "Godkänn priset för videon. En startbild är valfri."
-          : "Välj startbild och godkänn priset för videon.",
+        hint: "Välj modell och godkänn priset för videon. En startbild är valfri.",
       }
     : unselectedSourcePageUrl(input, sourceSelection?.source)
     ? { tone: "agent" as const, label: "Läser en webbsida", hint: "Välj det textstycke eller den bild du vill använda." }

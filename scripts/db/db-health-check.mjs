@@ -393,7 +393,7 @@ const EXPECTED_INDEXES_WITH_COLUMNS = {
 const EXPECTED_REQUIRED_COLUMNS = {
   video_generation_jobs: [
     "id", "user_id", "project_id", "request_id", "source_media_id", "source_url",
-    "prompt", "status", "credits", "provider_cost_ore", "billable_ore",
+    "prompt", "model", "status", "credits", "provider_cost_ore", "billable_ore",
     "provider_task_id", "result_media_id", "error", "lease_id", "lease_until",
     "next_check_at", "poll_failures", "created_at",
   ],
