@@ -71,6 +71,24 @@ describe("runCampaignFirstBuildPhase", () => {
     expect(result?.context).toContain("design reference, not code");
   });
 
+  it("hands the brief's interpretation on, so the handler makes no interpretation call of its own", async () => {
+    const raw = { requested: [{ capability: "booking", evidence: "Boka" }] };
+    briefMock.mockResolvedValueOnce({
+      brief: { projectTitle: "Norrtälje Snickeri & Bygg" }, modelUsed: "fixture-model", trace: {} as never,
+      interpretationCandidate: raw,
+    });
+
+    const { result } = await run();
+
+    expect(result?.interpretationCandidate).toBe(raw);
+  });
+
+  it("leaves the candidate out when the brief has none (keyword and shadow)", async () => {
+    const { result } = await run();
+
+    expect(result).not.toHaveProperty("interpretationCandidate");
+  });
+
   it("offers the brief a scaffold's design directions, as the ordinary first generation does", async () => {
     const { parsedMeta } = await run();
 

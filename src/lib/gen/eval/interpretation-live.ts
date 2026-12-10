@@ -15,6 +15,12 @@
  * - `today` (en körning): `shadow`, dagens väg (v1 + ord) avgör och skuggan
  *   loggar `[interpretation] diff`. Ger diffen mot i dag och dagens kostnad.
  *
+ * Ett kampanjfall (`campaign`) går kampanjens väg vid första bygget: briefen
+ * får serverns kontext och samma förfrågan som `campaign-first-build-phase.ts`
+ * bygger (`campaign-brief-request.ts`), och tolkningen grundas i kundens
+ * meddelande. Står fler matchningspunkter på `shadow` i processens miljö
+ * samlas varje `[interpretation] diff` per punkt (`pointDiffs`).
+ *
  * Kostnaden fångas i processen (`observeLlmUsage` och skuggans loggrad) och
  * prissätts med `calculateModelCost`. DB-nycklarna tas bort ur processen under
  * lanen, så `recordLlmUsage` aldrig skriver rader.
@@ -31,7 +37,8 @@ import {
 } from "./interpretation-live-cases";
 
 export type LiveSide = "interpretation" | "today";
-export type LiveStep = "brief" | "interpretation" | "shadow" | "other";
+/** `starter`: the separate starter call of a shadow brief (PR-7), not billed like `shadow`. */
+export type LiveStep = "brief" | "interpretation" | "shadow" | "starter" | "other";
 
 export const THREE_D_CAPABILITY_IDS: readonly string[] = ["visual-3d", "physics-3d", "spatial-canvas"];
 export const MATCH_CAPABILITY_DETECTION_ENV = "SAJTMASKIN_MATCH_CAPABILITY_DETECTION";
@@ -53,7 +60,7 @@ export interface LiveUsageEntry {
 }
 
 export interface LiveWarning {
-  kind: "brief" | "intent" | "shadow";
+  kind: "brief" | "intent" | "shadow" | "starter";
   /** Error name only (`TimeoutError`, `AbortError`, …), never a message. */
   reason: string;
 }
@@ -73,6 +80,8 @@ export interface LiveDecision {
 }
 
 export interface LiveShadowDiff {
+  /** The match point the diff line names; `capabilityDetection` when absent. */
+  point?: string;
   source: string | null;
   keywordOnly: string[];
   interpretationOnly: string[];
@@ -94,7 +103,10 @@ export interface LiveTurnOutcome {
   variantId: string | null;
   /** `[orchestrate] capability_intent`: whether today's path had a grounded interpretation. */
   todayIntent: "llm" | "fallback" | null;
+  /** `capabilityDetection`'s diff (the last one of the turn). */
   shadowDiff: LiveShadowDiff | null;
+  /** Every `[interpretation] diff` line of the turn, all points, in order. */
+  pointDiffs?: LiveShadowDiff[];
   usage: LiveUsageEntry[];
   warnings: LiveWarning[];
   wallMs: number;
@@ -306,7 +318,7 @@ function round(value: number, digits = 4): number {
 
 export function unitCostUsd(outcome: LiveTurnOutcome, { includeShadow = true } = {}): number {
   return sum(outcome.usage
-    .filter(({ step }) => includeShadow || step !== "shadow")
+    .filter(({ step }) => includeShadow || (step !== "shadow" && step !== "starter"))
     .map(({ costUsd }) => costUsd ?? 0));
 }
 
@@ -326,7 +338,7 @@ export function summarizeInterpretationLiveMetrics(
   const average = (values: number[]) => values.length ? round(sum(values) / values.length) : null;
   const perRun = (side: LiveSide, mode: "init" | "followUp", includeShadow: boolean) =>
     average(pick(side, mode).map(({ outcome }) => unitCostUsd(outcome, { includeShadow })));
-  const byStep: Record<LiveStep, number> = { brief: 0, interpretation: 0, shadow: 0, other: 0 };
+  const byStep: Record<LiveStep, number> = { brief: 0, interpretation: 0, shadow: 0, starter: 0, other: 0 };
   for (const { outcome } of results) {
     for (const { step, costUsd } of outcome.usage) byStep[step] += costUsd ?? 0;
   }
@@ -342,8 +354,10 @@ export function summarizeInterpretationLiveMetrics(
   return {
     timeouts: {
       interpretation: sum(pick("interpretation").map(({ outcome }) => outcome.warnings.filter(isTimeout).length)),
-      today: sum(pick("today").map(({ outcome }) => outcome.warnings.filter((warning) => warning.kind !== "shadow" && isTimeout(warning)).length)),
+      today: sum(pick("today").map(({ outcome }) => outcome.warnings
+        .filter((warning) => warning.kind !== "shadow" && warning.kind !== "starter" && isTimeout(warning)).length)),
       shadow: sum(pick("today").map(({ outcome }) => outcome.warnings.filter((warning) => warning.kind === "shadow" && isTimeout(warning)).length)),
+      starterShadow: sum(pick("today").map(({ outcome }) => outcome.warnings.filter((warning) => warning.kind === "starter" && isTimeout(warning)).length)),
     },
     errors: results.filter(({ outcome }) => outcome.error).map(({ caseId, side, run, outcome }) => ({ caseId, side, run, error: outcome.error })),
     latencyMs: {
@@ -401,7 +415,10 @@ function caseReport(
     presentDossiers: liveCase.presentDossiers ?? [],
     failures,
     runs: runs.map(unit),
-    today: today ? { ...unit(today), todayIntent: today.outcome.todayIntent, shadowDiff: today.outcome.shadowDiff } : null,
+    today: today ? {
+      ...unit(today), todayIntent: today.outcome.todayIntent, shadowDiff: today.outcome.shadowDiff,
+      pointDiffs: today.outcome.pointDiffs ?? [],
+    } : null,
     endToEndDiff: todayReached && firstReached ? {
       todayOnly: [...todayReached].filter((id) => !firstReached.has(id)).sort(),
       interpretationOnly: [...firstReached].filter((id) => !todayReached.has(id)).sort(),
@@ -594,6 +611,7 @@ interface TurnCapture {
   shadowUsage: Record<string, unknown>[];
   warnings: LiveWarning[];
   shadowDiff: LiveShadowDiff | null;
+  pointDiffs: LiveShadowDiff[];
   todayIntent: "llm" | "fallback" | null;
 }
 
@@ -612,6 +630,7 @@ function readShadowDiff(payload: unknown): LiveShadowDiff | null {
   if (!payload || typeof payload !== "object") return null;
   const value = payload as Record<string, unknown>;
   return {
+    point: typeof value.point === "string" ? value.point : "capabilityDetection",
     source: typeof value.source === "string" ? value.source : null,
     keywordOnly: idList(value.keywordOnly),
     interpretationOnly: idList(value.interpretationOnly),
@@ -630,9 +649,15 @@ function patchConsoleForCapture(storage: AsyncLocalStorage<TurnCapture>, verbose
     if (!store) return false;
     const [label, payload] = args;
     if (level === "info") {
-      if (label === "[interpretation] diff") store.shadowDiff = readShadowDiff(payload);
+      if (label === "[interpretation] diff") {
+        const diff = readShadowDiff(payload);
+        if (diff) store.pointDiffs.push(diff);
+        if (diff?.point === "capabilityDetection") store.shadowDiff = diff;
+      }
       else if (label === "[customer-intent] shadow usage (not billed)" && payload && typeof payload === "object") {
         store.shadowUsage.push(payload as Record<string, unknown>);
+      } else if (label === "[brief-starter] shadow usage (not billed)" && payload && typeof payload === "object") {
+        store.shadowUsage.push({ ...payload as Record<string, unknown>, step: "starter" });
       } else if (label === "[orchestrate] capability_intent" && payload && typeof payload === "object") {
         const intent = (payload as { intent?: unknown }).intent;
         store.todayIntent = intent === "llm" || intent === "fallback" ? intent : null;
@@ -641,6 +666,8 @@ function patchConsoleForCapture(storage: AsyncLocalStorage<TurnCapture>, verbose
       store.warnings.push({ kind: "intent", reason: warningReason(payload) });
     } else if (label === "[customer-intent] Shadow interpretation unavailable:") {
       store.warnings.push({ kind: "shadow", reason: warningReason(payload) });
+    } else if (label === "[brief-starter] Separate starter unavailable:" || label === "[interpretation] starter shadow skipped:") {
+      store.warnings.push({ kind: "starter", reason: warningReason(payload) });
     } else if (label === "[server-auto-brief] Generation failed:") {
       store.warnings.push({ kind: "brief", reason: warningReason(payload, { message: true }) });
     }
@@ -716,6 +743,9 @@ export async function createRealInterpretationTurnRunner(
     { detectFollowUpCapabilities },
     { mergeDossierIdCapabilities },
     { getDossierById },
+    { prepareCampaignBriefRequest },
+    { buildCampaignFirstBuildContext },
+    { parseChatRequestMeta },
   ] = await Promise.all([
     import("@/lib/builder/site-brief-generation"),
     import("@/lib/builder/customer-intent"),
@@ -726,6 +756,9 @@ export async function createRealInterpretationTurnRunner(
     import("@/lib/builder/follow-up-capability-detection"),
     import("@/lib/builder/dossier-id-request"),
     import("../dossiers"),
+    import("@/lib/api/engine/chats/chat-message-stream/campaign-brief-request"),
+    import("@/lib/kostnadsfri/campaign-first-build"),
+    import("@/lib/api/engine/chats/parse-chat-request-meta"),
   ]);
   const storage = new AsyncLocalStorage<TurnCapture>();
   const stopObserving = observeLlmUsage((record) => storage.getStore()?.records.push(record));
@@ -734,25 +767,40 @@ export async function createRealInterpretationTurnRunner(
     calculateModelCost(model, { cacheWriteTokens: null, ...usage })?.costUsd ?? null;
 
   const runTurn: LiveTurnRunner = (liveCase, side) => {
-    const capture: TurnCapture = { records: [], shadowUsage: [], warnings: [], shadowDiff: null, todayIntent: null };
+    const capture: TurnCapture = {
+      records: [], shadowUsage: [], warnings: [], shadowDiff: null, pointDiffs: [], todayIntent: null,
+    };
     return storage.run(capture, async () => {
       const startedAt = Date.now();
       const prompt = liveCase.prompt;
       const followUp = liveCase.mode === "followUp";
-      const presentFiles = followUp ? interpretationLivePresentFiles(liveCase.presentDossiers) : undefined;
+      const presentFiles = followUp
+        ? liveCase.presentFiles ?? interpretationLivePresentFiles(liveCase.presentDossiers)
+        : undefined;
       let candidate: { value: unknown; source: "brief" | "intent" } | undefined;
       const onInterpretation = (value: unknown) => {
         candidate = { value, source: "intent" };
       };
       let error: string | null = null;
+      let orchestrationPrompt = prompt;
       let base: Awaited<ReturnType<typeof resolveOrchestrationBase>> | null = null;
       try {
         let brief: Record<string, unknown> | null = null;
         let customerIntent: Awaited<ReturnType<typeof tryGenerateCustomerIntent>> = null;
+        // The campaign's first build: the brief reads the server's context too,
+        // the interpretation stays grounded in the customer's message.
+        const campaign = !followUp && liveCase.campaign ? prepareCampaignBriefRequest({
+          message: prompt,
+          context: buildCampaignFirstBuildContext(liveCase.campaign),
+          style: liveCase.campaign.style,
+          parsedMeta: parseChatRequestMeta({ buildIntent: "website" }),
+        }).request : null;
+        orchestrationPrompt = campaign?.prompt ?? prompt;
         if (!followUp) {
           const generated = await tryGenerateServerAutoBrief({
-            prompt, originalCustomerPrompt: prompt, imageGenerations: false,
-            signal: createServerAutoBriefSignal(), allowExpansion: true,
+            ...(campaign ?? { prompt, originalCustomerPrompt: prompt, allowExpansion: true }),
+            imageGenerations: false,
+            signal: createServerAutoBriefSignal(),
             ...(liveCase.auditContext && { auditContext: liveCase.auditContext }),
           });
           brief = generated?.brief ?? null;
@@ -777,7 +825,7 @@ export async function createRealInterpretationTurnRunner(
           (id) => getDossierById(id)?.capability ?? null,
         );
         base = await resolveOrchestrationBase({
-          prompt, rawPrompt: prompt, originalCustomerPrompt: prompt,
+          prompt: orchestrationPrompt, rawPrompt: orchestrationPrompt, originalCustomerPrompt: prompt,
           buildIntent: "website", scaffoldMode: "auto", embeddingScaffoldMatch: false,
           generationMode: followUp ? "followUp" : "init",
           brief, customerIntent,
@@ -785,7 +833,8 @@ export async function createRealInterpretationTurnRunner(
           requestedDossierCapabilities: detection.capabilityIds,
           requestedCapabilityTiers: detection.tierByCapability,
           ...(followUp && presentFiles && {
-            previousFilePaths: presentFiles, previousFilesCount: presentFiles.length, persistedScaffoldId: "landing-page",
+            previousFilePaths: presentFiles, previousFilesCount: presentFiles.length,
+            persistedScaffoldId: liveCase.persistedScaffoldId ?? "landing-page",
           }),
         }, { includeRemoteUiRecipes: false });
       } catch (caught) {
@@ -816,7 +865,8 @@ export async function createRealInterpretationTurnRunner(
           const inputTokens = numberOrNull(line.inputTokens);
           const outputTokens = numberOrNull(line.outputTokens);
           return {
-            step: "shadow" as const, model, inputTokens, cachedInputTokens: null, outputTokens,
+            step: line.step === "starter" ? "starter" as const : "shadow" as const,
+            model, inputTokens, cachedInputTokens: null, outputTokens,
             reasoningTokens: numberOrNull(line.reasoningTokens), durationMs: numberOrNull(line.durationMs), ok: true,
             costUsd: price(model, { inputTokens, cachedInputTokens: null, outputTokens }),
           };
@@ -834,6 +884,7 @@ export async function createRealInterpretationTurnRunner(
         variantId: base?.scaffoldVariantId ?? null,
         todayIntent: capture.todayIntent,
         shadowDiff: capture.shadowDiff,
+        pointDiffs: capture.pointDiffs,
         usage,
         warnings: capture.warnings,
         wallMs: Date.now() - startedAt,

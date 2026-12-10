@@ -9,7 +9,15 @@
  *
  * F1–F13 är planens uppföljningsfall. F14 (timeout) prövas offline i
  * `interpretation-live.test.ts` och i valideringens enhetstester, inte här.
+ *
+ * Ett fall med `campaign` är kampanjens första bygge efter Alinas frågor:
+ * `prompt` är kundens meddelande (`composeAlinaStartPrompt`), och evalen lägger
+ * serverns kontext och briefens förfrågan till som rutten gör
+ * (`prepareCampaignBriefRequest`).
  */
+import { composeAlinaStartPrompt } from "@/lib/kostnadsfri/alina-start-prompt";
+import type { CampaignFirstBuildInput } from "@/lib/kostnadsfri/campaign-first-build";
+import { prepareQuickSite } from "@/lib/kostnadsfri/quick-site";
 import { getAllDossiers } from "../dossiers/registry";
 import { resolveDossierFilePath } from "../dossiers/output-path";
 
@@ -50,9 +58,43 @@ export interface InterpretationLiveCase {
   prompt: string;
   /** Dossier ids built into the version a follow-up edits. */
   presentDossiers?: string[];
+  /** The version's own file paths (a recorded build); otherwise derived from `presentDossiers`. */
+  presentFiles?: string[];
   /** Sajtanalysens kontext (bara första bygget, F10). */
   auditContext?: string;
+  /** Kampanjens första bygge (bara `init`): inbjudans utkast, svar och stil. */
+  campaign?: CampaignFirstBuildInput;
+  /** The follow-up's scaffold; defaults to `landing-page`. */
+  persistedScaffoldId?: string;
   expect: InterpretationLiveExpectation;
+}
+
+/** A campaign first build whose message is composed as the quick start composes it. */
+export function campaignLiveCase(
+  liveCase: Omit<InterpretationLiveCase, "mode" | "prompt" | "campaign">,
+  campaign: CampaignFirstBuildInput,
+): InterpretationLiveCase {
+  return { ...liveCase, mode: "init", prompt: composeAlinaStartPrompt(campaign), campaign };
+}
+
+function inventedCampaign(): CampaignFirstBuildInput {
+  const site = prepareQuickSite({
+    companyName: "Granlunds Snickeri AB",
+    industry: "Bygg – Snickeri",
+    businessDescription: "Bolaget ska bedriva snickeriarbeten, köksrenoveringar och därmed förenlig verksamhet.",
+    city: "Härnösand",
+  });
+  if (!site) throw new Error("interpretation-live: the invented campaign draft could not be prepared");
+  return {
+    site,
+    facts: { companyName: site.companyName, industryLabel: "Bygg · Snickeri", place: "Härnösand" },
+    activity: "Bolaget ska bedriva snickeriarbeten, köksrenoveringar och därmed förenlig verksamhet.",
+    answers: [
+      { questionId: "action", position: 2, kind: "choice", choiceId: "offert", label: "Be om en offert" },
+      { questionId: "edge", position: 3, kind: "text", text: "Vi bygger kök på mått i eget snickeri" },
+    ],
+    sections: ["start", "tjanster", "offert", "kontakt"],
+  };
 }
 
 /** Every follow-up base has ordinary page files, so the turn is a real follow-up. */
@@ -207,4 +249,9 @@ export const INTERPRETATION_LIVE_CASES: readonly InterpretationLiveCase[] = [
   { id: "i23-address-only", mode: "init",
     prompt: "Elektriker i Västerås. Adress: Storgatan 1. Ring oss för offert.",
     expect: { forbidden: ["map-display", "contact-form"] } },
+
+  // Kampanjens första bygge (spår E:s 30 byggen gick den vägen): en offertförfrågan
+  // är ingen bokning, och ingen hård integration utan kundens ord.
+  campaignLiveCase({ id: "c1-campaign-quote", plan: "§7 S",
+    expect: { no3d: true, forbidden: ["booking", "ecommerce", "payments", "auth", "database"] } }, inventedCampaign()),
 ];
