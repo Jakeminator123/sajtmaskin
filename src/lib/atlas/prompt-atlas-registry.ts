@@ -253,7 +253,10 @@ export function findDynamicSection(title: string): DynamicSectionEntry | null {
   return DYNAMIC_SECTIONS.find(({ match }) => match.test(title.trim())) ?? null;
 }
 
-/** Rendered in `finalize-prompts.ts` before `buildDynamicContext`; need the customer interpretation. */
+/**
+ * Rendered in `finalize-prompts.ts` before `buildDynamicContext`; the atlas does
+ * not render them (`prompt-atlas.production.test.ts` lists them as intended differences).
+ */
 export const PRE_BLOCKS: ReadonlyArray<{ label: string; drivers: Driver[]; source: SourceRef }> = [
   { label: "Original customer order", drivers: ["kundens text"], source: { file: "src/lib/gen/orchestrate/finalize-prompts.ts", symbol: "## Original customer order" } },
   { label: "Kundintention (tolkningen)", drivers: ["kundens text", "kapabiliteter"], source: { file: "src/lib/gen/orchestrate/finalize-prompts.ts", symbol: "formatCustomerIntentForPrompt" } },
