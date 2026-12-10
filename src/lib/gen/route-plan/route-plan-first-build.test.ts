@@ -183,4 +183,19 @@ describe("first build: the suggestions reach the customer and Alina", () => {
     expect(receipt.outcomeSummary).toContain("«Bygg en ny sida på /tjanster»");
     expect(receipt.outcomeSummary).toContain("Sidförslag: Tjänster och utrustning (/tjanster): Beskriva");
   });
+
+  it("names a keyword-guessed suggestion in Swedish for the customer", () => {
+    // Measured 2026-12-10 on the mail link's path: no brief pages, so the
+    // suggestions were the route plan's guessed "Booking" and "Contact".
+    const receipt = buildTurnSummaryReceipt({
+      generationMode: "init",
+      files: [{ path: "app/page.tsx", content: "x" }],
+      plannedRoutes: [{ path: "/", name: "Home" }] as never,
+      suggestedPages: [
+        { path: "/booking", name: "Booking", summary: "", anchor: "booking" },
+        { path: "/contact", name: "Contact", summary: "", anchor: "contact" },
+      ],
+    });
+    expect(receipt.fallbackSummary).toContain("Förslag på fler sidor: Bokning (/booking) och Kontakt (/contact).");
+  });
 });

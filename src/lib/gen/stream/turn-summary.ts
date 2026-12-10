@@ -516,8 +516,12 @@ export function buildTurnSummaryReceipt(input: TurnSummaryInput): {
     if (dossiers.length > 0) sentences.push(`Den använder ${dossierPhrase}.`);
     // Ägarbeslut 2026-12-10: also after the model's own prose, so the customer
     // always sees which pages can be built next.
+    // A page guessed from keywords keeps the route plan's English name; the
+    // customer reads it in Swedish, like the page list above.
     const suggestions = formatSuggestedPagesForCustomer(
-      suggestedPages?.filter(({ path }) => !routePaths.includes(normalizeRoutePath(path))),
+      suggestedPages
+        ?.filter(({ path }) => !routePaths.includes(normalizeRoutePath(path)))
+        .map((page) => ({ ...page, name: swedishRouteName(page.name) })),
     );
     if (suggestions) {
       addOutcome(suggestions.sentence);
