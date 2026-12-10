@@ -77,6 +77,19 @@ function route(lane: OpenClawModelLane, reason: string): OpenClawModelRoute {
  */
 export const OPENCLAW_GUEST_ROUTE: OpenClawModelRoute = route("fast", "guest");
 
+/**
+ * OpenAI Fast (the chat's opt-in, `/v1/chat/completions/fast`) is for short
+ * answers only (Jakob 2026-12-10): a turn on the light lane. A turn routed to
+ * the balanced or strong model (code context, review, build, repair, a pasted
+ * file) or to Alina's own profile runs on the standard tier, as does every
+ * turn while routing is off. Fast costs twice the standard price that the
+ * customer markup is built on, and on the strong model that is the most
+ * expensive call Alina makes.
+ */
+export function openClawRouteAllowsFast(route: OpenClawModelRoute): boolean {
+  return route.lane === "fast";
+}
+
 let warnedUnknownRoutingFlag = false;
 
 /**

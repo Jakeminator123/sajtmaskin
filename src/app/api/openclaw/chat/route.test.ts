@@ -15,6 +15,7 @@ const mocks = vi.hoisted(() => ({
   buildContext: vi.fn(),
   validateMessages: vi.fn(),
   routingIntent: vi.fn(() => "general"),
+  modelRoute: vi.fn((): { lane: string; model: string; agentId?: string } => ({ lane: "primary", model: "test" })),
   admin: vi.fn(),
   studio: vi.fn(),
   admit: vi.fn(),
@@ -85,7 +86,7 @@ vi.mock("@/lib/openclaw/gateway-client", () => ({
 }));
 vi.mock("@/lib/openclaw/model-routing", async (original) => ({
   ...await original<typeof import("@/lib/openclaw/model-routing")>(),
-  resolveOpenClawModelRoute: () => ({ lane: "primary", model: "test" }),
+  resolveOpenClawModelRoute: () => mocks.modelRoute(),
 }));
 vi.mock("@/lib/openclaw/message-validation", async (importOriginal) => ({
   // Konstanterna (t.ex. OPENCLAW_CHAT_MAX_CONTENT_CHARS, som read-files.ts
@@ -614,12 +615,26 @@ describe("OpenAI Fast", () => {
 
   it("passes the opt-in for an owned builder chat, including before the first version exists", async () => {
     mocks.lookupChat.mockResolvedValue({ id: "my-chat" });
+    mocks.modelRoute.mockReturnValueOnce({ lane: "fast", model: "openclaw:sajtagenten-fast" });
     const res = await POST(request(JSON.stringify({
       messages: [{ role: "user", content: "hej" }], context: { chatId: "my-chat" }, fastMode: true,
     })));
     expect(res.status).toBe(200);
     expect(mocks.lookupChat).toHaveBeenCalledTimes(1);
     expect(mocks.gateway).toHaveBeenCalledWith(expect.objectContaining({ fastMode: true }));
+  });
+
+  // Jakob 2026-12-10: Fast är för korta småsvar. En tur som routas till den
+  // normala eller starka modellen (kod, granskning, bygge) går på standard
+  // även när kunden har slagit på Fast i chatten.
+  it.each(["balanced", "strong"])("sends a %s turn on the standard route despite the opt-in", async (lane) => {
+    mocks.lookupChat.mockResolvedValue({ id: "my-chat" });
+    mocks.modelRoute.mockReturnValueOnce({ lane, model: `openclaw:${lane}` });
+    const res = await POST(request(JSON.stringify({
+      messages: [{ role: "user", content: "Granska koden mot standarden" }], context: { chatId: "my-chat" }, fastMode: true,
+    })));
+    expect(res.status).toBe(200);
+    expect(mocks.gateway).toHaveBeenCalledWith(expect.objectContaining({ fastMode: false }));
   });
 });
 
