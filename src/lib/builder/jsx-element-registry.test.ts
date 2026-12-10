@@ -367,6 +367,42 @@ describe("riktiga fall från granskningens svep", () => {
     expect(matchCapturedElement(registry, { tag: "span", text: "/", className: "mx-2" })?.item.lineNumber).toBe(3);
   });
 
+  // Granskning 3 (G1): en källa med bara tecken får bara samma tecken, aldrig text med ord.
+  it("F7 Asperö: «{record.boat} · <time>» vinner inte över svarets `<p>{answer}</p>`", () => {
+    const registry = buildJsxElementRegistry([file("app/batstatus/page.tsx", [
+      '<p className="text-sm text-muted-foreground">{record.boat} · <time dateTime={latest.date}>{datum}</time></p>',
+      "<details>",
+      '  <summary className="link-focus flex min-h-14 list-none items-center">{question}</summary>',
+      '  <p className="pr-5 pb-5 text-sm leading-6 text-muted-foreground">{answer}</p>',
+      "</details>",
+    ])]);
+    const match = matchCapturedElement(registry, {
+      tag: "p", className: "pr-5 pb-5 text-sm leading-6 text-muted-foreground", text: "Ja, vi hämtar båten vid bryggan.",
+    });
+    expect(match?.item.lineNumber).toBe(4);
+  });
+
+  it("F7 olika tecken är inte samma text: «/» är inte «→»", () => {
+    const registry = buildJsxElementRegistry([file("components/crumbs.tsx", ['<span className="mx-2">/</span>'])]);
+    expect(matchCapturedElement(registry, { tag: "span", className: "mx-2", text: "→" })).toBeNull();
+  });
+
+  it("F7 ett tecken i sidan är inte en källtext med ord runt samma tecken", () => {
+    const registry = buildJsxElementRegistry([file("app/faq/page.tsx", ['<span className="eyebrow">Svar & frågor</span>'])]);
+    expect(matchCapturedElement(registry, { tag: "span", className: "eyebrow", text: "&" })).toBeNull();
+  });
+
+  it("F8 ett id som stämmer räcker när sidan inte ger klassen (svg)", () => {
+    const registry = buildJsxElementRegistry([file("components/logo.tsx", ['<svg id="logga" className="size-8 text-primary" viewBox="0 0 32 32">'])]);
+    expect(matchCapturedElement(registry, { tag: "svg", id: "logga", className: null, text: null })?.item.filePath)
+      .toBe("components/logo.tsx");
+  });
+
+  it("F10 fasta klasser efter ett uttryck i mallen står kvar", () => {
+    const [item] = buildJsxElementRegistry([file("components/card.tsx", ["<div className={`grid ${tone} gap-4 rounded-lg`}>Kort</div>"])]);
+    expect(item?.className).toBe("grid gap-4 rounded-lg");
+  });
+
   it("F7 tennisappen: tankstrecket i tidsraden pekar inte på sidomenyns span", () => {
     const registry = buildJsxElementRegistry([
       file("components/app-sidebar.tsx", ['<span className="font-medium">{current.label}</span>']),
