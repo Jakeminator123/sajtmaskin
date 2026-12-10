@@ -375,7 +375,7 @@ describe("openQuickBuilder transaction", () => {
       expect(storedExtra().quickDemo.site.look).toBe(own);
 
       const input = await readCampaignFirstBuildInput({ projectId: opened.marker.projectId, chatId: opened.marker.chatId });
-      if (!input) throw new Error("the first build reads the invitation's start");
+      if (!input || input === "unreadable_draft") throw new Error("the first build reads the invitation's start");
       expect(input.look).toBe(picked);
       const reference = buildCampaignFirstBuildContext(input);
       const palette = QUICK_THEMES[site.template].palettes[draftLookPalette(picked)];
