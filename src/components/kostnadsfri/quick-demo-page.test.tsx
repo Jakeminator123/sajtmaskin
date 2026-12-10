@@ -458,6 +458,20 @@ describe("QuickDemoPage med Alinas frågor (mejlets korta länk)", () => {
     expect(document.activeElement).toBe(screen.getByRole("button", { name: "Bygg vår sajt" }));
   });
 
+  it("kryssar ur «Bara en sida» när sidan kommer tillbaka från webbläsarens cache, som ritningen och stilen", async () => {
+    answerFlow({ remaining: 3, canStart: true, inBuilder: false });
+    render(<QuickDemoPage {...mailProps} />);
+    await screen.findByRole("heading", { name: alina.questions[0].prompt });
+    const panel = () => screen.getByRole("complementary", { name: "Alina, Sajtmaskins sajtagent" });
+    const onePage = () => within(panel()).getByRole("checkbox", { name: /Bara en sida, som utkastet/ }) as HTMLInputElement;
+    fireEvent.click(onePage());
+    expect(onePage().checked).toBe(true);
+
+    window.dispatchEvent(Object.assign(new Event("pageshow"), { persisted: true }));
+    await screen.findByRole("heading", { name: alina.questions[0].prompt });
+    await waitFor(() => expect(onePage().checked).toBe(false));
+  });
+
   it("visar omladdningskortet, inte frågorna, när tillståndet inte kan hämtas efter bakåtknappen", async () => {
     let fail = false;
     const fetchMock = vi.fn(async () => {
