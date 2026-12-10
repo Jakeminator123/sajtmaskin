@@ -8,7 +8,7 @@
 > Generator: `scripts/docs/generate-contract-docs.mjs`
 
 <!-- source-fingerprint: config/ai_models/manifest.json#qualityGateTiers sha256:35ec9a07b2bbf971 -->
-<!-- source-fingerprint: config/env-policy.json sha256:fa70143cb644bac4 -->
+<!-- source-fingerprint: config/env-policy.json sha256:1fe0052812358905 -->
 <!-- source-fingerprint: data/dossiers/{hard,soft}/*/manifest.json#env-policy sha256:362037f9dbc3de92 -->
 <!-- source-fingerprint: config/control-plane/*-registry.json sha256:b6ccfdbe3d93ffd8 -->
 
@@ -122,6 +122,8 @@ Only key names and policy metadata are emitted. Values and secret-like note text
 | `RESEND_API_KEY`                                     | `optional_runtime`     | `development`, `preview`, `production` | No            | No           |
 | `RUNWAY_API_KEY`                                     | `optional_runtime`     | `development`, `preview`, `production` | No            | No           |
 | `SAJTMASKIN_AI_OPENING_IMAGE`                        | `optional_runtime`     | `development`, `preview`, `production` | Yes           | No           |
+| `SAJTMASKIN_AI_OPENING_IMAGE_BUDGET_SEK`             | `optional_runtime`     | `development`, `preview`, `production` | Yes           | No           |
+| `SAJTMASKIN_AI_OPENING_IMAGE_QUALITY`                | `optional_runtime`     | `development`, `preview`, `production` | Yes           | No           |
 | `SAJTMASKIN_ASSIST_MODEL`                            | `optional_runtime`     | `development`, `preview`, `production` | No            | No           |
 | `SAJTMASKIN_AUTO_REPAIR_BUILD_ERROR`                 | `optional_runtime`     | `development`, `preview`, `production` | Yes           | No           |
 | `SAJTMASKIN_BLOCKING_ESLINT`                         | `optional_runtime`     | `development`, `preview`, `production` | Yes           | No           |

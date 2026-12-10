@@ -277,6 +277,10 @@ export const serverSchema = z.object({
   SAJTMASKIN_REFUSE_DOSSIER_STUBS: z.string().optional(),
   /** Etapp B1: AI-bild i öppningen när fotosökningen missar. Default off. Read via `FEATURES.aiOpeningImage`. */
   SAJTMASKIN_AI_OPENING_IMAGE: z.string().optional(),
+  /** Kvaliteten för byggets automatiska AI-bild: `low` eller `medium` (default). Read via `AI_OPENING_IMAGE_SETTINGS.quality`. */
+  SAJTMASKIN_AI_OPENING_IMAGE_QUALITY: z.string().optional(),
+  /** Tak i kronor (vår kostnad, före påslag) för automatiska AI-bilder per sajt. Default 15. Read via `AI_OPENING_IMAGE_SETTINGS.budgetOre`. */
+  SAJTMASKIN_AI_OPENING_IMAGE_BUDGET_SEK: z.string().optional(),
   /** Preview prewarm: default OFF. Requires preview-host base URL + API key (keyed lease HMAC); otherwise optional prewarm skips. Host ownership hides the skeleton/refuses WS, and the canonical subject cooldown survives boot failure. Deploy/verify host before app rollout or activation. Read via `FEATURES.previewPrewarm`. */
   SAJTMASKIN_PREVIEW_PREWARM: z.string().optional(),
   /** Static visual-QA heuristic on exportable files (no screenshot). Optional, default off. Read via `isVisualQAEnabled` in `src/lib/gen/verify/visual-qa.ts`. */

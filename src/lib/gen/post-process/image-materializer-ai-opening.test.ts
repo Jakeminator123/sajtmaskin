@@ -112,6 +112,83 @@ describe("AI image for the opening when the photo search misses", () => {
     expect(result.content).not.toContain(aiUrl);
   });
 
+  describe("a subject a stock photo cannot give (BILD 2)", () => {
+    const drawn = "Tecknad hamn med båtar";
+
+    it("asks for the AI image before the search, in the drawn style", async () => {
+      stubSearch([photo("harbor", "harbor boats")]);
+      const aiOpeningImage = vi.fn<OpeningAiImage>(async () => ({ url: aiUrl, query: drawn }));
+      const result = await materializeImages(slot, { openingImage: opening(drawn), aiOpeningImage });
+      expect(aiOpeningImage).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+        subject: drawn, style: "illustrated", reason: "preferred",
+      }));
+      expect(result.content).toContain(aiUrl);
+      expect(result.content).not.toContain("photo-harbor");
+      expect(vi.mocked(fetch).mock.calls.map(([url]) => new URL(String(url)).hostname)).not.toContain("api.unsplash.com");
+    });
+
+    it("keeps the found photo when no AI image comes back, and asks only once", async () => {
+      stubSearch([photo("harbor", "illustrated harbor boats")]);
+      const aiOpeningImage = vi.fn<OpeningAiImage>(async () => null);
+      const plan = opening("illustrated harbor boats");
+      const result = await materializeImages(slot.replace("&avoid=people", ""), { openingImage: plan, aiOpeningImage });
+      expect(aiOpeningImage).toHaveBeenCalledOnce();
+      expect(result.content).toContain("photo-harbor");
+    });
+
+    it("does not ask a second time when the preferred image failed and the search misses too", async () => {
+      stubSearch([]);
+      const aiOpeningImage = vi.fn<OpeningAiImage>(async () => null);
+      const result = await materializeImages(slot, { openingImage: opening(drawn), aiOpeningImage });
+      expect(aiOpeningImage).toHaveBeenCalledOnce();
+      expect(result.content).toContain(STOCK_PHOTO_FALLBACK);
+    });
+
+    it("waits for the search when the subject is an ordinary photo", async () => {
+      stubSearch([]);
+      const aiOpeningImage = vi.fn<OpeningAiImage>(async () => ({ url: aiUrl, query: "x" }));
+      await materializeImages(slot, { openingImage: opening(), aiOpeningImage });
+      expect(aiOpeningImage).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ style: "photo", reason: "missing-photo" }));
+    });
+
+    it("never replaces the customer's own photo", async () => {
+      stubSearch([]);
+      const aiOpeningImage = vi.fn<OpeningAiImage>(async () => ({ url: aiUrl, query: "x" }));
+      const customer = "https://example.com/kundfoto.jpg";
+      const result = await materializeImages(slot, {
+        openingImage: { ...opening(drawn), selected: { source: "customer-upload", url: customer,
+          desktop: { width: 1440, height: 900, position: "center" }, mobile: { width: 375, height: 500, position: "center" } } },
+        aiOpeningImage,
+      });
+      expect(result.content).toContain(customer);
+      expect(aiOpeningImage).not.toHaveBeenCalled();
+    });
+
+    it("never replaces an Unsplash id the customer named", async () => {
+      stubSearch([]);
+      const aiOpeningImage = vi.fn<OpeningAiImage>(async () => ({ url: aiUrl, query: "x" }));
+      await materializeImages(slot.replace("&avoid=people", "&preferred=Kx7pQ2mZ9aB"), {
+        openingImage: opening(drawn),
+        originalPrompt: "Använd unsplash id Kx7pQ2mZ9aB som hero bild.",
+        aiOpeningImage,
+      });
+      expect(aiOpeningImage).not.toHaveBeenCalled();
+    });
+  });
+
+  it.each([["an ordinary subject", undefined], ["a drawn subject", "Tecknad hamn med båtar"]] as const)(
+    "never replaces a photo the code names by a trusted source URL, for %s",
+    async (_label, subject) => {
+      stubSearch([]);
+      const aiOpeningImage = vi.fn<OpeningAiImage>(async () => ({ url: aiUrl, query: "x" }));
+      const source = encodeURIComponent("https://images.unsplash.com/photo-chosen?ixid=sample");
+      await materializeImages(slot.replace("&avoid=people", `&source=${source}`), {
+        openingImage: opening(subject), aiOpeningImage,
+      });
+      expect(aiOpeningImage).not.toHaveBeenCalled();
+    },
+  );
+
   it("does nothing for a hero slot outside the opening", async () => {
     stubSearch([]);
     const aiOpeningImage = vi.fn<OpeningAiImage>(async () => ({ url: aiUrl, query: "x" }));
