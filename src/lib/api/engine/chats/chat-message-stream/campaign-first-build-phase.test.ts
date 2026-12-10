@@ -10,7 +10,9 @@ import { ALINA_PLAN_PAGE_LIMIT } from "@/lib/kostnadsfri/alina-plan";
 import { prepareQuickSite } from "@/lib/kostnadsfri/quick-site";
 import { OUR_FAULT_PERMANENT_SV, OUR_FAULT_TRANSIENT_SV } from "@/lib/providers/own-engine/provider-error-messages";
 import { buildFollowUpOrchestrationInput } from "../follow-up-orchestration-input";
-import { parseChatRequestMeta } from "../parse-chat-request-meta";
+import { campaignDraftReferenceAttachments, parseChatRequestMeta } from "../parse-chat-request-meta";
+import { CAMPAIGN_DRAFT_REFERENCE_PURPOSE } from "@/lib/gen/request-metadata";
+import { MAX_QUICK_EMAIL_IMAGE_BYTES } from "@/lib/kostnadsfri/quick-email-image-store";
 import {
   CAMPAIGN_DRAFT_UNAVAILABLE_CODE,
   classifyCampaignDraftReadError,
@@ -27,12 +29,20 @@ vi.mock("@/lib/builder/site-brief-generation", async (importOriginal) => ({
 vi.mock("@/lib/db/services/kostnadsfri-quick-start", () => ({
   readCampaignFirstBuildInput: vi.fn(),
 }));
+// The mail's picture of the draft starts a browser; the phase only needs its bytes.
+vi.mock("@/lib/kostnadsfri/quick-email-image", () => ({
+  renderQuickDraftJpeg: vi.fn(),
+}));
 
 import { tryGenerateServerAutoBrief } from "@/lib/builder/site-brief-generation";
 import { readCampaignFirstBuildInput } from "@/lib/db/services/kostnadsfri-quick-start";
+import { renderQuickDraftJpeg } from "@/lib/kostnadsfri/quick-email-image";
 
 const briefMock = vi.mocked(tryGenerateServerAutoBrief);
 const inputMock = vi.mocked(readCampaignFirstBuildInput);
+const jpegMock = vi.mocked(renderQuickDraftJpeg);
+/** A JPEG's start and end markers around a few bytes: what the phase passes on. */
+const JPEG = Buffer.from([0xff, 0xd8, 0x01, 0x02, 0xff, 0xd9]);
 
 const MESSAGE = "Gör en färdig första version av sajten för Norrtälje Snickeri & Bygg AB (Bygg · Snickeri i Norrtälje). Utgå från utkastet och behåll våra uppgifter därifrån.";
 const site = prepareQuickSite({
@@ -74,6 +84,95 @@ describe("runCampaignFirstBuildPhase", () => {
     vi.clearAllMocks();
     inputMock.mockResolvedValue(stored);
     briefMock.mockResolvedValue({ brief: { projectTitle: "Norrtälje Snickeri & Bygg" }, modelUsed: "fixture-model", trace: {} as never });
+    jpegMock.mockResolvedValue(JPEG);
+  });
+
+  it("gives the code generation the draft's picture when the draft leads, and makes the catalog template serve it", async () => {
+    const { parsedMeta, result } = await run();
+    expect(result?.context).toContain("- LOOK follows the draft");
+
+    // The picture is made from the draft in the look the company saw.
+    expect(jpegMock).toHaveBeenCalledWith(site, expect.any(AbortSignal));
+    const image = parsedMeta.campaignDraftLead?.image;
+    expect(image).toMatchObject({
+      type: "image",
+      mimeType: "image/jpeg",
+      purpose: CAMPAIGN_DRAFT_REFERENCE_PURPOSE,
+      url: `data:image/jpeg;base64,${JPEG.toString("base64")}`,
+    });
+    // Inline data only: no stored picture's address reaches the model.
+    expect(image?.url).not.toMatch(/^https?:/);
+    expect(campaignDraftReferenceAttachments(parsedMeta)).toEqual([image]);
+
+    // The code turn's orchestration keeps the catalog template's code but not its picture.
+    const orchestration = buildFollowUpOrchestrationInput({
+      mode: "codegen",
+      optimizedMessage: MESSAGE,
+      message: MESSAGE,
+      buildIntent: "website",
+      parsedMeta,
+      resolvedImageGenerations: true,
+      designReferences: [],
+      requestAttachments: [],
+      persistedScaffoldId: null,
+      previousFilesCount: 0,
+      hasFollowUpBase: false,
+      ignorePersistedScaffoldForMatch: false,
+      existingRoutePaths: [],
+      existingShellRoutePaths: [],
+      followUpCapabilityDetection: { capabilities: [], capabilityIds: [], tierByCapability: {}, wordCount: 0, referencesExistingCapability: false, modifyReferenceMatches: [] },
+      followUpIntent: "neutral",
+    } as never);
+    expect(orchestration.campaignDraftLeads).toBe(true);
+  });
+
+  it("sends no draft picture when the company chose a style, or the request carries one", async () => {
+    inputMock.mockResolvedValue({ ...stored, style: "bold" });
+    const styled = await run();
+    expect(styled.parsedMeta.campaignDraftLead).toBeUndefined();
+    expect(campaignDraftReferenceAttachments(styled.parsedMeta)).toEqual([]);
+
+    inputMock.mockResolvedValue(stored);
+    const requested = await run(parseChatRequestMeta({ buildIntent: "website", styleChoiceHint: "minimal" }));
+    expect(requested.parsedMeta.campaignDraftLead).toBeUndefined();
+    expect(jpegMock).not.toHaveBeenCalled();
+    // The text follows the same decision: no promise that the draft's picture is the only one.
+    expect(requested.result?.context).not.toContain("LOOK follows the draft");
+    expect(requested.result?.context).toContain("- The company chose a style in the builder.");
+  });
+
+  it("keeps the draft leading without a picture when the picture cannot be made", async () => {
+    jpegMock.mockRejectedValue(new Error("Incomplete quick email preview"));
+    const { parsedMeta } = await run();
+    expect(parsedMeta.campaignDraftLead).toEqual({ image: null });
+    expect(campaignDraftReferenceAttachments(parsedMeta)).toEqual([]);
+  });
+
+  it("sends no picture over the mail picture's size cap, and an empty one neither", async () => {
+    jpegMock.mockResolvedValue(Buffer.alloc(MAX_QUICK_EMAIL_IMAGE_BYTES + 1, 0xff));
+    expect((await run()).parsedMeta.campaignDraftLead).toEqual({ image: null });
+    jpegMock.mockResolvedValue(Buffer.alloc(0));
+    expect((await run()).parsedMeta.campaignDraftLead).toEqual({ image: null });
+    // Exactly at the cap still goes.
+    jpegMock.mockResolvedValue(Buffer.alloc(MAX_QUICK_EMAIL_IMAGE_BYTES, 0xff));
+    expect((await run()).parsedMeta.campaignDraftLead?.image).toMatchObject({ size: MAX_QUICK_EMAIL_IMAGE_BYTES });
+  });
+
+  it("never lets a request set the draft's picture or the draft's lead itself", () => {
+    const forged = parseChatRequestMeta({
+      buildIntent: "website",
+      campaignDraftLead: { image: { url: "https://evil.example/x.jpg", purpose: CAMPAIGN_DRAFT_REFERENCE_PURPOSE } },
+    });
+    expect(forged.campaignDraftLead).toBeUndefined();
+    expect(campaignDraftReferenceAttachments(forged)).toEqual([]);
+  });
+
+  it("does nothing for a chat that is not an invitation's builder (the free-text path)", async () => {
+    inputMock.mockResolvedValue(null);
+    const { result, parsedMeta } = await run();
+    expect(result).toBeNull();
+    expect(parsedMeta.campaignDraftLead).toBeUndefined();
+    expect(jpegMock).not.toHaveBeenCalled();
   });
 
   it("writes the brief from the customer's message plus the server's context and routes it into orchestration", async () => {

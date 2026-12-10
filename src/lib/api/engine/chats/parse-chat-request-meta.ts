@@ -10,6 +10,7 @@ import {
   extractStyleKeywordsHintFromMeta,
   extractThemeColorsFromMeta,
   extractToneKeywordsHintFromMeta,
+  type RequestAttachment,
 } from "@/lib/gen/request-metadata";
 import type { SuggestedPage } from "@/lib/gen/route-plan/route-plan-types";
 import type { ScaffoldMode } from "@/lib/gen/scaffolds/types";
@@ -85,6 +86,12 @@ export interface ParsedChatRequestMeta {
    * chose in the mail link's plan, as page suggestions. Never read from the request.
    */
   pageTopics?: SuggestedPage[];
+  /**
+   * Set internally by the campaign's first-build phase when the draft leads the
+   * look (`campaignDraftLeads`), never parsed from the request. `image` is the
+   * draft's picture for the code generation, `null` when it could not be made.
+   */
+  campaignDraftLead?: { image: RequestAttachment | null };
   designThemePreset: string | null;
   promptAssistModel: string | null;
   promptAssistDeep: boolean | null;
@@ -110,6 +117,12 @@ export interface ParsedChatRequestMeta {
  * Extracts all known meta properties with type-safe accessors,
  * replacing the duplicated typeof/cast patterns in both handlers.
  */
+/** The campaign draft's picture for the code generation's vision channel; empty unless the campaign phase set it. */
+export function campaignDraftReferenceAttachments(parsedMeta: Pick<ParsedChatRequestMeta, "campaignDraftLead">): RequestAttachment[] {
+  const image = parsedMeta.campaignDraftLead?.image;
+  return image ? [image] : [];
+}
+
 export function parseChatRequestMeta(meta: unknown): ParsedChatRequestMeta {
   const { scaffoldMode, scaffoldId } = extractScaffoldSettingsFromMeta(meta);
   const buildMethod = normalizeBuildMethod(metaString(meta, "buildMethod"));

@@ -207,6 +207,14 @@ export interface OrchestrationInput {
    */
   requestAttachments?: RequestAttachment[];
   /**
+   * The campaign's first build where the draft leads the look
+   * (`campaignDraftLeads` in `campaign-first-build.ts`). The catalog template is
+   * still chosen and its code excerpts give structure and depth, but the draft's
+   * picture is the only visual reference: no template still image and no
+   * `global-styles` excerpt (`subordinateTemplateToCampaignDraft`).
+   */
+  campaignDraftLeads?: boolean;
+  /**
    * Optional alias catalog for `## Media Catalog`. Callers that already
    * compressed uploads/URLs into aliases pass them here so the receipt
    * matches the prompt. Empty/omitted is the normal path today.

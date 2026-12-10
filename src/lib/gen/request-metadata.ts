@@ -14,6 +14,19 @@ export type RequestAttachment = {
 export const VARIANT_TEMPLATE_STYLE_REFERENCE_PURPOSE =
   "variant-template-style-reference";
 
+/**
+ * The picture of the campaign draft's first screen that the server attaches
+ * to the campaign's first build when the draft leads the look
+ * (`campaign-first-build-phase.ts`). Server-reserved like the template
+ * reference: a client can never send it, and it is never site content.
+ */
+export const CAMPAIGN_DRAFT_REFERENCE_PURPOSE = "campaign-draft-reference";
+
+const SERVER_RESERVED_PURPOSES = new Set<string>([
+  VARIANT_TEMPLATE_STYLE_REFERENCE_PURPOSE,
+  CAMPAIGN_DRAFT_REFERENCE_PURPOSE,
+]);
+
 type UserPromptContent =
   | string
   | Array<{ type: "text"; text: string } | { type: "image"; image: string; mediaType?: string }>;
@@ -78,6 +91,10 @@ function isVariantTemplateStyleReference(
   return attachment.purpose === VARIANT_TEMPLATE_STYLE_REFERENCE_PURPOSE;
 }
 
+function isCampaignDraftReference(attachment: RequestAttachment): boolean {
+  return attachment.purpose === CAMPAIGN_DRAFT_REFERENCE_PURPOSE;
+}
+
 /** Purpose the builder sets on a screenshot from the preview's mark tool (`ChatInterface`). */
 export const INSPECT_POINT_PURPOSE_PREFIX = "inspect point";
 /** Purpose the builder sets on a rendered Figma frame (`ChatInterface`). */
@@ -116,6 +133,7 @@ function formatNonImageAttachmentDescriptors(attachments: RequestAttachment[]): 
   const nonVisual = attachments.filter(
     (a) =>
       !isVariantTemplateStyleReference(a) &&
+      !isCampaignDraftReference(a) &&
       !isImageAttachment(a) &&
       !isVideoAttachment(a),
   );
@@ -158,8 +176,7 @@ export function normalizeRequestAttachments(input: unknown): RequestAttachment[]
       // modellen ser bilden på visionkanalen men får aldrig adressen, och
       // hittar då på en lokal /media/-sökväg i stället för att bädda in den.
       const rawPurpose = asTrimmedString(value.purpose);
-      const purpose =
-        rawPurpose === VARIANT_TEMPLATE_STYLE_REFERENCE_PURPOSE ? undefined : rawPurpose;
+      const purpose = SERVER_RESERVED_PURPOSES.has(rawPurpose) ? undefined : rawPurpose;
       const type = asTrimmedString(value.type);
       const size =
         typeof value.size === "number" && Number.isFinite(value.size) && value.size >= 0
@@ -193,12 +210,16 @@ export function getVisualReferenceAttachments(
   // märkt "do not embed", så platsen den tar kan aldrig bli en bild i sajten.
   // Ryms inte allt ska referensen falla bort, aldrig en användarbild.
   const userImages = images.filter(
-    (attachment) => !isVariantTemplateStyleReference(attachment),
+    (attachment) =>
+      !isVariantTemplateStyleReference(attachment) && !isCampaignDraftReference(attachment),
   );
+  // The campaign draft's picture is the build's chosen reference, so it goes
+  // before the system's template reference and after the user's own images.
+  const draftReferences = images.filter(isCampaignDraftReference);
   const styleReferences = images.filter((attachment) =>
     isVariantTemplateStyleReference(attachment),
   );
-  return [...userImages, ...styleReferences]
+  return [...userImages, ...draftReferences, ...styleReferences]
     .slice(0, max)
     .map((attachment) => ({
       ...attachment,
@@ -226,7 +247,9 @@ export function variantTemplateImageInSentPayload(
 function formatEmbeddableMediaReferences(attachments: RequestAttachment[]): string {
   const embeddable = attachments.filter(
     (attachment) =>
-      !isVariantTemplateStyleReference(attachment) && !isUserReferenceImage(attachment),
+      !isVariantTemplateStyleReference(attachment) &&
+      !isCampaignDraftReference(attachment) &&
+      !isUserReferenceImage(attachment),
   );
   const images = embeddable.filter((a) => isImageAttachment(a));
   const videos = embeddable.filter((a) => isVideoAttachment(a));
@@ -285,6 +308,17 @@ function formatVariantTemplateStyleReferences(
   ].join("\n");
 }
 
+/** Derived from what reached the vision budget, like the template block. */
+function formatCampaignDraftReference(visualAttachments: RequestAttachment[]): string {
+  if (!visualAttachments.some(isCampaignDraftReference)) return "";
+  return [
+    "## The draft the company saw (system-supplied picture — do not embed)",
+    "",
+    "One picture on the vision channel shows the first screen of the draft the company saw: the header and the hero. It is the visual reference for this first build: match its colours, typefaces, header and hero composition and overall mood. The sections below the first screen and their order are described in text in the draft block of the context.",
+    "Do NOT embed the picture or its data in the generated project, and do not copy the draft's markup: build real code from the scaffold in the draft's look.",
+  ].join("\n");
+}
+
 function formatUserReferenceImages(visualAttachments: RequestAttachment[]): string {
   const references = visualAttachments.filter(isUserReferenceImage);
   if (references.length === 0) return "";
@@ -321,11 +355,13 @@ export function buildUserPromptContent(
   // det får inte stå kvar när referensen trängdes ut av användarens bilder.
   const styleReferenceBlock = formatVariantTemplateStyleReferences(visualAttachments);
   const userReferenceBlock = formatUserReferenceImages(visualAttachments);
+  const draftReferenceBlock = formatCampaignDraftReference(visualAttachments);
   const textPrompt = [
     trimmed,
     mediaReferenceBlock,
     descriptorBlock,
     userReferenceBlock,
+    draftReferenceBlock,
     styleReferenceBlock,
   ]
     .filter((section) => section.length > 0)

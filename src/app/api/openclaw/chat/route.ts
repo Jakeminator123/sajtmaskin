@@ -29,6 +29,7 @@ import {
   buildOpenClawContextSystemMessage,
   type OpenClawFullCodeContext,
 } from "@/lib/openclaw/server-context";
+import { KOSTNADSFRI_DRAFT_EDIT_KIND } from "@/lib/kostnadsfri/draft-version";
 import { compactOpenClawReadHistory } from "@/lib/openclaw/read-files";
 import { resolveOpenClawChatModelRoute } from "@/lib/openclaw/chat-model-route";
 import { buildOpenClawReviewContext } from "@/lib/openclaw/review-context";
@@ -598,6 +599,8 @@ export async function POST(req: NextRequest) {
         // Same gate as the web lookups: the capture and the read task need a
         // signed-in owner, and the voice track has no lookup loop.
         pageViews: navigateOwned && !labVoice && !guest,
+        // SKISSREF: the ownership-verified open version is the campaign draft.
+        draftVersion: scopedVersion?.version.edit_kind === KOSTNADSFRI_DRAFT_EDIT_KIND,
         // H23: a small site goes whole to a signed-in owner, behind the same
         // ownership gate as «läs koden»; guests keep the manifest-free path.
         smallSiteFullCode: !guest,
