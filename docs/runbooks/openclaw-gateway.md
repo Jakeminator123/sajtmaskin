@@ -43,8 +43,8 @@ med agent-id som modell, spår, regelns namn (`meta.routeReason`), kodkontext oc
 tokens. Kostnaden räknas mot spårets standardmodell i `generate-config.mjs`
 (`OPENCLAW_LANE_PRICE_MODELS`, låst av ett paritetstest). Överstyr Render
 modellen med `OPENCLAW_MODEL_*` är kostnaden en uppskattning. Turer på OpenAI
-Fast (`meta.fastMode`) räknas också med standardpris; deras verkliga kostnad kan
-vara högre.
+Fast (`meta.fastMode`, bara turer som faktiskt gick på Fast) räknas också med
+standardpris; deras verkliga kostnad kan vara högre.
 
 ### Alinas samtal och råd
 
@@ -79,6 +79,25 @@ vara högre.
 
 Gatewayn använder varje agents `thinkingDefault`. Snabba interna hjälpanrop
 har också en egen låg resonemangsnivå i den genererade konfigurationen.
+
+### OpenAI-nivå (standard eller Fast)
+
+Ett OpenAI-anrop utan `service_tier` går på projektets inställning, och den har
+gett Fast till dubbelt pris (2026-12-09). Därför sätter `generate-config.mjs`
+`params.serviceTier` på varje `openai/*`-modell, från samma
+`OPENAI_SERVICE_TIER` som appen (`default`, `auto`, `flex` eller `priority`;
+saknas eller okänt värde → `default`). Render behöver ingen ny variabel.
+Bootloggens `Config written` visar `openaiServiceTier=…`.
+
+| Anrop | Nivå |
+| --- | --- |
+| Alla agentmål och hjälpmodellen på `/v1/chat/completions` (chatt, tips, råd, demo, sammanfattning efter bygget, läsrundor, armerade väckningar) | `default` |
+| Kundens val «Snabbare svar» på `/v1/chat/completions/fast` | `priority`, men appen skickar dit bara turer som routas till snabbspåret (`openClawRouteAllowsFast`, Jakob 2026-12-10). Normal- och stark-turer, `alina-init` och allt när routingen är av går på `default`. |
+
+OpenClaw behandlar `serviceTier` som ett ärvt standardvärde: körningens
+`fastMode` från Fast-routen vinner och ger `priority` för just den turen
+(kontrollerat i paketet 2026.10.34). Ändringen når Render först när
+`infra/openclaw/**` releasas till `master`.
 
 Alla tre agentmål har normalt `session_status` som enda tillåtna gatewayverktyg.
 Sajtmaskin verkställer snabbändringar, byggen och reparationer genom sina

@@ -1743,6 +1743,88 @@ describe("buildRoutePlan — explicit page count", () => {
   });
 });
 
+// Ägarbeslut 2026-12-10: ett strikt sidantal räknar kundens egna sidor. En sida
+// som scaffoldens funktion kräver (inloggning, produktlista) läggs ovanpå.
+describe("buildRoutePlan — strict page count keeps the scaffold's required pages", () => {
+  const fourPageBrief = {
+    pages: [
+      { path: "/", name: "Hem", purpose: "Start" },
+      { path: "/tjanster", name: "Tjänster", purpose: "Utbud" },
+      { path: "/om-oss", name: "Om oss", purpose: "Företaget" },
+      { path: "/kontakt", name: "Kontakt", purpose: "Kontakt" },
+    ],
+  };
+  const plan = (scaffoldId: string, pageCountHint: number | null) =>
+    buildRoutePlan({
+      prompt: "Bygg enligt briefen.",
+      buildIntent: "website",
+      brief: fourPageBrief,
+      resolvedScaffold: getScaffoldById(scaffoldId) ?? null,
+      pageCountHint,
+    });
+
+  it("strict 1 + ecommerce plans / and /products", () => {
+    const result = plan("ecommerce", 1);
+    expect(result.routes.map((r) => r.path)).toEqual(["/", "/products"]);
+    expect(result.explicitPageCount).toBe(1);
+    expect(result.routes[1]!.intent).toMatch(/site's function requires it/);
+    expect(result.reason).toMatch(/Kept 1 route\(s\) on top of the chosen 1 page/);
+  });
+
+  it("strict 1 + auth-pages plans / and /login", () => {
+    expect(plan("auth-pages", 1).routes.map((r) => r.path)).toEqual(["/", "/login"]);
+  });
+
+  it("strict 1 + landing-page plans only /", () => {
+    const result = plan("landing-page", 1);
+    expect(result.routes.map((r) => r.path)).toEqual(["/"]);
+    expect(result.siteType).toBe("one-page");
+  });
+
+  it("strict 3 keeps a required page on top of three brief pages", () => {
+    expect(plan("auth-pages", 3).routes.map((r) => r.path)).toEqual(["/", "/tjanster", "/om-oss", "/login"]);
+  });
+
+  it("strict 1 keeps /products when the brief planned no other page", () => {
+    const result = buildRoutePlan({
+      prompt: "Bygg enligt briefen.",
+      buildIntent: "website",
+      brief: { pages: [{ path: "/", name: "Hem", purpose: "Start" }] },
+      resolvedScaffold: getScaffoldById("ecommerce") ?? null,
+      pageCountHint: 1,
+    });
+    expect(result.routes.map((r) => r.path)).toEqual(["/", "/products"]);
+    expect(result.explicitPageCount).toBe(1);
+  });
+
+  it("still cuts named pages and brief extras under a strict count", () => {
+    const result = buildRoutePlan({
+      prompt: "2 sidor. Sidor: galleri, kontakt",
+      buildIntent: "website",
+      resolvedScaffold: getScaffoldById("auth-pages") ?? null,
+    });
+    expect(result.routes.map((r) => r.path)).toEqual(["/", "/galleri", "/login"]);
+  });
+
+  it("leaves Auto unchanged", () => {
+    expect(plan("auth-pages", null).routes.map((r) => r.path)).toEqual(["/", "/tjanster", "/om-oss", "/kontakt", "/login"]);
+    expect(plan("ecommerce", null).routes.map((r) => r.path)).toEqual(["/", "/tjanster", "/om-oss", "/kontakt", "/products"]);
+    expect(plan("landing-page", null).routes.map((r) => r.path)).toEqual(["/", "/tjanster", "/om-oss", "/kontakt"]);
+  });
+
+  it("drops a required page the customer excluded as a feature", () => {
+    const result = buildRoutePlan({
+      prompt: "Bygg enligt briefen.",
+      buildIntent: "website",
+      brief: fourPageBrief,
+      resolvedScaffold: getScaffoldById("auth-pages") ?? null,
+      pageCountHint: 1,
+      excludedFeatureRoutePaths: new Set(["/login"]),
+    });
+    expect(result.routes.map((r) => r.path)).toEqual(["/"]);
+  });
+});
+
 // Per-round ceiling (ägarbeslut 2026-08-11, djupmedvetet 2026-08-14).
 // Byggval's slider still stops at three; the route-plan cap is four level-1/2
 // pages. A brief, prompt text and scaffold defaults could each exceed it
@@ -2027,16 +2109,16 @@ describe("buildRoutePlan — per-round page ceiling", () => {
     expect(paths).toContain("/products");
   });
 
-  // Explicit sidantal trimmar required före named. En named+required-rutt ska
-  // därför fortfarande räknas som named här (oförändrat mot pre-fix).
-  it("keeps named+required /products over a pure named page under an explicit page count", () => {
+  // Ägarbeslut 2026-12-10: en named+required-rutt är required och ligger ovanpå
+  // ett explicit sidantal, så den tar inte platsen från kundens namngivna sida.
+  it("keeps named+required /products on top of an explicit page count", () => {
     const plan = buildRoutePlan({
       ...websiteBase,
       prompt: "2 sidor. Webbutik. Sidor: products, kontakt",
       resolvedScaffold: getScaffoldById("ecommerce"),
     });
     const paths = plan.routes.map((r) => r.path);
-    expect(paths).toEqual(["/", "/products"]);
+    expect(paths).toEqual(["/", "/products", "/kontakt"]);
   });
 
   // Ren required vs ren named vid nödbromsen: named viker först — utan att

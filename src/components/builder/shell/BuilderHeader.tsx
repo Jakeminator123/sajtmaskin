@@ -398,7 +398,7 @@ export function BuilderHeader(props: {
                     <span>
                       Snabbare svar från Alina
                       <span className="block text-xs text-muted-foreground">
-                        OpenAI Fast · dubbelt tokenpris hos OpenAI
+                        Korta svar på OpenAI Fast · dubbelt tokenpris hos OpenAI
                       </span>
                     </span>
                   </DropdownMenuCheckboxItem>

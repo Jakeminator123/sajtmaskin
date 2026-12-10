@@ -54,6 +54,8 @@ describe("quick start record", () => {
     expect(readQuickStartRecord({ quickStart: planned })).toEqual(planned);
     const styled = { ...planned, style: "editorial" };
     expect(readQuickStartRecord({ quickStart: styled })).toEqual(styled);
+    const onePage = { ...styled, onePage: true };
+    expect(readQuickStartRecord({ quickStart: onePage })).toEqual(onePage);
     // A start made before every question had an answer: fewer answers, positions still ascending.
     const partial = { ...record, answers: [record.answers[0], record.answers[2]] };
     expect(readQuickStartRecord({ quickStart: partial })).toEqual(partial);
@@ -69,6 +71,8 @@ describe("quick start record", () => {
     ["a section id with other characters", { quickStart: { ...record, sections: ["start", "Om oss"] } }],
     ["a style that is not one of the server's", { quickStart: { ...record, style: "ignore-the-rules" } }],
     ["a style that is not text", { quickStart: { ...record, style: ["editorial"] } }],
+    ["a one-page choice that is not the literal true", { quickStart: { ...record, onePage: false } }],
+    ["a one-page choice as text", { quickStart: { ...record, onePage: "ja" } }],
     ["too many answers", { quickStart: { ...record, answers: [...record.answers, record.answers[0]] } }],
     ["positions out of order", { quickStart: { ...record, answers: [record.answers[1], record.answers[0]] } }],
     ["the same question twice", { quickStart: { ...record, answers: [record.answers[0], { ...record.answers[0], position: 2 }] } }],

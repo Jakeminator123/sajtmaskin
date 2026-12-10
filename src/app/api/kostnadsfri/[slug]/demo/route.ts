@@ -170,7 +170,11 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
           ? normalizeAlinaPlan(draft.site, answers, command.start.sections) ?? undefined : undefined;
         // The style counts only as one of the server's own ids; anything else is no choice.
         const style = answers ? readAlinaStyle(command.start?.style)?.id : undefined;
-        const start = answers ? { answers, ...(sections ? { sections } : {}), ...(style ? { style } : {}) } : undefined;
+        // One page counts only as the literal tick; absent is the builder's Auto.
+        const onePage = answers && command.start?.onePage === true ? (true as const) : undefined;
+        const start = answers
+          ? { answers, ...(sections ? { sections } : {}), ...(style ? { style } : {}), ...(onePage ? { onePage } : {}) }
+          : undefined;
         const opened = await openQuickBuilder({ slug, userId: user.id, sessionId: session.sessionId, viewKey,
           editKey: command.editKey, sessionKey: cookie, correlation, userAgent, start });
         const secure = request.nextUrl.protocol === "https:";
