@@ -398,7 +398,9 @@ export function BuilderHeader(props: {
                     <span>
                       Snabbare svar från Alina
                       <span className="block text-xs text-muted-foreground">
-                        Korta svar på OpenAI Fast · dubbelt tokenpris hos OpenAI
+                        OpenAI Fast för frågor och småprat · dubbelt tokenpris hos OpenAI.
+                        Bygge, ändringar hon gör, reparation, granskning, felsökning, inklistrad kod,
+                        bilagor och svar där Alina läser hela koden eller filer går på standard.
                       </span>
                     </span>
                   </DropdownMenuCheckboxItem>

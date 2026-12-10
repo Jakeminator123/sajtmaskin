@@ -162,7 +162,7 @@ describe("BuilderHeader", () => {
     render(<BuilderHeader {...props()} />);
     openMoreMenu();
     fireEvent.keyDown(screen.getByRole("menuitem", { name: "Inställningar" }), { key: "ArrowRight" });
-    const item = screen.getByRole("menuitemcheckbox", { name: /Snabbare svar från Alina.*dubbelt tokenpris/ });
+    const item = screen.getByRole("menuitemcheckbox", { name: /Snabbare svar från Alina.*OpenAI Fast för frågor och småprat.*dubbelt tokenpris.*Bygge, ändringar hon gör, reparation, granskning, felsökning, inklistrad kod, bilagor och svar där Alina läser hela koden eller filer går på standard/ });
     expect(item.getAttribute("aria-checked")).toBe("false");
     fireEvent.keyDown(item, { key: "Enter" });
     expect(setEnabled).toHaveBeenCalledWith(true);

@@ -69,7 +69,7 @@ import { matchesOpenClawDebugToken } from "@/lib/openclaw/debug/owner-token";
 import { registryAdviceKind, REGISTRY_DECLINE_PROMPT } from "@/lib/openclaw/registry-advice";
 import { formatCarriedSourceImages, parseCarriedSourceImageRefs } from "@/lib/openclaw/source-page";
 import { buildComponentProposalSystemPrompt } from "@/lib/openclaw/component-proposal-prompt";
-import { classifyAgentMessage } from "@/lib/openclaw/agent-message-kind";
+import { classifyAgentMessage, isAgentLookupTurn } from "@/lib/openclaw/agent-message-kind";
 import { COMPONENT_SEARCH_TURN_PREFIX } from "@/lib/openclaw/component-search";
 import { buildOpenClawWebLookupSystemPrompt } from "@/lib/openclaw/web-lookup";
 import {
@@ -734,10 +734,13 @@ export async function POST(req: NextRequest) {
           repairOnly: body.repairOnly === true,
           hasAttachment: Boolean(carriedImages),
         });
-    // Jakob 2026-12-10: Fast only for short answers. A turn routed to the
-    // balanced or strong model (code, review, build) runs on the standard tier
-    // even with the opt-in on; the gateway's config pins that tier.
-    const fastMode = fastRequested && openClawRouteAllowsFast(modelRoute);
+    // Fast only for questions and small talk (`openClawRouteAllowsFast`): heavy
+    // turns, the whole code and looked-up file contents run on the standard
+    // tier the gateway's config pins, on the same route and model.
+    const fastMode = fastRequested && openClawRouteAllowsFast(modelRoute, {
+      fullCode: fullCode !== null,
+      lookup: latestTurn?.role === "user" && isAgentLookupTurn(latestTurn.content),
+    });
     // PR-10 (`alinaContextModel`, rad 60, 61 och 63): shadow only. The choice
     // above stands; the log says what structured signals alone would pick.
     const signals = contextSignals;

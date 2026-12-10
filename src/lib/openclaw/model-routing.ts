@@ -77,17 +77,28 @@ function route(lane: OpenClawModelLane, reason: string): OpenClawModelRoute {
  */
 export const OPENCLAW_GUEST_ROUTE: OpenClawModelRoute = route("fast", "guest");
 
+/** The balanced-lane reasons that are a short question with a bounded context. */
+const FAST_BALANCED_REASONS: ReadonlySet<string> = new Set(["manifest_context", "light_context"]);
+
 /**
- * OpenAI Fast (the chat's opt-in, `/v1/chat/completions/fast`) is for short
- * answers only (Jakob 2026-12-10): a turn on the light lane. A turn routed to
- * the balanced or strong model (code context, review, build, repair, a pasted
- * file) or to Alina's own profile runs on the standard tier, as does every
- * turn while routing is off. Fast costs twice the standard price that the
- * customer markup is built on, and on the strong model that is the most
- * expensive call Alina makes.
+ * OpenAI Fast (the chat's opt-in, `/v1/chat/completions/fast`) is for
+ * questions and small talk (Jakob 2026-12-10; the coordinator's option B after
+ * #2109 F1). Allowed on the light lane and on a balanced turn that only
+ * carries the file manifest or a light excerpt, which is every short question
+ * in a chat with a version. Never on the strong lane (build, change with
+ * powers, repair, review, bug hunt, debug, pasted code, attachment, «read the
+ * code»), on Alina's own profile, while routing is off, when the whole code
+ * rides along (a small site's code is attached automatically) or on a round
+ * that carries looked-up file contents. Only the tier changes: the route and
+ * its model stay as chosen. Fast costs twice the standard price the customer
+ * markup is built on.
  */
-export function openClawRouteAllowsFast(route: OpenClawModelRoute): boolean {
-  return route.lane === "fast";
+export function openClawRouteAllowsFast(
+  route: OpenClawModelRoute,
+  turn: { fullCode: boolean; lookup: boolean },
+): boolean {
+  if (turn.fullCode || turn.lookup) return false;
+  return route.lane === "fast" || (route.lane === "balanced" && FAST_BALANCED_REASONS.has(route.reason));
 }
 
 let warnedUnknownRoutingFlag = false;

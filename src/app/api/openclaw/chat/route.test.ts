@@ -15,7 +15,7 @@ const mocks = vi.hoisted(() => ({
   buildContext: vi.fn(),
   validateMessages: vi.fn(),
   routingIntent: vi.fn(() => "general"),
-  modelRoute: vi.fn((): { lane: string; model: string; agentId?: string } => ({ lane: "primary", model: "test" })),
+  modelRoute: vi.fn((): { lane: string; model: string; agentId?: string; reason?: string } => ({ lane: "primary", model: "test" })),
   admin: vi.fn(),
   studio: vi.fn(),
   admit: vi.fn(),
@@ -624,14 +624,61 @@ describe("OpenAI Fast", () => {
     expect(mocks.gateway).toHaveBeenCalledWith(expect.objectContaining({ fastMode: true }));
   });
 
-  // Jakob 2026-12-10: Fast är för korta småsvar. En tur som routas till den
-  // normala eller starka modellen (kod, granskning, bygge) går på standard
-  // även när kunden har slagit på Fast i chatten.
-  it.each(["balanced", "strong"])("sends a %s turn on the standard route despite the opt-in", async (lane) => {
+  // Koordinatorns beslut 2026-12-10 (alternativ B, #2109 F1): Fast gäller
+  // snabbspåret och korta frågor med bara manifest- eller lätt kontext. Hela
+  // koden, filinnehåll och alla tunga turer (starka spåret) går på standard.
+  it.each([
+    ["fast", "ordinary_question"],
+    ["balanced", "manifest_context"],
+    ["balanced", "light_context"],
+  ])("keeps the opt-in for a %s turn (%s)", async (lane, reason) => {
     mocks.lookupChat.mockResolvedValue({ id: "my-chat" });
-    mocks.modelRoute.mockReturnValueOnce({ lane, model: `openclaw:${lane}` });
+    mocks.modelRoute.mockReturnValueOnce({ lane, model: `openclaw:${lane}`, reason });
+    const res = await POST(request(JSON.stringify({
+      messages: [{ role: "user", content: "Vad kostar en egen domän?" }], context: { chatId: "my-chat" }, fastMode: true,
+    })));
+    expect(res.status).toBe(200);
+    expect(mocks.gateway).toHaveBeenCalledWith(expect.objectContaining({ fastMode: true }));
+  });
+
+  it.each([
+    ["strong", "review"],
+    ["strong", "full_context"],
+    ["strong", "change_request"],
+  ])("sends a %s turn (%s) on the standard route despite the opt-in", async (lane, reason) => {
+    mocks.lookupChat.mockResolvedValue({ id: "my-chat" });
+    mocks.modelRoute.mockReturnValueOnce({ lane, model: `openclaw:${lane}`, reason });
     const res = await POST(request(JSON.stringify({
       messages: [{ role: "user", content: "Granska koden mot standarden" }], context: { chatId: "my-chat" }, fastMode: true,
+    })));
+    expect(res.status).toBe(200);
+    expect(mocks.gateway).toHaveBeenCalledWith(expect.objectContaining({ fastMode: false }));
+  });
+
+  it("sends a short question on the standard route when the whole code rides along", async () => {
+    mocks.lookupChat.mockResolvedValue({ id: "my-chat" });
+    mocks.buildContext.mockResolvedValueOnce({ content: "Byggarkontext", codeContextMode: "manifest", fullCode: "small_site" });
+    mocks.modelRoute.mockReturnValueOnce({ lane: "balanced", model: "openclaw:balanced", reason: "manifest_context" });
+    const res = await POST(request(JSON.stringify({
+      messages: [{ role: "user", content: "Vad kostar en egen domän?" }], context: { chatId: "my-chat" }, fastMode: true,
+    })));
+    expect(res.status).toBe(200);
+    expect(mocks.gateway).toHaveBeenCalledWith(expect.objectContaining({ fastMode: false }));
+  });
+
+  it("sends a file-content round on the standard route even if the client asks for Fast", async () => {
+    mocks.lookupChat.mockResolvedValue({ id: "my-chat" });
+    mocks.modelRoute.mockReturnValueOnce({ lane: "fast", model: "openclaw:fast", reason: "ordinary_question" });
+    const messages = [
+      { role: "user", content: "Var ligger kontaktsidan?" },
+      { role: "assistant", content: "Jag läser filen." },
+      { role: "user", content: "[Filinnehåll]\napp/kontakt/page.tsx\nexport default function Page() {}" },
+    ];
+    mocks.validateMessages.mockReturnValueOnce({ ok: true, messages });
+    const res = await POST(request(JSON.stringify({
+      messages,
+      context: { chatId: "my-chat" },
+      fastMode: true,
     })));
     expect(res.status).toBe(200);
     expect(mocks.gateway).toHaveBeenCalledWith(expect.objectContaining({ fastMode: false }));

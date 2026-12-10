@@ -1,6 +1,8 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { decideOpenClawCodeContextMode } from "./chat-context-policy";
+import { resolveOpenClawChatModelRoute } from "./chat-model-route";
 import {
   ALINA_INIT_ROUTE,
   OPENCLAW_LANE_PRICE_MODELS,
@@ -98,20 +100,57 @@ describe("OPENCLAW_LANE_PRICE_MODELS (H23)", () => {
   });
 });
 
-describe("openClawRouteAllowsFast (Fast bara för korta svar, 2026-12-10)", () => {
+describe("openClawRouteAllowsFast (alternativ B, 2026-12-10)", () => {
+  const short = { fullCode: false, lookup: false };
+
   it.each([
     [{ enabled: true, surface: "chat", routingIntent: "greeting" }, true],
     [{ enabled: true, surface: "chat", routingIntent: "general" }, true],
-    [{ enabled: true, surface: "chat", routingIntent: "general", codeContextMode: "manifest" }, false],
+    // A short question in a chat with a version carries the manifest (#2109 F1).
+    [{ enabled: true, surface: "chat", routingIntent: "general", codeContextMode: "manifest" }, true],
+    [{ enabled: true, surface: "chat", routingIntent: "general", codeContextMode: "light" }, true],
     [{ enabled: true, surface: "chat", routingIntent: "review" }, false],
+    [{ enabled: true, surface: "chat", routingIntent: "general", turnNeed: "review" }, false],
     [{ enabled: true, surface: "chat", routingIntent: "general", turnNeed: "change", canAct: true }, false],
+    [{ enabled: true, surface: "chat", routingIntent: "general", turnNeed: "repair" }, false],
+    [{ enabled: true, surface: "chat", routingIntent: "general", turnNeed: "code" }, false],
+    [{ enabled: true, surface: "chat", routingIntent: "general", turnNeed: "attachment" }, false],
+    [{ enabled: true, surface: "chat", routingIntent: "general", debug: true }, false],
+    [{ enabled: true, surface: "chat", routingIntent: "complex_build" }, false],
     [{ enabled: true, surface: "chat", routingIntent: "general", codeContextMode: "full" }, false],
     [{ enabled: false, surface: "chat", routingIntent: "greeting" }, false],
   ] as const)("%o → Fast %s", (input, allowed) => {
-    expect(openClawRouteAllowsFast(resolveOpenClawModelRoute(input))).toBe(allowed);
+    expect(openClawRouteAllowsFast(resolveOpenClawModelRoute(input), short)).toBe(allowed);
+  });
+
+  it("keeps the whole code and file-content rounds on the standard tier", () => {
+    const manifest = resolveOpenClawModelRoute({
+      enabled: true, surface: "chat", routingIntent: "general", codeContextMode: "manifest",
+    });
+    const light = resolveOpenClawModelRoute({ enabled: true, surface: "chat", routingIntent: "general" });
+    expect(openClawRouteAllowsFast(manifest, { fullCode: true, lookup: false })).toBe(false);
+    expect(openClawRouteAllowsFast(light, { fullCode: false, lookup: true })).toBe(false);
   });
 
   it("never allows Fast on Alina's own profile", () => {
-    expect(openClawRouteAllowsFast(ALINA_INIT_ROUTE)).toBe(false);
+    expect(openClawRouteAllowsFast(ALINA_INIT_ROUTE, short)).toBe(false);
+  });
+
+  // The reviewer's probe on #2109: builder-chat turns in a chat with a version.
+  it.each([
+    ["Tack!", true],
+    ["Vad kostar en egen domän?", true],
+    ["Var ligger kontaktsidan?", true],
+    ["Granska koden mot standarden", false],
+    ["Läs koden och säg vad som är fel", false],
+  ])("a turn in a chat with a version: %s → Fast %s", (content, allowed) => {
+    const messages = [{ role: "user" as const, content }];
+    const codeContextMode = decideOpenClawCodeContextMode({
+      messages, page: "builder", chatId: "chat_1", navigate: true,
+    });
+    const route = resolveOpenClawChatModelRoute({
+      enabled: true, guest: false, messages, codeContextMode,
+    });
+    expect(openClawRouteAllowsFast(route, short)).toBe(allowed);
   });
 });
