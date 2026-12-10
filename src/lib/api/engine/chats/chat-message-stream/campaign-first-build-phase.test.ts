@@ -238,6 +238,15 @@ describe("runCampaignFirstBuildPhase", () => {
       expect(String(error.mock.calls[0]?.[0])).toContain("class=unexpected");
     });
 
+    it("stops the turn when the invitation's stored draft cannot be read, instead of building as an ordinary chat", async () => {
+      inputMock.mockResolvedValue("unreadable_draft");
+      const { response, body } = await stopped();
+      expect(response.status).toBe(500);
+      expect(response.headers.get("Retry-After")).toBeNull();
+      expect(body).toMatchObject({ code: CAMPAIGN_DRAFT_UNAVAILABLE_CODE, failureClass: "unreadable", error: OUR_FAULT_PERMANENT_SV, retryAfter: null });
+      expect(String(error.mock.calls[0]?.[0])).toContain("class=unreadable");
+    });
+
     it("stops the turn when the stored draft cannot be described, instead of building without it", async () => {
       inputMock.mockResolvedValue({ ...stored, site: null as never });
       const { response, body } = await stopped();

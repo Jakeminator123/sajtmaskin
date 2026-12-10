@@ -8,7 +8,7 @@ import { isUnclaimedCampaignAccount } from "@/lib/kostnadsfri/campaign-account";
 import { kostnadsfriCampaignEmail } from "@/lib/kostnadsfri/campaign-account-ticket";
 import { sameKostnadsfriPageId } from "@/lib/kostnadsfri/page-id";
 import type { CampaignFirstBuildInput } from "@/lib/kostnadsfri/campaign-first-build";
-import { readQuickDemo, readQuickDemoForReentry } from "@/lib/kostnadsfri/quick-access";
+import { hasUnreadableQuickDemo, readQuickDemo, readQuickDemoForReentry } from "@/lib/kostnadsfri/quick-access";
 import { readQuickBuilderCampaignMarker } from "@/lib/kostnadsfri/quick-builder-campaign";
 import {
   readQuickStartRecord,
@@ -238,16 +238,28 @@ export async function releaseQuickStart(input: {
 }
 
 /**
+ * `readCampaignFirstBuildInput`'s outcome:
+ * - the input, for the chat the invitation's builder marker points at;
+ * - `"unreadable_draft"` when the marker points at this chat and the page keeps
+ *   a draft that may be read, but its shape cannot be read
+ *   (`hasUnreadableQuickDemo`). It is a campaign build all the same, so the
+ *   caller must stop rather than build without the company's choices;
+ * - `null` («gäller inte»): no invitation, a marker for another chat, or no
+ *   draft that may be read (none stored, the flag off, the company opted out,
+ *   the invitation closed by hand). The turn is then an ordinary build.
+ */
+export type CampaignFirstBuildRead = CampaignFirstBuildInput | "unreadable_draft" | null;
+
+/**
  * What the first build after Alina's questions is made from: the saved draft,
  * the allowlisted company facts, the register's activity text and her answers.
- * Read for the chat the invitation's builder marker points at; `null` for any
- * other chat. It decides nothing about cost or access: the caller already owns
- * the chat and the credit gate has run.
+ * See `CampaignFirstBuildRead` for the other outcomes. It decides nothing about
+ * cost or access: the caller already owns the chat and the credit gate has run.
  */
 export async function readCampaignFirstBuildInput(input: {
   projectId: string;
   chatId: string;
-}): Promise<CampaignFirstBuildInput | null> {
+}): Promise<CampaignFirstBuildRead> {
   assertDbConfigured();
   const [entitlement] = await db
     .select({ pageId: kostnadsfriCampaignEntitlements.kostnadsfri_page_id })
@@ -257,8 +269,9 @@ export async function readCampaignFirstBuildInput(input: {
   if (!entitlement?.pageId) return null;
   const [page] = await db.select().from(kostnadsfriPages).where(eq(kostnadsfriPages.id, entitlement.pageId)).limit(1);
   const marker = page && readQuickBuilderCampaignMarker(page.extra_data);
-  const draft = page && readQuickDemoForReentry(page);
-  if (!page || !draft || marker?.projectId !== input.projectId || marker.chatId !== input.chatId) return null;
+  if (!page || marker?.projectId !== input.projectId || marker.chatId !== input.chatId) return null;
+  const draft = readQuickDemoForReentry(page);
+  if (!draft) return hasUnreadableQuickDemo(page) ? "unreadable_draft" : null;
   const stored = readQuickStartRecord(page.extra_data);
   const record = stored && stored.chatId === input.chatId ? stored : null;
   const profile = (page.extra_data as { profile?: { businessDescription?: unknown } } | null)?.profile;
