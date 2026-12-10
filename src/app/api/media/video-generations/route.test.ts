@@ -40,6 +40,9 @@ vi.mock("@/lib/media/video-generation-runner", () => ({
   startVideoGenerationWorker: mocks.startVideoGenerationWorker,
   advanceVideoGeneration: mocks.advanceVideoGeneration,
 }));
+vi.mock("@/lib/media/image-generation-store", () => ({
+  refundStaleImageGenerations: async () => ({ checked: 0, refunded: 0, errors: 0 }),
+}));
 vi.mock("@/lib/rate-limit", () => ({
   withRateLimit: (_req: Request, _bucket: string, handler: () => Promise<Response>) => handler(),
 }));
@@ -191,7 +194,9 @@ describe("video generation API", () => {
       const response = await reconcile(new Request(base + "/reconcile", {
         headers: { Authorization: "Bearer local-reconcile-secret" },
       }));
-      await expect(response.json()).resolves.toEqual({ checked: 1, errors: 0 });
+      await expect(response.json()).resolves.toEqual({
+        checked: 1, errors: 0, images: { checked: 0, refunded: 0, errors: 0 },
+      });
       expect(mocks.advanceVideoGeneration).toHaveBeenCalledExactlyOnceWith(id);
     } finally {
       vi.unstubAllEnvs();
