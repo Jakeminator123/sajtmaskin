@@ -54,6 +54,9 @@ function FoundationRow({ row }: { row: BuildFoundationRow }) {
       </td>
       <td className="py-1.5 pr-2">
         {row.blocks === null ? <Missing /> : row.blocks.length === 0 ? "inga" : row.blocks.join(", ")}
+        {row.blocksFallback && (
+          <div className="text-[11px] text-amber-700 dark:text-amber-300">{row.blocksFallback}</div>
+        )}
       </td>
       <td className="py-1.5 pr-2 whitespace-nowrap">
         {row.modelTier ? (

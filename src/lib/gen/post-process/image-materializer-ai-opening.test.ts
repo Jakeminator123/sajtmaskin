@@ -6,7 +6,8 @@ vi.mock("@/lib/config", () => ({
 }));
 
 import type { OpeningImagePlan } from "@/lib/builder/design-plan";
-import type { OpeningAiImage } from "./ai-opening-image";
+import { OPENING_PHOTO_SLOT_URL } from "@/lib/gen/build-spec/design-plan";
+import { openingImageFormat, type OpeningAiImage } from "./ai-opening-image";
 import { materializeImages } from "./image-materializer";
 import { STOCK_PHOTO_FALLBACK } from "./priority-stock-photo";
 import { bindPriorityPhotoCrops, materializedOpeningImage } from "./stock-photo-sources";
@@ -188,6 +189,24 @@ describe("AI image for the opening when the photo search misses", () => {
       expect(aiOpeningImage).not.toHaveBeenCalled();
     },
   );
+
+  // AIBILDSPILL: the slot the prompt asks for when the image starts with the
+  // code must ask for the very image the prefetch planned (subject, style,
+  // reason and format: `sameImage`), so finalize takes it and it is used.
+  it.each([
+    ["as written", ""],
+    ["with the model's own words", "&text=dining%20room"],
+  ])("asks for the prefetched image from the announced slot, %s", async (_label, extra) => {
+    stubSearch([]);
+    const aiOpeningImage = vi.fn<OpeningAiImage>(async () => ({ url: aiUrl, query: "x" }));
+    const announced = `<figure data-stock-photo-frame><img src="${OPENING_PHOTO_SLOT_URL}${extra}" alt="" /></figure>`;
+    const result = await materializeImages(announced, { openingImage: opening(), aiOpeningImage });
+    expect(aiOpeningImage).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+      subject: "Bilverkstad med verktygsvagn", width: 1440, height: 900, style: "photo", reason: "missing-photo",
+    }));
+    expect(openingImageFormat(1440, 900)).toBe("landscape");
+    expect(result.content).toContain(aiUrl);
+  });
 
   it("does nothing for a hero slot outside the opening", async () => {
     stubSearch([]);

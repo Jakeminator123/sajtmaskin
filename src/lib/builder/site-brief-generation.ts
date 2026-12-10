@@ -36,6 +36,7 @@ import { devLogAppend } from "@/lib/logging/dev-log";
 import { recordLlmUsage } from "@/lib/observability/llm-usage";
 import { debugLog } from "@/lib/utils/debug";
 import type { OpenAIReasoningEffort } from "@/lib/models/openai-capabilities";
+import type { InterpretationFailure } from "@/lib/gen/orchestrate/types";
 import { generateObject } from "ai";
 import {
   buildCustomerIntentGuidance,
@@ -1212,6 +1213,7 @@ async function generateCustomerInterpretation(args: {
   signal?: AbortSignal;
   previousFilePaths?: readonly string[];
   onInterpretation?: (candidate: unknown) => void;
+  onInterpretationFailure?: (failure: InterpretationFailure) => void;
 }): Promise<CustomerIntent | null> {
   const startedAt = Date.now();
   try {
@@ -1247,9 +1249,20 @@ async function generateCustomerInterpretation(args: {
   } catch (error) {
     if (!args.signal?.aborted) {
       console.warn("[customer-intent] Interpretation unavailable:", error instanceof Error ? error.name : "unknown");
+      args.onInterpretationFailure?.(classifyInterpretationFailure(error));
     }
     return null;
   }
+}
+
+/** AI SDK errors for an answer that did not match the schema. */
+const UNREADABLE_ANSWER_ERRORS = new Set(["AI_NoObjectGeneratedError", "AI_TypeValidationError", "AI_JSONParseError"]);
+
+/** Plan 2026-12-08 §5.6: why the interpretation call gave no answer, by error name only. */
+export function classifyInterpretationFailure(error: unknown): InterpretationFailure {
+  const name = error instanceof Error ? error.name : "";
+  if (name === "TimeoutError") return "timeout";
+  return UNREADABLE_ANSWER_ERRORS.has(name) ? "unparsed" : "error";
 }
 
 /** Token counts of an AI SDK usage object, numbers only. */
@@ -1355,6 +1368,8 @@ export async function tryGenerateCustomerIntent(params: {
   previousFilePaths?: readonly string[];
   /** Raw v2 answer before grounding; called only in `shadow` and `interpretation`. */
   onInterpretation?: (candidate: unknown) => void;
+  /** Why the v2 call gave no answer; called only in `interpretation` (safe default, D2). */
+  onInterpretationFailure?: (failure: InterpretationFailure) => void;
 }): Promise<CustomerIntent | null> {
   const prompt = params.originalCustomerPrompt.trim();
   if (!prompt || prompt.length > MAX_AI_BRIEF_PROMPT_CHARS || params.signal?.aborted) return null;
@@ -1374,6 +1389,7 @@ export async function tryGenerateCustomerIntent(params: {
       signal: params.signal,
       previousFilePaths: params.previousFilePaths,
       onInterpretation: params.onInterpretation,
+      onInterpretationFailure: params.onInterpretationFailure,
     });
   }
   const shadowGate = { open: true };

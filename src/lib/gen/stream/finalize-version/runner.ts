@@ -709,6 +709,8 @@ export async function finalizeAndSaveVersion(
       rejectedStructural,
       unfulfilledStructuralEdits: countUnfulfilledStructuralEdits(previousFiles ?? [], turnSummaryFiles, structuralEdits),
       focusedIllustration: focusedOutcome,
+      // D2: the turn's functions fell to the safe default (build-session meta).
+      capabilitiesNotAdded: Boolean(orchestrationStreamMeta?.interpretationFallback),
       previewBlocked: Boolean(previewBlockingReason),
       // "The review could not run" is not something it found: leave that
       // marker out, or a provider hiccup reads as a defect in the site.

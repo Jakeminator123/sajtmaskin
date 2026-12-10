@@ -50,6 +50,7 @@ function selectFoundations(where: SQL, limit: number, offset: number): SQL {
       t.build_intent,
       t.meta->'buildSpec' AS build_spec,
       t.meta->'selectedDossierIds' AS selected_dossier_ids,
+      t.meta->'interpretationFallback' AS interpretation_fallback,
       pl.model_tier AS prompt_model_tier,
       pl.build_method AS prompt_build_method,
       -- Same order as extractDesignThemePresetFromMeta: designTheme wins.
@@ -109,6 +110,7 @@ function toStored(row: Record<string, unknown>): StoredBuildFoundation {
             buildIntent: str(row.build_intent),
             buildSpec: row.build_spec ?? null,
             selectedDossierIds: row.selected_dossier_ids ?? null,
+            interpretationFallback: row.interpretation_fallback ?? null,
           },
     firstPromptLog: row.has_prompt_log
       ? {

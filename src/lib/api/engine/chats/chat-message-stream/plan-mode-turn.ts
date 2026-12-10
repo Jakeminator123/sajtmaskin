@@ -49,6 +49,12 @@ export async function runPlanModeTurn(params: {
   customerIntent?: import("@/lib/builder/customer-intent").CustomerIntent | null;
   /** A turn that skips the customer interpretation on purpose (F1 on #2068). */
   interpretationExempt?: boolean;
+  /**
+   * Why the turn's interpretation call gave no answer (`interpretation` only).
+   * The plan turn gets no candidate, only the reason, so its decision is as
+   * before and its log names the real cause (F3 on #2163).
+   */
+  interpretationFailure?: import("@/lib/gen/orchestrate/types").InterpretationFailure;
   metaBuildIntent: string | null;
   metaScaffoldMode: ScaffoldMode;
   parsedMeta: ParsedChatRequestMeta;
@@ -123,6 +129,9 @@ export async function runPlanModeTurn(params: {
       originalCustomerPrompt: params.originalCustomerPrompt,
       customerIntent: params.customerIntent,
       interpretationExempt: params.interpretationExempt,
+      ...(params.interpretationFailure && {
+        interpretationCandidate: { value: null, source: "intent" as const, failure: params.interpretationFailure },
+      }),
       buildIntent: parsedMeta.buildIntent,
       parsedMeta,
       resolvedImageGenerations,

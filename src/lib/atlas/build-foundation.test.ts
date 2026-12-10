@@ -18,6 +18,7 @@ const full: StoredBuildFoundation = {
     buildIntent: "website",
     buildSpec: { generationMode: "init", scaffoldId: "landing-page", stylePack: "brand-led" },
     selectedDossierIds: ["calcom-booking"],
+    interpretationFallback: null,
   },
   firstPromptLog: { modelTier: "premium", buildMethod: "freeform", designTheme: "look-sera" },
   snapshotModelTier: "ultra",
@@ -48,6 +49,7 @@ describe("toBuildFoundationRow", () => {
       missingRoutes: [],
       pagesDiffer: false,
       blocks: ["calcom-booking"],
+      blocksFallback: null,
       modelTier: { label: "Hög", latestOnly: false },
       entry: "Fri text",
     });
@@ -76,6 +78,7 @@ describe("toBuildFoundationRow", () => {
       missingRoutes: [],
       pagesDiffer: false,
       blocks: null,
+      blocksFallback: null,
       modelTier: null,
       entry: null,
     });
@@ -89,6 +92,26 @@ describe("toBuildFoundationRow", () => {
     expect(old.blocks).toBeNull();
     const recent = toBuildFoundationRow({ ...full, telemetry: { ...full.telemetry!, selectedDossierIds: null } });
     expect(recent.blocks).toEqual([]);
+  });
+
+  // Plan 2026-12-08 §5.6, D2: why the build selected no functions from the text.
+  it.each([
+    ["timeout", "tidsgränsen"],
+    ["error", "ett fel"],
+    ["unparsed", "ett oläsbart svar"],
+  ])("names the safe default's reason %s in plain words", (reason, words) => {
+    const row = toBuildFoundationRow({
+      ...full, telemetry: { ...full.telemetry!, selectedDossierIds: null, interpretationFallback: { reason } },
+    });
+    expect(row.blocks).toEqual([]);
+    expect(row.blocksFallback).toBe(`Säker standard: tolkningen svarade inte (${words}), inga funktioner valdes ur texten`);
+  });
+
+  it("shows no reason without the key or with a malformed one", () => {
+    expect(toBuildFoundationRow(full).blocksFallback).toBeNull();
+    for (const interpretationFallback of ["timeout", { reason: 7 }, []]) {
+      expect(toBuildFoundationRow({ ...full, telemetry: { ...full.telemetry!, interpretationFallback } }).blocksFallback).toBeNull();
+    }
   });
 
   it("flags a build whose planned and built page counts differ", () => {
