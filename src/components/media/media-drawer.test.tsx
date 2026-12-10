@@ -6,12 +6,16 @@ afterEach(() => vi.unstubAllGlobals());
 
 it("opens Skapa media in the ordinary media bank without placing an order", async () => {
   const fetchMock = vi.fn(async (input: string) => input.startsWith("/api/media/video-generations?")
-    ? Response.json({ enabled: true, quote: { credits: 18, durationSeconds: 5, model: "gen4_turbo" }, jobs: [] })
+    ? Response.json({ enabled: true, quotes: [
+      { model: "gen4_turbo", durationSeconds: 5, credits: 18, requiresSourceImage: true },
+      { model: "veo3.1_fast", durationSeconds: 4, credits: 24, requiresSourceImage: false },
+      { model: "gen4.5", durationSeconds: 5, credits: 30, requiresSourceImage: false },
+    ], jobs: [] })
     : Response.json({ success: true, projectId: "site-a", items: [], counts: { images: 0, videos: 0, other: 0 } }));
   vi.stubGlobal("fetch", fetchMock);
   render(<MediaDrawer isOpen projectId="site-a" onClose={vi.fn()} />);
   fireEvent.click(screen.getByRole("button", { name: "Skapa media" }));
-  const order = await screen.findByRole<HTMLButtonElement>("button", { name: "Beställ video för 18 krediter" });
+  const order = await screen.findByRole<HTMLButtonElement>("button", { name: "Beställ video för 24 krediter" });
   expect(order.disabled).toBe(true);
   expect(fetchMock.mock.calls.map(([url]) => url)).toContain("/api/media/video-generations?projectId=site-a");
 });

@@ -193,7 +193,7 @@ async function api(path, body) {
   if (!res.headers.get("content-type")?.includes("application/json"))
     throw Object.assign(Error("Kunde inte ansluta till Alinas studio."), {status: res.status});
   const data = await res.json();
-  if (!res.ok) throw Object.assign(Error(data.error || "Begäran misslyckades."), {status: res.status});
+  if (!res.ok) throw Object.assign(Error(data.error || "Begäran misslyckades."), {status: res.status, reason: data.reason});
   return data;
 }
 el("service-status").ontoggle = async () => {
@@ -657,6 +657,9 @@ async function queueSpeech(body, {method = config.method, readyAt = Date.now(), 
     }
     return true;
   } catch (err) {
+    // A campaign pass that may not say this one line (an ordinary chat reply):
+    // the reply stays text and the scene stays for the script's next line.
+    if (!audition && err.status === 403 && err.reason === "script") return false;
     if (current === epoch) {
       el("line").textContent = err.message;
       if (!audition) unavailable();

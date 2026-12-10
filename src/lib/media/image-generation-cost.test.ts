@@ -28,7 +28,8 @@ it("uses the same billing settings and markup as the video price", async () => {
 
   // A changed markup moves image and video prices together.
   getGenerationBillingSettings.mockResolvedValue({ markupBasisPoints: 30_000, usdToSekOre: 1_200, sekPerCreditOre: 300 });
-  expect((await getVideoGenerationPrice()).billableOre / (await getVideoGenerationPrice()).providerCostOre).toBe(3);
+  const video = await getVideoGenerationPrice("gen4_turbo");
+  expect(video.billableOre / video.providerCostOre).toBe(3);
   const image = await getImageGenerationPrice("square");
   expect(image.billableOre / image.providerCostOre).toBe(3);
 });

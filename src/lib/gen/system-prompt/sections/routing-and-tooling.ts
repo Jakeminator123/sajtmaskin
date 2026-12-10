@@ -395,13 +395,14 @@ const ROUTE_TO_GROUPS: ReadonlyArray<{ prefixes: readonly string[]; groups: read
   { prefixes: ["/search", "/sok", "/sök"], groups: ["command", "dialog"] },
 ];
 
+/** Import reminder, not a palette. No "Brands/Tech" row (Sparkles, Bot, Brain):
+ *  it pulled every trade towards an AI look (A10, 2026-12-10). */
 const COMMON_LUCIDE_ICONS = {
   "UI controls": ["Plus", "Minus", "X", "Check", "ChevronDown", "ChevronRight", "ChevronLeft", "ChevronUp"],
   Navigation: ["Menu", "ArrowRight", "ArrowLeft", "ArrowUp", "ArrowDown", "ExternalLink", "Home"],
   Status: ["Info", "AlertCircle", "AlertTriangle", "CheckCircle", "XCircle", "Loader", "Clock"],
   Social: ["Github", "Twitter", "Linkedin", "Facebook", "Instagram", "Mail", "Phone", "MapPin"],
   "Common UI": ["Search", "Settings", "User", "Users", "Heart", "Star", "Eye", "EyeOff", "Download", "Upload", "Share", "Copy", "Edit", "Trash"],
-  "Brands/Tech": ["Sparkles", "Zap", "Wand", "Bot", "Brain", "Cpu"],
 } as const;
 
 function collectGroups(params: RequiredImportsChecklistParams): ChecklistGroup[] {

@@ -67,7 +67,7 @@ export async function advanceVideoGeneration(id: string): Promise<number | null>
       if (!credentials) throw new Error("Video provider unavailable");
       await requireMediaUploadProject(job.user_id, job.project_id);
       taskId = await submitRunwayVideo(credentials.apiKey, {
-        prompt: job.prompt, sourceUrl: job.source_url,
+        model: job.model, prompt: job.prompt, sourceUrl: job.source_url,
       });
     } catch {
       await rejectVideo(claim, SUBMISSION_UNKNOWN);
