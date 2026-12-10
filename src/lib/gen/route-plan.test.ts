@@ -1838,7 +1838,7 @@ describe("buildRoutePlan — strict page count keeps the scaffold's required pag
   });
 
   // F3: briefens katalog under ett svenskt namn är ecommerce-scaffoldens /products.
-  it.each(["/produkter", "/butik", "/sortiment"])("plans one product list when the brief calls it %s", (alias) => {
+  it.each(["/produkter", "/sortiment"])("plans one product list when the brief calls it %s", (alias) => {
     const brief = {
       pages: [
         { path: "/", name: "Hem", purpose: "Start" },
@@ -1856,6 +1856,47 @@ describe("buildRoutePlan — strict page count keeps the scaffold's required pag
       });
       expect(result.routes.map((r) => r.path)).toEqual(["/", "/products", "/kontakt"]);
     }
+  });
+
+  // Granskningen av #2111, G1 (koordinatorns beslut): /butik kan vara den
+  // fysiska butiken. En dubbel katalog är samma läge som före #2111, men en
+  // tappad butikssida är en förlust för kunden, så /butik är inget alias.
+  it("keeps the brief's /butik with its own purpose beside /products", () => {
+    const result = buildRoutePlan({
+      prompt: "Bygg enligt briefen.",
+      buildIntent: "website",
+      brief: {
+        pages: [
+          { path: "/", name: "Hem", purpose: "Start" },
+          { path: "/butik", name: "Butik", purpose: "Adress, öppettider och vägbeskrivning till vår fysiska butik" },
+          { path: "/kontakt", name: "Kontakt", purpose: "Kontakt" },
+        ],
+      },
+      resolvedScaffold: getScaffoldById("ecommerce") ?? null,
+    });
+    expect(result.routes.map((r) => r.path)).toEqual(["/", "/butik", "/kontakt", "/products"]);
+    expect(result.routes[1]!.intent).toMatch(/öppettider/);
+  });
+
+  // G5: antal 4 («4 sidor» i prompten). Medvetet utan /signup: antalet räknar
+  // kundens egna sidor, /login läggs ovanpå, och en valfri scaffoldsida får
+  // bara plats om antalet räcker även med de krävda sidorna inräknade, samma
+  // regel som vid antal 1–3. /signup hade varit en femte sida som kunden inte bett om.
+  it("leaves out the optional /signup at count 4 when /login already fills the fourth place", () => {
+    const result = buildRoutePlan({
+      prompt: "Bygg enligt briefen. 4 sidor.",
+      buildIntent: "website",
+      brief: {
+        pages: [
+          { path: "/", name: "Hem", purpose: "Start" },
+          { path: "/tjanster", name: "Tjänster", purpose: "Utbud" },
+          { path: "/om-oss", name: "Om oss", purpose: "Företaget" },
+        ],
+      },
+      resolvedScaffold: getScaffoldById("auth-pages") ?? null,
+    });
+    expect(result.explicitPageCount).toBe(4);
+    expect(result.routes.map((r) => r.path)).toEqual(["/", "/tjanster", "/om-oss", "/login"]);
   });
 
   // F4: en valfri scaffoldsida tar inte platsen som den krävda sidan frigör.

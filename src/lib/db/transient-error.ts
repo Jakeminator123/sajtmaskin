@@ -25,7 +25,7 @@ export const TRANSIENT_DB_RETRY_AFTER_SECONDS = 3;
  * class 08 (connection exception), serialization/deadlock, connection-limit
  * exhaustion, lock timeouts and server shutdown/startup states.
  */
-const TRANSIENT_PG_CODES = new Set([
+export const TRANSIENT_PG_CODES: ReadonlySet<string> = new Set([
   "08000", // connection_exception
   "08001", // sqlclient_unable_to_establish_sqlconnection
   "08003", // connection_does_not_exist
@@ -43,7 +43,7 @@ const TRANSIENT_PG_CODES = new Set([
 ]);
 
 /** Node socket-level failures that surface as `error.code`. */
-const TRANSIENT_SOCKET_CODES = new Set([
+export const TRANSIENT_SOCKET_CODES: ReadonlySet<string> = new Set([
   "ECONNRESET",
   "ECONNREFUSED",
   "ECONNABORTED",

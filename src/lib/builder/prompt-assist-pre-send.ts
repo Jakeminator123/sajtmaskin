@@ -3,7 +3,11 @@
  * Natural language in, natural language out. Not Deep Brief / siteBriefSchema.
  */
 import { getWorkloadDefaultModelFromManifest } from "@/lib/ai-models/load-manifest";
-import { resolveWorkloadReasoningEffort } from "@/lib/ai-models/workload-reasoning";
+import {
+  resolveWorkloadReasoningEffort,
+  workloadOpenAIServiceTierOption,
+} from "@/lib/ai-models/workload-reasoning";
+import type { OpenAIServiceTier } from "@/lib/openai/service-tier";
 import { getTemperatureConfig } from "@/lib/builder/direct-model";
 import { aliasRetiredModelId } from "@/lib/models/catalog";
 import type { OpenAIReasoningEffort } from "@/lib/models/openai-capabilities";
@@ -52,15 +56,21 @@ export function buildPromptAssistMessages(draft: string): {
 export function buildPromptAssistModelOptions(modelId: string): {
   maxOutputTokens: number;
   temperature?: number;
-  providerOptions?: { openai: { reasoningEffort: OpenAIReasoningEffort } };
+  providerOptions?: {
+    openai: { reasoningEffort?: OpenAIReasoningEffort; serviceTier?: OpenAIServiceTier };
+  };
 } {
   const resolved = aliasRetiredModelId(modelId);
   // Manifest effort for this workload, clamped to the model that will be called.
   const effort = resolveWorkloadReasoningEffort(PROMPT_REWRITE_WORKLOAD_ID, resolved);
+  const openai = {
+    ...(effort ? { reasoningEffort: effort } : {}),
+    ...workloadOpenAIServiceTierOption(PROMPT_REWRITE_WORKLOAD_ID),
+  };
   return {
     maxOutputTokens: PROMPT_REWRITE_MAX_OUTPUT_TOKENS,
     ...getTemperatureConfig(resolved, 0.3),
-    ...(effort ? { providerOptions: { openai: { reasoningEffort: effort } } } : {}),
+    ...(Object.keys(openai).length > 0 ? { providerOptions: { openai } } : {}),
   };
 }
 

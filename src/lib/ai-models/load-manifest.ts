@@ -39,6 +39,8 @@ const _generationPhaseSchema = z.enum([
   "deploy-assistant",
 ]);
 const reasoningEffortSchema = z.enum(["none", "low", "medium", "high", "xhigh", "max"]);
+/** Same values as `OPENAI_SERVICE_TIERS` in `@/lib/openai/service-tier`. */
+const serviceTierSchema = z.enum(["default", "auto", "flex", "priority"]);
 const reasoningModeSchema = z.enum(["standard", "pro"]);
 
 const buildProfilesSchema = z.object({
@@ -227,6 +229,11 @@ const workloadSchema = z.object({
   visionModels: z.array(z.string()).optional(),
   /** Requested OpenAI effort; see {@link getWorkloadReasoningEffortFromManifest}. */
   reasoningEffort: reasoningEffortSchema.optional(),
+  /**
+   * OpenAI service tier for the workload's calls; missing = `default`.
+   * `OPENAI_SERVICE_TIER` overrides it. See {@link getWorkloadServiceTierFromManifest}.
+   */
+  serviceTier: serviceTierSchema.optional(),
   envOverrides: z.record(z.string(), z.string()).optional(),
   tokenBudget: tokenBudgetSchema.optional(),
   notes: z.string().optional(),
@@ -368,6 +375,7 @@ export type BuildProfileId = z.infer<typeof _buildProfileIdSchema>;
 export type QualityLevelFromManifest = z.infer<typeof _qualityLevelSchema>;
 export type GenerationPhaseFromManifest = z.infer<typeof _generationPhaseSchema>;
 export type ReasoningEffortFromManifest = z.infer<typeof reasoningEffortSchema>;
+export type ServiceTierFromManifest = z.infer<typeof serviceTierSchema>;
 export type ReasoningModeFromManifest = z.infer<typeof reasoningModeSchema>;
 export type PhaseRoutingTierFromManifest = z.infer<typeof phaseRoutingTierSchema>;
 export type PhaseThinkingConfigFromManifest = z.infer<typeof phaseThinkingSchema>;
@@ -578,6 +586,17 @@ export function getWorkloadReasoningEffortFromManifest(
   workloadId: string,
 ): ReasoningEffortFromManifest | undefined {
   return getWorkloadByIdFromManifest(workloadId)?.reasoningEffort;
+}
+
+/**
+ * OpenAI service tier the manifest asks for on a workload, or `undefined` when
+ * it declares none (the call then runs on `default`). Raw value: resolve it
+ * with `resolveWorkloadServiceTier` so `OPENAI_SERVICE_TIER` can override it.
+ */
+export function getWorkloadServiceTierFromManifest(
+  workloadId: string,
+): ServiceTierFromManifest | undefined {
+  return getWorkloadByIdFromManifest(workloadId)?.serviceTier;
 }
 
 /**
