@@ -326,9 +326,11 @@ describe("QuickDemoPage med Alinas frågor (mejlets korta länk)", () => {
     expect(styleButton(/Som utkastet/).getAttribute("aria-pressed")).toBe("false");
 
     // En sida: rutan är urkryssad från början (byggarens Auto), och ett kryss ändrar planens löfte.
-    const onePage = within(panel).getByRole("checkbox", { name: /Bara en sida, som utkastet/ }) as HTMLInputElement;
+    // Förklaringen läses upp en gång, som beskrivning, inte också som en del av namnet.
+    const onePage = within(panel).getByRole("checkbox", { name: "Bara en sida, som utkastet" }) as HTMLInputElement;
+    expect(document.getElementById(onePage.getAttribute("aria-describedby") ?? "")?.textContent).toBe("Annars bygger Alina upp till fyra sidor, plus de sidor en funktion kräver, och använder utkastet som inspiration.");
     expect(onePage.checked).toBe(false);
-    expect(sideOf(panel, "blueprint").textContent).toContain("Annars bygger Alina upp till fyra sidor och använder utkastet som inspiration.");
+    expect(sideOf(panel, "blueprint").textContent).toContain("Annars bygger Alina upp till fyra sidor, plus de sidor en funktion kräver, och använder utkastet som inspiration.");
     expect(sideOf(panel, "blueprint").textContent).not.toContain("Första bygget gör en sida");
     fireEvent.click(onePage);
     expect(onePage.checked).toBe(true);
