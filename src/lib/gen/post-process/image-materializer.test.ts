@@ -986,3 +986,132 @@ export default function HomePage() {
     expect(final).toContain("color-mix(in srgb, currentColor 6%, transparent)");
   });
 });
+
+// Owner decision 2026-12-09: the brief's model writes the opening's English
+// stock-photo search (`imagery.openingPhotoQuery`); no hand-written word list.
+describe("the brief's English search for the opening", () => {
+  const opening = (requestedSubject: string, searchQuery?: string): OpeningImagePlan => ({
+    route: "/", section: "hero", requestedSubject, selected: null, fallback: "graphic",
+    ...(searchQuery && { searchQuery }),
+  });
+  const slot = `<img src="/placeholder.svg?role=hero&width=1440&height=900&mobileWidth=375&mobileHeight=500&text=placeholder" alt="" />`;
+  const photo = (slug: string, alt_description: string) => ({
+    urls: { raw: `https://images.unsplash.com/photo-${slug}?ixid=sample` }, alt_description, width: 3000, height: 2200,
+    user: { name: "Anna Olsson", links: { html: "https://unsplash.com/@anna" } },
+  });
+  const stub = (results: (query: string) => unknown[]) => {
+    const fetchMock = vi.fn(async (input: string | URL) => {
+      const url = new URL(input);
+      if (url.hostname === "api.unsplash.com") {
+        return url.pathname === "/search/photos"
+          ? Response.json({ results: results(url.searchParams.get("query") ?? "") })
+          : Response.json(photo("customer-id", "Kundens egen bild"));
+      }
+      return new Response(Uint8Array.of(0xff, 0xd8, 0xff, ...Array(9).fill(0)), { headers: { "content-type": "image/jpeg" } });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    return fetchMock;
+  };
+  const searches = (fetchMock: ReturnType<typeof stub>) => fetchMock.mock.calls
+    .map(([url]) => new URL(url)).filter((url) => url.pathname === "/search/photos")
+    .map((url) => url.searchParams.get("query"));
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it("searches the English query after the Swedish subject finds nothing", async () => {
+    const fetchMock = stub((query) => query.startsWith("cup") ? [photo("coffee", "cup of coffee on a wooden table")] : []);
+    const result = await materializeImages(slot, {
+      openingImage: opening("Kaffe på ett bord i morgonljus", "cup of coffee on wooden table"),
+    });
+    expect(result).toMatchObject({ searchHitCount: 1, fallbackCount: 0 });
+    expect(result.content).toContain("photo-coffee");
+    expect(result.queries).toEqual(["cup coffee wooden table"]);
+    expect(searches(fetchMock)).toEqual(["bord morgonljus", "cup coffee wooden table"]);
+  });
+
+  it("keeps today's single search without a query", async () => {
+    const fetchMock = stub(() => [photo("coffee", "cup of coffee on a wooden table")]);
+    const result = await materializeImages(slot, { openingImage: opening("Kaffe på ett bord i morgonljus") });
+    expect(result).toMatchObject({ searchHitCount: 0, fallbackCount: 1 });
+    expect(result.content).toContain(STOCK_PHOTO_FALLBACK);
+    expect(searches(fetchMock)).toEqual(["bord morgonljus"]);
+  });
+
+  it("keeps the subject's own photo when its search already matches", async () => {
+    const fetchMock = stub((query) => query.includes("dawn") ? [photo("other", "harbor at dawn")] : [photo("own", "harbor boats")]);
+    const result = await materializeImages(slot, { openingImage: opening("harbor boats", "harbor at dawn") });
+    expect(result.content).toContain("photo-own");
+    expect(searches(fetchMock)).toEqual(["harbor boats"]);
+  });
+
+  it("keeps the requested subject's exclusions on the English search", async () => {
+    stub((query) => query.startsWith("harbor") ? [
+      photo("people", "people walking along the harbor at dawn"),
+      photo("empty", "empty harbor at dawn"),
+    ] : []);
+    const result = await materializeImages(slot, { openingImage: opening("Hamnen i gryningen, utan människor", "harbor at dawn") });
+    expect(result.content).toContain("photo-empty");
+    expect(result.content).not.toContain("photo-people");
+  });
+
+  it("never searches the query for the customer's own photo", async () => {
+    const fetchMock = stub(() => [photo("coffee", "cup of coffee on a wooden table")]);
+    const customer = "https://example.com/kundfoto.jpg";
+    const result = await materializeImages(slot, {
+      openingImage: {
+        ...opening("Kaffe på ett bord", "cup of coffee on wooden table"),
+        selected: { source: "customer-upload", url: customer,
+          desktop: { width: 1440, height: 900, position: "center" }, mobile: { width: 375, height: 500, position: "center" } },
+      },
+    });
+    expect(result.content).toContain(customer);
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("never replaces an excluded Unsplash id the customer named with the query's photo", async () => {
+    const fetchMock = stub(() => [photo("coffee", "cup of coffee on a wooden table")]);
+    const result = await materializeImages(slot, {
+      originalPrompt: "Använd unsplash id abcdef123 som hero, utan kundens egen bild",
+      openingImage: opening("Kaffe på ett bord", "cup of coffee on wooden table"),
+    });
+    expect(result.content).not.toContain("photo-coffee");
+    expect(searches(fetchMock)).toEqual([]);
+  });
+
+  it("carries the brief's search from the design plan through the finalize image phase", async () => {
+    const fetchMock = stub((query) => query.startsWith("coffee") ? [photo("coffee", "coffee cup on a table")] : []);
+    const plan = resolveBuildDesignPlan({
+      brief: { imagery: { needsImages: true, suggestedSubjects: ["Kaffe på ett bord i morgonljus"], openingPhotoQuery: "coffee cup" } },
+      decisions: [], excludedCapabilities: [], routes: ["/"], mode: "init", considerCompositions: true,
+    })!;
+    expect(plan.composition?.direction).toBe("image-led");
+    const buildSpec = {
+      ...deriveBuildSpec({
+        prompt: "Bygg en sajt för vårt kafé.", buildIntent: "website", generationMode: "init", resolvedScaffold: null,
+        routePlan: {
+          provenance: { primarySource: "prompt", sources: ["prompt"] }, siteType: "one-page", reason: "fixture",
+          routes: [{ path: "/", name: "Home", intent: "Landing page", required: true }],
+        },
+        preGenerationContracts: { contracts: { dataMode: "none", integrations: [], envVars: [] }, unresolvedDecisions: [] },
+      }),
+      designPlan: plan,
+    };
+    const content = serializeCodeProject([{ path: "app/page.tsx", language: "tsx",
+      content: `export default function HomePage() {\n  return <section><h1>Kaffe</h1>${slot}</section>;\n}` }]);
+    const result = await runDeepImageMaterialization({ content, buildSpec, originalPrompt: "Bygg en sajt för vårt kafé.", maxReplacements: 3 });
+    expect(result.content).toContain("photo-coffee");
+    expect(searches(fetchMock).at(-1)).toBe("coffee cup");
+  });
+
+  it("keeps the verified photo the requested subject reaches", async () => {
+    const fetchMock = stub((query) => query.startsWith("choir") ? [photo("stock-choir", "choir singing in a church")] : []);
+    const result = await materializeImages(slot, {
+      originalPrompt: "Bygg en sajt för vår kör med ett foto från en repetition.",
+      openingImage: opening("Körsångare under en repetition", "choir singing in church"),
+    });
+    expect(result.content).toContain("upload.wikimedia.org");
+    expect(result.content).not.toContain("photo-stock-choir");
+    expect(searches(fetchMock)).toEqual(["under repetition"]);
+  });
+});

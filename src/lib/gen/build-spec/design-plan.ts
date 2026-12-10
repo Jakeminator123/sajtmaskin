@@ -6,6 +6,7 @@ import {
   type CustomerDesignDecision,
   type DesignComposition,
   type DesignPlan,
+  readOpeningPhotoQuery,
   type OpeningImagePlan,
 } from "@/lib/builder/design-plan";
 import type { InitBuildChoicesMeta } from "@/lib/builder/init-build-choices";
@@ -376,10 +377,13 @@ export function resolveBuildDesignPlan(input: {
   if (!input.considerCompositions && !input.brief && !prior && !decisions.length && !exclusions.length) return undefined;
 
   const customerAssets = (input.assets ?? []).slice(0, 6);
-  const imagery = input.brief?.imagery as { needsImages?: unknown; suggestedSubjects?: unknown[] } | null | undefined;
+  const imagery = input.brief?.imagery as {
+    needsImages?: unknown; suggestedSubjects?: unknown[]; openingPhotoQuery?: unknown;
+  } | null | undefined;
   const subjects = Array.isArray(imagery?.suggestedSubjects) && imagery.needsImages === true
     ? imagery.suggestedSubjects.map(text).filter((value): value is string => value !== null).slice(0, 6)
     : [];
+  const briefPhotoQuery = imagery?.needsImages === true ? readOpeningPhotoQuery(imagery.openingPhotoQuery) : null;
   const assets = [
     ...customerAssets.flatMap(({ kind, label, url, purpose }) => {
       const name = text(label);
@@ -417,9 +421,13 @@ export function resolveBuildDesignPlan(input: {
     : direction === "image-led" && imageExcluded ? null : direction;
   const selected = explicitDirection ? unique.get(explicitDirection) : unique.values().next().value;
   const imageUrl = choice?.kind === "image" ? choice.url : homeUploads.length === 1 ? homeUploads[0].url : undefined;
-  const opening = imageExcluded ? undefined : openingImagePlan(requestedSubject, imageUrl && selected?.direction === "image-led"
-    ? { source: choice?.kind === "image" ? "customer-choice" : "customer-upload", url: imageUrl }
-    : undefined);
+  const customerPhoto = imageUrl && selected?.direction === "image-led"
+    ? { source: choice?.kind === "image" ? "customer-choice" as const : "customer-upload" as const, url: imageUrl }
+    : undefined;
+  // The brief's English search serves a stock search for its requested
+  // subject only, never a customer's own photo.
+  const searchQuery = requestedSubject && !customerPhoto ? briefPhotoQuery : null;
+  const opening = imageExcluded ? undefined : openingImagePlan(requestedSubject, customerPhoto, searchQuery);
   return sealDesignPlan({
     origin: explicitDirection || decisions.some(({ action }) => action === "change") ? "customer" : "model",
     composition: input.considerCompositions ? selected ?? null : null,
@@ -436,11 +444,13 @@ export function resolveBuildDesignPlan(input: {
 function openingImagePlan(
   requestedSubject: string | null,
   photo?: Pick<NonNullable<OpeningImagePlan["selected"]>, "source" | "url">,
+  searchQuery?: string | null,
 ): OpeningImagePlan {
   return {
     route: "/",
     section: "hero",
     requestedSubject,
+    ...(searchQuery && { searchQuery }),
     selected: photo ? {
       ...photo,
       desktop: { width: 1440, height: 900, position: "center" },
@@ -456,6 +466,11 @@ export function formatVersionDesignPlan(
 ): string | undefined {
   if (!plan) return undefined;
   const { sectionDecisions, ...design } = plan;
+  // The stock-photo search is the image phase's input, not a codegen instruction.
+  if (design.imagery?.opening.searchQuery) {
+    const { searchQuery: _searchQuery, ...opening } = design.imagery.opening;
+    design.imagery = { ...design.imagery, opening };
+  }
   // The saved evidence is the original quote. It can cover two roles even
   // after one was superseded. Only active instructions belong in codegen.
   const instruction = ({ evidence: _evidence, ...active }: CustomerDesignDecision) => active;
