@@ -284,7 +284,10 @@ export function PromptInputSubmit({
         "shrink-0 rounded-xl p-2",
         "bg-brand-blue text-white",
         "hover:bg-brand-blue/90 active:bg-brand-blue",
-        "disabled:hover:bg-brand-blue disabled:cursor-not-allowed disabled:opacity-50",
+        // Avstängd ska synas: grå, inte en blekare blå som såg aktiv ut
+        // (staging 2026-12-10, tom text i Bygg-läget).
+        "disabled:cursor-not-allowed disabled:bg-secondary disabled:text-muted-foreground disabled:shadow-none",
+        "disabled:ring-1 disabled:ring-border disabled:ring-inset disabled:hover:bg-secondary",
         "transition-colors",
         className,
       )}

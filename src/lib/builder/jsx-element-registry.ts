@@ -10,7 +10,24 @@ export type JsxElementRegistryItem = {
   lineNumber: number;
 };
 
-const JSX_TAG_RE = /<([a-z][a-z0-9-]*)\b([^<>]*)\/?>/g;
+// Attributen får innehålla `{…}` med `>` i (`onClick={() => välj(dag)}`,
+// `${i > 0 ? … : …}`), två nivåer djupt. Förut tog taggen slut vid pilens `>`
+// och resten av attributen blev elementets «text».
+const JSX_TAG_RE = /<([A-Za-z][\w.-]*)\b((?:[^<>{}]|\{(?:[^{}]|\{[^{}]*\})*\})*)\/?>/g;
+
+/**
+ * Komponenter i mallarna som blir en känd tagg i sidan (BYGGEN-10: `Link`,
+ * `Image` och `Button` i alla fem sajterna, inga `motion.*`). Andra
+ * komponenter med versal registreras inte: deras tagg i sidan går inte att
+ * veta, och de ska inte kunna vinna över ett element med rätt tagg.
+ * `asChild` (Radix Slot) ritar barnet i stället; se buildJsxElementRegistry.
+ */
+const COMPONENT_TAGS: Record<string, string> = { Link: "a", Image: "img", Button: "button" };
+
+function renderedTag(name: string): string | null {
+  if (/^[a-z]/.test(name)) return name.toLowerCase();
+  return COMPONENT_TAGS[name] ?? null;
+}
 
 function flattenFileNodes(nodes: FileNode[]): FileNode[] {
   const flat: FileNode[] = [];
@@ -29,6 +46,7 @@ function flattenFileNodes(nodes: FileNode[]): FileNode[] {
   return flat;
 }
 
+const SOURCE_TEXT_MAX = 140;
 const HTML_ENTITIES: Record<string, string> = { nbsp: " ", amp: "&", lt: "<", gt: ">", quot: '"', apos: "'" };
 
 /**
@@ -57,7 +75,7 @@ function normalizeText(value: string): string | null {
     .replace(/\s+/g, " ")
     .trim();
   if (!cleaned) return null;
-  return cleaned.slice(0, 140);
+  return cleaned.slice(0, SOURCE_TEXT_MAX);
 }
 
 function getStaticAttribute(attrs: string, name: "className" | "class" | "id"): string | null {
@@ -67,7 +85,37 @@ function getStaticAttribute(attrs: string, name: "className" | "class" | "id"): 
   );
   const match = attrs.match(attrRegex);
   if (!match?.[2]) return null;
-  return match[2].trim() || null;
+  // I en mall (`…${villkor ? "a" : ""}`) är bara texten utanför `${…}` säker.
+  const value = match[1] === "`" ? withoutTemplateExpressions(match[2]) : match[2];
+  return value.replace(/\s+/g, " ").trim() || null;
+}
+
+/**
+ * Mallens fasta klasser. En klass som sitter ihop med `${…}`
+ * (`grid-cols-${n}`) är inte fast och släpps helt (F10).
+ */
+function withoutTemplateExpressions(value: string): string {
+  let out = "";
+  let depth = 0;
+  let glued = false;
+  for (let i = 0; i < value.length; i += 1) {
+    const char = value[i] ?? "";
+    if (depth === 0 && char === "$" && value[i + 1] === "{") {
+      depth = 1;
+      i += 1;
+      out = out.replace(/\S+$/, "");
+    } else if (depth > 0) {
+      if (char === "{") depth += 1;
+      else if (char === "}") depth -= 1;
+      if (depth === 0) glued = true;
+    } else if (glued && /\S/.test(char)) {
+      continue;
+    } else {
+      glued = false;
+      out += char;
+    }
+  }
+  return out;
 }
 
 function getLineNumber(content: string, index: number): number {
@@ -78,9 +126,19 @@ function getLineNumber(content: string, index: number): number {
   return line;
 }
 
+// Självstängande taggar först i innehållet (`<Icon … />`, `<br />`).
+const LEADING_SELF_CLOSING_RE = /^(?:\s*<[A-Za-z][\w.-]*\b(?:[^<>{}]|\{(?:[^{}]|\{[^{}]*\})*\})*\/>)+/;
+
+/**
+ * Texten före elementets första barn. En ikon före texten
+ * (`<Link><CalendarPlus /> Boka tid</Link>`) hoppas över; förut blev texten
+ * null och en kortare länk vars ord fanns i sidans text vann (granskningen av
+ * #2164, F2).
+ */
 function extractPossibleText(content: string, fromIndex: number): string | null {
-  const nextChunk = content.slice(fromIndex, fromIndex + 220);
-  const beforeNextTag = nextChunk.split("<")[0] || "";
+  const rest = content.slice(fromIndex, fromIndex + 600);
+  const afterIcons = rest.slice(rest.match(LEADING_SELF_CLOSING_RE)?.[0].length ?? 0);
+  const beforeNextTag = afterIcons.slice(0, 220).split("<")[0] || "";
   return normalizeText(beforeNextTag);
 }
 
@@ -96,16 +154,30 @@ export function buildJsxElementRegistry(files: FileNode[]): JsxElementRegistryIt
     if (!isEligibleFile(file.path) || !file.content) continue;
     const content = file.content;
     const matches = content.matchAll(JSX_TAG_RE);
+    // `<Button asChild className="…"><Link>` ritar en `<a>` med knappens
+    // klasser. Klasserna förs till nästa tagg, som är barnet.
+    let slotClassName: string | null = null;
 
     for (const match of matches) {
-      const tag = match[1]?.toLowerCase();
+      const name = match[1] ?? "";
       const attrs = match[2] || "";
       const wholeTag = match[0] || "";
       const index = match.index ?? -1;
 
-      if (!tag || index < 0) continue;
+      if (!name || index < 0) continue;
 
-      const className = getStaticAttribute(attrs, "className") || getStaticAttribute(attrs, "class");
+      const ownClassName = getStaticAttribute(attrs, "className") || getStaticAttribute(attrs, "class");
+      const inheritedClassName: string | null = slotClassName;
+      slotClassName = null;
+      if (/^[A-Z]/.test(name) && !wholeTag.endsWith("/>") &&
+        /(?:^|\s)asChild(?:\s*=\s*\{\s*true\s*\})?(?=[\s/]|$)/.test(attrs)) {
+        slotClassName = [inheritedClassName, ownClassName].filter(Boolean).join(" ") || null;
+        continue;
+      }
+      const tag = renderedTag(name);
+      if (!tag) continue;
+
+      const className = [inheritedClassName, ownClassName].filter(Boolean).join(" ") || null;
       const idAttribute = getStaticAttribute(attrs, "id");
       const isSelfClosing = wholeTag.endsWith("/>");
       const text = isSelfClosing ? null : extractPossibleText(content, index + wholeTag.length);
@@ -173,19 +245,49 @@ function classOverlap(a: string, b: string): number {
   return hits / Math.max(setA.size, setB.size);
 }
 
-function textSimilarity(a: string, b: string): number {
-  const normA = a.toLowerCase().trim();
-  const normB = b.toLowerCase().trim();
-  if (!normA || !normB) return 0;
-  if (normA === normB) return 1;
-  if (normA.includes(normB) || normB.includes(normA)) return 0.7;
-  const wordsA = new Set(normA.split(/\s+/));
-  const wordsB = new Set(normB.split(/\s+/));
-  let overlap = 0;
-  for (const w of wordsA) {
-    if (wordsB.has(w)) overlap += 1;
+function classesShown(hintClassName: string, sourceClassName: string): boolean {
+  const shown = new Set(hintClassName.split(/\s+/).filter(Boolean));
+  return sourceClassName.split(/\s+/).filter(Boolean).every((cls) => shown.has(cls));
+}
+
+const SCORE_EPSILON = 1e-9;
+
+// Bryggan kortar sidans text till 80 eller 160 tecken (inspect-bridge-script).
+const HINT_TEXT_MAX = 80;
+
+function words(value: string): string[] {
+  return value.toLowerCase().replace(/&[a-z]+;/g, " ").match(/[\p{L}\p{N}]+/gu) ?? [];
+}
+
+/**
+ * Hur väl källans statiska text stämmer med sidans text. Källans text är det
+ * som står före elementets första barn, så sidan visar den plus barnens och
+ * uttryckens text. Varje ord i källan måste därför finnas i sidan. Ett ord
+ * som sidan inte visar betyder ett annat element: «boka direkt hos Cal.com»
+ * är inte knappen «Boka en provlektion», och spanen «Till turneringarna» är
+ * inte länken «Turneringar» (staging 2026-12-10, fel 4a och 4b). Förut räckte
+ * ett gemensamt ord, eller att sidans text fanns inuti källans.
+ */
+function textSimilarity(hintText: string, sourceText: string): number {
+  const hint = words(hintText);
+  // Registret kortar källans text till 140 tecken; det sista ordet kan vara halvt.
+  const source = words(sourceText).slice(0, sourceText.length >= SOURCE_TEXT_MAX ? -1 : undefined);
+  // Text med bara tecken («&», «–», «·») ger inga ord. Då gäller bara samma
+  // sträng; förut blev likheten 0 och rätt element sållades bort (F7).
+  if (hint.length === 0 || source.length === 0) {
+    const shownText = hintText.replace(/\s+/g, " ").trim();
+    return shownText && shownText === sourceText.replace(/\s+/g, " ").trim() ? 1 : 0;
   }
-  return overlap / Math.max(wordsA.size, wordsB.size);
+  if (hint.join(" ") === source.join(" ")) return 1;
+  const shown = new Set(hint);
+  if (source.every((word) => shown.has(word))) return 0.7;
+  // Sidans text kan vara avkortad av bryggan: då räcker att det som kom med
+  // (utom det sista, kanske halva, ordet) står först i källan.
+  if (hintText.trim().length >= HINT_TEXT_MAX && hint.length > 1) {
+    const kept = hint.slice(0, -1);
+    if (kept.every((word, i) => source[i] === word)) return 0.7;
+  }
+  return 0;
 }
 
 export function matchCapturedElement(
@@ -196,6 +298,7 @@ export function matchCapturedElement(
   if (registry.length === 0) return null;
 
   let best: RegistryMatch | null = null;
+  let tied = false;
 
   for (const item of registry) {
     let score = 0;
@@ -212,7 +315,15 @@ export function matchCapturedElement(
     }
 
     if (hint.className && item.className) {
+      // Samma princip som för texten: källans fasta klasser står alltid i
+      // sidan. En klass som sidan saknar betyder ett annat element. Utan
+      // regeln vann sidfotslänken «Turneringar» på texten över menylänken
+      // `<Link>{label}</Link>` vars klasser stämde (granskningen av #2164, F1).
+      if (!idMatches && !classesShown(hint.className, item.className)) continue;
       score += classOverlap(hint.className, item.className) * 40;
+    } else if (!hint.className && item.className && !idMatches) {
+      // Ett element utan klass i sidan kan inte vara ett med fasta klasser (F8).
+      continue;
     }
 
     if (hint.text && item.text) {
@@ -228,10 +339,15 @@ export function matchCapturedElement(
 
     if (score <= 30) continue;
 
-    if (!best || score > best.score) {
+    if (!best || score > best.score + SCORE_EPSILON) {
       best = { item, score };
+      tied = false;
+    } else if (Math.abs(score - best.score) <= SCORE_EPSILON) {
+      tied = true;
     }
   }
 
-  return best;
+  // Två element med samma poäng i toppen (bilder med samma klasser) går inte
+  // att skilja: hellre ingen säker träff än det första i sorteringen.
+  return tied ? null : best;
 }
