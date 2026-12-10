@@ -4,7 +4,8 @@
  * Verify/repair already serialize per versionId via `engine_version_jobs`.
  * Codegen has no chat-level mutex — two tabs (or two serverless instances)
  * can both stream and persist versions. This lock closes that door for the
- * duration of the HTTP/SSE response.
+ * duration of the HTTP/SSE response, and the build renews it for as long as
+ * the route may run, so a long build never loses it to its TTL.
  *
  * Account admission also serializes create/follow-up across distinct chats.
  * Account locks require Redis in production; the memory fallback is for local
@@ -14,12 +15,32 @@
 import { randomUUID } from "node:crypto";
 import { REDIS_KEY_PREFIX } from "@/lib/config";
 import { getRedis } from "@/lib/data/redis";
+import { ENGINE_ROUTE_BUDGET_SECONDS } from "@/lib/gen/defaults";
 import { keepGenerationCleanupAlive } from "./generation-work";
 
-export const CHAT_GENERATION_LOCK_TTL_SECONDS = 12 * 60;
+/**
+ * The build's chat lock lives this long without renewal. A live build renews
+ * it every `CHAT_GENERATION_LOCK_RENEW_MS` (only while it still owns it), so a
+ * build that runs the route's whole `maxDuration` keeps it. A process that
+ * dies stops renewing, and the chat is free again within this TTL.
+ */
+export const CHAT_GENERATION_LOCK_TTL_SECONDS = 3 * 60;
+/** A third of the TTL: two renewals in a row may fail before the lock lapses. */
+export const CHAT_GENERATION_LOCK_RENEW_MS = 60_000;
+/**
+ * Renewal stops this long after the lock was taken: the build routes'
+ * `maxDuration` (`ENGINE_ROUTE_BUDGET_SECONDS`, the manifest value that
+ * `route-timeouts:sync` writes into both route files). The platform ends the
+ * invocation (and its `after()` cleanup) there, counted from the request, which
+ * started before the lock. A lock that is never released in a process that
+ * lives on is therefore free at the latest this long plus one TTL after it was
+ * taken.
+ */
+export const CHAT_GENERATION_LOCK_RENEW_FOR_MS = ENGINE_ROUTE_BUDGET_SECONDS * 1000;
 // Admission includes pre-stream work and cleanup. This exceeds the deployed
-// create/follow-up route ceiling (950s). Expiry is the crash-recovery backstop;
-// ordinary cancellation releases after tracked billing/finalize cleanup.
+// create/follow-up route ceiling (ENGINE_ROUTE_BUDGET_SECONDS; the test holds
+// it above). Expiry is the crash-recovery backstop; ordinary cancellation
+// releases after tracked billing/finalize cleanup.
 export const USER_GENERATION_LOCK_TTL_SECONDS = 20 * 60;
 
 export type ChatGenerationLock = {
@@ -90,10 +111,13 @@ function pruneMemoryLock(chatId: string): MemoryLock | undefined {
   return current;
 }
 
+/** The build's lock: held, and renewed, until the build releases it. */
 export async function acquireChatGenerationLock(
   chatId: string,
 ): Promise<AcquireChatGenerationLockResult> {
-  return acquireGenerationLock(chatId);
+  const result = await acquireGenerationLock(chatId);
+  if (result.status === "acquired") keepBuildLockAlive(result.lock);
+  return result;
 }
 
 /** Serialize paid work across every chat belonging to the verified account. */
@@ -148,6 +172,70 @@ async function acquireGenerationLock(
   return { status: "acquired", lock };
 }
 
+const RELEASE_IF_OWNER_SCRIPT =
+  'if redis.call("get", KEYS[1]) == ARGV[1] then return redis.call("del", KEYS[1]) else return 0 end';
+const RENEW_IF_OWNER_SCRIPT =
+  'if redis.call("get", KEYS[1]) == ARGV[1] then return redis.call("expire", KEYS[1], ARGV[2]) else return 0 end';
+
+const buildLockRenewals = new Map<string, ReturnType<typeof setInterval>>();
+
+function stopRenewing(token: string): void {
+  const timer = buildLockRenewals.get(token);
+  if (!timer) return;
+  clearInterval(timer);
+  buildLockRenewals.delete(token);
+}
+
+/**
+ * Give a build's chat lock a fresh TTL, only while `lock` still owns it.
+ * Returns false when someone else holds the key or it is gone (released,
+ * stopped, expired): nothing is extended then. A Redis error counts as still
+ * owned, so the next renewal tries again; the TTL is the backstop.
+ */
+export async function renewChatGenerationLock(lock: ChatGenerationLock): Promise<boolean> {
+  const key = redisKey(lock.chatId, lock.scope);
+  const redis = getRedis();
+  if (redis) {
+    try {
+      const renewed = await redis.eval(
+        RENEW_IF_OWNER_SCRIPT,
+        1,
+        key,
+        lock.token,
+        String(CHAT_GENERATION_LOCK_TTL_SECONDS),
+      );
+      return renewed !== 0;
+    } catch {
+      return true;
+    }
+  }
+  const current = pruneMemoryLock(key);
+  if (current?.token !== lock.token) return false;
+  current.expiresAt = Date.now() + CHAT_GENERATION_LOCK_TTL_SECONDS * 1000;
+  return true;
+}
+
+/**
+ * Renew the build's lock while this process runs the build, as
+ * `preview-start-lock.ts` does. Stops on release, when the lock is no longer
+ * ours, or after `CHAT_GENERATION_LOCK_RENEW_FOR_MS`. The timer is unref'd: it
+ * never keeps a process or an invocation alive by itself.
+ */
+function keepBuildLockAlive(lock: ChatGenerationLock): void {
+  const renewUntil = Date.now() + CHAT_GENERATION_LOCK_RENEW_FOR_MS;
+  const timer = setInterval(() => {
+    if (Date.now() > renewUntil) {
+      stopRenewing(lock.token);
+      return;
+    }
+    void renewChatGenerationLock(lock).then((owned) => {
+      if (!owned) stopRenewing(lock.token);
+    });
+  }, CHAT_GENERATION_LOCK_RENEW_MS);
+  (timer as { unref?: () => void }).unref?.();
+  buildLockRenewals.set(lock.token, timer);
+}
+
 /**
  * How long a writer that is not a build may hold the chat lock. The save takes
  * milliseconds; this is only the backstop if the writer dies mid-save, short so
@@ -190,11 +278,12 @@ export async function withChatWriteLock<T>(
 export async function releaseChatGenerationLock(
   lock: ChatGenerationLock,
 ): Promise<void> {
+  stopRenewing(lock.token);
   const redis = getRedis();
   if (redis) {
     try {
       await redis.eval(
-        `if redis.call("get", KEYS[1]) == ARGV[1] then return redis.call("del", KEYS[1]) else return 0 end`,
+        RELEASE_IF_OWNER_SCRIPT,
         1,
         redisKey(lock.chatId, lock.scope),
         lock.token,
@@ -278,4 +367,6 @@ export function bindUserGenerationLockToResponse(
 /** Testhjälp. */
 export function resetChatGenerationLocksForTests(): void {
   memoryLocks.clear();
+  for (const timer of buildLockRenewals.values()) clearInterval(timer);
+  buildLockRenewals.clear();
 }

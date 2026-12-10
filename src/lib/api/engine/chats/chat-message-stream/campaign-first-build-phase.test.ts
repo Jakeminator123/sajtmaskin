@@ -382,6 +382,103 @@ describe("runCampaignFirstBuildPhase", () => {
     });
   });
 
+  describe("the brief's own deadline (KAMPANJBRIEF)", () => {
+    // `AbortSignal.timeout` runs on Node's own timer, which fake timers do not
+    // reach. The stand-in uses the faked `setTimeout`, so the test owns the clock.
+    let timeoutSpy: ReturnType<typeof vi.spyOn>;
+    beforeEach(() => {
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+      timeoutSpy = vi.spyOn(AbortSignal, "timeout").mockImplementation((ms: number) => {
+        const controller = new AbortController();
+        setTimeout(() => controller.abort(new DOMException("The operation was aborted due to timeout", "TimeoutError")), ms);
+        return controller.signal;
+      });
+    });
+    afterEach(() => {
+      timeoutSpy.mockRestore();
+      vi.useRealTimers();
+    });
+
+    /**
+     * A brief pass that takes `ms`, and like the real one gives `null` as soon
+     * as its signal aborts. Resolves `started` once the phase has called it.
+     */
+    function briefTaking(ms: number) {
+      let started!: () => void;
+      const startedPromise = new Promise<void>((resolve) => { started = resolve; });
+      briefMock.mockImplementation((params) => new Promise((resolve) => {
+        const timer = setTimeout(() => resolve({ brief: { projectTitle: "Slow brief" }, modelUsed: "fixture-model", trace: {} as never }), ms);
+        params.signal?.addEventListener("abort", () => { clearTimeout(timer); resolve(null); }, { once: true });
+        started();
+      }));
+      return startedPromise;
+    }
+
+    function phaseWith(signal?: AbortSignal) {
+      const parsedMeta = parseChatRequestMeta({ buildIntent: "website" });
+      const result = runCampaignFirstBuildPhase({
+        chatId: "chat_1",
+        projectId: "project_1",
+        message: MESSAGE,
+        metaPromptAssistModel: null,
+        resolvedModelTier: "premium" as never,
+        resolvedImageGenerations: true,
+        req: new Request("https://sajtmaskin.test/api/engine/chats/chat_1/stream", { method: "POST", signal }),
+        parsedMeta,
+      }).then((value) => value as Exclude<typeof value, Response | null>);
+      return { result, parsedMeta };
+    }
+
+    it("uses a brief that takes 100 s, which the shared 70 s deadline used to drop", async () => {
+      const started = briefTaking(100_000);
+      const { result, parsedMeta } = phaseWith();
+      await started;
+      await vi.advanceTimersByTimeAsync(100_000);
+
+      const value = await result;
+      expect(value.brief).toEqual({ projectTitle: "Slow brief" });
+      expect(parsedMeta.brief).toEqual({ projectTitle: "Slow brief" });
+      expect(value.briefOutcome).toEqual({ applied: true, missing: null, durationMs: 100_000, limitMs: 150_000 });
+    });
+
+    it("goes on without a brief past 150 s and says it was the deadline", async () => {
+      const started = briefTaking(200_000);
+      const { result, parsedMeta } = phaseWith();
+      await started;
+      await vi.advanceTimersByTimeAsync(149_999);
+      expect(briefMock.mock.calls[0][0].signal?.aborted).toBe(false);
+      await vi.advanceTimersByTimeAsync(1);
+
+      const value = await result;
+      expect(value.brief).toBeNull();
+      expect(parsedMeta.brief).toBeFalsy();
+      // The build keeps the company's facts and answers.
+      expect(value.context).toContain("- Name: «Norrtälje Snickeri & Bygg AB»");
+      expect(value.briefOutcome).toEqual({ applied: false, missing: "timeout", durationMs: 150_000, limitMs: 150_000 });
+    });
+
+    it("stops the brief at once when the customer aborts, and says so", async () => {
+      const customer = new AbortController();
+      const started = briefTaking(100_000);
+      const { result } = phaseWith(customer.signal);
+      await started;
+      await vi.advanceTimersByTimeAsync(5_000);
+      customer.abort();
+
+      // No more time passes: the phase answers on the abort itself.
+      const value = await result;
+      expect(value.brief).toBeNull();
+      expect(value.briefOutcome).toEqual({ applied: false, missing: "aborted", durationMs: 5_000, limitMs: 150_000 });
+    });
+
+    it("tells a failed pass from the deadline and the customer's abort", async () => {
+      briefMock.mockResolvedValue(null);
+      const { result } = phaseWith();
+
+      expect((await result).briefOutcome).toMatchObject({ applied: false, missing: "error" });
+    });
+  });
+
   describe("when the invitation's draft cannot be read", () => {
     let warn: ReturnType<typeof vi.spyOn>;
     let error: ReturnType<typeof vi.spyOn>;

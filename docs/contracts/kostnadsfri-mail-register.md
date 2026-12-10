@@ -381,7 +381,8 @@ och stoppas inte av taket eller försöksspärren; bara nivåregeln gäller där
 leder mejlets korta länk, den långa reservadressen och länk med kod tillbaka
 till samma projekt i byggaren, även efter förslagets tidsgräns och efter
 inbjudans slutdatum (`readQuickDemoForReentry`, `getKostnadsfriReentryProject`).
-Då visar förslagssidan bara läget och «Fortsätt i byggaren»; textändringar,
+Då visar förslagssidan bara läget och «Fortsätt i byggaren» (mejlets korta länk
+går direkt vidare när ett bygge finns, se Återbesök nedan); textändringar,
 nedladdning (tillståndet svarar `live: false`, så knappen visas inte), en
 väntande start och nya gratisändringar ges inte. Bildlänken i
 mejlet slutar gälla som förut. Ett förslag som aldrig öppnade byggaren ger
@@ -399,6 +400,21 @@ Godtagen följd: den som bara har sluggen kan
 se om en utgången inbjudan har ett byggt osparat projekt, eftersom sidan då visar
 kodrutan i stället för «Länken har gått ut» och verify svarar 401 på fel kod i
 stället för 403.
+
+Återbesök (ägarbeslut 2026-12-10): har inbjudans första riktiga bygge börjat
+eller är det klart, går mejlets korta länk direkt till byggaren med den byggda
+sajten, utan skissen och Alinas frågor. Servern läser det bara ur inbjudans egen
+rad (`hasKostnadsfriQuickBuild`): byggarens markör och antingen en start som
+byggaren har tagit (`quickStart.consumedAt`) eller en version efter skissen
+(version 2 eller senare) i markörens chatt och projekt. Tillståndet svarar då
+`built: true`, bara till mejlets korta länk och bara när länken redan får öppna
+byggaren (`inBuilder`). Sidan gör samma `builder`-anrop som «Fortsätt där ni
+slutade», utan start och med samma kontroller, och ersätter sig själv i
+historiken. Nekar servern visar sidan samma besked som förut. En start som väntar
+(taket nåddes, eller byggarens första sändning lämnades tillbaka) är inget bygge:
+då visar sidan «Fortsätt där ni slutade» som förut, och starten körs i byggaren.
+Skissen finns kvar som version 1, märkt «Utkast», i byggarens versionshistorik.
+Den långa reservadressen och länken med kod visar förslaget som förut.
 
 ### Stegen i registret (sedan 2026-12-07)
 

@@ -17,7 +17,12 @@
  * `subordinateTemplateToCampaignDraft`).
  */
 import { NextResponse } from "next/server";
-import { createServerAutoBriefSignal } from "@/lib/builder/server-auto-brief-policy";
+import {
+  CAMPAIGN_FIRST_BUILD_BRIEF_TIMEOUT_MS,
+  createServerAutoBriefSignal,
+  serverAutoBriefMissing,
+  type ServerAutoBriefMissing,
+} from "@/lib/builder/server-auto-brief-policy";
 import { tryGenerateServerAutoBrief } from "@/lib/builder/site-brief-generation";
 import { readCampaignFirstBuildInput } from "@/lib/db/services/kostnadsfri-quick-start";
 import { isTransientDbError, TRANSIENT_DB_RETRY_AFTER_SECONDS } from "@/lib/db/transient-error";
@@ -38,9 +43,24 @@ import { debugLog } from "@/lib/utils/debug";
 import type { ParsedChatRequestMeta } from "../parse-chat-request-meta";
 import { prepareCampaignBriefRequest } from "./campaign-brief-request";
 
+/**
+ * Whether the brief came, and if not why. The handler saves it on the build's
+ * prompt log (`meta.campaignBrief`), which «Byggets grundval» already reads, so
+ * a build without a brief can be found afterwards without debug logs.
+ */
+export interface CampaignBriefOutcome {
+  applied: boolean;
+  /** `null` when the brief was applied. */
+  missing: ServerAutoBriefMissing | null;
+  durationMs: number;
+  /** The deadline the pass ran under. */
+  limitMs: number;
+}
+
 export interface CampaignFirstBuildPhaseResult {
   /** The generated brief, also written to `parsedMeta.brief`. `null` when the brief pass failed. */
   brief: Record<string, unknown> | null;
+  briefOutcome: CampaignBriefOutcome;
   /** Appended to the code generation's prompt. */
   context: string;
   /**
@@ -191,26 +211,32 @@ export async function runCampaignFirstBuildPhase(params: {
   }
   const { request, candidates, scaffoldId } = prepareCampaignBriefRequest({ message, context, style: input.style, parsedMeta });
   const startedAt = Date.now();
+  const customerSignal = generationAbortSignal(params.req);
+  const briefSignal = createServerAutoBriefSignal(customerSignal, CAMPAIGN_FIRST_BUILD_BRIEF_TIMEOUT_MS);
   // The picture is taken while the brief is written, so it adds no wait.
-  const draftImage = draftLeads
-    ? campaignDraftReferenceImage(withDraftLook(input.site, input.look), generationAbortSignal(params.req))
-    : null;
+  const draftImage = draftLeads ? campaignDraftReferenceImage(withDraftLook(input.site, input.look), customerSignal) : null;
   const generated = await tryGenerateServerAutoBrief({
     ...request,
     modelTier: params.resolvedModelTier,
     assistModelHint: params.metaPromptAssistModel,
     imageGenerations: params.resolvedImageGenerations,
-    signal: createServerAutoBriefSignal(generationAbortSignal(params.req)),
+    signal: briefSignal,
   });
   if (generated) {
     parsedMeta.brief = generated.brief;
     parsedMeta.variantBriefCandidateIds = candidates.map(({ id }) => id);
   }
+  // Measured before the picture is awaited, so `durationMs` stays the brief's own time.
+  const briefOutcome: CampaignBriefOutcome = {
+    applied: Boolean(generated),
+    missing: generated ? null : serverAutoBriefMissing(customerSignal, briefSignal),
+    durationMs: Date.now() - startedAt,
+    limitMs: CAMPAIGN_FIRST_BUILD_BRIEF_TIMEOUT_MS,
+  };
   if (draftImage) parsedMeta.campaignDraftLead = { image: await draftImage };
   debugLog("orchestration", "Campaign first build brief", {
     chatId,
-    durationMs: Date.now() - startedAt,
-    applied: Boolean(generated),
+    ...briefOutcome,
     modelUsed: generated?.modelUsed ?? null,
     scaffoldId,
     designCandidates: candidates.length,
@@ -219,6 +245,7 @@ export async function runCampaignFirstBuildPhase(params: {
   });
   return {
     brief: generated?.brief ?? null,
+    briefOutcome,
     context,
     ...(generated?.interpretationCandidate !== undefined && { interpretationCandidate: generated.interpretationCandidate }),
   };
