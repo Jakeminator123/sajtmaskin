@@ -101,7 +101,8 @@ export function Carousel({
       role="region"
       aria-roledescription="carousel"
       aria-label={ariaLabel}
-      className={className ?? "relative"}
+      // `relative` anchors the absolutely positioned arrows; a custom class adds to it.
+      className={["relative", className].filter(Boolean).join(" ")}
       onKeyDown={(e) => {
         if (e.key === "ArrowLeft") {
           e.preventDefault();

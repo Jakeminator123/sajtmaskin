@@ -156,7 +156,14 @@ function ConsentBanner({
   );
 }
 
-/** Renders its children only after the visitor has said yes to the category. */
+/**
+ * Renders its children only after the visitor has said yes to the category.
+ *
+ * Pass a client component (a file with "use client") as the child, never an
+ * `<img>`, `<iframe>`, `<script>`, `<link>` or `next/image` written in a server
+ * component: React sends a server component's images to the browser as preload
+ * hints, so the browser fetches them before consent and this gate cannot stop it.
+ */
 export function ConsentGate({
   category,
   children,

@@ -198,15 +198,27 @@ function DemoBookingCalendar({
   );
 }
 
+const LIVE_DESCRIPTION =
+  "Välj en tid som passar. Din bokning bekräftas direkt och kan ombokas via bekräftelsemeddelandet.";
+// Demo mode books nothing, so its default text must not promise a confirmation.
+const DEMO_DESCRIPTION =
+  "Välj en dag och en tid för att se hur bokningen går till. Ingen tid reserveras i demoläget.";
+
 export function BookingCalendar({
   title = "Boka en tid",
-  description = "Välj en tid som passar. Din bokning bekräftas direkt och kan ombokas via bekräftelsemeddelandet.",
+  description,
   layout = "month_view",
   className,
 }: BookingCalendarProps) {
   const calLink = normalizeCalLink(process.env.NEXT_PUBLIC_CALCOM_LINK);
   if (!calLink) {
-    return <DemoBookingCalendar title={title} description={description} className={className} />;
+    return (
+      <DemoBookingCalendar
+        title={title}
+        description={description ?? DEMO_DESCRIPTION}
+        className={className}
+      />
+    );
   }
 
   const hostedUrl = `https://cal.com/${calLink}`;
@@ -225,7 +237,9 @@ export function BookingCalendar({
           Tidsbokning
         </p>
         <h2 className="text-foreground mt-2 text-2xl font-semibold">{title}</h2>
-        <p className="text-muted-foreground mt-2 max-w-2xl text-sm leading-6">{description}</p>
+        <p className="text-muted-foreground mt-2 max-w-2xl text-sm leading-6">
+          {description ?? LIVE_DESCRIPTION}
+        </p>
       </div>
       <div className="min-h-[620px] sm:min-h-[720px]">
         <Cal

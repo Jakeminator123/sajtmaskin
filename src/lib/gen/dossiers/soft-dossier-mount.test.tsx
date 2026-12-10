@@ -424,6 +424,26 @@ describe("Carousel — bildkarusell (embla-carousel)", () => {
     expect(screen.getByRole("group", { name: "2 av 3" })).toBeTruthy();
     expect(screen.getByRole("group", { name: "3 av 3" })).toBeTruthy();
   });
+
+  it("behåller relative när en egen klass sätts, så pilarna stannar i karusellen", () => {
+    render(
+      <Carousel ariaLabel="Bildgalleri" className="overflow-hidden rounded-2xl">
+        <div>Ett</div>
+        <div>Två</div>
+      </Carousel>,
+    );
+
+    const region = screen.getByRole("region", { name: "Bildgalleri" });
+    expect(region.classList.contains("relative")).toBe(true);
+    expect(region.classList.contains("overflow-hidden")).toBe(true);
+    expect(region.classList.contains("rounded-2xl")).toBe(true);
+    expect(screen.getByRole("button", { name: "Nästa bild i Bildgalleri" }).classList.contains("absolute")).toBe(true);
+  });
+
+  it("har relative utan egen klass", () => {
+    renderCarousel();
+    expect(screen.getByRole("region", { name: "Kundomdömen" }).className).toBe("relative");
+  });
 });
 
 describe("ChartCard — diagramkort (dashboard-charts)", () => {

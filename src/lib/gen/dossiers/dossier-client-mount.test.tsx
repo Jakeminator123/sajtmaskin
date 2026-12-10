@@ -248,6 +248,22 @@ describe("BookingCalendar — Cal.com visual demo fallback", () => {
     await waitFor(() => expect(document.activeElement).toBe(trigger));
   });
 
+  it("does not say in demo mode that the booking is confirmed", () => {
+    delete process.env[ENV_KEY];
+    render(<BookingCalendar />);
+
+    const surface = screen.getByRole("region", { name: "Boka en tid" });
+    expect(surface.textContent).not.toMatch(/bekräfta/i);
+    expect(screen.getByText(/Ingen tid reserveras i demoläget/)).toBeTruthy();
+  });
+
+  it("keeps the confirmation text for a connected calendar", () => {
+    process.env[ENV_KEY] = "anna/30min";
+    render(<BookingCalendar />);
+
+    expect(screen.getByText(/Din bokning bekräftas direkt/)).toBeTruthy();
+  });
+
   it("treats a full URL, domain prefix or preview placeholder as unconfigured", () => {
     for (const invalid of [
       "https://cal.com/anna/30min",
