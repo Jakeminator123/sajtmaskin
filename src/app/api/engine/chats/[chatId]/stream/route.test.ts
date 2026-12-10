@@ -24,6 +24,7 @@ import { prepareRegistrySection } from "@/lib/sajtmaskin-registry/customer-secti
 import { resolveAcceptedRegistryBlock, type AcceptedRegistryBlock } from "@/lib/openclaw/registry-choice.server";
 import { verifyAcceptedRegistrySource } from "@/lib/gen/orchestrate/source-receipt";
 import type { CodeFile } from "@/lib/gen/parser";
+import { CAMPAIGN_DRAFT_REFERENCE_PURPOSE } from "@/lib/gen/request-metadata";
 
 const delegatedPost = vi.hoisted(() => vi.fn());
 
@@ -2581,6 +2582,78 @@ describe("POST /api/engine/chats/[chatId]/stream own-engine follow-up route (mig
 
       expect(response.status).toBe(200);
       expect(runCampaignFirstBuildPhase).not.toHaveBeenCalled();
+    });
+
+    const DRAFT_IMAGE = {
+      type: "image" as const,
+      url: "data:image/jpeg;base64,RFJBRlRfU0VOVElORUw=",
+      filename: "draft-first-screen.jpg",
+      mimeType: "image/jpeg",
+      purpose: CAMPAIGN_DRAFT_REFERENCE_PURPOSE,
+    };
+    // What the route hands the own engine's pipeline (`createGenerationPipeline` options).
+    const sentReferences = () => {
+      const calls = vi.mocked(createOwnEnginePipelineAndGenerationStream).mock.calls;
+      expect(calls).toHaveLength(1);
+      const references = (calls[0]?.[0] as { pipeline: { referenceAttachments?: Array<{ purpose?: string }> } })
+        .pipeline.referenceAttachments;
+      expect(Array.isArray(references)).toBe(true);
+      return references ?? [];
+    };
+    const orchestrationInputs = () =>
+      resolveOrchestrationBase.mock.calls.map((call) => call[0] as { campaignDraftLeads?: boolean });
+
+    it("carries the draft's picture into the code model's call when the draft leads the first build", async () => {
+      getVersionsByChat.mockResolvedValueOnce([{ id: "ver_draft", edit_kind: "kostnadsfri_draft" }]);
+      resolveFollowUpPreviousFiles.mockResolvedValueOnce([]);
+      runCampaignFirstBuildPhase.mockImplementationOnce(async (...args: unknown[]) => {
+        (args[0] as { parsedMeta: { campaignDraftLead?: unknown } }).parsedMeta.campaignDraftLead = { image: DRAFT_IMAGE };
+        return { brief: null, context: "## First build for an invited company" };
+      });
+      pipeline();
+
+      const response = await post();
+
+      expect(response.status).toBe(200);
+      expect(sentReferences()[0]).toEqual(DRAFT_IMAGE);
+      expect(orchestrationInputs().some((input) => input.campaignDraftLeads === true)).toBe(true);
+    });
+
+    it.each([
+      ["a free-text first build", () => {
+        getVersionsByChat.mockResolvedValueOnce([]);
+        resolveFollowUpPreviousFiles.mockResolvedValueOnce([]);
+      }],
+      ["a free-text app build", () => {
+        getVersionsByChat.mockResolvedValueOnce([]);
+        resolveFollowUpPreviousFiles.mockResolvedValueOnce([]);
+        withMeta({ buildIntent: "app" });
+      }],
+      ["a later turn once a real build is the base", () => {
+        getVersionsByChat.mockResolvedValueOnce([
+          { id: "ver_built", edit_kind: null },
+          { id: "ver_draft", edit_kind: "kostnadsfri_draft" },
+        ]);
+      }],
+      ["a repair of a real build", () => {
+        getVersionsByChat.mockResolvedValueOnce([{ id: "ver_built", edit_kind: null }]);
+        withMeta({ promptSourceKind: "autofix", engineBaseVersionId: "ver_built" });
+      }],
+      ["a draft chat no invitation points at", () => {
+        getVersionsByChat.mockResolvedValueOnce([{ id: "ver_draft", edit_kind: "kostnadsfri_draft" }]);
+        resolveFollowUpPreviousFiles.mockResolvedValueOnce([]);
+        runCampaignFirstBuildPhase.mockResolvedValueOnce(null);
+      }],
+    ])("sends no draft picture and no draft lead for %s", async (_name, arrange) => {
+      arrange();
+      pipeline();
+
+      const response = await post();
+
+      expect(response.status).toBe(200);
+      expect(createGenerationPipeline).toHaveBeenCalled();
+      expect(sentReferences().some((attachment) => attachment.purpose === CAMPAIGN_DRAFT_REFERENCE_PURPOSE)).toBe(false);
+      expect(orchestrationInputs().some((input) => "campaignDraftLeads" in input)).toBe(false);
     });
   });
 

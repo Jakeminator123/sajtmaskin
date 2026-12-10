@@ -219,6 +219,23 @@ describe("buildCampaignFirstBuildContext", () => {
     }
   });
 
+  it("describes the photo templates' heading weights and hero layouts as their stylesheet draws them", () => {
+    // Wilderness sets its own weights over the shared 400.
+    expect(quickSiteStyles).toContain(".wilderness h1{font-weight:600}");
+    expect(quickSiteStyles).toContain(".wilderness h2{font-weight:550}");
+    expect(PHOTO_LOOK.wilderness.headings).toContain("weight 600 (section headings 550)");
+    expect(PHOTO_LOOK.cafe.headings).toContain("weight 400");
+    // Only barber sets its photograph beside the heading; the others fill the frame behind it.
+    expect(quickSiteStyles).toContain(".barber .hero-frame{display:grid");
+    expect(PHOTO_LOOK.barber.hero).toContain("beside the heading");
+    for (const id of ["cafe", "wilderness"]) expect(PHOTO_LOOK[id].hero, id).toContain("behind the heading");
+    const cafe = prepareQuickSite({ companyName: "A&M Café AB", industry: "Restaurang/Café", businessDescription: "Kafé med kaffe och bakverk." })!;
+    const text = buildCampaignFirstBuildContext({
+      site: cafe, facts: alinaCompanyFacts({ ...page, extra_data: {} } as KostnadsfriPage, cafe), activity: null, answers: [], sections: [],
+    });
+    expect(text).toContain(`- Header and hero: a slim header with the name and a short menu; ${PHOTO_LOOK.cafe.hero}`);
+  });
+
   it("carries the introduction the company saw, and may have edited, on the draft", () => {
     const edited = { ...site, introduction: "Vi bygger kök som håller i trettio år." };
     const text = buildCampaignFirstBuildContext({ site: edited, facts: alinaCompanyFacts(page, site), activity: null, answers: [], sections: [] });

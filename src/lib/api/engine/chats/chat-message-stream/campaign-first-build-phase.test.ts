@@ -11,6 +11,7 @@ import { OUR_FAULT_PERMANENT_SV, OUR_FAULT_TRANSIENT_SV } from "@/lib/providers/
 import { buildFollowUpOrchestrationInput } from "../follow-up-orchestration-input";
 import { campaignDraftReferenceAttachments, parseChatRequestMeta } from "../parse-chat-request-meta";
 import { CAMPAIGN_DRAFT_REFERENCE_PURPOSE } from "@/lib/gen/request-metadata";
+import { MAX_QUICK_EMAIL_IMAGE_BYTES } from "@/lib/kostnadsfri/quick-email-image-store";
 import {
   CAMPAIGN_DRAFT_UNAVAILABLE_CODE,
   classifyCampaignDraftReadError,
@@ -144,6 +145,16 @@ describe("runCampaignFirstBuildPhase", () => {
     const { parsedMeta } = await run();
     expect(parsedMeta.campaignDraftLead).toEqual({ image: null });
     expect(campaignDraftReferenceAttachments(parsedMeta)).toEqual([]);
+  });
+
+  it("sends no picture over the mail picture's size cap, and an empty one neither", async () => {
+    jpegMock.mockResolvedValue(Buffer.alloc(MAX_QUICK_EMAIL_IMAGE_BYTES + 1, 0xff));
+    expect((await run()).parsedMeta.campaignDraftLead).toEqual({ image: null });
+    jpegMock.mockResolvedValue(Buffer.alloc(0));
+    expect((await run()).parsedMeta.campaignDraftLead).toEqual({ image: null });
+    // Exactly at the cap still goes.
+    jpegMock.mockResolvedValue(Buffer.alloc(MAX_QUICK_EMAIL_IMAGE_BYTES, 0xff));
+    expect((await run()).parsedMeta.campaignDraftLead?.image).toMatchObject({ size: MAX_QUICK_EMAIL_IMAGE_BYTES });
   });
 
   it("never lets a request set the draft's picture or the draft's lead itself", () => {
