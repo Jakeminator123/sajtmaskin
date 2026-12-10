@@ -29,7 +29,9 @@ import { OUR_FAULT_LOG_PREFIX } from "@/lib/db/chat-repository/generation-logs";
  * integration question write their row before the gate and count too.
  *
  * Except a turn that failed because of us (Jakobs beslut 2026-12-10): a
- * provider fault (our account, quota, capacity, timeout) or our own code. The
+ * provider fault (our account, quota, capacity, timeout) or an infrastructure
+ * error (database, network). Finalize refusing the model's answer is the
+ * customer's turn. The
  * stream marks such a turn with one failed generation row carrying
  * `OUR_FAULT_LOG_PREFIX` (`generation-stream.ts`, `isOurFault`), and both
  * counters subtract those rows. The customer's own failures count as before.

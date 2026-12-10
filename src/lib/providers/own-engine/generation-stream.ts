@@ -355,20 +355,21 @@ export function createOwnEngineGenerationStream(
        */
       let providerFault: { message: string; code: string | null } | null = null;
       /**
-       * An exception outside the catalog was thrown in this stream: our own
-       * code failed (`isOurFault`). Like `providerFault`, the turn is not the
-       * customer's failure. A pipeline `error` event never sets it: those are
-       * the pipeline's diagnoses of the model's answer (silent output, an
-       * aborted answer), which stay the customer's turn as before.
+       * Our infrastructure failed in this stream: a thrown database or network
+       * error (`isOurFault`). Like `providerFault`, the turn is not the
+       * customer's failure. A pipeline `error` event never sets it, and
+       * neither does a plain `Error` from finalize refusing the model's
+       * answer: those cost a whole generation and stay the customer's turn,
+       * like a silent model.
        */
       let internalFault: { message: string; code: string | null } | null = null;
       const noteStreamFault = (
         classified: ReturnType<typeof classifyProviderError>,
-        options: { forcedProviderFault?: boolean; thrown?: boolean } = {},
+        options: { forcedProviderFault?: boolean; thrown?: { error: unknown } } = {},
       ) => {
         if (classified.providerFault || options.forcedProviderFault) {
           providerFault = { message: classified.userMessage, code: classified.code };
-        } else if (options.thrown && isOurFault(classified) && !postFinalizeError) {
+        } else if (options.thrown && isOurFault(options.thrown.error, classified) && !postFinalizeError) {
           // A post-finalize failure is the campaign's own refusal of an
           // ineligible version (`credits-handler.ts`) or a billing write; we
           // cannot tell them apart here, so it keeps counting as before.
@@ -1054,7 +1055,7 @@ export function createOwnEngineGenerationStream(
         hadPipelineError = true;
         errorLog("engine", "Engine streaming error", error);
         const classified = classifyProviderError(error, "Engine streaming failed");
-        noteStreamFault(classified, { thrown: true });
+        noteStreamFault(classified, { thrown: { error } });
         fallbackVerificationSummary = `Återställd ofullständig version efter streamfel: ${classified.userMessage}`;
         safeEnqueue(
           enc.encode(
