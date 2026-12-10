@@ -48,6 +48,7 @@ type ResolvedStatusReason =
   | "empty_generation"
   | "stream_without_version"
   | "partial_file_output"
+  | "change_not_applied"
   | "error_event_seen"
   | null;
 
@@ -93,6 +94,11 @@ function resolveStatusDetails(
   }
   if (finalType === "site.partial_file_output") {
     return { status: "error_signal", reason: "partial_file_output" };
+  }
+  // The guards reverted the whole follow-up: only the receipt was saved, no
+  // version and no charge (ägarbeslut 2026-12-10).
+  if (finalType === "site.change_not_applied") {
+    return { status: "error_signal", reason: "change_not_applied" };
   }
   const errorLike = entries.some((entry) => {
     const type = readString(entry.data.type) || "";

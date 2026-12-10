@@ -4,6 +4,7 @@ import {
   F3_REJECT_ACK_REASON,
   F3_TOOL_ONLY_EXHAUSTED_REASON,
 } from "@/lib/gen/stream/f3-continuation";
+import { CHANGE_NOT_APPLIED_REASON } from "@/lib/gen/stream/builder-stream-contract";
 import { resolveCanonicalLivePreviewUrlFromDonePayload } from "@/lib/api/preview-url-contract";
 import { toast } from "sonner";
 import { ConfirmedBuildFailure } from "./build-request";
@@ -45,11 +46,15 @@ export function handleDoneEvent(
   const finalizedVersion = doneData.versionId ?? doneData.version_id;
   if (typeof finalizedVersion === "string" && finalizedVersion && !doneData.awaitingInput) {
     state.savedVersionId = finalizedVersion;
-    // The guards reverted the whole change: the agent chat must not call the
-    // copy done (generation-stream-post-finalize.ts).
+  }
+  // The guards reverted the whole change and no version was created
+  // (ägarbeslut 2026-12-10, `generation-stream.ts`). The agent chat reports
+  // the base as unchanged instead of waiting for a version.
+  if (doneData.reason === CHANGE_NOT_APPLIED_REASON && !finalizedVersion && !doneData.awaitingInput) {
     const notApplied = doneData.changeNotApplied as { reason?: unknown } | null | undefined;
     const reason = typeof notApplied?.reason === "string" ? notApplied.reason.trim().slice(0, 400) : "";
-    if (reason) state.changeNotApplied = { reason };
+    const baseVersionId = typeof doneData.baseVersionId === "string" ? doneData.baseVersionId.trim() : "";
+    if (reason) state.changeNotApplied = { reason, ...(baseVersionId && { baseVersionId }) };
   }
   const doneV0ProjectId =
     doneData.projectId || doneData.v0ProjectId || doneData.v0_project_id || null;
@@ -137,7 +142,10 @@ export function handleDoneEvent(
   const isCalmNoVersionClose =
     emptyGenerationReason === F3_REJECT_ACK_REASON ||
     emptyGenerationReason === F3_APPROVAL_NOTHING_TO_BUILD_REASON ||
-    emptyGenerationReason === F3_TOOL_ONLY_EXHAUSTED_REASON;
+    emptyGenerationReason === F3_TOOL_ONLY_EXHAUSTED_REASON ||
+    // The receipt (streamed as `turn-summary`) already says the change was
+    // not made and the site is as before.
+    emptyGenerationReason === CHANGE_NOT_APPLIED_REASON;
   const nextId = String(resolvedChatId);
   state.streamStats.chatId = nextId;
   state.streamStats.versionId = resolvedVersionId ? String(resolvedVersionId) : null;
