@@ -1,0 +1,9 @@
+{
+  "id": "mailchimp-newsletter",
+  "date": "2026-12-10",
+  "commit": "f81d48dd224d19be82ce51f5f06a33938b44d50b",
+  "contentHash": "sha256:7a1fe6b3a5b72e4a70e13e4a41cab708911b1b8c771ae646e9e70e193d6161cc",
+  "levels": ["build", "demo", "config"],
+  "runUrl": "https://github.com/Jakeminator123/sajtmaskin/actions/runs/48569278785",
+  "notes": "Kontolöst prov i dossier-acceptance med påhittade värden, ingen hemlighet. ok build: projektet byggdes med next build; ok demo: utan nyckel: ok med demo=true; ok demo: /dossier-acceptance svarar utan 5xx och stannar på sajten; ok wrong-key: falsk nyckel: 502 send-failed; ok wrong-key: falsk nyckel: 502 send-failed: demolägets svar underkänns av samma kontroll (värdet lästes); ok wrong-key: /dossier-acceptance svarar utan 5xx och stannar på sajten; ok wrong-key: inget svar visar de falska nycklarna"
+}

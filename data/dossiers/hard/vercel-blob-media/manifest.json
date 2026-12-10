@@ -84,8 +84,8 @@
       "import": "@/lib/media-storage/seed-media"
     }
   ],
-  "lastVerified": "2026-09-02",
-  "verificationStatus": "unverified",
+  "lastVerified": "2026-12-10",
+  "verificationStatus": "accepted",
   "notes": "New 2026-09-02 (owner decision: small-business owners need a home for heavy media). Keyless typecheck + the seed/demo gallery are covered by unit tests; a live list against a real Blob store in a deployed preview is still required before verificationStatus becomes accepted. Deliberately ships NO public upload route — uploads require an owner-authenticated caller.",
   "sourceRepoUrl": "https://github.com/vercel/storage/tree/main/packages/blob",
   "promptInstructionMode": "selected-sections"

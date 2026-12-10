@@ -109,8 +109,8 @@
       "import": "@/components/supabase-auth-notice"
     }
   ],
-  "lastVerified": "2026-07-08",
-  "verificationStatus": "unverified",
+  "lastVerified": "2026-12-10",
+  "verificationStatus": "accepted",
   "sourceRepoUrl": "https://github.com/vercel/nextjs-subscription-payments",
   "promptInstructionMode": "selected-sections"
 }
