@@ -162,9 +162,58 @@ describe("/q-image chooses the page GIF over the draft JPEG", () => {
     expect(dependencies.get).not.toHaveBeenCalled();
     dependencies.resolver.mockResolvedValueOnce({ page: { id: 43 }, draft: {} });
     expect((await readImage(token)).status).toBe(404);
+    // The GIF read fails and the invitation has no JPEG: nothing to serve.
     dependencies.get.mockRejectedValueOnce(new Error("unavailable"));
+    expect((await readImage(token)).status).toBe(404);
+    // Both reads fail: the store is down.
+    dependencies.get.mockRejectedValue(new Error("unavailable"));
     expect((await readImage(token)).status).toBe(503);
     expect(dependencies.put).toHaveBeenCalledTimes(1);
     expect(dependencies.del).not.toHaveBeenCalled();
   });
+
+  it("serves the JPEG when only the GIF read fails", async () => {
+    const token = newToken();
+    await saveQuickEmailImage(token, jpeg, signal());
+    await saveQuickPageGif(42, gif(), signal());
+    dependencies.get.mockRejectedValueOnce(new Error("timeout"));
+    const response = await readImage(token, { "if-none-match": '"v2"' });
+    expect(response.status).toBe(200);
+    expect(response.headers.get("Content-Type")).toBe("image/jpeg");
+    expect(Buffer.from(await response.arrayBuffer())).toEqual(jpeg);
+  });
+
+  it("finds the GIF when the database hands out the page id as text", async () => {
+    const token = newToken();
+    const animation = gif(150);
+    await saveQuickPageGif(42, animation, signal());
+    dependencies.resolver.mockResolvedValue({ page: { id: "42" }, draft: {} });
+    const response = await readImage(token);
+    expect(response.status).toBe(200);
+    expect(response.headers.get("Content-Type")).toBe("image/gif");
+    expect(Buffer.from(await response.arrayBuffer())).toEqual(animation);
+  });
+});
+
+describe("page ids as numbers and as text", () => {
+  it("uses one path for 42 and \"42\", in every store call", async () => {
+    expect(await saveQuickPageGif("42", gif(64), signal())).toBe(true);
+    expect(await saveQuickPageGif(42, gif(80), signal())).toBe(true);
+    expect(dependencies.put.mock.calls[1]![0]).toBe(dependencies.put.mock.calls[0]![0]);
+    expect(await hasQuickPageGif("42")).toBe(true);
+    expect(await hasQuickPageGif("9007199254740993")).toBe(false);
+    expect(await removeQuickPageGif("42", signal())).toBe(true);
+    expect(await hasQuickPageGif(42)).toBe(false);
+  });
+
+  it.each([0, -1, 4.5, Number.NaN, "0", "042", "4.5", "-1", "abc", "", " 42", "1".repeat(20)])(
+    "refuses the id %j",
+    async (id) => {
+      expect(await saveQuickPageGif(id, gif(), signal())).toBe(false);
+      expect(await hasQuickPageGif(id)).toBe(false);
+      await expect(removeQuickPageGif(id, signal())).rejects.toThrow();
+      expect(dependencies.put).not.toHaveBeenCalled();
+      expect(dependencies.head).not.toHaveBeenCalled();
+    },
+  );
 });

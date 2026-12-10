@@ -14,15 +14,18 @@ import { DELETE, PUT } from "./route";
 
 const API_KEY = "test-api-key";
 const SLUG = "kafe-exempel-ab";
+// Hosted databases hand out the bigint page id as text.
+const PAGE_ID = "42";
 const storage = new Map<string, Buffer>();
 const gif = (size = 64) => Buffer.concat([Buffer.from("GIF89a", "latin1"), Buffer.alloc(size - 7, 1), Buffer.from([0x3b])]);
 const context = (slug = SLUG) => ({ params: Promise.resolve({ slug }) });
 
-function request(method: "PUT" | "DELETE", options: { key?: string | null; type?: string; body?: Uint8Array } = {}) {
+function request(method: "PUT" | "DELETE", options: { key?: string | null; type?: string; body?: Uint8Array; length?: number } = {}) {
   const headers: Record<string, string> = {};
   const key = options.key === undefined ? API_KEY : options.key;
   if (key !== null) headers["x-api-key"] = key;
   if (method === "PUT") headers["content-type"] = options.type ?? "image/gif";
+  if (options.length !== undefined) headers["content-length"] = String(options.length);
   return new NextRequest(`http://localhost/api/kostnadsfri/${SLUG}/mail-gif`, {
     method, headers, ...(options.body && { body: new Uint8Array(options.body) }),
   });
@@ -42,7 +45,7 @@ beforeEach(() => {
   vi.stubEnv("KOSTNADSFRI_API_KEY", API_KEY);
   vi.stubEnv("KOSTNADSFRI_PASSWORD_SEED", randomBytes(32).toString("hex"));
   vi.stubEnv("BLOB_READ_WRITE_TOKEN", "local-mocked-sdk");
-  dependencies.pageBySlug.mockImplementation(async (slug: string) => (slug === SLUG ? { id: 42, slug } : null));
+  dependencies.pageBySlug.mockImplementation(async (slug: string) => (slug === SLUG ? { id: PAGE_ID, slug } : null));
   dependencies.head.mockImplementation(async (path: string) => {
     const bytes = storage.get(path);
     if (!bytes) throw new BlobNotFoundError();
@@ -95,6 +98,21 @@ describe("PUT /api/kostnadsfri/[slug]/mail-gif", () => {
     await expectFailure(await PUT(request("PUT", { body: gif(MAX_QUICK_EMAIL_GIF_BYTES + 1) }), context()), 413);
     expect(dependencies.put).not.toHaveBeenCalled();
     expect((await PUT(request("PUT", { body: gif(MAX_QUICK_EMAIL_GIF_BYTES) }), context())).status).toBe(200);
+  });
+
+  it("refuses a declared oversize body before reading it", async () => {
+    const declared = request("PUT", { body: gif(), length: MAX_QUICK_EMAIL_GIF_BYTES + 1 });
+    await expectFailure(await PUT(declared, context()), 413);
+    expect(declared.bodyUsed).toBe(false);
+    expect(dependencies.put).not.toHaveBeenCalled();
+  });
+
+  it("stores under the same path whether the page id is text or a number", async () => {
+    expect((await PUT(request("PUT", { body: gif(64) }), context())).status).toBe(200);
+    dependencies.pageBySlug.mockResolvedValue({ id: 42, slug: SLUG });
+    expect((await PUT(request("PUT", { body: gif(90) }), context())).status).toBe(200);
+    expect(dependencies.put.mock.calls[1]![0]).toBe(dependencies.put.mock.calls[0]![0]);
+    expect((await (await DELETE(request("DELETE"), context())).json()).removed).toBe(true);
   });
 
   it("answers 503 without echoing anything when the store is missing or fails", async () => {

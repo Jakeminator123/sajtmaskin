@@ -9,8 +9,10 @@ import { BlobNotFoundError, del, get, head, put } from "@vercel/blob";
 export const MAX_QUICK_EMAIL_GIF_BYTES = 1_500_000;
 /** Header (6) + logical screen descriptor (7) + trailer (1). */
 const MIN_GIF_BYTES = 14;
-/** Short edge cache: a replaced or removed GIF must not linger. Reads bypass the cache anyway. */
+/** Short edge cache: a replaced or removed GIF can still be served for this long. */
 const GIF_CACHE_SECONDS = 60;
+/** A page id as the database driver hands it out: a number, or the bigint as text in hosted databases. */
+type QuickPageId = number | string;
 
 export function isGifBytes(bytes: Uint8Array): boolean {
   if (bytes.length < MIN_GIF_BYTES || bytes.length > MAX_QUICK_EMAIL_GIF_BYTES) return false;
@@ -18,10 +20,17 @@ export function isGifBytes(bytes: Uint8Array): boolean {
   return (signature === "GIF87a" || signature === "GIF89a") && bytes[bytes.length - 1] === 0x3b;
 }
 
-function gifPath(pageId: number): string | null {
+/** One decimal text per page, whether the id arrives as 42 or "42". */
+function pageKey(pageId: unknown): string | null {
+  if (typeof pageId === "number") return Number.isSafeInteger(pageId) && pageId > 0 ? String(pageId) : null;
+  return typeof pageId === "string" && /^[1-9]\d{0,18}$/.test(pageId) ? pageId : null;
+}
+
+function gifPath(pageId: QuickPageId): string | null {
   const seed = process.env.KOSTNADSFRI_PASSWORD_SEED?.trim();
-  if (!seed || !process.env.BLOB_READ_WRITE_TOKEN || !Number.isSafeInteger(pageId) || pageId <= 0) return null;
-  const digest = createHmac("sha256", seed).update("kostnadsfri-mail-gif-v1\0" + pageId).digest("hex");
+  const key = pageKey(pageId);
+  if (!seed || !process.env.BLOB_READ_WRITE_TOKEN || !key) return null;
+  const digest = createHmac("sha256", seed).update("kostnadsfri-mail-gif-v1\0" + key).digest("hex");
   return `kostnadsfri/mail-gifs/v1/${digest}.gif`;
 }
 
@@ -33,7 +42,7 @@ function validMetadata(blob: { pathname: string; contentType: string; size: numb
 export const quickPageGifStoreAvailable = () => gifPath(1) !== null;
 
 /** False when the page has no GIF or the store is not configured. */
-export async function hasQuickPageGif(pageId: number, signal: AbortSignal = AbortSignal.timeout(3_000)): Promise<boolean> {
+export async function hasQuickPageGif(pageId: QuickPageId, signal: AbortSignal = AbortSignal.timeout(3_000)): Promise<boolean> {
   const path = gifPath(pageId);
   if (!path) return false;
   try {
@@ -45,7 +54,7 @@ export async function hasQuickPageGif(pageId: number, signal: AbortSignal = Abor
 }
 
 /** Stores or replaces the page GIF. False on invalid bytes, missing store or failed write. */
-export async function saveQuickPageGif(pageId: number, gif: Uint8Array, signal: AbortSignal): Promise<boolean> {
+export async function saveQuickPageGif(pageId: QuickPageId, gif: Uint8Array, signal: AbortSignal): Promise<boolean> {
   const path = gifPath(pageId);
   if (!path || !isGifBytes(gif)) return false;
   try {
@@ -60,7 +69,7 @@ export async function saveQuickPageGif(pageId: number, gif: Uint8Array, signal: 
 }
 
 /** Removes the page GIF. `false` when there was none. Throws when the store is unavailable. */
-export async function removeQuickPageGif(pageId: number, signal: AbortSignal): Promise<boolean> {
+export async function removeQuickPageGif(pageId: QuickPageId, signal: AbortSignal): Promise<boolean> {
   const path = gifPath(pageId);
   if (!path) throw new Error("GIF store unavailable");
   if (!(await hasQuickPageGif(pageId, signal))) return false;
@@ -69,12 +78,12 @@ export async function removeQuickPageGif(pageId: number, signal: AbortSignal): P
 }
 
 /** The page GIF for `/q-image/`, or null when the page has none (the caller then serves the JPEG). */
-export async function readQuickPageGif(pageId: number, etag?: string) {
+export async function readQuickPageGif(pageId: QuickPageId, etag?: string) {
   const path = gifPath(pageId);
   if (!path) return null;
   const result = await get(path, {
-    access: "public", token: process.env.BLOB_READ_WRITE_TOKEN, ifNoneMatch: etag, useCache: false,
-    abortSignal: AbortSignal.timeout(6_000),
+    access: "public", token: process.env.BLOB_READ_WRITE_TOKEN, ifNoneMatch: etag,
+    abortSignal: AbortSignal.timeout(4_000),
   });
   if (!result || result.blob.pathname !== path) return null;
   if (result.statusCode === 200 && !validMetadata(result.blob, path)) {

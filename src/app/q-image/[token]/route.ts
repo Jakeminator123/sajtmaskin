@@ -16,7 +16,8 @@ export async function GET(request: Request, context: { params: Promise<{ token: 
     if (!resolved) return new Response(null, { status: 404, headers });
     const etag = request.headers.get("if-none-match") ?? undefined;
     // An operator-uploaded GIF for the page wins over the invitation's draft JPEG.
-    const gif = await readQuickPageGif(resolved.page.id, etag);
+    // A failed GIF read must not take the JPEG down with it.
+    const gif = await readQuickPageGif(resolved.page.id, etag).catch(() => null);
     const image = gif ?? await readQuickEmailImage(token, etag);
     if (!image) return new Response(null, { status: 404, headers });
     headers.set("Cache-Control", "private, no-cache");

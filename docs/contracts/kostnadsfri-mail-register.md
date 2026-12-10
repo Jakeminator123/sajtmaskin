@@ -33,7 +33,10 @@ ger fortfarande 409.
   `x-api-key`, `Content-Type: image/gif` och GIF-filen som rå kropp (GIF87a/GIF89a,
   högst 1 500 000 byte) sparar eller ersätter sidans GIF. Då svarar varje
   `/q-image/`-länk för sidan, gamla och nya, med GIF:en i stället för skärmbilden.
-  `DELETE` på samma adress tar bort den. Svar: 401 fel nyckel, 404 okänd sida, 415 fel
+  `DELETE` på samma adress tar bort den; länkarna svarar då med skärmbilden igen. Har
+  sidan ingen skärmbild svarar länken 404, och ett redan skickat mejl visar en trasig
+  bild: ersätt hellre GIF:en än ta bort den efter utskick. En ersatt eller borttagen GIF
+  kan visas i upp till en minut till. Svar: 401 fel nyckel, 404 okänd sida, 415 fel
   `Content-Type`, 413 för stor, 422 ingen hel GIF, 503 bildlagret otillgängligt.
 - `quickPreviewImagePending: true` betyder att skärmbilden fortfarande förbereds på servern.
   Avsändaren kan vänta kort och göra ett omprov med samma mejl-id innan innehållet
