@@ -173,6 +173,7 @@ Jake äger samtliga frågor. Ej omverifierade 2026-10-19.
 | P2 | Ska F2 köra verifier-LLM-passet; vilken SLO motiverar separat verify-lane och senare parallell codegen? | När latens prioriteras. |
 | P2 | Konsolidera reparationslagren: warm-tsc i F2 även när grinden är planerad, skärpt `risky_fixes`-trigger, live review gatad på sensorfynd vid init. Mäts mot `control-stats-baseline-2026-09-11.json`. | Efter ett nytt 14-dagarsfönster. |
 | P3 | Nav-synken lägger aldrig till länkar för modellskrivna sidor (olänkade sidor som `/categories`, `/om`). Lägga till länkar, droppa sidorna, eller göra `non_blocking_quality_warning` blockerande? | Nästa scaffold-/ruttplanspass. |
+| P3 | Kostnadsfri: Jakob sade 2026-12-10 att adressen ur registret ska låsas upp för den kostnadsfria vägen (underlag för Alina och utkastet, ett val i mini-wizarden). Vilken ordalydelse får beslutsraden som ändrar D3 och raden 2026-09-15 «Kostnadsfri / bolagsdata», och ska adressen nå den byggda sajten först när bolaget har valt den? | När kartrutan eller kartan i sajten byggs. Se [parkerad plan](docs/plans/archived/2026-12-10-kostnadsfri-utkast-karta-och-redigering.md). |
 | P2 | Rotera Actions `OPENAI_API_KEY` och ersätt den gamla eval-baselinen medvetet? | Före nästa gång baselinen används som bevis. |
 | P3 | Ska tool-only-förslag plus approval prissättas som ett eller två modellsteg? | Före MVP-prissättning. |
 | P3 | Ska tvetydig eller helnegerad providerfråga ställas tillbaka till användaren? | Nästa providerpass. |

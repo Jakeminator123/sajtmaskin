@@ -24,6 +24,7 @@ import {
 } from "@/lib/openclaw/edit-system-prompt";
 import { buildOpenClawNavigationSystemPrompt } from "@/lib/openclaw/navigation-system-prompt";
 import { OPENCLAW_VIDEO_PROPOSAL_PROMPT } from "@/lib/openclaw/video-proposal";
+import { OPENCLAW_IMAGE_PROPOSAL_PROMPT } from "@/lib/openclaw/image-proposal";
 import {
   buildOpenClawContextSystemMessage,
   type OpenClawFullCodeContext,
@@ -565,6 +566,7 @@ export async function POST(req: NextRequest) {
         // Förslag är ren visning och får därför beskrivas oavsett befogenheter.
         messages.push({ role: "system", content: buildComponentProposalSystemPrompt() });
         messages.push({ role: "system", content: OPENCLAW_VIDEO_PROPOSAL_PROMPT });
+        messages.push({ role: "system", content: OPENCLAW_IMAGE_PROPOSAL_PROMPT });
         // B1/B5: webbsökning, sidläsning och domänkoll körs av builderns
         // uppslagsslinga (`SajtagentProvider`), som röstspåret saknar. Bara
         // inloggade ägare: uppslags-API:t kräver konto.

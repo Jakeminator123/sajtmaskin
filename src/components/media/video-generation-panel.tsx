@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
-import type { ImageGenerationMedia } from "@/lib/media/image-generation-contract";
+import type { ImageGenerationIntent, ImageGenerationMedia } from "@/lib/media/image-generation-contract";
 import type { VideoGenerationIntent } from "@/lib/media/video-generation-intent";
 import { prepareGeneratedVideoInBuilder, type VideoBuilderHandoff } from "@/lib/media/video-builder-action";
 import { getBuilderBridge } from "@/lib/openclaw/builder-bridge";
@@ -28,6 +28,8 @@ type Props = {
   projectId?: string;
   chatId?: string | null;
   intent?: VideoGenerationIntent;
+  /** Öppnar fliken Bild ifylld med ett förslag (Sajtagentens `propose_image_generation`). */
+  imageIntent?: ImageGenerationIntent;
   requestId?: string;
   onClose: () => void;
   onSaved?: (job: VideoGenerationJob) => void;
@@ -72,10 +74,10 @@ function isActive(job: VideoGenerationJob | undefined) {
  * ur en beskrivning (`ImageGenerationForm`).
  */
 export function VideoGenerationPanel({
-  projectId, chatId, intent, onClose, onSaved, onImageSaved, requestId, allowBuilderHandoff = false,
+  projectId, chatId, intent, imageIntent, onClose, onSaved, onImageSaved, requestId, allowBuilderHandoff = false,
   allowTextOnly = VIDEO_FROM_TEXT_ENABLED,
 }: Props) {
-  const [kind, setKind] = useState<MediaKind>("video");
+  const [kind, setKind] = useState<MediaKind>(imageIntent ? "image" : "video");
   const [context, setContext] = useState<Context>();
   const [prompt, setPrompt] = useState(intent?.prompt ?? "");
   const [sourceId, setSourceId] = useState(intent?.sourceMediaId ?? "");
@@ -273,7 +275,7 @@ export function VideoGenerationPanel({
         ))}
       </div>
       {kind === "image" ? (
-        <ImageGenerationForm projectId={projectId} chatId={chatId} onSaved={onImageSaved} />
+        <ImageGenerationForm projectId={projectId} chatId={chatId} intent={imageIntent} onSaved={onImageSaved} />
       ) : (
       <>
       {error && <p role="alert">{error}</p>}
