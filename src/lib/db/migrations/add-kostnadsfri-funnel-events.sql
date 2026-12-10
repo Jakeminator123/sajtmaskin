@@ -45,7 +45,9 @@ BEGIN
     REVOKE ALL ON SEQUENCE public.kostnadsfri_funnel_events_id_seq FROM authenticated;
   END IF;
   IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'service_role') THEN
-    -- Append-only log for the backend: read and insert, never update or delete.
+    -- service_role may only read and insert; rows are never updated. Rows older
+    -- than two years are deleted by the retention job as the table owner
+    -- (`pruneKostnadsfriFunnelEvents`, issue #2051), not through this grant.
     REVOKE ALL PRIVILEGES ON TABLE public.kostnadsfri_funnel_events FROM service_role;
     GRANT SELECT, INSERT ON TABLE public.kostnadsfri_funnel_events TO service_role;
     GRANT USAGE ON SEQUENCE public.kostnadsfri_funnel_events_id_seq TO service_role;

@@ -231,7 +231,7 @@ describe("KostnadsfriFunnelDetailSection", () => {
     renderCard(funnel({ detail: detail() }));
     const section = screen.getByRole("region", { name: "Detaljtratten" });
     expect(section.textContent).toContain(
-      "Trattloggen sparas i 730 dagar (två år). Klick, tider, röst och knapptryck täcker därför högst de senaste 730 dagarna, även när perioden är Allt.",
+      "Trattloggen sparas i 730 dagar (två år). Klick, tider, röst och knapptryck täcker därför högst de senaste 730 dagarna, även när perioden är Allt. Stegen i besöksstatistiken (frågornas utfall, byggstarten och registreringen) och svaren i förslaget raderas inte automatiskt.",
     );
   });
 

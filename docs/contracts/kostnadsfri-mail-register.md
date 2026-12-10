@@ -375,11 +375,17 @@ och integritetspolicyns avsnitt 3a räknar upp dem (ägarbeslut 2026-12-08).
 raderas av det dagliga jobbet `GET /api/kostnadsfri/funnel-retention` (`crons` i
 `vercel.json`, 03:17 UTC, samma `CRON_SECRET`-skydd som de andra jobben). Jobbet
 raderar i batchar om 1 000 rader, äldst id först via indexet på `created_at`, och
-högst 50 batchar per körning; resten tas nästa dag. Alla miljöers rader (`env`)
-gallras lika. Inga aggregat sparas: detaljtratten i adminen (klick, tider, röst
+högst 50 batchar per körning; resten tas nästa dag. I produktionsdatabasen
+gallras alla rader lika, oavsett `env`. DEV-databasen (som staging och lokalt
+använder) gallras inte, eftersom Vercel Cron bara körs på produktionsdeploymenten.
+Jobbet raderar som tabellägaren (`postgres`, samma roll som appen och
+migreringarna ansluter som); `service_role` har fortfarande bara `SELECT` och
+`INSERT`. Ett DB-fel loggas med felets namn och SQLSTATE och ger 503. Inga aggregat sparas: detaljtratten i adminen (klick, tider, röst
 och knapptryck) täcker därför högst de senaste 730 dagarna, även när perioden är
-Allt, och sidan säger det. Stegen i `page_views` och
-mejlregistret berörs inte. Vercel kör schemalagda jobb bara på
+Allt, och sidan säger det. Stegen i `page_views` (frågornas utfall, byggstarten,
+registreringen, med sessionskod och oftast user agent), svaren i
+`kostnadsfri_pages.extra_data.quickStart` och mejlregistret berörs inte och
+raderas inte automatiskt. Vercel kör schemalagda jobb bara på
 produktionsdeploymenten, så raderingen börjar när koden släpps till `master`.
 Tabellen fick sina första rader 2026-12-08, så ingen rad blir äldre än 730 dagar
 före 2028-12-07; den första raderingen sker tidigast vid körningen den dagen. Integritetspolicyns avsnitt 3a anger lagringstiden.
