@@ -94,7 +94,7 @@ describe("siteBriefSchema", () => {
     expect(provider.safeParse(imagery).success).toBe(false);
     expect(provider.parse({ ...imagery, openingPhotoQuery: "" })).toMatchObject({ openingPhotoQuery: "" });
     const schema = JSON.stringify(z.toJSONSchema(provider, { io: "input" }));
-    expect(schema).toContain("climbing wall");
+    expect(schema).toContain("cup of coffee on wooden table");
     expect(siteBriefSchema.shape.imagery.parse(imagery)).toEqual(imagery);
     expect(siteBriefSchema.shape.imagery.parse({ ...imagery, openingPhotoQuery: "cup of coffee" }))
       .toMatchObject({ openingPhotoQuery: "cup of coffee" });

@@ -297,7 +297,7 @@ export const siteBriefSchema = z.object({
  * requested subject's own search found nothing.
  */
 export const OPENING_PHOTO_QUERY_GUIDANCE =
-  "2-3 common English words for a stock-photo search for the homepage opening, as a photo caption would name the subject: something concrete from this business's actual work, e.g. \"coffee cup\", \"climbing wall\" or \"car mechanic\". When the opening waits for the customer's own photo, describe a generic stand-in from the same trade. Never name or imply a specific person, brand, place or the company itself. Add \"without ...\" for anything the photo must not show. Empty string only when the opening should not be a photo (a diagram, abstract graphics or no image).";
+  "2-6 plain English words for a stock-photo search for the homepage opening: a concrete scene from this business's actual work, e.g. \"cup of coffee on wooden table\". When the opening waits for the customer's own photo, describe a generic stand-in from the same trade. Never name or imply a specific person, brand, place or the company itself. Add \"without ...\" for anything the photo must not show. Empty string only when the opening should not be a photo (a diagram, abstract graphics or no image).";
 
 // Stored and OpenClaw-prepared briefs can predate the provider contract.
 // `expansion` is not part of the ordinary provider contract; only the
