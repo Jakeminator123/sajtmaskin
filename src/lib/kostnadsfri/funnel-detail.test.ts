@@ -71,11 +71,37 @@ describe("buildKostnadsfriFunnelDetail", () => {
     expect(detail.engagement).toMatchObject({
       visited: 2, revisited: 1, buildFailed: 1, medianBuildMs: null, medianToBuildClickMs: 15_000,
     });
-    expect(detail.overall.reached).toMatchObject({ accepted: 2, clicked: 2, loaded: 2, answered: 1, buildDone: 0 });
+    // B byggde utan att svara: frågesteget räknas bara när en fråga besvarades eller hoppades över.
+    expect(detail.overall.reached).toMatchObject({ accepted: 2, clicked: 2, loaded: 2, answered: 0, buildDone: 0 });
     expect(detail.outsideCohortRows).toBe(1);
     expect(detail.byCampaign).toEqual([
       expect.objectContaining({ key: "flode:jocke-first-mail-v1:2026-12-01", label: "Flöde jocke-first-mail-v1:2026-12-01" }),
     ]);
+  });
+
+  // Kuben (2026-12-09): bygget kräver inga svar, och registreringsrutan öppnas
+  // också efter ett misslyckat första bygge. De stegen räknas bara när de nåddes.
+  it("räknar frågorna och första bygget klart bara för den som själv nådde dem", () => {
+    const detail = buildKostnadsfriFunnelDetail({
+      cohort: [mail(A, "bolag"), mail(B, "bolag2")],
+      stepFirstAt: (id, step) => (id === A && (step === "bygge" || step === "byggstart") ? at(10) : undefined),
+      facts: [
+        // A byggde utan att svara; bygget misslyckades, men A tryckte på Ladda ner.
+        fact(A, "bolag", "sidvisning", 1),
+        // B svarade på första frågan och lämnade sidan.
+        fact(B, "bolag2", "sidvisning", 1),
+        fact(B, "bolag2", "fraga1-svar", 2, { maxValue: 4_000 }),
+      ],
+      available: true,
+      complete: true,
+      outcomes: new Map([[A, { startedAttributed: true, firstBuildDone: false, registerOpened: true, accountSaved: false, chatId: "chat-a" }]]),
+      buildLogs: new Map([["chat-a", [{ at: at(11), success: false, durationMs: 5 }]]]),
+      pages: new Map(),
+    });
+    expect(detail.overall.reached).toMatchObject({
+      accepted: 2, loaded: 2, answered: 1, pressedBuild: 1, buildStarted: 1, buildDone: 0, registerOpened: 1, accountSaved: 0,
+    });
+    expect(detail.stoppedAt).toMatchObject({ answered: 1, registerOpened: 1, buildDone: 0 });
   });
 
   // Kuben (2026-12-09): bygget får startas med frågor obesvarade, då väljer Alina.

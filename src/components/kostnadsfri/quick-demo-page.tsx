@@ -225,6 +225,7 @@ export function QuickDemoPage({
       if (!withAlina) return;
       setAnswers([]);
       setPlanToggles({});
+      setOnePage(false);
       setStyle(undefined);
       setPeek(false);
       setAlinaError("");

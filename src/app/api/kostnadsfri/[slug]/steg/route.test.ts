@@ -97,4 +97,13 @@ describe("POST /api/kostnadsfri/<slug>/steg", () => {
     vi.stubEnv("QUICK_KOSTNADSFRI", "0");
     expect((await send({ visitId: VISIT, events: [{ event: "sidvisning" }] })).status).toBe(403);
   });
+
+  // Kontraktet: «Ett DB-fel ger 503». Ett fel när inbjudan läses är inte ett nekat bevis.
+  it("answers 503, not 403, when the invitation cannot be read", async () => {
+    api.get.mockRejectedValue(new Error("connection terminated"));
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    expect((await send({ visitId: VISIT, events: [{ event: "sidvisning" }] })).status).toBe(503);
+    error.mockRestore();
+    expect(api.record).not.toHaveBeenCalled();
+  });
 });
