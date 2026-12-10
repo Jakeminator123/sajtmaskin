@@ -630,7 +630,6 @@ describe("OpenAI Fast", () => {
   it.each([
     ["fast", "ordinary_question"],
     ["balanced", "manifest_context"],
-    ["balanced", "light_context"],
   ])("keeps the opt-in for a %s turn (%s)", async (lane, reason) => {
     mocks.lookupChat.mockResolvedValue({ id: "my-chat" });
     mocks.modelRoute.mockReturnValueOnce({ lane, model: `openclaw:${lane}`, reason });
@@ -642,6 +641,8 @@ describe("OpenAI Fast", () => {
   });
 
   it.each([
+    // The page's code rides along on `light_context` (#2112 F1).
+    ["balanced", "light_context"],
     ["strong", "review"],
     ["strong", "full_context"],
     ["strong", "change_request"],

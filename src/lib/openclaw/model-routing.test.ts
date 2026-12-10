@@ -101,14 +101,15 @@ describe("OPENCLAW_LANE_PRICE_MODELS (H23)", () => {
 });
 
 describe("openClawRouteAllowsFast (alternativ B, 2026-12-10)", () => {
-  const short = { fullCode: false, lookup: false };
+  const short = { fullCode: false, lookup: false, attachment: false };
 
   it.each([
     [{ enabled: true, surface: "chat", routingIntent: "greeting" }, true],
     [{ enabled: true, surface: "chat", routingIntent: "general" }, true],
     // A short question in a chat with a version carries the manifest (#2109 F1).
     [{ enabled: true, surface: "chat", routingIntent: "general", codeContextMode: "manifest" }, true],
-    [{ enabled: true, surface: "chat", routingIntent: "general", codeContextMode: "light" }, true],
+    // «Förklara», «kod»: the page's code rides along, so the answer reads code (#2112 F1).
+    [{ enabled: true, surface: "chat", routingIntent: "general", codeContextMode: "light" }, false],
     [{ enabled: true, surface: "chat", routingIntent: "review" }, false],
     [{ enabled: true, surface: "chat", routingIntent: "general", turnNeed: "review" }, false],
     [{ enabled: true, surface: "chat", routingIntent: "general", turnNeed: "change", canAct: true }, false],
@@ -128,8 +129,19 @@ describe("openClawRouteAllowsFast (alternativ B, 2026-12-10)", () => {
       enabled: true, surface: "chat", routingIntent: "general", codeContextMode: "manifest",
     });
     const light = resolveOpenClawModelRoute({ enabled: true, surface: "chat", routingIntent: "general" });
-    expect(openClawRouteAllowsFast(manifest, { fullCode: true, lookup: false })).toBe(false);
-    expect(openClawRouteAllowsFast(light, { fullCode: false, lookup: true })).toBe(false);
+    expect(openClawRouteAllowsFast(manifest, { fullCode: true, lookup: false, attachment: false })).toBe(false);
+    expect(openClawRouteAllowsFast(light, { fullCode: false, lookup: true, attachment: false })).toBe(false);
+  });
+
+  // #2112 F2: without powers an order is `change` before `attachment`, so the
+  // route stays light; the attachment alone keeps the tier at standard.
+  it("keeps a turn with an attachment on the standard tier on any lane", () => {
+    const order = resolveOpenClawChatModelRoute({
+      enabled: true, guest: false, messages: [{ role: "user", content: "Lägg bilden i hero" }],
+      buildConsent: true, hasAttachment: true, canAct: false,
+    });
+    expect(order.lane).not.toBe("strong");
+    expect(openClawRouteAllowsFast(order, { fullCode: false, lookup: false, attachment: true })).toBe(false);
   });
 
   it("never allows Fast on Alina's own profile", () => {

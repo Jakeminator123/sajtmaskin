@@ -400,7 +400,8 @@ export function BuilderHeader(props: {
                       <span className="block text-xs text-muted-foreground">
                         OpenAI Fast för frågor och småprat · dubbelt tokenpris hos OpenAI.
                         Bygge, ändringar hon gör, reparation, granskning, felsökning, inklistrad kod,
-                        bilagor och svar där Alina läser hela koden eller filer går på standard.
+                        bilagor, svar där Alina läser sajtens kod och svar efter uppslag (filer, webb,
+                        register, domän, blockkälla) går på standard.
                       </span>
                     </span>
                   </DropdownMenuCheckboxItem>

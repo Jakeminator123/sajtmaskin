@@ -69,7 +69,7 @@ import { matchesOpenClawDebugToken } from "@/lib/openclaw/debug/owner-token";
 import { registryAdviceKind, REGISTRY_DECLINE_PROMPT } from "@/lib/openclaw/registry-advice";
 import { formatCarriedSourceImages, parseCarriedSourceImageRefs } from "@/lib/openclaw/source-page";
 import { buildComponentProposalSystemPrompt } from "@/lib/openclaw/component-proposal-prompt";
-import { classifyAgentMessage, isAgentLookupTurn } from "@/lib/openclaw/agent-message-kind";
+import { classifyAgentMessage, hasOpenClawLookupSinceCustomerTurn } from "@/lib/openclaw/agent-message-kind";
 import { COMPONENT_SEARCH_TURN_PREFIX } from "@/lib/openclaw/component-search";
 import { buildOpenClawWebLookupSystemPrompt } from "@/lib/openclaw/web-lookup";
 import {
@@ -735,11 +735,12 @@ export async function POST(req: NextRequest) {
           hasAttachment: Boolean(carriedImages),
         });
     // Fast only for questions and small talk (`openClawRouteAllowsFast`): heavy
-    // turns, the whole code and looked-up file contents run on the standard
+    // turns, code in the context, lookups and attachments run on the standard
     // tier the gateway's config pins, on the same route and model.
     const fastMode = fastRequested && openClawRouteAllowsFast(modelRoute, {
       fullCode: fullCode !== null,
-      lookup: latestTurn?.role === "user" && isAgentLookupTurn(latestTurn.content),
+      lookup: hasOpenClawLookupSinceCustomerTurn(clientMessages),
+      attachment: Boolean(carriedImages),
     });
     // PR-10 (`alinaContextModel`, rad 60, 61 och 63): shadow only. The choice
     // above stands; the log says what structured signals alone would pick.
