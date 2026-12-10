@@ -276,15 +276,20 @@ misslyckades efter räknades aldrig det nya dygnet. Det gäller leverantörsfel,
 kvot, timeout och kapacitetssvar (`providerFault`) och ett undantag som kastas i
 strömmen eller i finalize, också i reservförsöket, från vår infrastruktur
 (`isOurFault` och `isInfrastructureError` i `provider-error-messages.ts`).
-Varje länk i felkedjan prövas så här:
+Felkedjan är felet och det det bär: `cause` och, för AI SDK:ns `RetryError`,
+försöken i `lastError` och `errors`. När OpenAI svarar 429 eller 5xx tre gånger
+när strömmen startar bär bara försöken status, så det är de som gör turen till
+ett leverantörsfel. Varje länk i felkedjan prövas så här:
 1. OpenAI:s `APIConnectionError` (och `APIConnectionTimeoutError`) känns igen på
    klassen.
 2. Har länken en kod avgör koden, aldrig texten. Socket- och nätverkskoder är
    våra. Av Postgres felkoder (SQLSTATE) är anslutning och trängsel
    (`TRANSIENT_PG_CODES` i `transient-error.ts`: klass 08, deadlock, för många
-   anslutningar, avstängning, låstimeout) våra, liksom klasserna 42 (schema och
+   anslutningar, avstängning, låstimeout) våra, liksom klasserna 28 (inloggning
+   nekad, till exempel ett bytt lösenord), 3F (schemat saknas), 42 (schema och
    behörighet, till exempel 42703 och 42P01), 53 (resurser), 57 (till exempel
-   statement timeout), 58 (I/O) och XX (internt fel). Ingen SQL-identifierare i
+   statement timeout), 58 (I/O) och XX (internt fel), och 25006 (databasen är
+   skrivskyddad, till exempel efter en failover). Ingen SQL-identifierare i
    genereringens skrivningar kommer ur modellens text, så schemafel är vår drift.
    23505 (unik krock) är också vår: varje unik nyckel som genereringen skriver
    bär ett värde vi väljer, till exempel versionsnumret i `engine_versions` som
@@ -297,7 +302,8 @@ Varje länk i felkedjan prövas så här:
 4. Bara en länk utan kod, och aldrig Drizzles `DrizzleQueryError` (vars text bär
    frågans parametrar, alltså modellens innehåll), prövas mot texten. Det sker
    med `startsWith` på de exakta början av pg:s och pg-pools egna fel
-   (`timeout exceeded when trying to connect`, `Connection terminated` med
+   (`timeout exceeded when trying to connect`, `Connection terminated`,
+   `Cannot use a pool after calling end on the pool`, pg:s två SSL-fel med
    flera) och «Database not configured.».
 
 Ett nätverksavbrott som pipelinen rapporterar som en `error`-händelse räknas
