@@ -1,4 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
+import { APICallError, streamText } from "ai";
+import { MockLanguageModelV3 } from "ai/test";
 
 import { runWithGenerationWork } from "./generation-work";
 import { createPlanModeStream } from "./plan-mode-stream";
@@ -848,5 +850,40 @@ describe("provider execution cancellation", () => {
       await execution;
       expect(executionFinished).toHaveBeenCalledOnce();
     });
+  });
+});
+
+// Granskningsfynd N1 på #2115: when OpenAI answers 429 or 5xx as the stream
+// starts, the AI SDK tries three times and leaves an `AI_RetryError` without
+// `cause` or status. The attempts sit in `lastError` and `errors`.
+describe("createCodeGenSSEStream with a real streamText that exhausts its retries", () => {
+  it.each([
+    [503, "Service Unavailable"],
+    [429, "Rate limit reached"],
+  ])("marks %i on every attempt as a provider fault", async (statusCode, message) => {
+    let calls = 0;
+    const model = new MockLanguageModelV3({
+      doStream: async () => {
+        calls += 1;
+        throw new APICallError({
+          message,
+          url: "https://api.openai.com/v1/responses",
+          requestBodyValues: {},
+          statusCode,
+          isRetryable: true,
+          responseHeaders: { "retry-after-ms": "1" },
+        });
+      },
+    });
+    const result = streamText({ model, prompt: "x", onError: () => {} });
+    const events = await collectFromReadableStream(
+      createCodeGenSSEStream(result, { meta: { chatId: "chat_test" } }),
+    );
+    expect(calls).toBe(3);
+    const faults = events.filter(
+      (event) => event.event === "error" && (event.data as Record<string, unknown>).providerFault === true,
+    );
+    expect(faults).toHaveLength(1);
+    expect(String((faults[0].data as Record<string, unknown>).message)).toMatch(/hos Sajtmaskin, inte hos dig/);
   });
 });

@@ -98,23 +98,39 @@ export const PROVIDER_ERROR_CATALOG: readonly Mapping[] = [
 ];
 
 /**
- * Every error object worth inspecting: the error itself plus its `cause`
- * chain, depth-capped so a self-referencing cause cannot spin.
+ * Every error object worth inspecting: the error itself plus what it wraps,
+ * outermost first, depth- and size-capped so a self-referencing error cannot
+ * spin.
  *
  * The chain matters because the AI SDK wraps. A provider `401` arrives as an
  * `AI_APICallError` nested inside `NoOutputGeneratedError`, whose own message
  * is the useless "No output generated. Check the stream for errors." Reading
  * only the outer error is why a revoked prod key surfaced to users as a
  * generic empty-output warning (prod, 2026-07-28).
+ *
+ * Besides `cause`, the chain follows `lastError` and `errors`: when OpenAI
+ * answers 429 or 5xx as the stream starts, the AI SDK tries three times and
+ * leaves an `AI_RetryError` with neither `cause` nor status, its attempts in
+ * `lastError` and `errors` (granskningsfynd N1 på #2115). The latest attempt
+ * comes first. `errors` is followed only for `Error` instances, the shape
+ * `RetryError` and `AggregateError` share, never for a validation issue list.
  */
-function errorChain(err: unknown, maxDepth = 5): object[] {
+function errorChain(err: unknown, maxDepth = 5, maxNodes = 12): object[] {
   const chain: object[] = [];
-  let current = err;
   const seen = new Set<unknown>();
-  while (current && typeof current === "object" && !seen.has(current) && chain.length < maxDepth) {
-    seen.add(current);
-    chain.push(current);
-    current = (current as { cause?: unknown }).cause;
+  const queue: Array<{ node: unknown; depth: number }> = [{ node: err, depth: 0 }];
+  while (queue.length > 0 && chain.length < maxNodes) {
+    const { node, depth } = queue.shift()!;
+    if (!node || typeof node !== "object" || seen.has(node) || depth >= maxDepth) continue;
+    seen.add(node);
+    chain.push(node);
+    const wrapper = node as { cause?: unknown; lastError?: unknown; errors?: unknown };
+    const attempts = Array.isArray(wrapper.errors)
+      ? wrapper.errors.filter((attempt): attempt is Error => attempt instanceof Error).reverse()
+      : [];
+    for (const next of [wrapper.cause, wrapper.lastError, ...attempts]) {
+      queue.push({ node: next, depth: depth + 1 });
+    }
   }
   return chain;
 }
@@ -259,10 +275,12 @@ const SQLSTATE = /^[0-9A-Z]{5}$/;
  * #2110): no SQL identifier in the generation's writes is dynamic, so a schema
  * or privilege error (42) is our drift; resources (53), operator intervention
  * such as a statement timeout or shutdown (57), system I/O (58) and internal
- * errors (XX) are the database's. Class 08 and the contention codes come from
+ * errors (XX) are the database's. Rejected credentials (28, a rotated
+ * password) and a missing schema (3F) are our configuration (granskningsfynd
+ * N5 på #2115). Class 08 and the contention codes come from
  * `TRANSIENT_PG_CODES`.
  */
-const OUR_SQLSTATE_CLASSES = new Set(["08", "42", "53", "57", "58", "XX"]);
+const OUR_SQLSTATE_CLASSES = new Set(["08", "28", "3F", "42", "53", "57", "58", "XX"]);
 
 /**
  * 23505 is ours too: every unique key the generation writes holds a value we
@@ -270,15 +288,16 @@ const OUR_SQLSTATE_CLASSES = new Set(["08", "42", "53", "57", "58", "XX"]);
  * computed in SQL and `ON CONFLICT DO NOTHING` plus retries in
  * `versions.ts`, uuid ids, `generation_billings` version and campaign slot,
  * job leases and claim keys), never the model's content. A unique violation is
- * our own race.
+ * our own race. 25006 is a read-only database, as after a failover; the rest
+ * of class 25 (transaction state) stays out.
  */
-const OUR_SQLSTATE_CODES = new Set(["23505"]);
+const OUR_SQLSTATE_CODES = new Set(["23505", "25006"]);
 
 /**
  * The exact openings of the errors pg and pg-pool throw without a code
- * (`pg/lib/client.js`, `pg-pool/index.js`). Matched with `startsWith`, only
- * on an error without a code that is not Drizzle's query wrapper, whose
- * message carries the query's parameters.
+ * (`pg/lib/client.js`, `pg/lib/connection.js`, `pg-pool/index.js`).
+ * Matched with `startsWith`, only on an error without a code that is not
+ * Drizzle's query wrapper, whose message carries the query's parameters.
  */
 const PG_CONNECTION_MESSAGE_STARTS = [
   "timeout exceeded when trying to connect",
@@ -287,6 +306,9 @@ const PG_CONNECTION_MESSAGE_STARTS = [
   "Client has encountered a connection error",
   "Client was closed and is not queryable",
   "Query read timeout",
+  "Cannot use a pool after calling end on the pool",
+  "There was an error establishing an SSL connection",
+  "The server does not support SSL connections",
   "Database not configured.",
 ];
 
@@ -314,7 +336,8 @@ function isOurInfrastructureNode(node: object): boolean {
 }
 
 /**
- * True when the error, or one of its causes, comes from our infrastructure.
+ * True when the error, or one it wraps (its causes, a retry's attempts), comes
+ * from our infrastructure.
  * The code decides when a link in the chain has one: socket and network codes
  * and the SQLSTATEs above are ours, every other code is not (data errors such
  * as 22021, 22P05, 23514 and 54000 can come from what the model wrote). Text
