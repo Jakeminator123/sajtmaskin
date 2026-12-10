@@ -33,13 +33,13 @@ export type QuickStartConsumeResult = QuickStartConsumeResponse & { httpStatus: 
 export const QUICK_START_MESSAGES = {
   // True as long as nothing else changes the site first: a later visit through the
   // mail link gets the same open start back from openQuickBuilder and runs it here.
-  daily_cap: "Utkastet är sparat. Det första bygget kan inte starta just nu, men det väntar på er. Öppna länken från mejlet igen i morgon så startar det härifrån.",
-  disabled: "Utkastet är sparat. Det första bygget är pausat just nu, men det väntar på er. Öppna länken från mejlet igen senare så startar det härifrån.",
-  not_found: "Starten hittades inte. Utkastet finns kvar här i byggaren.",
+  daily_cap: "Skissen är sparad. Det första bygget kan inte starta just nu, men det väntar på er. Öppna länken från mejlet igen i morgon så startar det härifrån.",
+  disabled: "Skissen är sparad. Det första bygget är pausat just nu, men det väntar på er. Öppna länken från mejlet igen senare så startar det härifrån.",
+  not_found: "Starten hittades inte. Skissen finns kvar här i byggaren.",
   consumed: "Bygget har redan startats.",
-  moved_on: "Sajten har redan ändrats efter utkastet, så den första starten behövs inte längre.",
+  moved_on: "Sajten har redan ändrats efter skissen, så den första starten behövs inte längre.",
   // No free change is left (or a cost guard applies): no hint that writing in the chat is free.
-  no_free_build: "Bygget kunde inte starta av sig självt. Utkastet finns kvar här i byggaren.",
+  no_free_build: "Bygget kunde inte starta av sig självt. Skissen finns kvar här i byggaren.",
 } as const;
 
 type UnavailableReason = Extract<QuickStartConsumeResponse, { status: "unavailable" }>["reason"];

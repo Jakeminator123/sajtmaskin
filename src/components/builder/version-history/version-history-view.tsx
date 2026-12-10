@@ -444,9 +444,9 @@ export function VersionHistory({
                           <Badge
                             variant="outline"
                             className="border-amber-500/40 bg-amber-500/10 px-1.5 py-0 text-[10px] text-amber-700 dark:text-amber-300"
-                            title="Utkastet från förslagssidan. Det är en förlaga för utseendet. Första bygget gör en riktig sajt och bygger inte vidare på utkastets kod."
+                            title="Skissen från mejllänken. Den är en förlaga för utseendet. Första bygget gör en riktig sajt och bygger inte vidare på skissens kod."
                           >
-                            Utkast
+                            Skiss
                           </Badge>
                         )}
                         <Badge

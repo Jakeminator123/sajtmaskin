@@ -139,10 +139,10 @@ describe("QuickDemoPage", () => {
     // Rubrikradens knapp gör samma sak som Alinas och väntar på mobil tills hon stängs.
     const header = document.querySelector("header")!;
     expect(hiddenOnMobile(within(header).getByRole("button", { name: "Öppna i byggaren" }))).toBe(true);
-    expect(within(header).getByText("Privat sajtförslag från Sajtmaskin").className).toContain("max-sm:sr-only");
+    expect(within(header).getByText("Privat skiss från Sajtmaskin").className).toContain("max-sm:sr-only");
 
     // Varje knapp som syns på mobil har minst 44 px tryckyta.
-    const toggles = screen.getByRole("group", { name: "Visa förslaget som" });
+    const toggles = screen.getByRole("group", { name: "Visa skissen som" });
     for (const button of screen.getAllByRole("button")) {
       if (toggles.contains(button)) continue;
       expect(button.className, button.textContent ?? "").toMatch(/(?:^|\s)max-sm:min-h-11(?:\s|$)/);
@@ -156,12 +156,12 @@ describe("QuickDemoPage", () => {
   it("växlar mellan dator- och mobilvisning utan att ladda om förslaget", async () => {
     answerState({ remaining: 3 });
     render(<QuickDemoPage {...props} />);
-    const frame = screen.getByTitle("Sajtförslag för Jalles Taxi AB");
+    const frame = screen.getByTitle("Skiss för Jalles Taxi AB");
     expect(frame.getAttribute("sandbox")).toBe("");
     expect(frame.className).toContain("w-full");
     fireEvent.click(screen.getByRole("button", { name: "Mobil" }));
     expect(screen.getByRole("button", { name: "Mobil" }).getAttribute("aria-pressed")).toBe("true");
-    expect(screen.getByTitle("Sajtförslag för Jalles Taxi AB")).toBe(frame);
+    expect(screen.getByTitle("Skiss för Jalles Taxi AB")).toBe(frame);
     expect(frame.className).toContain("w-[390px]");
   });
 });
@@ -201,7 +201,7 @@ function answerFlow(state: object, builder?: () => Promise<Response>) {
 }
 
 function frame() {
-  return screen.getByTitle("Sajtförslag för Jalles Taxi AB");
+  return screen.getByTitle("Skiss för Jalles Taxi AB");
 }
 
 /** En av kubens sidor: «alina», en frågas id, «style» eller «blueprint». */
@@ -266,7 +266,7 @@ describe("QuickDemoPage med Alinas frågor (mejlets korta länk)", () => {
     const build = within(panel).getByRole("button", { name: "Bygg vår sajt" }) as HTMLButtonElement;
     expect(build.disabled).toBe(false);
     expect(panel.textContent).toContain(ALINA_OPEN_LINE);
-    // Utkastet kallas en ritning, inte den färdiga sajten.
+    // Skissen kallas en ritning, inte den färdiga sajten.
     expect(sideOf(panel, "blueprint").textContent).toContain(ALINA_BLUEPRINT_LINE);
     expect(screen.queryByRole("button", { name: "Öppna i byggaren" })).toBeNull();
     expect(frame().className).toContain("grayscale opacity-40");
@@ -319,13 +319,13 @@ describe("QuickDemoPage med Alinas frågor (mejlets korta länk)", () => {
     expect(part("Om oss").getAttribute("aria-pressed")).toBe("true");
     expect(part("Var vi arbetar").getAttribute("aria-pressed")).toBe("false");
 
-    // Stilen: utkastets egen är förvald, och ett tryck väljer ett av byggarens egna stilval.
+    // Stilen: skissens egen är förvald, och ett tryck väljer ett av byggarens egna stilval.
     const styles = sideOf(panel, "style");
     const styleButton = (name: RegExp) => within(styles).getByRole("button", { name }) as HTMLButtonElement;
-    expect(styleButton(/Som utkastet/).getAttribute("aria-pressed")).toBe("true");
+    expect(styleButton(/Som skissen/).getAttribute("aria-pressed")).toBe("true");
     fireEvent.click(styleButton(/Redaktionell/));
     expect(styleButton(/Redaktionell/).getAttribute("aria-pressed")).toBe("true");
-    expect(styleButton(/Som utkastet/).getAttribute("aria-pressed")).toBe("false");
+    expect(styleButton(/Som skissen/).getAttribute("aria-pressed")).toBe("false");
 
     // En sida: rutan är urkryssad från början (byggarens Auto), och ett kryss ändrar planens löfte.
     // Förklaringen läses upp en gång, som beskrivning, inte också som en del av namnet.
@@ -433,7 +433,7 @@ describe("QuickDemoPage med Alinas frågor (mejlets korta länk)", () => {
     fireEvent.click(within(panel).getByRole("button", { name: "Flygtaxi" }));
     await waitFor(() => expect(sideOf(panel, "action").hasAttribute("data-current")).toBe(true));
 
-    fireEvent.click(within(panel).getByRole("button", { name: "Titta på utkastet först" }));
+    fireEvent.click(within(panel).getByRole("button", { name: "Titta på skissen först" }));
     expect(screen.queryByRole("complementary")).toBeNull();
     expect(screen.queryByTestId("alina-fx")).toBeNull();
     expect(frame().className).not.toMatch(/(?:^|\s)grayscale(?:\s|$)/);
@@ -457,7 +457,7 @@ describe("QuickDemoPage med Alinas frågor (mejlets korta länk)", () => {
     await screen.findByRole("heading", { name: alina.questions[0].prompt });
     const panel = screen.getByRole("complementary", { name: "Alina, Sajtmaskins sajtagent" });
     skipAll(panel);
-    fireEvent.click(await within(panel).findByRole("button", { name: "Titta på utkastet först" }));
+    fireEvent.click(await within(panel).findByRole("button", { name: "Titta på skissen först" }));
     fireEvent.click(screen.getByRole("button", { name: "Tillbaka till Alina" }));
     expect(document.activeElement).toBe(screen.getByRole("button", { name: "Bygg vår sajt" }));
   });
@@ -497,7 +497,7 @@ describe("QuickDemoPage med Alinas frågor (mejlets korta länk)", () => {
   it("visar kortet för en länk som inte får starta när kontot har sparats under tiden (403 efter bakåtknappen)", async () => {
     let claimed = false;
     vi.stubGlobal("fetch", vi.fn(async () => claimed
-      ? new Response(JSON.stringify({ error: "Sajtförslaget är inte tillgängligt." }), { status: 403 })
+      ? new Response(JSON.stringify({ error: "Skissen är inte tillgänglig." }), { status: 403 })
       : new Response(JSON.stringify({ remaining: 3, canStart: true, inBuilder: false }), { status: 200 })));
     render(<QuickDemoPage {...mailProps} />);
     await screen.findByRole("heading", { name: alina.questions[0].prompt });
@@ -602,7 +602,7 @@ describe("QuickDemoPage med Alinas frågor (mejlets korta länk)", () => {
       expect(builderCalls(fetchMock)).toEqual([{ kind: "builder" }]);
       expect(screen.getByTestId("alina-start-panel").textContent).toContain("Öppnar byggaren …");
       expect(screen.queryByRole("heading", { name: alina.questions[0].prompt })).toBeNull();
-      expect(screen.queryByRole("button", { name: /Fortsätt där ni slutade|Öppna sajten i byggaren|Titta på utkastet/ })).toBeNull();
+      expect(screen.queryByRole("button", { name: /Fortsätt där ni slutade|Öppna sajten i byggaren|Titta på skissen/ })).toBeNull();
     });
 
     it("visar skissen och «Fortsätt där ni slutade» som förut när inget bygge har börjat", async () => {
@@ -660,7 +660,7 @@ describe("QuickDemoPage med Alinas frågor (mejlets korta länk)", () => {
     answerFlow({ remaining: 0, canStart: true, inBuilder: true, live: true });
     render(<QuickDemoPage {...mailProps} />);
     await screen.findByRole("button", { name: "Öppna sajten i byggaren" });
-    expect(screen.getByRole("button", { name: "Ladda ned ursprungsförslaget" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Ladda ned skissen" })).toBeTruthy();
     cleanup();
 
     answerFlow({ remaining: 0, canStart: true, inBuilder: true, live: false });
@@ -713,7 +713,7 @@ describe("QuickDemoPage med Alinas frågor (mejlets korta länk)", () => {
     expect(panel.compareDocumentPosition(frame()) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(frame().getAttribute("tabindex")).toBe("-1");
 
-    fireEvent.click(within(panel).getByRole("button", { name: "Titta på utkastet först" }));
+    fireEvent.click(within(panel).getByRole("button", { name: "Titta på skissen först" }));
     expect(frame().hasAttribute("tabindex")).toBe(false);
     const back = screen.getByRole("button", { name: "Tillbaka till Alina" });
     expect(back.compareDocumentPosition(frame()) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
@@ -730,13 +730,13 @@ describe("QuickDemoPage med Alinas frågor (mejlets korta länk)", () => {
     expect(panel.compareDocumentPosition(frame()) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 
-  it("säger direkt att den grå sidan är ett första utkast till sajten och att det inte kostar något", async () => {
+  it("säger direkt att den grå sidan är en första skiss till sajten och att det inte kostar något", async () => {
     answerFlow({ remaining: 3, canStart: true, inBuilder: false });
     render(<QuickDemoPage {...mailProps} />);
     await screen.findByRole("heading", { name: alina.questions[0].prompt });
     // The log is filled on the tick after it mounts, so a screen reader reads it.
     const log = screen.getByRole("log");
-    await waitFor(() => expect(log.textContent).toContain("första utkast till er sajt"));
+    await waitFor(() => expect(log.textContent).toContain("första skiss till er sajt"));
     expect(log.textContent).toContain("Bygget kostar inget");
   });
 
@@ -750,7 +750,7 @@ describe("QuickDemoPage med Alinas frågor (mejlets korta länk)", () => {
     await waitFor(() => expect(within(panel).getByTestId("alina-cube").dataset.cube).toBe("open"));
     fireEvent.click(within(sideOf(panel, "focus")).getByRole("button", { name: "Taxiresor" }));
     skip(panel, "action");
-    fireEvent.click(within(panel).getByRole("button", { name: "Titta på utkastet först" }));
+    fireEvent.click(within(panel).getByRole("button", { name: "Titta på skissen först" }));
     act(() => {
       window.dispatchEvent(new Event("pagehide"));
     });
@@ -1001,7 +1001,7 @@ describe("QuickDemoPage med Alinas frågor (mejlets korta länk)", () => {
     expect(within(again).getByRole("heading", { name: alina.questions[0].prompt })).toBeTruthy();
     expect(sideOf(again, "focus").hasAttribute("data-current")).toBe(true);
     // The style goes back to the draft's own as well.
-    expect(within(sideOf(again, "style")).getByRole("button", { name: /Som utkastet/ }).getAttribute("aria-pressed")).toBe("true");
+    expect(within(sideOf(again, "style")).getByRole("button", { name: /Som skissen/ }).getAttribute("aria-pressed")).toBe("true");
   });
 
   it("monterar samtalsloggen tom och fyller den efteråt, så att skärmläsaren läser hälsningen", async () => {
@@ -1030,7 +1030,7 @@ describe("QuickDemoPage med utkastets utseenden", () => {
   const initialHtml = renderThemedQuickSiteHtml(site);
   const lookProps = { ...mailProps, initialHtml, draftLooks: { site, options: draftLookOptions(QUICK_THEMES.transport.palettes) } };
   const bodyClass = () => /<body class="([^"]+)"/.exec(frame().getAttribute("srcdoc") ?? "")?.[1] ?? "";
-  const looksIn = (root: HTMLElement) => within(root).getByRole("group", { name: "Utkastets utseende" });
+  const looksIn = (root: HTMLElement) => within(root).getByRole("group", { name: "Skissens utseende" });
   const lookButton = (root: HTMLElement, name: RegExp) => within(looksIn(root)).getByRole("button", { name }) as HTMLButtonElement;
 
   it("ritar om utkastet i utseendet kunden väljer och skickar valet med bygget", async () => {
@@ -1045,7 +1045,7 @@ describe("QuickDemoPage med utkastets utseenden", () => {
     const style = sideOf(panel, "style");
     expect(within(looksIn(style)).getAllByRole("button")).toHaveLength(6);
     // The draft's own look (1: dark hero, first colours) is pressed from the start.
-    expect(lookButton(style, /^Mörk, färger 1, utkastets eget$/).getAttribute("aria-pressed")).toBe("true");
+    expect(lookButton(style, /^Mörk, färger 1, skissens eget$/).getAttribute("aria-pressed")).toBe("true");
     expect(bodyClass()).toContain("l1 p0");
     for (const button of within(looksIn(style)).getAllByRole("button")) {
       expect(button.className, button.textContent ?? "").toMatch(/(?:^|\s)max-sm:min-h-11(?:\s|$)/);
@@ -1053,13 +1053,14 @@ describe("QuickDemoPage med utkastets utseenden", () => {
 
     fireEvent.click(lookButton(style, /^Bred, färger 2$/));
     await waitFor(() => expect(lookButton(style, /^Bred, färger 2$/).getAttribute("aria-pressed")).toBe("true"));
-    expect(lookButton(style, /utkastets eget/).getAttribute("aria-pressed")).toBe("false");
+    expect(lookButton(style, /skissens eget/).getAttribute("aria-pressed")).toBe("false");
     expect(bodyClass()).toContain("l2 p1");
     expect(frame().getAttribute("srcdoc")).toContain(`--paper:${QUICK_THEMES.transport.palettes[1][0]}`);
 
     fireEvent.click(within(panel).getByRole("button", { name: "Bygg vår sajt" }));
     const handoff = await screen.findByTestId("alina-handoff");
-    expect(handoff.textContent).toContain("Utkastet följer med i utseendet bred, färger 2");
+    // Only the look's colours and top follow, as a reference (felsyftning 7, 2026-12-10).
+    expect(handoff.textContent).toContain("Färgerna och toppen i utseendet bred, färger 2 följer med som förlaga");
     const builderCall = fetchMock.mock.calls.find((call) => bodyOf(call).kind === "builder");
     expect(bodyOf(builderCall).start).toMatchObject({ answers: [], look: 5 });
     releaseBuild(new Response(JSON.stringify({ error: "Försök igen." }), { status: 503 }));
@@ -1079,8 +1080,8 @@ describe("QuickDemoPage med utkastets utseenden", () => {
     const style = () => sideOf(panel(), "style");
     fireEvent.click(lookButton(style(), /^Ljus, färger 2$/));
     await waitFor(() => expect(bodyClass()).toContain("l0 p1"));
-    fireEvent.click(lookButton(style(), /utkastets eget/));
-    await waitFor(() => expect(lookButton(style(), /utkastets eget/).getAttribute("aria-pressed")).toBe("true"));
+    fireEvent.click(lookButton(style(), /skissens eget/));
+    await waitFor(() => expect(lookButton(style(), /skissens eget/).getAttribute("aria-pressed")).toBe("true"));
     expect(frame().getAttribute("srcdoc")).toBe(initialHtml);
     fireEvent.click(within(panel()).getByRole("button", { name: "Bygg vår sajt" }));
     await within(panel()).findByRole("alert");
@@ -1091,14 +1092,14 @@ describe("QuickDemoPage med utkastets utseenden", () => {
     window.dispatchEvent(Object.assign(new Event("pageshow"), { persisted: true }));
     await waitFor(() => expect(frame().getAttribute("srcdoc")).toBe(initialHtml));
     await screen.findByRole("heading", { name: alina.questions[0].prompt });
-    expect(lookButton(style(), /utkastets eget/).getAttribute("aria-pressed")).toBe("true");
+    expect(lookButton(style(), /skissens eget/).getAttribute("aria-pressed")).toBe("true");
   });
 
   it("visar utseendena bredvid utkastet i färg när kunden tittar på det, och valet står kvar på kuben", async () => {
     answerFlow({ remaining: 3, canStart: true, inBuilder: false });
     render(<QuickDemoPage {...lookProps} />);
     await screen.findByRole("heading", { name: alina.questions[0].prompt });
-    fireEvent.click(within(screen.getByRole("complementary")).getByRole("button", { name: "Titta på utkastet först" }));
+    fireEvent.click(within(screen.getByRole("complementary")).getByRole("button", { name: "Titta på skissen först" }));
     expect(screen.queryByRole("complementary")).toBeNull();
     expect(frame().className).toContain("grayscale-0");
     const beside = document.body;
@@ -1110,23 +1111,23 @@ describe("QuickDemoPage med utkastets utseenden", () => {
     const back = screen.getByRole("complementary", { name: "Alina, Sajtmaskins sajtagent" });
     expect(lookButton(sideOf(back, "style"), /^Mörk, färger 2$/).getAttribute("aria-pressed")).toBe("true");
     // Only the cube offers them now, not a second picker beside it.
-    expect(screen.getAllByRole("group", { name: "Utkastets utseende" })).toHaveLength(1);
+    expect(screen.getAllByRole("group", { name: "Skissens utseende" })).toHaveLength(1);
   });
 
   it("erbjuder inga utseenden när inget bygge startar, och inga för ett utkast utan dem", async () => {
     answerFlow({ remaining: 0, canStart: true, inBuilder: false });
     render(<QuickDemoPage {...lookProps} />);
     await screen.findByRole("heading", { name: alina.questions[0].prompt });
-    expect(screen.queryByRole("group", { name: "Utkastets utseende" })).toBeNull();
-    fireEvent.click(screen.getByRole("button", { name: "Titta på utkastet först" }));
-    expect(screen.queryByRole("group", { name: "Utkastets utseende" })).toBeNull();
+    expect(screen.queryByRole("group", { name: "Skissens utseende" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Titta på skissen först" }));
+    expect(screen.queryByRole("group", { name: "Skissens utseende" })).toBeNull();
     cleanup();
 
     answerFlow({ remaining: 3, canStart: true, inBuilder: false });
     render(<QuickDemoPage {...mailProps} />);
     await screen.findByRole("heading", { name: alina.questions[0].prompt });
     expect(sideOf(screen.getByRole("complementary"), "style")).toBeTruthy();
-    expect(screen.queryByRole("group", { name: "Utkastets utseende" })).toBeNull();
+    expect(screen.queryByRole("group", { name: "Skissens utseende" })).toBeNull();
   });
 });
 
@@ -1308,14 +1309,14 @@ describe("QuickDemoPage med Alinas röst", () => {
     localStorage.removeItem(LANYARD_CONSENT_KEY);
   });
 
-  it("är tyst efter «Titta på utkastet först» tills nästa rad kommer", async () => {
+  it("är tyst efter «Titta på skissen först» tills nästa rad kommer", async () => {
     answerVoice({ remaining: 3, canStart: true, inBuilder: false, voice: true });
     render(<QuickDemoPage {...voiceProps} />);
     await screen.findByRole("heading", { name: personal.questions[0].prompt });
     // The scene comes after the config's answer, later than the heading.
     await screen.findByTitle("Alina i studion");
     readyScene();
-    fireEvent.click(screen.getByRole("button", { name: "Titta på utkastet först" }));
+    fireEvent.click(screen.getByRole("button", { name: "Titta på skissen först" }));
     expect(screen.queryByTitle("Alina i studion")).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Tillbaka till Alina" }));
     const { post } = readyScene();

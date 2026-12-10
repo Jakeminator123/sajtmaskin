@@ -94,14 +94,14 @@ export function AlinaReturning({
           {busy ? "Öppnar byggaren …" : knownBrowser ? "Fortsätt där ni slutade" : "Öppna sajten i byggaren"}
         </button>
         <button type="button" className={secondary} onClick={onDismiss} disabled={busy}>
-          Titta på utkastet
+          Titta på skissen
         </button>
       </div>
     </AlinaSheet>
   );
 }
 
-/** Kvar när kunden tittar på utkastet: kuben ihopvikt, ett tryck bort. */
+/** Kvar när kunden tittar på skissen: kuben ihopvikt, ett tryck bort. */
 export function AlinaReturnButton({ onReturn }: { onReturn: () => void }) {
   // It replaces the cube whose button had focus, so focus moves here instead of to <body>.
   const ref = useRef<HTMLButtonElement>(null);

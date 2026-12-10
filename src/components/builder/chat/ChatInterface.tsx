@@ -1027,7 +1027,7 @@ export function ChatInterface({
       const queued = chatId && options.mayQueue && !preparedSource &&
         queueUserBuild?.(chatId, payload.finalMessage, msgOpts);
       if (!queued && builderLocked) {
-        toast("Byggkön kunde inte ta emot ändringen. Ditt utkast finns kvar.");
+        toast("Byggkön kunde inte ta emot ändringen. Din text finns kvar.");
         return;
       }
       if (options.userBuild && !queued) clearMissionAwaitingResult();
@@ -1196,14 +1196,22 @@ export function ChatInterface({
     });
   };
 
+  // Frågan som går i stället för tom text, bara mot Alina. Bygg-läget har ingen:
+  // en tom ändring säger inget om vad som ska ändras.
+  const emptyDraftQuestion = composerMode === "agent" || (composerMode === "auto" && chatId)
+    ? sourceSelection ? "Vad visar den valda källan?"
+      : hasAgentReadableAttachments ? agentAttachmentIds.length > 0 ? "Vad visar mina bilagor?" : "Vad är det jag har markerat?"
+      : ""
+    : "";
+  // Skicka med tom ruta går bara när standardfrågan når Alina. Förut stoppade
+  // rutan all tom text, så frågan ovan nåddes aldrig (staging 2026-12-10).
+  const allowEmptySubmit = Boolean(auditHandoff && !chatId) ||
+    (Boolean(emptyDraftQuestion) && resolveDecisionFor(emptyDraftQuestion).route === "agent");
+
   const handleSubmit = async ({ text, replyToBuilder = false }: { text: string; replyToBuilder?: boolean }) => {
     if (submitDisabled || activeComposerScopeRef.current !== composerScope) return;
     if (replyToBuilder && (text !== input || !canAnswerBuilderExplicitly(text))) return;
-    const trimmed = text.trim() || (composerMode === "agent" || (composerMode === "auto" && chatId)
-      ? sourceSelection ? "Vad visar den valda källan?"
-        : hasAgentReadableAttachments ? agentAttachmentIds.length > 0 ? "Vad visar mina bilagor?" : "Vad är det jag har markerat?"
-        : ""
-      : "");
+    const trimmed = text.trim() || emptyDraftQuestion;
     const video = !replyToBuilder && resolveVideoGenerationIntent(trimmed, files);
     if (video) {
       if (activeVideoDraft) {
@@ -1254,7 +1262,7 @@ export function ChatInterface({
     }
     if (route === "blocked") {
       // Samma text som etiketten vid Skicka: vad som hände och vad man kan göra.
-      toast(`${describeDecision(decision).hint} Utkastet finns kvar.`);
+      toast(`${describeDecision(decision).hint} Din text finns kvar.`);
       // «Försök igen om en stund» ska gå att göra: fråga health på nytt, så
       // nästa klick på Skicka når agenten om den har kommit tillbaka.
       if (decision.blockReason === "agent-unavailable") agent?.recheckHealth?.();
@@ -1316,7 +1324,7 @@ export function ChatInterface({
             onTurnSent?.();
           }
         },
-      }).catch(() => toast("Alina kunde inte ta emot frågan. Ditt utkast finns kvar."))
+      }).catch(() => toast("Alina kunde inte ta emot frågan. Din text finns kvar."))
         // Aldrig mottagen (eller klar): utkastet är ett vanligt utkast igen.
         .finally(settleAgentDispatch);
       return;
@@ -1466,7 +1474,7 @@ export function ChatInterface({
         onChange={handleInputChange}
         onSubmit={handleSubmit}
         disabled={inputDisabled}
-        allowEmptySubmit={Boolean(auditHandoff && !chatId)}
+        allowEmptySubmit={allowEmptySubmit}
         className="border-border/80 bg-card/60 focus-within:border-brand-blue/50 focus-within:ring-brand-blue/10 rounded-[1.25rem] border shadow-[0_8px_30px_-18px_rgba(0,0,0,0.35)] transition-[border-color,box-shadow] focus-within:ring-2"
       >
         {(isFigmaInputOpen || figmaUrl.trim()) && (

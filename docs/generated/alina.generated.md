@@ -227,6 +227,7 @@ Raderna i [beslutsregistret](../decisions/README.md) som registret hänvisar til
 
 | Datum      | Område                                                           | Används i                                                       |
 | ---------- | ---------------------------------------------------------------- | --------------------------------------------------------------- |
+| 2026-12-10 | Kostnadsfri / HTML-sidan före bygget heter «skiss»               | Nämner Alina                                                    |
 | 2026-12-09 | Alina / videoavataren som standard i byggkubens chatt            | Var Alina finns                                                 |
 | 2026-12-09 | Kostnadsfri / Alinas frågor om affären medan första bygget pågår | Var Alina finns, Kampanjsidan                                   |
 | 2026-12-09 | Kostnadsfri / Alinas kub på förslagssidan                        | Var Alina finns, Kampanjsidan                                   |

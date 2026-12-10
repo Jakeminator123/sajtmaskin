@@ -182,8 +182,10 @@ export function composeAlinaStartPrompt(input: {
   const { facts } = input;
   const labels = new Map(buildAlinaQuestions(input.site).map((question) => [question.id, question.promptLabel]));
   const who = [facts.industryLabel, facts.place && `i ${facts.place}`].filter(Boolean).join(" ");
+  // The build starts from scratch: the sketch is a reference for the look, and the
+  // register facts reach it through the server's own context, not through the sketch.
   const intro = `Gör en färdig första version av sajten för ${facts.companyName}` +
-    `${who ? ` (${who})` : ""}. Utgå från utkastet och behåll våra uppgifter därifrån.`;
+    `${who ? ` (${who})` : ""}. Använd skissen som förlaga.`;
   const wishes = input.answers
     .map((answer) => {
       const value = answerValue(answer);

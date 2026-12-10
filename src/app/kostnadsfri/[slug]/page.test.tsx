@@ -127,7 +127,7 @@ describe("/kostnadsfri/[slug] med mejlets korta länk och Alinas hälsning", () 
     const alina = await mailPage();
     expect(alina.personal).toBe(true);
     expect(alina.intro.lines[0]).toBe("Hej Jakob, jag är Alina.");
-    expect(alina.intro.lines[1]).toContain("första utkast till sajten för Fika");
+    expect(alina.intro.lines[1]).toContain("första skiss till sajten för Fika");
   });
 
   it("hälsar som i dag när kontaktnamnet är företagets", async () => {

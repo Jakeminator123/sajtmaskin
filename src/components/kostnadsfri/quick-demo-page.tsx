@@ -119,7 +119,7 @@ export function QuickDemoPage({
   /** Only the latest pick may redraw the draft. */
   const lookPick = useRef(0);
   const [peek, setPeek] = useState(false);
-  /** Alina's panel is shown again after «Titta på utkastet först». */
+  /** Alina's panel is shown again after «Titta på skissen först». */
   const [returning, setReturning] = useState(false);
   const [alinaError, setAlinaError] = useState("");
   const [inBuilder, setInBuilder] = useState(false);
@@ -405,7 +405,7 @@ export function QuickDemoPage({
         setLook(next);
       })
       .catch(() => {
-        if (pick === lookPick.current) setAlinaError("Utkastet kunde inte ritas om just nu. Försök igen.");
+        if (pick === lookPick.current) setAlinaError("Skissen kunde inte ritas om just nu. Försök igen.");
       });
   }
   // Like the style, the look is a wish for the build: offered only when one will start.
@@ -487,7 +487,7 @@ export function QuickDemoPage({
     setMessage("");
     try {
       const res = await action({ kind: "download" });
-      if (!res.ok) throw new Error("Sajtförslaget kunde inte laddas ned.");
+      if (!res.ok) throw new Error("Skissen kunde inte laddas ned.");
       const url = URL.createObjectURL(await res.blob());
       const a = document.createElement("a");
       a.href = url;
@@ -526,12 +526,12 @@ export function QuickDemoPage({
     <main className={`flex ${APP_VIEWPORT_HEIGHT_CLASS} min-h-96 flex-col bg-zinc-950 text-zinc-100`}>
       <header className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 border-b border-zinc-800 px-4 py-2 sm:py-2.5">
         <div className="min-w-0">
-          <p className="text-xs text-zinc-400 max-sm:sr-only">Privat sajtförslag från Sajtmaskin</p>
+          <p className="text-xs text-zinc-400 max-sm:sr-only">Privat skiss från Sajtmaskin</p>
           <strong className="block truncate">Utformat för {companyName}</strong>
         </div>
         <div
           role="group"
-          aria-label="Visa förslaget som"
+          aria-label="Visa skissen som"
           className="hidden items-center gap-1 rounded-full border border-zinc-700 p-1 sm:flex"
         >
           <button
@@ -565,7 +565,7 @@ export function QuickDemoPage({
           )}
           {live && (
             <button className={secondary} type="button" onClick={download} disabled={Boolean(busy)}>
-              {inBuilder ? "Ladda ned ursprungsförslaget" : "Ladda ned"}
+              {inBuilder ? "Ladda ned skissen" : "Ladda ned"}
             </button>
           )}
           {canBuild && !alinaQuestions && (
@@ -681,7 +681,7 @@ export function QuickDemoPage({
                 }`
               : ""
           }`}
-          title={`Sajtförslag för ${companyName}`}
+          title={`Skiss för ${companyName}`}
           sandbox=""
           referrerPolicy="no-referrer"
           srcDoc={html}
@@ -715,9 +715,9 @@ export function QuickDemoPage({
                       `Sajten för ${companyName} ligger i byggaren. Fortsätt där och säg vad som ska ändras.`
                     ) : (
                       <>
-                        {`Det här är ett första förslag för ${companyName}. `}
+                        {`Det här är en första skiss för ${companyName}. `}
                         <span className="max-sm:hidden">
-                          Öppna det i byggaren och säg vad ni vill ändra – färger, text eller kontaktuppgifter.{" "}
+                          Öppna den i byggaren och säg vad ni vill ändra – färger, text eller kontaktuppgifter.{" "}
                         </span>
                         {freeEditsPromise(remaining)}
                       </>
@@ -729,9 +729,9 @@ export function QuickDemoPage({
                   ) : alina ? (
                     // The server answered: this link may not start (the campaign account is
                     // saved to an own account, or the invitation belongs elsewhere).
-                    `Det här är ett första utkast för ${companyName}, men länken kan inte längre starta ett bygge. Har sajten redan sparats till ett eget konto finns den under Projekt när ni har loggat in.`
+                    `Det här är en första skiss för ${companyName}, men länken kan inte längre starta ett bygge. Har sajten redan sparats till ett eget konto finns den under Projekt när ni har loggat in.`
                   ) : (
-                    `Det här är ett första förslag för ${companyName}. Öppna länken från mejlet för att göra det till ert eget.`
+                    `Det här är en första skiss för ${companyName}. Öppna länken från mejlet för att göra den till er egen.`
                   )}
                 </span>
               </p>

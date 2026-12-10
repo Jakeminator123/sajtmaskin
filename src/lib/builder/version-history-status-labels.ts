@@ -227,10 +227,12 @@ const BADGES: Record<VersionDisplayStatus, VersionHistoryStatusBadge> = {
     spinner: false,
     retryIcon: false,
   },
+  // Not "Utkast": the sketch's version 1 carries the badge «Skiss» in the same
+  // list, and the owner's word for the sketch is «skiss» (2026-12-10).
   idle: {
-    label: "Utkast",
+    label: "Ej kontrollerad",
     variant: "secondary",
-    tooltip: "Utkast. Inte kontrollerat eller publicerat än.",
+    tooltip: "Versionen är inte kontrollerad eller publicerad än.",
     spinner: false,
     retryIcon: false,
   },
