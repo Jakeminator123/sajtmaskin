@@ -1,11 +1,14 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { isAppScaffold } from "@/lib/builder/build-intent";
 import { TRANSIENT_DB_RETRY_AFTER_SECONDS } from "@/lib/db/transient-error";
+import { resolveOrchestrationBase } from "@/lib/gen/orchestrate/resolve-base";
 import { buildRoutePlan, MAX_ROUTES_PER_GENERATION } from "@/lib/gen/route-plan/route-plan-builder";
 import { getScaffoldById } from "@/lib/gen/scaffolds/registry";
 import { ALINA_PLAN_PAGE_LIMIT } from "@/lib/kostnadsfri/alina-plan";
 import { prepareQuickSite } from "@/lib/kostnadsfri/quick-site";
 import { OUR_FAULT_PERMANENT_SV, OUR_FAULT_TRANSIENT_SV } from "@/lib/providers/own-engine/provider-error-messages";
+import { buildFollowUpOrchestrationInput } from "../follow-up-orchestration-input";
 import { parseChatRequestMeta } from "../parse-chat-request-meta";
 import {
   CAMPAIGN_DRAFT_UNAVAILABLE_CODE,
@@ -198,6 +201,86 @@ describe("runCampaignFirstBuildPhase", () => {
     expect(result).toBeNull();
     expect(parsedMeta.brief).toBeFalsy();
     expect(briefMock).not.toHaveBeenCalled();
+  });
+
+  describe("the campaign's first build is always a website (ägarbeslut 2026-12-10)", () => {
+    // Alina's start from the mail link: the builder's address carries no
+    // `buildMethod`, and the text has two dashboard words. Outside the campaign
+    // that is enough for an auto-matched app scaffold to promote the build to app.
+    const APP_WORDED = "Gör en färdig första version av sajten för Norrtälje Snickeri & Bygg AB. Kunderna ska se statistik och en översikt över sina pågående projekt.";
+
+    /** The codegen turn's own path: parsedMeta → orchestration input → resolved base. */
+    function orchestrate(parsedMeta: ReturnType<typeof parseChatRequestMeta>) {
+      const input = buildFollowUpOrchestrationInput({
+        mode: "codegen",
+        optimizedMessage: APP_WORDED,
+        message: APP_WORDED,
+        buildIntent: parsedMeta.buildIntent,
+        parsedMeta,
+        resolvedImageGenerations: false,
+        designReferences: [],
+        persistedScaffoldId: null,
+        previousFilesCount: 0,
+        hasFollowUpBase: false,
+        ignorePersistedScaffoldForMatch: false,
+        promptStrategyMeta: { strategy: "direct", promptType: "followup_general" },
+        existingRoutePaths: [],
+        existingShellRoutePaths: [],
+        followUpCapabilityDetection: {
+          capabilities: [], capabilityIds: [], tierByCapability: {}, wordCount: 0,
+          referencesExistingCapability: false, modifyReferenceMatches: [],
+        },
+        followUpIntent: null,
+        orchestrationSnapshot: null,
+        engineModelId: "gpt-5.4",
+        chatId: "chat_1",
+      });
+      return resolveOrchestrationBase({ ...input, embeddingScaffoldMatch: false }, { includeRemoteUiRecipes: false });
+    }
+
+    async function phase(parsedMeta: ReturnType<typeof parseChatRequestMeta>) {
+      const { result } = await stop(parsedMeta);
+      expect(result).not.toBeInstanceOf(Response);
+      return parsedMeta;
+    }
+
+    it("builds a website from the mail link even when Alina's text has app words", async () => {
+      const parsedMeta = await phase(parseChatRequestMeta({}));
+
+      const base = await orchestrate(parsedMeta);
+      expect(base.buildSpec.buildIntent).toBe("website");
+      expect(isAppScaffold(base.resolvedScaffold?.id)).toBe(false);
+      expect(parsedMeta.buildMethod).toBe("kostnadsfri");
+      expect(parsedMeta.buildIntent).toBe("website");
+    });
+
+    it("holds against a request that asks for an app", async () => {
+      const parsedMeta = await phase(parseChatRequestMeta({ buildIntent: "app", buildIntentExplicit: true }));
+
+      const base = await orchestrate(parsedMeta);
+      expect(base.buildSpec.buildIntent).toBe("website");
+      expect(isAppScaffold(base.resolvedScaffold?.id)).toBe(false);
+      expect(parsedMeta.buildIntent).toBe("website");
+    });
+
+    it("leaves free text outside the campaign as today: the same words still promote to app", async () => {
+      inputMock.mockResolvedValue(null);
+      const parsedMeta = await phase(parseChatRequestMeta({}));
+
+      expect(parsedMeta.buildMethod).toBeNull();
+      const base = await orchestrate(parsedMeta);
+      expect(base.buildSpec.buildIntent).toBe("app");
+      expect(isAppScaffold(base.resolvedScaffold?.id)).toBe(true);
+    });
+
+    it("keeps the /kostnadsfri page's own lock, which needs no campaign phase", async () => {
+      const parsedMeta = parseChatRequestMeta({ buildMethod: "kostnadsfri", buildIntent: "app" });
+
+      expect(parsedMeta.buildIntent).toBe("website");
+      const base = await orchestrate(parsedMeta);
+      expect(base.buildSpec.buildIntent).toBe("website");
+      expect(isAppScaffold(base.resolvedScaffold?.id)).toBe(false);
+    });
   });
 
   describe("when the invitation's draft cannot be read", () => {

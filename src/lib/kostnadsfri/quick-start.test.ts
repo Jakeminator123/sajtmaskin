@@ -56,6 +56,11 @@ describe("quick start record", () => {
     expect(readQuickStartRecord({ quickStart: styled })).toEqual(styled);
     const onePage = { ...styled, onePage: true };
     expect(readQuickStartRecord({ quickStart: onePage })).toEqual(onePage);
+    // The draft's look picked on the cube (`draft-look.ts`), the first of the six included.
+    for (const look of [0, 5]) {
+      const looked = { ...onePage, look };
+      expect(readQuickStartRecord({ quickStart: looked })).toEqual(looked);
+    }
     // A start made before every question had an answer: fewer answers, positions still ascending.
     const partial = { ...record, answers: [record.answers[0], record.answers[2]] };
     expect(readQuickStartRecord({ quickStart: partial })).toEqual(partial);
@@ -73,6 +78,9 @@ describe("quick start record", () => {
     ["a style that is not text", { quickStart: { ...record, style: ["editorial"] } }],
     ["a one-page choice that is not the literal true", { quickStart: { ...record, onePage: false } }],
     ["a one-page choice as text", { quickStart: { ...record, onePage: "ja" } }],
+    ["a look outside the six", { quickStart: { ...record, look: 6 } }],
+    ["a look that is not a whole number", { quickStart: { ...record, look: 1.5 } }],
+    ["a look as text", { quickStart: { ...record, look: "2" } }],
     ["too many answers", { quickStart: { ...record, answers: [...record.answers, record.answers[0]] } }],
     ["positions out of order", { quickStart: { ...record, answers: [record.answers[1], record.answers[0]] } }],
     ["the same question twice", { quickStart: { ...record, answers: [record.answers[0], { ...record.answers[0], position: 2 }] } }],

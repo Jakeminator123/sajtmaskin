@@ -1,0 +1,5 @@
+# Bugbot granskar en gång per PR (debiteras per körning); ny granskning: kommentera "bugbot run" eller "cursor review" på PR:en.
+version: 1
+
+triggers:
+  frequency: oncePerPr

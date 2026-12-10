@@ -33,6 +33,14 @@ import {
 } from "@/lib/kostnadsfri/alina-plan";
 import { ALINA_STYLES, type AlinaStyleId } from "@/lib/kostnadsfri/alina-style";
 import { alinaCurrentVoiceLine } from "@/lib/kostnadsfri/alina-voice-lines";
+import {
+  DRAFT_LAYOUTS,
+  draftLookLayout,
+  draftLookPalette,
+  type DraftLookColours,
+  type DraftLookId,
+  type DraftLookOption,
+} from "@/lib/kostnadsfri/draft-look";
 import { ALINA_PORTRAIT_SRC, AlinaPortrait } from "./alina-portrait";
 
 /**
@@ -49,6 +57,8 @@ import { ALINA_PORTRAIT_SRC, AlinaPortrait } from "./alina-portrait";
  *
  * Frågorna, planen och stilarna kommer färdiga från `src/lib/kostnadsfri/`;
  * här finns ingen modell och inget anrop förrän kunden trycker på «Bygg vår sajt».
+ * Stilsidan har också väljaren för utkastets sex utseenden (`draft-look.ts`);
+ * sidan ritar om utkastet i webbläsaren när kunden väljer ett.
  */
 
 export const ALINA_PANEL_LABEL = "Alina, Sajtmaskins sajtagent";
@@ -441,6 +451,91 @@ function QuestionSide({
   );
 }
 
+/**
+ * The draft's looks as the page offers them (`draft-look.ts`): every option, the
+ * one on screen, and the draft's own. A pick redraws the draft.
+ */
+export type AlinaDraftLooks = {
+  options: readonly DraftLookOption[];
+  current: DraftLookId;
+  own: DraftLookId;
+  onPick: (look: DraftLookId) => void;
+};
+
+/** The look's name as the visitor reads it: «Mörk, färger 2». */
+export function draftLookName(look: DraftLookId): string {
+  return `${DRAFT_LAYOUTS[draftLookLayout(look)].label}, färger ${draftLookPalette(look) + 1}`;
+}
+
+/** The look's hero in small, in its own colours: light with a dark panel, dark, or one column with a band. */
+function LookThumb({ look, colours }: { look: DraftLookId; colours: DraftLookColours }) {
+  const layout = draftLookLayout(look);
+  const dark = layout === 1;
+  return (
+    <span
+      aria-hidden="true"
+      className="relative block h-7 w-full overflow-hidden rounded-md ring-1 ring-black/20"
+      style={{ background: dark ? colours.deep : colours.paper }}
+    >
+      {layout === 2 ? (
+        <>
+          <span className="absolute top-1.5 left-1.5 h-1 w-3/5 rounded-full" style={{ background: colours.accent }} />
+          <span className="absolute inset-x-1.5 bottom-1.5 h-2 rounded-sm" style={{ background: colours.deep }} />
+        </>
+      ) : (
+        <>
+          <span className="absolute top-2 left-1.5 h-1 w-2/5 rounded-full" style={{ background: dark ? colours.soft : colours.accent }} />
+          <span className="absolute top-3.5 left-1.5 h-0.5 w-1/3 rounded-full opacity-60" style={{ background: dark ? colours.paper : colours.deep }} />
+          <span
+            className={`absolute top-1.5 right-1.5 bottom-1.5 w-2/5 rounded-sm${dark ? " opacity-40" : ""}`}
+            style={{ background: dark ? colours.soft : colours.deep }}
+          />
+        </>
+      )}
+    </span>
+  );
+}
+
+/** The picker for the draft's six looks, on the style side and beside the draft when the visitor looks at it. */
+export function DraftLookPicker({ looks, disabled = false }: { looks: AlinaDraftLooks; disabled?: boolean }) {
+  const headingId = useId();
+  const hintId = useId();
+  return (
+    <div role="group" aria-labelledby={headingId} aria-describedby={hintId} data-testid="draft-looks" className="flex flex-col gap-1.5">
+      <p id={headingId} className="text-sm font-medium text-zinc-100">
+        Utkastets utseende
+      </p>
+      <div className="grid grid-cols-6 gap-1.5">
+        {looks.options.map((option) => {
+          const selected = option.look === looks.current;
+          return (
+            <button
+              key={option.look}
+              type="button"
+              aria-pressed={selected}
+              disabled={disabled}
+              title={`${draftLookName(option.look)}: ${DRAFT_LAYOUTS[draftLookLayout(option.look)].about}`}
+              className={`flex min-w-0 flex-col items-center gap-1 rounded-lg border p-1 text-[0.6875rem] leading-none transition-colors disabled:opacity-50 ${tap} ${focus} ${
+                selected
+                  ? "border-brand-teal/70 bg-brand-teal/15 text-zinc-50"
+                  : "border-zinc-700 bg-zinc-900/80 text-zinc-300 hover:border-brand-teal/50"
+              }`}
+              onClick={() => looks.onPick(option.look)}
+            >
+              <LookThumb look={option.look} colours={option.colours} />
+              <span className="sr-only">{`${draftLookName(option.look)}${option.look === looks.own ? ", utkastets eget" : ""}`}</span>
+              <span aria-hidden="true">{DRAFT_LAYOUTS[draftLookLayout(option.look)].label}</span>
+            </button>
+          );
+        })}
+      </div>
+      <p id={hintId} className="text-xs text-zinc-400">
+        Valet följer med till bygget.
+      </p>
+    </div>
+  );
+}
+
 function StyleSide({
   index,
   total,
@@ -448,6 +543,7 @@ function StyleSide({
   style,
   disabled,
   onStyle,
+  looks,
 }: {
   index: number;
   total: number;
@@ -455,6 +551,7 @@ function StyleSide({
   style: AlinaStyleId | undefined;
   disabled: boolean;
   onStyle: (style: AlinaStyleId | undefined) => void;
+  looks?: AlinaDraftLooks;
 }) {
   const headingId = useId();
   return (
@@ -494,6 +591,7 @@ function StyleSide({
           </button>
         ))}
       </div>
+      {looks ? <DraftLookPicker looks={looks} disabled={disabled} /> : null}
     </Side>
   );
 }
@@ -606,17 +704,21 @@ function Handoff({
   answered,
   parts,
   styleLabel,
+  lookLabel,
 }: {
   companyName: string;
   answered: number;
   parts: string;
   styleLabel: string | undefined;
+  /** The draft's look the visitor picked, when it is not the draft's own. */
+  lookLabel: string | undefined;
 }) {
   const steps = [
     answered > 0
       ? `${answered === 1 ? "Ert svar" : `Era ${answered === 2 ? "två" : "tre"} svar`} följer med till byggaren`
       : "Uppgifterna ur registret följer med till byggaren",
     parts ? `Sajten får ${parts}` : "Utkastets färger och ton följer med som förlaga",
+    ...(lookLabel ? [`Utkastet följer med i utseendet ${lookLabel.toLocaleLowerCase("sv-SE")}`] : []),
     ...(styleLabel ? [`Stilen blir ${styleLabel.toLocaleLowerCase("sv-SE")}`] : []),
   ];
   return (
@@ -669,6 +771,7 @@ export function AlinaCube({
   onStyle,
   onePage = false,
   onOnePage,
+  looks,
   returning = false,
   voice = false,
   onVoiceUnavailable,
@@ -697,6 +800,8 @@ export function AlinaCube({
   /** The plan's tick «Bara en sida, som utkastet». Unticked: the builder's Auto. */
   onePage?: boolean;
   onOnePage?: (onePage: boolean) => void;
+  /** The draft's looks, for a themed draft (`draft-look.ts`). Shown on the style side. */
+  looks?: AlinaDraftLooks;
   /** Shown again after «Titta på utkastet först»: take focus, do not re-announce the log. */
   returning?: boolean;
   /**
@@ -817,6 +922,7 @@ export function AlinaCube({
   const reply = useMemo(() => ({ id: spoken.id, text: spoken.text, summary: false }), [spoken.id, spoken.text]);
   const answered = answers.filter((answer) => !answer.skipped).length;
   const styleLabel = ALINA_STYLES.find((item) => item.id === style)?.label;
+  const lookLabel = looks && looks.current !== looks.own ? draftLookName(looks.current) : undefined;
 
   const ring = questions.length + (free ? 1 : 0);
   const ringPlace = (column: number): SidePlace => ({ kind: "ring", column, columns: ring });
@@ -943,6 +1049,7 @@ export function AlinaCube({
             style={style}
             disabled={building}
             onStyle={onStyle}
+            looks={looks}
           />
         ) : null}
 
@@ -1024,6 +1131,7 @@ export function AlinaCube({
           answered={answered}
           parts={chosenIds.length > 0 ? alinaPlanLabels(alinaPlanSite(start), planAnswers(answers), chosenIds) : ""}
           styleLabel={styleLabel}
+          lookLabel={lookLabel}
         />
       ) : null}
     </aside>

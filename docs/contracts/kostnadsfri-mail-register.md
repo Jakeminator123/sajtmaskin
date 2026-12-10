@@ -108,7 +108,9 @@ sparas som chattens första version med `edit_kind = "kostnadsfri_draft"` och ä
 en förlaga för utseendet, aldrig kod att bygga vidare på
 (`src/lib/kostnadsfri/draft-version.ts`, `resolveFollowUpPreviousBase`). Turen
 körs därför med brief, scaffold, designriktning och byggblock, som ett vanligt
-första bygge. Servern lägger ett underlag till briefen och kodgenereringen, och
+första bygge. Bygget är alltid en hemsida (ägarbeslut 2026-12-10): servern
+sätter byggmetoden `kostnadsfri`, som sidan `/kostnadsfri` gör, så app-ord i
+texten befordrar det aldrig till app. Servern lägger ett underlag till briefen och kodgenereringen, och
 det sparas aldrig i chattmeddelandet: namn, bransch, ort, registrets
 verksamhetstext och registreringsår (uppgifterna utkastet är gjort av), svaren,
 de delar kunden valde i Alinas plan, och utkastets tema, rubrik, inledning,
@@ -164,6 +166,19 @@ Det står i kundens första meddelande («Stil: …»), blir byggets
 underlaget. Utan val leder utkastets färger och ton. Stilen visas inte när
 ingen fri ändring finns kvar, eftersom inget bygge då startar. Källa:
 `src/lib/kostnadsfri/alina-style.ts`.
+
+Utkastets utseende (arbetslistans rad 11, steg 1): ett tema-utkast har sex
+utseenden, tre layouter (ljus, mörk, bred) gånger temats två färgsättningar.
+Stilsidan visar dem under stilvalet, och när kunden tittar på utkastet står de
+bredvid det. Ett val ritar om utkastet i webbläsaren med samma innehåll, och
+utkastets eget utseende är förvalt. Valet skickas som `start.look` och sparas i
+`extra_data.quickStart.look` bara med mejlets korta nyckel, bara för ett
+tema-utkast och bara när det skiljer sig från utkastets eget. Byggarens
+startfiler och första byggets designreferens följer valet; det sparade
+förslaget behåller sitt eget utseende. Temat är branschen och byts inte, och
+ett fotomallsutkast (kafé, frisör, vildmark) har inga utseenden. Utseendena
+visas inte när ingen fri ändring finns kvar. Källa:
+`src/lib/kostnadsfri/draft-look.ts`.
 
 Alinas råd och frågor under bygget (ägarbeslut 2026-12-09, två rader):
 medan det första bygget pågår i byggaren visar Alina ett kort med råd om

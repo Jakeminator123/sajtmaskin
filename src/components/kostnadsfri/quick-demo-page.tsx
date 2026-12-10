@@ -11,14 +11,18 @@ import { APP_VIEWPORT_HEIGHT_CLASS } from "@/lib/app-viewport";
 import { forgetAlinaAvatarConfig, readAlinaAvatarEnabled } from "@/lib/avatar/use-alina-config";
 import type { AlinaQuestionId, AlinaStart } from "@/lib/kostnadsfri/alina-questions";
 import type { AlinaStyleId } from "@/lib/kostnadsfri/alina-style";
+import { withDraftLook, type DraftLookId, type DraftLooks } from "@/lib/kostnadsfri/draft-look";
 import type { KostnadsfriPageFunnelEvent } from "@/lib/kostnadsfri/funnel-events";
 import { useFunnelTracker } from "@/lib/kostnadsfri/funnel-tracker";
+import type { ThemedQuickSite } from "@/lib/kostnadsfri/quick-site-themed";
 import {
   AlinaCube,
+  DraftLookPicker,
   alinaAnswerPayload,
   alinaChosenSections,
   type AlinaAnswerDraft,
   type AlinaAnswerPayload,
+  type AlinaDraftLooks,
   type AlinaPlanToggles,
 } from "./alina-cube";
 import { AlinaPortrait } from "./alina-portrait";
@@ -34,6 +38,8 @@ interface Props {
   initialRemaining: number;
   /** Alinas frågor. Bara mejlets korta länk får dem (se sidan). */
   alina?: AlinaStart;
+  /** Utkastets sex utseenden (`draft-look.ts`). Bara med Alinas frågor och ett branschtemat utkast. */
+  draftLooks?: DraftLooks<ThemedQuickSite>;
 }
 
 const focus =
@@ -84,6 +90,7 @@ export function QuickDemoPage({
   initialHtml,
   initialRemaining,
   alina,
+  draftLooks,
 }: Props) {
   const [remaining, setRemaining] = useState(initialRemaining);
   const [verifying, setVerifying] = useState(0);
@@ -99,6 +106,12 @@ export function QuickDemoPage({
   const [style, setStyle] = useState<AlinaStyleId | undefined>(undefined);
   /** The plan's tick «Bara en sida, som utkastet». Unticked: the builder's Auto. */
   const [onePage, setOnePage] = useState(false);
+  /** The draft's look picked on the cube. Undefined: the draft's own (`draft-look.ts`). */
+  const [look, setLook] = useState<DraftLookId | undefined>(undefined);
+  /** The draft as the page shows it: redrawn in the picked look. */
+  const [html, setHtml] = useState(initialHtml);
+  /** Only the latest pick may redraw the draft. */
+  const lookPick = useRef(0);
   const [peek, setPeek] = useState(false);
   /** Alina's panel is shown again after «Titta på utkastet först». */
   const [returning, setReturning] = useState(false);
@@ -227,6 +240,9 @@ export function QuickDemoPage({
       setPlanToggles({});
       setOnePage(false);
       setStyle(undefined);
+      lookPick.current += 1;
+      setLook(undefined);
+      setHtml(initialHtml);
       setPeek(false);
       setAlinaError("");
       setMessage("");
@@ -250,7 +266,7 @@ export function QuickDemoPage({
       unsubscribe?.();
       window.removeEventListener("pageshow", restored);
     };
-  }, [loadState, withAlina]);
+  }, [loadState, withAlina, initialHtml]);
 
   // Asked only after the state call, which sets the pass the config reads. The key
   // keeps this answer apart from the one cached for a signed-in visitor.
@@ -312,10 +328,38 @@ export function QuickDemoPage({
     if (voicePlaying) funnel.trackOnce("alina-rost");
   }, [voicePlaying, funnel]);
 
+  // Utkastet ritas om i webbläsaren med samma rendrare som servern använder; den
+  // laddas vid första valet. Valet gäller först när utkastet visar det, så det som
+  // skickas med bygget är alltid det kunden ser.
+  function pickLook(next: DraftLookId) {
+    if (!draftLooks) return;
+    const pick = ++lookPick.current;
+    setAlinaError("");
+    if (next === draftLooks.site.look) {
+      setLook(undefined);
+      setHtml(initialHtml);
+      return;
+    }
+    import("@/lib/kostnadsfri/quick-site-themed")
+      .then(({ renderThemedQuickSiteHtml }) => {
+        if (pick !== lookPick.current) return;
+        setHtml(renderThemedQuickSiteHtml(withDraftLook(draftLooks.site, next)));
+        setLook(next);
+      })
+      .catch(() => {
+        if (pick === lookPick.current) setAlinaError("Utkastet kunde inte ritas om just nu. Försök igen.");
+      });
+  }
+  // Like the style, the look is a wish for the build: offered only when one will start.
+  const looks: AlinaDraftLooks | undefined =
+    draftLooks && remaining >= 1
+      ? { options: draftLooks.options, current: look ?? (draftLooks.site.look as DraftLookId), own: draftLooks.site.look as DraftLookId, onPick: pickLook }
+      : undefined;
+
   // `start` bär Alinas svar och skickas bara från hennes byggknapp. Den som är
   // inloggad med ett annat konto byts till inbjudans konto av servern, utan steg
   // (ägarbeslut 2026-12-08).
-  async function openBuilder(start?: { answers: AlinaAnswerPayload[]; sections?: string[]; style?: AlinaStyleId; onePage?: true }) {
+  async function openBuilder(start?: { answers: AlinaAnswerPayload[]; sections?: string[]; style?: AlinaStyleId; look?: DraftLookId; onePage?: true }) {
     const fromAlina = alinaQuestions || alinaReturning;
     // Sent before the request: the page navigates away on success. Once per
     // page load: a retry after `bygg-fel` must not replace the time to the
@@ -507,6 +551,7 @@ export function QuickDemoPage({
                 answers: orderedAnswers.map(alinaAnswerPayload),
                 ...(plannedIds.length > 0 ? { sections: plannedIds } : {}),
                 ...(style && remaining >= 1 ? { style } : {}),
+                ...(look !== undefined && looks ? { look } : {}),
                 ...(onePage && remaining >= 1 ? { onePage: true as const } : {}),
               })
             }
@@ -520,6 +565,7 @@ export function QuickDemoPage({
             onStyle={setStyle}
             onePage={onePage}
             onOnePage={setOnePage}
+            looks={looks}
             returning={returning}
             voice={voicePlaying}
             onVoiceUnavailable={() => {
@@ -531,6 +577,13 @@ export function QuickDemoPage({
               dropVoice();
             }}
           />
+        )}
+        {alina && alinaQuestions && peek && looks && (
+          // Beside the draft in full colour the looks are easiest to compare. On a
+          // phone the card stands above the way back to Alina.
+          <div className="fx-fade-in absolute inset-x-3 bottom-20 z-10 rounded-2xl border border-zinc-700 bg-zinc-950 p-3 text-zinc-100 shadow-2xl sm:inset-x-auto sm:bottom-4 sm:left-4 sm:w-80">
+            <DraftLookPicker looks={looks} />
+          </div>
         )}
         {alina && alinaQuestions && peek && (
           <AlinaReturnButton
@@ -574,7 +627,7 @@ export function QuickDemoPage({
           title={`Sajtförslag för ${companyName}`}
           sandbox=""
           referrerPolicy="no-referrer"
-          srcDoc={initialHtml}
+          srcDoc={html}
         />
         {greyed && (
           // Byggarens rörelselager (globals.css): skannerlinje och kantljus, så

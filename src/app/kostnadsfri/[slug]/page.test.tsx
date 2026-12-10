@@ -5,6 +5,9 @@ import type { KostnadsfriPage as KostnadsfriPageRow } from "@/lib/db/services/sh
 import { KostnadsfriPage } from "@/components/kostnadsfri/kostnadsfri-page";
 import { QuickDemoPage } from "@/components/kostnadsfri/quick-demo-page";
 import { buildAlinaStart } from "@/lib/kostnadsfri/alina-questions";
+import { draftLookOptions, type DraftLooks } from "@/lib/kostnadsfri/draft-look";
+import { isThemedQuickSite } from "@/lib/kostnadsfri/quick-site-themed";
+import { QUICK_THEMES } from "@/lib/kostnadsfri/quick-site-themes";
 import { prepareQuickMailTokens } from "@/lib/kostnadsfri/quick-mail-link";
 import { newQuickDemo, quickInviteUrl, type QuickDemo } from "@/lib/kostnadsfri/quick-access";
 import { prepareQuickSite } from "@/lib/kostnadsfri/quick-site";
@@ -139,5 +142,35 @@ describe("/kostnadsfri/[slug] med mejlets korta länk och Alinas hälsning", () 
     row.extra_data = { quickDemo: draft };
     const key = new URL(quickInviteUrl(row, draft)).searchParams.get("visa")!;
     expect((await open(key)).props.alina).toBeUndefined();
+  });
+});
+
+// Arbetslistans rad 11, steg 1: the mail link's page offers a themed draft's six
+// looks; a photo template and the long key get none.
+describe("/kostnadsfri/[slug] med utkastets utseenden", () => {
+  async function mailLooks() {
+    const prepared = prepareQuickMailTokens(row, draft, { mailId: "c".repeat(32), variant: "rent" });
+    draft = prepared.next!;
+    row.extra_data = { quickDemo: draft };
+    return (await open(prepared.view)).props.draftLooks as DraftLooks | undefined;
+  }
+
+  it("ger ett tema-utkast sex utseenden i temats färger", async () => {
+    row = { ...row, company_name: "Jalles Taxi AB" } as KostnadsfriPageRow;
+    draft = newQuickDemo(prepareQuickSite({ companyName: "Jalles Taxi AB", industry: "Transport – Taxi", businessDescription: "Taxi dygnet runt." })!);
+    expect(isThemedQuickSite(draft.site)).toBe(true);
+    const looks = await mailLooks();
+    expect(looks?.site).toEqual(draft.site);
+    expect(looks?.options).toEqual(draftLookOptions(QUICK_THEMES.transport.palettes));
+    expect(looks?.options).toHaveLength(6);
+
+    // The long key keeps the draft as it is.
+    const key = new URL(quickInviteUrl(row, draft)).searchParams.get("visa")!;
+    expect((await open(key)).props.draftLooks).toBeUndefined();
+  });
+
+  it("ger ett fotomallsutkast inga utseenden", async () => {
+    expect(isThemedQuickSite(draft.site)).toBe(false);
+    expect(await mailLooks()).toBeUndefined();
   });
 });
