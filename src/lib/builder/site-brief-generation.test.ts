@@ -87,6 +87,21 @@ describe("siteBriefSchema", () => {
     expect(simplifiedBriefSchema.pick(fields).parse({ customerIntent: baseIntent })).toEqual({ customerIntent: baseIntent });
   });
 
+  it("asks the provider for the opening's English photo search and accepts briefs without it", () => {
+    const imagery = { needsImages: true, styleKeywords: ["kaffe", "lokal"], suggestedSubjects: ["Kaffe på ett bord", "innergård"],
+      altTextRules: ["Beskriv mat och miljö", "Undvik generisk alt-text"] };
+    const provider = siteBriefOutputSchema.shape.imagery;
+    expect(provider.safeParse(imagery).success).toBe(false);
+    expect(provider.parse({ ...imagery, openingPhotoQuery: "" })).toMatchObject({ openingPhotoQuery: "" });
+    const schema = JSON.stringify(z.toJSONSchema(provider, { io: "input" }));
+    expect(schema).toContain("cup of coffee on wooden table");
+    expect(siteBriefSchema.shape.imagery.parse(imagery)).toEqual(imagery);
+    expect(siteBriefSchema.shape.imagery.parse({ ...imagery, openingPhotoQuery: "cup of coffee" }))
+      .toMatchObject({ openingPhotoQuery: "cup of coffee" });
+    expect(simplifiedBriefSchema.parse({ projectTitle: "Kafé", oneSentencePitch: "Kaffe" }).imagery)
+      .not.toHaveProperty("openingPhotoQuery");
+  });
+
   it("accepts canonical init signals consumed by orchestration", () => {
     const parsed = siteBriefSchema.parse({
       projectTitle: "Kafé Sol",

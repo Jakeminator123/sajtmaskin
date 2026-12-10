@@ -69,10 +69,30 @@ const cropSchema = z.object({
   height: z.number().int().min(1).max(4096),
   position: z.literal("center"),
 });
+/**
+ * The brief's short English stock-photo search for the opening
+ * (`imagery.openingPhotoQuery`). Plain words only, with the accents of English
+ * loanwords (café) but not å, ä or ö: anything else, such as a Swedish
+ * sentence or a long instruction, is not a usable search and leaves the
+ * opening on its requested subject alone.
+ */
+const QUERY_WORD = "[a-zàâçéèêëîïñôûü]+";
+const OPENING_PHOTO_QUERY = new RegExp(`^${QUERY_WORD}(?:[ '-]${QUERY_WORD})*(?:,? without ${QUERY_WORD}(?:[ '-]${QUERY_WORD})*)?$`);
+const OPENING_PHOTO_QUERY_MAX_WORDS = 10;
+
+export function readOpeningPhotoQuery(value: unknown): string | null {
+  if (typeof value !== "string") return null;
+  const query = value.trim().replace(/ +/g, " ").toLowerCase();
+  if (query.length < 3 || query.length > 80 || !OPENING_PHOTO_QUERY.test(query)) return null;
+  return query.split(" ").length <= OPENING_PHOTO_QUERY_MAX_WORDS ? query : null;
+}
+
 const openingImageSchema = z.object({
   route: z.literal("/"),
   section: z.literal("hero"),
   requestedSubject: shortText.nullable(),
+  /** Only a value `readOpeningPhotoQuery` accepted; absent on plans that predate it. */
+  searchQuery: z.string().trim().min(3).max(80).optional(),
   selected: z.object({
     source: z.enum(["customer-choice", "customer-upload", "unsplash", "open-photo"]),
     url: designImageUrl,
