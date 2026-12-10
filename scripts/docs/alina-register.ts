@@ -219,11 +219,13 @@ const TOOLS = {
     group: "Läsa och söka i sajten",
     what:
       "Ser en sida i kundens sajt som bild: hela sidan, dator eller mobil. Inspektörens bildtagning fotograferar förhandsvisningen av den aktiva versionen; " +
-      "en färsk bild av första skärmen från efterkontrollen används först. Sidan måste finnas i versionens filer. Sover förhandsvisningen får hon beskedet i stället.",
+      "en färsk bild av första skärmen från efterkontrollen används först. Sidan måste finnas i versionens filer. Säger värden att förhandsvisningen inte är redo, " +
+      "eller visar den sin platshållare, får hon beskedet i stället för en bild.",
     power: null,
-    direct: "Alltid för inloggad ägare i egen chatt.",
+    direct: "Alltid för inloggad ägare i egen chatt, inte i röstspåret.",
     cost: "Ingen för kunden; Sajtmaskin betalar läsuppdragets modellanrop med bilderna",
-    limit: () => `${PAGE_VIEW_MAX_IMAGES} bilder per sida, högst ${PAGE_VIEW_PART_MAX_HEIGHT} px per del, delar rundtaket och avslutar rundan`,
+    limit: () => `${PAGE_VIEW_MAX_IMAGES} bilder per sida, högst ${PAGE_VIEW_PART_MAX_HEIGHT} px per del, ` +
+      `${RATE_LIMITS["openclaw:page-view"].maxRequests} sidbildsturer per timme (eget tak), delar rundtaket och avslutar rundan`,
     sources: ["src/lib/openclaw/page-view.ts", "src/lib/openclaw/page-view.server.ts", "src/app/api/inspector-capture/route.ts"],
     decisions: [],
   },

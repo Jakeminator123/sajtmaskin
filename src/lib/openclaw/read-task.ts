@@ -248,7 +248,9 @@ export async function answerOpenClawReadTask(request: Request, raw: unknown, que
   const user = await getCurrentUser(request);
   if (!user) return NextResponse.json({ error: "Logga in för att använda källor i chatten." }, { status: 401 });
 
-  return withRateLimit(request, "openclaw:read-task", async () => {
+  // ALINABILD: en ren sidbildstur (Alinas egen begäran) räknas i en egen bucket.
+  const pageViewOnly = Boolean(pageView) && !search && !ids.length && !source && !reviewCurrentSite;
+  return withRateLimit(request, pageViewOnly ? "openclaw:page-view" : "openclaw:read-task", async () => {
     if (!SECRETS.openaiApiKey) {
       return NextResponse.json({ error: "Källanalys är inte tillgänglig." }, { status: 503 });
     }

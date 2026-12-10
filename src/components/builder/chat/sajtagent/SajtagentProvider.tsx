@@ -63,7 +63,7 @@ import {
   type ReadableFile,
 } from "@/lib/openclaw/read-files";
 import { classifyAgentMessage } from "@/lib/openclaw/agent-message-kind";
-import { buildPageViewTurn, requestPageViewTask, type PageViewTask } from "@/lib/openclaw/page-view";
+import { buildPageViewLimitTurn, buildPageViewTurn, requestPageViewTask, type PageViewTask } from "@/lib/openclaw/page-view";
 import { buildComponentSearchLimitTurn, buildComponentSearchUnavailableTurn } from "@/lib/openclaw/component-search";
 import {
   buildRegistryDirectoryLimitTurn,
@@ -508,6 +508,7 @@ export function SajtagentProvider({
         readRoundsRef.current.limitSent = true;
         void sendRef.current(
           webAction ? buildWebLookupLimitTurn(webAction.type)
+            : action.type === "view_page" ? buildPageViewLimitTurn()
             : action.type === "search_registries" ? buildRegistryDirectoryLimitTurn()
               : action.type === "search_components" || action.type === "view_component"
                 ? buildComponentSearchLimitTurn() : buildReadFilesLimitTurn(),

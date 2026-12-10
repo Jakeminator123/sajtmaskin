@@ -1,8 +1,16 @@
+import { createRequire } from "node:module";
+// jsdom is already a runtime dependency; this repo does not ship @types/jsdom.
+// @ts-expect-error -- no declaration file for "jsdom"
+import { JSDOM } from "jsdom";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-const { launchCaptureBrowser, applyCaptureRequestGate, getSession, getReview, assertPreviewUrlAllowed, hostResolvesToPrivate, getOwnedVersion } = vi.hoisted(() => ({
+const {
+  launchCaptureBrowser, applyCaptureRequestGate, getSession, getReview, assertPreviewUrlAllowed, isAllowedCaptureUrl,
+  hostResolvesToPrivate, getOwnedVersion, getVerdict,
+} = vi.hoisted(() => ({
   launchCaptureBrowser: vi.fn(), applyCaptureRequestGate: vi.fn(), getSession: vi.fn(), getReview: vi.fn(),
-  assertPreviewUrlAllowed: vi.fn(), hostResolvesToPrivate: vi.fn(), getOwnedVersion: vi.fn(),
+  assertPreviewUrlAllowed: vi.fn(), isAllowedCaptureUrl: vi.fn(), hostResolvesToPrivate: vi.fn(), getOwnedVersion: vi.fn(),
+  getVerdict: vi.fn(),
 }));
 vi.mock("@/lib/tenant", () => ({ getEngineVersionForChatByIdForRequest: getOwnedVersion }));
 vi.mock("@/lib/capture/browser", async (importOriginal) => ({
@@ -11,25 +19,38 @@ vi.mock("@/lib/capture/browser", async (importOriginal) => ({
 vi.mock("@/lib/capture/preview-allowlist", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/capture/preview-allowlist")>()),
   assertPreviewUrlAllowed,
-  isAllowedCaptureUrl: (url: URL) => url.hostname === "chat-own.preview.example",
+  isAllowedCaptureUrl,
 }));
 vi.mock("@/lib/ssrf-guard", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/ssrf-guard")>()), hostResolvesToPrivate,
 }));
 vi.mock("@/lib/gen/preview/session-store", () => ({ getActivePreviewSessionAsync: getSession }));
+vi.mock("@/lib/gen/preview/preview-host-client", () => ({ fetchPreviewHostReadinessVerdict: getVerdict }));
 vi.mock("@/lib/db/services/live-review-runs", () => ({ getLiveReviewRunForVersion: getReview }));
 
+import { collectPreviewHostBootPageProbe } from "@/lib/capture/preview-boot-page";
+import { RATE_LIMITS } from "@/lib/rate-limit";
 import { parseOpenClawMessage } from "./text-field-actions";
 import {
   buildPageViewContextLine,
   buildPageViewTurn,
+  PAGE_VIEW_IMAGE_MAX_CHARS,
   PAGE_VIEW_MAX_IMAGES,
   PAGE_VIEW_PART_MAX_HEIGHT,
+  PAGE_VIEW_ROUTES_LISTED_MAX,
   PAGE_VIEW_TURN_PREFIX,
+  pageViewRouteOf,
   pageViewRoutesFromFilesJson,
+  pageViewRoutesFromPaths,
   planPageViewParts,
 } from "./page-view";
 import { resolveOpenClawPageView, respondWithPageView } from "./page-view.server";
+
+/** The preview host's own placeholder HTML, the exact bytes it answers with. */
+const hostPlaceholder = createRequire(import.meta.url)("../../../preview-host/src/runtime/preview-placeholder-page.js") as {
+  renderPreviewPlaceholderPage: (variant: "starting" | "recovering" | "error") => string;
+};
+const LIVE_PAGE = "<!doctype html><html lang=\"sv\"><head><title>Om oss</title></head><body><h1>Om oss</h1><p>Vi bakar bröd.</p></body></html>";
 
 afterEach(() => vi.resetAllMocks());
 
@@ -43,30 +64,59 @@ const FILES = JSON.stringify([
 const VERSION = { id: "version-own", files_json: FILES, files_revision: "rev-current" };
 const POSTCHECK_DESKTOP = "https://files.public.blob.vercel-storage.com/review/desktop.jpg";
 
-function liveSession(changes: Record<string, unknown> = {}) {
+function liveSession(changes: Record<string, unknown> = {}, verdict: Record<string, unknown> | null = {}) {
   getSession.mockResolvedValue({
-    previewSessionId: "ps-1", lifecycleToken: "lt-1", versionId: "version-own", filesRevision: "rev-current",
+    previewSessionId: "ps-1", lifecycleToken: "lt-1", mutationRevision: 4, versionId: "version-own", filesRevision: "rev-current",
     previewUrl: "https://chat-own.preview.example/", ...changes,
   });
+  getVerdict.mockResolvedValue(verdict === null ? null : {
+    running: true, readinessState: "ready", httpReady: true, versionId: "version-own", hostStatus: "warm_project",
+    previewUrl: null, ...verdict,
+  });
   assertPreviewUrlAllowed.mockReturnValue({ ok: true });
+  isAllowedCaptureUrl.mockImplementation((url: URL) => url.hostname === "chat-own.preview.example");
   hostResolvesToPrivate.mockResolvedValue(false);
 }
 
-/** A fake Chromium page whose document is `height` CSS pixels tall. */
-function fakeBrowser(height: number, finalUrl?: (url: string) => string) {
+/** Runs the app's own probe (serialized into Chromium in production) against real HTML. */
+function probeDocument(html: string) {
+  const dom = new JSDOM(html);
+  const scope = globalThis as { document?: unknown };
+  const previous = scope.document;
+  scope.document = dom.window.document;
+  try {
+    return collectPreviewHostBootPageProbe();
+  } finally {
+    scope.document = previous;
+    dom.window.close();
+  }
+}
+
+/**
+ * A fake Chromium page whose document is `height` CSS pixels tall. `finalUrl`
+ * is where navigation ends; `html` is what the page shows at that address.
+ */
+function fakeBrowser(height: number, finalUrl?: (url: string) => string, html: (url: string) => string = () => LIVE_PAGE) {
   let current = "";
   const page = {
-    goto: vi.fn(async (url: string) => { current = finalUrl ? finalUrl(url) : url; return { ok: () => true }; }),
+    goto: vi.fn(async (url: string, _options?: unknown) => { current = finalUrl ? finalUrl(url) : url; return { ok: () => true }; }),
     waitForLoadState: vi.fn(async () => undefined),
     waitForTimeout: vi.fn(async () => undefined),
-    evaluate: vi.fn(async (_fn: unknown, arg?: unknown) => arg === undefined ? height : undefined),
+    evaluate: vi.fn(async (fn: unknown, arg?: unknown) => {
+      if (fn === collectPreviewHostBootPageProbe) return probeDocument(html(current));
+      return arg === undefined ? height : undefined;
+    }),
     screenshot: vi.fn(async (_options: unknown) => Buffer.from("jpeg-bytes")),
     url: () => current,
+    setUrl: (url: string) => { current = url; },
   };
   const browser = { newPage: vi.fn(async () => page), close: vi.fn(async () => undefined) };
   launchCaptureBrowser.mockResolvedValue(browser);
   return { page, browser };
 }
+
+const ask = (route = "/om-oss", viewport: "desktop" | "mobile" = "desktop") =>
+  resolveOpenClawPageView({ chatId: "chat-own", version: VERSION, request: { route, viewport } });
 
 describe("view_page action", () => {
   it("parses a page and a viewport, defaults to desktop and rejects addresses outside the site", () => {
@@ -91,6 +141,35 @@ describe("view_page action", () => {
     expect(line).toContain("mobile");
     expect(buildPageViewContextLine([])).toBeNull();
     expect(pageViewRoutesFromFilesJson("not json")).toEqual([]);
+  });
+
+  it("leaves private folders and files that only end in page out of the list (F7)", () => {
+    expect(pageViewRoutesFromPaths([
+      "app/page.tsx",
+      "app/_privat/page.tsx",
+      "app/om-oss/_utkast/page.tsx",
+      "app/komponenter/homepage.tsx",
+      "src/app/tjanster/frontpage.jsx",
+      "app/kontakt/page.jsx",
+    ])).toEqual(["/", "/kontakt"]);
+  });
+
+  it("names at most twelve pages in the context, while every page can still be asked for", async () => {
+    const paths = ["app/page.tsx", ...Array.from({ length: 19 }, (_, index) => `app/sida-${String(index + 1).padStart(2, "0")}/page.tsx`)];
+    const routes = pageViewRoutesFromPaths(paths);
+    expect(routes).toHaveLength(20);
+    const line = buildPageViewContextLine(routes)!;
+    expect(PAGE_VIEW_ROUTES_LISTED_MAX).toBe(12);
+    expect(line).toContain("/sida-11 + 8 till.");
+    expect(line).not.toContain("/sida-12");
+    expect(line.length).toBeLessThan(700);
+
+    liveSession();
+    getReview.mockResolvedValue(null);
+    fakeBrowser(1_000);
+    const many = { ...VERSION, files_json: JSON.stringify(paths.map((path) => ({ path, content: "" }))) };
+    const view = await resolveOpenClawPageView({ chatId: "chat-own", version: many, request: { route: "/sida-19", viewport: "desktop" } });
+    expect(view.images).toHaveLength(1);
   });
 
   it("names the page and viewport in the internal turn", () => {
@@ -288,13 +367,214 @@ describe("resolveOpenClawPageView", () => {
     expect(page.screenshot).not.toHaveBeenCalled();
   });
 
-  it("never photographs a preview address outside the allowlist", async () => {
-    liveSession({ previewUrl: "https://169.254.169.254/" });
+});
+
+/**
+ * F1: each security check has a test that only that check can fail. The input
+ * passes every other check, so removing the one under test turns it red.
+ */
+describe("resolveOpenClawPageView: one test per security check", () => {
+  it("the preview-address allowlist alone stops a public host outside the list", async () => {
+    // Public name, resolves publicly, not a blocked host: only the allowlist says no.
+    liveSession({ previewUrl: "https://other-preview.example.net/" });
     assertPreviewUrlAllowed.mockReturnValue({ ok: false, status: 403, error: "nej" });
+    isAllowedCaptureUrl.mockReturnValue(true);
     getReview.mockResolvedValue(null);
     fakeBrowser(1_000);
-    const view = await resolveOpenClawPageView({ chatId: "chat-own", version: VERSION, request: { route: "/", viewport: "desktop" } });
+    const view = await ask();
+    expect(assertPreviewUrlAllowed).toHaveBeenCalledWith(new URL("https://other-preview.example.net/om-oss"), "Sidbild");
+    expect(view.images).toEqual([]);
+    expect(view.note).toContain("inte tillåten");
+    expect(launchCaptureBrowser).not.toHaveBeenCalled();
+  });
+
+  it("isDisallowedHost alone stops a loopback address the allowlist would accept", async () => {
+    liveSession({ previewUrl: "https://127.0.0.1/" });
+    isAllowedCaptureUrl.mockReturnValue(true);
+    getReview.mockResolvedValue(null);
+    fakeBrowser(1_000);
+    const view = await ask();
+    expect(view.images).toEqual([]);
+    expect(view.note).toContain("inte tillåten");
+    expect(launchCaptureBrowser).not.toHaveBeenCalled();
+  });
+
+  it("hostResolvesToPrivate alone stops a public name that resolves to a private address", async () => {
+    liveSession({ previewUrl: "https://rebind.example.net/" });
+    isAllowedCaptureUrl.mockReturnValue(true);
+    hostResolvesToPrivate.mockResolvedValue(true);
+    getReview.mockResolvedValue(null);
+    fakeBrowser(1_000);
+    const view = await ask();
+    expect(hostResolvesToPrivate).toHaveBeenCalledWith("rebind.example.net");
     expect(view.images).toEqual([]);
     expect(launchCaptureBrowser).not.toHaveBeenCalled();
+  });
+
+  it("the final-address allowlist alone stops a page that ends outside the list", async () => {
+    // Same origin and page, so the route checks pass; only the final allowlist says no.
+    liveSession();
+    isAllowedCaptureUrl.mockReturnValue(false);
+    getReview.mockResolvedValue(null);
+    const { page } = fakeBrowser(1_000);
+    const view = await ask();
+    expect(isAllowedCaptureUrl).toHaveBeenCalledWith(new URL("https://chat-own.preview.example/om-oss"), "Sidbild");
+    expect(view.images).toEqual([]);
+    expect(page.screenshot).not.toHaveBeenCalled();
+  });
+
+  it("follows no HTTP redirect to another host", async () => {
+    liveSession();
+    getReview.mockResolvedValue(null);
+    const { page } = fakeBrowser(1_000, () => "https://evil.example/om-oss");
+    const view = await ask();
+    expect(view.images).toEqual([]);
+    expect(page.screenshot).not.toHaveBeenCalled();
+  });
+
+  it("the origin comparison alone tells another host's page from the preview's", () => {
+    expect(pageViewRouteOf("https://chat-own.preview.example/", "https://chat-own.preview.example/om-oss")).toBe("/om-oss");
+    expect(pageViewRouteOf("https://chat-own.preview.example/", "https://evil.example/om-oss")).toBeNull();
+    expect(pageViewRouteOf("https://chat-own.preview.example/", "http://chat-own.preview.example/om-oss")).toBeNull();
+    expect(pageViewRouteOf("https://host.example/chat-own/", "https://host.example/chat-own/om-oss")).toBe("/om-oss");
+    expect(pageViewRouteOf("https://host.example/chat-own/", "https://host.example/chat-other/om-oss")).toBeNull();
+  });
+
+  it("the second route check alone discards pictures when the page navigates during the capture", async () => {
+    liveSession();
+    getReview.mockResolvedValue(null);
+    const { page } = fakeBrowser(4_000);
+    page.screenshot.mockImplementationOnce(async () => {
+      page.setUrl("https://chat-own.preview.example/kontakt");
+      return Buffer.from("jpeg-bytes");
+    });
+    const view = await ask();
+    expect(page.screenshot).toHaveBeenCalled();
+    expect(view.images).toEqual([]);
+    expect(view.note).toContain("annan sida");
+  });
+
+  it("discards pictures when the page navigates to another host during the capture", async () => {
+    liveSession();
+    getReview.mockResolvedValue(null);
+    const { page } = fakeBrowser(4_000);
+    page.screenshot.mockImplementationOnce(async () => {
+      page.setUrl("https://evil.example/om-oss");
+      return Buffer.from("jpeg-bytes");
+    });
+    const view = await ask();
+    expect(view.images).toEqual([]);
+  });
+
+  it("gives navigation at most 12 seconds", async () => {
+    liveSession();
+    getReview.mockResolvedValue(null);
+    const { page } = fakeBrowser(1_000);
+    await ask();
+    expect(page.goto).toHaveBeenCalledWith("https://chat-own.preview.example/om-oss", expect.objectContaining({ timeout: 12_000 }));
+  });
+
+  it("sends no picture over the size cap, and keeps the smaller second quality", async () => {
+    liveSession();
+    getReview.mockResolvedValue(null);
+    const tooBig = Buffer.alloc(Math.ceil(PAGE_VIEW_IMAGE_MAX_CHARS * 0.8));
+    const { page } = fakeBrowser(1_000);
+    page.screenshot.mockResolvedValue(tooBig);
+    const view = await ask();
+    expect(page.screenshot).toHaveBeenCalledTimes(2);
+    expect(view.images).toEqual([]);
+    expect(view.note).toContain("för tung");
+
+    const second = fakeBrowser(1_000).page;
+    second.screenshot.mockResolvedValueOnce(tooBig).mockResolvedValueOnce(Buffer.from("small"));
+    const smaller = await ask();
+    expect(smaller.images).toHaveLength(1);
+    expect(smaller.images[0].url.length).toBeLessThanOrEqual(PAGE_VIEW_IMAGE_MAX_CHARS);
+    expect((second.screenshot.mock.calls[1][0] as { quality: number }).quality).toBe(50);
+  });
+});
+
+/** F2: the host's placeholder never becomes a picture, and a sleeping preview is a message. */
+describe("resolveOpenClawPageView: a preview that is not ready", () => {
+  it.each([
+    ["the host cannot be asked", null],
+    ["the runtime is stopped (idle or hidden tab)", { running: false, readinessState: null, httpReady: null, hostStatus: "hibernated" }],
+    ["the runtime is still starting after a build", { running: true, readinessState: "starting", httpReady: false }],
+    ["the boot failed", { running: false, readinessState: "failed", httpReady: false }],
+  ])("asks the host first and photographs nothing when %s", async (_case, verdict) => {
+    liveSession({}, verdict);
+    getReview.mockResolvedValue(null);
+    fakeBrowser(1_000);
+    const view = await ask();
+    expect(getVerdict).toHaveBeenCalledWith("ps-1", { expectedVersionId: "version-own", expectedLifecycleToken: "lt-1" });
+    expect(view.images).toEqual([]);
+    expect(view.note).toContain("Ingen bild: förhandsvisningen är inte igång");
+    expect(launchCaptureBrowser).not.toHaveBeenCalled();
+  });
+
+  it.each(["starting", "recovering", "error"] as const)(
+    "never photographs the host's real %s placeholder, even when the status said ready",
+    async (variant) => {
+      liveSession();
+      getReview.mockResolvedValue(null);
+      const { page, browser } = fakeBrowser(1_000, undefined, () => hostPlaceholder.renderPreviewPlaceholderPage(variant));
+      const view = await ask();
+      expect(view.images).toEqual([]);
+      expect(view.note).toContain("Ingen bild: förhandsvisningen är inte igång");
+      expect(page.screenshot).not.toHaveBeenCalled();
+      expect(browser.close).toHaveBeenCalled();
+    },
+  );
+
+  it("discards the pictures when the page turns into the placeholder during the capture", async () => {
+    liveSession();
+    getReview.mockResolvedValue(null);
+    let placeholder = false;
+    const { page } = fakeBrowser(1_000, undefined, () => placeholder ? hostPlaceholder.renderPreviewPlaceholderPage("recovering") : LIVE_PAGE);
+    page.screenshot.mockImplementationOnce(async () => { placeholder = true; return Buffer.from("jpeg-bytes"); });
+    const view = await ask();
+    expect(page.screenshot).toHaveBeenCalled();
+    expect(view.images).toEqual([]);
+    expect(view.note).toContain("inte igång");
+  });
+
+  it("photographs a live page of the same session", async () => {
+    liveSession();
+    getReview.mockResolvedValue(null);
+    fakeBrowser(1_000);
+    const view = await ask();
+    expect(view.images).toHaveLength(1);
+  });
+});
+
+/** F4: the version is checked again after the capture, like the inspector's old path. */
+describe("resolveOpenClawPageView: the preview changes version during the capture", () => {
+  it.each([
+    ["another version", { versionId: "version-new" }],
+    ["another revision", { filesRevision: "rev-new" }],
+    ["another session", { previewSessionId: "ps-2" }],
+    ["a new lifecycle", { lifecycleToken: "lt-2" }],
+    ["a patched file set", { mutationRevision: 5 }],
+    ["no session", null],
+  ])("sends no picture when the preview moved to %s", async (_case, after) => {
+    liveSession();
+    const before = await getSession();
+    getSession.mockReset();
+    getSession.mockResolvedValueOnce(before).mockResolvedValueOnce(after === null ? null : { ...before, ...after });
+    getReview.mockResolvedValue(null);
+    const { page } = fakeBrowser(1_000);
+    const view = await ask();
+    expect(page.screenshot).toHaveBeenCalled();
+    expect(getSession).toHaveBeenCalledTimes(2);
+    expect(view.images).toEqual([]);
+    expect(view.note).toContain("bytte version");
+  });
+});
+
+/** F6: Alina's own page pictures have their own hourly bucket. */
+describe("sidbildens hastighetstak", () => {
+  it("is separate from the customer's read-task bucket, which is unchanged", () => {
+    expect(RATE_LIMITS["openclaw:page-view"]).toEqual({ maxRequests: 20, windowMs: 60 * 60 * 1000 });
+    expect(RATE_LIMITS["openclaw:read-task"]).toEqual({ maxRequests: 6, windowMs: 60 * 60 * 1000 });
   });
 });

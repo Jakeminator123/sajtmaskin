@@ -502,6 +502,57 @@ describe("SajtagentProvider — anrop bara när ytan finns", () => {
     expect(fetchMock.mock.calls.some((call) => String(call[0]).includes("/files"))).toBe(false);
   });
 
+  it("ALINABILD: view_page vid taket får sidbildens eget besked, inte filläsningens, och ingen bild tas", async () => {
+    document.body.setAttribute(OPENCLAW_SURFACE_BODY_ATTR, "1");
+    const chatCalls: string[] = [];
+    let captures = 0;
+    fetchMock.mockImplementation(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url.endsWith("/api/openclaw/health")) {
+        return new Response(
+          JSON.stringify({ status: "ok", readiness: "ready", surfaceEnabled: true, editEnabled: false, debugEnabled: false }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        );
+      }
+      if (url.includes("/agent-messages")) return new Response(JSON.stringify({ messages: [] }), { status: 200 });
+      if (url === "/api/inspector-capture") {
+        captures += 1;
+        return new Response(JSON.stringify({ success: true, images: [], note: "Ingen bild." }), { status: 200 });
+      }
+      if (url === "/api/openclaw/chat") {
+        chatCalls.push(String(init?.body ?? ""));
+        return new Response("", { status: 503 });
+      }
+      return new Response("{}", { status: 200 });
+    });
+
+    const { seen } = renderProvider();
+    await waitFor(() => expect(seen.at(-1)).toBe(true));
+    act(() => {
+      useOpenClawStore.getState().addMessage({
+        id: "u1", role: "user", content: "Hur ser sidorna ut?", timestamp: Date.now(), kind: "chat",
+      });
+    });
+    const askForPage = (id: string) => act(() => {
+      useOpenClawStore.getState().addMessage({
+        id, role: "assistant", timestamp: Date.now(), kind: "chat",
+        content: ["Jag tittar.", "<openclaw-action>", JSON.stringify({ type: "view_page", route: "/om-oss" }), "</openclaw-action>"].join("\n"),
+      });
+    });
+    for (const [index, id] of ["a1", "a2", "a3"].entries()) {
+      askForPage(id);
+      await waitFor(() => expect(chatCalls.length).toBe(index + 1));
+    }
+    askForPage("a4");
+    await waitFor(() => expect(chatCalls.length).toBe(4));
+    expect(captures).toBe(3);
+    const limit = JSON.parse(chatCalls[3]).messages.at(-1) as { content: string };
+    expect(limit.content.startsWith("[Sidbild]")).toBe(true);
+    expect(limit.content).toContain("ingen ny bild togs");
+    expect(limit.content).not.toContain("läsrundor");
+    expect(JSON.parse(chatCalls[3]).readTask).toBeUndefined();
+  });
+
   it("H11: search_code söker i samma ägarverifierade filer som read_files och svarar med sökväg:rad", async () => {
     document.body.setAttribute(OPENCLAW_SURFACE_BODY_ATTR, "1");
     const chatCalls: string[] = [];

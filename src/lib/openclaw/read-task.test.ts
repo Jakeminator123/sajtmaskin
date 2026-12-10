@@ -300,6 +300,15 @@ describe("Alina ber själv om en bild av en sida (ALINABILD)", () => {
     expect(params.instructions).toContain("skärmbilder");
   });
 
+  it("counts her own page pictures in their own bucket, never in the customer's read-task bucket (F6)", async () => {
+    ownedSite();
+    await answerOpenClawReadTask(request, { pageView }, "[Sidbild] Alina bad att få se /om-oss (mobil).", { context });
+    expect(withRateLimit).toHaveBeenLastCalledWith(request, "openclaw:page-view", expect.any(Function), expect.objectContaining({ failClosedOnTimeout: true }));
+    getMediaLibraryItemById.mockResolvedValue({ blob_url: "https://files.public.blob.vercel-storage.com/owner/media/a.png", mime_type: "image/png" });
+    await answerOpenClawReadTask(request, { attachmentIds: [42], pageView }, "Vad är det här?", { context });
+    expect(withRateLimit).toHaveBeenLastCalledWith(request, "openclaw:read-task", expect.any(Function), expect.objectContaining({ failClosedOnTimeout: true }));
+  });
+
   it("refuses another customer's chat on the server before any picture or model", async () => {
     logIn();
     getVersion.mockResolvedValue(null);

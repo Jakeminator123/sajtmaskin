@@ -52,7 +52,8 @@ export const PAGE_VIEW_IMAGE_MAX_CHARS = 1_000_000;
 export const PAGE_VIEW_NOTE_MAX_CHARS = 600;
 const PAGE_VIEW_LABEL_MAX_CHARS = 160;
 const PAGE_VIEW_ROUTE_MAX_CHARS = 120;
-const PAGE_VIEW_ROUTES_LISTED_MAX = 20;
+/** Så många sidor räknas upp i byggkontexten; ruttkontrollen gäller ändå alla sidor. */
+export const PAGE_VIEW_ROUTES_LISTED_MAX = 12;
 
 export const PAGE_VIEW_NOT_RUNNING_NOTE =
   "Ingen bild: förhandsvisningen är inte igång för den här versionen. Säg det till kunden och be hen öppna förhandsvisningen om en bild behövs.";
@@ -88,8 +89,19 @@ export function pageViewRoutesFromFilesJson(filesJson: unknown): string[] {
   return pageViewRoutesFromPaths(paths);
 }
 
+/**
+ * Bara riktiga sidfiler: filen heter exakt `page.tsx` (eller .ts/.jsx/.js) och
+ * ligger inte i en privat mapp (`_namn`). Den delade hjälparen matchar även
+ * `homepage.tsx` och privata mappar; bygget använder den, så den lämnas orörd.
+ */
+function isPageViewPageFile(path: string): boolean {
+  const segments = path.replace(/\\/g, "/").replace(/^\/+/, "").split("/");
+  if (!/^page\.(?:t|j)sx?$/.test(segments.at(-1) ?? "")) return false;
+  return !segments.slice(0, -1).some((segment) => segment.startsWith("_"));
+}
+
 export function pageViewRoutesFromPaths(paths: readonly string[]): string[] {
-  return extractAppRoutePathsFromFilePaths([...paths])
+  return extractAppRoutePathsFromFilePaths(paths.filter(isPageViewPageFile))
     .flatMap((route) => normalizePageViewRoute(route) ?? [])
     .sort((a, b) => a === "/" ? -1 : b === "/" ? 1 : a.localeCompare(b, "sv"));
 }
@@ -99,7 +111,7 @@ export function buildPageViewContextLine(routes: readonly string[]): string | nu
   if (routes.length === 0) return null;
   const listed = routes.slice(0, PAGE_VIEW_ROUTES_LISTED_MAX);
   const rest = routes.length - listed.length;
-  return `Sidor i versionen: ${listed.join(", ")}${rest > 0 ? ` (och ${rest} till)` : ""}. ` +
+  return `Sidor i versionen: ${listed.join(", ")}${rest > 0 ? ` + ${rest} till` : ""}. ` +
     "Behöver du se hur en sida ser ut (hela sidan, också nedanför första skärmen), avsluta svaret med " +
     '<openclaw-action>{"type":"view_page","route":"/","viewport":"desktop"}</openclaw-action>; ' +
     `"viewport":"mobile" bara när mobilen behövs. Högst ${PAGE_VIEW_MAX_IMAGES} bilder per sida.`;
@@ -114,6 +126,12 @@ export function pageViewportLabel(viewport: PageViewport): string {
 export function buildPageViewTurn(request: PageViewRequest): string {
   return `${PAGE_VIEW_TURN_PREFIX} Alina bad att få se ${request.route} (${pageViewportLabel(request.viewport)}). ` +
     "Svara på kundens fråga utifrån bilderna och beskedet om dem.";
+}
+
+/** Taket för uppslag per kundfråga är nått: ingen bild togs. */
+export function buildPageViewLimitTurn(): string {
+  return `${PAGE_VIEW_TURN_PREFIX} Gränsen för uppslag per fråga är nådd, så ingen ny bild togs. ` +
+    "Svara nu med det du redan vet om sidan, och säg att kunden kan be om bilden i en ny fråga.";
 }
 
 /**
