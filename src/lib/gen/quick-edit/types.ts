@@ -73,6 +73,8 @@ export type QuickEditFailureReason =
   | "stale_base_revision"
   /** Lease table / DB could not be proven — retry, never continue unlocked (L4). */
   | "lease_unavailable"
+  /** A build holds the chat lock (`withChatWriteLock`): nothing was saved. */
+  | "generation_in_progress"
   /** `delete_jsx_node` against a file/locator that cannot carry a JSX node. */
   | "jsx_delete_unsupported"
   /** `delete_jsx_node` would break the component or the file's syntax. */

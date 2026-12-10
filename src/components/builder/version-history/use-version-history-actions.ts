@@ -19,6 +19,7 @@ import type {
 } from "./types";
 import { buildVersionLabelMap, versionRowSortKey } from "./helpers";
 import { fetchCollaborationSummaries } from "./collaboration-summaries";
+import { isBuildInProgressAnswer, WRITE_WAITS_FOR_BUILD_MESSAGE } from "@/lib/builder/build-in-progress";
 
 export function useVersionHistoryActions({
   chatId,
@@ -284,6 +285,11 @@ export function useVersionHistoryActions({
         body: JSON.stringify({ action: rollbackMode ? "rollback" : "restore", versionId }),
       });
       const data = (await res.json().catch(() => null)) as RestoreVersionResponse | null;
+      if (!res.ok && isBuildInProgressAnswer(data)) {
+        // A build is running in the chat: nothing was restored. Not a failure.
+        toast.info(WRITE_WAITS_FOR_BUILD_MESSAGE);
+        return;
+      }
       if (!res.ok) {
         throw new Error(data?.error || `Restore failed (HTTP ${res.status})`);
       }
@@ -327,6 +333,11 @@ export function useVersionHistoryActions({
         body: JSON.stringify({ versionId }),
       });
       const data = (await res.json().catch(() => null)) as AcceptRepairResponse | null;
+      if (!res.ok && isBuildInProgressAnswer(data)) {
+        // A build is running in the chat: nothing was applied. Not a failure.
+        toast.info(WRITE_WAITS_FOR_BUILD_MESSAGE);
+        return;
+      }
       if (!res.ok) {
         throw new Error(data?.error || `Accept repair failed (HTTP ${res.status})`);
       }

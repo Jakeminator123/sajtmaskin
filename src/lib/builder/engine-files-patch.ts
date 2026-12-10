@@ -1,5 +1,6 @@
 import { engineChatBaseUrl } from "@/lib/api/engine-chats-path";
 import { isAffirmativeEnvValue, sanitizeEnvString } from "@/lib/env-affirmative";
+import { isBuildInProgressAnswer } from "@/lib/builder/build-in-progress";
 
 /**
  * Fast Edit Lane (client). Default OFF — opt-in via
@@ -283,6 +284,11 @@ export async function patchEngineChatFile(params: {
       // copy instead of the server's raw English sentence.
       if (data?.code === "version_busy") {
         return { ok: false, error: VERSION_BUSY_USER_MESSAGE };
+      }
+      // A build runs in the chat (409 `generation_in_progress` from the chat
+      // lock): same text as the Fast Edit Lane's refusal above.
+      if (isBuildInProgressAnswer(data)) {
+        return { ok: false, error: QUICK_EDIT_BUILD_IN_PROGRESS_MESSAGE };
       }
       return { ok: false, error: data?.error || `HTTP ${response.status}` };
     }

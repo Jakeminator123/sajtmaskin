@@ -8,6 +8,10 @@ import {
 } from "@/lib/db/chat-repository-pg";
 import { createEngineVersionErrorLogs } from "@/lib/db/services/version-errors";
 import { previewUrlField } from "@/lib/api/preview-url-contract";
+import {
+  chatGenerationLockFailureResponse,
+  withChatWriteLock,
+} from "@/lib/gen/stream/generation-lock";
 
 const requestSchema = z.object({
   versionId: z.string().trim().min(1).max(200),
@@ -82,10 +86,18 @@ export async function POST(
       return leaseUnavailableResponse();
     }
 
-    const accepted = await acceptRepair(
+    // Accepting writes the repaired files into the newest version. A build
+    // running in this chat saves its next version from the files it read when
+    // it started, so the accepted repair would be missing from it: same gate
+    // and 409 as every writer that is not a build.
+    const gated = await withChatWriteLock(scoped.chat.id, () => acceptRepair(
       scoped.version.id,
       "Server repair accepted and applied.",
-    );
+    ));
+    if (gated.status === "held") {
+      return chatGenerationLockFailureResponse("held", { chatId: scoped.chat.id });
+    }
+    const accepted = gated.value;
     if (accepted === "lease_unavailable") {
       return leaseUnavailableResponse();
     }
