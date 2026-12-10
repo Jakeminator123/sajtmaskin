@@ -28,12 +28,13 @@ afterEach(() => {
 });
 
 describe("Runway video provider", () => {
-  it("submits a fixed five-second landscape task with the supported API version", async () => {
+  it("submits a five-second landscape Gen-4 Turbo task from the start image with the supported API version", async () => {
     const request = vi.fn().mockResolvedValue(Response.json({ id: taskId }));
     vi.stubGlobal("fetch", request);
     const sourceUrl = "https://store.public.blob.vercel-storage.com/source.png";
-    await expect(submitRunwayVideo("test-secret", { sourceUrl, prompt: "Kameran rör sig framåt" }))
-      .resolves.toBe(taskId);
+    await expect(submitRunwayVideo("test-secret", {
+      model: "gen4_turbo", sourceUrl, prompt: "Kameran rör sig framåt",
+    })).resolves.toBe(taskId);
     expect(request).toHaveBeenCalledExactlyOnceWith(
       "https://api.dev.runwayml.com/v1/image_to_video",
       expect.objectContaining({
@@ -51,6 +52,54 @@ describe("Runway video provider", () => {
         }),
       }),
     );
+  });
+
+  it("submits text to video without a start image and without paid audio", async () => {
+    const request = vi.fn().mockResolvedValue(Response.json({ id: taskId }));
+    vi.stubGlobal("fetch", request);
+    await expect(submitRunwayVideo("test-secret", {
+      model: "veo3.1_fast", sourceUrl: null, prompt: "Ett kafé i morgonljus",
+    })).resolves.toBe(taskId);
+    expect(request).toHaveBeenCalledExactlyOnceWith(
+      "https://api.dev.runwayml.com/v1/text_to_video",
+      expect.objectContaining({
+        method: "POST",
+        body: JSON.stringify({
+          model: "veo3.1_fast",
+          promptText: "Ett kafé i morgonljus",
+          ratio: "1280:720",
+          duration: 4,
+          audio: false,
+        }),
+      }),
+    );
+  });
+
+  it("uses the start image with a text-capable model when the customer has one", async () => {
+    const request = vi.fn().mockResolvedValue(Response.json({ id: taskId }));
+    vi.stubGlobal("fetch", request);
+    const sourceUrl = "https://store.public.blob.vercel-storage.com/source.png";
+    await submitRunwayVideo("test-secret", { model: "gen4.5", sourceUrl, prompt: "Zooma in" });
+    expect(request).toHaveBeenCalledExactlyOnceWith(
+      "https://api.dev.runwayml.com/v1/image_to_video",
+      expect.objectContaining({
+        body: JSON.stringify({
+          model: "gen4.5",
+          promptImage: sourceUrl,
+          promptText: "Zooma in",
+          ratio: "1280:720",
+          duration: 5,
+        }),
+      }),
+    );
+  });
+
+  it("never sends Gen-4 Turbo to text to video, which Runway does not offer", async () => {
+    const request = vi.fn();
+    vi.stubGlobal("fetch", request);
+    await expect(submitRunwayVideo("test-secret", { model: "gen4_turbo", sourceUrl: null, prompt: "Move" }))
+      .rejects.toThrow("requires a start image");
+    expect(request).not.toHaveBeenCalled();
   });
 
   it.each(["CANCELLED", "CANCELED"])("normalizes the provider status %s for the worker", async (status) => {
@@ -73,7 +122,7 @@ describe("Runway video provider", () => {
   it("does not retry creation after a transport failure", async () => {
     const request = vi.fn().mockRejectedValue(new Error("connection lost"));
     vi.stubGlobal("fetch", request);
-    await expect(submitRunwayVideo("test-secret", { sourceUrl: "https://source.example", prompt: "Move" }))
+    await expect(submitRunwayVideo("test-secret", { model: "gen4_turbo", sourceUrl: "https://source.example", prompt: "Move" }))
       .rejects.toThrow("connection lost");
     expect(request).toHaveBeenCalledTimes(1);
   });

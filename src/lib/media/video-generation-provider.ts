@@ -4,8 +4,8 @@ import { buildBlobPath } from "@/lib/vercel/blob-service";
 import { PROJECT_MEDIA_LIBRARY_CATEGORY } from "./project-media-library";
 import {
   MAX_GENERATED_VIDEO_BYTES,
-  VIDEO_GENERATION_DURATION_SECONDS,
-  VIDEO_GENERATION_MODEL,
+  VIDEO_GENERATION_OPTIONS,
+  type VideoGenerationModel,
 } from "./video-generation-contract";
 import type { StoredVideo } from "./video-generation-store";
 
@@ -44,16 +44,27 @@ async function runwayJson(apiKey: string, path: string, body?: object): Promise<
   return response.json();
 }
 
-export async function submitRunwayVideo(apiKey: string, input: { prompt: string; sourceUrl: string }) {
-  // A creation request has no documented idempotency key. The durable claim
-  // gives this code one attempt, including after an uncertain HTTP failure.
-  const payload = await runwayJson(apiKey, "/image_to_video", {
-    model: VIDEO_GENERATION_MODEL,
-    promptImage: input.sourceUrl,
+export async function submitRunwayVideo(
+  apiKey: string,
+  input: { model: VideoGenerationModel; prompt: string; sourceUrl: string | null },
+) {
+  const option = VIDEO_GENERATION_OPTIONS[input.model];
+  if (!input.sourceUrl && option.requiresSourceImage) {
+    throw new Error("Runway model requires a start image");
+  }
+  // A start image goes to image_to_video, otherwise text_to_video. Veo would
+  // add paid audio by default; the quoted price is the silent rate.
+  const body = {
+    model: input.model,
+    ...(input.sourceUrl ? { promptImage: input.sourceUrl } : {}),
     promptText: input.prompt,
     ratio: "1280:720",
-    duration: VIDEO_GENERATION_DURATION_SECONDS,
-  });
+    duration: option.durationSeconds,
+    ...(input.model === "veo3.1_fast" ? { audio: false } : {}),
+  };
+  // A creation request has no documented idempotency key. The durable claim
+  // gives this code one attempt, including after an uncertain HTTP failure.
+  const payload = await runwayJson(apiKey, input.sourceUrl ? "/image_to_video" : "/text_to_video", body);
   return taskIdSchema.parse(payload).id;
 }
 

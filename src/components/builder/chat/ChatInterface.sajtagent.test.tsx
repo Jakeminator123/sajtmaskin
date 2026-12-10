@@ -363,7 +363,11 @@ it("orders an exact BIGINT start image and prepares the saved MP4 through the or
   const fetchMock = vi.fn()
     .mockResolvedValueOnce(Response.json({ success: true, projectId: "project_1", items: [start] }))
     .mockResolvedValueOnce(Response.json({
-      enabled: true, quote: { model: "gen4_turbo", durationSeconds: 5, credits: 18 }, jobs: [],
+      enabled: true, quotes: [
+      { model: "gen4_turbo", durationSeconds: 5, credits: 18, requiresSourceImage: true },
+      { model: "veo3.1_fast", durationSeconds: 4, credits: 24, requiresSourceImage: false },
+      { model: "gen4.5", durationSeconds: 5, credits: 30, requiresSourceImage: false },
+    ], jobs: [],
     }))
     .mockResolvedValueOnce(Response.json({
       job: { id: "job-1", projectId: "project_1", status: "succeeded", credits: 18, media: output },
@@ -373,7 +377,7 @@ it("orders an exact BIGINT start image and prepares the saved MP4 through the or
   act(() => uploadZone.snapshot?.onFilesChange([{ ...start, status: "success", size: 0, isPublicUrl: true }]));
   await typeAndSend("Kan du skapa en video: panorera över skogen och lägg in den i heron?");
   const purchase = await screen.findByRole("button", { name: "Beställ video för 18 krediter" });
-  expect(screen.getByLabelText<HTMLSelectElement>("Startbild från mediebanken").value).toBe(startId);
+  expect(screen.getByLabelText<HTMLSelectElement>("Startbild (valfri)").value).toBe(startId);
   expect(fetchMock.mock.calls.map(([url]) => url)).toEqual([
     "/api/media/upload?projectId=project_1&chatId=chat_1",
     "/api/media/video-generations?projectId=project_1",
@@ -384,7 +388,7 @@ it("orders an exact BIGINT start image and prepares the saved MP4 through the or
   fireEvent.click(purchase);
   expect((await screen.findByRole("link", { name: "Öppna skogen.mp4" })).getAttribute("href")).toBe(output.url);
   expect(fetchMock.mock.lastCall?.[0]).toBe("/api/media/video-generations");
-  expect(JSON.parse(String(fetchMock.mock.lastCall?.[1]?.body))).toMatchObject({ sourceMediaId: startId });
+  expect(JSON.parse(String(fetchMock.mock.lastCall?.[1]?.body))).toMatchObject({ sourceMediaId: startId, model: "gen4_turbo" });
   fireEvent.click(screen.getByRole("button", { name: "Öppna i byggaren" }));
   expect(uploadZone.snapshot?.files).toContainEqual(expect.objectContaining({ id: `media-${output.id}`, url: output.url }));
   expect(build).not.toHaveBeenCalled();
