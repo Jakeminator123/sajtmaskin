@@ -296,6 +296,22 @@ describe("the table draft section ↔ part, for every theme", () => {
     expect(headings).toContain("Vi vänder oss till.");
   });
 
+  it("has tables that map no part twice on their own, so the guard is only a safety net (F1)", () => {
+    for (const seed of [rich, bygg as ThemedQuickSite]) {
+      for (const site of everyThemedDraft(seed)) {
+        const key = site.variant ? `${site.template}/${site.variant}` : "";
+        const features = { ...DRAFT_FEATURE_PART[site.template], ...(key ? DRAFT_FEATURE_PART_BY_VARIANT[key] : undefined) };
+        const offer = (key && DRAFT_OFFER_PART_BY_VARIANT[key]) || DRAFT_OFFER_PART[site.template];
+        const mapped = quickDraftSections(site).flatMap((section) => {
+          const part = section.kind === "feature" ? features[section.feature?.id ?? ""] ?? null
+            : section.kind === "offer" ? offer : DRAFT_KIND_PART[section.kind];
+          return part ? [part] : [];
+        });
+        expect(new Set(mapped).size, `${nameOf(site)} ${mapped.join(",")}`).toBe(mapped.length);
+      }
+    }
+  });
+
   it("shows on the cube what the build makes: the plan's parts on the page are the ticked ones (SKISSGOLV2)", () => {
     for (const seed of [rich, bygg as ThemedQuickSite]) {
       for (const site of everyThemedDraft(seed)) {
