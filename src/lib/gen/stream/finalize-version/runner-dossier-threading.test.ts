@@ -197,6 +197,23 @@ describe("decided generation input → finalize", () => {
     },
   );
 
+  it("hands the customer's «AI-bilder» switch to the finalize, off unless it is on (B1)", async () => {
+    const stop = new Error("captured before project checks and persistence");
+    const prepare = vi.spyOn(fastPath, "runFinalizeFastPath").mockRejectedValue(stop);
+    const run = (generationInput: GenerationFinalizeInput) => finalizeAndSaveVersion({
+      accumulatedContent: "<main>Generated</main>", chatId: "decided-ai-image", model: "gpt-5.4",
+      resolvedScaffold: null, urlMap: {}, startedAt: Date.now(), runAutofix: false, generationInput,
+    });
+    try {
+      for (const imageGenerations of [false, undefined, true]) {
+        await expect(run(decidedInput({ imageGenerations }))).rejects.toBe(stop);
+        expect(prepare.mock.calls.at(-1)?.[0].imageGenerations).toBe(imageGenerations === true);
+      }
+    } finally {
+      prepare.mockRestore();
+    }
+  });
+
   it("hands the Företagsuppgifter codegen got to the contact scan (H15)", async () => {
     const businessFacts = {
       hours: { mode: "unspecified" as const, week: null },

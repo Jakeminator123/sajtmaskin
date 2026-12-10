@@ -11,6 +11,7 @@ import type { OrchestrationBase } from "./types";
 interface OrchestrationInputLike {
   prompt: string;
   materializeImages?: boolean;
+  imageGenerations?: boolean;
   confirmedHeroOrder?: GenerationInputPackage["confirmedHeroOrder"];
   rawPrompt?: string;
   brief?: Record<string, unknown> | null;
@@ -82,6 +83,7 @@ export function buildGenerationInputPackage(
     ...(order && { confirmedHeroOrder: order }),
     effectiveBrief,
     materializeImages: input.materializeImages === true && input.importedRepoMode !== true,
+    imageGenerations: input.imageGenerations === true,
     userPrompt: input.prompt,
     rawPrompt: input.rawPrompt ?? input.prompt,
     brief: effectiveBrief,

@@ -40,6 +40,7 @@ export const LLM_PHASES = [
   "wizard",
   "audit",
   "analyze",
+  "image",
 ] as const;
 export type LlmPhase = (typeof LLM_PHASES)[number];
 

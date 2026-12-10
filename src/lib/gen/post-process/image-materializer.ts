@@ -24,6 +24,7 @@ import {
   type StockPhotoRole,
 } from "./priority-stock-photo";
 import { stockPhotoOrder } from "./stock-photo-exclusions";
+import type { OpeningAiImage } from "./ai-opening-image";
 
 // Match quoted URLs, unquoted CSS url(), or a static placeholder appended to
 // a single local preview-base variable. Keep the surrounding quotes/parens.
@@ -110,7 +111,20 @@ export interface MaterializeImagesOptions {
   originalPrompt?: string;
   openingImage?: OpeningImagePlan;
   homepageFiles?: ReadonlySet<string>;
+  /**
+   * Etapp B1, bakom flagga: en AI-bild för öppningens bildplats när sökningen
+   * inte gav något foto. Används som ett hittat foto (samma bindning och URL).
+   */
+  aiOpeningImage?: OpeningAiImage;
 }
+
+type SelectedPhoto = {
+  url: string;
+  query: string;
+  source: NonNullable<OpeningImagePlan["selected"]>["source"];
+  credit?: StockPhotoCredit;
+  downloadLocation?: string;
+};
 
 export type PriorityPhotoBinding = NonNullable<OpeningImagePlan["selected"]> & {
   role: StockPhotoRole;
@@ -347,7 +361,8 @@ export async function materializeImages(
           : null;
         const order = priority.role === "hero" && homeFiles && !homeFiles.has(match.file ?? "") ? "" : options.originalPrompt ?? "";
         const search = prioritySearchKeys.has(cacheKey);
-        let selected = customer ?? (search ? await resolvePriorityStockPhoto(priority, accessKey, order) : null);
+        let selected: SelectedPhoto | null = customer ??
+          (search ? await resolvePriorityStockPhoto(priority, accessKey, order) : null);
         // The brief's English search for the requested opening subject. It runs
         // only after that subject's own search and verified photos found nothing,
         // and keeps the subject's exclusions. A customer's photo or Unsplash id
@@ -359,6 +374,19 @@ export async function materializeImages(
             .filter(Boolean).join(", ");
           selected = await resolvePriorityStockPhoto({ ...priority, subject: searchQuery, avoid }, accessKey, order);
         }
+        // B1: only the opening's photo slot, only after the search found
+        // nothing, never in place of a customer's photo or a named Unsplash id.
+        if (!selected && search && match.opening && !customer && !priority.explicitId && !priority.directUrl &&
+            options.aiOpeningImage) {
+          const generated = await options.aiOpeningImage({
+            subject: priority.subject,
+            avoid: [priority.avoid, ...stockPhotoOrder(priority.subject).excluded].filter(Boolean).join(", "),
+            mood: priority.mood,
+            width: priority.width,
+            height: priority.height,
+          });
+          if (generated) selected = { ...generated, source: "ai-generated" };
+        }
         const binding: PriorityPhotoBinding | undefined = selected ? {
           role: priority.role,
           opening: match.opening,
@@ -368,8 +396,8 @@ export async function materializeImages(
           desktop: { width: priority.width, height: priority.height, position: "center" },
           mobile: { width: priority.mobileWidth, height: priority.mobileHeight, position: "center" },
         } : undefined;
-        const credit = selected && "credit" in selected ? selected.credit : undefined;
-        const downloadLocation = selected && "downloadLocation" in selected ? selected.downloadLocation : undefined;
+        const credit = selected?.credit;
+        const downloadLocation = selected?.downloadLocation;
         if (downloadLocation) {
           trackUnsplashDownload(downloadLocation, accessKey);
         }

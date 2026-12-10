@@ -100,6 +100,8 @@ function isPreVmTypecheckForcedByEnv(): boolean {
 
 export async function runFinalizeFastPath(params: {
   chatId: string;
+  /** The customer's «AI-bilder» switch (etapp B1). Absent means off. */
+  imageGenerations?: boolean;
   model: string;
   resolvedTier?: CanonicalModelId;
   originalPrompt?: string;
@@ -357,6 +359,7 @@ export async function runFinalizeFastPath(params: {
     try {
       const imgResult = await runDeepImageMaterialization({
         content: contentForVersion, previousFiles, buildSpec, originalPrompt, maxReplacements,
+        chatId, imageGenerations: params.imageGenerations === true,
       });
       const imageCounts = {
         replacedCount: imgResult.replacedCount,

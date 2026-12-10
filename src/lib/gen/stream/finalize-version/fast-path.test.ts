@@ -13,6 +13,7 @@ import { resolveFinalizePathPolicy } from "./policy";
 import { serializeProjectCandidateForVerifier } from "../finalize-merge";
 import * as projectSanity from "@/lib/gen/validation/project-sanity";
 import * as finalizePreflight from "../finalize-preflight";
+import * as imagePhase from "./image-phase";
 
 const runVerifierPass = vi.hoisted(() => vi.fn());
 const runLlmRepairGate = vi.hoisted(() => vi.fn());
@@ -231,6 +232,21 @@ ${page.content.replace("</main>", '<PhysicsStage ariaLabel="Physics" items={[{ i
     expect(updated.parsed.devDependencies["@tanstack/react-query"]).toBe("5.90.10");
     expect(updated.parsed.dependencies).not.toHaveProperty("@tanstack/react-query");
     expect(updated.manifest.content).toBe(previous.manifest.content);
+  });
+});
+
+describe("the customer's «AI-bilder» switch (B1)", () => {
+  it.each([false, undefined, true])("reaches the image step as %s, off unless it is on", async (imageGenerations) => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const images = vi.spyOn(imagePhase, "runDeepImageMaterialization").mockRejectedValue(new Error("captured"));
+    try {
+      await runFinalizeFastPath({ ...params("init"), imageGenerations });
+      expect(images).toHaveBeenCalledOnce();
+      expect(images.mock.calls[0][0]).toMatchObject({ chatId: "candidate-init", imageGenerations: imageGenerations === true });
+    } finally {
+      images.mockRestore();
+      warn.mockRestore();
+    }
   });
 });
 
