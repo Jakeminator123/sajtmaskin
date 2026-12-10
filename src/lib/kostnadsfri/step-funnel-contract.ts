@@ -102,7 +102,8 @@ export type KostnadsfriRegistrationFunnel = {
  * Detaljtratten (2026-12-08): samma kohort, men med trattloggen
  * (`kostnadsfri_funnel_events`) och genereringsloggen. Ett steg räknas som nått
  * när mottagaren nått det eller något senare steg, så att tratten alltid är
- * fallande också för besök från före klickloggen.
+ * fallande också för besök från före klickloggen. Undantaget är
+ * {@link KOSTNADSFRI_DETAIL_DIRECT_STAGES}.
  */
 export const KOSTNADSFRI_DETAIL_STAGES = [
   "accepted", // kohortens mejl
@@ -116,6 +117,26 @@ export const KOSTNADSFRI_DETAIL_STAGES = [
   "accountSaved", // kampanjkontot sparat (samma regel som ovan)
 ] as const;
 export type KostnadsfriDetailStage = (typeof KOSTNADSFRI_DETAIL_STAGES)[number];
+
+/**
+ * Steg som inte krävs för nästa och därför bara räknas när mottagaren själv
+ * nådde dem: sedan kuben (2026-12-09) går bygget att starta utan svar, och
+ * registreringsrutan öppnas också efter ett misslyckat första bygge. Raden
+ * «av steget före» jämför dem och stegen efter dem med närmaste steg som krävs.
+ */
+export const KOSTNADSFRI_DETAIL_DIRECT_STAGES: ReadonlySet<KostnadsfriDetailStage> = new Set([
+  "answered",
+  "buildDone",
+]);
+
+/** Närmaste tidigare steg som inte är direkt räknat, eller null för första steget. */
+export function kostnadsfriDetailPreviousStage(stage: KostnadsfriDetailStage): KostnadsfriDetailStage | null {
+  for (let index = KOSTNADSFRI_DETAIL_STAGES.indexOf(stage) - 1; index >= 0; index -= 1) {
+    const previous = KOSTNADSFRI_DETAIL_STAGES[index];
+    if (!KOSTNADSFRI_DETAIL_DIRECT_STAGES.has(previous)) return previous;
+  }
+  return null;
+}
 
 export const KOSTNADSFRI_DETAIL_CTAS = [
   "cta-byggaren",

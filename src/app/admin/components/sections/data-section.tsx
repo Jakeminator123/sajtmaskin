@@ -62,7 +62,7 @@ const CLEARABLE_TABLES: {
   {
     table: "transactions",
     label: "Transaktioner",
-    description: "Historiken för köp och diamanter försvinner.",
+    description: "Historiken för köp och credits försvinner.",
     countKey: "transactions",
   },
   {

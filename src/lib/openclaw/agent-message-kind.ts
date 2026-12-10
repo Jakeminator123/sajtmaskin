@@ -56,6 +56,24 @@ export function isAgentLookupTurn(content: string): boolean {
 }
 
 /**
+ * Carries the current round a lookup (files, web, register, domain, block
+ * source)? The round starts after the customer's latest own turn, the same
+ * boundary as `compactOpenClawReadHistory`, so a lookup before Alina's latest
+ * reply in this round still counts.
+ */
+export function hasOpenClawLookupSinceCustomerTurn(
+  messages: readonly { role: string; content: string }[],
+): boolean {
+  for (let index = messages.length - 1; index >= 0; index -= 1) {
+    const message = messages[index];
+    if (message.role !== "user" || !message.content.trim()) continue;
+    if (isAgentLookupTurn(message.content)) return true;
+    return false;
+  }
+  return false;
+}
+
+/**
  * Uppslag som bär text från en främmande webbplats (sökresultat, läst sida)
  * eller tredje parts beskrivningar (registerkatalogen). Ett svar efter dem
  * ärver inte kundens byggmedgivande: en sida får inte kunna starta ett bygge

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { classifyAgentMessage, describeInternalAgentTurn } from "./agent-message-kind";
+import { classifyAgentMessage, describeInternalAgentTurn, hasOpenClawLookupSinceCustomerTurn } from "./agent-message-kind";
 
 describe("classifyAgentMessage", () => {
   it("litar på ett uttryckligt kind-fält", () => {
@@ -40,5 +40,21 @@ describe("describeInternalAgentTurn", () => {
       "Alina tittar på den nya versionen",
     );
     expect(describeInternalAgentTurn("något annat")).toBe("Alina arbetar vidare");
+  });
+});
+
+describe("hasOpenClawLookupSinceCustomerTurn (#2112 F3)", () => {
+  const ask = { role: "user", content: "Var ligger kontaktsidan?" };
+  const answer = { role: "assistant", content: "Jag läser filen." };
+  it.each([
+    ["no lookup", [ask], false],
+    ["file contents last", [ask, answer, { role: "user", content: "[Filinnehåll]\napp/page.tsx" }], true],
+    // A read round, then Alina's own next step: the round still carries the file.
+    ["a lookup before Alina's latest reply", [ask, answer, { role: "user", content: "[Webbsökning]\nträffar" }, answer], true],
+    ["a lookup from an earlier customer turn", [
+      { role: "user", content: "[Registerträffar]\nkort" }, answer, ask,
+    ], false],
+  ] as const)("%s", (_label, messages, expected) => {
+    expect(hasOpenClawLookupSinceCustomerTurn(messages)).toBe(expected);
   });
 });
