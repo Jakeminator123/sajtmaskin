@@ -167,6 +167,19 @@ underlaget. Utan val leder utkastets färger och ton. Stilen visas inte när
 ingen fri ändring finns kvar, eftersom inget bygge då startar. Källa:
 `src/lib/kostnadsfri/alina-style.ts`.
 
+Utkastets utseende (arbetslistans rad 11, steg 1): ett tema-utkast har sex
+utseenden, tre layouter (ljus, mörk, bred) gånger temats två färgsättningar.
+Stilsidan visar dem under stilvalet, och när kunden tittar på utkastet står de
+bredvid det. Ett val ritar om utkastet i webbläsaren med samma innehåll, och
+utkastets eget utseende är förvalt. Valet skickas som `start.look` och sparas i
+`extra_data.quickStart.look` bara med mejlets korta nyckel, bara för ett
+tema-utkast och bara när det skiljer sig från utkastets eget. Byggarens
+startfiler och första byggets designreferens följer valet; det sparade
+förslaget behåller sitt eget utseende. Temat är branschen och byts inte, och
+ett fotomallsutkast (kafé, frisör, vildmark) har inga utseenden. Utseendena
+visas inte när ingen fri ändring finns kvar. Källa:
+`src/lib/kostnadsfri/draft-look.ts`.
+
 Alinas råd och frågor under bygget (ägarbeslut 2026-12-09, två rader):
 medan det första bygget pågår i byggaren visar Alina ett kort med råd om
 affären i stället för att byggaren bara säger att den arbetar: vad som brukar

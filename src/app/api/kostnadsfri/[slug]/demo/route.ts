@@ -21,6 +21,7 @@ import { isInviteSlug, kostnadsfriEventPath, kostnadsfriStepEventPath, quickMail
 import { normalizeAlinaPlan } from "@/lib/kostnadsfri/alina-plan";
 import { alinaStartInputSchema, normalizeAlinaAnswers } from "@/lib/kostnadsfri/alina-start-prompt";
 import { readAlinaStyle } from "@/lib/kostnadsfri/alina-style";
+import { normalizeDraftLook } from "@/lib/kostnadsfri/draft-look";
 import { QUICK_START_PARAM } from "@/lib/kostnadsfri/quick-start";
 import { isUnclaimedCampaignAccount } from "@/lib/kostnadsfri/campaign-account";
 import { kostnadsfriCampaignEmail } from "@/lib/kostnadsfri/campaign-account-ticket";
@@ -170,10 +171,13 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
           ? normalizeAlinaPlan(draft.site, answers, command.start.sections) ?? undefined : undefined;
         // The style counts only as one of the server's own ids; anything else is no choice.
         const style = answers ? readAlinaStyle(command.start?.style)?.id : undefined;
+        // The draft's look counts only for a themed draft and only when it is not its own.
+        const look = answers ? normalizeDraftLook(draft.site, command.start?.look) : undefined;
         // One page counts only as the literal tick; absent is the builder's Auto.
         const onePage = answers && command.start?.onePage === true ? (true as const) : undefined;
         const start = answers
-          ? { answers, ...(sections ? { sections } : {}), ...(style ? { style } : {}), ...(onePage ? { onePage } : {}) }
+          ? { answers, ...(sections ? { sections } : {}), ...(style ? { style } : {}),
+              ...(look !== undefined ? { look } : {}), ...(onePage ? { onePage } : {}) }
           : undefined;
         const opened = await openQuickBuilder({ slug, userId: user.id, sessionId: session.sessionId, viewKey,
           editKey: command.editKey, sessionKey: cookie, correlation, userAgent, start });
