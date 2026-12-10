@@ -57,6 +57,7 @@ import {
 import type { EngineVersionLifecycleStage } from "@/lib/db/engine-version-lifecycle";
 import { buildUnifiedTimeline } from "@/lib/builder/unified-timeline";
 import { hasAgentBuildOrderPart } from "@/lib/openclaw/agent-build-order";
+import { customerViewOfFocusPointMessage } from "@/lib/builder/focus-point-prompt";
 import { usePreviewVisibleVersion } from "@/lib/builder/preview-visible-version";
 
 /**
@@ -831,7 +832,7 @@ const MessageListComponent = ({
                     showContent={showInternalDetails}
                   />
                 ) : (
-                  <CollapsibleUserMessage content={textContent} />
+                  <UserMessage content={textContent} showInternalDetails={showInternalDetails} />
                 )}
 
                 {showStructuredParts && message.role === "assistant" && sources.length > 0 && (
@@ -1150,6 +1151,22 @@ function SyntheticSystemPromptRow({
         </button>
       )}
     </div>
+  );
+}
+
+/**
+ * Kundens egen text. Byggmotorns tillägg om markerade punkter (adresser,
+ * selektorer, instruktioner) blir en kort rad; den fulla loggen visar allt.
+ */
+function UserMessage({ content, showInternalDetails }: { content: string; showInternalDetails: boolean }) {
+  const view = showInternalDetails ? { text: content, note: null } : customerViewOfFocusPointMessage(content);
+  return (
+    <>
+      {view.text && <CollapsibleUserMessage content={view.text} />}
+      {view.note && (
+        <p className="text-muted-foreground mt-1 text-[11px]" data-testid="user-message-focus-note">{view.note}</p>
+      )}
+    </>
   );
 }
 

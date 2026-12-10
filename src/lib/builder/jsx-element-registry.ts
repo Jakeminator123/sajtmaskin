@@ -190,7 +190,12 @@ export function matchCapturedElement(
     }
 
     if (hint.text && item.text) {
-      score += textSimilarity(hint.text, item.text) * 35;
+      const similarity = textSimilarity(hint.text, item.text);
+      // Olika synlig text är ett annat element. Utan regeln vann en skiplänk
+      // `<a>` i app/layout.tsx på tagg och delade klasser över knappen
+      // `<Button asChild><Link>` i app/page.tsx (staging 2026-12-10).
+      if (similarity === 0) continue;
+      score += similarity * 35;
     }
 
     if (score <= 30) continue;

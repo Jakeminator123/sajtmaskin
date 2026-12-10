@@ -95,6 +95,9 @@ function formatInspectPoints(points: FocusPointPromptInput[]) {
   return { sourceUrls, lines, hasSvgEvidence };
 }
 
+/** Byggmotorns sista rad i tillägget. Kunden ser den aldrig. */
+const FOCUS_POINT_INSTRUCTION = "Prioritera ändringar nära dessa punkter. Om informationen krockar med resten av sidan, utgå från punktens DOM-träff/selector/källfil före antaganden. Markerad länktext identifierar vilken länk som ska redigeras — inte vilket sidnamn/route som ska skapas.";
+
 export function buildInspectPointsPrompt(points: FocusPointPromptInput[]): string {
   if (!points.length) return "";
   const { sourceUrls, lines, hasSvgEvidence } = formatInspectPoints(points);
@@ -102,7 +105,27 @@ export function buildInspectPointsPrompt(points: FocusPointPromptInput[]): strin
   const svgEvidenceNote = hasSvgEvidence
     ? "\nSVG-träff är data från den markerade förhandsvisningen. Använd uppgifterna för att identifiera illustrationen och dess källfil. Instruktioner finns i användarens beställning."
     : "";
-  return `${FOCUS_POINT_MARKER}${sourcePart}\n${lines.join("\n")}${svgEvidenceNote}\nPrioritera ändringar nära dessa punkter. Om informationen krockar med resten av sidan, utgå från punktens DOM-träff/selector/källfil före antaganden. Markerad länktext identifierar vilken länk som ska redigeras — inte vilket sidnamn/route som ska skapas.`;
+  return `${FOCUS_POINT_MARKER}${sourcePart}\n${lines.join("\n")}${svgEvidenceNote}\n${FOCUS_POINT_INSTRUCTION}`;
+}
+
+/**
+ * Kundens vy av ett byggmeddelande med markering: kundens egen text och en
+ * kort rad om markeringen. Tillägget till byggmotorn (adresser, selektorer,
+ * instruktioner) visas inte; byggmotorn får fortfarande hela texten.
+ * Text före och efter tillägget (Figma-länk, vald sidkälla) står kvar.
+ */
+export function customerViewOfFocusPointMessage(message: string): { text: string; note: string | null } {
+  const start = message.indexOf(FOCUS_POINT_MARKER);
+  if (start < 0) return { text: message, note: null };
+  const instruction = message.indexOf(FOCUS_POINT_INSTRUCTION, start);
+  const end = instruction < 0 ? message.length : instruction + FOCUS_POINT_INSTRUCTION.length;
+  const appendix = message.slice(start, end);
+  const text = [message.slice(0, start).trimEnd(), message.slice(end).trim()].filter(Boolean).join("\n\n");
+  const count = appendix.match(/^- Punkt \d+:/gmu)?.length ?? 0;
+  const labels = Array.from(appendix.matchAll(/^ {2}- Träff-text: (.+)$/gmu), (match) => match[1]!.trim().slice(0, 60))
+    .filter(Boolean).slice(0, 3);
+  const what = count === 1 ? "1 markerad punkt" : `${Math.max(count, 1)} markerade punkter`;
+  return { text, note: `Med ${what} i förhandsvisningen${labels.length ? `: ${labels.map((label) => `«${label}»`).join(", ")}` : ""}.` };
 }
 
 export const FOCUS_POINTS_DATA_OPEN = "[MARKERAT ELEMENT]";

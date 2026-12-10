@@ -1104,10 +1104,16 @@ export function ChatInterface({
   const canQueueUserBuild = Boolean(queueUserBuild && chatId && composerMode !== "agent" &&
     !builderAwaitingReply && !continuePlanMode && !sourceSelection && !inspectPoints.length);
   const agentAttachmentIds = readTaskAttachmentIds(files);
-  const hasAgentReadableAttachments = agentAttachmentIds.length > 0 && agentAttachmentIds.length <= 3 &&
+  // En markerad punkt bär selektor, text och källfil som text (#2151), så en
+  // punkt från inspektörsbron, som aldrig har någon bild, når Alina utan bild.
+  // Spärren står kvar för en bild som laddas upp eller inte kom fram (#1937):
+  // frågan skulle annars tyst gå utan bilden kunden valde att skicka.
+  const inspectPointsReadable = inspectPoints.every((point) => !point.uploading && !point.uploadError &&
+    (!point.fileId || files.some((file) => file.id === point.fileId && file.status === "success")));
+  const hasAgentReadableAttachments = (agentAttachmentIds.length > 0 || inspectPoints.length > 0) &&
+    agentAttachmentIds.length <= 3 &&
     agentAttachmentIds.length === files.filter((file) => file.status === "success").length &&
-    !normalizedFigmaUrl && inspectPoints.every((point) => !point.uploading && !point.uploadError &&
-      point.fileId && files.some((file) => file.id === point.fileId && file.status === "success"));
+    !normalizedFigmaUrl && inspectPointsReadable;
   const pendingBuilderQuestion = builderAwaitingReply || continuePlanMode;
   const canAnswerBuilderExplicitly = (text: string) => Boolean(
     chatId && composerMode === "auto" && pendingBuilderQuestion && text.trim() &&
@@ -1194,7 +1200,9 @@ export function ChatInterface({
     if (submitDisabled || activeComposerScopeRef.current !== composerScope) return;
     if (replyToBuilder && (text !== input || !canAnswerBuilderExplicitly(text))) return;
     const trimmed = text.trim() || (composerMode === "agent" || (composerMode === "auto" && chatId)
-      ? sourceSelection ? "Vad visar den valda källan?" : hasAgentReadableAttachments ? "Vad visar mina bilagor?" : ""
+      ? sourceSelection ? "Vad visar den valda källan?"
+        : hasAgentReadableAttachments ? agentAttachmentIds.length > 0 ? "Vad visar mina bilagor?" : "Vad är det jag har markerat?"
+        : ""
       : "");
     const video = !replyToBuilder && resolveVideoGenerationIntent(trimmed, files);
     if (video) {
@@ -1282,7 +1290,7 @@ export function ChatInterface({
         restrictBuild,
         readTask: sourceSelection || hasAgentReadableAttachments ? {
           ...(sourceSelection ? { source: sourceSelection.source } : {}),
-          ...(hasAgentReadableAttachments ? { attachmentIds: agentAttachmentIds } : {}),
+          ...(hasAgentReadableAttachments && agentAttachmentIds.length > 0 ? { attachmentIds: agentAttachmentIds } : {}),
           // Samma uppgifter om markeringen som byggmotorn får, utan bildens pixlar.
           ...(inspectPoints.length > 0 ? {
             focusPoints: inspectPoints.map(({ demoUrl, capturedUrl, xPercent, yPercent, viewportWidth,
@@ -1378,6 +1386,10 @@ export function ChatInterface({
       }
     : unselectedSourcePageUrl(input, sourceSelection?.source)
     ? { tone: "agent" as const, label: "Läser en webbsida", hint: "Välj det textstycke eller den bild du vill använda." }
+    // Utkastet ligger kvar tills byggmotorn tagit emot turen. Under tiden är det
+    // ändringen som skickas, inte en ny som väntar på bygget den själv startade.
+    : isSending && currentDecision.route === "build"
+    ? { tone: "build" as const, label: "Ändring – skickas", hint: "Byggmotorn tar emot ändringen. Rutan töms när den är mottagen." }
     : describeDecision(currentDecision, !input.trim() && !hasComposerAttachments, input.trim());
   // Agenten föll bort (kallstart, omstart): ge en synlig väg att försöka igen
   // i stället för ett besked som bara går att följa genom att ladda om sidan.

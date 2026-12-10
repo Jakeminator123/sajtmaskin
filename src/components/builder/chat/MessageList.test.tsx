@@ -7,6 +7,7 @@ import { buildF3AwaitingInputUiPart } from "@/lib/gen/stream/f3-continuation";
 import { MessageList } from "./MessageList";
 import { useAuthStore, type AuthUser } from "@/lib/auth/auth-store";
 import { resetFullBuildLogForTests, setFullBuildLogForTests } from "@/lib/builder/full-build-log";
+import { buildInspectPointsPrompt } from "@/lib/builder/focus-point-prompt";
 
 vi.mock("streamdown", () => ({
   Streamdown: ({ children }: { children?: ReactNode }) => <div>{children}</div>,
@@ -45,6 +46,29 @@ describe("MessageList", () => {
     fireEvent.click(old.getByRole("button", { name: "Visa detaljer" }));
     fireEvent.click(old.getByRole("button", { name: "Visa bygglogg" }));
     expect(openBuildLog).toHaveBeenCalledWith("old");
+  });
+
+  // ALINAPEK3 (staging 2026-12-10, steg 5): byggmeddelandet med markering
+  // visade tillägget, «[blocked]» och förhandsvisningens privata adress.
+  it("visar kundens egen text och en kort rad om markeringen, inte byggmotorns tillägg", () => {
+    const order = "Byt texten på den markerade knappen till «Boka en provlektion». Ändra inget annat.";
+    const appendix = buildInspectPointsPrompt([{
+      demoUrl: "https://private-preview.example/chat_1", xPercent: 12, yPercent: 70, viewportWidth: 1200, viewportHeight: 800,
+      pointSummary: 'Bridge: <span> vid 12%/70% "Se lediga lektionstider"',
+      element: { tag: "span", id: null, className: "font-semibold", text: "Se lediga lektionstider", ariaLabel: null, role: null,
+        href: "/boka", selector: "main > a > span", nearestHeading: "Privatlektioner", sourcePath: "app/page.tsx", sourceLine: 41 },
+      source: "local",
+    }]);
+    const { container } = render(<MessageList chatId="chat_focus" messages={[
+      { id: "u_focus", role: "user", content: `${order}\n\n${appendix}` },
+    ]} />);
+    expect(screen.getByText(order)).toBeTruthy();
+    expect(screen.getByTestId("user-message-focus-note").textContent)
+      .toBe("Med 1 markerad punkt i förhandsvisningen: «Se lediga lektionstider».");
+    const shown = container.textContent ?? "";
+    for (const hidden of ["private-preview.example", "Prioritera ändringar", "CSS-selector", "Källfil", "<span>"]) {
+      expect(shown).not.toContain(hidden);
+    }
   });
 
   it("lämnar luft under sista raden så scrollknappen inte täcker kvittot (rigg § 11, 390 px)", () => {
