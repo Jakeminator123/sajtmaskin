@@ -40,7 +40,7 @@ export type CampaignFirstBuildInput = {
    */
   look?: DraftLookId;
   /**
-   * The plan's tick «Bara en sida, som utkastet». The build gets it as the
+   * The plan's tick «Bara en sida, som skissen». The build gets it as the
    * builder's strict page count 1 (`campaign-first-build-phase.ts`); this text
    * tells the brief and the code generation the same.
    */
@@ -181,9 +181,10 @@ function draftLines(site: QuickSite, lookChosen: boolean): string[] {
 
 /**
  * When the draft leads the first build's look (beslut 2026-12-10, SKISSREF):
- * with «Som utkastet» on Alina's cube, the choice that promises «Färgerna och
+ * with «Som skissen» on Alina's cube, the choice that promises «Färgerna och
  * tonen bakom korten». A chosen style promises another look, so the style
- * leads then and the draft stays a reference for colours and order only.
+ * leads the look then; the draft's sections and their order stay the floor
+ * (`DRAFT_FLOOR_RULE`).
  * When the draft leads, its picture goes to the code generation and the
  * catalog template's picture does not; the template's code excerpts still do
  * (`campaign-first-build-phase.ts`, `subordinateTemplateToCampaignDraft`).
