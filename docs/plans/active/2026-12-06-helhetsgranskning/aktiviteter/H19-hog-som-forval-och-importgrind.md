@@ -4,6 +4,13 @@ Del av [masterplanen](../00-master-plan.md). Underlag: ägarbeslutet 2026-12-06
 om Hög som förval och gratisnivå, och uppföljningen om importens grind i
 [H03](H03-ekonomi-credits-avrakning.md).
 
+> **Ändrat 2026-12-10:** förvalet för ett nytt bygge är Mellan igen
+> (ägarbeslutet «Mellan + Fast» i
+> [`docs/decisions/README.md`](../../../../decisions/README.md), raden
+> 2026-12-10 Modellnivå / Mellan som förval och Fast för byggets steg). Hög går
+> att välja per bygge, och gratisrätten för Hög (D2) och importens grind (D4) är
+> oförändrade. D1 och D3 nedan är rättade.
+
 | | |
 |---|---|
 | Våg | 3 |
@@ -23,9 +30,9 @@ bara det pris den drar.
 
 | Del | Vad ändrades | Test |
 |---|---|---|
-| D1. Hög som förval för nya byggen | `DEFAULT_MODEL_ID` är `premium` i `src/lib/models/catalog.ts`. Det gäller reglaget, fritt bygge, mall, import, kampanjbygget (`KOSTNADSFRI_MODEL_TIER`) och serverns förval när ingen nivå skickas. Reservnivån för en befintlig chatt eller version utan sparad nivå är `LEGACY_FALLBACK_MODEL_ID` (Mellan): följdmeddelanden, reparationen, verifierarens reparationsslinga, LLM-reparationens grind, QA-kortslutningen, modellvalet, byggarens återställning av en chatts nivå och prissättningen av ett okänt modell-id. | `chat-schemas.test.ts`, `kostnadsfri-builder.test.ts`, `useBuilderAutoStartGeneration.test.tsx`, `[chatId]/stream/route.test.ts`, `qa-short-circuit.test.ts`, `selection.test.ts`, `pricing.test.ts` |
+| D1. Förval för nya byggen (Hög 2026-12-06, Mellan sedan 2026-12-10) | `DEFAULT_MODEL_ID` är `max` (Mellan) i `src/lib/models/catalog.ts`. Det gäller reglaget, fritt bygge, mall, import, kampanjbygget (`KOSTNADSFRI_MODEL_TIER`) och serverns förval när ingen nivå skickas. Reservnivån för en befintlig chatt eller version utan sparad nivå är `LEGACY_FALLBACK_MODEL_ID` (Mellan): följdmeddelanden, reparationen, verifierarens reparationsslinga, LLM-reparationens grind, QA-kortslutningen, modellvalet, byggarens återställning av en chatts nivå och prissättningen av ett okänt modell-id. | `chat-schemas.test.ts`, `kostnadsfri-builder.test.ts`, `useBuilderAutoStartGeneration.test.tsx`, `[chatId]/stream/route.test.ts`, `qa-short-circuit.test.ts`, `selection.test.ts`, `pricing.test.ts` |
 | D2. Gratis på Hög | `FREE_GENERATION_MODEL_TIERS` innehåller Hög; Extra hög är fortsatt betald. Grindens besked, `/api/credits/check`, prissidan, kostnadstabellen, kredit-FAQ:n och kampanjens informationssida säger Låg, Mellan eller Hög. | `server.test.ts`, `credits/check/route.test.ts`, `pricing.test.ts`, `CreditCostTable.test.tsx`, `landing-chat-data.test.ts` |
-| D3. Förval efter saldo | `resolveNewBuildDefaultTier` i `src/lib/credits/pricing.ts`: Hög när saldot når Högs startkrav, gratisgenereringen finns kvar, kampanjen täcker bygget, kontot är ett testkonto eller saldot är okänt; annars den högsta nivå saldot räcker till (Mellan, sedan Låg); Hög när ingen nivå räcker. Byggaren tillämpar regeln med kontot den redan har (`useNewBuildDefaultTier`), aldrig över kundens eget val eller en chatts sparade nivå. När byggaren går tillbaka till ett nytt bygge (chatten släpps eller kunden trycker «Ny») hämtas kontot igen och förvalet väntar på svaret, eftersom auth-storen inte uppdateras efter ett bygge. Hämtningen (auth-storens `refreshAccount`) loggar aldrig ut kunden på ett nätverksfel eller 5xx; bara 401 eller `authenticated: false` gör det. Mallimporten och det guidade bygget väntar tills förvalet är satt. Importen använder samma regel för den importerade chattens nivå, med prislistan som grinden läste. Servern är grinden. | `pricing.test.ts`, `useNewBuildDefaultTier.test.ts`, `useBuilderEffects.test.ts`, `useBuilderAutoStartGeneration.test.tsx`, `init/route.test.ts`, `server.test.ts` |
+| D3. Förval efter saldo | `resolveNewBuildDefaultTier` i `src/lib/credits/pricing.ts`: förvalet (Mellan) när saldot når dess startkrav, gratisgenereringen finns kvar, kampanjen täcker bygget, kontot är ett testkonto eller saldot är okänt; annars Låg om saldot räcker; förvalet när ingen nivå räcker. Byggaren tillämpar regeln med kontot den redan har (`useNewBuildDefaultTier`), aldrig över kundens eget val eller en chatts sparade nivå. När byggaren går tillbaka till ett nytt bygge (chatten släpps eller kunden trycker «Ny») hämtas kontot igen och förvalet väntar på svaret, eftersom auth-storen inte uppdateras efter ett bygge. Hämtningen (auth-storens `refreshAccount`) loggar aldrig ut kunden på ett nätverksfel eller 5xx; bara 401 eller `authenticated: false` gör det. Mallimporten och det guidade bygget väntar tills förvalet är satt. Importen använder samma regel för den importerade chattens nivå, med prislistan som grinden läste. Servern är grinden. | `pricing.test.ts`, `useNewBuildDefaultTier.test.ts`, `useBuilderEffects.test.ts`, `useBuilderAutoStartGeneration.test.tsx`, `init/route.test.ts`, `server.test.ts` |
 | D4. Importens grind | `prepareCredits` i `src/app/api/engine/chats/init/route.ts` får `fixedPriceOnly`, så importen kräver det fasta priset den drar (Låg 7) och inte byggets startkrav (Låg 10). | `init/route.test.ts` |
 
 ## Kostnad för ägaren

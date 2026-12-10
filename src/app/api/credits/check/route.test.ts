@@ -101,7 +101,7 @@ describe("H03: /api/credits/check svarar som grinden", () => {
     });
   });
 
-  // H19: förvalet Hög får den kostnadsfria första genereringen, precis som grinden.
+  // H19: Hög får den kostnadsfria första genereringen, precis som grinden.
   it("advertises the free generation on Hög exactly like the gate", async () => {
     getCurrentUser.mockResolvedValue({
       id: "user-1",

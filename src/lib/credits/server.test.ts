@@ -695,7 +695,7 @@ describe("H03: startkrav, negativt saldo och gratisnivåer", () => {
     expect(retry.ok).toBe(true);
   });
 
-  // H19: Hög är förvalet och får den kostnadsfria första genereringen.
+  // H19: Låg, Mellan och Hög får den kostnadsfria första genereringen (gratisrätten för Hög står kvar).
   it.each(["pro", "max", "premium"])("keeps the free first generation on %s", async (modelId) => {
     getCurrentUser.mockResolvedValue(account({ diamonds: 0 }));
     const prepared = await prepareCredits(

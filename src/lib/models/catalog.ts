@@ -29,16 +29,19 @@ export const CANONICAL_MODEL_IDS = [
 export type CanonicalModelId = (typeof CANONICAL_MODEL_IDS)[number];
 
 /**
- * Förvald nivå för ett NYTT bygge: Hög (ägarbeslut 2026-12-06, H19). Byggaren
- * sänker förvalet till den högsta nivå saldot räcker till när kunden inte kan
- * starta på Hög (`resolveNewBuildDefaultTier` i `@/lib/credits/pricing`).
+ * Förvald nivå för ett NYTT bygge: Mellan (ägarbeslut 2026-12-10, «Mellan +
+ * Fast», som ändrar förvalet Hög från 2026-12-06, H19). Hög går att välja per
+ * bygge. Byggaren sänker förvalet till Låg när saldot inte räcker till Mellan
+ * (`resolveNewBuildDefaultTier` i `@/lib/credits/pricing`).
  */
-export const DEFAULT_MODEL_ID: CanonicalModelId = "premium";
+export const DEFAULT_MODEL_ID: CanonicalModelId = "max";
 
 /**
  * Reservnivå för en befintlig chatt eller version som saknar sparad nivå, eller
  * för ett nivåvärde som inte går att tolka. Mellan, som var förvalet när de
- * byggdes: en gammal chatt räknas och byggs aldrig tyst dyrare (H19).
+ * byggdes: en gammal chatt räknas och byggs aldrig tyst dyrare (H19). Hålls
+ * skild från {@link DEFAULT_MODEL_ID}, så att ett ändrat förval för nya byggen
+ * aldrig ändrar nivån för en gammal chatt.
  */
 export const LEGACY_FALLBACK_MODEL_ID: CanonicalModelId = "max";
 

@@ -71,16 +71,17 @@ export const MODEL_TIER_OPTIONS: ModelTierOption[] = SELECTABLE_MODEL_IDS.map((v
 }));
 
 /**
- * Default build tier for new chats: Hög (H19). The builder lowers it to the
- * highest tier the balance can start when Hög is out of reach
- * (`useNewBuildDefaultTier`); an existing chat keeps its saved tier.
+ * Default build tier for new chats: Mellan (owner decision 2026-12-10, which
+ * changed H19's Hög). The builder lowers it to Låg when the balance cannot
+ * start Mellan (`useNewBuildDefaultTier`); Hög stays selectable, and an
+ * existing chat keeps its saved tier.
  */
 export const DEFAULT_MODEL_TIER: ModelTier = DEFAULT_MODEL_ID;
 
 /**
  * Kampanjbygget från en kostnadsfri-länk startar på samma förval som andra
- * nya byggen, Hög (ägarbeslut 2026-12-06, H19): init + en uppföljning ingår i
- * inbjudan oavsett nivå, och det är kundens första intryck.
+ * nya byggen, Mellan (ägarbeslut 2026-12-10, ändrar Hög från H19): init + en
+ * uppföljning ingår i inbjudan oavsett nivå, och det är kundens första intryck.
  */
 export const KOSTNADSFRI_MODEL_TIER: ModelTier = DEFAULT_MODEL_ID;
 

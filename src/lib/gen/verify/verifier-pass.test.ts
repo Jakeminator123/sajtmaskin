@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   applyVerifierSeverityMapping,
   checkMotionReduceTrap,
@@ -1608,6 +1608,11 @@ describe("extractFilePathsFromVerifierFindings", () => {
 });
 
 describe("resolveVerifierProviderOptions", () => {
+  // These cases check the effort. The manifest's Fast tier for the verifier is
+  // covered in src/lib/ai-models/workload-service-tier.test.ts.
+  beforeEach(() => vi.stubEnv("OPENAI_SERVICE_TIER", "default"));
+  afterEach(() => vi.unstubAllEnvs());
+
   it("sends manifest effort for gpt-5.6 when thinking is off (no reasoningSummary)", () => {
     expect(
       resolveVerifierProviderOptions({

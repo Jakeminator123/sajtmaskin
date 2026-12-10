@@ -256,7 +256,7 @@ describe("POST /api/engine/chats/init", () => {
     expect(json.previewUrl).toContain("chatId=chat_import");
     expect(Array.isArray(json.lockedFiles)).toBe(true);
     expect(createChat).toHaveBeenCalledWith("proj_import", "gpt-5.4", undefined, undefined, {
-      database: "project-cap-tx", modelTier: "premium",
+      database: "project-cap-tx", modelTier: "max",
     });
     expect(createDraftVersion).toHaveBeenCalledWith(
       "chat_import",
@@ -273,7 +273,7 @@ describe("POST /api/engine/chats/init", () => {
         chatId: "chat_import",
         versionId: "ver_import",
         filesRevision: "revision_import",
-        modelTier: "premium",
+        modelTier: "max",
         origin: { kind: "zip" },
         baseline: expect.objectContaining({
           versionId: "ver_import",
@@ -330,14 +330,15 @@ describe("POST /api/engine/chats/init", () => {
     expect(getStoredProjectEnvVarMap).not.toHaveBeenCalled();
   });
 
-  // H19 D3: importens chatt får förvalet Hög när kunden kan göra sin första
-  // ändring på Hög, annars den högsta nivå som saldot efter importen räcker till.
+  // H19 D3 med förvalet Mellan (ägarbeslut 2026-12-10): importens chatt får
+  // Mellan när kunden kan göra sin första ändring där, annars Låg om saldot
+  // efter importen räcker; aldrig Hög av sig själv, inte ens med stort saldo.
   it.each([
     { diamonds: 20, free: false, expected: "max" },
     { diamonds: 14, free: false, expected: "pro" },
-    { diamonds: 40, free: false, expected: "premium" },
-    { diamonds: 7, free: false, expected: "premium" },
-    { diamonds: 7, free: true, expected: "premium" },
+    { diamonds: 40, free: false, expected: "max" },
+    { diamonds: 7, free: false, expected: "max" },
+    { diamonds: 7, free: true, expected: "max" },
   ])(
     "sparar nivån $expected för en import med saldo $diamonds och gratisgenerering $free (H19)",
     async ({ diamonds, free, expected }) => {
@@ -373,8 +374,8 @@ describe("POST /api/engine/chats/init", () => {
   );
 
   it("räknar den importerade chattens nivå med prislistan grinden läste (H19)", async () => {
-    // 40 credits minus importen (7) är 33: nog för en ändring på Hög med
-    // standardpriset (30), men inte när admin höjt Högs ändringspris till 35.
+    // 40 credits minus importen (7) är 33: nog för en ändring på Mellan med
+    // standardpriset (8), men inte när admin höjt Mellans ändringspris till 34.
     getCurrentUser.mockResolvedValue({
       id: "user_import",
       email: "importer@example.com",
@@ -387,7 +388,7 @@ describe("POST /api/engine/chats/init", () => {
       commit: commitCredits,
       cost: 7,
       isTest: false,
-      creditActionPrices: { promptRefine: { premium: 35 } },
+      creditActionPrices: { promptRefine: { max: 34 } },
     });
     const zip = new JSZip();
     zip.file("repo-root/src/app/page.tsx", "export default function Page() { return null; }");
@@ -404,7 +405,7 @@ describe("POST /api/engine/chats/init", () => {
     expect(response.status).toBe(200);
     expect(createChat).toHaveBeenCalledWith("proj_import", "gpt-5.4", undefined, undefined, {
       database: "project-cap-tx",
-      modelTier: "max",
+      modelTier: "pro",
     });
   });
 

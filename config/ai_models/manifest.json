@@ -1006,6 +1006,8 @@
         "src/lib/models/phase-routing.ts"
       ],
       "authEnv": ["OPENAI_API_KEY", "ANTHROPIC_API_KEY"],
+      "serviceTier": "priority",
+      "notes": "Fast (priority) per owner decision 2026-12-10 «Mellan + Fast»: the customer waits on code generation between click and saved version. OpenAI models only; plan mode (usagePhase planner) reads plan_mode_planner instead.",
       "envOverrides": {
         "premium": "SAJTMASKIN_MODEL_PREMIUM",
         "pro": "SAJTMASKIN_MODEL_PRO",
@@ -1042,6 +1044,8 @@
       "provider": "openai_direct",
       "codeEntry": ["src/lib/gen/autofix/llm-fixer.ts", "src/lib/gen/autofix/validate-and-fix.ts"],
       "authEnv": ["OPENAI_API_KEY"],
+      "serviceTier": "priority",
+      "notes": "Fast (priority) per owner decision 2026-12-10 «Mellan + Fast»: every finalize repair lane (syntax fixer, verifier repair, preflight and partial-file repair) runs before the version is saved. The server repair loop reads server_verify_repair_llm (llm-repair-gate.ts).",
       "tokenBudget": {
         "envKey": "SAJTMASKIN_AUTOFIX_MAX_OUTPUT_TOKENS",
         "default": 110000,
@@ -1072,10 +1076,12 @@
       "codeEntry": [
         "src/lib/gen/verify/server-verify.ts",
         "src/lib/gen/autofix/llm-fixer.ts",
+        "src/lib/gen/autofix/llm-repair-gate.ts",
         "src/lib/models/phase-routing.ts"
       ],
       "authEnv": ["OPENAI_API_KEY", "ANTHROPIC_API_KEY"],
-      "notes": "Uses the fixer phase from phaseRouting when the originating chat tier can be inferred; otherwise falls back to the configured pro profile."
+      "serviceTier": "priority",
+      "notes": "Uses the fixer phase from phaseRouting when the originating chat tier can be inferred; otherwise falls back to the configured pro profile. Fast (priority) per owner decision 2026-12-10 «Mellan + Fast»: the repair loop (phase repair-loop in llm-repair-gate.ts) repairs the build the customer is waiting on; the explicit /repair route runs the same loop."
     },
     {
       "id": "brief_structured",
@@ -1091,6 +1097,8 @@
       "authEnv": ["OPENAI_API_KEY", "ANTHROPIC_API_KEY"],
       "defaultModel": "openai/gpt-6.2-sol",
       "reasoningEffort": "high",
+      "serviceTier": "priority",
+      "notes": "Fast (priority) per owner decision 2026-12-10 «Mellan + Fast»: the brief runs before code generation starts. The customer interpretation calls in the same file (customer_intent, customer_interpretation in llm_usage) run in the brief phase and read this tier.",
       "tokenBudget": {
         "envKey": "SAJTMASKIN_ASSIST_MAX_OUTPUT_TOKENS",
         "default": 82768,
@@ -1124,7 +1132,8 @@
         "src/lib/models/phase-routing.ts"
       ],
       "authEnv": ["OPENAI_API_KEY", "ANTHROPIC_API_KEY"],
-      "notes": "Uses the verifier phase from phaseRouting for the active build tier. Read-only; telemetry and optional future UX."
+      "serviceTier": "priority",
+      "notes": "Uses the verifier phase from phaseRouting for the active build tier. Read-only; telemetry and optional future UX. Fast (priority) per owner decision 2026-12-10 «Mellan + Fast»: the verifier and its confirmation passes run before the version is saved."
     },
     {
       "id": "runtime_embeddings_query",

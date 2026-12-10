@@ -11,6 +11,7 @@ import {
   buildFixerUserPrompt,
   type RecurringFailurePattern,
 } from "./fixer-prompt";
+import { workloadOpenAIServiceTierOption } from "@/lib/ai-models/workload-reasoning";
 import { resolveOwnEngineModelId, canonicalModelIdToOwnModelId } from "@/lib/models/catalog";
 import {
   clampOpenAIReasoningEffort,
@@ -105,6 +106,8 @@ type JsonValue = null | string | number | boolean | JsonObject | JsonValue[];
 type JsonObject = { [key: string]: JsonValue | undefined };
 type ProviderOptionsRecord = Record<string, JsonObject>;
 
+export type LlmFixerWorkload = "autofix_llm" | "server_verify_repair_llm";
+
 const DEFAULT_FIXER_MODEL = canonicalModelIdToOwnModelId("pro");
 export async function runLlmFixer(
   content: string,
@@ -122,6 +125,12 @@ export async function runLlmFixer(
     // `@/lib/logging/generation-log-writer`. Vi använder dem för att be
     // LLM:en att INTE upprepa fixar som redan misslyckats N gånger.
     recurringPatterns?: RecurringFailurePattern[];
+    /**
+     * Manifest workload whose `serviceTier` the call is sent on. Finalize's
+     * repair lanes use `autofix_llm`; the server repair loop passes
+     * `server_verify_repair_llm` (`llm-repair-gate.ts`).
+     */
+    workload?: LlmFixerWorkload;
   },
 ): Promise<FixerResult> {
   const start = performance.now();
@@ -167,6 +176,12 @@ export async function runLlmFixer(
       const effort = resolveOpenAIReasoningEffort(resolvedModelId, options?.reasoningEffort);
       if (effort) {
         providerOptions = { openai: { reasoningEffort: effort } };
+      }
+    }
+    if (!isAnthropicModel(resolvedModelId)) {
+      const serviceTier = workloadOpenAIServiceTierOption(options?.workload ?? "autofix_llm");
+      if (serviceTier.serviceTier) {
+        providerOptions = { ...providerOptions, openai: { ...providerOptions?.openai, ...serviceTier } };
       }
     }
 

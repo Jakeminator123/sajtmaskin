@@ -5,6 +5,7 @@
  *
  * Client-safe: no Node imports (the builder bundles this file).
  */
+import type { ModelTier } from "@/lib/validations/chat-schemas";
 import type { AlinaBuildGuide } from "./alina-build-guide";
 import { normalizeAlinaFunctions, type AlinaFunctionId } from "./alina-functions";
 import type { AlinaQuestionId } from "./alina-questions";
@@ -21,7 +22,8 @@ export type QuickStartConsumeResponse =
   | {
       status: "started";
       prompt: string;
-      modelTier: "premium";
+      /** The new-build default, Mellan (`DEFAULT_MODEL_ID`, owner decision 2026-12-10). */
+      modelTier: ModelTier;
       baseVersionId: string;
       /** Alina's advice while the build runs (`alina-build-guide.ts`). Shown, never sent anywhere. */
       guide?: AlinaBuildGuide;
