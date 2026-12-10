@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const getRedis = vi.hoisted(() => vi.fn());
@@ -6,16 +8,21 @@ const lockConfig = vi.hoisted(() => ({ REDIS_KEY_PREFIX: "test:" }));
 vi.mock("@/lib/data/redis", () => ({ getRedis }));
 vi.mock("@/lib/config", () => lockConfig);
 
+import { ENGINE_ROUTE_BUDGET_SECONDS } from "@/lib/gen/defaults";
+
 import {
   acquireChatGenerationLock,
   acquireUserGenerationLock,
   bindUserGenerationLockToResponse,
+  CHAT_GENERATION_LOCK_RENEW_FOR_MS,
+  CHAT_GENERATION_LOCK_RENEW_MS,
   CHAT_GENERATION_LOCK_TTL_SECONDS,
   CHAT_WRITE_LOCK_TTL_SECONDS,
   USER_GENERATION_LOCK_TTL_SECONDS,
   bindChatGenerationLockToResponse,
   chatGenerationLockFailureResponse,
   releaseChatGenerationLock,
+  renewChatGenerationLock,
   resetChatGenerationLocksForTests,
   withChatWriteLock,
   type AcquireChatGenerationLockResult,
@@ -357,5 +364,215 @@ describe("durable account lease ownership", () => {
     );
     await response.text();
     expectAcquired(await acquireUserGenerationLock("user-done"));
+  });
+});
+
+/** Redis double that honours `EX` and the owner-checked renew/release scripts. */
+function expiringRedis() {
+  const values = new Map<string, { token: string; expiresAt: number }>();
+  const live = (key: string) => {
+    const entry = values.get(key);
+    if (entry && entry.expiresAt <= Date.now()) {
+      values.delete(key);
+      return undefined;
+    }
+    return entry;
+  };
+  const set = vi.fn(async (key: string, token: string, _ex: string, ttl: number) => {
+    if (live(key)) return null;
+    values.set(key, { token, expiresAt: Date.now() + ttl * 1000 });
+    return "OK";
+  });
+  const evaluate = vi.fn(async (script: string, _count: number, key: string, token: string, ttl?: string) => {
+    const entry = live(key);
+    if (!entry || entry.token !== token) return 0;
+    if (script.includes('"expire"')) {
+      entry.expiresAt = Date.now() + Number(ttl) * 1000;
+      return 1;
+    }
+    values.delete(key);
+    return 1;
+  });
+  const renewCallsFor = (token: string) =>
+    evaluate.mock.calls.filter(([script, , , callToken]) => script.includes('"expire"') && callToken === token);
+  return { client: { set, eval: evaluate }, values, live, renewCallsFor };
+}
+
+const BUILD_KEY = (chatId: string) => `test:generation-lock:${chatId}`;
+
+/**
+ * A process that dies runs no more timers. `vi.clearAllTimers()` would also
+ * move the fake clock back, so stop exactly the renewal timers started from now on.
+ */
+function trackRenewalTimers() {
+  const started = vi.spyOn(globalThis, "setInterval");
+  return {
+    die() {
+      for (const result of started.mock.results) {
+        if (result.type === "return") clearInterval(result.value as ReturnType<typeof setInterval>);
+      }
+      started.mockRestore();
+    },
+  };
+}
+
+describe("byggets lås gäller hela bygget", () => {
+  beforeEach(() => {
+    getRedis.mockReturnValue(null);
+    resetChatGenerationLocksForTests();
+    vi.useFakeTimers();
+  });
+
+  afterEach(() => {
+    resetChatGenerationLocksForTests();
+    vi.useRealTimers();
+  });
+
+  it("ruttens maxDuration och låsets förnyelse kommer från samma värde", () => {
+    // Both build routes' baked literal (written by `route-timeouts:sync`) is the
+    // value the lock renews for; a change to either side alone turns this red.
+    for (const route of [
+      "src/app/api/engine/chats/stream/route.ts",
+      "src/app/api/engine/chats/[chatId]/stream/route.ts",
+    ]) {
+      const source = readFileSync(resolve(route), "utf8");
+      const literal = source.match(/export const maxDuration = (\d+);/);
+      expect(literal, route).not.toBeNull();
+      expect(Number(literal![1]), route).toBe(ENGINE_ROUTE_BUDGET_SECONDS);
+    }
+    expect(CHAT_GENERATION_LOCK_RENEW_FOR_MS).toBe(ENGINE_ROUTE_BUDGET_SECONDS * 1000);
+    // Two renewals in a row may fail before a live build's lock lapses.
+    expect(CHAT_GENERATION_LOCK_RENEW_MS * 2).toBeLessThan(CHAT_GENERATION_LOCK_TTL_SECONDS * 1000);
+    // The account lock is not renewed: its fixed TTL must outlive the route.
+    expect(USER_GENERATION_LOCK_TTL_SECONDS).toBeGreaterThan(ENGINE_ROUTE_BUDGET_SECONDS);
+  });
+
+  it.each(["minnet", "Redis"] as const)(
+    "%s: ett bygge som pågår längre än den gamla livslängden (720 s) äger låset ruttens hela tid, och en skrivare nekas",
+    async (store) => {
+      const redis = expiringRedis();
+      if (store === "Redis") getRedis.mockReturnValue(redis.client);
+      // 945 s: the slowest first builds measured on staging (715-915 s), within the route's 950 s.
+      const buildSeconds = 945;
+      const build = expectAcquired(await acquireChatGenerationLock("chat-long"));
+      await vi.advanceTimersByTimeAsync(buildSeconds * 1000);
+
+      expect(await acquireChatGenerationLock("chat-long")).toEqual({ status: "held" });
+      const write = vi.fn(async () => "quick-edit");
+      expect(await withChatWriteLock("chat-long", write)).toEqual({ status: "held" });
+      expect(write).not.toHaveBeenCalled();
+      if (store === "Redis") expect(redis.live(BUILD_KEY("chat-long"))?.token).toBe(build.token);
+
+      await releaseChatGenerationLock(build);
+      expect(await withChatWriteLock("chat-long", write)).toEqual({ status: "written", value: "quick-edit" });
+      expect(buildSeconds).toBeLessThan(ENGINE_ROUTE_BUDGET_SECONDS);
+    },
+  );
+
+  it.each(["klart", "fel", "avbrutet"] as const)(
+    "ett bygge som slutar (%s) släpper låset som förut, och förnyelsen slutar med det",
+    async (ending) => {
+      const redis = expiringRedis();
+      getRedis.mockReturnValue(redis.client);
+      const build = expectAcquired(await acquireChatGenerationLock("chat-end"));
+      await vi.advanceTimersByTimeAsync(CHAT_GENERATION_LOCK_RENEW_MS);
+      expect(redis.renewCallsFor(build.token)).toHaveLength(1);
+
+      if (ending === "klart") {
+        const response = bindChatGenerationLockToResponse(
+          new Response("data: done\n\n", { headers: { "content-type": "text/event-stream" } }), build,
+        );
+        await response.text();
+      } else if (ending === "fel") {
+        bindChatGenerationLockToResponse(
+          new Response(new ReadableStream({ start(controller) { controller.error(new Error("boom")); } }), {
+            headers: { "content-type": "text/event-stream" },
+          }),
+          build,
+        );
+      } else {
+        // Avbryt (build-stop.ts) releases by the token stored on the receipt.
+        await releaseChatGenerationLock({ chatId: build.chatId, token: build.token });
+      }
+      await vi.advanceTimersByTimeAsync(0);
+
+      expect(redis.live(BUILD_KEY("chat-end"))).toBeUndefined();
+      const next = expectAcquired(await acquireChatGenerationLock("chat-end"));
+      await vi.advanceTimersByTimeAsync(CHAT_GENERATION_LOCK_RENEW_MS * 3);
+      expect(redis.renewCallsFor(build.token)).toHaveLength(1);
+      expect(redis.live(BUILD_KEY("chat-end"))?.token).toBe(next.token);
+    },
+  );
+
+  it.each(["minnet", "Redis"] as const)(
+    "%s: en process som dör utan att släppa låser chatten högst CHAT_GENERATION_LOCK_TTL_SECONDS (180 s)",
+    async (store) => {
+      if (store === "Redis") getRedis.mockReturnValue(expiringRedis().client);
+      expect(CHAT_GENERATION_LOCK_TTL_SECONDS).toBe(180);
+      const instance = trackRenewalTimers();
+      expectAcquired(await acquireChatGenerationLock("chat-crash-build"));
+      await vi.advanceTimersByTimeAsync(CHAT_GENERATION_LOCK_RENEW_MS * 2);
+      // The process dies: its renewal stops, and nothing releases.
+      instance.die();
+      await vi.advanceTimersByTimeAsync(CHAT_GENERATION_LOCK_TTL_SECONDS * 1000 - 1_000);
+      expect(await acquireChatGenerationLock("chat-crash-build")).toEqual({ status: "held" });
+      await vi.advanceTimersByTimeAsync(1_001);
+      expectAcquired(await acquireChatGenerationLock("chat-crash-build"));
+    },
+  );
+
+  it("en process som lever men aldrig släpper: förnyelsen slutar efter ruttens tid, låset är fritt senast en TTL senare", async () => {
+    const redis = expiringRedis();
+    getRedis.mockReturnValue(redis.client);
+    const leaked = expectAcquired(await acquireChatGenerationLock("chat-leak"));
+    await vi.advanceTimersByTimeAsync(CHAT_GENERATION_LOCK_RENEW_FOR_MS - 1_000);
+    expect(await acquireChatGenerationLock("chat-leak")).toEqual({ status: "held" });
+    await vi.advanceTimersByTimeAsync(CHAT_GENERATION_LOCK_TTL_SECONDS * 1000 + CHAT_GENERATION_LOCK_RENEW_MS);
+    const renewals = redis.renewCallsFor(leaked.token).length;
+    expectAcquired(await acquireChatGenerationLock("chat-leak"));
+    await vi.advanceTimersByTimeAsync(CHAT_GENERATION_LOCK_RENEW_MS * 3);
+    expect(redis.renewCallsFor(leaked.token)).toHaveLength(renewals);
+  });
+
+  it("Redis: den som inte längre äger låset kan inte förnya eller släppa någon annans lås", async () => {
+    const redis = expiringRedis();
+    getRedis.mockReturnValue(redis.client);
+    const stale = expectAcquired(await acquireChatGenerationLock("chat-owner"));
+    // Avbryt on another instance releases the stale build's key; a new build takes it.
+    redis.values.delete(BUILD_KEY("chat-owner"));
+    const current = expectAcquired(await acquireChatGenerationLock("chat-owner"));
+    const expiresAt = redis.live(BUILD_KEY("chat-owner"))!.expiresAt;
+
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(await renewChatGenerationLock(stale)).toBe(false);
+    expect(redis.live(BUILD_KEY("chat-owner"))?.expiresAt).toBe(expiresAt);
+    await releaseChatGenerationLock(stale);
+    expect(redis.live(BUILD_KEY("chat-owner"))?.token).toBe(current.token);
+
+    // A build whose key now belongs to someone else stops renewing after the
+    // first refusal, and never touches the other holder's key.
+    const replaced = expectAcquired(await acquireChatGenerationLock("chat-owner-2"));
+    redis.values.set(BUILD_KEY("chat-owner-2"), { token: "other", expiresAt: Date.now() + 180_000 });
+    const otherExpiresAt = redis.live(BUILD_KEY("chat-owner-2"))!.expiresAt;
+    await vi.advanceTimersByTimeAsync(CHAT_GENERATION_LOCK_RENEW_MS * 2);
+    expect(redis.renewCallsFor(replaced.token)).toHaveLength(1);
+    expect(redis.live(BUILD_KEY("chat-owner-2"))).toEqual({ token: "other", expiresAt: otherExpiresAt });
+
+    // The owner renews and keeps it past the old TTL.
+    expect(await renewChatGenerationLock(current)).toBe(true);
+    await vi.advanceTimersByTimeAsync(800_000);
+    expect(redis.live(BUILD_KEY("chat-owner"))?.token).toBe(current.token);
+  });
+
+  it("minnet: den som inte längre äger låset kan inte förnya eller släppa någon annans lås", async () => {
+    const instance = trackRenewalTimers();
+    const stale = expectAcquired(await acquireChatGenerationLock("chat-owner-mem"));
+    instance.die();
+    await vi.advanceTimersByTimeAsync(CHAT_GENERATION_LOCK_TTL_SECONDS * 1000 + 1);
+    const current = expectAcquired(await acquireChatGenerationLock("chat-owner-mem"));
+    expect(await renewChatGenerationLock(stale)).toBe(false);
+    await releaseChatGenerationLock(stale);
+    expect(await acquireChatGenerationLock("chat-owner-mem")).toEqual({ status: "held" });
+    expect(await renewChatGenerationLock(current)).toBe(true);
   });
 });
