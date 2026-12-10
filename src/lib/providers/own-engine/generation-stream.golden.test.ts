@@ -1367,7 +1367,7 @@ describe("createOwnEngineGenerationStream (golden SSE)", () => {
     // Granskningsfynd F9 på #2110: the model's text never decides.
     it.each([
       ["a finalize refusal quoting the model's text", () =>
-        new Error('Dossier path conflict: "app/connection terminated unexpectedly/page.tsx"')],
+        new Error('Dossier path conflict: "app/Connection terminated unexpectedly/page.tsx"')],
       ["a failed query whose params carry the model's text", () =>
         new DrizzleQueryError("insert into engine_messages ...", ["Connection terminated unexpectedly"],
           pgError("22021", 'invalid byte sequence for encoding "UTF8": 0x00'))],
