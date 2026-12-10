@@ -2,12 +2,12 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { evaluateVerificationFreshness } from "./check-verification-freshness.mjs";
 import {
   checkDossierEvidence,
   computeDossierContentHash,
   computeDossierContentHashFromDir,
-} from "./verification-evidence.mjs";
+  evaluateVerificationFreshness,
+} from "../../src/lib/gen/dossiers/verification-evidence.mjs";
 
 const policy = {
   hardMaxAgeDays: 120,

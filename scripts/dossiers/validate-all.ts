@@ -40,7 +40,7 @@ import type { DossierClass, DossierFile } from "../../src/lib/gen/dossiers/types
 import { landingPageManifest } from "../../src/lib/gen/scaffolds/landing-page/manifest";
 import { getPreGenerationContractsConfigFromManifest } from "../../src/lib/ai-models/load-manifest";
 import { checkUnprovenProviderCores } from "./unproven-provider-cores";
-import { checkDossierEvidence } from "./verification-evidence.mjs";
+import { checkDossierEvidence } from "../../src/lib/gen/dossiers/verification-evidence.mjs";
 
 const REPO_ROOT = resolve(process.cwd());
 const ROOT = resolve(REPO_ROOT, "data", "dossiers");

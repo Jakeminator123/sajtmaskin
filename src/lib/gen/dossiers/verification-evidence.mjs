@@ -8,10 +8,18 @@
  * `verificationStatus`), `instructions.md` and every `files[]` entry, so a later
  * code or integration-guidance change makes the evidence visibly out of date
  * instead of letting the date cover new content.
+ *
+ * One owner for the CI scripts (`scripts/dossiers/*`) and `/admin/byggblock`:
+ * the evidence rule, the freshness evaluation, which blocks the keyless matrix
+ * builds and which ones the live probe covers. It lives under `src/` because
+ * code in a serverless function must never import from `scripts/`: the CLIs
+ * resolve `process.cwd()` and `tmpdir()`, and Turbopack then traces the whole
+ * repository into the function (#2145, `src/import-boundary.test.ts`). Every
+ * filesystem read here takes the repository root as an argument.
  */
 import { createHash } from "node:crypto";
-import { existsSync, readFileSync } from "node:fs";
-import { join } from "node:path";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { join, resolve } from "node:path";
 
 /**
  * Evidence levels a pass can prove: keyless build, honest demo path, the calm
@@ -227,3 +235,179 @@ export function checkDossierEvidence(rows, root) {
   }
   return { errors, warnings };
 }
+
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+function parseIsoDate(value) {
+  if (typeof value !== "string" || !ISO_DATE_RE.test(value)) return null;
+  const date = new Date(`${value}T00:00:00.000Z`);
+  if (Number.isNaN(date.getTime()) || date.toISOString().slice(0, 10) !== value) return null;
+  return date;
+}
+
+function utcDay(date) {
+  return Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), date.getUTCDate());
+}
+
+/**
+ * Pure policy evaluation for `dossiers:check-freshness` and `/admin/byggblock`
+ * (config/dossier-verification-policy.json).
+ *
+ * `evidence` is the parsed `_evidence/<id>.json` record (null when absent) and
+ * `contentHash` the dossier's current hash; both only matter for `accepted`.
+ * `hasEnvVars` (default true) says whether a hard dossier needs `config` or
+ * `live` (`requiredEvidenceLevels`).
+ *
+ * @param {{ dossiers: Array<{ id: string, class: "hard" | "soft", lastVerified: unknown, verificationStatus?: unknown, evidence?: unknown, evidenceError?: string, contentHash?: string, hasEnvVars?: boolean }>, policy: { hardMaxAgeDays: number, softMaxAgeDays: number, warningWindowDays: number }, now?: Date }} input
+ */
+export function evaluateVerificationFreshness({ dossiers, policy, now = new Date() }) {
+  const current = [];
+  const warnings = [];
+  const stale = [];
+  const invalid = [];
+  const future = [];
+  const unverified = [];
+  const changed = [];
+  const today = utcDay(now);
+
+  for (const dossier of dossiers) {
+    if (dossier.verificationStatus === "unverified") {
+      unverified.push({ ...dossier, reason: "acceptance-not-completed" });
+      continue;
+    }
+    if (dossier.verificationStatus === undefined) {
+      invalid.push({ ...dossier, reason: "missing-verification-status" });
+      continue;
+    }
+    if (dossier.verificationStatus !== "accepted") {
+      invalid.push({ ...dossier, reason: "invalid-verification-status" });
+      continue;
+    }
+    if (dossier.evidenceError) {
+      invalid.push({ ...dossier, reason: "unreadable-evidence" });
+      continue;
+    }
+    if (!dossier.evidence) {
+      invalid.push({ ...dossier, reason: "missing-evidence" });
+      continue;
+    }
+    const evidenceProblems = validateEvidenceRecord(dossier.evidence, {
+      id: dossier.id,
+      dossierClass: dossier.class,
+      lastVerified: dossier.lastVerified,
+      hasEnvVars: dossier.hasEnvVars,
+    });
+    if (evidenceProblems.length > 0) {
+      invalid.push({ ...dossier, reason: "invalid-evidence", problems: evidenceProblems });
+      continue;
+    }
+    if (dossier.evidence.contentHash !== dossier.contentHash) {
+      changed.push({ ...dossier, reason: "changed-after-verification" });
+      continue;
+    }
+    const verifiedAt = parseIsoDate(dossier.lastVerified);
+    if (!verifiedAt) {
+      invalid.push({ ...dossier, reason: "invalid-date" });
+      continue;
+    }
+    const ageDays = Math.floor((today - verifiedAt.getTime()) / DAY_MS);
+    if (ageDays < 0) {
+      future.push({ ...dossier, ageDays });
+      continue;
+    }
+    const maxAgeDays =
+      dossier.class === "hard" ? policy.hardMaxAgeDays : policy.softMaxAgeDays;
+    const row = {
+      id: dossier.id,
+      class: dossier.class,
+      lastVerified: dossier.lastVerified,
+      ageDays,
+      maxAgeDays,
+      daysRemaining: maxAgeDays - ageDays,
+    };
+    if (ageDays > maxAgeDays) stale.push(row);
+    else if (row.daysRemaining <= policy.warningWindowDays) warnings.push(row);
+    else current.push(row);
+  }
+
+  return { current, warnings, stale, invalid, future, unverified, changed };
+}
+
+/**
+ * Input to `evaluateVerificationFreshness`: every manifest with its evidence
+ * record and today's content hash.
+ *
+ * @param {string} root repository root
+ */
+export function listDossiers(root) {
+  const dossiers = [];
+  for (const klass of ["hard", "soft"]) {
+    const classRoot = join(root, "data", "dossiers", klass);
+    if (!existsSync(classRoot)) continue;
+    for (const entry of readdirSync(classRoot, { withFileTypes: true })) {
+      if (!entry.isDirectory() || entry.name.startsWith("_")) continue;
+      const dossierDir = join(classRoot, entry.name);
+      const manifestPath = join(dossierDir, "manifest.json");
+      if (!existsSync(manifestPath)) continue;
+      const manifest = JSON.parse(readFileSync(manifestPath, "utf8"));
+      const { record, error } = readEvidenceRecord(root, entry.name);
+      dossiers.push({
+        id: entry.name,
+        class: klass,
+        lastVerified: manifest.lastVerified,
+        verificationStatus: manifest.verificationStatus,
+        hasEnvVars: manifestHasEnvVars(manifest),
+        evidence: record,
+        ...(error ? { evidenceError: error } : {}),
+        contentHash: computeDossierContentHashFromDir(dossierDir, manifest),
+      });
+    }
+  }
+  return dossiers;
+}
+
+/**
+ * Acceptance matrix = every dossier that ships files (hard AND soft). Soft
+ * dossiers with verbatim/rewritable component files rot the same way hard
+ * ones do when an upstream package bumps a major (maplibre-map, 2026-08-05),
+ * so they get the same keyless install+typecheck+build lane. File-less
+ * dossiers (instructions-only) have nothing to build and are skipped.
+ *
+ * @param {string} root repository root
+ */
+export function acceptanceCatalog(root) {
+  const entries = [];
+  for (const dossierClass of ["hard", "soft"]) {
+    const directory = resolve(root, "data", "dossiers", dossierClass);
+    if (!existsSync(directory)) throw new Error(`Missing dossier class: ${dossierClass}`);
+    for (const entry of readdirSync(directory, { withFileTypes: true })) {
+      if (!entry.isDirectory() || entry.name.startsWith("_")) continue;
+      const manifestPath = join(directory, entry.name, "manifest.json");
+      if (!existsSync(manifestPath)) continue;
+      const manifest = JSON.parse(readFileSync(manifestPath, "utf8"));
+      if (manifest.id !== entry.name) {
+        throw new Error(`Manifest id mismatch: ${dossierClass}/${entry.name}`);
+      }
+      if (!Array.isArray(manifest.files) || manifest.files.length === 0) continue;
+      if (!/^[a-z0-9][a-z0-9-]*$/.test(entry.name)) throw new Error(`Invalid dossier id: ${entry.name}`);
+      entries.push({ id: entry.name, class: dossierClass });
+    }
+  }
+  entries.sort((a, b) => a.id.localeCompare(b.id));
+  if (entries.length === 0) throw new Error("No dossiers with files found");
+  if (new Set(entries.map(entry => entry.id)).size !== entries.length) throw new Error("Duplicate dossier ids");
+  return entries;
+}
+
+/**
+ * Blocken i liveprovet (`scripts/dossiers/provider-live.mjs`), i fast ordning,
+ * med namnen på de hemligheter varje provsteg får. Bara namn, inga värden.
+ */
+export const PROVIDER_LIVE_SECRETS = Object.freeze({
+  "stripe-checkout": Object.freeze(["STRIPE_SECRET_KEY", "STRIPE_TEST_PRICE_ID"]),
+  "resend-contact-form": Object.freeze(["RESEND_API_KEY", "EMAIL_FROM", "CONTACT_EMAIL_TO"]),
+  "calcom-booking": Object.freeze(["NEXT_PUBLIC_CALCOM_LINK"]),
+  "visitor-counter": Object.freeze(["UPSTASH_REDIS_REST_URL", "UPSTASH_REDIS_REST_TOKEN"]),
+});
+
+export const PROVIDER_LIVE_DOSSIERS = Object.freeze(Object.keys(PROVIDER_LIVE_SECRETS));

@@ -194,7 +194,10 @@ function normalizeStringArray(value: unknown): string[] {
 }
 
 function toAbsoluteArchivePath(rawPath: string): string {
-  return isAbsolute(rawPath) ? rawPath : resolve(process.cwd(), rawPath);
+  // turbopackIgnore: arkiven ligger i den gitignorerade `templates_v0/` och
+  // finns bara lokalt; i drift kommer de från Blob. Utan markeringen spårar
+  // Turbopack in hela repot i `/api/template`.
+  return isAbsolute(rawPath) ? rawPath : resolve(/* turbopackIgnore: true */ process.cwd(), rawPath);
 }
 
 async function readDownloadedTemplateRows(): Promise<DownloadedTemplateRow[]> {

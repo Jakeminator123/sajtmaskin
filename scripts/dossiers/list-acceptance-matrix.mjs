@@ -1,34 +1,13 @@
-import { existsSync, readFileSync, readdirSync } from "node:fs";
-import { join, resolve } from "node:path";
+import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
-// Acceptance matrix = every dossier that ships files (hard AND soft). Soft
-// dossiers with verbatim/rewritable component files rot the same way hard
-// ones do when an upstream package bumps a major (maplibre-map, 2026-08-05),
-// so they get the same keyless install+typecheck+build lane. File-less
-// dossiers (instructions-only) have nothing to build and are skipped.
+import { acceptanceCatalog as acceptanceCatalogAt } from "../../src/lib/gen/dossiers/verification-evidence.mjs";
+
+// Acceptance matrix = every dossier that ships files (hard AND soft). The rule
+// lives in src/lib/gen/dossiers/verification-evidence.mjs (`/admin/byggblock`
+// reads it too); the CLI defaults the root to the working directory.
 export function acceptanceCatalog(root = process.cwd()) {
-  const entries = [];
-  for (const dossierClass of ["hard", "soft"]) {
-    const directory = resolve(root, "data", "dossiers", dossierClass);
-    if (!existsSync(directory)) throw new Error(`Missing dossier class: ${dossierClass}`);
-    for (const entry of readdirSync(directory, { withFileTypes: true })) {
-      if (!entry.isDirectory() || entry.name.startsWith("_")) continue;
-      const manifestPath = join(directory, entry.name, "manifest.json");
-      if (!existsSync(manifestPath)) continue;
-      const manifest = JSON.parse(readFileSync(manifestPath, "utf8"));
-      if (manifest.id !== entry.name) {
-        throw new Error(`Manifest id mismatch: ${dossierClass}/${entry.name}`);
-      }
-      if (!Array.isArray(manifest.files) || manifest.files.length === 0) continue;
-      if (!/^[a-z0-9][a-z0-9-]*$/.test(entry.name)) throw new Error(`Invalid dossier id: ${entry.name}`);
-      entries.push({ id: entry.name, class: dossierClass });
-    }
-  }
-  entries.sort((a, b) => a.id.localeCompare(b.id));
-  if (entries.length === 0) throw new Error("No dossiers with files found");
-  if (new Set(entries.map(entry => entry.id)).size !== entries.length) throw new Error("Duplicate dossier ids");
-  return entries;
+  return acceptanceCatalogAt(root);
 }
 
 export function validateAcceptanceSelection(value, catalog, { requireFull = false } = {}) {
