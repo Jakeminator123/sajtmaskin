@@ -42,6 +42,8 @@ function renderEmptyState(
       onDesignThemeChange={props.onDesignThemeChange}
       activeVersionStatus={props.activeVersionStatus}
       previewLifecycle={props.previewLifecycle}
+      openingChat={props.openingChat}
+      previewBuildError={props.previewBuildError}
     />,
   );
 }
@@ -72,6 +74,38 @@ describe("PreviewPanelEmptyState — första bygget från välkomstläget", () =
   it("markerar inget för ett befintligt projekt som laddar", () => {
     renderEmptyState({ chatId: "chat_1", versionId: null, externalLoading: true });
     expect(consumeFirstBuildFromWelcome()).toBe(false);
+  });
+});
+
+// MATBYGGE 2026-12-10: återbesöket via mejllänken visade i cirka 3 s
+// «Ingen förhandsvisning ännu» och «Försök reparera preview» medan byggaren
+// fortfarande läste in chatten och versionen.
+describe("PreviewPanelEmptyState — en sparad chatt som läses in", () => {
+  it("visar ett lugnt laddläge, utan felkort och utan reparation, medan chatten läses in", () => {
+    const { container } = renderEmptyState({ chatId: "chat_1", versionId: null, openingChat: true });
+    expect(screen.getByText("Läser in sajten")).toBeTruthy();
+    expect(screen.queryByText("Ingen förhandsvisning ännu")).toBeNull();
+    expect(screen.queryByRole("button", { name: FIX_LABEL })).toBeNull();
+    expect(container.querySelector('[data-empty-icon="working"]')).not.toBeNull();
+  });
+
+  it("visar felkortet som förut när inläsningen är klar och förhandsvisningen saknas", () => {
+    const { container } = renderEmptyState({ chatId: "chat_1", versionId: null, openingChat: false });
+    expect(screen.getByText("Ingen förhandsvisning ännu")).toBeTruthy();
+    expect(screen.getByRole("button", { name: FIX_LABEL })).toBeTruthy();
+    expect(container.querySelector('[data-empty-icon="missing"]')).not.toBeNull();
+  });
+
+  it("låter ett verkligt fel gå före laddläget", () => {
+    renderEmptyState({
+      chatId: "chat_1",
+      versionId: null,
+      openingChat: true,
+      previewBuildError: { stage: "preview-start", message: "Live-preview kunde inte starta." },
+    });
+    expect(screen.queryByText("Läser in sajten")).toBeNull();
+    expect(screen.getByText("Live-preview kunde inte starta.")).toBeTruthy();
+    expect(screen.getByRole("button", { name: FIX_LABEL })).toBeTruthy();
   });
 });
 

@@ -70,6 +70,7 @@ import {
   type ComposerAttachmentKind,
   type ComposerDecision,
   type ComposerMode,
+  type ComposerRouteDescription,
   type ComposerRouteTone,
 } from "@/lib/builder/composer-route";
 import { cn } from "@/lib/utils";
@@ -485,6 +486,7 @@ export function ChatInterface({
     state.messages.some((message) => message.role === "user" && message.kind !== "internal"));
   const agentAvailable = Boolean(agent?.available && (chatId || (welcomeConversation && welcomeScope)));
   const agentConfigured = Boolean(agent?.configured ?? agent?.available);
+  const agentPending = agent?.healthStatus === "pending";
   const agentStreaming = Boolean(agent?.isStreaming);
   // Oklar text går till agenten bara när den själv kan starta bygget
   // (`start_build` kräver armerad autonomi); annars är byggmotorn närmast.
@@ -1177,7 +1179,18 @@ export function ChatInterface({
   };
   const acceptsProposalDirectly = Boolean(welcomeConversation && composerMode === "auto" && !agentCanBuild &&
     onSendMessage && !hasComposerAttachments && !sourceSelection);
-  const describeDecision = (decision: ComposerDecision, emptyDraft = false, text = "") => {
+  const describeDecision = (decision: ComposerDecision, emptyDraft = false, text = ""): ComposerRouteDescription => {
+    // Nothing is known about Alina yet (server HTML, first render, first health
+    // check): no block and no «finns inte här», which the return visit showed for
+    // about 3 s (MATBYGGE 2026-12-10). A send still follows the decision.
+    if (agentPending && decision.route === "blocked" &&
+        (decision.blockReason === "agent-not-configured" || decision.blockReason === "agent-unavailable")) {
+      return {
+        tone: "neutral",
+        label: "Fråga – Alina ansluter…",
+        hint: "Frågor går till Alina när hon har anslutit.",
+      };
+    }
     const proposal = decision.route === "agent" && !decision.clarifyBuilderOrProposal ? resolveRelevantProposal(text) : null;
     const proposalInstruction = proposal?.kind === "resolved" ? proposal.reference.instruction : undefined;
     const buildsProposal = acceptsProposalDirectly && Boolean(proposalInstruction && isActionableSiteProposal(proposalInstruction));

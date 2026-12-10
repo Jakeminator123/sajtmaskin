@@ -109,6 +109,7 @@ export function PreviewPanel({
   templateInitError = null,
   onRetryTemplateInit,
   hasPrefilledPrompt = false,
+  isOpeningChat = false,
   refreshToken,
   onFilesSaved,
   imageGenerationsEnabled = true,
@@ -1064,6 +1065,7 @@ export function PreviewPanel({
         templateInitError={templateInitError}
         onRetryTemplateInit={onRetryTemplateInit}
         hasPrefilledPrompt={hasPrefilledPrompt}
+        openingChat={isOpeningChat}
         externalLoading={externalLoading}
         awaitingInput={awaitingInput}
         awaitingInputQuestion={awaitingInputQuestion}

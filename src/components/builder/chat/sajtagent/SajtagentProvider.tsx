@@ -98,7 +98,12 @@ export interface SajtagentContextValue {
   available: boolean;
   /** Configured but temporarily unavailable is different from a disabled surface. */
   configured?: boolean;
-  healthStatus?: "disabled" | "checking" | "ready" | "unavailable";
+  /**
+   * `pending`: nothing is known yet. It is the state of the server HTML and the
+   * first render, and it lasts until the first health answer (or until the page
+   * says there is no surface). Then nobody may say Alina is missing or silent.
+   */
+  healthStatus?: "pending" | "disabled" | "checking" | "ready" | "unavailable";
   /**
    * Fråga health en gång till när agenten räknats som otillgänglig. De
    * automatiska försöken är få med flit (ingen bakgrundspollning); det här är
@@ -234,7 +239,7 @@ export function SajtagentProvider({
   const setFastMode = useCallback((enabled: boolean) => {
     if (chatId && fastModeReady) updateFastChat(chatId, enabled);
   }, [chatId, fastModeReady, updateFastChat]);
-  const [healthStatus, setHealthStatus] = useState<NonNullable<SajtagentContextValue["healthStatus"]>>("disabled");
+  const [healthStatus, setHealthStatus] = useState<NonNullable<SajtagentContextValue["healthStatus"]>>("pending");
   // De tre automatiska försöken tar slut inom några sekunder (kallstart,
   // gateway som startar om). Utan en väg tillbaka förblev agenten «svarar inte
   // just nu» tills sidan laddades om, trots att komposern säger «försök igen».
@@ -265,8 +270,16 @@ export function SajtagentProvider({
   // bara när root-layouten säger att ytan finns (`surface-flag.ts`): en deploy
   // utan OpenClaw ska inte betala en enda extra request vid builderns start.
   useEffect(() => {
-    if (!isOpenClawSurfaceEnabledOnPage()) return;
     let cancelled = false;
+    if (!isOpenClawSurfaceEnabledOnPage()) {
+      // No surface on this deploy: now it is known, after the first render.
+      void Promise.resolve().then(() => {
+        if (!cancelled) applyHealthStatus("disabled");
+      });
+      return () => {
+        cancelled = true;
+      };
+    }
     let attempts = 0;
     let retryTimer: ReturnType<typeof setTimeout> | undefined;
     let timeoutTimer: ReturnType<typeof setTimeout> | undefined;
@@ -277,7 +290,9 @@ export function SajtagentProvider({
       await Promise.resolve();
       if (cancelled) return;
       setConfigured(true);
-      if (attempts === 0) applyHealthStatus("checking");
+      // The first check of a page load stays `pending` until it answers; a
+      // user's «Försök igen» shows that it is checking.
+      if (attempts === 0 && healthStatusRef.current !== "pending") applyHealthStatus("checking");
       attempts += 1;
       controller = new AbortController();
       timeoutTimer = setTimeout(() => controller?.abort(), 12_000);

@@ -96,6 +96,8 @@ export interface PreviewPanelProps {
   onRetryTemplateInit?: () => void;
   /** Landing prompt prefilled in the composer, not yet sent. */
   hasPrefilledPrompt?: boolean;
+  /** A saved chat and its versions are still being read (return visit). */
+  isOpeningChat?: boolean;
   refreshToken?: number;
   /**
    * Called after a manual file save. When the Fast Edit Lane created a new minor

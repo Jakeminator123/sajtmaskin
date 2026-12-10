@@ -153,10 +153,15 @@ export function useBuilderPageController(workspaceRouter?: ReturnType<typeof use
     [state.messages],
   );
 
-  const { versions, chatStatus, mutate: mutateVersions } = useVersions(chatHooksChatId, {
+  const { versions, chatStatus, mutate: mutateVersions, isLoading: isVersionsLoading } = useVersions(chatHooksChatId, {
     isGenerating: isAnyStreamingEarly,
     pauseWhileGenerating: true,
   });
+  // A saved chat being opened (a return visit via the mail link, a project
+  // link): the chat, its versions and the session are still being read, so a
+  // missing preview is not known yet. SWR reports `isLoading` from the first
+  // render, also on the server, until the first answer or error.
+  const isOpeningChat = Boolean(chatHooksChatId) && (isChatLoading || isVersionsLoading || !isInitialized);
 
   const { versionlessAborted } = useBuilderVersionNotices({ versions, chatStatus });
 
@@ -1127,6 +1132,7 @@ export function useBuilderPageController(workspaceRouter?: ReturnType<typeof use
     handleToggleVersionPanel: builderCallbacks.handleToggleVersionPanel,
     handleFilesSaved,
     versionlessAborted,
+    isOpeningChat,
 
   };
 }

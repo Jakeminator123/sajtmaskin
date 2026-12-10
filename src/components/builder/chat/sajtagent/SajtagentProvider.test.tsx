@@ -164,6 +164,41 @@ describe("SajtagentProvider — anrop bara när ytan finns", () => {
     }
   });
 
+  // MATBYGGE 2026-12-10: innan health svarat var läget «disabled», och komposern
+  // sa «Alina finns inte här» i cirka 3 s vid återbesöket.
+  it("är pending från första renderingen tills första health-svaret kommer", async () => {
+    document.body.setAttribute(OPENCLAW_SURFACE_BODY_ATTR, "1");
+    let answer: (response: Response) => void = () => {};
+    fetchMock.mockImplementation((input: RequestInfo | URL) =>
+      String(input).endsWith("/api/openclaw/health")
+        ? new Promise<Response>((resolve) => { answer = resolve; })
+        : Promise.resolve(new Response(JSON.stringify({ messages: [] }), { status: 200 })));
+    const view = renderProvider();
+    expect(view.currentAgent()?.healthStatus).toBe("pending");
+
+    await act(async () => { await Promise.resolve(); });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(view.currentAgent()?.configured).toBe(true);
+    expect(view.currentAgent()?.healthStatus).toBe("pending");
+
+    await act(async () => {
+      answer(new Response(JSON.stringify({ status: "ok", readiness: "ready", surfaceEnabled: true }), { status: 200 }));
+      await Promise.resolve();
+    });
+    await waitFor(() => expect(view.currentAgent()?.healthStatus).toBe("ready"));
+    view.unmount();
+  });
+
+  it("säger disabled först när sidan visat att ytan saknas, utan anrop", async () => {
+    const view = renderProvider();
+    expect(view.currentAgent()?.healthStatus).toBe("pending");
+    await act(async () => { await Promise.resolve(); });
+    expect(view.currentAgent()?.healthStatus).toBe("disabled");
+    expect(view.currentAgent()?.configured).toBe(false);
+    expect(fetchMock).not.toHaveBeenCalled();
+    view.unmount();
+  });
+
   it.each([
     [502, "unhealthy", "auth_failed"],
     [200, "unhealthy", "ready"],
