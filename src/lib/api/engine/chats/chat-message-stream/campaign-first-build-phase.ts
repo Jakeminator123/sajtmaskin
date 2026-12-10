@@ -8,14 +8,24 @@
  * och skriver briefen, med företagets uppgifter, svaren och utkastets utseende
  * som underlag. Underlaget når briefen och kodgenereringen, aldrig det sparade
  * chattmeddelandet.
+ *
+ * När utkastet leder utseendet («Som utkastet», `campaignDraftLeads`) får
+ * kodgenereringen också mejlets bild av utkastets första skärm som
+ * referensbild, och katalogens mallbild skickas inte (`campaignDraftLead` på
+ * `parsedMeta`, läst av orkestreringen och kodturen).
  */
 import { NextResponse } from "next/server";
 import { createServerAutoBriefSignal } from "@/lib/builder/server-auto-brief-policy";
 import { tryGenerateServerAutoBrief } from "@/lib/builder/site-brief-generation";
 import { readCampaignFirstBuildInput } from "@/lib/db/services/kostnadsfri-quick-start";
 import { isTransientDbError, TRANSIENT_DB_RETRY_AFTER_SECONDS } from "@/lib/db/transient-error";
+import { CAMPAIGN_DRAFT_REFERENCE_PURPOSE, type RequestAttachment } from "@/lib/gen/request-metadata";
 import { generationAbortSignal } from "@/lib/gen/stream/generation-work";
-import { buildCampaignFirstBuildContext } from "@/lib/kostnadsfri/campaign-first-build";
+import { buildCampaignFirstBuildContext, campaignDraftLeads } from "@/lib/kostnadsfri/campaign-first-build";
+import { withDraftLook } from "@/lib/kostnadsfri/draft-look";
+import { renderQuickDraftJpeg } from "@/lib/kostnadsfri/quick-email-image";
+import { MAX_QUICK_EMAIL_IMAGE_BYTES } from "@/lib/kostnadsfri/quick-email-image-store";
+import type { QuickSite } from "@/lib/kostnadsfri/quick-site";
 import type { CanonicalModelId } from "@/lib/models/catalog";
 import {
   isInfrastructureError,
@@ -91,6 +101,36 @@ function campaignDraftUnavailable(failure: CampaignDraftFailureClass, chatId: st
   );
 }
 
+/** The mail's picture takes about a second; past this the build goes on with the text reference. */
+const DRAFT_IMAGE_TIMEOUT_MS = 15_000;
+
+/**
+ * The draft's first screen as the mail shows it (`renderQuickDraftJpeg`), as a
+ * server-reserved reference picture for the code generation. Inline data, so
+ * no address of a stored picture reaches the model. Never throws: without a
+ * picture the build keeps the draft's text reference.
+ */
+export async function campaignDraftReferenceImage(site: QuickSite, signal: AbortSignal): Promise<RequestAttachment | null> {
+  try {
+    const jpeg = await renderQuickDraftJpeg(site, AbortSignal.any([signal, AbortSignal.timeout(DRAFT_IMAGE_TIMEOUT_MS)]));
+    if (jpeg.length === 0 || jpeg.length > MAX_QUICK_EMAIL_IMAGE_BYTES) return null;
+    return {
+      type: "image",
+      url: `data:image/jpeg;base64,${jpeg.toString("base64")}`,
+      filename: "draft-first-screen.jpg",
+      mimeType: "image/jpeg",
+      size: jpeg.length,
+      purpose: CAMPAIGN_DRAFT_REFERENCE_PURPOSE,
+    };
+  } catch (error) {
+    console.warn(
+      "[campaign-first-build] The draft's picture could not be made; the build keeps the text reference:",
+      error instanceof Error ? error.message : String(error),
+    );
+    return null;
+  }
+}
+
 /**
  * `null` when the chat is not the one an invitation's builder points at: the
  * turn then runs as an ordinary first code generation on the message alone.
@@ -144,8 +184,15 @@ export async function runCampaignFirstBuildPhase(params: {
     // A stored draft this code cannot describe: ours, and trying again does not help.
     return campaignDraftUnavailable("undescribable", chatId, error);
   }
+  // A style the request already carries wins over the cube (`prepareCampaignBriefRequest`),
+  // so the draft leads only when neither the cube nor the request chose one.
+  const draftLeads = campaignDraftLeads(input) && !parsedMeta.styleChoiceHint;
   const { request, candidates, scaffoldId } = prepareCampaignBriefRequest({ message, context, style: input.style, parsedMeta });
   const startedAt = Date.now();
+  // The picture is taken while the brief is written, so it adds no wait.
+  const draftImage = draftLeads
+    ? campaignDraftReferenceImage(withDraftLook(input.site, input.look), generationAbortSignal(params.req))
+    : null;
   const generated = await tryGenerateServerAutoBrief({
     ...request,
     modelTier: params.resolvedModelTier,
@@ -157,6 +204,7 @@ export async function runCampaignFirstBuildPhase(params: {
     parsedMeta.brief = generated.brief;
     parsedMeta.variantBriefCandidateIds = candidates.map(({ id }) => id);
   }
+  if (draftImage) parsedMeta.campaignDraftLead = { image: await draftImage };
   debugLog("orchestration", "Campaign first build brief", {
     chatId,
     durationMs: Date.now() - startedAt,
@@ -164,6 +212,8 @@ export async function runCampaignFirstBuildPhase(params: {
     modelUsed: generated?.modelUsed ?? null,
     scaffoldId,
     designCandidates: candidates.length,
+    draftLeads,
+    draftImage: Boolean(parsedMeta.campaignDraftLead?.image),
   });
   return {
     brief: generated?.brief ?? null,

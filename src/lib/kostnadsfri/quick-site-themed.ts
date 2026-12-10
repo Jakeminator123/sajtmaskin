@@ -357,6 +357,45 @@ export function quickRenderContext(site: ThemedQuickSite): ThemedRenderContext {
   };
 }
 
+/** Temats egna sektioner och om stegen visas, som renderaren ritar dem. */
+function themedParts(theme: QuickTheme, ctx: ThemedRenderContext) {
+  const features = (slot(theme.slots?.features && (() => theme.slots!.features!(ctx)), isFeatureList) ?? [])
+    .filter((feature, index, list) => list.findIndex((other) => other.id === feature.id) === index).slice(0, MAX_FEATURES);
+  const hideSteps = slot(theme.slots?.hideSteps && (() => theme.slots!.hideSteps!(ctx)), (value): value is boolean => typeof value === "boolean") ?? false;
+  return { features, hideSteps };
+}
+
+export type QuickDraftSection = { kind: "hero" | "offer" | "steps" | "feature" | "about" | "contact"; heading: string };
+
+/**
+ * Utkastets sektioner i den ordning sidan visar dem, med rubrikerna som står
+ * på sidan. Första bygget får dem som förlaga för ordningen
+ * (`campaign-first-build.ts`); testet håller dem ihop med renderaren.
+ */
+export function quickDraftSections(site: ThemedQuickSite): QuickDraftSection[] {
+  const theme = QUICK_THEMES[site.template];
+  const variant = variantFor(theme, site.variant);
+  const ctx = quickRenderContext(site);
+  const { features, hideSteps } = themedParts(theme, ctx);
+  const placed = (placement: QuickFeature["placement"]): QuickDraftSection[] => features
+    .filter((feature) => feature.placement === placement).map((feature) => ({ kind: "feature", heading: feature.title }));
+  return [
+    { kind: "hero", heading: site.heading.replace(/\s*\n+\s*/g, " ") },
+    { kind: "offer", heading: theme.section },
+    ...placed("after-offer"),
+    ...(hideSteps ? [] : [{ kind: "steps" as const, heading: variant?.stepsHeading ?? theme.stepsHeading }]),
+    ...placed("after-steps"),
+    { kind: "about", heading: `Om ${ctx.brand}.` },
+    ...placed("after-about"),
+    { kind: "contact", heading: `Hör av er till ${ctx.brand}.` },
+  ];
+}
+
+/** True when the theme draws its own picture in the hero, not the monogram and the offer list. */
+export function quickDraftHasDrawnHero(site: ThemedQuickSite): boolean {
+  return Boolean(QUICK_THEMES[site.template].slots?.heroArt);
+}
+
 // Samma regler som fotomallarna: inga skript, inga externa resurser, inga
 // formulär eller kontaktlänkar. Markupen blir JSX i byggaren, så den använder
 // bara klasser (inga style-attribut) och attribut som är giltiga i JSX.
@@ -381,10 +420,8 @@ export function renderThemedQuickSiteHtml(site: ThemedQuickSite): string {
 
   const art = slot(theme.slots?.heroArt && (() => theme.slots!.heroArt!(ctx)), isSafeHtml) ?? defaultHeroArt(ctx);
   const cards = slot(theme.slots?.cards && (() => theme.slots!.cards!(ctx)), isSafeHtml) ?? defaultCards(ctx);
-  const features = (slot(theme.slots?.features && (() => theme.slots!.features!(ctx)), isFeatureList) ?? [])
-    .filter((feature, index, list) => list.findIndex((other) => other.id === feature.id) === index).slice(0, MAX_FEATURES);
+  const { features, hideSteps } = themedParts(theme, ctx);
   const placed = (placement: QuickFeature["placement"]) => features.filter((feature) => feature.placement === placement).map(renderFeature).join("\n");
-  const hideSteps = slot(theme.slots?.hideSteps && (() => theme.slots!.hideSteps!(ctx)), (value): value is boolean => typeof value === "boolean") ?? false;
 
   const steps = (variant?.steps ?? theme.steps).map((step) => `<li><h3>${escapeHtml(step.title)}</h3><p>${escapeHtml(step.description)}</p></li>`).join("");
   const stepsHeading = escapeHtml(variant?.stepsHeading ?? theme.stepsHeading);

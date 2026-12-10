@@ -197,6 +197,16 @@ describe("shouldResolveVariantTemplateInspiration", () => {
     ).toBe(false);
   });
 
+  it("never resolves when the campaign draft leads the first build", () => {
+    expect(
+      shouldResolveVariantTemplateInspiration({
+        resolvedMode: "init",
+        scaffoldId: "landing-page",
+        campaignDraftLeads: true,
+      }),
+    ).toBe(false);
+  });
+
   it("does not treat scaffold-unlock alone as a redesign", () => {
     expect(
       shouldResolveVariantTemplateInspiration({
@@ -599,6 +609,29 @@ describe("finalizeOrchestrationPrompts variant inspiration", () => {
     expect(finalized.variantTemplateId).toBeNull();
     expect(finalized.variantTemplateReferenceAttachments).toEqual([]);
     expect(finalized.dynamicContext).not.toContain("## Variant Template Inspiration");
+  });
+
+  it("sends no catalog template picture or excerpt when the campaign draft leads the first build", async () => {
+    const input = {
+      prompt: "Gör en färdig första version av sajten.", rawPrompt: "Gör en färdig första version av sajten.",
+      buildIntent: "website" as const, generationMode: "init" as const,
+      scaffoldMode: "manual" as const, scaffoldId: "landing-page",
+      embeddingScaffoldMatch: false, capabilities: noCapabilities,
+    };
+    // The same first build without the draft's lead gets the template.
+    const ordinary = await finalizeOrchestrationPrompts(await resolveOrchestrationBase(input), input);
+    expect(ordinary.variantTemplateReferenceAttachments).toHaveLength(1);
+    inspirationMocks.resolve.mockClear();
+
+    const led = { ...input, campaignDraftLeads: true };
+    const finalized = await finalizeOrchestrationPrompts(await resolveOrchestrationBase(led), led);
+    expect(inspirationMocks.resolve).not.toHaveBeenCalled();
+    expect(finalized.variantTemplateId).toBeNull();
+    expect(finalized.variantTemplateReferenceAttachments).toEqual([]);
+    expect(finalized.dynamicContext).not.toContain("## Variant Template Inspiration");
+    expect(finalized.variantSelection.templateDecision).toEqual({
+      status: "skipped", templateId: null, reason: "Kampanjens utkast är förlagan för första bygget.",
+    });
   });
 
   it("still skips inspiration on clear-redesign in Imported repo mode", async () => {

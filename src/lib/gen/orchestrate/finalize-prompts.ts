@@ -75,13 +75,16 @@ type TemplateTurn = {
   importedRepoMode?: boolean;
   scaffoldId?: string | null;
   searchCatalog?: boolean;
+  /** The campaign draft is the build's visual reference (`OrchestrationInput.campaignDraftLeads`). */
+  campaignDraftLeads?: boolean;
 };
 
 export function shouldResolveVariantTemplateInspiration(input: TemplateTurn): boolean {
   const allowedMode = input.resolvedMode === "init" ||
     input.followUpIntent === "clear-redesign" || input.redesigningVariant === true;
   return (
-    allowedMode && input.importedRepoMode !== true && input.scaffoldId !== SCAFFOLD_OFF_BASELINE_ID
+    allowedMode && input.importedRepoMode !== true && input.scaffoldId !== SCAFFOLD_OFF_BASELINE_ID &&
+    input.campaignDraftLeads !== true
   );
 }
 
@@ -101,7 +104,9 @@ export function resolveTemplateForGeneration(
     ? "Mallinspiration är avstängd vid repoimport."
     : turn.scaffoldId === SCAFFOLD_OFF_BASELINE_ID
       ? "Mallinspiration är avstängd med Scaffold Av."
-      : "Denna uppföljning behåller tidigare formgivning.";
+      : turn.campaignDraftLeads === true
+        ? "Kampanjens utkast är förlagan för första bygget."
+        : "Denna uppföljning behåller tidigare formgivning.";
   return { inspiration: null, decision: { status: "skipped", templateId: null, reason } };
 }
 
@@ -311,6 +316,7 @@ export async function finalizeOrchestrationPrompts(
         importedRepoMode: input.importedRepoMode,
         scaffoldId: scaffoldIdForVariant,
         searchCatalog: true,
+        campaignDraftLeads: input.campaignDraftLeads === true,
       },
       resolvedVariant,
       { prompt: designRequest || prompt, brief: templateSelectionBrief },
