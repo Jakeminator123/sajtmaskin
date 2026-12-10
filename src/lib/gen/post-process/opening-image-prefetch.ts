@@ -1,7 +1,9 @@
 import { FEATURES, SECRETS } from "@/lib/config";
 import type { BuildSpec } from "@/lib/gen/build-spec";
+import { OPENING_PHOTO_SLOT_INSTRUCTION } from "@/lib/gen/build-spec/design-plan";
 import {
   createOpeningAiImageSession,
+  openingAiImageAvailable,
   openingImagePreference,
   type OpeningAiImageRequest,
   type OpeningAiImageSession,
@@ -32,36 +34,61 @@ const OPENING_WIDTH = 1440;
 const OPENING_HEIGHT = 900;
 const OPENING_MOBILE = { mobileWidth: 375, mobileHeight: 500 };
 
-/**
- * BILD 2 B: startar byggets AI-bild i öppningen samtidigt som kodgenereringen,
- * i stället för i finalize. Bara när planen redan känner motivet:
- *
- * - planen begär motivet (`openingSubjectSource`), och en bildledd plan bara i
- *   ett första bygge (en ändring behåller oftast sin öppningsbild);
- * - inget kundfoto, inget namngivet Unsplash-id i ordern, ingen reparation;
- * - motivet ber om en AI-bild, eller förhandssökningen (1440×900, tom
- *   avoid/mood, samma ordning som i finalize) hittar inget foto.
- *
- * Returnerar byggets delade bildskapare, eller `undefined`: då gör finalize
- * exakt som förut. Flaggan, reglaget, nycklarna och taken gäller som förut.
- * Byggets `signal` avbryter bildanropet.
- */
-export function startOpeningImagePrefetch(input: {
-  chatId: string;
+type PrefetchPlanInput = {
   imageGenerations?: boolean;
   buildSpec?: BuildSpec | null;
   originalPrompt?: string;
   isFollowUp: boolean;
   isRepair: boolean;
+};
+
+/**
+ * Om bygget startar öppningens AI-bild med kodgenereringen, utan sökningen:
+ *
+ * - flaggan, kundens reglage och nycklarna (`openingAiImageAvailable`). Ingen
+ *   chatt: ett första bygge skriver prompten innan chatten skapas, och
+ *   `startOpeningImagePrefetch` får den riktiga chatten;
+ * - planen begär motivet (`openingSubjectSource`), och en bildledd plan bara i
+ *   ett första bygge (en ändring behåller oftast sin öppningsbild);
+ * - inget kundfoto, inget namngivet Unsplash-id i ordern, ingen reparation.
+ *
+ * AIBILDSPILL: prompten läser samma villkor innan den skrivs, och ger då
+ * öppningen en fotoplats (`OPENING_PHOTO_SLOT_INSTRUCTION`) i stället för en
+ * ritad reserv. Med flaggan av är svaret alltid nej, och prompten som förut.
+ */
+export function plansOpeningImagePrefetch(input: PrefetchPlanInput): boolean {
+  const opening = input.buildSpec?.designPlan?.imagery?.opening;
+  const source = openingSubjectSource(input.buildSpec, input.originalPrompt);
+  if (!opening?.requestedSubject?.trim() || !source || input.isRepair) return false;
+  if (source === "image-led" && input.isFollowUp) return false;
+  const customerPhoto = opening.selected?.source === "customer-choice" || opening.selected?.source === "customer-upload";
+  if (customerPhoto || explicitStockPhotoChoices(input.originalPrompt ?? "").length > 0) return false;
+  return openingAiImageAvailable(input);
+}
+
+/**
+ * BILD 2 B: startar byggets AI-bild i öppningen samtidigt som kodgenereringen,
+ * i stället för i finalize. Bara när planen redan känner motivet
+ * (`plansOpeningImagePrefetch`), när systemprompten har bett modellen om
+ * öppningens fotoplats (`OPENING_PHOTO_SLOT_INSTRUCTION`), och när motivet ber
+ * om en AI-bild eller förhandssökningen (1440×900, tom avoid/mood, samma
+ * ordning som i finalize) hittar inget foto. Utan fotoplatsen skulle bilden
+ * skapas och kastas (`opening_image_unused`).
+ *
+ * Returnerar byggets delade bildskapare, eller `undefined`: då gör finalize
+ * exakt som förut. Flaggan, reglaget, nycklarna och taken gäller som förut.
+ * Byggets `signal` avbryter bildanropet.
+ */
+export function startOpeningImagePrefetch(input: PrefetchPlanInput & {
+  chatId: string;
+  /** The code generation's system prompt: the image starts only when it asks for the opening's slot. */
+  systemPrompt: string;
   signal: AbortSignal;
 }): OpeningAiImageSession | undefined {
-  const opening = input.buildSpec?.designPlan?.imagery?.opening;
-  const subject = opening?.requestedSubject;
-  const source = openingSubjectSource(input.buildSpec, input.originalPrompt);
-  if (!opening || !subject?.trim() || !source || input.isRepair || input.signal.aborted) return undefined;
-  if (source === "image-led" && input.isFollowUp) return undefined;
-  const customerPhoto = opening.selected?.source === "customer-choice" || opening.selected?.source === "customer-upload";
-  if (customerPhoto || explicitStockPhotoChoices(input.originalPrompt ?? "").length > 0) return undefined;
+  if (input.signal.aborted || !input.systemPrompt.includes(OPENING_PHOTO_SLOT_INSTRUCTION) ||
+    !plansOpeningImagePrefetch(input)) return undefined;
+  const opening = input.buildSpec!.designPlan!.imagery!.opening;
+  const subject = opening.requestedSubject!;
   const session = createOpeningAiImageSession({
     chatId: input.chatId,
     imageGenerations: input.imageGenerations,

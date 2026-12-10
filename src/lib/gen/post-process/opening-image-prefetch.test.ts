@@ -5,18 +5,21 @@ import type { OpeningAiImageRequest } from "./ai-opening-image";
 
 const mocks = vi.hoisted(() => ({
   createSession: vi.fn(),
+  available: vi.fn(),
   search: vi.fn(),
 }));
 vi.mock("./ai-opening-image", async (original) => ({
   ...await original<typeof import("./ai-opening-image")>(),
   createOpeningAiImageSession: mocks.createSession,
+  openingAiImageAvailable: mocks.available,
 }));
 vi.mock("./priority-stock-photo", async (original) => ({
   ...await original<typeof import("./priority-stock-photo")>(),
   resolvePriorityStockPhoto: mocks.search,
 }));
 
-import { openingSubjectSource, startOpeningImagePrefetch } from "./opening-image-prefetch";
+import { OPENING_PHOTO_SLOT_INSTRUCTION } from "@/lib/gen/build-spec/design-plan";
+import { openingSubjectSource, plansOpeningImagePrefetch, startOpeningImagePrefetch } from "./opening-image-prefetch";
 
 const SUBJECT = "Bilverkstad med verktygsvagn";
 const photo = { url: "https://images.unsplash.com/photo-1", query: SUBJECT, source: "unsplash", credit: { name: "A", profile: "p" } };
@@ -58,6 +61,7 @@ const session = { generate: vi.fn(), prefetch: vi.fn(), settle: vi.fn() };
 function start(plan: Plan = {}, extra: Partial<Parameters<typeof startOpeningImagePrefetch>[0]> = {}) {
   return startOpeningImagePrefetch({
     chatId: "c",
+    systemPrompt: `## Version-bound design plan\n${OPENING_PHOTO_SLOT_INSTRUCTION}\n{}`,
     imageGenerations: true,
     buildSpec: spec(plan),
     originalPrompt: "En hemsida för vår bilverkstad",
@@ -73,7 +77,37 @@ beforeEach(() => {
   planned = undefined;
   session.prefetch.mockImplementation((next: Promise<OpeningAiImageRequest | null>) => { planned = next; });
   mocks.createSession.mockReturnValue(session);
+  mocks.available.mockReturnValue(true);
   mocks.search.mockResolvedValue(null);
+});
+
+// AIBILDSPILL: a prefetched image without the opening's slot was made, paid
+// for and thrown away (`opening_image_unused`, 2 of 2 on staging 2026-12-10).
+it("starts no image when the code generation was not asked for the opening's photo slot", () => {
+  const fallbackPrompt = "## Version-bound design plan\nIf the opening has no selected source, use its graphic or typographic fallback.";
+  expect(start({}, { systemPrompt: fallbackPrompt })).toBeUndefined();
+  expect(start({}, { systemPrompt: "" })).toBeUndefined();
+  expect(mocks.createSession).not.toHaveBeenCalled();
+  expect(mocks.search).not.toHaveBeenCalled();
+});
+
+it("plans the image, and so the slot, on the same conditions as the prefetch, never with the flag off", () => {
+  const plan = (buildPlan: Plan = {}, extra: Partial<Parameters<typeof plansOpeningImagePrefetch>[0]> = {}) =>
+    plansOpeningImagePrefetch({
+      imageGenerations: true, buildSpec: spec(buildPlan),
+      originalPrompt: "En hemsida för vår bilverkstad", isFollowUp: false, isRepair: false, ...extra,
+    });
+  expect(plan()).toBe(true);
+  expect(mocks.available).toHaveBeenLastCalledWith(expect.objectContaining({ imageGenerations: true }));
+  expect(plan({ selected: { source: "customer-upload" } })).toBe(false);
+  expect(plan({ selected: { source: "customer-choice" } })).toBe(false);
+  expect(plan({}, { originalPrompt: "Använd https://unsplash.com/photos/abc-XYZ123def45 som hero" })).toBe(false);
+  expect(plan({}, { isFollowUp: true })).toBe(false);
+  expect(plan({}, { isRepair: true })).toBe(false);
+  expect(plan({ direction: "type-led" })).toBe(false);
+  expect(plan({ subject: null })).toBe(false);
+  mocks.available.mockReturnValue(false);
+  expect(plan()).toBe(false);
 });
 
 it("starts the image with the code when an image-led first build's search finds no photo", async () => {
@@ -136,6 +170,9 @@ it.each<[string, Plan, Partial<Parameters<typeof startOpeningImagePrefetch>[0]>]
 it("does nothing when the flag, the switch or the keys turn the creator off", () => {
   mocks.createSession.mockReturnValue(undefined);
   expect(start({}, { imageGenerations: false })).toBeUndefined();
+  mocks.available.mockReturnValue(false);
+  expect(start()).toBeUndefined();
+  expect(mocks.createSession).toHaveBeenCalledOnce();
   expect(mocks.search).not.toHaveBeenCalled();
 });
 
