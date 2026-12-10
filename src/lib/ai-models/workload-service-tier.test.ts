@@ -2,7 +2,7 @@
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { generateText } from "ai";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 // The manifest asks for Fast on one workload and Flex on another.
 vi.mock("../../../config/ai_models/manifest.json", async (importOriginal) => {
@@ -118,6 +118,23 @@ describe("build steps on Fast (owner decision 2026-12-10, «Mellan + Fast»)", (
   const savedTier = process.env.OPENAI_SERVICE_TIER;
   const savedKey = process.env.OPENAI_API_KEY;
   let bodies: Array<Record<string, unknown>>;
+  let engine: typeof import("@/lib/gen/engine");
+  let llmFixer: typeof import("@/lib/gen/autofix/llm-fixer");
+  let verifierPass: typeof import("@/lib/gen/verify/verifier-pass");
+  let deepBrief: typeof import("@/lib/builder/deep-brief-visibility");
+  let siteBrief: typeof import("@/lib/builder/site-brief-generation");
+
+  // The engine and brief modules are heavy; a cold import on a busy machine
+  // took longer than the 15 s test timeout, so load them once up front.
+  beforeAll(async () => {
+    [engine, llmFixer, verifierPass, deepBrief, siteBrief] = await Promise.all([
+      import("@/lib/gen/engine"),
+      import("@/lib/gen/autofix/llm-fixer"),
+      import("@/lib/gen/verify/verifier-pass"),
+      import("@/lib/builder/deep-brief-visibility"),
+      import("@/lib/builder/site-brief-generation"),
+    ]);
+  }, 120_000);
 
   beforeEach(() => {
     delete process.env.OPENAI_SERVICE_TIER;
@@ -150,7 +167,7 @@ describe("build steps on Fast (owner decision 2026-12-10, «Mellan + Fast»)", (
   }
 
   it("code generation sends priority, plan mode keeps the standard tier", async () => {
-    const { generateCode } = await import("@/lib/gen/engine");
+    const { generateCode } = engine;
     for (const usagePhase of ["codegen", "planner"] as const) {
       const stream = generateCode({
         prompt: "Bygg en sida",
@@ -165,7 +182,7 @@ describe("build steps on Fast (owner decision 2026-12-10, «Mellan + Fast»)", (
   });
 
   it("the fixer sends priority in finalize and in the server repair loop", async () => {
-    const { runLlmFixer } = await import("@/lib/gen/autofix/llm-fixer");
+    const { runLlmFixer } = llmFixer;
     for (const workload of ["autofix_llm", "server_verify_repair_llm"] as const) {
       await runLlmFixer("// FILE: app/page.tsx\nexport default 1", ["syntax error"], { model: "gpt-6.2-sol", workload });
     }
@@ -174,9 +191,9 @@ describe("build steps on Fast (owner decision 2026-12-10, «Mellan + Fast»)", (
   });
 
   it("the verifier, the brief and the customer interpretation send priority", async () => {
-    const { resolveVerifierProviderOptions } = await import("@/lib/gen/verify/verifier-pass");
-    const { openaiBriefReasoningProviderOptions } = await import("@/lib/builder/deep-brief-visibility");
-    const { interpretationProviderOptions } = await import("@/lib/builder/site-brief-generation");
+    const { resolveVerifierProviderOptions } = verifierPass;
+    const { openaiBriefReasoningProviderOptions } = deepBrief;
+    const { interpretationProviderOptions } = siteBrief;
 
     for (const thinking of [false, true]) {
       const verifier = resolveVerifierProviderOptions({ modelId: "gpt-6.2-sol", thinking });
@@ -200,7 +217,7 @@ describe("build steps on Fast (owner decision 2026-12-10, «Mellan + Fast»)", (
 
   it("a set OPENAI_SERVICE_TIER still overrides the build steps", async () => {
     process.env.OPENAI_SERVICE_TIER = "default";
-    const { interpretationProviderOptions } = await import("@/lib/builder/site-brief-generation");
+    const { interpretationProviderOptions } = siteBrief;
     expect(await sendWith(interpretationProviderOptions("openai", "gpt-6.2-sol"))).toBe("default");
   });
 });
