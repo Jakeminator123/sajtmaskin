@@ -163,9 +163,10 @@ describe("CookieConsent — cookie-samtycke (cookie-consent)", () => {
     function TrackingPixel() {
       return (
         <>
+          {/* eslint-disable-next-line @next/next/no-img-element -- en spårningspixel är en vanlig <img> */}
           <img src="/prov/gated-analytics.svg?gate=analytics" alt="" />
           <iframe src="https://www.youtube-nocookie.com/embed/prov" title="Presentationsfilm" />
-          <script src="https://example.test/pixel.js" />
+          <script async src="https://example.test/pixel.js" />
         </>
       );
     }
