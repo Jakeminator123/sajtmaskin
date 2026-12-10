@@ -125,6 +125,13 @@ export async function runCampaignFirstBuildPhase(params: {
   if (input === "unreadable_draft") {
     return campaignDraftUnavailable("unreadable", chatId, new Error("The stored draft's shape cannot be read"));
   }
+  // Ägarbeslut 2026-12-10: the campaign's first build always goes through the
+  // website flow, as from the `/kostnadsfri` page. The mail link opens the
+  // builder without `buildMethod`, so the server sets it here, before the brief
+  // and the orchestration read it: then no app words in the text can promote the
+  // build to app (`resolveBuildIntentWithScaffold`), whatever the request sent.
+  parsedMeta.buildMethod = "kostnadsfri";
+  parsedMeta.buildIntent = "website";
   // The plan's tick «Bara en sida, som utkastet» is the builder's own strict page
   // count 1, read by the brief and the route plan. Without it the builder's Auto holds.
   // The tick wins over a count the request carries, because the build text below

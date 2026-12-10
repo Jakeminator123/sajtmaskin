@@ -8,6 +8,7 @@ import {
   type NormalizedAlinaAnswer,
 } from "./alina-start-prompt";
 import { withoutContacts } from "./contact-details";
+import { DRAFT_LAYOUTS, draftLookLayout, withDraftLook, type DraftLookId } from "./draft-look";
 import type { QuickSite } from "./quick-site";
 import { QUICK_THEMES } from "./quick-site-themes";
 import type { ThemedQuickSite } from "./quick-site-themed";
@@ -31,6 +32,11 @@ export type CampaignFirstBuildInput = {
   sections: string[];
   /** The style the company chose on the cube. Absent when the draft's look leads. */
   style?: AlinaStyleId;
+  /**
+   * The draft's look the company chose on the cube (`draft-look.ts`). Absent:
+   * the draft's own look. The reference then shows that look's colours and hero.
+   */
+  look?: DraftLookId;
   /**
    * The plan's tick «Bara en sida, som utkastet». The build gets it as the
    * builder's strict page count 1 (`campaign-first-build-phase.ts`); this text
@@ -86,7 +92,7 @@ function answerLines(input: CampaignFirstBuildInput): string[] {
   });
 }
 
-function draftLines(site: QuickSite): string[] {
+function draftLines(site: QuickSite, lookChosen: boolean): string[] {
   const heading = site.heading.replace(/\n+/g, " ");
   const lines = withoutContacts(cleanText(heading)) ? [`- Heading: ${quotedPublic(heading, 120)}`] : [];
   // The company may have edited the heading and the introduction on the draft.
@@ -107,6 +113,10 @@ function draftLines(site: QuickSite): string[] {
     `- Colours: ${colours(palette)}`,
     `- Headings: ${theme.upper ? "uppercase, " : ""}weight ${theme.display.weight}`,
   );
+  // Only a look the company chose is named; the draft's own look reads as before.
+  if (lookChosen) {
+    lines.push(`- Look chosen by the company: ${DRAFT_LAYOUTS[draftLookLayout(site.look as DraftLookId)].cue}, in the colours above`);
+  }
   return lines;
 }
 
@@ -116,7 +126,10 @@ function draftLines(site: QuickSite): string[] {
  * customer text stands quoted under a data heading.
  */
 export function buildCampaignFirstBuildContext(input: CampaignFirstBuildInput): string {
-  const { site, facts } = input;
+  const { facts } = input;
+  // The reference shows the look the company chose; a photo template has only its own.
+  const lookChosen = input.look !== undefined && isThemed(input.site);
+  const site = withDraftLook(input.site, input.look);
   const founded = isThemed(site) ? site.founded : undefined;
   const activity = input.activity ? capText(withoutContacts(cleanText(input.activity)), ACTIVITY_MAX) : "";
   const company = [
@@ -168,7 +181,7 @@ export function buildCampaignFirstBuildContext(input: CampaignFirstBuildInput): 
           ...plan,
         ].join("\n")
       : null,
-    ["### The draft the company saw (design reference, not code)", ...draftLines(site)].join("\n"),
+    ["### The draft the company saw (design reference, not code)", ...draftLines(site, lookChosen)].join("\n"),
   ].filter((block): block is string => Boolean(block)).join("\n\n");
   return context.length <= CONTEXT_MAX ? context : capText(context, CONTEXT_MAX);
 }
