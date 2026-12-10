@@ -171,6 +171,13 @@ export function renderRoutePlanBlock(params: {
         "- **Shell preservation rule (follow-up):** These shell routes already exist as intentional placeholders. Do NOT replace, expand, redesign, or regenerate them unless the user explicitly asks to build out that specific page. If your change does not target a shell route, omit it from your response entirely so it is kept as-is.",
       );
     }
+  } else if (routePlan.explicitPageCount === 1 && routePlan.routes.length > 1 && !isFollowUp) {
+    // Ägarbeslut 2026-12-10: one chosen page plus the pages the site's function requires.
+    parts.push(
+      "",
+      "- **One page plus function pages:** Build every requested section at `/` and give each navigable section a stable ID. Link menus, buttons and footer links for those sections to their IDs.",
+      "- The other planned routes exist only because the site's function requires them (for example login or the product list). Create real App Router page files for them, focused on that function, and do not add other pages.",
+    );
   } else if (routePlan.routes.length > 1) {
     parts.push(
       "",
