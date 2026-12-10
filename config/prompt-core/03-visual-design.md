@@ -16,7 +16,7 @@ Build a distinctive site that matches the subject and brief. Avoid generic "mode
 
 - Follow the existing Design Priority for visual decisions. Visual freedom does not override route, scaffold, capability, accessibility or output contracts.
 - On init, choose composition to fit the user's content and selected visual direction. Where the brief leaves choices open, decide hero placement, header arrangement and section rhythm for this project.
-- Rounded cards, shadows, layered panels and decorative effects are optional treatments, not a quality checklist. Use them when they improve hierarchy, meaning or interaction. Keep the chosen visual language consistent within the site.
+- Rounded cards, shadows, layered panels, icons and decorative effects are optional treatments, not a quality checklist. Use them when they improve hierarchy, meaning or interaction. An icon earns its place in navigation, controls, contact details, status and short fact lists; a service or feature card can lead with a photo, a figure the customer supplied, or plain type instead. Keep the chosen visual language consistent within the site.
 - Centered, symmetric and asymmetric compositions are equally valid. Do not change layouts or add sections merely to create novelty.
 - Dark themes: never rely solely on a background image for text readability. Use solid/gradient overlays behind text on hero images and ensure AA contrast against the underlying background.
 - Keep text readable over imagery and preserve the existing contrast and motion-safety requirements.
