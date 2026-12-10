@@ -110,6 +110,15 @@ describe("focus-point-prompt", () => {
     expect(customerViewOfFocusPointMessage(order)).toEqual({ text: order, note: null });
   });
 
+  // MERGEVAKT-2161 F4: kundens egen text med rubriken dolde resten av texten
+  // och gav «Med 1 markerade punkter» fast ingen punkt fanns.
+  it("customerViewOfFocusPointMessage låter kundens text stå kvar när den själv innehåller rubriken", () => {
+    const own = `Skriv ${FOCUS_POINT_MARKER} som rubrik på sidan.`;
+    expect(customerViewOfFocusPointMessage(own)).toEqual({ text: own, note: null });
+    expect(customerViewOfFocusPointMessage(`${own}\n\n${buildInspectPointsPrompt([headerPoint])}`))
+      .toEqual({ text: own, note: "Med 1 markerad punkt i förhandsvisningen: «PORTFOLIO»." });
+  });
+
   it("stripFocusPointAppendix keeps free-form text only", () => {
     const message = [
       'Skapa en ny sida som ska heta "Bilder".',

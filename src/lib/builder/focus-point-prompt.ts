@@ -115,16 +115,19 @@ export function buildInspectPointsPrompt(points: FocusPointPromptInput[]): strin
  * Text före och efter tillägget (Figma-länk, vald sidkälla) står kvar.
  */
 export function customerViewOfFocusPointMessage(message: string): { text: string; note: string | null } {
-  const start = message.indexOf(FOCUS_POINT_MARKER);
+  // Tillägget står sist i meddelandet. Kundens egen text kan innehålla
+  // rubriken; därför den sista rubriken, och bara om en punkt följer.
+  const start = message.lastIndexOf(FOCUS_POINT_MARKER);
   if (start < 0) return { text: message, note: null };
   const instruction = message.indexOf(FOCUS_POINT_INSTRUCTION, start);
   const end = instruction < 0 ? message.length : instruction + FOCUS_POINT_INSTRUCTION.length;
   const appendix = message.slice(start, end);
-  const text = [message.slice(0, start).trimEnd(), message.slice(end).trim()].filter(Boolean).join("\n\n");
   const count = appendix.match(/^- Punkt \d+:/gmu)?.length ?? 0;
+  if (count === 0) return { text: message, note: null };
+  const text = [message.slice(0, start).trimEnd(), message.slice(end).trim()].filter(Boolean).join("\n\n");
   const labels = Array.from(appendix.matchAll(/^ {2}- Träff-text: (.+)$/gmu), (match) => match[1]!.trim().slice(0, 60))
     .filter(Boolean).slice(0, 3);
-  const what = count === 1 ? "1 markerad punkt" : `${Math.max(count, 1)} markerade punkter`;
+  const what = count === 1 ? "1 markerad punkt" : `${count} markerade punkter`;
   return { text, note: `Med ${what} i förhandsvisningen${labels.length ? `: ${labels.map((label) => `«${label}»`).join(", ")}` : ""}.` };
 }
 

@@ -57,3 +57,62 @@ describe("matchCapturedElement", () => {
       .toBe("components/nav.tsx");
   });
 });
+
+// MERGEVAKT-2161 F1: ett element vars innehåll börjar med ett ostängt uttryck
+// fick koden som «text» och hoppades över, så ett liknande rutnät i en annan
+// fil vann (components/team.tsx:2 i stället för components/services.tsx:2).
+describe("matchCapturedElement med uttryck, id och entiteter", () => {
+  const file = (path: string, content: string[]) => ({
+    name: path.split("/").pop()!, path, type: "file" as const, content: content.join("\n"),
+  });
+
+  it("ett rutnät som börjar med .map pekar på sin egen fil, inte ett liknande rutnät", () => {
+    const registry = buildJsxElementRegistry([
+      file("components/services.tsx", [
+        '<section id="tjanster">',
+        '  <div className="grid gap-6 md:grid-cols-3 lg:gap-8">',
+        "    {services.map((service) => (",
+        '      <article key={service.title}>{service.title}</article>',
+        "    ))}",
+        "  </div>",
+        "</section>",
+      ]),
+      file("components/team.tsx", [
+        "<section>",
+        '  <div className="grid gap-6 md:grid-cols-3">',
+        '    <article>Anna</article>',
+        "  </div>",
+        "</section>",
+      ]),
+    ]);
+    const grid = registry.find((item) => item.filePath === "components/services.tsx" && item.tag === "div");
+    expect(grid?.text).toBeNull();
+    const match = matchCapturedElement(registry, {
+      tag: "div", text: "Webbdesign Sökmotoroptimering Hosting", className: "grid gap-6 md:grid-cols-3 lg:gap-8",
+    });
+    expect(match?.item).toMatchObject({ filePath: "components/services.tsx", lineNumber: 2 });
+  });
+
+  it("behåller statisk text före ett ostängt uttryck", () => {
+    const [item] = buildJsxElementRegistry([file("app/p.tsx", ['<p className="lead">Hej {visa && <b>du</b>}</p>'])]);
+    expect(item?.text).toBe("Hej");
+  });
+
+  it("hoppar aldrig över ett element vars id stämmer, även när texten bytts när sidan körs", () => {
+    const registry = buildJsxElementRegistry([
+      file("components/hours.tsx", ['<span id="oppettider" className="badge">Laddar…</span>']),
+      file("components/footer.tsx", ['<span className="badge">Öppet nu</span>']),
+    ]);
+    const match = matchCapturedElement(registry, { tag: "span", id: "oppettider", text: "Öppet nu", className: "badge" });
+    expect(match?.item.filePath).toBe("components/hours.tsx");
+  });
+
+  it("läser &nbsp; som mellanslag", () => {
+    const registry = buildJsxElementRegistry([
+      file("app/page.tsx", ['<a href="/boka" className="btn">Boka&nbsp;nu</a>']),
+      file("components/header.tsx", ['<a href="/boka" className="btn">Boka</a>']),
+    ]);
+    const match = matchCapturedElement(registry, { tag: "a", text: "Boka nu", className: "btn" });
+    expect(match?.item.filePath).toBe("app/page.tsx");
+  });
+});
