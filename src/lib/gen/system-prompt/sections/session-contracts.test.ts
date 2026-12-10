@@ -461,12 +461,13 @@ describe("renderFileSurfaceBudgetBlock", () => {
       .toEqual(before(8, 1));
   });
 
-  it("gives the campaign's first build a larger surface, one component per main section", () => {
+  it("gives the campaign's first build a larger surface, one component file per section", () => {
     const block = renderFileSurfaceBudgetBlock({ buildSpec: spec("website"), routeCount: 1, scaffoldId: "landing-page", campaignFirstBuild: true });
     expect(CAMPAIGN_FIRST_BUILD_SURFACE_FILES).toBe(20);
     expect(block[0]).toBe("## File Surface Budget");
     expect(block.join("\n")).toContain("aim for <= 20 app-surface files for this generation (1 route, scaffold: landing-page).");
-    expect(block.join("\n")).toContain("one focused component per main section of the start page");
+    // B2b put most sections inline in the page file (SKISSGOLV): the rule names the file.
+    expect(block.join("\n")).toContain("Write each section of the start page as its own component file under `components/`, and let the page file only import and order them");
     expect(block.join("\n")).not.toContain("3-5 focused components");
     expect(block.join("\n")).not.toContain("keep your own generated surface small");
   });

@@ -72,7 +72,7 @@ describe("buildDynamicContext", () => {
       }).context;
     const campaign = surface("init", true);
     expect(campaign).toContain("aim for <= 20 app-surface files");
-    expect(campaign).toContain("one focused component per main section of the start page");
+    expect(campaign).toContain("Write each section of the start page as its own component file under `components/`");
     const plain = surface("init");
     expect(plain).not.toContain("aim for <= 20");
     expect(surface("init", false)).toBe(plain);

@@ -49,7 +49,7 @@ export type CampaignFirstBuildInput = {
 
 const ACTIVITY_MAX = 600;
 /**
- * Above the longest context the blocks' own caps allow (about 9 500 characters
+ * Above the longest context the blocks' own caps allow (about 9 600 characters
  * with every part chosen and the start page's sections with their
  * instructions, SKISSGOLV), so the cap is a backstop and never cuts a block.
  * The rules and the draft stand first all the same: whatever is cut is cut
@@ -112,6 +112,17 @@ function colours(palette: readonly string[]): string {
   return palette.map((colour, index) => `${PALETTE_ROLES[index]} ${colour}`).join(", ");
 }
 
+/**
+ * The themed draft's primary button, as `quick-site-themed-styles.ts` draws it
+ * (the test holds them together): the accent with white text, and on the dark
+ * layout (`.l1`) the light accent with text in the deep colour.
+ */
+export function draftPrimaryButton(palette: readonly string[], layout: 0 | 1 | 2): string {
+  return layout === 1
+    ? `light accent ${palette[6]} with text in the deep colour ${palette[4]}`
+    : `accent ${palette[5]} with white text`;
+}
+
 /** Free text from the register or the draft: without contact details (D3), then quoted. */
 function quotedPublic(value: string, max: number): string {
   return quoted(withoutContacts(cleanText(value)), max);
@@ -165,6 +176,7 @@ function draftLines(site: QuickSite, lookChosen: boolean): string[] {
   lines.unshift(`- Theme: ${quoted(theme.label, 60)}`);
   lines.push(
     `- Colours: ${colours(palette)}`,
+    `- Primary button: ${draftPrimaryButton(palette, draftLookLayout(site.look as DraftLookId))}, in the hero and wherever the main call to action repeats`,
     `- Typefaces: headings ${typeface}${theme.upper ? ", uppercase" : ""}, weight ${theme.display.weight}; body text ${BODY_TYPEFACE}`,
     `- Header and hero: a header bar with a monogram, the name and a short menu; ${DRAFT_LAYOUTS[draftLookLayout(site.look as DraftLookId)].cue}`,
     `- Section order: ${order.join(", ")}, then a footer with the company's name`,

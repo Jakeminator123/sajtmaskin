@@ -327,7 +327,7 @@ export function renderFileSurfaceBudgetBlock(params: {
       "## File Surface Budget",
       "",
       `- **Generated surface budget:** aim for <= ${CAMPAIGN_FIRST_BUILD_SURFACE_FILES} app-surface files for this generation (${routeCount} route${routeCount === 1 ? "" : "s"}, scaffold: ${scaffoldId ?? "none"}). The start page carries many deep sections.`,
-      "- Prefer route files plus one focused component per main section of the start page, and shared pieces where sections repeat them.",
+      "- Write each section of the start page as its own component file under `components/`, and let the page file only import and order them; add shared pieces where sections repeat them.",
       "- Do not emit scaffold-owned files, placeholder API routes, icons, config files, or duplicated theme/layout files unless explicitly required by the user.",
       "- `finalProjectFiles` may be higher after scaffold/finalize materialization.",
       "",

@@ -183,7 +183,8 @@ Det står i kundens första meddelande («Stil: …»), blir byggets
 `styleChoiceHint` (som väljer designvariant, som i byggaren) och en regel i
 underlaget. Utan val («Som skissen») är utkastet förlagan för utseendet
 (`campaignDraftLeads`): underlaget beskriver dess färger, typsnitt (med
-närmaste webbtypsnitt), toppens upplägg, sektionernas ordning med rubriker och
+närmaste webbtypsnitt), huvudknappens färg (accenten, på den mörka layouten
+den ljusa accenten), toppens upplägg, sektionernas ordning med rubriker och
 bilder. UTSEENDET följer skissen där kundens svar inte säger annat; mallens
 kodutdrag får forma komponenterna i sektionerna; vid krock vinner skissen om
 utseende, sektioner och ordning. Kodgenereringen
@@ -214,9 +215,9 @@ uppbyggnad, och varje dels instruktion säger vilken. Djupet kommer från
 uppbyggnad och funktion, aldrig från påhittade uppgifter: reglerna mot
 påhittade fakta står kvar ordagrant, och en saknad uppgift blir en tydligt
 märkt platshållare eller text som är sann utan företagsuppgifter. Första
-bygget i kampanjen får en egen filyta, cirka 20 filer
-(`CAMPAIGN_FIRST_BUILD_SURFACE_FILES`, `parsedMeta.campaignFirstBuild` som
-bara fasen sätter); alla andra byggen, uppföljningar och reparationer har
+bygget i kampanjen får en egen filyta, cirka 20 filer med en komponentfil per
+sektion (`CAMPAIGN_FIRST_BUILD_SURFACE_FILES`, `parsedMeta.campaignFirstBuild`
+som bara fasen sätter); alla andra byggen, uppföljningar och reparationer har
 dagens filyta.
 
 Utkastets utseende (arbetslistans rad 11, steg 1): ett tema-utkast har sex

@@ -7,10 +7,12 @@ import {
   campaignDraftLeads,
   DRAFT_FLOOR_RULE,
   DRAFT_LEADS_RULES,
+  draftPrimaryButton,
   FIRST_BUILD_DEPTH_RULES,
   PHOTO_LOOK,
   SECTIONS_BEYOND_DRAFT,
 } from "./campaign-first-build";
+import { themedSiteStyles } from "./quick-site-themed-styles";
 import {
   DRAFT_LAYOUTS,
   DRAFT_LOOK_COUNT,
@@ -181,6 +183,27 @@ describe("buildCampaignFirstBuildContext", () => {
     expect(plain).toContain(`- Colours: background ${palettes[draftLookPalette(own)][0]}, text ${palettes[draftLookPalette(own)][1]}`);
     expect(plain).not.toContain("Look chosen");
     expect(plain).toBe(buildCampaignFirstBuildContext({ ...input, look: undefined }));
+  });
+
+  it("names the draft's primary button colour as its stylesheet draws it, per layout (SKISSGOLV)", () => {
+    const palette = ["#p0", "#p1", "#p2", "#p3", "#deep", "#accent", "#soft"] as const;
+    const css = themedSiteStyles({ palette: [...palette] as never, display: "x", weight: 800, pattern: "none", css: "" });
+    expect(css).toContain("--deep:#deep;--accent:#accent;--soft:#soft");
+    expect(css).toContain(".action{background:var(--accent);color:#fff}");
+    expect(css).toContain(".l1 .action{background:var(--soft);color:var(--deep)}");
+    // No theme draws its button in other colours.
+    for (const theme of Object.values(QUICK_THEMES)) expect(String((theme as { css?: string }).css ?? "")).not.toMatch(/\.action\{[^}]*(background|color)/);
+    expect(draftPrimaryButton(palette, 0)).toBe("accent #accent with white text");
+    expect(draftPrimaryButton(palette, 2)).toBe("accent #accent with white text");
+    expect(draftPrimaryButton(palette, 1)).toBe("light accent #soft with text in the deep colour #deep");
+
+    if (!isThemedQuickSite(site)) throw new Error("the fixture is a themed draft");
+    const input = { site, facts: alinaCompanyFacts(page, site), activity: null, answers: [], sections: [] };
+    for (const look of [0, 1, 2, 3, 4, 5] as const) {
+      const colours = QUICK_THEMES.bygg.palettes[draftLookPalette(look)];
+      expect(buildCampaignFirstBuildContext({ ...input, site: { ...site, look } }), String(look))
+        .toContain(`- Primary button: ${draftPrimaryButton(colours, draftLookLayout(look))}, in the hero`);
+    }
   });
 
   it("keeps the photo template's one look whatever look a start carries", () => {
