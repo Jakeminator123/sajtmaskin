@@ -160,6 +160,12 @@ describe("deriveAuditInitHints", () => {
     ["En vägkarta visar vägen.", "map-display"],
     ["Ett bildgalleri från bröllopet.", "gallery-lightbox"],
     ["Fotogalleriet visar våra projekt.", "gallery-lightbox"],
+    // The joint form "boknings-" only occurs in words about booking.
+    ["Vi har ett bokningssystem.", "booking"],
+    ["Fyll i bokningsformulär nedan.", "booking"],
+    ["Se lediga tider i bokningskalender.", "booking"],
+    ["Vårt tidsbokningssystem är öppet.", "booking"],
+    ["Bokningssystemet öppnar i vår.", "booking"],
   ] as const)("ORDTRUBB: the inflected form in %s still seeds %s", (content, id) => {
     const result = sampleResult();
     result.site_content!.description = "Vi säljer böcker.";
@@ -178,6 +184,10 @@ describe("deriveAuditInitHints", () => {
     "Vi hjälper till med bokföring.",
     "Vi gör bokslut åt småföretag.",
     "Vi säljer kartong och emballage.",
+    "Kunden bokade förra året.",
+    "Butiken ligger i gallerian.",
+    "Vår gallerist visar konsten.",
+    "Vi gör kartläggning av rutiner.",
   ])("ORDTRUBB: a keyword only as the first part of a word, or an excepted English map word, seeds nothing in %s", (content) => {
     const result = sampleResult();
     result.site_content!.description = "Vi säljer böcker.";

@@ -560,9 +560,12 @@ export function buildAuditBriefContext(
  * keyword's listed forms. In Swedish the last part of a compound is the head
  * word, so "bordsbokning", "vägkarta" and "fotogalleriet" count, while a
  * keyword that is only the first or a middle part ("bokaffär", "bokade",
- * "kartong") does not. English compounds ending in "map" that are not maps
- * ("sitemap", "roadmap", …) are listed as exceptions. Each entry is a
- * hand-written regex source.
+ * "kartong", "gallerian", "kartläggning") does not. One exception to "ends
+ * with": booking also counts as a first part in its joint form "boknings-"
+ * ("bokningssystem", "tidsbokningsformulär"), because that form only occurs
+ * in words about booking; the false friends came from the short stem "bok".
+ * English compounds ending in "map" that are not maps ("sitemap", "roadmap",
+ * …) are listed as exceptions. Each entry is a hand-written regex source.
  */
 function auditWordEndPattern(sources: readonly string[]): RegExp {
   return new RegExp(`(?:${sources.join("|")})${UNICODE_WB_RIGHT}`, "iu");
@@ -582,6 +585,7 @@ const AUDIT_MAP_PATTERN = auditWordEndPattern([
 const AUDIT_BOOKING_PATTERN = auditWordEndPattern([
   "boka",
   "bokning(?:en|ar|arna)?",
+  "boknings\\p{L}+",
   "bookings?",
   "cal\\.com",
 ]);
