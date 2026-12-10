@@ -6,7 +6,8 @@
  * som en intern `[Webbsökning]`-tur (`web-lookup.ts`). En sökning utan
  * verifierbara källor räknas som misslyckad, som i `read-task.ts`.
  */
-import OpenAI from "openai";
+import type OpenAI from "openai";
+import { newOpenAIClient } from "@/lib/openai/client";
 import { SECRETS } from "@/lib/config";
 import { getWorkloadDefaultModelFromManifest } from "@/lib/ai-models/load-manifest";
 import { workloadResponsesReasoning } from "@/lib/ai-models/workload-reasoning";
@@ -37,7 +38,7 @@ export async function searchWebForAgent(
   const workload = "openclaw_source_answer";
   const model = resolveOwnEngineModelId(getWorkloadDefaultModelFromManifest(workload));
   if (!model || (!options.client && !SECRETS.openaiApiKey)) return { ok: false, reason: "unconfigured" };
-  const openai = options.client ?? new OpenAI({ apiKey: SECRETS.openaiApiKey, maxRetries: 0, timeout: 30_000 });
+  const openai = options.client ?? newOpenAIClient({ apiKey: SECRETS.openaiApiKey, maxRetries: 0, timeout: 30_000 });
   const startedAt = Date.now();
   let response: OpenAI.Responses.Response;
   try {

@@ -1,4 +1,5 @@
-import OpenAI from "openai";
+import type OpenAI from "openai";
+import { newOpenAIClient } from "@/lib/openai/client";
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { getCurrentUser } from "@/lib/auth/auth";
@@ -186,7 +187,7 @@ export async function answerOpenClawReadTask(request: Request, raw: unknown, que
         return NextResponse.json({ error: "En textbilaga är tom eller gick inte att läsa. Ta bort den eller försök igen." }, { status: 422 });
       }
       const timeout = complex ? (conversation.spoken ? 40_000 : 60_000) : 30_000;
-      const openai = new OpenAI({ apiKey: SECRETS.openaiApiKey, maxRetries: 0, timeout });
+      const openai = newOpenAIClient({ apiKey: SECRETS.openaiApiKey, maxRetries: 0, timeout });
       const history = (conversation.history ?? []).slice(-8)
         .filter((entry): entry is { role: "user" | "assistant"; content: string } =>
           (entry.role === "user" || entry.role === "assistant") && typeof entry.content === "string" && Boolean(entry.content.trim()))
