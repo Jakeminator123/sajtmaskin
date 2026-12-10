@@ -76,7 +76,10 @@ describe("contract docs source coverage", () => {
 
     // Read the expected values from the manifest: acceptance runs move them
     // (calcom-booking became `accepted` in #2157), so a date here goes stale.
-    const calcom = inputs.dossiers.find((dossier) => dossier.id === "calcom-booking");
+    type DossierVerification = { id: string; verificationStatus?: string; lastVerified?: string };
+    const calcom = (inputs.dossiers as DossierVerification[]).find(
+      (dossier) => dossier.id === "calcom-booking",
+    );
     if (!calcom?.lastVerified) throw new Error("expected calcom-booking with lastVerified");
     const status = calcom.verificationStatus ?? "unverified";
     const pattern = new RegExp(
