@@ -32,27 +32,33 @@ describe("supportsOpenAIReasoningSummary", () => {
 });
 
 describe("openai brief provider options", () => {
+  // The brief runs on Fast (manifest serviceTier, owner decision 2026-12-10).
   it("requests detailed summaries and canonical high for the actual Sol model", () => {
     expect(openaiBriefReasoningProviderOptions()).toEqual({
-      openai: { reasoningSummary: "detailed", reasoningEffort: "high" },
+      openai: { reasoningSummary: "detailed", reasoningEffort: "high", serviceTier: "priority" },
     });
   });
 
   it("keeps extra OpenAI options when merging", () => {
     expect(mergeOpenAIBriefProviderOptions({ openai: { strictJsonSchema: false } })).toEqual({
-      openai: { reasoningSummary: "detailed", reasoningEffort: "high", strictJsonSchema: false },
+      openai: {
+        reasoningSummary: "detailed",
+        reasoningEffort: "high",
+        serviceTier: "priority",
+        strictJsonSchema: false,
+      },
     });
   });
 
   it("does not fabricate effort for classic, Anthropic or unknown model capabilities", () => {
     for (const model of ["gpt-4o", "anthropic/claude-opus-4.8", "unknown-model"]) {
-      expect(openaiBriefReasoningProviderOptions(model)).toEqual({ openai: {} });
+      expect(openaiBriefReasoningProviderOptions(model)).toEqual({ openai: { serviceTier: "priority" } });
     }
     expect(openaiBriefReasoningProviderOptions("gpt-5.3-codex")).toEqual({
-      openai: { reasoningSummary: "detailed" },
+      openai: { reasoningSummary: "detailed", serviceTier: "priority" },
     });
     expect(mergeOpenAIBriefProviderOptions({ openai: { reasoningEffort: "high" } })).toEqual({
-      openai: { reasoningSummary: "detailed", reasoningEffort: "high" },
+      openai: { reasoningSummary: "detailed", reasoningEffort: "high", serviceTier: "priority" },
     });
   });
 
