@@ -16,6 +16,7 @@ import {
   type QuickStartRecord,
   type QuickStartReleaseResponse,
 } from "@/lib/kostnadsfri/quick-start";
+import { DEFAULT_MODEL_ID } from "@/lib/models/catalog";
 import { recordPageView } from "./analytics";
 import { activeQuickBuilderCampaignMarker, getKostnadsfriCampaignPolicy } from "./kostnadsfri-campaign";
 import { assertDbConfigured, type KostnadsfriPage } from "./shared";
@@ -160,7 +161,8 @@ export async function consumeQuickStart(input: {
     });
     // Fixed script from the theme, the answers' ids and the chosen sections: no model call, no register text.
     const guide = buildAlinaBuildGuide({ site: draft.site, answers: current.answers, sections: current.sections });
-    return { status: "started", prompt, modelTier: "premium", baseVersionId: marker.initialVersionId, guide, httpStatus: 200 };
+    // The first build runs on the new-build default, Mellan (owner decision 2026-12-10, which changed D4's Hög).
+    return { status: "started", prompt, modelTier: DEFAULT_MODEL_ID, baseVersionId: marker.initialVersionId, guide, httpStatus: 200 };
   });
 }
 

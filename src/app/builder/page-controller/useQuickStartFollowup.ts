@@ -16,11 +16,16 @@ import {
   type QuickStartConsumeRequest,
   type QuickStartConsumeResponse,
 } from "@/lib/kostnadsfri/quick-start";
+import { DEFAULT_MODEL_TIER } from "@/lib/builder/defaults";
 import type { ModelTier } from "@/lib/validations/chat-schemas";
 import { canAutoStartQuickFollowup } from "./auto-start-generation";
 
-/** The first real build of a quick proposal runs on Hög (D4). */
-const QUICK_START_MODEL_TIER: ModelTier = "premium";
+/**
+ * The first real build of a quick proposal runs on the new-build default,
+ * Mellan (owner decision 2026-12-10, which changed D4's Hög from 2026-12-07).
+ * The server's `started` answer names the same tier.
+ */
+const QUICK_START_MODEL_TIER: ModelTier = DEFAULT_MODEL_TIER;
 /** How often the tier is set again if something else changes it back. */
 const MAX_TIER_REQUESTS = 3;
 const QUICK_START_URL = "/api/kostnadsfri/quick-start";
@@ -101,7 +106,7 @@ function isFinalRefusal(httpStatus: number): boolean {
  * on the seeded marker chat. On the first hydration this hook trades the id for
  * the server-composed prompt (`POST /api/kostnadsfri/quick-start`, once per
  * mount; the server releases it once in total) and sends it as an ordinary
- * follow-up on that chat at Hög. The server picks the free quick slot itself, and
+ * follow-up on that chat at the default tier (Mellan). The server picks the free quick slot itself, and
  * the existing generation overlay shows the base page with the shimmer while the
  * first real version is built.
  *
@@ -296,8 +301,8 @@ export function useQuickStartFollowup({
     promptParam,
   ]);
 
-  // Phase 2: select Hög, then send in a later render. `sendMessage` reads the
-  // tier from its own closure, so it must be the one built with "premium".
+  // Phase 2: select the start's tier, then send in a later render. `sendMessage`
+  // reads the tier from its own closure, so it must be the one built with it.
   // `isModelTierReady` is a ref-backed function whose changes do not show up
   // in any dependency, so this effect checks on every render while a send waits.
   // `sentRef` ends the wait for good: the stale `pendingSend` stays in state but

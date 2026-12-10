@@ -920,7 +920,8 @@ export function useBuilderPageController(workspaceRouter?: ReturnType<typeof use
     promptActions,
   });
 
-  // Alina start (2026-12-07): the quick proposal's first follow-up on Hög.
+  // Alina start (2026-12-07): the quick proposal's first follow-up, on the
+  // new-build default Mellan since 2026-12-10.
   useQuickStartFollowup({
     isAuthenticated,
     chatId: state.chatId,
