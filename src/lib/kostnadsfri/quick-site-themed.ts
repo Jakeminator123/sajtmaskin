@@ -365,12 +365,18 @@ function themedParts(theme: QuickTheme, ctx: ThemedRenderContext) {
   return { features, hideSteps };
 }
 
-export type QuickDraftSection = { kind: "hero" | "offer" | "steps" | "feature" | "about" | "contact"; heading: string };
+export type QuickDraftSection = {
+  kind: "hero" | "offer" | "steps" | "feature" | "about" | "contact";
+  heading: string;
+  /** A theme's own section: its id and place, for the table section ↔ part (`draft-floor.ts`). */
+  feature?: { id: string; placement: QuickFeature["placement"] };
+};
 
 /**
  * Utkastets sektioner i den ordning sidan visar dem, med rubrikerna som står
- * på sidan. Första bygget får dem som förlaga för ordningen
- * (`campaign-first-build.ts`); testet håller dem ihop med renderaren.
+ * på sidan. Första bygget får dem som förlaga för ordningen och som golv för
+ * startsidan (`campaign-first-build.ts`, `draft-floor.ts`); testet håller dem
+ * ihop med renderaren.
  */
 export function quickDraftSections(site: ThemedQuickSite): QuickDraftSection[] {
   const theme = QUICK_THEMES[site.template];
@@ -378,7 +384,8 @@ export function quickDraftSections(site: ThemedQuickSite): QuickDraftSection[] {
   const ctx = quickRenderContext(site);
   const { features, hideSteps } = themedParts(theme, ctx);
   const placed = (placement: QuickFeature["placement"]): QuickDraftSection[] => features
-    .filter((feature) => feature.placement === placement).map((feature) => ({ kind: "feature", heading: feature.title }));
+    .filter((feature) => feature.placement === placement)
+    .map((feature) => ({ kind: "feature", heading: feature.title, feature: { id: feature.id, placement } }));
   return [
     { kind: "hero", heading: site.heading.replace(/\s*\n+\s*/g, " ") },
     { kind: "offer", heading: theme.section },

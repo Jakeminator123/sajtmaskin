@@ -356,6 +356,8 @@ describe("runCampaignFirstBuildPhase", () => {
       expect(isAppScaffold(base.resolvedScaffold?.id)).toBe(false);
       expect(parsedMeta.buildMethod).toBe("kostnadsfri");
       expect(parsedMeta.buildIntent).toBe("website");
+      // Its own file surface (SKISSGOLV): only this phase sets the flag.
+      expect(parsedMeta.campaignFirstBuild).toBe(true);
     });
 
     it("holds against a request that asks for an app", async () => {
@@ -372,6 +374,7 @@ describe("runCampaignFirstBuildPhase", () => {
       const parsedMeta = await phase(parseChatRequestMeta({}));
 
       expect(parsedMeta.buildMethod).toBeNull();
+      expect(parsedMeta.campaignFirstBuild).toBeUndefined();
       const base = await orchestrate(parsedMeta);
       expect(base.buildSpec.buildIntent).toBe("app");
       expect(isAppScaffold(base.resolvedScaffold?.id)).toBe(true);

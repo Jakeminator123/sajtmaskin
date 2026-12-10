@@ -7,8 +7,10 @@ import {
   buildImportedRepoContractContext,
 } from "@/lib/templates/imported-repo-contract";
 import {
+  CAMPAIGN_FIRST_BUILD_SURFACE_FILES,
   renderBuildIntentBlock,
   renderF2ContractBlock,
+  renderFileSurfaceBudgetBlock,
   renderImportedRepoBlock,
   renderPreGenerationContractsBlock,
   renderTier3IntegrationBlock,
@@ -431,5 +433,41 @@ describe("renderBuildIntentBlock follows the generation stage (D18)", () => {
       "- Full Next.js runtime is available: Server Actions, API routes, middleware, and any npm package. Use them when the app needs real data flow.",
     );
     expect(render("website", f3BuildSpec)).toBe(render("website", { stage: "design" } as BuildSpec));
+  });
+});
+
+describe("renderFileSurfaceBudgetBlock", () => {
+  const spec = (buildIntent: BuildSpec["buildIntent"], generationMode: BuildSpec["generationMode"] = "init") =>
+    ({ buildIntent, generationMode, stage: "design" }) as BuildSpec;
+  // The block as every build had it before SKISSGOLV: other builds keep it byte for byte.
+  const before = (files: number, routes: number, scaffold = "landing-page") => [
+    "## File Surface Budget",
+    "",
+    `- **Generated surface budget:** aim for <= ${files} app-surface files for this generation (${routes} route${routes === 1 ? "" : "s"}, scaffold: ${scaffold}).`,
+    "- Prefer route files plus 3-5 focused components. Do not split every section into its own file.",
+    "- Do not emit scaffold-owned files, placeholder API routes, icons, config files, or duplicated theme/layout files unless explicitly required by the user.",
+    "- `finalProjectFiles` may be higher after scaffold/finalize materialization; keep your own generated surface small.",
+    "",
+  ];
+
+  it("keeps every other build's surface byte for byte: free text, follow-ups, repairs and apps", () => {
+    expect(renderFileSurfaceBudgetBlock({ buildSpec: spec("website"), routeCount: 1, scaffoldId: "landing-page" })).toEqual(before(8, 1));
+    expect(renderFileSurfaceBudgetBlock({ buildSpec: spec("website"), routeCount: 3, scaffoldId: "landing-page" })).toEqual(before(12, 3));
+    expect(renderFileSurfaceBudgetBlock({ buildSpec: spec("app"), routeCount: 1, scaffoldId: "landing-page" })).toEqual(before(14, 1));
+    // A follow-up (and a repair, which runs as one) never gets the campaign's surface, even with the flag.
+    expect(renderFileSurfaceBudgetBlock({ buildSpec: spec("website", "followUp"), routeCount: 1, scaffoldId: "landing-page", campaignFirstBuild: true }))
+      .toEqual(before(8, 1));
+    expect(renderFileSurfaceBudgetBlock({ buildSpec: spec("website"), routeCount: 1, scaffoldId: "landing-page", campaignFirstBuild: false }))
+      .toEqual(before(8, 1));
+  });
+
+  it("gives the campaign's first build a larger surface, one component per main section", () => {
+    const block = renderFileSurfaceBudgetBlock({ buildSpec: spec("website"), routeCount: 1, scaffoldId: "landing-page", campaignFirstBuild: true });
+    expect(CAMPAIGN_FIRST_BUILD_SURFACE_FILES).toBe(20);
+    expect(block[0]).toBe("## File Surface Budget");
+    expect(block.join("\n")).toContain("aim for <= 20 app-surface files for this generation (1 route, scaffold: landing-page).");
+    expect(block.join("\n")).toContain("one focused component per main section of the start page");
+    expect(block.join("\n")).not.toContain("3-5 focused components");
+    expect(block.join("\n")).not.toContain("keep your own generated surface small");
   });
 });

@@ -43,70 +43,84 @@ type CatalogEntry = {
 
 const NO_INVENTION = "Never invent company-specific facts; where the company must fill something in, show a clearly marked placeholder.";
 
+/**
+ * Each part's instruction says what the section is built of (ägarbeslut
+ * 2026-12-10, SKISSGOLV: far deeper than the sketch): a component with real
+ * structure, never one or two sentences. The depth comes from structure and
+ * function; each part's rule against invented facts stands as before.
+ */
 const CATALOG = {
   start: {
     label: "Startsida",
-    hint: "A hero that says in one glance what the company does and where, with the primary call to action.",
+    hint: "A hero that says in one glance what the company does and where, with the primary call to action and a quieter second action, and below it a row of three or four short facts from the register or the company's answers (trade, place, registration year).",
   },
   tjanster: {
     label: "Tjänster",
-    hint: `A services section with one item per registered activity, each described in one or two plain sentences. ${NO_INVENTION}`,
+    hint: `A services section with one card per registered activity (each offer the draft shows). Each card has a title, two or three sentences and a list of what such a job usually includes that opens on a click, marked as an example the company adjusts. ${NO_INVENTION}`,
   },
   utbud: {
     label: "Meny och utbud",
-    hint: "A menu or offer section with clearly marked placeholders for items and prices. Never invent dishes, products or prices.",
+    hint: "A menu or offer section grouped into categories the visitor switches between (tabs or a filter), with clearly marked placeholders for items and prices. Never invent dishes, products or prices.",
   },
   sortiment: {
     label: "Sortiment",
-    hint: "A product range section grouped by category, with clearly marked placeholders for products and photos. Never invent products, brands or prices.",
+    hint: "A product range section grouped by category, with a filter or tabs between the categories and clearly marked placeholders for products and photos. Never invent products, brands or prices.",
   },
   lediga: {
     label: "Ledigt just nu",
-    hint: "A listing section for available premises or homes, with clearly marked placeholder cards. Never invent objects, sizes or rents.",
+    hint: "A listing section for available premises or homes, with clearly marked placeholder cards (type, size and access as fields the company fills in), a filter by type and a way to ask about an object. Never invent objects, sizes or rents.",
   },
   projekt: {
     label: "Tidigare jobb",
-    hint: "A reference gallery with clearly marked placeholders where the company adds its own photos and short descriptions. Never invent projects, customers or results.",
+    hint: "A reference gallery with clearly marked placeholders where the company adds its own photos and short descriptions, in a grid with a filter by kind of job and a larger view on click. Never invent projects, customers or results.",
   },
   kunder: {
     label: "Kunder och uppdrag",
-    hint: "A section about who the company helps and typical assignments, written in general terms. Never invent customer names, logos or quotes.",
+    hint: "A section about who the company helps and typical assignments, written in general terms, as tabs or cards per kind of customer with what they usually need. Never invent customer names, logos or quotes.",
   },
   arbetssatt: {
     label: "Så arbetar vi",
-    hint: "A short process section in three or four steps, from first contact to finished delivery.",
+    hint: "A process section in four or five numbered steps, from first contact to finished delivery, shown as a timeline or stepper where each step says what happens and what the customer does. No promised times.",
   },
   offert: {
     label: "Offertförfrågan",
-    hint: "A quote request form: what the job is, where, when, and the visitor's contact details. In the design stage the form is a demo and must say so discreetly.",
+    hint: "A quote request form: what the job is (a choice of kind of job), where, when, a free-text description and the visitor's contact details, with validation and a clear confirmation, next to a checklist of what is good to have ready. In the design stage the form is a demo and must say so discreetly.",
   },
   bokning: {
     label: "Bokning",
-    hint: "A booking request section with a clear call to action and a short form. In the design stage it is a demo. Never invent times, prices or availability.",
+    hint: "A booking request section with a clear call to action and a short form with choices (what, preferred day, time of day), validation and a confirmation. In the design stage it is a demo. Never invent times, prices or availability.",
   },
   omrade: {
     label: "Var vi arbetar",
-    hint: "A service area section built on the registered place. Other towns are placeholders for the company to fill in, never stated as facts.",
+    hint: "A service area section built on the registered place, with the area shown as a list or a simple drawn map. Other towns are placeholders for the company to fill in, never stated as facts.",
   },
   hitta: {
     label: "Hitta hit och öppettider",
-    hint: "A find-us section with clearly marked placeholders for address, map and opening hours. Never invent an address or opening hours.",
+    hint: "A find-us section with clearly marked placeholders for address, map and opening hours, and practical points (parking, accessibility, how to get there) as placeholders. Never invent an address or opening hours.",
   },
   "om-oss": {
     label: "Om oss",
-    hint: `An about section built on the registered facts (industry, place, registration year), with placeholders for people and photos. ${NO_INVENTION}`,
+    hint: `An about section built on the registered facts (industry, place, registration year): a short text, a fact box with those facts, and placeholders for people and photos. ${NO_INVENTION}`,
   },
   faq: {
     label: "Vanliga frågor",
-    hint: "An FAQ with questions typical for the industry. Answers stay general and are marked for the company to adjust; no invented prices, times or guarantees.",
+    hint: "An FAQ with five to seven questions typical for the industry, in an accordion. Answers stay general and are marked for the company to adjust; no invented prices, times or guarantees.",
   },
   kontakt: {
     label: "Kontakt",
-    hint: "A contact section with clearly marked placeholders for phone, e-mail and address, and a simple contact form (a demo in the design stage).",
+    hint: "A contact section with clearly marked placeholders for phone, e-mail and address, and a contact form with a choice of subject, validation and a confirmation (a demo in the design stage).",
   },
 } as const satisfies Record<string, CatalogEntry>;
 
 type SectionId = keyof typeof CATALOG;
+
+/** A part of Alina's plan: the server's own ids. */
+export type AlinaPlanPartId = SectionId;
+
+/** The generation's instruction for a part, also where the plan of this theme lacks it (`draft-floor.ts`). */
+export function alinaPlanPartHint(id: AlinaPlanPartId): string {
+  return CATALOG[id].hint;
+}
 
 /**
  * What each part holds, in the customer's words: the description of a page
@@ -114,13 +128,13 @@ type SectionId = keyof typeof CATALOG;
  */
 const PAGE_ABOUT: Record<SectionId, string> = {
   start: "Vad företaget gör och var, med den viktigaste knappen.",
-  tjanster: "Tjänsterna, en punkt per verksamhet, med en eller två meningar var.",
+  tjanster: "Tjänsterna, ett kort per verksamhet, med vad som brukar ingå.",
   utbud: "Meny och utbud, med platser för rätter, varor och priser som ni fyller i.",
   sortiment: "Sortimentet per kategori, med platser för produkter och bilder.",
   lediga: "Lediga lokaler eller bostäder, som kort som ni fyller i.",
   projekt: "Tidigare jobb, med plats för era egna bilder och korta beskrivningar.",
   kunder: "Vilka ni hjälper och typiska uppdrag.",
-  arbetssatt: "Så arbetar ni, i tre eller fyra steg från första kontakt till färdigt jobb.",
+  arbetssatt: "Så arbetar ni, steg för steg från första kontakt till färdigt jobb.",
   offert: "Ett formulär för offertförfrågan: vad jobbet gäller, var, när och kontaktuppgifter.",
   bokning: "Bokning, med en tydlig knapp och ett kort formulär.",
   omrade: "Orterna ni arbetar på, med den registrerade orten som utgångspunkt.",
@@ -322,12 +336,12 @@ export function alinaPlanPagesLine(chosenCount: number, onePage = false): string
  * The choice travels as `start.onePage` and reaches the build as the builder's
  * own strict page count, `pageCountHint` 1 (`campaign-first-build-phase.ts`).
  */
-export const ALINA_ONE_PAGE_LABEL = "Bara en sida, som utkastet";
+export const ALINA_ONE_PAGE_LABEL = "Bara en sida, som skissen";
 export const ALINA_ONE_PAGE_HINT = ALINA_PLAN_PAGE_LIMIT === 1
-  ? "Annars bygger Alina också en sida, med utkastet som inspiration, plus de sidor en funktion kräver, och sparar förslag på fler sidor."
-  : `Annars bygger Alina upp till ${PAGE_LIMIT_WORD} sidor, plus de sidor en funktion kräver, och använder utkastet som inspiration.`;
+  ? "Annars bygger Alina också en sida, med skissen som inspiration, plus de sidor en funktion kräver, och sparar förslag på fler sidor."
+  : `Annars bygger Alina upp till ${PAGE_LIMIT_WORD} sidor, plus de sidor en funktion kräver, och använder skissen som inspiration.`;
 /** What the plan says when the visitor has ticked one page. */
-export const ALINA_ONE_PAGE_PLAN_LINE = "Första bygget gör en sida, som utkastet. Alla delar blir avsnitt på den, och ni kan göra dem till egna sidor efteråt. Kräver en funktion en egen sida, till exempel inloggning, byggs den också.";
+export const ALINA_ONE_PAGE_PLAN_LINE = "Första bygget gör en sida, som skissen. Alla delar blir avsnitt på den, och ni kan göra dem till egna sidor efteråt. Kräver en funktion en egen sida, till exempel inloggning, byggs den också.";
 
 /**
  * Alina's line above the plan. It says why a section is in when the visitor's

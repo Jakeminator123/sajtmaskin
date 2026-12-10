@@ -241,6 +241,7 @@ export function buildDynamicContext(options: DynamicContextOptions): BuildDynami
       buildSpec,
       routeCount: routePlan?.routes?.length ?? 1,
       scaffoldId: resolvedScaffold?.id ?? null,
+      ...(options.campaignFirstBuild && !isFollowUp && { campaignFirstBuild: true }),
     }),
   );
   if (options.variantChangeRequested) {

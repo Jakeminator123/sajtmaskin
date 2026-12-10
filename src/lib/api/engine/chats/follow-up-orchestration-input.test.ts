@@ -253,6 +253,25 @@ describe("buildFollowUpOrchestrationInput — plan/codegen parity", () => {
     expect(Object.prototype.hasOwnProperty.call(codegenInput, "persistedVariantId")).toBe(false);
   });
 
+  it.each(["plan", "codegen"] as const)(
+    "forwards the campaign's first-build flag on %s mode only without a version base",
+    (mode) => {
+      const parsedMeta = { ...followUpMeta(), campaignFirstBuild: true as const };
+      const first = buildFollowUpOrchestrationInput(
+        baseParams({ mode, parsedMeta, hasFollowUpBase: false, previousFilesCount: 0 }),
+      );
+      expect(first.campaignFirstBuild).toBe(true);
+
+      const followUp = buildFollowUpOrchestrationInput(baseParams({ mode, parsedMeta }));
+      expect(Object.prototype.hasOwnProperty.call(followUp, "campaignFirstBuild")).toBe(false);
+
+      const plain = buildFollowUpOrchestrationInput(
+        baseParams({ mode, hasFollowUpBase: false, previousFilesCount: 0 }),
+      );
+      expect(Object.prototype.hasOwnProperty.call(plain, "campaignFirstBuild")).toBe(false);
+    },
+  );
+
   it("plan and codegen agree on dossier capability bridge fields", () => {
     const detection = detectedCapabilityFixture();
     const planInput = buildFollowUpOrchestrationInput(

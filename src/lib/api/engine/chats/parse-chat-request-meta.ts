@@ -92,6 +92,12 @@ export interface ParsedChatRequestMeta {
    * draft's picture for the code generation, `null` when it could not be made.
    */
   campaignDraftLead?: { image: RequestAttachment | null };
+  /**
+   * Set internally by the campaign's first-build phase, whatever the style,
+   * never parsed from the request: the build's file surface is the campaign's
+   * own (`renderFileSurfaceBudgetBlock`, SKISSGOLV).
+   */
+  campaignFirstBuild?: true;
   designThemePreset: string | null;
   promptAssistModel: string | null;
   promptAssistDeep: boolean | null;

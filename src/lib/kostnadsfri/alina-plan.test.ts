@@ -12,8 +12,10 @@ import {
   alinaPlanLabels,
   alinaPlanLine,
   alinaPlanPagesLine,
+  alinaPlanPartHint,
   buildAlinaPlan,
   normalizeAlinaPlan,
+  type AlinaPlanPartId,
 } from "./alina-plan";
 import { prepareQuickSite } from "./quick-site";
 import { QUICK_THEME_IDS, QUICK_THEMES, isQuickThemeId } from "./quick-site-themes";
@@ -153,15 +155,49 @@ describe("the plan's text", () => {
   });
 
   it("promises one page when the visitor ticked it, and names the Auto ceiling in the tick's hint", () => {
-    expect(ALINA_ONE_PAGE_LABEL).toBe("Bara en sida, som utkastet");
-    expect(ALINA_ONE_PAGE_HINT).toBe("Annars bygger Alina också en sida, med utkastet som inspiration, plus de sidor en funktion kräver, och sparar förslag på fler sidor.");
+    // Ägarbeslut 2026-12-10 (#2173): the page before the build is «skissen» in the customer's words.
+    expect(ALINA_ONE_PAGE_LABEL).toBe("Bara en sida, som skissen");
+    expect(ALINA_ONE_PAGE_HINT).toBe("Annars bygger Alina också en sida, med skissen som inspiration, plus de sidor en funktion kräver, och sparar förslag på fler sidor.");
     // Ticked: the one-page line replaces the ceiling line, also for few parts.
     expect(alinaPlanLine(bygg, [], undefined, true)).toContain(ALINA_ONE_PAGE_PLAN_LINE);
     expect(alinaPlanLine(bygg, [], undefined, true)).not.toContain("Första bygget gör startsidan.");
     expect(alinaPlanPagesLine(2, true)).toBe(ALINA_ONE_PAGE_PLAN_LINE);
-    expect(alinaPlanLine(bygg, [], ["start", "kontakt"], true)).toContain("Första bygget gör en sida, som utkastet.");
+    expect(alinaPlanLine(bygg, [], ["start", "kontakt"], true)).toContain("Första bygget gör en sida, som skissen.");
     // Unticked: as before.
     expect(alinaPlanLine(bygg, [])).not.toContain("gör en sida");
+  });
+
+  it("asks for real structure in every part, never one or two sentences (SKISSGOLV)", () => {
+    const every = buildAlinaPlan({ template: "bygg" }).map((part) => part.id)
+      .concat(["utbud", "sortiment", "lediga", "kunder", "arbetssatt", "bokning", "hitta"]) as AlinaPlanPartId[];
+    for (const id of every) {
+      const hint = alinaPlanPartHint(id);
+      expect(hint, id).not.toMatch(/one or two (plain )?sentences|short process/);
+      expect(hint.length, id).toBeGreaterThan(120);
+    }
+    expect(alinaPlanPartHint("tjanster")).toContain("opens on a click");
+    expect(alinaPlanPartHint("arbetssatt")).toContain("four or five numbered steps");
+    expect(alinaPlanPartHint("offert")).toContain("with validation and a clear confirmation");
+    expect(alinaPlanPartHint("faq")).toContain("in an accordion");
+  });
+
+  it("keeps each part's rule against invented facts word for word", () => {
+    const rules: Array<[AlinaPlanPartId, string]> = [
+      ["tjanster", "Never invent company-specific facts; where the company must fill something in, show a clearly marked placeholder."],
+      ["om-oss", "Never invent company-specific facts; where the company must fill something in, show a clearly marked placeholder."],
+      ["utbud", "Never invent dishes, products or prices."],
+      ["sortiment", "Never invent products, brands or prices."],
+      ["lediga", "Never invent objects, sizes or rents."],
+      ["projekt", "Never invent projects, customers or results."],
+      ["kunder", "Never invent customer names, logos or quotes."],
+      ["bokning", "Never invent times, prices or availability."],
+      ["omrade", "Other towns are placeholders for the company to fill in, never stated as facts."],
+      ["hitta", "Never invent an address or opening hours."],
+      ["faq", "Answers stay general and are marked for the company to adjust; no invented prices, times or guarantees."],
+      ["offert", "In the design stage the form is a demo and must say so discreetly."],
+      ["kontakt", "clearly marked placeholders for phone, e-mail and address"],
+    ];
+    for (const [id, rule] of rules) expect(alinaPlanPartHint(id), id).toContain(rule);
   });
 
   it("drops a stored choice whole when it names a section the plan no longer has", () => {

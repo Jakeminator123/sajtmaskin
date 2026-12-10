@@ -11,8 +11,6 @@ import { describe, expect, it } from "vitest";
  * `draft` och äldre ord, bara text som kan nå kunden prövas.
  *
  * Undantag, uttryckligen:
- * - `alina-plan.ts` («Bara en sida, som utkastet» och raden under den) ändras av
- *   den öppna PR #2165 och tas efter den.
  * - `campaign-first-build.ts`, `campaign-first-build-phase.ts` och Alinas
  *   kontext i `server-context.ts` läses av modellen, inte av kunden.
  * - `src/app/api/openclaw/chat/route.ts` («Ditt utkast finns kvar» om kundens
@@ -31,6 +29,8 @@ const MAIL_LINK_CUSTOMER_TEXT_FILES = [
   "src/app/q/[token]/route.ts",
   "src/lib/kostnadsfri/alina-questions.ts",
   "src/lib/kostnadsfri/alina-start-prompt.ts",
+  // «Bara en sida, som skissen» och raderna under den (SKISSGOLV, efter #2165).
+  "src/lib/kostnadsfri/alina-plan.ts",
   "src/lib/kostnadsfri/alina-build-guide.ts",
   "src/lib/kostnadsfri/alina-build-voice.ts",
   "src/lib/kostnadsfri/draft-version.ts",

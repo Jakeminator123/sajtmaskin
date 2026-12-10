@@ -329,14 +329,14 @@ describe("QuickDemoPage med Alinas frågor (mejlets korta länk)", () => {
 
     // En sida: rutan är urkryssad från början (byggarens Auto), och ett kryss ändrar planens löfte.
     // Förklaringen läses upp en gång, som beskrivning, inte också som en del av namnet.
-    const onePage = within(panel).getByRole("checkbox", { name: "Bara en sida, som utkastet" }) as HTMLInputElement;
-    expect(document.getElementById(onePage.getAttribute("aria-describedby") ?? "")?.textContent).toBe("Annars bygger Alina också en sida, med utkastet som inspiration, plus de sidor en funktion kräver, och sparar förslag på fler sidor.");
+    const onePage = within(panel).getByRole("checkbox", { name: "Bara en sida, som skissen" }) as HTMLInputElement;
+    expect(document.getElementById(onePage.getAttribute("aria-describedby") ?? "")?.textContent).toBe("Annars bygger Alina också en sida, med skissen som inspiration, plus de sidor en funktion kräver, och sparar förslag på fler sidor.");
     expect(onePage.checked).toBe(false);
-    expect(sideOf(panel, "blueprint").textContent).toContain("Annars bygger Alina också en sida, med utkastet som inspiration, plus de sidor en funktion kräver, och sparar förslag på fler sidor.");
+    expect(sideOf(panel, "blueprint").textContent).toContain("Annars bygger Alina också en sida, med skissen som inspiration, plus de sidor en funktion kräver, och sparar förslag på fler sidor.");
     expect(sideOf(panel, "blueprint").textContent).not.toContain("Första bygget gör en sida");
     fireEvent.click(onePage);
     expect(onePage.checked).toBe(true);
-    expect(sideOf(panel, "blueprint").textContent).toContain("Första bygget gör en sida, som utkastet.");
+    expect(sideOf(panel, "blueprint").textContent).toContain("Första bygget gör en sida, som skissen.");
 
     expect(screen.queryByTestId("alina-handoff")).toBeNull();
     fireEvent.click(build);
@@ -467,7 +467,7 @@ describe("QuickDemoPage med Alinas frågor (mejlets korta länk)", () => {
     render(<QuickDemoPage {...mailProps} />);
     await screen.findByRole("heading", { name: alina.questions[0].prompt });
     const panel = () => screen.getByRole("complementary", { name: "Alina, Sajtmaskins sajtagent" });
-    const onePage = () => within(panel()).getByRole("checkbox", { name: /Bara en sida, som utkastet/ }) as HTMLInputElement;
+    const onePage = () => within(panel()).getByRole("checkbox", { name: /Bara en sida, som skissen/ }) as HTMLInputElement;
     fireEvent.click(onePage());
     expect(onePage().checked).toBe(true);
 

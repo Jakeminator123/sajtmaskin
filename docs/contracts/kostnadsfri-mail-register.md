@@ -184,20 +184,40 @@ Det står i kundens första meddelande («Stil: …»), blir byggets
 underlaget. Utan val («Som skissen») är utkastet förlagan för utseendet
 (`campaignDraftLeads`): underlaget beskriver dess färger, typsnitt (med
 närmaste webbtypsnitt), toppens upplägg, sektionernas ordning med rubriker och
-bilder. Regeln delar upp ansvaret (ägarbeslut 2026-12-10): UTSEENDET följer
-utkastet där kundens svar och valda delar inte säger annat; DJUPET följer
-katalogens mall och briefen, så sajten blir betydligt mer genomarbetad än
-utkastet; vid krock vinner utkastet om utseende och mallen om uppbyggnad. De
-valda delarna avgör vilka delar som finns och deras ordning. Kodgenereringen
+bilder. UTSEENDET följer skissen där kundens svar inte säger annat; mallens
+kodutdrag får forma komponenterna i sektionerna; vid krock vinner skissen om
+utseende, sektioner och ordning. Kodgenereringen
 får då också mejlets bild av utkastets första skärm (760×600, samma bild som
 mejlet, `renderQuickDraftJpeg`) som referensbild, inbäddad som data och märkt
 «do not embed». Mallen ur katalogen väljs som vanligt och dess kodutdrag går
 med, men inte mallens bild och inte utdraget med globala stilar
 (`subordinateTemplateToCampaignDraft`). Med en vald
-stil leder stilen, utkastets sektionsordning behålls där delarna tillåter, och
-ingen utkastbild skickas. Stilen visas inte när ingen fri ändring finns kvar,
+stil leder stilen utseendet, ingen skissbild skickas, och skissens sektioner
+och ordning gäller ändå (golvet nedan). Stilen visas inte när ingen fri ändring finns kvar,
 eftersom inget bygge då startar. Källa: `src/lib/kostnadsfri/alina-style.ts`
 och `src/lib/kostnadsfri/campaign-first-build.ts`.
+
+Skissen är golvet för startsidan (ägarbeslut 2026-12-10: «Även då ska skissen
+vara just en skiss. Den sajt som byggs ska likna den mycket, men vara betydligt
+mer avancerad och djupgående än skissen.»). Underlaget räknar upp startsidans
+sektioner i skissens ordning, oavsett stil: varje sektion i skissen blir kvar,
+utom den vars del kunden kryssade ur på kuben (en del som var förvald men inte
+valdes; underlaget nämner de urkryssade delarna). Valda delar som skissen
+saknar blir egna sektioner där de hör hemma (efter erbjudandet, arbetssättet,
+platsen eller före kontakten). Kopplingen mellan skissens sektion och planens
+del är en fast tabell per tema i kod, utan ordlistor och utan textmatchning
+(`src/lib/kostnadsfri/draft-floor.ts`). Bygget lägger till minst tre sektioner
+utöver skissens (valda delar som skissen saknar räknas in) och minst två
+interaktiva delar utöver kontaktformuläret, och startsidan bär minst 400 ord.
+Varje sektion får rubrik, inledning och en egen komponent med verklig
+uppbyggnad, och varje dels instruktion säger vilken. Djupet kommer från
+uppbyggnad och funktion, aldrig från påhittade uppgifter: reglerna mot
+påhittade fakta står kvar ordagrant, och en saknad uppgift blir en tydligt
+märkt platshållare eller text som är sann utan företagsuppgifter. Första
+bygget i kampanjen får en egen filyta, cirka 20 filer
+(`CAMPAIGN_FIRST_BUILD_SURFACE_FILES`, `parsedMeta.campaignFirstBuild` som
+bara fasen sätter); alla andra byggen, uppföljningar och reparationer har
+dagens filyta.
 
 Utkastets utseende (arbetslistans rad 11, steg 1): ett tema-utkast har sex
 utseenden, tre layouter (ljus, mörk, bred) gånger temats två färgsättningar.
@@ -286,7 +306,7 @@ så att ingen vald del faller bort. Varje vald del utom startsidan sparas som
 sidförslag med planens svenska namn och beskrivning (`alinaPlanPageTopics`,
 `parsedMeta.pageTopics`). Inget sidantal skickas, så scaffoldens obligatoriska
 sidor (till exempel `/login`) läggs ovanpå den enda sidan.
-Under delarna finns rutan «Bara en sida, som utkastet» (2026-12-10, Jakobs idé
+Under delarna finns rutan «Bara en sida, som skissen» (2026-12-10, Jakobs idé
 med koordinatorns förval): urkryssad gäller första byggets standard. Ikryssad skickas
 `start.onePage: true`, sparas i `extra_data.quickStart.onePage` och når första
 bygget som byggarens eget strikta sidantal 1 (`pageCountHint`), med ruttplanens
