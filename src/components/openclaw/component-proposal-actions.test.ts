@@ -217,6 +217,25 @@ describe("acceptComponentProposalItem", () => {
     expect(options.buildOrder.registryReference).toMatchObject({ route: "/priser", placement: { mode: "after", anchor: "Hero" } });
   });
 
+  it("reports the builder's acceptance before the build is over, and a later failure as a failed build", async () => {
+    let accepted = false;
+    const sendMessage = vi.fn(async (_text: string, options?: { onTurnAccepted?: () => void }) => {
+      options?.onTurnAccepted?.();
+      expect(accepted).toBe(true);
+      return { status: "failed", message: "tidsgräns" } as const;
+    });
+    registerBuilderBridge({
+      getChatId: () => "chat_1", getActiveVersionId: () => "v1", canSend: () => true,
+      sendMessage, cancelGeneration: vi.fn(),
+    });
+    const result = await acceptComponentProposalItem({
+      proposal: { ...proposal, items: [reference] }, item: reference, route: "/priser", base,
+      target: { chatId: "chat_1", versionId: "v1" }, order: null, customerRequest: "Visa prisalternativ",
+      onAccepted: () => { accepted = true; },
+    });
+    expect(result).toEqual({ ok: false, error: "Bygget misslyckades: tidsgräns" });
+  });
+
   it("keeps the exact install for an untouched replacement and binds it to the chosen page", async () => {
     const sendMessage = bridge();
     const placed: ComponentProposal = { ...proposal, route: "/", placement: { mode: "replace", anchor: "Våra paket" } };

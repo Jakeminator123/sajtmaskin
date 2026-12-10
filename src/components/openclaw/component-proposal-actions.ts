@@ -209,6 +209,11 @@ export async function acceptComponentProposalItem(input: {
   order: AgentBuildOrder | null;
   customerRequest: string;
   isCancelled?: () => boolean;
+  /**
+   * Buildern har tagit emot valet och börjat bygga. Löftet löser först när
+   * hela bygget är över, så en yta som väntar på det låser sig i minuter.
+   */
+  onAccepted?: () => void;
 }): Promise<{ ok: true } | { ok: false; error: string }> {
   const { proposal, item, route, base, target } = input;
   const identity = {
@@ -256,12 +261,17 @@ export async function acceptComponentProposalItem(input: {
     buildOrder = { ...identity, originalCustomerPrompt: prompt, registryReference: reference.data };
   }
 
+  let accepted = false;
   const result = await sendViaBuilderBridge(prompt, {
     expectedTarget: target,
     buildOrder,
     isCancelled: input.isCancelled,
     carrySourceImages: false,
+    onAccepted: () => {
+      accepted = true;
+      input.onAccepted?.();
+    },
   });
-  const rejection = result.ok ? describeRejectedOutcome(result.outcome) : result.error;
+  const rejection = result.ok ? describeRejectedOutcome(result.outcome, accepted) : result.error;
   return rejection ? { ok: false, error: rejection } : { ok: true };
 }

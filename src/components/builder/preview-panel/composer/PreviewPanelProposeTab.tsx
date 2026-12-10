@@ -109,6 +109,8 @@ export function PreviewPanelProposeTab({ disabled, currentRoute }: PreviewPanelP
   const [pendingItemId, setPendingItemId] = useState<string | null>(null);
   const [acceptError, setAcceptError] = useState<string | null>(null);
   const abortRef = useRef<AbortController | null>(null);
+  // Synkront lås: ett dubbelklick hinner före nästa rendering.
+  const sendingRef = useRef(false);
 
   useEffect(() => () => abortRef.current?.abort(), []);
 
@@ -155,9 +157,21 @@ export function PreviewPanelProposeTab({ disabled, currentRoute }: PreviewPanelP
   };
 
   const accept = async (item: ComponentProposalItem, adjustments: ComponentProposalAdjustments) => {
-    if (!loaded || pendingItemId) return;
+    if (!loaded || sendingRef.current) return;
+    sendingRef.current = true;
     setPendingItemId(item.id);
     setAcceptError(null);
+    let accepted = false;
+    // Ytan släpps när buildern har tagit emot valet, inte när bygget är klart
+    // minuter senare. Därefter rör utskicket inte ett nytt förslag i fliken.
+    const markSent = () => {
+      accepted = true;
+      sendingRef.current = false;
+      setPendingItemId(null);
+      setOpen(false);
+      setLoaded(null);
+      setStatus("Blockvalet skickades till byggmotorn.");
+    };
     try {
       const result = await acceptComponentProposalItem({
         proposal: loaded.proposal,
@@ -168,16 +182,23 @@ export function PreviewPanelProposeTab({ disabled, currentRoute }: PreviewPanelP
         target: loaded.target,
         order: null,
         customerRequest: loaded.customerRequest,
+        onAccepted: markSent,
       });
-      if (result.ok) {
-        setOpen(false);
-        setLoaded(null);
-        setStatus("Blockvalet skickades till byggmotorn.");
+      if (accepted) {
+        // Bygget startade men avbröts eller misslyckades; byggloggen äger resten.
+        if (!result.ok) setStatus(result.error);
+      } else if (result.ok) {
+        markSent();
       } else {
+        // Ytan kan ha stängts under utskicket: öppna den med beskedet så valet går att göra om.
         setAcceptError(result.error);
+        setOpen(true);
       }
     } finally {
-      setPendingItemId(null);
+      if (!accepted) {
+        sendingRef.current = false;
+        setPendingItemId(null);
+      }
     }
   };
 
@@ -221,7 +242,8 @@ export function PreviewPanelProposeTab({ disabled, currentRoute }: PreviewPanelP
     );
   }
 
-  const busy = Boolean(disabled) || loading !== null;
+  // Under utskicket (sekunder) väntar chippen, så ett nej hör till förslaget som skickades.
+  const busy = Boolean(disabled) || loading !== null || pendingItemId !== null;
   return (
     <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto px-3 py-3">
       <div>
@@ -276,6 +298,8 @@ export function PreviewPanelProposeTab({ disabled, currentRoute }: PreviewPanelP
 
       {loading !== null ? (
         <p role="status" className="text-[11px] text-zinc-500">Hämtar blockförslag…</p>
+      ) : pendingItemId && !open ? (
+        <p role="status" className="text-[11px] text-zinc-500">Skickar blockvalet till byggmotorn…</p>
       ) : status ? (
         <p role="status" className="text-[11px] leading-snug text-zinc-400">{status}</p>
       ) : null}
@@ -284,8 +308,9 @@ export function PreviewPanelProposeTab({ disabled, currentRoute }: PreviewPanelP
         <ComponentProposalSurface
           open={open}
           onOpenChange={(next) => {
-            if (pendingItemId) return;
             if (next) setOpen(true);
+            // Under utskicket stängs bara ytan: valet är på väg, och ett nej öppnar den igen.
+            else if (pendingItemId) setOpen(false);
             else decline();
           }}
           proposal={loaded.proposal}

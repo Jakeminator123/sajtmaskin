@@ -8,6 +8,7 @@ import {
   type BuilderBridge,
 } from "@/lib/openclaw/builder-bridge";
 import { componentProposalIdSchema, registryReferenceCustomerOrder } from "@/lib/openclaw/component-proposal";
+import type { MessageOptions, SendMessageOutcome } from "@/lib/hooks/chat/types";
 import { PreviewPanelProposeTab, SECTION_NEEDS } from "./PreviewPanelProposeTab";
 
 const agent = vi.hoisted(() => ({ current: null as null | { available: boolean; send: ReturnType<typeof vi.fn> } }));
@@ -121,6 +122,71 @@ describe("PreviewPanelProposeTab", () => {
       }),
     );
     expect((await screen.findByRole("status")).textContent).toBe("Blockvalet skickades till byggmotorn.");
+  });
+
+  describe("Välj block under bygget", () => {
+    /** En brygga vars bygge pågår tills testet släpper det. */
+    function deferredBridge(acceptTurn: boolean) {
+      let finish: (outcome: SendMessageOutcome) => void = () => {};
+      const bridge = makeBridge();
+      const sendMessage = vi.fn((_text: string, options?: MessageOptions) => {
+        if (acceptTurn) options?.onTurnAccepted?.();
+        return new Promise<SendMessageOutcome>((resolve) => { finish = resolve; });
+      });
+      registerBuilderBridge({ ...bridge, sendMessage });
+      return { sendMessage, finish: (outcome: SendMessageOutcome) => act(() => finish(outcome)) };
+    }
+
+    async function openSurface() {
+      stubProposalFetch();
+      render(<PreviewPanelProposeTab />);
+      fireEvent.click(screen.getByRole("button", { name: "Priser" }));
+      return screen.findByRole("dialog");
+    }
+
+    it("släpper ytan när buildern tagit emot valet, inte när bygget är klart", async () => {
+      const { finish } = deferredBridge(true);
+      const dialog = await openSurface();
+      fireEvent.click(within(dialog).getByRole("button", { name: "Lägg in det här" }));
+
+      await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+      expect(screen.getByRole("status").textContent).toBe("Blockvalet skickades till byggmotorn.");
+      expect((screen.getByRole("button", { name: "Priser" }) as HTMLButtonElement).disabled).toBe(false);
+
+      await finish({ status: "failed", message: "tidsgräns" });
+      expect(screen.getByRole("status").textContent).toBe("Bygget misslyckades: tidsgräns");
+    });
+
+    it("ett nekat val går att göra om och säger vad som hände, även om ytan stängdes under utskicket", async () => {
+      const { sendMessage, finish } = deferredBridge(false);
+      const dialog = await openSurface();
+      fireEvent.click(within(dialog).getByRole("button", { name: "Lägg in det här" }));
+      await waitFor(() => expect(sendMessage).toHaveBeenCalledTimes(1));
+
+      fireEvent.keyDown(dialog, { key: "Escape" });
+      await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+      expect(screen.getByRole("status").textContent).toBe("Skickar blockvalet till byggmotorn…");
+
+      await finish({ status: "rejected", reason: "insufficient_credits", turnRecorded: false });
+      const reopened = await screen.findByRole("dialog");
+      expect(within(reopened).getByRole("alert").textContent).toBe("Buildern tog inte emot bygget (insufficient_credits).");
+      expect((within(reopened).getByRole("button", { name: "Lägg in det här" }) as HTMLButtonElement).disabled).toBe(false);
+    });
+
+    it("ett dubbelklick skickar ett enda uppdrag", async () => {
+      const { sendMessage } = deferredBridge(false);
+      const dialog = await openSurface();
+      const button = within(dialog).getByRole("button", { name: "Lägg in det här" });
+
+      act(() => {
+        fireEvent.click(button);
+        fireEvent.click(button);
+      });
+
+      await waitFor(() => expect(sendMessage).toHaveBeenCalledTimes(1));
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      expect(sendMessage).toHaveBeenCalledTimes(1);
+    });
   });
 
   it("fritext med Alina tillgänglig går till agenten utan POST", async () => {
