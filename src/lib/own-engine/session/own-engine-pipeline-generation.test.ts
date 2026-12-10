@@ -58,7 +58,7 @@ it("starts the opening image before the code generation and hands it to the stre
   const build = input();
   createOwnEnginePipelineAndGenerationStream(build);
   expect(mocks.prefetch).toHaveBeenCalledExactlyOnceWith({
-    chatId: "c", imageGenerations: true, buildSpec, originalPrompt: "raw order",
+    chatId: "c", systemPrompt: "s", imageGenerations: true, buildSpec, originalPrompt: "raw order",
     isFollowUp: false, isRepair: false, signal: build.pipeline.abortSignal,
   });
   expect(mocks.stream.mock.calls[0][0].openingAiImageSession).toBe(session);

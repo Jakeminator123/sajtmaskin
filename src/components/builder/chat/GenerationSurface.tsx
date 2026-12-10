@@ -11,7 +11,10 @@ import {
   Wrench,
 } from "lucide-react";
 import { Streamdown } from "streamdown";
+import { Button } from "@/components/ui/button";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
+import { openDossiersPanel } from "@/lib/builder/project-env-events";
+import { hasCapabilitiesNotAddedNote } from "@/lib/gen/stream/turn-summary";
 import { cn } from "@/lib/utils";
 import { parseGenerationContent, splitTechnicalDetails } from "./generation-content";
 import {
@@ -199,6 +202,15 @@ export const GenerationSurface = memo(function GenerationSurface({
           <Streamdown components={STREAMDOWN_PLAIN_COMPONENTS} isAnimating={false}>
             {answerProse}
           </Streamdown>
+        </div>
+      )}
+      {/* D2 (plan 2026-12-08 §5.6): the receipt says no function was added;
+          the button opens the same Byggblock popover as the header. */}
+      {!isStreaming && answerProse && hasCapabilitiesNotAddedNote(answerProse) && (
+        <div className="px-4 pb-3">
+          <Button size="sm" variant="secondary" onClick={() => openDossiersPanel()}>
+            Välj block
+          </Button>
         </div>
       )}
       {actions && <div className="px-4 pb-3 empty:hidden">{actions}</div>}

@@ -300,6 +300,82 @@ describe("customer intent under matching.capabilityDetection (tolkningsplanen PR
     await tryGenerateCustomerIntent({ originalCustomerPrompt: ORIGINAL, assistModelHint: "openai/gpt-6.2-sol" });
     expect(generateObjectMock).toHaveBeenCalledOnce();
   });
+
+  // D2 (plan §5.6): why the safe default applies, reported only on `interpretation`.
+  describe("the failure reason", () => {
+    const named = (name: string) => Object.assign(new Error("Lasse 070-123 45 67"), { name });
+
+    async function fail(mode: string, error: Error) {
+      vi.stubEnv("OPENAI_API_KEY", "fake-test-key");
+      vi.stubEnv("SAJTMASKIN_MATCH_CAPABILITY_DETECTION", mode);
+      const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+      const { tryGenerateCustomerIntent } = await loadModule();
+      const intentModule = await import("./customer-intent");
+      generateObjectMock.mockImplementation(async (call: { schema: unknown }) => {
+        if (call.schema === intentModule.customerIntentV2OutputSchema) throw error;
+        return { object: V1_ANSWER, usage: USAGE };
+      });
+      const onInterpretation = vi.fn();
+      const onInterpretationFailure = vi.fn();
+      const intent = await tryGenerateCustomerIntent({
+        originalCustomerPrompt: ORIGINAL, assistModelHint: "openai/gpt-6.2-sol", onInterpretation, onInterpretationFailure,
+      });
+      warn.mockRestore();
+      return { intent, onInterpretation, onInterpretationFailure };
+    }
+
+    it.each([
+      ["TimeoutError", "timeout"],
+      ["AI_NoObjectGeneratedError", "unparsed"],
+      ["AI_TypeValidationError", "unparsed"],
+      ["AI_JSONParseError", "unparsed"],
+      ["AI_APICallError", "error"],
+      ["Error", "error"],
+    ])("reports %s as %s on interpretation", async (name, reason) => {
+      const { intent, onInterpretation, onInterpretationFailure } = await fail("interpretation", named(name));
+      expect(intent).toBeNull();
+      expect(onInterpretation).not.toHaveBeenCalled();
+      expect(onInterpretationFailure).toHaveBeenCalledExactlyOnceWith(reason);
+    });
+
+    it("never reports on keyword or shadow, whatever the v2 call does", async () => {
+      for (const mode of ["", "shadow"]) {
+        const { intent, onInterpretationFailure } = await fail(mode, named("TimeoutError"));
+        expect(intent).toEqual((await import("./customer-intent")).readCustomerIntentForPrompt(V1_ANSWER, ORIGINAL));
+        expect(onInterpretationFailure).not.toHaveBeenCalled();
+      }
+    });
+
+    it("does not report when the turn itself was aborted", async () => {
+      vi.stubEnv("OPENAI_API_KEY", "fake-test-key");
+      vi.stubEnv("SAJTMASKIN_MATCH_CAPABILITY_DETECTION", "interpretation");
+      const { tryGenerateCustomerIntent } = await loadModule();
+      const controller = new AbortController();
+      generateObjectMock.mockImplementation(async () => {
+        controller.abort();
+        throw named("AbortError");
+      });
+      const onInterpretationFailure = vi.fn();
+      await tryGenerateCustomerIntent({
+        originalCustomerPrompt: ORIGINAL, assistModelHint: "openai/gpt-6.2-sol", signal: controller.signal, onInterpretationFailure,
+      });
+      expect(onInterpretationFailure).not.toHaveBeenCalled();
+    });
+
+    it("reports nothing when the interpretation answers", async () => {
+      vi.stubEnv("OPENAI_API_KEY", "fake-test-key");
+      vi.stubEnv("SAJTMASKIN_MATCH_CAPABILITY_DETECTION", "interpretation");
+      const { tryGenerateCustomerIntent } = await loadModule();
+      generateObjectMock.mockResolvedValue({ object: V2_ANSWER, usage: USAGE });
+      const onInterpretation = vi.fn();
+      const onInterpretationFailure = vi.fn();
+      await tryGenerateCustomerIntent({
+        originalCustomerPrompt: ORIGINAL, assistModelHint: "openai/gpt-6.2-sol", onInterpretation, onInterpretationFailure,
+      });
+      expect(onInterpretation).toHaveBeenCalledExactlyOnceWith(V2_ANSWER);
+      expect(onInterpretationFailure).not.toHaveBeenCalled();
+    });
+  });
 });
 
 describe("generateSiteBriefObject expansion", () => {

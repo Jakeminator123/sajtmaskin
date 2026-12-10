@@ -5,6 +5,7 @@
  * Sources per field (the query lives in `@/lib/db/services/admin-build-foundation`):
  * - scaffold, variant, hemsida/app, byggblock: the chat's FIRST
  *   `generation_telemetry` row (the init generation).
+ * - säker standard (D2): `meta.interpretationFallback` on that row.
  * - planned pages: `routePlan` on that version's `preflight:summary` log.
  * - built pages: `page.*` files in that version's `files_json`.
  * - look, modellnivå, ingång: the chat's first `prompt_logs` row (`create_chat`,
@@ -33,6 +34,8 @@ export interface StoredBuildFoundation {
     buildSpec: unknown;
     /** `meta.selectedDossierIds`; the key is only written when something was chosen. */
     selectedDossierIds: unknown;
+    /** `meta.interpretationFallback` (`{ reason }`); written only when the safe default applied (D2). */
+    interpretationFallback: unknown;
   } | null;
   /** The chat's first prompt log; retention keeps 200 per owner, so old ones are gone. */
   firstPromptLog: {
@@ -66,6 +69,8 @@ export interface BuildFoundationRow {
   pagesDiffer: boolean;
   /** `null` = not recorded, `[]` = recorded as none. */
   blocks: string[] | null;
+  /** Why the build's functions fell to the safe default, in plain words; `null` when they did not. */
+  blocksFallback: string | null;
   modelTier: { label: string; latestOnly: boolean } | null;
   entry: string | null;
 }
@@ -139,6 +144,23 @@ function readBlocks(telemetry: StoredBuildFoundation["telemetry"]): string[] | n
   return null;
 }
 
+const FALLBACK_REASON_LABEL: Record<string, string> = {
+  timeout: "tidsgränsen",
+  error: "ett fel",
+  unparsed: "ett oläsbart svar",
+};
+
+/**
+ * Plan 2026-12-08 §5.6, D2: the interpretation did not answer, so the build
+ * selected no functions of its own (only clicks). Written since this PR; an
+ * older row without the key says nothing either way.
+ */
+function readBlocksFallback(telemetry: StoredBuildFoundation["telemetry"]): string | null {
+  const reason = text(record(telemetry?.interpretationFallback)?.reason);
+  if (!reason) return null;
+  return `Säker standard: tolkningen svarade inte (${FALLBACK_REASON_LABEL[reason] ?? reason}), inga funktioner valdes ur texten`;
+}
+
 function readLook(row: StoredBuildFoundation): string | null {
   const log = row.firstPromptLog;
   const value = text(log?.designTheme);
@@ -187,6 +209,7 @@ export function toBuildFoundationRow(row: StoredBuildFoundation): BuildFoundatio
     missingRoutes: plannedRoutes && builtRoutes ? plannedRoutes.filter((route) => !built.has(route)) : [],
     pagesDiffer: plannedRoutes !== null && builtRoutes !== null && plannedRoutes.length !== builtRoutes.length,
     blocks: readBlocks(telemetry),
+    blocksFallback: readBlocksFallback(telemetry),
     modelTier: readModelTier(row),
     entry: readEntry(row),
   };
