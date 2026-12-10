@@ -1071,6 +1071,7 @@ export async function handleMessageStreamRequest(
             originalCustomerPrompt,
             customerIntent,
             interpretationExempt: interpretationShadow.interpretationExempt,
+            interpretationFailure: interpretationShadow.interpretationCandidate?.failure,
             metaBuildIntent,
             metaScaffoldMode,
             parsedMeta,

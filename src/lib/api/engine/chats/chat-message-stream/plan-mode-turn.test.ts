@@ -188,6 +188,21 @@ describe("runPlanModeTurn — persistering av planner-svaret", () => {
     expect(vi.mocked(buildFollowUpOrchestrationInput).mock.calls[0][0]).toMatchObject({ interpretationExempt: true });
   });
 
+  // F3 på #2163: plan-turen får bara orsaken, ingen kandidat, så loggen säger rätt orsak.
+  it("för vidare tolkningens felorsak utan kandidat, och inget utan fel", async () => {
+    const done = () => vi.mocked(createPlanModePipelineStream).mockReturnValue(
+      pipelineStream([{ event: "done", data: {} }]) as unknown as ReturnType<typeof createPlanModePipelineStream>,
+    );
+    done();
+    await (await runPlanModeTurn({ ...turnParams(), interpretationFailure: "timeout" })).text();
+    expect(vi.mocked(buildFollowUpOrchestrationInput).mock.calls[0][0]).toMatchObject({
+      interpretationCandidate: { value: null, source: "intent", failure: "timeout" },
+    });
+    done();
+    await (await runPlanModeTurn(turnParams())).text();
+    expect(vi.mocked(buildFollowUpOrchestrationInput).mock.calls[1][0]).not.toHaveProperty("interpretationCandidate");
+  });
+
   it("persisterar planner-prosan när utdatan INTE är en plan", async () => {
     const body = await runTurn([
       { event: "content", data: { text: "Bygget är klart, men previewen svarar inte." } },

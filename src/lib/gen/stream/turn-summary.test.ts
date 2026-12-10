@@ -558,6 +558,27 @@ describe("capabilities not added (D2)", () => {
     expect(count(followUp.outcomeSummary, CAPABILITIES_NOT_ADDED_NOTE.followUp)).toBe(1);
   });
 
+  // F1 on #2163: the safe default still adds a clicked block; the receipt
+  // must not say that nothing was added next to «Jag lade till byggblocket …».
+  it("never says nothing was added when the receipt names a clicked block", () => {
+    const followUp = buildTurnSummaryReceipt({
+      generationMode: "followUp", files: changed, previousFiles: previous, dossierLabels: ["Karusell"],
+      capabilitiesNotAdded: true,
+    });
+    expect(followUp.fallbackSummary).toContain("Jag lade till byggblocket Karusell.");
+    expect(count(followUp.fallbackSummary, CAPABILITIES_NOT_ADDED_NOTE.followUpWithBlocks)).toBe(1);
+    expect(count(followUp.outcomeSummary, CAPABILITIES_NOT_ADDED_NOTE.followUpWithBlocks)).toBe(1);
+    expect(followUp.fallbackSummary).not.toContain(CAPABILITIES_NOT_ADDED_NOTE.followUp);
+    expect(followUp.fallbackSummary).not.toMatch(/nya funktioner lades inte till/);
+
+    const init = buildTurnSummaryReceipt({
+      generationMode: "init", files: pages, dossierLabels: ["Karusell"], capabilitiesNotAdded: true,
+    });
+    expect(init.fallbackSummary).toContain("Den använder byggblocket Karusell.");
+    expect(count(init.fallbackSummary, CAPABILITIES_NOT_ADDED_NOTE.init)).toBe(1);
+    expect(init.fallbackSummary).not.toMatch(/lades inte till/);
+  });
+
   it("keeps the note next to the model's own explanation, once", () => {
     const receipt = buildTurnSummaryReceipt({
       generationMode: "followUp", files: changed, previousFiles: previous, capabilitiesNotAdded: true,
