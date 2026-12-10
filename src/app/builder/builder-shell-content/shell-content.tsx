@@ -794,6 +794,7 @@ export function BuilderShellContent(vm: BuilderViewModel) {
               templateInitError={vm.templateInitError}
               onRetryTemplateInit={vm.retryTemplateInit}
               hasPrefilledPrompt={Boolean(vm.initialPrompt)}
+              isOpeningChat={vm.isOpeningChat}
               onFilesSaved={vm.handleFilesSaved}
               refreshToken={vm.previewRefreshToken}
               onShadcnItemInsert={handleShadcnItemInsert}
