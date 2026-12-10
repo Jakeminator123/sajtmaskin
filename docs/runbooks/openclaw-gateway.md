@@ -202,6 +202,53 @@ Efter godkänd utrullning, jämför Render-tjänstens minne och gatewayens
 Kontrollera svaret, autentiserad readiness och Renders OOM-händelser. En
 topp mellan två mätningar kan fortfarande passera instansgränsen.
 
+### Avstängt för minnets skull
+
+Render dödade gatewayen för minnesbrist (`oomKilled`, 2 GiB) fem gånger
+2026-11-27–12-10, tre av dem kl. 03:00 UTC (1/12, 3/12, 10/12) direkt efter
+memory-cores nattjobb «dreaming». Jobbet loggade `candidates=0, applied=0`
+varje natt; kundminnet ligger i samtalstranskripten. Grundnivån växer ändå
+cirka 200 MB per dygn mellan omstarterna, och det är inte löst.
+
+`generate-config.mjs` skriver därför `plugins.entries`:
+
+| Plugin | Läge | Skäl |
+| --- | --- | --- |
+| `memory-core` | på, `dreaming.enabled: false` | Minnesplatsen behålls; bara nattjobbet stängs av (standard i 2026.10.34 är på) |
+| `openai` | på | Alla modellspår |
+| `anthropic` | på | En `OPENCLAW_MODEL_*`-överstyrning kan peka på en Anthropic-modell |
+| `device-pair` | på | Dashboard-inloggningens godkännande |
+| `browser`, `canvas`, `cua-computer`, `file-transfer`, `geolocation`, `github`, `linux-node`, `ollama`, `talk-voice`, `xai` | av | Profilen `minimal` med `session_status` ger agenterna inga av deras verktyg, ingen nod är parkopplad, ingen modell använder `ollama`/`xai`, och appen anropar bara `/health`, `/v1/models` och chattvägarna. Alinas röst går via talservern, inte `talk-voice` |
+
+Följder: dashboardens enhetslista visar ingen stad (`geolocation`) och inga
+GitHub-förhandsvisningar (`github`). Ska en `OPENCLAW_MODEL_*` någon gång peka
+på `xai/` eller `ollama/` måste pluginet först tas bort ur listan. Ändringen
+når gatewayen först när `infra/openclaw/**` releasas till `master`.
+
+### Se minnesnivån
+
+- Bootloggen: `Config written … dreaming=off, pluginsOff=…` och
+  `http server listening (N plugins: …)`. Före ändringen var N 14; väntat
+  efter är 4 (`anthropic`, `device-pair`, `memory-core`, `openai`).
+- Render → `openclaw-sajtagenten` → **Metrics → Memory** (eller Render-MCP
+  `get_metrics` med `memory`). Läs grundnivån en timme efter deploy och
+  timmedlet samma klockslag de följande dygnen.
+- Loggen `[diagnostics/memory] memory pressure: level=warning … rss=…`
+  (gränsen ligger på 1,6 GiB) är förvarningen; `level=critical` är nära taket.
+- Render → **Events**: `server_failed` med `"oomKilled"` är en krasch.
+
+### Vid nästa minneslarm
+
+1. Läs Events: tid för `oomKilled` och om en deploy låg nära.
+2. Läs loggen minuterna före: `memory pressure`, `workerCount` och vilka
+   trådar som tillkommit. Syns `dreaming promotion` har konfigurationen inte
+   nått gatewayen (kontrollera bootloggens `dreaming=off`).
+3. Jämför grundnivå och tillväxt per dygn med siffrorna ovan.
+4. Render startar om tjänsten själv efter en OOM (cirka 4 minuter, mest
+   `doctor --fix`). Större plan, planerad daglig omstart eller ändrade
+   gränser kräver ägarens beslut. `NODE_OPTIONS=--max-old-space-size` hjälper
+   inte: det mesta minnet ligger i arbetstrådar och utanför huvudtrådens heap.
+
 ## Version och uppgradering
 
 [`../../infra/openclaw/Dockerfile`](../../infra/openclaw/Dockerfile) pinnar den
