@@ -830,15 +830,16 @@ export function createOwnEngineGenerationStream(
         // in runOwnEngineStreamPostFinalize so both sides agree.
         repairPassIndex: targetVersionId ? 1 : 0,
         accumulatedThinking: accumulatedThinkingRef?.current ?? null,
-        // Builder client always runs post-check quality-gate after `done`
-        // (or after queued autofix), so finalize can safely skip duplicate
-        // warm-tsc when that lane already includes `typecheck`.
+        // Serverns efterkontroll (`runVersionPostchecks`) äger versionens enda
+        // VM-typkontroll efter `done`, så finalize hoppar över dubbel warm-tsc.
         willRunQualityGate: true,
-        // Wave 7 R2 guard: stark signal att quality-gate faktiskt är
-        // planerad. Utan denna flagga kör finalize warm-tsc ändå även om
-        // `willRunQualityGate` råkar vara true — se fast-path.ts för
-        // guard-logik. Builder-streamen är det enda callsite idag som
-        // garanterat har post-check quality-gate efter `done`.
+        // Wave 7 R2 guard: stark signal att en typkontroll nedströms faktiskt
+        // är planerad. Den gäller även med SAJTMASKIN_DISABLE_QUALITY_GATE:
+        // då kör kedjan en loggande typkontroll i bakgrunden
+        // (`runBackgroundDesignTypecheck`) i stället för RenderGate. Värdet
+        // följer därför inte flaggan: `false` skulle inte ändra F2 (warm-tsc
+        // kräver SAJTMASKIN_PRE_VM_TYPECHECK) men tvinga en andra typkontroll
+        // i F3 (`forceTsc` i fast-path.ts).
         qualityGatePlanned: true,
         ...extra,
       });

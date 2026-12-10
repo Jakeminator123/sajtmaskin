@@ -45,6 +45,9 @@ import * as errors from "@/lib/db/services/version-errors";
 import * as exported from "@/lib/gen/export/build-exportable-project";
 import * as missingEnvLog from "@/lib/integrations/log-tier3-missing-env";
 import * as gate from "../preview-quality-gate";
+import { resolveDeployTypecheckAdvisoryGate } from "@/lib/db/engine-version-lifecycle";
+import type { VersionErrorLog } from "@/lib/db/services/shared";
+import { resolveLatestGateAdvisoryChecks } from "../gate-failure-summary";
 import { INTEGRATIONS_BUILD_QUALITY_GATE_CHECKS } from "../quality-gate-checks";
 import * as tier3 from "../tier3-readiness";
 import * as f3 from "./f3-readiness";
@@ -1225,5 +1228,86 @@ describe("kvalitetsgrindens kontrakt: verifieringen kunde inte genomföras", () 
       "lane:typecheck",
       "fail@run-1:Automatic verification could not complete.",
     ]);
+  });
+});
+
+describe("avstängd via env: serverkedjans enda typkontroll i bakgrunden (F2)", () => {
+  const SKIP_LOG =
+    "log:warning:quality-gate:disabled-skip:Quality gate avstängd (SAJTMASKIN_DISABLE_QUALITY_GATE) — verify-lane hoppades över; versionen lämnas overifierad.";
+  const BG_PASSED = "log:info:quality-gate:background-typecheck:Typkontroll i bakgrunden: inga typfel.";
+  const BG_ADVISORY =
+    "log:warning:quality-gate:typecheck-advisory:Typkontroll i bakgrunden hittade typfel: previewn fungerar, men publiceringen spärras tills de är rättade.";
+  const BG_UNAVAILABLE =
+    "log:info:quality-gate:background-typecheck:Typkontroll i bakgrunden kunde inte köras (verify-lanen otillgänglig eller tidsgräns).";
+  const BG_NO_VERDICT =
+    "log:info:quality-gate:background-typecheck:Typkontroll i bakgrunden gav inget typbesked (install eller verktyg föll).";
+  const background = () => gateParams({ backgroundTypecheckWhenDisabled: true, verifyDeadlineEpochMs: NOW + 900_000 });
+  const publishGate = () =>
+    resolveDeployTypecheckAdvisoryGate({
+      version: { lifecycle_stage: "design" } as never,
+      latestGateAdvisoryChecks: resolveLatestGateAdvisoryChecks([...h.logs].reverse() as unknown as VersionErrorLog[]),
+    });
+  const STATE_WRITES = /^(verifying|pending|fail|promote|superseded|guard|stamp)/;
+
+  beforeEach(() => {
+    vi.mocked(gate.isQualityGateDisabledByEnv).mockReturnValue(true);
+  });
+
+  it("ren typkontroll: en lane-körning, en info-rad, ingen spinner, ingen promotion", async () => {
+    const result = await runGate(background());
+    expect(result.outcome.kind).toBe("disabled_by_env");
+    expect(result.verification).toStrictEqual(stopped("quality_gate_disabled", false));
+    expect(h.trace).toEqual([SKIP_LOG, "export", "lane:typecheck", BG_PASSED]);
+    expect(gate.runQualityGateOnExportable).toHaveBeenCalledTimes(1);
+    expect(h.logs[1]?.meta).toMatchObject({ background: true, passed: true, filesRevision: "rev-1" });
+    expect(publishGate()).toEqual({ allowed: true });
+  });
+
+  it("typfel: advisory-raden spärrar publiceringen med DEPLOY_TYPECHECK_ADVISORY, versionen orörd", async () => {
+    laneReturns([bad("typecheck", SEMANTIC_TSC)]);
+    const result = await runGate(background());
+    expect(result.outcome.kind).toBe("disabled_by_env");
+    expect(h.trace).toEqual([SKIP_LOG, "export", "lane:typecheck", BG_ADVISORY]);
+    expect(h.trace.some((entry) => STATE_WRITES.test(entry))).toBe(false);
+    expect(h.bus).toEqual([]);
+    expect(h.logs[1]?.meta).toMatchObject({ advisory: true, advisoryChecks: ["typecheck"], output: SEMANTIC_TSC });
+    expect(publishGate()).toMatchObject({ allowed: false, code: "DEPLOY_TYPECHECK_ADVISORY" });
+  });
+
+  it("otillgänglig verify-lane: kastar inte, inget verdikt, ingen tillståndsskrivning", async () => {
+    vi.mocked(gate.runQualityGateOnExportable).mockImplementation(async () => {
+      h.trace.push("lane:down");
+      throw new gate.QualityGateUnavailableError("host down", true);
+    });
+    const result = await runGate(background());
+    expect(result.outcome.kind).toBe("disabled_by_env");
+    expect(h.trace).toEqual([SKIP_LOG, "export", "lane:down", BG_UNAVAILABLE]);
+    expect(publishGate()).toEqual({ allowed: true });
+  });
+
+  it("install föll: inget typbesked och ingen publiceringsspärr", async () => {
+    laneReturns([bad("install", "npm ERR! 404")]);
+    await runGate(background());
+    expect(h.trace).toEqual([SKIP_LOG, "export", "lane:typecheck", BG_NO_VERDICT]);
+    expect(publishGate()).toEqual({ allowed: true });
+  });
+
+  it("verktygsfel i typecheck räknas inte som typfel", async () => {
+    laneReturns([bad("typecheck", "installed project is missing typescript", { failureKind: "tooling", repairable: false })]);
+    await runGate(background());
+    expect(h.trace).toEqual([SKIP_LOG, "export", "lane:typecheck", BG_NO_VERDICT]);
+    expect(publishGate()).toEqual({ allowed: true });
+  });
+
+  it("routen utan flaggan: ren överhoppning, ingen typkontroll", async () => {
+    await runGate(gateParams());
+    expect(gate.runQualityGateOnExportable).not.toHaveBeenCalled();
+    expect(h.trace).toEqual([SKIP_LOG]);
+  });
+
+  it("F3 påverkas inte: ReleaseGate kör sin vanliga lane en gång", async () => {
+    await runGate(gateParams({ backgroundTypecheckWhenDisabled: true, snapshot: f3Snapshot() }));
+    expect(gate.runQualityGateOnExportable).toHaveBeenCalledTimes(1);
+    expect(h.trace.slice(0, F3_PRELUDE.length)).toEqual(F3_PRELUDE);
   });
 });

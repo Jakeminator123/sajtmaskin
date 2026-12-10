@@ -470,7 +470,8 @@ export async function runVersionPostchecks(input: VersionPostchecksInput): Promi
               outcome = stop("diagnostic_only_policy", false);
             } else if (policy.postChecks.willRunQualityGate || policy.postChecks.qualityGatePlanned) {
               const gate = await runVersionQualityGateUnderLease({ chatId: input.chatId, versionId: input.versionId,
-                holderRunId: runId, snapshot, verifyDeadlineEpochMs: input.deadlineEpochMs });
+                holderRunId: runId, snapshot, verifyDeadlineEpochMs: input.deadlineEpochMs,
+                backgroundTypecheckWhenDisabled: true });
               // The HTTP projection rides along unread: `GET /api/engine/postchecks`
               // serializes this object into `results[].outcome` and that shape is
               // kept as is until its removal is decided (postchecks.test.ts).

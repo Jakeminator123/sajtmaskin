@@ -424,6 +424,30 @@ describe("ONE generation/cron postchecks core", () => {
       checks: lane === "f3_verify" ? INTEGRATIONS_BUILD_QUALITY_GATE_CHECKS : DESIGN_PREVIEW_QUALITY_GATE_CHECKS }));
     expect(repo.promoteVersion).not.toHaveBeenCalled(); expect(buildRepair.repairBuildErrorUnderLease).not.toHaveBeenCalled();
   });
+  it.each(["f2_qg", "f2_server_verify", "f3_verify"])(
+    "gate switched off: %s still gets exactly ONE typecheck and the F2 QG lane never marks verifying or promotes",
+    async lane => {
+      vi.mocked(gate.isQualityGateDisabledByEnv).mockReturnValue(true);
+      policy.postChecks.willRunQualityGate = true; policy.postChecks.qualityGatePlanned = true;
+      if (lane === "f2_server_verify") { policy.serverVerify = { run: true, reason: "policy_match" }; }
+      if (lane === "f3_verify") { target.version.lifecycle_stage = "integrations"; policy.stage = "integrations"; policy.serverVerify.run = true; }
+      const check = { check: "typecheck", passed: false, exitCode: 2, output: "app/page.tsx(1,1): error TS2322: x", durationMs: 1 };
+      vi.mocked(gate.runQualityGateOnExportable).mockResolvedValue({ results: [check], verifyLaneDurationMs: 1,
+        firstFailureCheck: "typecheck", jobStartedAt: null, jobFinishedAt: null });
+      await runVersionPostchecks(input);
+      expect(gate.runQualityGateOnExportable).toHaveBeenCalledTimes(1);
+      expect(gate.runQualityGateOnExportable).toHaveBeenCalledWith(expect.objectContaining({
+        checks: lane === "f3_verify" ? INTEGRATIONS_BUILD_QUALITY_GATE_CHECKS : DESIGN_PREVIEW_QUALITY_GATE_CHECKS }));
+      if (lane === "f2_qg") {
+        expect(repo.markVersionVerifying).not.toHaveBeenCalled();
+        expect(repo.promoteVersion).not.toHaveBeenCalled();
+        expect(repo.failVersionVerification).not.toHaveBeenCalled();
+        const rows = vi.mocked(errors.createEngineVersionErrorLogs).mock.calls.flatMap(([batch]) => batch);
+        expect(rows).toContainEqual(expect.objectContaining({ category: "quality-gate:typecheck-advisory", level: "warning",
+          meta: expect.objectContaining({ advisoryChecks: ["typecheck"], background: true }) }));
+      }
+    },
+  );
   it("QG branch: the chain outcome is the gate's stop decision plus the gate response the cron route serializes", async () => {
     policy.postChecks.willRunQualityGate = true;
     // Byte-level lock: GET /api/engine/postchecks returns this object as `results[].outcome`.

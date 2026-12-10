@@ -42,6 +42,7 @@ import {
   VerificationDeadlineExceeded,
   type VersionFilesSnapshot,
 } from "./gate-steps";
+import { runBackgroundDesignTypecheck } from "./background-typecheck";
 import { isLatestVersionForChat } from "./lease";
 import type { QualityGateAdvisories, QualityGateEvidence, QualityGateOutcome } from "./quality-gate-outcome";
 
@@ -55,6 +56,13 @@ export type QualityGateRunParams = {
   snapshot: VersionFilesSnapshot;
   gate?: "designPreview" | "integrationsBuild";
   verifyDeadlineEpochMs?: number;
+  /**
+   * Server postcheck chain only: when the F2 gate is switched off, still run
+   * ONE log-only typecheck (`runBackgroundDesignTypecheck`) so the publish
+   * lock has a verdict. The explicit `POST /quality-gate` route leaves this
+   * unset and stays a pure skip.
+   */
+  backgroundTypecheckWhenDisabled?: boolean;
 };
 
 /** Everything the phases share once the preconditions hold. */
@@ -159,7 +167,7 @@ export async function runVersionQualityGateUnderLease(params: QualityGateRunPara
   try {
     return await runGatePhases(run, integrationsBuildGate, readinessContext, () => {
       verifyLaneStarted = true;
-    });
+    }, params.backgroundTypecheckWhenDisabled === true);
   } catch (err) {
     return await classifyGateError(run, err, verifyLaneStarted);
   }
@@ -170,6 +178,7 @@ async function runGatePhases(
   integrationsBuildGate: boolean,
   readinessContext: ServerVerifyF3ReadinessContext,
   onVerifyLaneStarted: () => void,
+  backgroundTypecheckWhenDisabled = false,
 ): Promise<QualityGateOutcome> {
   const { chatId, versionId, runId, snapshot } = run;
   // Phase 2: deadline, then the env kill-switch (F2 only).
@@ -188,11 +197,18 @@ async function runGatePhases(
   // the F2 deploy gate only blocks `failed`). No `markVersionVerifying`
   // (so no ~5-7s "verifying" spinner), no promotion, no superseded
   // mutation. NEVER disables the explicit F3 integrations ReleaseGate —
-  // integrations must still typecheck+build before deploy.
+  // integrations must still typecheck+build before deploy. The server chain
+  // passes `backgroundTypecheckWhenDisabled`, so an F2 version still gets its
+  // one VM typecheck, as a log row the publish lock reads.
   if (!integrationsBuildGate && isQualityGateDisabledByEnv()) {
     // Mirror the normal path: a fileless/unreadable snapshot is still 404.
     if (!codeFiles || codeFiles.length === 0) return { kind: "no_files" };
     await persistDisabledSkipLog(run);
+    // The one F2 typecheck while the gate is off: log-only, never touches the
+    // version state, never throws. Same verify lane and deadline as the gate.
+    if (backgroundTypecheckWhenDisabled) {
+      await runBackgroundDesignTypecheck({ chatId, versionId, snapshot, verifyDeadlineEpochMs: run.verifyDeadlineEpochMs });
+    }
     return { kind: "disabled_by_env" };
   }
 
