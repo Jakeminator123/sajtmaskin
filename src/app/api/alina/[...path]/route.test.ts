@@ -1,11 +1,15 @@
+import { readFileSync } from "node:fs";
+import path from "node:path";
+import { runInNewContext } from "node:vm";
 import { NextRequest, NextResponse } from "next/server";
+import ts from "typescript";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { KostnadsfriPage } from "@/lib/db/services/shared";
 import { ALINA_CAMPAIGN_PASS_COOKIE, createAlinaCampaignPass } from "@/lib/avatar/alina-campaign-pass";
 import { alinaSpeechParts } from "@/lib/avatar/alina-speech-parts";
 import { ALINA_SPEECH_DEFAULT_CAMPAIGN_USD, alinaSpeechCostCents } from "@/lib/avatar/alina-speech-budget";
 import { buildAlinaBuildGuide, composeAlinaBuildRequest } from "@/lib/kostnadsfri/alina-build-guide";
-import { ALINA_BUILD_GUIDE_VOICE_MS, alinaBuildVoiceScript } from "@/lib/kostnadsfri/alina-build-voice";
+import { ALINA_BUILD_GUIDE_VOICE_MS, ALINA_BUILD_VOICE_DONE, alinaBuildVoiceScript } from "@/lib/kostnadsfri/alina-build-voice";
 import { buildPersonalAlinaStart } from "@/lib/kostnadsfri/alina-questions";
 import { alinaOpeningLine, alinaVoiceScript } from "@/lib/kostnadsfri/alina-voice-lines";
 import { newQuickDemo, type QuickDemo } from "@/lib/kostnadsfri/quick-access";
@@ -38,6 +42,17 @@ vi.mock("@/lib/avatar/alina-speech-budget", async (importOriginal) => ({
   peekAlinaCampaignSpeech: budget.campaignPeek,
 }));
 vi.mock("@/lib/db/services/kostnadsfri", () => ({ getKostnadsfriPageBySlug: db.page }));
+
+/** The shipped scene's own functions (`studio.js`), as `alina-scene.test.ts` runs them. */
+function sceneFunctions(...names: string[]) {
+  const source = readFileSync(path.join(process.cwd(), "public/video/alina/presenter-v2/SCEN/studio.js"), "utf8");
+  const parsed = ts.createSourceFile("studio.js", source, ts.ScriptTarget.Latest, true, ts.ScriptKind.JS);
+  return names.map((name) => {
+    const node = parsed.statements.find((statement) => ts.isFunctionDeclaration(statement) && statement.name?.text === name);
+    if (!node) throw Error(`Missing scene function: ${name}`);
+    return node.getText(parsed);
+  }).join("\n");
+}
 
 function post(body: object, route = "speech", origin = "http://localhost:3000") {
   const request = new NextRequest("http://localhost:3000/api/alina/" + route, {
@@ -361,15 +376,18 @@ describe("the campaign mail page's pass speaks only the page's script (H30 PR B)
   });
 
   it.each([
-    ["free text", { kind: "reply", text: "Köp aktier nu." }, 403],
-    ["another visitor's greeting", { kind: "reply", text: "Hej Anna, jag är Alina." }, 403],
-    ["the welcome", { kind: "welcome" }, 403],
-    ["a voice and tempo", { kind: "reply", text: "Vad ska besökarna se först?", voice: "eva", tempo: 1 }, 403],
-    ["a test name", { kind: "reply", text: "Vad ska besökarna se först?", testName: "Bo" }, 403],
-    ["MuseTalk", { kind: "reply", text: "Vad ska besökarna se först?", method: "musetalk" }, 403],
-    ["a text that is not a string", { kind: "reply", text: 42 }, 400],
-  ])("refuses %s before any charge", async (_label, body, status) => {
-    expect((await speak(body)).status).toBe(status);
+    // A line outside the script: only that line is refused (`reason: "script"`).
+    ["free text", { kind: "reply", text: "Köp aktier nu." }, 403, "script"],
+    ["another visitor's greeting", { kind: "reply", text: "Hej Anna, jag är Alina." }, 403, "script"],
+    ["the welcome", { kind: "welcome" }, 403, undefined],
+    ["a voice and tempo", { kind: "reply", text: "Vad ska besökarna se först?", voice: "eva", tempo: 1 }, 403, undefined],
+    ["a test name", { kind: "reply", text: "Vad ska besökarna se först?", testName: "Bo" }, 403, undefined],
+    ["MuseTalk", { kind: "reply", text: "Vad ska besökarna se först?", method: "musetalk" }, 403, undefined],
+    ["a text that is not a string", { kind: "reply", text: 42 }, 400, undefined],
+  ])("refuses %s before any charge", async (_label, body, status, reason) => {
+    const response = await speak(body);
+    expect(response.status).toBe(status);
+    expect((await response.json()).reason).toBe(reason);
     expect(budget.campaignCharge).not.toHaveBeenCalled();
     expect(forwardAlina).not.toHaveBeenCalled();
     expect(budget.record).not.toHaveBeenCalled();
@@ -542,7 +560,10 @@ describe("the campaign mail page's pass speaks only the page's script (H30 PR B)
       ["free text", () => "Köp aktier nu."],
     ])("refuses %s in the builder before any charge", async (_label, text) => {
       inBuilder();
-      expect((await speak({ kind: "reply", text: text() })).status).toBe(403);
+      const response = await speak({ kind: "reply", text: text() });
+      expect(response.status).toBe(403);
+      // Only this line: the page still has the guide's script (Bugbot #2096).
+      expect(await response.json()).toEqual({ error: "Alinas röst är inte tillgänglig just nu. Hon svarar som vanligt i text.", reason: "script" });
       expect(budget.campaignCharge).not.toHaveBeenCalled();
       expect(forwardAlina).not.toHaveBeenCalled();
     });
@@ -564,8 +585,43 @@ describe("the campaign mail page's pass speaks only the page's script (H30 PR B)
     ])("refuses the guide's lines %s", async (_label, setup) => {
       setup();
       const text = alinaSpeechParts(alinaBuildVoiceScript(guide())[0]!)[0]!;
-      expect((await speak({ kind: "reply", text })).status).toBe(403);
+      const response = await speak({ kind: "reply", text });
+      expect(response.status).toBe(403);
+      // No script left: no `reason: "script"`, so the scene goes back to text.
+      expect(await response.json()).toEqual({ error: "Alinas röst är inte tillgänglig just nu. Hon svarar som vanligt i text." });
       expect(budget.campaignCharge).not.toHaveBeenCalled();
+    });
+
+    it("keeps the scene after a chat reply the pass may not say: the done line is still said (Bugbot #2096)", async () => {
+      inBuilder();
+      forwardAlina.mockImplementation(async (_request, _path, body: { text: string }) =>
+        NextResponse.json({ status: "ready", text: body.text }));
+      const unavailable = vi.fn();
+      const readySpeech: Array<{ text: string }> = [];
+      // The shipped scene's request queue; this route is its only way out.
+      const scene = {
+        fetch: (_url: string, init: RequestInit) => speak(JSON.parse(String(init.body))),
+        config: { enabled: true, method: "visemes" }, connected: true, epoch: 0, readySpeech, phase: "A-IDLE",
+        editing: false, speechParts: alinaSpeechParts, el: () => ({ textContent: "" }), unavailable,
+        reportBusy: vi.fn(), showTranscript: vi.fn(), markActivity: vi.fn(), speakReady: vi.fn(),
+      };
+      const queueSpeech = runInNewContext(sceneFunctions("api", "queueSpeech") + "\nqueueSpeech;", scene) as
+        (body: { kind: string; text: string }) => Promise<boolean>;
+
+      // The builder's chat answers while the pass is valid: that reply is not in the guide's script.
+      expect(await queueSpeech({ kind: "reply", text: "Klart! Jag har byggt en första version med meny och bokning." })).toBe(false);
+      expect(budget.campaignCharge).not.toHaveBeenCalled();
+      expect(unavailable).not.toHaveBeenCalled();
+      // The card's done line comes next and is said, charged to the page.
+      expect(await queueSpeech({ kind: "reply", text: ALINA_BUILD_VOICE_DONE })).toBe(true);
+      expect(forwardAlina).toHaveBeenCalledExactlyOnceWith(expect.anything(), "/api/alina/speech",
+        { kind: "reply", text: ALINA_BUILD_VOICE_DONE, method: "visemes" }, undefined, campaign);
+      expect(readySpeech).toMatchObject([{ text: ALINA_BUILD_VOICE_DONE }]);
+      expect(unavailable).not.toHaveBeenCalled();
+      // Unchanged (H30): at the page's cap the scene goes back to text.
+      budget.campaignCharge.mockResolvedValueOnce({ ok: false, reason: "campaign_cap" });
+      expect(await queueSpeech({ kind: "reply", text: ALINA_BUILD_VOICE_DONE })).toBe(false);
+      expect(unavailable).toHaveBeenCalledOnce();
     });
 
     it("counts the window from the start that runs now, also when an earlier start was handed back", async () => {

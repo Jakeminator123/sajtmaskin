@@ -13,7 +13,7 @@ Claude-lagret är en projektion som `npm run claude:sync` skriver och
 | `.cursorignore`                                 | `permissions.deny` `Read(...)`                       | Blockerar Read/Edit/Grep och även `cat` i skalet.                                 |
 | `.cursor/permissions.json` `terminalAllowlist`  | `permissions.allow` `Bash(...)`/`PowerShell(...)`    | Samma prefixsemantik (`prefix*`).                                                 |
 | `.cursor/permissions.json` `mcpAllowlist`       | `permissions.allow` `mcp__...`                       |                                                                                   |
-| `.cursor/permissions.json` `block_instructions` | `permissions.ask` (`CLAUDE_ASK_RULES`)               | Fråga bara för `db:*` och agentkonfig (ägarbeslut 2026-11-20). Under `~/.claude` frågar bara det som kan köra kod eller läcka en nyckel: `*.json` i roten, `hooks`, `plugins`, `commands`, `skills`, `agents`, `shell-snapshots` och `ide`; text som global `CLAUDE.md`, rules och output-styles (2026-12-09) och minnet under `~/.claude/projects` (2026-12-08) frågar inte. |
+| `.cursor/permissions.json` `block_instructions` | `permissions.ask` (`CLAUDE_ASK_RULES`)               | Fråga bara för `db:*` och agentkonfig (ägarbeslut 2026-11-20). Läsande `db:`-skript står i `terminalAllowlist` och frågar aldrig; alla andra `db:*`-skript i `package.json` frågar (2026-12-10). Under `~/.claude` frågar bara det som kan köra kod eller läcka en nyckel: `*.json` i roten, `hooks`, `plugins`, `commands`, `skills`, `agents`, `shell-snapshots` och `ide`; text som global `CLAUDE.md`, rules och output-styles (2026-12-09) och minnet under `~/.claude/projects` (2026-12-08) frågar inte. |
 | `.cursor/mcp.json.example`                      | `.mcp.json`                                          | Samma servrar; OAuth via `/mcp`. `cmd`-wrappade skript startas med `node` direkt. |
 | `.cursor/hooks.json` commit-/worktree-guard     | `hooks.PreToolUse` → `.claude/hooks/shell-guard.mjs` | Adapter på varje skalanrop; deny = exit 2.                                        |
 | `.cursor/hooks.json` mcp-secret-read-guard      | `hooks.PreToolUse` → `.claude/hooks/read-guard.mjs`  | Adaptern läser filen själv; samma `decide`.                                       |
@@ -33,4 +33,6 @@ Claude-lagret är en projektion som `npm run claude:sync` skriver och
 `CLAUDE.md`, den här filen och `.claude/hooks/`. Hela `.claude/settings.json`
 genereras; fråga-regler, `env` och hookkopplingen är konstanter i
 `scripts/dev/sync-claude-config.mjs`, så en borttagen grind blir drift i CI.
+Frågan för `db:*` byggs ur `package.json` och allowlisten, så ett nytt
+`db:`-skript frågar utan en handskriven regel.
 Maskinlokala godkännanden hamnar i den gitignorerade `.claude/settings.local.json`.

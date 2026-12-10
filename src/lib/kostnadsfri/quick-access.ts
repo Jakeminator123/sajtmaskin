@@ -64,6 +64,18 @@ export function readQuickDemoForReentry(page: KostnadsfriPage, now = Date.now())
     (!isPageClosed(page) && readQuickBuilderCampaignMarker(page.extra_data) ? readStoredQuickDemo(page) : null);
 }
 
+/**
+ * The page keeps a draft that may be read (the flag is on, the company has not
+ * opted out and the owner has not closed the invitation), but its shape is not
+ * one `readStoredQuickDemo` accepts. Tells «the draft cannot be read» apart
+ * from «there is no draft to read»; both make the readers above return `null`.
+ */
+export function hasUnreadableQuickDemo(page: KostnadsfriPage): boolean {
+  if (isPageClosed(page) || !quickEnabled() || unsubscribedAtFromExtra(page.extra_data)) return false;
+  const record = (page.extra_data as { quickDemo?: unknown } | null)?.quickDemo;
+  return record !== undefined && record !== null && readStoredQuickDemo(page) === null;
+}
+
 function readStoredQuickDemo(page: KostnadsfriPage): QuickDemo | null {
   if (!quickEnabled() || unsubscribedAtFromExtra(page.extra_data)) return null;
   const record = (page.extra_data as { quickDemo?: Partial<QuickDemo> } | null)?.quickDemo;

@@ -1,7 +1,11 @@
 import type { NextRequest } from "next/server";
 import { readRequestJsonWithLimit } from "@/lib/api/read-limited-body";
 import { hasVideoGenerationStorage, requireMediaUploadProject } from "@/lib/db/services/media";
-import { getVideoGenerationPrice } from "@/lib/media/video-generation-cost";
+import { getVideoGenerationPrice, getVideoGenerationQuotes } from "@/lib/media/video-generation-cost";
+import {
+  defaultVideoGenerationModel,
+  VIDEO_GENERATION_OPTIONS,
+} from "@/lib/media/video-generation-contract";
 import { getVideoGenerationCredentials } from "@/lib/media/video-generation-provider";
 import {
   getVideoGenerationJob,
@@ -30,14 +34,14 @@ export async function GET(request: NextRequest) {
       console.warn("[VideoGeneration] disabled", { missing });
     });
     const enabled = Boolean(credentials);
-    const [price, jobs] = await Promise.all([
-      getVideoGenerationPrice(),
+    const [quotes, jobs] = await Promise.all([
+      getVideoGenerationQuotes(),
       enabled || await hasVideoGenerationStorage() ? listVideoGenerationJobs(userId, project.data) : [],
     ]);
     for (const job of jobs) scheduleVideoGeneration(job);
     return videoJson({
       enabled,
-      quote: price.quote,
+      quotes,
       jobs,
     });
   });
@@ -60,8 +64,13 @@ export async function POST(request: NextRequest) {
       if (!enabled && !await hasVideoGenerationStorage()) {
         return videoJson({ error: "Filmgenerering är inte aktiverad." }, 503);
       }
-      const price = await getVideoGenerationPrice();
-      const order = parsed.data;
+      const hasSourceImage = parsed.data.sourceMediaId !== undefined;
+      const model = parsed.data.model ?? defaultVideoGenerationModel(hasSourceImage);
+      if (!hasSourceImage && VIDEO_GENERATION_OPTIONS[model].requiresSourceImage) {
+        return videoJson({ error: "Den valda videomodellen kräver en startbild." }, 400);
+      }
+      const price = await getVideoGenerationPrice(model);
+      const order = { ...parsed.data, model };
       const id = await orderVideoGeneration(userId, order, price, enabled);
       const job = await getVideoGenerationJob(userId, order.projectId, id);
       if (!job) return videoJson({ error: "Beställningen hittades inte." }, 404);
