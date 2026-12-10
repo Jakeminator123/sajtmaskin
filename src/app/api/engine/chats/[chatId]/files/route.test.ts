@@ -82,6 +82,11 @@ vi.mock("@/lib/gen/autofix/repair-generated-files", () => ({
 
 import { DELETE, GET, PATCH, PUT } from "./route";
 import { VersionLeaseHeldError } from "@/lib/db/version-lease-error";
+import {
+  acquireChatGenerationLock,
+  releaseChatGenerationLock,
+  resetChatGenerationLocksForTests,
+} from "@/lib/gen/stream/generation-lock";
 
 describe("own-engine file route parity", () => {
   beforeEach(() => {
@@ -355,6 +360,72 @@ describe("PUT/PATCH /files under an active version lease (P1 files_json false-gr
     const body = (await response.json()) as { code?: string; retryable?: boolean };
     expect(body.code).toBe("version_busy");
     expect(body.retryable).toBe(true);
+  });
+});
+
+describe("PUT/PATCH/DELETE /files during a build (chat lock)", () => {
+  const params = { params: Promise.resolve({ chatId: "chat_1" }) };
+  const requests = {
+    PUT: () => PUT(new Request("https://example.com/api/engine/chats/chat_1/files", {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ versionId: "ver_1", files: [{ name: "src/app/page.tsx", content: "new content" }] }),
+    }), params),
+    PATCH: () => PATCH(new Request("https://example.com/api/engine/chats/chat_1/files", {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ versionId: "ver_1", fileName: "src/app/page.tsx", content: "new content" }),
+    }), params),
+    DELETE: () => DELETE(new Request(
+      "https://example.com/api/engine/chats/chat_1/files?versionId=ver_1&fileName=src%2Fapp%2Fpage.tsx",
+      { method: "DELETE" },
+    ), params),
+  };
+  beforeEach(() => {
+    resetChatGenerationLocksForTests();
+    shouldUseV0Fallback.mockReturnValue(false);
+    getEngineVersionForChatByIdForRequest.mockReset();
+    getVersionFiles.mockReset();
+    updateVersionFiles.mockReset();
+    getEngineVersionForChatByIdForRequest.mockResolvedValue({ version: { id: "ver_1" } });
+    getVersionFiles.mockResolvedValue([
+      { path: "src/app/page.tsx", content: "old content", language: "tsx" },
+      { path: "src/lib/util.ts", content: "util", language: "ts" },
+    ]);
+    updateVersionFiles.mockResolvedValue(true);
+  });
+
+  it.each(["PUT", "PATCH", "DELETE"] as const)(
+    "%s answers the build's 409 and writes nothing while a build holds the chat lock, and saves once it is free",
+    async (method) => {
+      const build = await acquireChatGenerationLock("chat_1");
+      if (build.status !== "acquired") throw new Error("test setup: lock not acquired");
+      const refused = await requests[method]();
+      expect(refused.status).toBe(409);
+      expect(await refused.json()).toMatchObject({
+        error: "generation_in_progress", reason: "generation_in_progress", chatId: "chat_1",
+      });
+      expect(updateVersionFiles).not.toHaveBeenCalled();
+
+      await releaseChatGenerationLock(build.lock);
+      const saved = await requests[method]();
+      expect(saved.status).toBe(200);
+      expect(updateVersionFiles).toHaveBeenCalledOnce();
+      expect((await acquireChatGenerationLock("chat_1")).status).toBe("acquired");
+    },
+  );
+
+  it("a build that starts while an in-place save is being written is refused", async () => {
+    let finishSave!: () => void;
+    updateVersionFiles.mockImplementationOnce(
+      () => new Promise((resolve) => { finishSave = () => resolve(true); }),
+    );
+    const saving = requests.PATCH();
+    await vi.waitFor(() => expect(updateVersionFiles).toHaveBeenCalledOnce());
+    expect(await acquireChatGenerationLock("chat_1")).toEqual({ status: "held" });
+    finishSave();
+    expect((await saving).status).toBe(200);
+    expect((await acquireChatGenerationLock("chat_1")).status).toBe("acquired");
   });
 });
 
