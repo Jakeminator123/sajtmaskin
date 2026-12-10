@@ -125,7 +125,7 @@ describe("H14: evidence bound to dossier content", () => {
     ]);
   });
 
-  it("requires a live level for a hard dossier and a date that matches lastVerified", () => {
+  it("requires config or live for a hard dossier and a date that matches lastVerified", () => {
     const base = accepted("resend-contact-form", "hard", "2026-07-31");
     const result = evaluateVerificationFreshness({
       now,
@@ -138,9 +138,55 @@ describe("H14: evidence bound to dossier content", () => {
       reason: "invalid-evidence",
       problems: [
         "date (2026-07-30) ska vara samma som manifestets lastVerified (2026-07-31)",
-        "levels saknar live för en hard-dossier",
+        "levels saknar config eller live för en hard-dossier",
       ],
     });
+  });
+
+  // Ägarbeslut 2026-12-10: ett hårt block bekräftas utan leverantörskonto.
+  it.each([
+    [["build", "demo", "config"], "build, demo och config räcker"],
+    [["build", "demo", "live"], "build, demo och live räcker som förut"],
+    [["build", "demo", "config", "live"], "alla fyra räcker"],
+  ])("accepts a hard dossier with %j (%s)", (levels) => {
+    const base = accepted("visitor-counter", "hard", "2026-07-31");
+    const result = evaluateVerificationFreshness({
+      now,
+      policy,
+      dossiers: [{ ...base, evidence: { ...base.evidence, levels } }],
+    });
+    expect(result.invalid).toEqual([]);
+    expect(result.current.map((row) => row.id)).toEqual(["visitor-counter"]);
+  });
+
+  it.each([
+    [["build", "demo"], "levels saknar config eller live för en hard-dossier"],
+    [["build", "config"], "levels saknar demo för en hard-dossier"],
+    [["demo", "live"], "levels saknar build för en hard-dossier"],
+  ])("rejects a hard dossier with only %j", (levels, problem) => {
+    const base = accepted("visitor-counter", "hard", "2026-07-31");
+    const result = evaluateVerificationFreshness({
+      now,
+      policy,
+      dossiers: [{ ...base, evidence: { ...base.evidence, levels } }],
+    });
+    expect(result.current).toEqual([]);
+    expect(result.invalid).toHaveLength(1);
+    expect(result.invalid[0]).toMatchObject({ reason: "invalid-evidence", problems: [problem] });
+  });
+
+  it("asks only build and demo of a hard dossier without env vars, and of a soft dossier", () => {
+    const hard = accepted("vercel-analytics", "hard", "2026-07-31");
+    const soft = accepted("qr-code", "soft", "2026-07-31");
+    const twoLevels = (row: typeof hard) => ({ ...row, evidence: { ...row.evidence, levels: ["build", "demo"] } });
+    const result = evaluateVerificationFreshness({
+      now,
+      policy,
+      dossiers: [{ ...twoLevels(hard), hasEnvVars: false }, twoLevels(soft), twoLevels(accepted("stripe-checkout", "hard", "2026-07-31"))],
+    });
+    expect(result.current.map((row) => row.id).sort()).toEqual(["qr-code", "vercel-analytics"]);
+    // A hard dossier is strict unless its manifest says it has no env vars.
+    expect(result.invalid.map((row) => row.id)).toEqual(["stripe-checkout"]);
   });
 
   it("hashes manifest values, instructions and shipped files, not formatting, line endings or verification fields", () => {
@@ -253,5 +299,25 @@ describe("H14: validate-all evidence gate", () => {
     writeFileSync(join(dir, "components", "demo.tsx"), "export const demo = 1;\n");
     writeFileSync(join(dir, "instructions.md"), "# When to use\nNever.\n");
     expect(checkDossierEvidence(rows, root).warnings).toHaveLength(1);
+  });
+
+  it("reads envVars from the manifest: a hard dossier with keys needs config or live, one without does not", () => {
+    const hardDir = join(root, "data", "dossiers", "hard", ID);
+    mkdirSync(join(hardDir, "components"), { recursive: true });
+    writeFileSync(join(hardDir, "instructions.md"), "# When to use\nAlways.\n");
+    writeFileSync(join(hardDir, "components", "demo.tsx"), "export const demo = 1;\n");
+    const withKeys = manifest({ class: "hard", verificationStatus: "accepted", envVars: [{ key: "DEMO_KEY", required: true }] });
+    const withoutKeys = manifest({ class: "hard", verificationStatus: "accepted", envVars: [] });
+
+    writeEvidence(computeDossierContentHashFromDir(hardDir, withKeys));
+    expect(checkDossierEvidence([{ id: ID, class: "hard", dir: hardDir, manifest: withKeys }], root).errors).toEqual([
+      `hard/${ID}: bevisposten — levels saknar config eller live för en hard-dossier`,
+    ]);
+
+    writeEvidence(computeDossierContentHashFromDir(hardDir, withoutKeys));
+    expect(checkDossierEvidence([{ id: ID, class: "hard", dir: hardDir, manifest: withoutKeys }], root)).toEqual({
+      errors: [],
+      warnings: [],
+    });
   });
 });

@@ -13,8 +13,34 @@ import { createHash } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 
-/** Evidence levels a pass can prove: keyless build, honest demo path, live provider flow. */
-export const EVIDENCE_LEVELS = Object.freeze(["build", "demo", "live"]);
+/**
+ * Evidence levels a pass can prove: keyless build, honest demo path, the calm
+ * error with fake or wrong configuration (`config`, no provider account), and
+ * the live provider flow against a test account (`live`).
+ */
+export const EVIDENCE_LEVELS = Object.freeze(["build", "demo", "config", "live"]);
+
+/**
+ * Ägarbeslut 2026-12-10 (docs/decisions/README.md): a hard dossier is accepted
+ * without a provider account. It needs `build` and `demo`, plus `config` or
+ * `live`; `live` already includes the wrong-key check, so older records with
+ * `build, demo, live` stay valid. A hard dossier without `envVars` has no key
+ * to get wrong and needs `build` and `demo`, like a soft dossier.
+ *
+ * @param {{ dossierClass: "hard" | "soft", hasEnvVars?: boolean }} dossier
+ * @returns {{ all: string[], anyOf: string[] }} every level in `all`, and at least one of `anyOf` when it is non-empty
+ */
+export function requiredEvidenceLevels({ dossierClass, hasEnvVars = true }) {
+  if (dossierClass === "hard" && hasEnvVars !== false) {
+    return { all: ["build", "demo"], anyOf: ["config", "live"] };
+  }
+  return { all: ["build", "demo"], anyOf: [] };
+}
+
+/** True when a manifest declares at least one env var (hard dossiers need `config` or `live` then). */
+export function manifestHasEnvVars(manifest) {
+  return Array.isArray(manifest?.envVars) && manifest.envVars.length > 0;
+}
 
 const HASH_EXCLUDED_MANIFEST_KEYS = new Set(["lastVerified", "verificationStatus"]);
 // Steers how the model wires the dossier in (routes, env handling, error
@@ -104,10 +130,11 @@ export function readEvidenceRecord(root, id) {
  * malformed record.
  *
  * @param {unknown} record
- * @param {{ id: string, dossierClass: "hard" | "soft", lastVerified: unknown }} dossier
+ * @param {{ id: string, dossierClass: "hard" | "soft", lastVerified: unknown, hasEnvVars?: boolean }} dossier
+ *   `hasEnvVars` defaults to true, the strict requirement for a hard dossier
  * @returns {string[]} problems, empty when the record is well-formed
  */
-export function validateEvidenceRecord(record, { id, dossierClass, lastVerified }) {
+export function validateEvidenceRecord(record, { id, dossierClass, lastVerified, hasEnvVars = true }) {
   if (!record || typeof record !== "object" || Array.isArray(record)) {
     return ["bevisposten är inget JSON-objekt"];
   }
@@ -135,8 +162,11 @@ export function validateEvidenceRecord(record, { id, dossierClass, lastVerified 
   ) {
     problems.push(`levels ska vara unika värden ur ${EVIDENCE_LEVELS.join(", ")}`);
   } else {
-    const required = dossierClass === "hard" ? EVIDENCE_LEVELS : ["build", "demo"];
-    const missing = required.filter((level) => !levels.includes(level));
+    const required = requiredEvidenceLevels({ dossierClass, hasEnvVars });
+    const missing = required.all.filter((level) => !levels.includes(level));
+    if (required.anyOf.length > 0 && !required.anyOf.some((level) => levels.includes(level))) {
+      missing.push(required.anyOf.join(" eller "));
+    }
     if (missing.length > 0) problems.push(`levels saknar ${missing.join(", ")} för en ${dossierClass}-dossier`);
   }
   if (typeof record.runUrl !== "string" || !/^https:\/\/\S+$/.test(record.runUrl)) {
@@ -183,6 +213,7 @@ export function checkDossierEvidence(rows, root) {
       id: row.id,
       dossierClass: row.class,
       lastVerified: row.manifest.lastVerified,
+      hasEnvVars: manifestHasEnvVars(row.manifest),
     });
     if (problems.length > 0) {
       errors.push(`${label}: bevisposten — ${problems.join("; ")}`);

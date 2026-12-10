@@ -71,13 +71,13 @@ describe("promotion requires every dossier", () => {
       })).toMatchObject({ runMatrix: true, matrixMode: "full", dossiers: all, reason: "non-preview-pr-full" });
     }
   });
-  it("defers even a one-dossier Preview PR to promote and names what promote will build", () => {
+  it("defers a shared-input Preview PR to promote and names what promote will build", () => {
     expect(decideAcceptanceScope({ eventName: "pull_request", baseRef: "preview",
       baseSha: "a".repeat(40), headSha: "b".repeat(40),
-      gitCommand: () => ({ status: 0, stdout: "M\0data/dossiers/hard/vercel-analytics/components/analytics-providers.tsx\0" }),
+      gitCommand: () => ({ status: 0, stdout: "M\0src/lib/gen/export/project-scaffold.ts\0" }),
     })).toMatchObject({
       runMatrix: false, matrixMode: "none", dossiers: [], reason: "deferred-to-promote",
-      deferredDossiers: ["vercel-analytics"],
+      deferredDossiers: all,
     });
   });
   it("independently refuses partial discovery, including when a future dossier is added", () => {
@@ -351,8 +351,8 @@ describe("dossier acceptance scope", () => {
     });
 
     it.each([[], ["run-full-ci"], ["dependencies"], "not-json"])("keeps other labels deferred: %j", (labels) => {
-      expect(labeled("M\0data/dossiers/hard/vercel-analytics/instructions.md\0", labels)).toMatchObject({
-        runMatrix: false, reason: "deferred-to-promote", deferredDossiers: ["vercel-analytics"],
+      expect(labeled("M\0src/components/ui/button.tsx\0", labels)).toMatchObject({
+        runMatrix: false, reason: "deferred-to-promote", deferredDossiers: acceptanceCatalog().map(entry => entry.id),
       });
     });
 
@@ -362,6 +362,74 @@ describe("dossier acceptance scope", () => {
         baseSha: "a".repeat(40), headSha: "b".repeat(40),
         gitCommand: () => ({ status: 0, stdout: "M\0data/dossiers/hard/vercel-analytics/instructions.md\0" }),
       })).toMatchObject({ runMatrix: false, reason: "deferred-to-promote" });
+    });
+  });
+
+  // Ägarbeslut 2026-12-10: en ändrad dossier provas i sin egen PR mot preview.
+  describe("an edited dossier on a Preview PR without a label", () => {
+    const catalog = acceptanceCatalog();
+    const blockPath = (entry: { class: string; id: string }, file = "instructions.md") =>
+      `data/dossiers/${entry.class}/${entry.id}/${file}`;
+    const pr = (paths: string[]) => decideAcceptanceScope({
+      eventName: "pull_request", baseRef: "preview",
+      baseSha: "a".repeat(40), headSha: "b".repeat(40),
+      gitCommand: () => ({ status: 0, stdout: paths.map(path => `M\0${path}\0`).join("") }),
+    });
+
+    it("builds exactly the edited block without ci-tung", () => {
+      expect(pr(["data/dossiers/hard/visitor-counter/components/api/visits/route.ts"])).toMatchObject({
+        runMatrix: true, matrixMode: "affected", dossiers: ["visitor-counter"], reason: "dossier-edit-affected",
+        deferredDossiers: [], classificationError: null,
+      });
+    });
+
+    it("builds only the block whose manifest changed, and names the rest as left to promote", () => {
+      // A manifest feeds shared npm resolution, so promote still builds everything.
+      const result = pr([
+        "data/dossiers/hard/visitor-counter/manifest.json",
+        "data/dossiers/hard/visitor-counter/components/api/visits/route.ts",
+      ]);
+      expect(result).toMatchObject({
+        runMatrix: true, matrixMode: "affected", dossiers: ["visitor-counter"], reason: "dossier-edit-affected",
+      });
+      expect(result.deferredDossiers).toEqual(catalog.map(entry => entry.id).filter(id => id !== "visitor-counter"));
+    });
+
+    it("builds up to eight edited blocks and leaves nine to promote", () => {
+      const eight = catalog.slice(0, 8);
+      expect(pr(eight.map(entry => blockPath(entry)))).toMatchObject({
+        runMatrix: true, matrixMode: "affected", reason: "dossier-edit-affected",
+        dossiers: eight.map(entry => entry.id).sort(),
+      });
+      const nine = catalog.slice(0, 9);
+      expect(pr(nine.map(entry => blockPath(entry)))).toMatchObject({
+        runMatrix: false, matrixMode: "none", dossiers: [], reason: "deferred-to-promote", editedOverCap: 9,
+      });
+    });
+
+    it("builds the edited block and still leaves a shared input in the same diff to promote", () => {
+      const result = pr(["data/dossiers/hard/openai-chat/instructions.md", "src/components/ui/button.tsx"]);
+      expect(result).toMatchObject({
+        runMatrix: true, matrixMode: "affected", dossiers: ["openai-chat"], reason: "dossier-edit-affected",
+      });
+      expect(result.deferredDossiers).toEqual(catalog.map(entry => entry.id).filter(id => id !== "openai-chat"));
+    });
+
+    it.each([
+      ["no acceptance path", ["README.md", "src/app/builder/page.tsx"]],
+      ["only a shared input", ["scripts/dossiers/acceptance-scope.mjs"]],
+      ["only an evidence record or the index", ["data/dossiers/_evidence/visitor-counter.json", "data/dossiers/_index/capability-map.json"]],
+      ["a dossier outside the catalog", ["data/dossiers/hard/deleted-or-unknown/instructions.md"]],
+    ])("builds nothing for a PR with %s", (_label, paths) => {
+      expect(pr(paths)).toMatchObject({ runMatrix: false, matrixMode: "none", dossiers: [], reason: "deferred-to-promote" });
+    });
+
+    it("never builds on a Preview push or merge, even for an edited block", () => {
+      expect(decideAcceptanceScope({
+        eventName: "push", ref: "refs/heads/preview",
+        baseSha: "a".repeat(40), headSha: "b".repeat(40),
+        gitCommand: () => ({ status: 0, stdout: "M\0data/dossiers/hard/visitor-counter/manifest.json\0" }),
+      })).toMatchObject({ runMatrix: false, matrixMode: "none", reason: "deferred-to-promote", deferredDossiers: catalog.map(entry => entry.id) });
     });
   });
 
@@ -482,6 +550,13 @@ describe.skipIf(process.platform === "win32" && !existsSync(bash))(
         expect(run({ EVENT_NAME, ...skipped, MATRIX_MODE: "none" })).toBe(0);
       },
     );
+    it("requires the affected matrix that an edited dossier turns on for a Preview PR", () => {
+      const edited = { EVENT_NAME: "pull_request", BASE_REF: "preview", MATRIX_MODE: "affected" };
+      expect(run(edited)).toBe(0);
+      for (const BUILD_RESULT of ["failure", "cancelled", "skipped"]) {
+        expect(run({ ...edited, BUILD_RESULT })).toBe(1);
+      }
+    });
     it.each(["master", "", "release"])("blocks skipped/partial or failed promotion matrices for base %s", BASE_REF => {
       expect(run({ EVENT_NAME: "pull_request", BASE_REF })).toBe(0);
       expect(run({ EVENT_NAME: "pull_request", BASE_REF, ...skipped })).toBe(1);
@@ -577,6 +652,28 @@ describe("dossier acceptance workflow contract", () => {
     expect(workflow).not.toContain("secrets.");
     expect(workflow).not.toContain("pull_request_target:");
     expect(prepare.find((s: { id?: string }) => s.id === "projects").with["if-no-files-found"]).toBe("error");
+  });
+
+  it("runs the keyless config probe right after the build, with no secret, environment or wider permission", () => {
+    const jobs = parse(workflow).jobs;
+    const job = jobs["keyless-production-build"];
+    const steps: Array<{ name?: string; run?: string; uses?: string; env?: Record<string, string>; with?: Record<string, unknown> }> = job.steps;
+    const build = steps.findIndex(s => s.run === 'npm --prefix "$ACCEPTANCE_ROOT" run build');
+    const probe = steps.findIndex(s => s.run === 'node scripts/dossiers/provider-live.mjs keyless "$DOSSIER_ID" "$ACCEPTANCE_ROOT"');
+    expect(build).toBeGreaterThan(-1);
+    expect(probe).toBe(build + 1);
+    expect(Object.keys(steps[probe].env ?? {}).sort()).toEqual([
+      "ACCEPTANCE_ROOT", "DOSSIER_ID", "NEXT_TELEMETRY_DISABLED", "PROVIDER_LIVE_RESULT", "PROVIDER_LIVE_ROOT",
+    ]);
+    // A PR job may never reach the provider-live environment or a secret.
+    for (const [id, candidate] of Object.entries(jobs) as Array<[string, Record<string, unknown>]>) {
+      expect(candidate.environment, id).toBeUndefined();
+      expect(candidate.permissions, id).toBeUndefined();
+    }
+    expect(JSON.stringify(steps)).not.toMatch(/secrets\.|github\.token|GITHUB_TOKEN/u);
+    const upload = steps[probe + 1];
+    expect(upload.uses).toMatch(/^actions\/upload-artifact@[0-9a-f]{40}$/u);
+    expect(upload.with).toMatchObject({ "if-no-files-found": "ignore" });
   });
 
   it("keeps cold-cache measurement manual, with automatic caching disabled in every install job", () => {

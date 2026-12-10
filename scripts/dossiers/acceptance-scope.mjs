@@ -34,14 +34,39 @@ export function selectAffectedDossiers(paths, catalog) {
     : { dossiers: all, matrixMode: "full" };
 }
 
+/** More edited dossiers than this in one Preview PR are left to promote. */
+export const DOSSIER_EDIT_CAP = 8;
+
+const DOSSIER_DIR_RE = /^data\/dossiers\/(hard|soft)\/([a-z0-9][a-z0-9-]*)\//;
+
+/**
+ * Ägarbeslut 2026-12-10: a Preview PR that edits a dossier proves that dossier
+ * in its own PR, without a label. Only paths inside one dossier's own
+ * directory count, and a manifest selects just its own dossier (promote still
+ * builds the full catalog). A dossier that is not in the acceptance catalog
+ * (deleted, or without files) has nothing to build and is left out.
+ *
+ * @returns {string[]} sorted ids of the edited catalog dossiers
+ */
+export function selectEditedDossiers(paths, catalog) {
+  const edited = new Set();
+  for (const path of paths) {
+    const match = DOSSIER_DIR_RE.exec(path);
+    if (match && catalog.some(entry => entry.class === match[1] && entry.id === match[2])) edited.add(match[2]);
+  }
+  return [...edited].sort();
+}
+
 /**
  * Decide whether this event must run the expensive dossier matrix.
  *
  * PRs to master (promote) and every scheduled/manual run build the complete
  * catalog. A Preview PR with the opt-in `ci-tung` label builds the dossiers
- * its diff affects (full catalog if the diff cannot be proven). Other Preview
- * PRs and Preview pushes never run it; they only report which dossiers their
- * diff touches (`deferredDossiers`).
+ * its diff affects (full catalog if the diff cannot be proven). A Preview PR
+ * without the label that edits at most `DOSSIER_EDIT_CAP` dossiers builds
+ * exactly those (`dossier-edit-affected`); shared inputs in the same diff are
+ * still left to promote. Other Preview PRs and every Preview push never run
+ * it; they only report which dossiers their diff touches (`deferredDossiers`).
  *
  * @param {{
  *   eventName?: string,
@@ -79,8 +104,9 @@ export function decideAcceptanceScope({
   // Preview push. It now runs only where code heads for production (PRs to
   // master, i.e. promote) plus the weekly schedule and manual runs. Preview
   // PRs and pushes still classify the diff so the log names what the promote
-  // run will cover; nothing they report can turn the matrix on. Only the
-  // explicit `ci-tung` label on a Preview PR does (2026-12-08, below).
+  // run will cover. A Preview push never turns the matrix on. A Preview PR
+  // does with the explicit `ci-tung` label (2026-12-08), or when it edits at
+  // most `DOSSIER_EDIT_CAP` dossiers (2026-12-10, below).
   if ((event === "pull_request" && baseRef === "preview") || (event === "push" && ref === "refs/heads/preview")) {
     let files = [];
     let matched = [];
@@ -105,6 +131,25 @@ export function decideAcceptanceScope({
         ? { ...wouldSelect, runMatrix: true, reason: `${HEAVY_CI_LABEL}-affected`, files, matched, classificationError }
         : { dossiers: [], matrixMode: "none", runMatrix: false, reason: `${HEAVY_CI_LABEL}-no-acceptance-paths`, files, matched, classificationError };
     }
+    // Ägarbeslut 2026-12-10: «om vi till exempel editerar en dossier så ska det
+    // testas. Men i de flesta fall, och till preview-branchen när saker pushas
+    // eller mergas, ska de inte testas.» Pushes never get here.
+    const edited = event === "pull_request" && !classificationError
+      ? selectEditedDossiers(files, catalog)
+      : [];
+    if (edited.length > 0 && edited.length <= DOSSIER_EDIT_CAP) {
+      return {
+        dossiers: edited,
+        matrixMode: "affected",
+        runMatrix: true,
+        reason: "dossier-edit-affected",
+        files,
+        matched,
+        // Shared materializer inputs in the same diff are not proven here.
+        deferredDossiers: wouldSelect.dossiers.filter(id => !edited.includes(id)),
+        classificationError,
+      };
+    }
     return {
       dossiers: [],
       matrixMode: "none",
@@ -113,6 +158,7 @@ export function decideAcceptanceScope({
       files,
       matched,
       deferredDossiers: wouldSelect.dossiers,
+      ...(edited.length > DOSSIER_EDIT_CAP ? { editedOverCap: edited.length } : {}),
       classificationError,
     };
   }
@@ -165,10 +211,15 @@ async function main() {
     writeOutput(outputPath, "matrix_mode", decision.matrixMode);
   }
 
+  if (decision.editedOverCap) {
+    console.log(
+      `::notice title=Dossier edits left to promote::${decision.editedOverCap} edited dossiers exceed the cap of ${DOSSIER_EDIT_CAP}; promote builds them.`,
+    );
+  }
   console.log(
     `[acceptance-scope] matrix=${decision.runMatrix} reason=${decision.reason} ` +
       `files=${decision.files.length} matched=${decision.matched.length} selected=${decision.dossiers.length} mode=${decision.matrixMode}` +
-      (decision.reason === "deferred-to-promote"
+      (decision.reason === "deferred-to-promote" || decision.reason === "dossier-edit-affected"
         ? ` deferred=${decision.deferredDossiers.length ? decision.deferredDossiers.join(",") : "none"}`
         : ""),
   );
