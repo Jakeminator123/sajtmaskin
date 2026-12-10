@@ -874,6 +874,8 @@ export async function resolveOrchestrationBase(
     // Ägarbeslut 2026-12-10: unset is the first build's default of one page.
     ...(input.firstBuildPageCount !== undefined && { firstBuildPageCount: input.firstBuildPageCount }),
     ...(input.pageTopics?.length && { pageTopics: input.pageTopics }),
+    // SKISSGOLV2: the campaign's first build never gets the short teaser sections.
+    ...(input.campaignFirstBuild === true && { campaignFirstBuild: true }),
   });
 
   // ── 5-6 freeze-enforcement (route) — HARD CLAMP + explicit route-removal ──

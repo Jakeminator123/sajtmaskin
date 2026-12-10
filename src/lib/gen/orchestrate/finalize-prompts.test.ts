@@ -33,10 +33,17 @@ const inspirationMocks = vi.hoisted(() => {
   };
 });
 
+/** The options each `buildDynamicContext` call got, so a test can see what finalize passed on. */
+const dynamicContextCalls = vi.hoisted(() => [] as Array<{ campaignFirstBuild?: boolean }>);
+
 vi.mock("../system-prompt", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../system-prompt")>();
   return {
     ...actual,
+    buildDynamicContext: (options: Parameters<typeof actual.buildDynamicContext>[0]) => {
+      dynamicContextCalls.push(options);
+      return actual.buildDynamicContext(options);
+    },
     composeEngineSystemPrompt: (dynamicContext: string) => dynamicContext,
   };
 });
@@ -746,16 +753,22 @@ describe("finalizeOrchestrationPrompts variant inspiration", () => {
     });
 
     it("gives the campaign's first build its larger file surface, and a follow-up today's (SKISSGOLV)", async () => {
+      dynamicContextCalls.length = 0;
       const campaign = await finalizeOrchestrationPrompts(
         await resolveOrchestrationBase({ ...input, campaignFirstBuild: true }),
         { ...input, campaignFirstBuild: true },
       );
       expect(campaign.dynamicContext).toContain("aim for <= 20 app-surface files");
+      expect(dynamicContextCalls.some((options) => options.campaignFirstBuild === true)).toBe(true);
       const plain = await finalizeOrchestrationPrompts(await resolveOrchestrationBase(input), input);
       expect(plain.dynamicContext).not.toContain("aim for <= 20");
 
+      dynamicContextCalls.length = 0;
       const followUp = await finalizeFollowUp({ campaignFirstBuild: true });
       expect(followUp.dynamicContext).not.toContain("aim for <= 20");
+      // Finalize's own guard (M24): a follow-up never passes the flag on, whatever the input says.
+      expect(dynamicContextCalls.length).toBeGreaterThan(0);
+      expect(dynamicContextCalls.every((options) => !("campaignFirstBuild" in options))).toBe(true);
       expect(followUp.dynamicContext).toBe((await finalizeFollowUp()).dynamicContext);
     });
 
