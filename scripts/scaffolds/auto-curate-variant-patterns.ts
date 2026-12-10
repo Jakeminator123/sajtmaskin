@@ -39,6 +39,7 @@ import { generateObject } from "ai";
 import { createOpenAI } from "@ai-sdk/openai";
 import { z } from "zod";
 import { aliasRetiredModelId } from "../../src/lib/models/catalog";
+import { withOpenAIServiceTier } from "../../src/lib/openai/service-tier";
 
 const WORKSPACE_ROOT = process.cwd();
 const VARIANTS_ROOT = resolve(WORKSPACE_ROOT, "config", "scaffold-variants");
@@ -229,7 +230,7 @@ async function main(): Promise<void> {
     process.exit(1);
   }
 
-  const openai = createOpenAI({ apiKey });
+  const openai = createOpenAI({ apiKey, fetch: withOpenAIServiceTier() });
   const model = openai(args.model);
 
   const allRefs = listVariantFiles();

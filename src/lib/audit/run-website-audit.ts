@@ -6,6 +6,7 @@ import {
   workloadResponsesReasoning,
 } from "@/lib/ai-models/workload-reasoning";
 import OpenAI from "openai";
+import { newOpenAIClient } from "@/lib/openai/client";
 import { scrapeWebsite } from "@/lib/webscraper";
 import {
   buildAuditPrompt,
@@ -307,7 +308,7 @@ export async function runWebsiteAudit(input: {
 
   if (FEATURES.useResponsesApi) {
     responsesCostUSD = 0;
-    const openai = new OpenAI({ apiKey: SECRETS.openaiApiKey, maxRetries: 0 });
+    const openai = newOpenAIClient({ apiKey: SECRETS.openaiApiKey, maxRetries: 0 });
 
     const tools: OpenAI.Responses.Tool[] = allowWebSearch
       ? [{ type: "web_search_preview" as const, search_context_size: "low" as const }]

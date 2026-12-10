@@ -24,7 +24,7 @@ Verktyg: [Cursor](.cursor/README.md), [Codex](.codex/README.md), [Claude](.claud
 - Före push: `npm run verify:pr -- --plan` + riktade kontroller; full regression
   ägs av CI.
 - Pausa vid dataförlust, security/cross-tenant, oklar owner eller stort scope.
-- Svara kort på svenska; skilj bevis från antagande.
+- Svara kort på svenska: punkter, tabeller, %/poäng; skilj bevis från antagande.
 
 Review: false-green, saknad verifiering och kontraktsbrott är fynd; smak och
 hypotetiska nits är inte blockers.

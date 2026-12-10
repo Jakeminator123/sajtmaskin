@@ -2,6 +2,7 @@ import { createOpenAI } from "@ai-sdk/openai";
 import { createAnthropic } from "@ai-sdk/anthropic";
 import { DEFAULT_OWN_MODEL_ID, resolveOwnEngineModelId } from "@/lib/models/catalog";
 import { getOpenAIModelCapabilities } from "@/lib/models/openai-capabilities";
+import { withOpenAIServiceTier } from "@/lib/openai/service-tier";
 
 /** Default model for code generation. Aligned with the shared model catalog. */
 export const DEFAULT_MODEL = DEFAULT_OWN_MODEL_ID;
@@ -75,7 +76,9 @@ export function createProviderLanguageModel(
     );
   }
 
-  const openai = createOpenAI({ apiKey });
+  // Every OpenAI call states its service tier (`@/lib/openai/service-tier`),
+  // so the project's own setting never decides the price.
+  const openai = createOpenAI({ apiKey, fetch: withOpenAIServiceTier() });
   // In @ai-sdk/openai v3 the default provider call `openai(id)` IS the
   // Responses API model (createLanguageModel === createResponsesModel), so
   // every OpenAI model here talks to /v1/responses. Registered models are

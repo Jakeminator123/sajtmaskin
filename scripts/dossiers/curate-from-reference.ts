@@ -38,14 +38,13 @@ import { spawnSync } from "node:child_process";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 
-import OpenAI from "openai";
-
 import {
   getWorkloadDefaultModelFromManifest,
   getWorkloadFallbackModelsFromManifest,
 } from "../../src/lib/ai-models/load-manifest";
 import { workloadChatReasoningEffort } from "../../src/lib/ai-models/workload-reasoning";
 import { getTemperatureConfig } from "../../src/lib/builder/direct-model";
+import { newOpenAIClient } from "../../src/lib/openai/client";
 import { validateDossierManifest } from "../../src/lib/gen/dossiers/validate-manifest";
 
 const REPO_ROOT = resolve(process.cwd());
@@ -640,7 +639,7 @@ async function callLLM(
 ): Promise<CurationOutput> {
   const apiKey = (process.env.OPENAI_API_KEY ?? "").trim();
   if (!apiKey) throw new Error("OPENAI_API_KEY is missing");
-  const openai = new OpenAI({ apiKey });
+  const openai = newOpenAIClient({ apiKey });
   const response = await openai.chat.completions.create({
     ...buildCurationChatRequest(args, sources),
   });

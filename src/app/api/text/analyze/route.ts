@@ -2,9 +2,8 @@ import { resolveOwnEngineModelId } from "@/lib/models/catalog";
 import { NextRequest, NextResponse } from "next/server";
 import { getCurrentUser } from "@/lib/auth/auth";
 import { readRequestJsonWithLimit } from "@/lib/api/read-limited-body";
-import OpenAI from "openai";
 import { FEATURES, SECRETS } from "@/lib/config";
-import { createOpenAIClient } from "@/lib/openai/client";
+import { createOpenAIClient, newOpenAIClient } from "@/lib/openai/client";
 import { withRateLimit } from "@/lib/rate-limit";
 import { getWorkloadDefaultModelFromManifest } from "@/lib/ai-models/load-manifest";
 import { workloadResponsesReasoning } from "@/lib/ai-models/workload-reasoning";
@@ -153,7 +152,7 @@ ${truncatedContent}`;
 
       // ── Responses API path (structured output) ──────────────────
       if (FEATURES.useResponsesApi) {
-        const openai = new OpenAI({ apiKey: SECRETS.openaiApiKey });
+        const openai = newOpenAIClient({ apiKey: SECRETS.openaiApiKey });
 
         const response = await openai.responses.create(
           {
