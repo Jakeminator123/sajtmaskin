@@ -12,10 +12,7 @@ import {
 } from "@/lib/db/chat-repository-pg";
 import { getVersionFilesSnapshot, parseCodeFilesFromFilesJson } from "@/lib/gen/version-manager";
 import { runQuickEdit } from "@/lib/gen/quick-edit";
-import {
-  chatGenerationLockFailureResponse,
-  isChatGenerationLockHeld,
-} from "@/lib/gen/stream/generation-lock";
+import { chatGenerationLockFailureResponse } from "@/lib/gen/stream/generation-lock";
 import type { QuickEditOp } from "@/lib/gen/quick-edit";
 import {
   PREVIEW_HOST_FILE_BUDGET,
@@ -123,13 +120,6 @@ export async function POST(req: Request, ctx: { params: Promise<{ chatId: string
         );
       }
 
-      // A build streaming in this chat saves its version from its old base and
-      // would drop this edit from the newest version. Same lock and same 409 as
-      // a second build gets; the lock is only read here, never taken.
-      if (await isChatGenerationLockHeld(chat.id)) {
-        return chatGenerationLockFailureResponse("held", { chatId: chat.id });
-      }
-
       // Resolve the base version (explicit id, else preferred/latest).
       let baseVersion: Version;
       if (parsed.data.baseVersionId) {
@@ -222,6 +212,11 @@ export async function POST(req: Request, ctx: { params: Promise<{ chatId: string
       });
 
       if (!result.ok) {
+        // A build holds the chat lock (`withChatWriteLock` in runQuickEdit): the
+        // same 409 as a second build gets, and nothing was saved.
+        if (result.reason === "generation_in_progress") {
+          return chatGenerationLockFailureResponse("held", { chatId: chat.id });
+        }
         const status = httpStatusForQuickEditFailure(result.reason);
         const retryable = result.reason === "base_busy" || result.reason === "lease_unavailable";
         return NextResponse.json(

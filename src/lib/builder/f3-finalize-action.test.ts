@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { runF3FinalizeAction } from "./f3-finalize-action";
 import { isF3FinalizeActive, resetF3FinalizeActivity } from "./repair-blocked";
+import { WRITE_WAITS_FOR_BUILD_MESSAGE } from "./build-in-progress";
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -43,6 +44,23 @@ describe("runF3FinalizeAction — reparationsgrind", () => {
 });
 
 describe("runF3FinalizeAction", () => {
+  it("shows a calm retryable text, never the bare token, when finalize-design meets a running build", async () => {
+    const fetchMock = vi.fn().mockResolvedValueOnce(Response.json({
+      error: "generation_in_progress", reason: "generation_in_progress",
+      message: "En generation pågår redan för den här sajten. Vänta tills den är klar.", chatId: "chat_1",
+    }, { status: 409 }));
+    vi.stubGlobal("fetch", fetchMock);
+
+    const result = await runF3FinalizeAction({ chatId: "chat_1", parentVersionId: "ver_f2" });
+
+    expect(result).toEqual({
+      kind: "error", status: 409, code: "generation_in_progress", reason: "generation_in_progress",
+      message: WRITE_WAITS_FOR_BUILD_MESSAGE, retryable: true,
+    });
+    // Nothing was forked, so ReleaseGate is never asked.
+    expect(fetchMock).toHaveBeenCalledOnce();
+  });
+
   it("runs ReleaseGate on the deterministic F3 fork and requires promotion", async () => {
     const fetchMock = vi
       .fn()
