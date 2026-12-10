@@ -346,3 +346,117 @@ describe("komponenter som blir en känd tagg i sidan", () => {
     expect(own.map((item) => [item.tag, item.className])).toEqual([["button", "send"], ["a", "btn"], ["a", "plain"]]);
   });
 });
+
+// Granskning 2 av #2164: fall ur riktiga byggen (BYGGEN-10 och fixturen 8e92).
+describe("riktiga fall från granskningens svep", () => {
+  const file = (path: string, content: string[]) => ({
+    name: path.split("/").pop()!, path, type: "file" as const, content: content.join("\n"),
+  });
+
+  it("F7 fixturen 8e92: spanen «&» i rubriken pekar på sig själv, inte spanen med {…} ovanför", () => {
+    const registry = buildJsxElementRegistry([file("components/page-masthead.tsx", [
+      '<p className="text-muted-foreground">',
+      '  <span className="text-primary">{isHome ? "01" : "02"}</span>',
+      '  <span aria-hidden="true" className="mx-2">/</span>',
+      "</p>",
+      '<h1 id="sidrubrik" className="mt-6 font-display">',
+      '  Linje <span className="text-primary italic">&amp;</span> Eker',
+      "</h1>",
+    ])]);
+    expect(matchCapturedElement(registry, { tag: "span", text: "&", className: "text-primary italic" })?.item.lineNumber).toBe(6);
+    expect(matchCapturedElement(registry, { tag: "span", text: "/", className: "mx-2" })?.item.lineNumber).toBe(3);
+  });
+
+  it("F7 tennisappen: tankstrecket i tidsraden pekar inte på sidomenyns span", () => {
+    const registry = buildJsxElementRegistry([
+      file("components/app-sidebar.tsx", ['<span className="font-medium">{current.label}</span>']),
+      file("components/lesson-schedule.tsx", [
+        '<p className="font-display text-[17px] font-bold tabular-nums">{time}<span className="mx-1.5 font-medium text-muted-foreground/80">–</span>{endTime(time)}</p>',
+      ]),
+    ]);
+    const match = matchCapturedElement(registry, { tag: "span", text: "–", className: "mx-1.5 font-medium text-muted-foreground/80" });
+    expect(match?.item).toMatchObject({ filePath: "components/lesson-schedule.tsx", lineNumber: 1 });
+  });
+
+  it("F8 Koiko: sidfotens div utan klass blir inte startsidans eyebrow med klasser", () => {
+    const registry = buildJsxElementRegistry([
+      file("components/site-footer.tsx", [
+        "<div>",
+        '  <Link href="/" className="inline-flex items-baseline gap-2.5"><span className="font-display">Koiko</span></Link>',
+        '  <p className="mt-3 text-sm text-muted-foreground">Handgjord keramik & handplockad inredning.</p>',
+        "</div>",
+      ]),
+      file("app/page.tsx", [
+        '<div className="eyebrow mb-5 flex items-center gap-3"><span className="h-px w-8 bg-primary" />Keramik & inredning</div>',
+      ]),
+    ]);
+    expect(matchCapturedElement(registry, {
+      tag: "div", className: null, text: "Koiko DESIGN AB Handgjord keramik & handplockad inredning.",
+    })).toBeNull();
+  });
+
+  it("F8 tennisappen: en div utan klass blir inte en div med klasser vars ord står i texten", () => {
+    const registry = buildJsxElementRegistry([
+      file("app/lager-och-resor/page.tsx", [
+        '<div><h2 className="font-display text-lg">Spelsugen redan nu?</h2><p className="mt-1 text-sm">Utforska våra privatlektioner i Stockholm.</p></div>',
+      ]),
+      file("components/lesson-schedule.tsx", [
+        '<div className="hidden flex-1 items-center gap-2 text-[13px] sm:flex"><MapPin className="size-[15px]" strokeWidth={1.7} />Stockholm</div>',
+      ]),
+    ]);
+    expect(matchCapturedElement(registry, {
+      tag: "div", className: null, text: "Spelsugen redan nu? Utforska våra privatlektioner i Stockholm.",
+    })).toBeNull();
+  });
+
+  it("F8 Asperö-appen: div utan klass blir inte barnet med klasser på raden under", () => {
+    const registry = buildJsxElementRegistry([file("app/page.tsx", [
+      '<section aria-labelledby="follow-title" className="surface mt-4 grid">',
+      "  <div>",
+      '    <div className="flex items-center gap-2 text-[10px] font-semibold text-sea"><Ship className="size-4" /> ÄRENDEUPPFÖLJNING</div>',
+      '    <h2 id="follow-title" className="mt-2.5 text-[26px]">Följ din båt</h2>',
+      "  </div>",
+      "</section>",
+    ])]);
+    expect(matchCapturedElement(registry, {
+      tag: "div", className: null, text: "ÄRENDEUPPFÖLJNING Följ din båt Se verkstadens senaste uppdatering",
+    })).toBeNull();
+    expect(matchCapturedElement(registry, {
+      tag: "div", className: "flex items-center gap-2 text-[10px] font-semibold text-sea", text: "ÄRENDEUPPFÖLJNING",
+    })?.item.lineNumber).toBe(3);
+  });
+
+  it("F10 en klass som sitter ihop med ${…} räknas inte som fast klass", () => {
+    const registry = buildJsxElementRegistry([file("components/grid.tsx", [
+      "<div className={`grid gap-4 grid-cols-${n} md:grid-cols-${n * 2} ${tone}-muted`}>",
+      "  {items.map((item) => <Card key={item.id} />)}",
+      "</div>",
+    ])]);
+    expect(registry[0]?.className).toBe("grid gap-4");
+    expect(matchCapturedElement(registry, {
+      tag: "div", className: "grid gap-4 grid-cols-3 md:grid-cols-6 bg-muted", text: "A B C",
+    })?.item.lineNumber).toBe(1);
+  });
+
+  it("(b) med samma klasser: spanen «Till turneringarna» är inte länken «Turneringar»", () => {
+    const registry = buildJsxElementRegistry([file("app/page.tsx", ['<span className="label">Till turneringarna</span>'])]);
+    expect(matchCapturedElement(registry, { tag: "span", text: "Turneringar", className: "label" })).toBeNull();
+  });
+
+  it("F11 ett id som stämmer räcker också när källans klasser inte alla syns", () => {
+    const registry = buildJsxElementRegistry([
+      file("components/hours.tsx", ['<span id="oppettider" className="badge badge-loading">Laddar…</span>']),
+    ]);
+    expect(matchCapturedElement(registry, { tag: "span", id: "oppettider", text: "Öppet nu", className: "badge" })?.item.filePath)
+      .toBe("components/hours.tsx");
+  });
+
+  it("F11 en ny bästa träff efter två lika ger träffen, inte ingen", () => {
+    const registry = buildJsxElementRegistry([
+      file("app/a.tsx", ['<p className="lead">Hej</p>']),
+      file("app/b.tsx", ['<p className="lead">Hej</p>']),
+      file("app/c.tsx", ['<p className="lead">Hej där</p>']),
+    ]);
+    expect(matchCapturedElement(registry, { tag: "p", text: "Hej där", className: "lead" })?.item.filePath).toBe("app/c.tsx");
+  });
+});

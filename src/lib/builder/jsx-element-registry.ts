@@ -90,19 +90,29 @@ function getStaticAttribute(attrs: string, name: "className" | "class" | "id"): 
   return value.replace(/\s+/g, " ").trim() || null;
 }
 
+/**
+ * Mallens fasta klasser. En klass som sitter ihop med `${…}`
+ * (`grid-cols-${n}`) är inte fast och släpps helt (F10).
+ */
 function withoutTemplateExpressions(value: string): string {
   let out = "";
   let depth = 0;
+  let glued = false;
   for (let i = 0; i < value.length; i += 1) {
-    if (depth === 0 && value[i] === "$" && value[i + 1] === "{") {
+    const char = value[i] ?? "";
+    if (depth === 0 && char === "$" && value[i + 1] === "{") {
       depth = 1;
       i += 1;
-      out += " ";
+      out = out.replace(/\S+$/, "");
     } else if (depth > 0) {
-      if (value[i] === "{") depth += 1;
-      else if (value[i] === "}") depth -= 1;
+      if (char === "{") depth += 1;
+      else if (char === "}") depth -= 1;
+      if (depth === 0) glued = true;
+    } else if (glued && /\S/.test(char)) {
+      continue;
     } else {
-      out += value[i];
+      glued = false;
+      out += char;
     }
   }
   return out;
@@ -262,7 +272,12 @@ function textSimilarity(hintText: string, sourceText: string): number {
   const hint = words(hintText);
   // Registret kortar källans text till 140 tecken; det sista ordet kan vara halvt.
   const source = words(sourceText).slice(0, sourceText.length >= SOURCE_TEXT_MAX ? -1 : undefined);
-  if (hint.length === 0 || source.length === 0) return 0;
+  // Text med bara tecken («&», «–», «·») ger inga ord. Då gäller bara samma
+  // sträng; förut blev likheten 0 och rätt element sållades bort (F7).
+  if (hint.length === 0 || source.length === 0) {
+    const shownText = hintText.replace(/\s+/g, " ").trim();
+    return shownText && shownText === sourceText.replace(/\s+/g, " ").trim() ? 1 : 0;
+  }
   if (hint.join(" ") === source.join(" ")) return 1;
   const shown = new Set(hint);
   if (source.every((word) => shown.has(word))) return 0.7;
@@ -306,6 +321,9 @@ export function matchCapturedElement(
       // `<Link>{label}</Link>` vars klasser stämde (granskningen av #2164, F1).
       if (!idMatches && !classesShown(hint.className, item.className)) continue;
       score += classOverlap(hint.className, item.className) * 40;
+    } else if (!hint.className && item.className && !idMatches) {
+      // Ett element utan klass i sidan kan inte vara ett med fasta klasser (F8).
+      continue;
     }
 
     if (hint.text && item.text) {

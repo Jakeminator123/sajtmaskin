@@ -1875,6 +1875,19 @@ describe("en punkt från inspektörsbron, utan bild", () => {
     expect(build).not.toHaveBeenCalled();
   });
 
+  // Den tomma texten som fanns före ALINAPEK4: audit-överlämningen bygger direkt.
+  it("audit-överlämningen får fortfarande skicka tom text", async () => {
+    const agent = makeAgent(); sajtagent.value = agent;
+    const build = vi.fn(async () => true);
+    render(<ComposerUnderTest chatId={null} projectId="project_1" onCreateChat={build}
+      auditHandoff={{ payloadKind: "audit", domain: "exempel.se" }} />);
+    const send = screen.getByRole("button", { name: "Skicka" }) as HTMLButtonElement;
+    expect(send.disabled).toBe(false);
+    await act(async () => { fireEvent.click(send); });
+    expect(build).toHaveBeenCalledWith(expect.stringContaining("exempel.se"), expect.anything());
+    expect(agent.send).not.toHaveBeenCalled();
+  });
+
   it("Enter med tom ruta och en punkt skickar standardfrågan i Fråga", async () => {
     const agent = makeAgent(); sajtagent.value = agent;
     render(<ComposerUnderTest chatId="chat_1" projectId="project_1" onSendMessage={vi.fn()} />);
