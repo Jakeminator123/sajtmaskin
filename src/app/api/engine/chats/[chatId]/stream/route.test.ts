@@ -1313,6 +1313,42 @@ describe("POST /api/engine/chats/[chatId]/stream own-engine follow-up route (mig
     );
   });
 
+  // D2, F3 on #2163: the plan turn logs the same reason as a build turn.
+  it("hands a failed interpretation's reason to the plan turn's orchestration", async () => {
+    computePlanModePlannerPrompts.mockReturnValueOnce({ planPreamble: "PLAN", planSystemPrompt: "PLAN SYSTEM" });
+    resolvePlanModePlannerSettings.mockReturnValueOnce({ modelId: "test-planner-model", thinking: true, reasoningEffort: "medium" });
+    createOwnEnginePlanModeResponse.mockReturnValueOnce(
+      new Response("event: done\ndata: {}\n\n", { headers: { "Content-Type": "text/event-stream" } }),
+    );
+    sendMessageSchemaSafeParse.mockImplementationOnce((body: Record<string, unknown>) => ({
+      success: true,
+      data: {
+        message: typeof body.message === "string" ? body.message : "",
+        attachments: [], modelId: "test-model-id", thinking: true, imageGenerations: true, system: "",
+        designSystemId: null, meta: { appProjectId: "app_proj_1", planMode: true },
+      },
+    }));
+    vi.mocked(tryGenerateCustomerIntent).mockImplementationOnce(async (params) => {
+      params.onInterpretationFailure?.("timeout");
+      return null;
+    });
+
+    const response = await POST(
+      new Request("https://example.com/api/engine/chats/chat_1/stream", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ message: "Planera en bokningssida." }),
+      }),
+      { params: Promise.resolve({ chatId: "chat_1" }) },
+    );
+
+    expect(response.status).toBe(200);
+    expect(vi.mocked(tryGenerateCustomerIntent)).toHaveBeenCalledOnce();
+    expect(prepareGenerationContext).toHaveBeenCalledWith(expect.objectContaining({
+      interpretationCandidate: { value: null, source: "intent", failure: "timeout" },
+    }), expect.anything());
+  });
+
   it("rejects follow-up while another chat holds account admission, before paid work", async () => {
     expect(await acquireUserGenerationLock("user_1")).toMatchObject({ status: "acquired" });
     const response = await POST(new Request("https://example.com/api/engine/chats/chat_1/stream", {
@@ -2473,6 +2509,32 @@ describe("POST /api/engine/chats/[chatId]/stream own-engine follow-up route (mig
         brief,
         customerIntent: expect.objectContaining({ subject: customerIntent.subject }),
         interpretationCandidate: { value: rawIntent, source: "brief" },
+      }));
+    });
+
+    // D2, F2 on #2163: when the turn still makes its own call and it fails,
+    // the reason joins the brief's raw candidate; the candidate is kept.
+    it("keeps the campaign brief's candidate when the turn's own call fails, and adds why", async () => {
+      getVersionsByChat.mockResolvedValueOnce([{ id: "ver_draft", edit_kind: "kostnadsfri_draft" }]);
+      resolveFollowUpPreviousFiles.mockResolvedValueOnce([]);
+      const brief = { projectTitle: "CAMPAIGN_BRIEF_SENTINEL" };
+      const rawIntent = { version: 2, claims: "RAW_V2_SENTINEL" };
+      runCampaignFirstBuildPhase.mockImplementationOnce(async (...args: unknown[]) => {
+        (args[0] as { parsedMeta: { brief?: unknown } }).parsedMeta.brief = brief;
+        return { brief, context: "## First build for an invited company", interpretationCandidate: rawIntent };
+      });
+      vi.mocked(tryGenerateCustomerIntent).mockImplementationOnce(async (params) => {
+        params.onInterpretationFailure?.("timeout");
+        return null;
+      });
+      pipeline();
+
+      const response = await post();
+
+      expect(response.status).toBe(200);
+      expect(vi.mocked(tryGenerateCustomerIntent)).toHaveBeenCalledOnce();
+      expect(resolveOrchestrationBase).toHaveBeenCalledWith(expect.objectContaining({
+        interpretationCandidate: { value: rawIntent, source: "brief", failure: "timeout" },
       }));
     });
 

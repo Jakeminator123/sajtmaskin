@@ -29,6 +29,8 @@ const {
   resolveTurnSummaryDossierLabels,
 } = await import("./runner");
 const { mergeGeneratedProjectFiles } = await import("../finalize-merge");
+const { buildOwnEngineGenerationStreamMeta } = await import("@/lib/own-engine/session/own-engine-build-session");
+const { CAPABILITIES_NOT_ADDED_NOTE, hasCapabilitiesNotAddedNote } = await import("../turn-summary");
 
 function decidedInput(overrides: Partial<GenerationFinalizeInput> = {}): GenerationFinalizeInput {
   const routePlan: RoutePlan = {
@@ -112,6 +114,48 @@ describe("finalize typed image policy bootstrap", () => {
       expect(save.mock.calls[0][4]).not.toHaveProperty("finalizeBootstrap");
       expect(create).not.toHaveBeenCalled();
     } finally { prepare.mockRestore(); save.mockRestore(); create.mockRestore(); }
+  });
+});
+
+// D2, F2 on #2163: the safe default's flag goes from the build session's meta
+// to the receipt the customer reads; without it the card stays away.
+describe("safe default → the customer's card", () => {
+  it.each([
+    [{ reason: "timeout" as const }, true],
+    [undefined, false],
+  ])("carries interpretationFallback %o from the session meta to the receipt", async (fallback, expectsNote) => {
+    const input = decidedInput();
+    const orchestrationStreamMeta = buildOwnEngineGenerationStreamMeta({
+      orchestrationBase: {
+        preGenerationContracts: input.preGenerationContracts,
+        capabilities: {},
+        ...(fallback && { interpretationFallback: fallback }),
+      } as never,
+      strategyMeta: {} as never,
+      buildSpec: input.buildSpec,
+      routeVariant: "follow-up",
+    } as never);
+    const stop = new Error("mocked receipt boundary");
+    // A receipt needs at least one file; with none there is no card either.
+    const file = { path: "app/page.tsx", content: "export default function Page(){return null}", language: "tsx" };
+    const prepare = vi.spyOn(fastPath, "runFinalizeFastPath").mockResolvedValue({
+      contentForVersion: "```tsx file=app/page.tsx\nexport default function Page(){return null}\n```",
+      filesJson: JSON.stringify([file]), preflightResult: { postMergeFixes: [], previewStart: { canStartPreview: true } },
+      preflightIssues: [], preflightFileCount: 1, previewBlockingReason: null, finalizedFilesForPreview: [file],
+      scaffoldRetry: null, verifierBlockingFindings: [], rejectedShrinks: [], rejectedStructural: [],
+      selectedDossierEnvKeys: [], crossFileStubs: [], stepTelemetry: {}, repairLedger: { exportInvocations: () => [] },
+    } as never);
+    const save = vi.spyOn(chatRepo, "addAssistantMessageAndCreateDraftVersion").mockRejectedValue(stop);
+    try {
+      await expect(finalizeAndSaveVersion({ accumulatedContent: "Generated explanation", chatId: "safe-default", model: "gpt-5.4",
+        resolvedScaffold: null, urlMap: {}, startedAt: Date.now(), runAutofix: false, generationInput: input,
+        orchestrationStreamMeta,
+      })).rejects.toBe(stop);
+      expect(save).toHaveBeenCalledTimes(1);
+      const content = String(save.mock.calls[0][1]);
+      expect(content.includes(CAPABILITIES_NOT_ADDED_NOTE.init)).toBe(expectsNote);
+      expect(hasCapabilitiesNotAddedNote(content)).toBe(expectsNote);
+    } finally { prepare.mockRestore(); save.mockRestore(); }
   });
 });
 

@@ -219,6 +219,13 @@ export async function persistTelemetryRecord(params: {
       telemetryMeta.selectedDossierIds = selectedDossierIds;
     }
 
+    // Plan 2026-12-08 §5.6, D2: the turn's capabilities fell to the safe
+    // default, and why (`/admin/grundval` reads it). Written only then.
+    const interpretationFallback = orchestrationStreamMeta?.interpretationFallback;
+    if (interpretationFallback && typeof interpretationFallback === "object") {
+      telemetryMeta.interpretationFallback = interpretationFallback;
+    }
+
     if (buttonContrastFindings && buttonContrastFindings.length > 0) {
       telemetryMeta.buttonContrast = {
         threshold: BUTTON_TEXT_MIN_CONTRAST,
