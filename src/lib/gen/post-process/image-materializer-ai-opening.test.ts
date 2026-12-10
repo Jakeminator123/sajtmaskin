@@ -93,6 +93,25 @@ describe("AI image for the opening when the photo search misses", () => {
     expect(aiOpeningImage).not.toHaveBeenCalled();
   });
 
+  it("never replaces an Unsplash id the customer named, even when that photo is gone", async () => {
+    const fetchMock = vi.fn(async (input: string | URL) => {
+      const url = new URL(input);
+      if (url.hostname === "api.unsplash.com" && url.pathname.startsWith("/photos/")) return new Response("{}", { status: 404 });
+      if (url.hostname === "api.unsplash.com") return Response.json({ results: [] });
+      return new Response(null, { status: 404 });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    const aiOpeningImage = vi.fn<OpeningAiImage>(async () => ({ url: aiUrl, query: "x" }));
+    const result = await materializeImages(slot.replace("&avoid=people", "&preferred=Kx7pQ2mZ9aB"), {
+      openingImage: opening(),
+      originalPrompt: "Använd unsplash id Kx7pQ2mZ9aB som hero bild.",
+      aiOpeningImage,
+    });
+    expect(fetchMock.mock.calls.map(([url]) => new URL(url).pathname)).toContain("/photos/Kx7pQ2mZ9aB");
+    expect(aiOpeningImage).not.toHaveBeenCalled();
+    expect(result.content).not.toContain(aiUrl);
+  });
+
   it("does nothing for a hero slot outside the opening", async () => {
     stubSearch([]);
     const aiOpeningImage = vi.fn<OpeningAiImage>(async () => ({ url: aiUrl, query: "x" }));

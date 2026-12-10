@@ -18,10 +18,13 @@ import { warnLog } from "@/lib/utils/debug";
  * - Kostnaden skrivs i `llm_usage` (fas `image`) och ingår därför i byggets
  *   pris. Ingen egen kreditrad.
  * - Ett fel, en nekad beställning eller en tidsgräns ger reservytan som förut.
+ * - Bilden ligger i finalizens kritiska väg: högst 45 s för bilden och 15 s
+ *   för uppladdningen, gånger två bilder.
  */
 export const MAX_AI_OPENING_IMAGES_PER_BUILD = 2;
 export const AI_OPENING_IMAGE_QUALITY = "low";
-export const AI_OPENING_IMAGE_TIMEOUT_MS = 90_000;
+export const AI_OPENING_IMAGE_TIMEOUT_MS = 45_000;
+export const AI_OPENING_IMAGE_UPLOAD_TIMEOUT_MS = 15_000;
 
 export type OpeningAiImageRequest = {
   subject: string;
@@ -80,26 +83,39 @@ export function createOpeningAiImage(input: {
         userId: owner,
         signal: AbortSignal.timeout(AI_OPENING_IMAGE_TIMEOUT_MS),
       });
-      recordLlmUsage({
+      // OpenAI har tagit betalt nu, så raden skrivs även om uppladdningen
+      // fallerar: den behövs för avstämningen mot OpenAI. En bild som aldrig
+      // når sidan skrivs med `ok: false`, och den raden räknas inte i kundens
+      // pris (`buildGenerationQuote` hoppar över `ok === false`).
+      const recordCost = (delivered: boolean) => recordLlmUsage({
         phase: "image",
         model: image.model,
         priceModel: IMAGE_GENERATION_MODEL,
         usage: { inputTokens: image.usage.inputTokens, outputTokens: image.usage.outputTokens },
         durationMs: Date.now() - startedAt,
-        meta: { kind: "opening-fallback", quality: AI_OPENING_IMAGE_QUALITY },
+        ...(!delivered && { ok: false, errorCode: "blob_put_failed" }),
+        meta: { kind: "opening-fallback", quality: AI_OPENING_IMAGE_QUALITY, delivered },
       });
       const digest = createHash("sha256").update(image.bytes).digest("hex").slice(0, 32);
       const path = buildBlobPath("builds", `oppning-${digest}.webp`, {
         projectId: input.chatId ?? "chat",
         category: "ai-images",
       });
-      const blob = await put(path, Buffer.from(image.bytes), {
-        access: "public",
-        token: credentials.blobToken,
-        contentType: IMAGE_GENERATION_MIME_TYPE,
-        addRandomSuffix: false,
-        allowOverwrite: true,
-      });
+      let blob: Awaited<ReturnType<typeof put>>;
+      try {
+        blob = await put(path, Buffer.from(image.bytes), {
+          access: "public",
+          token: credentials.blobToken,
+          contentType: IMAGE_GENERATION_MIME_TYPE,
+          addRandomSuffix: false,
+          allowOverwrite: true,
+          abortSignal: AbortSignal.timeout(AI_OPENING_IMAGE_UPLOAD_TIMEOUT_MS),
+        });
+      } catch (error) {
+        recordCost(false);
+        throw error;
+      }
+      recordCost(true);
       return { url: blob.url, query: request.subject };
     } catch (error) {
       warnLog("images", "AI opening image unavailable, keeping the fallback", {

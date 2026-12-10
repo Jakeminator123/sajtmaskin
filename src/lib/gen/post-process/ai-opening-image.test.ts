@@ -20,6 +20,8 @@ vi.mock("@/lib/media/image-generation-provider", async (original) => ({
 
 import { ImageModerationError } from "@/lib/media/image-generation-provider";
 import {
+  AI_OPENING_IMAGE_TIMEOUT_MS,
+  AI_OPENING_IMAGE_UPLOAD_TIMEOUT_MS,
   buildOpeningImagePrompt,
   createOpeningAiImage,
   MAX_AI_OPENING_IMAGES_PER_BUILD,
@@ -39,6 +41,7 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.unstubAllEnvs();
+  vi.restoreAllMocks();
 });
 
 it("is off unless the flag, the customer's switch and the keys are all there", () => {
@@ -66,7 +69,32 @@ it("asks for the cheapest quality, stores the image and logs its cost on the bui
   expect(mocks.record).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
     phase: "image", model: "gpt-image-2-2026-04-21", priceModel: "gpt-image-2",
     usage: { inputTokens: 80, outputTokens: 158 },
+    meta: expect.objectContaining({ delivered: true }),
   }));
+  expect(mocks.record.mock.calls[0][0]).not.toHaveProperty("ok");
+});
+
+it("gives the image 45 s and the upload 15 s, since both sit in the finalize's critical path", async () => {
+  const timeout = vi.spyOn(AbortSignal, "timeout");
+  const generate = createOpeningAiImage({ chatId: "c", imageGenerations: true })!;
+  await generate(request);
+  expect([AI_OPENING_IMAGE_TIMEOUT_MS, AI_OPENING_IMAGE_UPLOAD_TIMEOUT_MS]).toEqual([45_000, 15_000]);
+  expect(timeout.mock.calls.map(([ms]) => ms)).toEqual([45_000, 15_000]);
+  expect(mocks.generate.mock.calls[0][1].signal).toBe(timeout.mock.results[0].value);
+  expect(mocks.put.mock.calls[0][2].abortSignal).toBe(timeout.mock.results[1].value);
+});
+
+it("logs the paid image when the upload fails, but not as part of the customer's price", async () => {
+  const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+  mocks.put.mockRejectedValueOnce(new Error("blob timeout"));
+  const generate = createOpeningAiImage({ chatId: "c", imageGenerations: true })!;
+  await expect(generate(request)).resolves.toBeNull();
+  expect(mocks.record).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+    phase: "image", usage: { inputTokens: 80, outputTokens: 158 },
+    ok: false, errorCode: "blob_put_failed",
+    meta: expect.objectContaining({ delivered: false }),
+  }));
+  warn.mockRestore();
 });
 
 it("makes at most two images per build", async () => {
