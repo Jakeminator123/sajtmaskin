@@ -1,6 +1,7 @@
-import { renderHook } from "@testing-library/react";
+import { act, renderHook } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+import { publishPreviewPageNavigator } from "@/components/builder/preview-panel/pages/preview-page-navigator";
 import { useShellDevContextEffects } from "./use-dev-context-effects";
 import type { BuilderViewModel } from "../useBuilderPageController";
 import type { useShellVersionFollowup } from "./use-version-followup";
@@ -69,5 +70,27 @@ describe("useShellDevContextEffects — context-updated event", () => {
     } finally {
       window.removeEventListener("sajtmaskin:context-updated", onContextUpdated);
     }
+  });
+});
+
+// Alina får veta vilken sida förhandsvisningen visar och vilket tema som är
+// valt, ur det klienten redan har: panelens publicerade sida och Byggvals val.
+describe("useShellDevContextEffects — öppen sida och tema", () => {
+  it("följer förhandsvisningens sida och utelämnar den utan förhandsvisning", () => {
+    const vm = { ...makeVm("chat-a"), designTheme: "green" } as unknown as BuilderViewModel;
+    const { unmount } = renderHook(() => useShellDevContextEffects(vm, {
+      activeVersionStatus: null as unknown as VersionStatus,
+      activeVersionIsLatest: true,
+      latestPendingReply: null,
+    }));
+    expect(window.__SITEMASKIN_CONTEXT?.previewRoute).toBeNull();
+    expect(window.__SITEMASKIN_CONTEXT?.designTheme).toBe("green");
+
+    let unpublish = () => {};
+    act(() => { unpublish = publishPreviewPageNavigator({ activeRoute: "/om-oss", navigate: vi.fn() }); });
+    expect(window.__SITEMASKIN_CONTEXT?.previewRoute).toBe("/om-oss");
+    act(() => { unpublish(); });
+    expect(window.__SITEMASKIN_CONTEXT?.previewRoute).toBeNull();
+    unmount();
   });
 });

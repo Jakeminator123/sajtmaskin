@@ -1768,13 +1768,32 @@ it.each(["Fråga", "Auto"])("sends a completed captured image as an owned read-o
   await waitFor(() => expect(uploadZone.snapshot?.files).toContainEqual(expect.objectContaining({ id: "42", url: CAPTURE_URL, status: "success" })));
   await typeAndSend("Vad visar den markerade ytan?");
   expect(agent.send).toHaveBeenCalledExactlyOnceWith("Vad visar den markerade ytan?", expect.objectContaining({
-    allowBuild: false, restrictBuild: true, readTask: { attachmentIds: [42] },
+    allowBuild: false, restrictBuild: true, readTask: { attachmentIds: [42], focusPoints: [{
+      demoUrl: "https://preview.example/chat_1", capturedUrl: undefined, xPercent: 50, yPercent: 50,
+      viewportWidth: 32, viewportHeight: 24, pointSummary: "Markerad yta", element: undefined,
+      clip: { x: 8, y: 6, width: 16, height: 12 }, source: undefined,
+    }] },
   }));
   expect(build).not.toHaveBeenCalled();
   expect(screen.queryByText("Markerade punkter från preview")).toBeNull();
   expect(uploadZone.snapshot?.files).toEqual([]);
   await typeAndSend("Vad tycker du om texten?");
   expect(agent.send).toHaveBeenCalledTimes(2);
+});
+
+it("ger Alina markeringens element och källfil, men inte bildens pixlar som text", async () => {
+  const agent = makeAgent(); sajtagent.value = agent;
+  vi.stubGlobal("fetch", vi.fn(async () => Response.json({ success: true, media: { id: 42, url: CAPTURE_URL, mimeType: "image/png", storageType: "blob" } })));
+  render(<ComposerUnderTest chatId="chat_1" projectId="project_1" mediaEnabled onSendMessage={vi.fn()} />);
+  fireEvent.click(screen.getByRole("radio", { name: "Fråga" }));
+  const element = { tag: "h1", id: null, className: "hero-title", text: "Välkommen", ariaLabel: null, role: null, href: null,
+    selector: "main > h1:nth-of-type(1)", nearestHeading: "Välkommen", sourcePath: "app/page.tsx", sourceLine: 14 };
+  act(() => completedCapture("with-element", { element, source: "local" }));
+  await waitFor(() => expect(uploadZone.snapshot?.files).toHaveLength(1));
+  await typeAndSend("Vilket element är det här och i vilken fil finns det?");
+  const readTask = vi.mocked(agent.send).mock.calls[0]?.[1]?.readTask;
+  expect(readTask?.focusPoints).toEqual([expect.objectContaining({ element, source: "local" })]);
+  expect(JSON.stringify(readTask)).not.toContain("data:image");
 });
 
 describe("capture uploads belong to the current composer and point instance", () => {
