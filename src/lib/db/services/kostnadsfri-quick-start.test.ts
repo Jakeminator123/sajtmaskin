@@ -12,7 +12,7 @@ import { kostnadsfriCampaignEmail } from "@/lib/kostnadsfri/campaign-account-tic
 import { newQuickDemo } from "@/lib/kostnadsfri/quick-access";
 import { prepareQuickSite } from "@/lib/kostnadsfri/quick-site";
 import { readQuickStartRecord, type QuickStartRecord } from "@/lib/kostnadsfri/quick-start";
-import { consumeQuickStart, QUICK_START_MESSAGES, QuickStartDenied, releaseQuickStart } from "./kostnadsfri-quick-start";
+import { consumeQuickStart, QUICK_START_MESSAGES, QuickStartDenied, readCampaignFirstBuildInput, releaseQuickStart } from "./kostnadsfri-quick-start";
 
 const effects = vi.hoisted(() => ({
   transaction: vi.fn(),
@@ -260,5 +260,51 @@ describe("releaseQuickStart", () => {
     expect(await release({ id: "00000000-0000-4000-8000-000000000000" })).toMatchObject({ status: "unavailable", reason: "not_found" });
     expect(await release({ chatId: "other-chat" })).toMatchObject({ status: "unavailable", reason: "not_found" });
     expect(storedRecord()?.consumedAt).toEqual(expect.any(Number));
+  });
+});
+
+describe("readCampaignFirstBuildInput", () => {
+  const read = (overrides: Partial<Parameters<typeof readCampaignFirstBuildInput>[0]> = {}) =>
+    readCampaignFirstBuildInput({ projectId, chatId, ...overrides });
+  const editExtra = (edit: (extra: Record<string, unknown>) => void) => {
+    const extra = JSON.parse(String(fixture.db.prepare("SELECT extra_data FROM kostnadsfri_pages").get()?.extra_data)) as Record<string, unknown>;
+    edit(extra);
+    fixture.db.prepare("UPDATE kostnadsfri_pages SET extra_data = ?").run(JSON.stringify(extra));
+  };
+  const breakDraft = () => editExtra((extra) => { (extra.quickDemo as Record<string, unknown>).site = { companyName: 42 }; });
+
+  it("reads the draft, the company's facts and Alina's answers for the chat the invitation's builder points at", async () => {
+    const input = await read();
+    expect(input).toMatchObject({ site: { companyName: "Provekafé AB" }, activity: "Kafé med kaffe och bakverk.", answers: record.answers });
+  });
+
+  // «Gäller inte»: the turn is an ordinary build, exactly as before the unreadable outcome existed.
+  it("answers null when the phase does not apply", async () => {
+    expect(await read({ projectId: "other-project" })).toBeNull();
+    expect(await read({ chatId: "other-chat" })).toBeNull();
+    editExtra((extra) => { delete extra.quickDemo; });
+    expect(await read()).toBeNull();
+  });
+
+  it("answers null for a draft the policy does not let the builder read: flag off, opted out, closed by hand", async () => {
+    vi.stubEnv("QUICK_KOSTNADSFRI", "0");
+    expect(await read()).toBeNull();
+    vi.stubEnv("QUICK_KOSTNADSFRI", "1");
+    editExtra((extra) => { extra.unsubscribedAt = new Date().toISOString(); });
+    expect(await read()).toBeNull();
+    editExtra((extra) => { delete extra.unsubscribedAt; });
+    fixture.db.prepare("UPDATE kostnadsfri_pages SET status = 'expired'").run();
+    expect(await read()).toBeNull();
+  });
+
+  it("answers unreadable_draft, not null, when the builder points at this chat but the stored draft cannot be read", async () => {
+    breakDraft();
+    expect(await read()).toBe("unreadable_draft");
+    editExtra((extra) => { (extra.quickDemo as Record<string, unknown>).version = 2; });
+    expect(await read()).toBe("unreadable_draft");
+    // Still «gäller inte» for another chat, or a draft the policy keeps closed.
+    expect(await read({ chatId: "other-chat" })).toBeNull();
+    fixture.db.prepare("UPDATE kostnadsfri_pages SET status = 'expired'").run();
+    expect(await read()).toBeNull();
   });
 });

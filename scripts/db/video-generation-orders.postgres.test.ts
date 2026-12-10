@@ -7,11 +7,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { calculateCustomerCharge } from "../../src/lib/billing/model-cost";
 import * as schema from "../../src/lib/db/schema";
 import { MAX_MEDIA_VIDEOS } from "../../src/lib/media/upload-limits";
-import {
-  VIDEO_GENERATION_DURATION_SECONDS,
-  VIDEO_GENERATION_MODEL,
-  type VideoGenerationQuote,
-} from "../../src/lib/media/video-generation-contract";
+import type { VideoGenerationQuote } from "../../src/lib/media/video-generation-contract";
 import { checkDbEnvTarget, loadDbTargets, resolveConfiguredDbUrl } from "./check-db-env-target.mjs";
 
 const state = vi.hoisted(() => ({ db: null as NodePgDatabase<typeof schema> | null }));
@@ -43,8 +39,9 @@ const price = {
   ...charge,
   quote: {
     credits: charge.credits,
-    durationSeconds: VIDEO_GENERATION_DURATION_SECONDS,
-    model: VIDEO_GENERATION_MODEL,
+    durationSeconds: 5,
+    model: "gen4_turbo",
+    requiresSourceImage: true,
   } satisfies VideoGenerationQuote,
 };
 
@@ -374,5 +371,31 @@ describe.skipIf(!target)("paid video orders in isolated Postgres", () => {
       state.db = sharedDb;
       client.release(true);
     }
+  });
+
+  it("stores a text-to-video order without a start image and refuses half a start image", async () => {
+    const { userId, projectId, order } = await prepare();
+    const { sourceMediaId: _none, ...textOnly } = order;
+    const textPrice = {
+      ...price,
+      quote: {
+        credits: price.credits, durationSeconds: 4, model: "veo3.1_fast", requiresSourceImage: false,
+      } satisfies VideoGenerationQuote,
+    };
+    const id = await video.orderVideoGeneration(userId, textOnly, textPrice, true);
+    await expect(video.orderVideoGeneration(userId, textOnly, textPrice, true)).resolves.toBe(id);
+    await expect(video.orderVideoGeneration(userId, order, price, true)).rejects.toMatchObject({ status: 409 });
+    await expect(ledger(userId)).resolves.toEqual([
+      { type: "video_generation_usage", amount: -price.credits, key: id },
+    ]);
+    const claim = await claimSubmitted(id);
+    expect(claim.job).toMatchObject({ source_media_id: null, source_url: null, model: "veo3.1_fast" });
+
+    await expect(pool.query(
+      `INSERT INTO video_generation_jobs
+        (id, user_id, project_id, request_id, source_media_id, source_url, prompt, credits, provider_cost_ore, billable_ore)
+       VALUES ($1, $2, $3, $4, NULL, $5, 'Half a source', 1, 1, 1)`,
+      [randomUUID(), userId, projectId, randomUUID(), "https://test-store.public.blob.vercel-storage.com/half.png"],
+    )).rejects.toMatchObject({ code: "23514", constraint: "video_generation_jobs_source_check" });
   });
 });

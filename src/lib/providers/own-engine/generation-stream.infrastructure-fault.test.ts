@@ -1,0 +1,158 @@
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { streamText } from "ai";
+import { MockLanguageModelV3 } from "ai/test";
+import { formatSSEEvent } from "@/lib/streaming";
+
+// Uppföljning av granskningen av #2124 (Q1, mutant k4): flaggan
+// `infrastructureFault` håller turen utanför kampanjspärren, men den får inte
+// ändra debiteringen. Bara `providerFault` styr att krediterna inte dras.
+
+const logGenerationMock = vi.hoisted(() => vi.fn());
+const finalizeAndSaveVersionMock = vi.hoisted(() => vi.fn());
+
+vi.mock("@/lib/db/services/generation-billing", () => ({
+  establishGenerationBilling: vi.fn(),
+  reattributeGenerationBillingUsage: vi.fn(),
+  settleGenerationBilling: vi.fn(),
+}));
+vi.mock("@/lib/db/client", () => ({
+  db: new Proxy({}, { get() { return vi.fn(); } }),
+  dbConfigured: false,
+}));
+vi.mock("@/lib/db/chat-repository-pg", () => ({
+  addMessage: vi.fn(async () => null),
+  failVersionVerification: vi.fn(async () => null),
+  logGeneration: logGenerationMock,
+}));
+vi.mock("@/lib/gen/stream/finalize-version", async () => ({
+  PartialFileOutputError: (await import("@/lib/gen/stream/finalize-version/errors")).PartialFileOutputError,
+  EmptyGenerationError: class EmptyGenerationError extends Error {
+    constructor(readonly chatId: string, readonly scaffoldId: string | null) {
+      super("Generation produced no code output");
+      this.name = "EmptyGenerationError";
+    }
+  },
+  finalizeAndSaveVersion: finalizeAndSaveVersionMock,
+}));
+vi.mock("@/lib/logging/dev-log", () => ({ devLogAppend: vi.fn(), devLogFinalizeSite: vi.fn() }));
+vi.mock("@/lib/utils/debug", () => ({ debugLog: vi.fn(), warnLog: vi.fn(), errorLog: vi.fn() }));
+
+import { OUR_FAULT_LOG_PREFIX } from "@/lib/db/chat-repository/generation-logs";
+import { createCodeGenSSEStream } from "@/lib/gen/stream/stream-format";
+import { createOwnEngineGenerationStream } from "./generation-stream";
+
+type StreamParams = Parameters<typeof createOwnEngineGenerationStream>[0];
+
+const commitCredits = vi.fn();
+
+function streamParams(chatId: string, pipelineStream: ReadableStream<Uint8Array>): StreamParams {
+  return {
+    chatId,
+    pipelineStream,
+    meta: {
+      modelId: "gpt-5.4",
+      modelTier: "pro",
+      buildProfileId: "default",
+      buildProfileLabel: "Default",
+      enginePath: "own-engine",
+      thinking: false,
+    },
+    engineModel: "gpt-5.4",
+    requestDeadlineEpochMs: 1_700_000_900_000,
+    optimizedMessage: "build me a page",
+    engineIntent: "website",
+    buildSpec: {
+      buildIntent: "website",
+      generationMode: "init",
+      changeScope: "redesign",
+      scaffoldId: null,
+      routePlanSummary: "prompt:one-page:/",
+      stylePack: "brand-led",
+      qualityTarget: "standard",
+      stage: "design",
+      verificationPolicy: "standard",
+      contextPolicy: "normal",
+      referenceCategories: ["marketing-sites"],
+      forbiddenPatterns: ["leave_bracket_placeholders"],
+      tokenBudgets: { scaffoldChars: 48_000, refsChars: 24_000, systemContextChars: 96_000 },
+    } as StreamParams["buildSpec"],
+    routePlan: null,
+    resolvedScaffold: null,
+    urlMap: {},
+    commitCredits,
+  };
+}
+
+function ssePayload(payload: string): ReadableStream<Uint8Array> {
+  return new ReadableStream({
+    start(controller) {
+      controller.enqueue(new TextEncoder().encode(payload));
+      controller.close();
+    },
+  });
+}
+
+async function drain(stream: ReadableStream<Uint8Array>): Promise<void> {
+  const reader = stream.getReader();
+  for (;;) {
+    const { done } = await reader.read();
+    if (done) return;
+  }
+}
+
+const ourFaultRows = () => logGenerationMock.mock.calls
+  .filter((call) => String(call[5]).startsWith(OUR_FAULT_LOG_PREFIX));
+
+describe("infrastructureFault påverkar inte krediterna (granskningen av #2124, k4)", () => {
+  beforeEach(async () => {
+    vi.clearAllMocks();
+    logGenerationMock.mockResolvedValue(null);
+    commitCredits.mockResolvedValue(undefined);
+    // The streamed text holds no code: no version, so the no-version charge path decides.
+    const { EmptyGenerationError } = await import("@/lib/gen/stream/finalize-version");
+    finalizeAndSaveVersionMock.mockRejectedValue(new EmptyGenerationError("chat_infra", null));
+  });
+
+  it("en error-händelse med infrastructureFault debiteras som förut och markeras som vår", async () => {
+    await drain(createOwnEngineGenerationStream(streamParams("chat_infra_event", ssePayload(
+      formatSSEEvent("error", { message: "Anslutningen bröts.", infrastructureFault: true }),
+    ))));
+
+    expect(commitCredits).toHaveBeenCalledTimes(1);
+    expect(ourFaultRows()).toHaveLength(1);
+    expect(ourFaultRows()[0]?.[0]).toBe("chat_infra_event");
+  });
+
+  it("samma sak när flaggan kommer från pipelinen: ett socketfel mitt i strömmen", async () => {
+    const model = new MockLanguageModelV3({
+      doStream: async () => ({
+        stream: new ReadableStream({
+          start(controller) {
+            controller.enqueue({ type: "stream-start", warnings: [] });
+            controller.enqueue({ type: "text-start", id: "t" });
+            controller.enqueue({ type: "text-delta", id: "t", delta: "Jag bygger sidan" });
+            controller.error(new TypeError("terminated", {
+              cause: Object.assign(new Error("other side closed"), { code: "UND_ERR_SOCKET" }),
+            }));
+          },
+        }),
+      }),
+    });
+    const result = streamText({ model, prompt: "x", onError: () => {} });
+
+    await drain(createOwnEngineGenerationStream(streamParams("chat_infra_socket",
+      createCodeGenSSEStream(result, { meta: { chatId: "chat_infra_socket" } }))));
+
+    expect(commitCredits).toHaveBeenCalledTimes(1);
+    expect(ourFaultRows()).toHaveLength(1);
+  });
+
+  it("kontroll: ett leverantörsfel i samma form debiteras inte", async () => {
+    await drain(createOwnEngineGenerationStream(streamParams("chat_provider_event", ssePayload(
+      formatSSEEvent("error", { message: "Något gick fel hos Sajtmaskin, inte hos dig.", providerFault: true }),
+    ))));
+
+    expect(commitCredits).not.toHaveBeenCalled();
+    expect(ourFaultRows()).toHaveLength(1);
+  });
+});
