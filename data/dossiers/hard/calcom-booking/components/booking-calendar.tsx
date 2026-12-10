@@ -141,12 +141,15 @@ function DemoBookingCalendar({
         </div>
       </div>
 
+      {/* Besökaren ser klartext. Vad ägaren ska koppla (NEXT_PUBLIC_CALCOM_LINK)
+          står i byggarens panel och i blockets instruktioner. Markören
+          data-demo-notice är hur det kontolösa provet känner igen demoläget. */}
       <div
         role="note"
+        data-demo-notice="calcom-booking"
         className="border-border bg-muted/50 text-muted-foreground border-t px-5 py-3 text-xs sm:px-6"
       >
-        Demoläge — koppla <code>NEXT_PUBLIC_CALCOM_LINK</code> för verklig tillgänglighet och
-        bokning.
+        Demoläge – tiderna är exempel och går inte att boka ännu.
       </div>
 
       {selectedTime && (
@@ -181,8 +184,7 @@ function DemoBookingCalendar({
           </h3>
           <p className="text-muted-foreground mt-2 text-sm leading-6">
             Du valde {DEMO_DATES[selectedDate].label.toLowerCase()} kl. {selectedTime}. Ingen tid
-            reserverades och inga uppgifter skickades. Koppla Cal.com för att aktivera riktiga
-            bokningar.
+            reserverades och inga uppgifter skickades.
           </p>
           <button
             ref={closeButtonRef}

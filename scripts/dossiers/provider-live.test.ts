@@ -17,6 +17,7 @@ import {
   blockingFailures,
   CALCOM_PROBE_LINK,
   configDistinctFromDemo,
+  demoNotice,
   draftCommit,
   envForDossier,
   envWithoutSecrets,
@@ -33,6 +34,7 @@ import {
   PROVIDER_LIVE_DOSSIERS,
   PROVIDER_LIVE_SECRETS,
   provenLevels,
+  showsEnvName,
   stripeSessionIdFromUrl,
   WRONG_KEY_ENV,
 } from "./provider-live.mjs";
@@ -286,6 +288,52 @@ describe("kontolöst läge: falska värden och väntade svar", () => {
   });
 });
 
+/** Källtext i en komponent som kan nå besökaren: utan kommentarer och utan `process.env.X`. */
+function visitorFacingSource(source: string): string {
+  return source
+    .replace(/\/\*[\s\S]*?\*\//gu, "")
+    .replace(/(^|[^:"'`\w])\/\/.*$/gmu, "$1")
+    .replace(/process\.env\.[A-Z0-9_]+/gu, "");
+}
+
+/**
+ * Komponenter som ännu visar variabelnamn för besökaren, i halvkopplat läge
+ * eller i Stripes demoruta. De väntar på ett beslut (live-posterna för Stripe
+ * och Resend); listan får bara krympa, och en rättad fil måste lämna den.
+ */
+const PENDING_VISITOR_ENV_NAMES: Record<string, string[]> = {
+  "mailchimp-newsletter/components/newsletter-form.tsx": ["MAILCHIMP_API_KEY", "MAILCHIMP_AUDIENCE_ID"],
+  "resend-contact-form/components/contact-form.tsx": ["CONTACT_EMAIL_TO", "EMAIL_FROM", "RESEND_API_KEY"],
+  "stripe-checkout/components/checkout-button.tsx": ["STRIPE_SECRET_KEY"],
+};
+
+describe("besökartext i hårda block: inga variabelnamn eller .env-filer", () => {
+  const envNames = [...new Set(Object.values(hardManifests).flatMap((manifest) => (manifest.envVars ?? []).map((envVar) => envVar.key)))];
+
+  it("ingen komponent visar ett variabelnamn eller en .env-fil för besökaren", () => {
+    const shown: Record<string, string[]> = {};
+    for (const id of Object.keys(hardManifests)) {
+      const manifest = JSON.parse(readFileSync(`${HARD_ROOT}/${id}/manifest.json`, "utf8")) as { files?: Array<{ path: string }> };
+      for (const { path } of manifest.files ?? []) {
+        if (!path.endsWith(".tsx")) continue;
+        const text = visitorFacingSource(readFileSync(`${HARD_ROOT}/${id}/${path}`, "utf8"));
+        const names = envNames.filter((name) => text.includes(name));
+        if (/(?<!\w)\.env\b/u.test(text)) names.push(".env");
+        if (names.length > 0) shown[`${id}/${path}`] = names.sort();
+      }
+    }
+    expect(shown).toEqual(PENDING_VISITOR_ENV_NAMES);
+  });
+
+  it("räknar ett variabelnamn i text eller attribut, men inte i en kommentar eller process.env", () => {
+    const names = (source: string) => envNames.filter((name) => visitorFacingSource(source).includes(name));
+    expect(names("<p>Koppla <code>NEXT_PUBLIC_CALCOM_LINK</code></p>")).toEqual(["NEXT_PUBLIC_CALCOM_LINK"]);
+    expect(names('envKeys={["STRIPE_SECRET_KEY"]}')).toEqual(["STRIPE_SECRET_KEY"]);
+    expect(names("const link = process.env.NEXT_PUBLIC_CALCOM_LINK;\n// NEXT_PUBLIC_CALCOM_LINK\n{/* CLERK_SECRET_KEY */}")).toEqual([]);
+    expect(names('<a href="https://cal.com/x">NEXT_PUBLIC_CALCOM_LINK</a>')).toEqual(["NEXT_PUBLIC_CALCOM_LINK"]);
+  });
+});
+
 describe("kontolöst läge: falska värden lämnar blockets demoläge", () => {
   afterEach(() => {
     vi.unstubAllEnvs();
@@ -351,6 +399,49 @@ describe("kontolöst läge: ett grönt konfigurationsprov visar att värdet läs
     expect(configDistinctFromDemo(page.config!, demo)).toBe(true);
     expect(config.text).toContain(`href="https://cal.com/${CALCOM_PROBE_LINK}"`);
     expect(fetch).not.toHaveBeenCalled();
+    // Demoläget känns igen på markören, och besökaren ser inget variabelnamn.
+    expect(demo.text).toContain(demoNotice("calcom-booking"));
+    expect(showsEnvName(demo.text, "calcom-booking")).toBe(false);
+    expect(page.demo!.ok({ ...demo, text: `${demo.text}<code>NEXT_PUBLIC_CALCOM_LINK</code>` })).toBe(false);
+  });
+
+  // Notisen ritad som på servern. Blockets `@/lib/supabase/config` finns bara i
+  // den genererade sajten, så komponenten transpileras och grinden ersätts av
+  // sitt svar (samma grepp som `blockNormalizeCalLink`).
+  it("inloggning (supabase-auth): demonotisen bär markören, och med värden försvinner den", () => {
+    const source = readFileSync("data/dossiers/hard/supabase-auth/components/supabase-auth-notice.tsx", "utf8");
+    const js = ts.transpileModule(source, {
+      compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.React },
+    }).outputText;
+    const render = (configured: boolean) => {
+      const exports: Record<string, unknown> = {};
+      const load = (id: string) => {
+        if (id === "@/lib/supabase/config") return { isSupabaseAuthConfigured: () => configured };
+        throw new Error(`oväntad import: ${id}`);
+      };
+      new Function("exports", "require", "React", js)(exports, load, { createElement });
+      return html(`<main>${renderToString(createElement(exports.SupabaseAuthNotice as () => null))}</main>`);
+    };
+    const page = probes["supabase-auth"].page!;
+    const demo = render(false);
+    const config = render(true);
+    expect(page.demo!.ok(demo), demo.text).toBe(true);
+    expect(page.config!.ok(config)).toBe(true);
+    expect(configDistinctFromDemo(page.config!, demo)).toBe(true);
+    expect(showsEnvName(demo.text, "supabase-auth")).toBe(false);
+    expect(page.demo!.ok({ ...demo, text: `${demo.text}NEXT_PUBLIC_SUPABASE_URL` })).toBe(false);
+  });
+
+  it("inloggning (clerk-auth): demobannern bär markören och nämner inga nycklar", async () => {
+    vi.resetModules();
+    vi.stubEnv("NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY", "");
+    const { ClerkProviderShell } = await import("../../data/dossiers/hard/clerk-auth/components/clerk-provider-shell");
+    const demo = html(renderToString(createElement(ClerkProviderShell, null, createElement("main", null, "sidan"))));
+    const page = probes["clerk-auth"].page!;
+    expect(page.demo!.ok(demo), demo.text).toBe(true);
+    expect(configDistinctFromDemo(page.config!, demo)).toBe(true);
+    expect(page.config!.ok(html("<main>sidan</main>"))).toBe(true);
+    expect(page.demo!.ok({ ...demo, text: `${demo.text}CLERK_SECRET_KEY` })).toBe(false);
   });
 
   it("analys (vercel-analytics): kräver att sidans skript lägger in båda analysskripten", () => {
