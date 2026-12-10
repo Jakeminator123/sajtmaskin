@@ -65,7 +65,11 @@ Aktuella checklistor per lane ägs av
    kvalitetsgrinden under samma versionslås, aldrig båda som parallella
    dispatcher. Bildförberedelse, revisionsomläsning, bekräftad preview och
    produktresultat föregår gaten. Policy-skip och diagnostisk körning får
-   inte omtolkas till ett nytt promotionsmandat.
+   inte omtolkas till ett nytt promotionsmandat. Med
+   `SAJTMASKIN_DISABLE_QUALITY_GATE` hoppar F2-grinden över spinner och
+   promotion; kedjan kör i stället en loggande typkontroll
+   ([`background-typecheck.ts`](../../src/lib/gen/verify/server-verify/background-typecheck.ts))
+   vars `quality-gate:typecheck-advisory`-rad publiceringsgrinden nedan läser.
 2. **Explicit route** `POST /api/engine/chats/[chatId]/quality-gate`.
    `lifecycle_stage` väljer lanen; klient-body kan varken upp- eller
    nedgradera checks. För `integrationsBuild` kör routen först den

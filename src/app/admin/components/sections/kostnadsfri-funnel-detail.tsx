@@ -12,6 +12,7 @@ import { KOSTNADSFRI_FUNNEL_RETENTION_DAYS } from "@/lib/kostnadsfri/funnel-even
 import {
   KOSTNADSFRI_DETAIL_CTAS,
   KOSTNADSFRI_DETAIL_STAGES,
+  kostnadsfriDetailPreviousStage,
   type KostnadsfriDetailCta,
   type KostnadsfriDetailRow,
   type KostnadsfriDetailStage,
@@ -245,7 +246,8 @@ export function KostnadsfriFunnelDetailSection({ detail }: { detail: Kostnadsfri
         </TableHeader>
         <TableBody>
           {KOSTNADSFRI_DETAIL_STAGES.map((stage, index) => {
-            const previous = index > 0 ? reached[KOSTNADSFRI_DETAIL_STAGES[index - 1]] : null;
+            const previousStage = kostnadsfriDetailPreviousStage(stage);
+            const previous = previousStage ? reached[previousStage] : null;
             return (
               <TableRow key={stage}>
                 <TableCell>{STAGE_LABEL[stage]}</TableCell>
@@ -331,8 +333,11 @@ export function KostnadsfriFunnelDetailSection({ detail }: { detail: Kostnadsfri
 
       <div className="text-muted-foreground space-y-1 text-sm">
         <p>
-          Ett steg räknas som nått när mottagaren nått det eller ett senare steg. Stannade här är
-          det sista steget mottagaren nådde. Procenten i uppdelningarna räknas mot radens egna mejl.
+          Ett steg räknas som nått när mottagaren nått det eller ett senare steg. Undantagen är
+          frågan och första bygget klart: bygget kräver inga svar, och knapparna Ladda ner, GitHub
+          och Publicera finns också efter ett misslyckat bygge. De räknas bara när mottagaren nådde
+          dem, och «av steget före» jämförs då med närmaste steg som krävs. Stannade här är det sista
+          steget mottagaren nådde. Procenten i uppdelningarna räknas mot radens egna mejl.
         </p>
         <p>
           Klickade på länken räknar även länkskannrar. Förslaget laddades kräver att sidan körde i en

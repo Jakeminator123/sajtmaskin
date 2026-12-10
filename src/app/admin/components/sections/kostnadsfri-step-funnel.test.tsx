@@ -221,8 +221,12 @@ describe("KostnadsfriFunnelDetailSection", () => {
     expect(cells(table, "Accepterade första mejl")).toEqual(["Accepterade första mejl", "40", "—", "—", "10"]);
     expect(cells(table, "Klickade på länken")).toEqual(["Klickade på länken", "30", "75 %", "75 %", "10"]);
     expect(cells(table, "Förslaget laddades")).toEqual(["Förslaget laddades", "20", "67 %", "50 %", "5"]);
+    // Frågan och första bygget klart krävs inte för nästa steg: stegen efter jämförs med närmaste steg som krävs.
+    expect(cells(table, "Svarade på eller hoppade över en fråga"))
+      .toEqual(["Svarade på eller hoppade över en fråga", "15", "75 %", "38 %", "5"]);
+    expect(cells(table, "Tryckte på Bygg vår sajt")).toEqual(["Tryckte på Bygg vår sajt", "10", "50 %", "25 %", "2"]);
     expect(cells(table, "Tryckte på Ladda ner, GitHub eller Publicera"))
-      .toEqual(["Tryckte på Ladda ner, GitHub eller Publicera", "3", "60 %", "8 %", "2"]);
+      .toEqual(["Tryckte på Ladda ner, GitHub eller Publicera", "3", "38 %", "8 %", "2"]);
     expect(cells(table, "Registrerade sig (kontot sparat)"))
       .toEqual(["Registrerade sig (kontot sparat)", "1", "33 %", "3 %", "1"]);
   });
