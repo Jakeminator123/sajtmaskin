@@ -2740,6 +2740,8 @@ describe("outputFileTracingIncludes för browser-routes", () => {
     "/api/engine/chats/stream",
     "/api/engine/chats/*/stream",
     "/api/engine/postchecks",
+    // Alinas sidbild (view_page) fotograferar förhandsvisningen i chattens läsuppdrag.
+    "/api/openclaw/chat",
   ];
 
   it("ger varje Chromium-route en egen spårningspost", () => {

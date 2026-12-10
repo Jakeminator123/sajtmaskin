@@ -1,8 +1,9 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-const { create, getCurrentUser, getMediaLibraryItemById, withRateLimit, safeFetch, getVersion, getLatestVersion, getReview, buildContext } = vi.hoisted(() => ({
+const { create, getCurrentUser, getMediaLibraryItemById, withRateLimit, safeFetch, getVersion, getLatestVersion, getReview, buildContext, resolvePageView } = vi.hoisted(() => ({
   create: vi.fn(), getCurrentUser: vi.fn(), getMediaLibraryItemById: vi.fn(), withRateLimit: vi.fn(), safeFetch: vi.fn(),
-  getVersion: vi.fn(), getLatestVersion: vi.fn(), getReview: vi.fn(), buildContext: vi.fn(),
+  getVersion: vi.fn(), getLatestVersion: vi.fn(), getReview: vi.fn(), buildContext: vi.fn(), resolvePageView: vi.fn(),
 }));
+vi.mock("./page-view.server", () => ({ resolveOpenClawPageView: resolvePageView }));
 vi.mock("@/lib/tenant", () => ({
   getEngineVersionForChatByIdForRequest: getVersion,
   getLatestEngineVersionForChatForRequest: getLatestVersion,
@@ -272,6 +273,92 @@ it("rejects a visual request for an unowned version before fetching review evide
   expect(buildContext).not.toHaveBeenCalled();
   expect(getReview).not.toHaveBeenCalled();
   expect(create).not.toHaveBeenCalled();
+});
+
+describe("Alina ber själv om en bild av en sida (ALINABILD)", () => {
+  const shot = "data:image/jpeg;base64,c2lkYQ==";
+  const context = { page: "builder", chatId: "chat-own", activeVersionId: "version-own" };
+  const pageView = { route: "/om-oss", viewport: "mobile" };
+
+  it("sends the pictures of the owned version's page with the rule that their text is material", async () => {
+    ownedSite();
+    resolvePageView.mockResolvedValue({
+      images: [{ label: "Del 1 av 1", url: shot }], note: "Bilderna visar hela sidan /om-oss (mobil).",
+    });
+    const response = await answerOpenClawReadTask(request, { pageView }, "[Sidbild] Alina bad att få se /om-oss (mobil).", { context });
+    expect(response.status).toBe(200);
+    expect(resolvePageView).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+      chatId: "chat-own", version: expect.objectContaining({ id: "version-own" }), request: pageView,
+    }));
+    const [params] = create.mock.calls[0]!;
+    expect(params).toMatchObject({ model: "gpt-6.2-sol", max_output_tokens: 4096 });
+    const content = params.input.at(-1).content;
+    expect(content).toContainEqual({ type: "input_image", image_url: shot, detail: "high" });
+    expect(content[0].text).toContain("[SIDBILD]");
+    expect(content[0].text).toContain("hela sidan /om-oss");
+    expect(content[0].text).toContain("kommer från kundens sajt");
+    expect(params.instructions).toContain("skärmbilder");
+  });
+
+  it("refuses another customer's chat on the server before any picture or model", async () => {
+    logIn();
+    getVersion.mockResolvedValue(null);
+    const response = await answerOpenClawReadTask(request, { pageView }, "[Sidbild] Alina bad att få se /om-oss (mobil).", {
+      context: { page: "builder", chatId: "chat-other", activeVersionId: "version-other" },
+    });
+    expect(response.status).toBe(422);
+    expect(resolvePageView).not.toHaveBeenCalled();
+    expect(create).not.toHaveBeenCalled();
+  });
+
+  it("passes the sleeping-preview message to her instead of failing", async () => {
+    ownedSite();
+    resolvePageView.mockResolvedValue({ images: [], note: "Ingen bild: förhandsvisningen är inte igång." });
+    const response = await answerOpenClawReadTask(request, { pageView }, "[Sidbild] Alina bad att få se /om-oss (mobil).", { context });
+    expect(response.status).toBe(200);
+    const content = create.mock.calls[0]![0].input.at(-1).content;
+    expect(content.filter((part: { type: string }) => part.type === "input_image")).toEqual([]);
+    expect(content[0].text).toContain("Ingen bild: förhandsvisningen är inte igång.");
+  });
+
+  it("sends the same picture only once in a turn", async () => {
+    const review = ownedSite();
+    getReview.mockResolvedValue(review);
+    resolvePageView.mockResolvedValue({
+      images: [{ label: "Första skärmen", url: review.desktopUrl }, { label: "Kopia", url: review.desktopUrl }, { label: "Del 2", url: shot }],
+      note: "Bilderna visar hela sidan /.",
+    });
+    await answerOpenClawReadTask(request, { pageView: { route: "/", viewport: "desktop" }, reviewCurrentSite: true },
+      "[Sidbild] Alina bad att få se / (dator).", { context });
+    const urls = create.mock.calls[0]![0].input.at(-1).content
+      .filter((part: { type: string }) => part.type === "input_image").map((part: { image_url: string }) => part.image_url);
+    expect(urls).toEqual([review.desktopUrl, shot]);
+  });
+
+  it("does not send earlier pictures again in a later turn without a page request", async () => {
+    ownedSite();
+    getMediaLibraryItemById.mockResolvedValue({ blob_url: "https://files.public.blob.vercel-storage.com/owner/media/a.png", mime_type: "image/png" });
+    const history = [
+      { role: "user", content: "[Sidbild] Alina bad att få se /om-oss (mobil)." },
+      { role: "assistant", content: "Sidan har tre sektioner." },
+    ];
+    await answerOpenClawReadTask(request, { attachmentIds: [5] }, "Och den här bilden?", { context, history });
+    expect(resolvePageView).not.toHaveBeenCalled();
+    const params = create.mock.calls[0]![0];
+    expect(params.input.slice(0, -1)).toEqual(history);
+    const images = params.input.at(-1).content.filter((part: { type: string }) => part.type === "input_image");
+    expect(images).toHaveLength(1);
+  });
+
+  it.each([
+    { route: "https://evil.example/", viewport: "desktop" },
+    { route: "/om-oss", viewport: "tablet" },
+  ])("rejects a malformed page request ($route, $viewport)", async (bad) => {
+    ownedSite();
+    const response = await answerOpenClawReadTask(request, { pageView: bad }, "[Sidbild] x", { context });
+    expect(response.status).toBe(400);
+    expect(create).not.toHaveBeenCalled();
+  });
 });
 
 it("selects an appearance read task for the current site while retaining selected sources", () => {

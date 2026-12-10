@@ -437,6 +437,56 @@ describe("SajtagentProvider — anrop bara när ytan finns", () => {
     expect(chatCalls).toHaveLength(1);
   });
 
+  it("ALINABILD: view_page skickar en intern sidbildstur med läsuppdraget, en gång och utan filhämtning", async () => {
+    document.body.setAttribute(OPENCLAW_SURFACE_BODY_ATTR, "1");
+    const chatCalls: string[] = [];
+    fetchMock.mockImplementation(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url.endsWith("/api/openclaw/health")) {
+        return new Response(
+          JSON.stringify({ status: "ok", readiness: "ready", surfaceEnabled: true, editEnabled: false, debugEnabled: false }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        );
+      }
+      if (url.includes("/agent-messages")) return new Response(JSON.stringify({ messages: [] }), { status: 200 });
+      if (url === "/api/openclaw/chat") {
+        chatCalls.push(String(init?.body ?? ""));
+        return new Response("", { status: 503 });
+      }
+      return new Response("{}", { status: 200 });
+    });
+
+    const { seen } = renderProvider();
+    await waitFor(() => expect(seen.at(-1)).toBe(true));
+    act(() => {
+      useOpenClawStore.getState().addMessage({
+        id: "u1", role: "user", content: "Hur ser om oss-sidan ut i mobilen?", timestamp: Date.now(), kind: "chat",
+      });
+      useOpenClawStore.getState().addMessage({
+        id: "a1", role: "assistant", timestamp: Date.now(), kind: "chat",
+        content: [
+          "Jag tittar på sidan.",
+          "<openclaw-action>",
+          JSON.stringify({ type: "view_page", route: "/om-oss", viewport: "mobile" }),
+          "</openclaw-action>",
+        ].join("\n"),
+      });
+    });
+
+    await waitFor(() => expect(chatCalls.length).toBe(1));
+    const body = JSON.parse(chatCalls[0]);
+    expect(body.readTask).toEqual({ pageView: { route: "/om-oss", viewport: "mobile" } });
+    expect(body.context).toMatchObject({ chatId: "chat_1", activeVersionId: "v1" });
+    const turn = useOpenClawStore.getState().messages.find((message) => message.content.startsWith("[Sidbild]"));
+    expect(turn?.kind).toBe("internal");
+    expect(turn?.content).toContain("/om-oss");
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 30));
+    });
+    expect(chatCalls).toHaveLength(1);
+    expect(fetchMock.mock.calls.some((call) => String(call[0]).includes("/files"))).toBe(false);
+  });
+
   it("H11: search_code söker i samma ägarverifierade filer som read_files och svarar med sökväg:rad", async () => {
     document.body.setAttribute(OPENCLAW_SURFACE_BODY_ATTR, "1");
     const chatCalls: string[] = [];
