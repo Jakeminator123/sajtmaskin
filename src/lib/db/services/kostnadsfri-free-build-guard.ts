@@ -121,6 +121,9 @@ function mailQuickBuilderChatIds() {
 /**
  * Builds admitted since Stockholm midnight in direct-link builders, across all
  * invitations: one customer user row per admitted build, whatever its outcome.
+ * A turn that failed because of us is given back, but only when the turn
+ * started today: a turn admitted before midnight whose marked row lands after
+ * it was never counted today.
  */
 export async function countQuickFreeBuildsToday(tx: GuardTransaction, now: Date = new Date()): Promise<number> {
   const dayStart = stockholmDayStart(now);
@@ -139,6 +142,7 @@ export async function countQuickFreeBuildsToday(tx: GuardTransaction, now: Date 
       gte(engineGenerationLogs.createdAt, dayStart),
       sql`${engineGenerationLogs.chatId} in ${mailQuickBuilderChatIds()}`,
       ourFaultTurn(),
+      sql`exists (select 1 from ${engineMessages} where ${engineMessages.chatId} = ${engineGenerationLogs.chatId} and ${engineMessages.role} = 'user' and ${gte(engineMessages.createdAt, dayStart)} and ${engineMessages.createdAt} <= ${engineGenerationLogs.createdAt})`,
     )));
   return Math.max(0, turns - ours);
 }

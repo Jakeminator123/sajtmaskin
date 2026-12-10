@@ -239,6 +239,16 @@ describe("admission counters (SQL run against SQLite)", () => {
       expect(await countQuickFreeBuildsToday(tx, new Date("2026-12-07T08:00:00.000Z"))).toBe(1);
       expect(await countFailedQuickFreeAttempts(tx, "mail-b")).toBe(0);
     });
+
+    it("gives back only turns that started today, not one admitted before midnight", async () => {
+      // Admitted 23:58 Stockholm yesterday (not counted today); our failure is logged 00:03.
+      message("mail-a", "2026-12-06T22:58:00.000Z");
+      failedLog("mail-a", "2026-12-06T23:03:00.000Z", `${OUR_FAULT_LOG_PREFIX}Engine streaming failed`);
+      message("mail-b", "2026-12-07T07:00:00.000Z");
+      message("mail-b", "2026-12-07T07:10:00.000Z");
+      failedLog("mail-b", "2026-12-07T07:11:00.000Z", `${OUR_FAULT_LOG_PREFIX}Engine streaming failed`);
+      expect(await countQuickFreeBuildsToday(tx, new Date("2026-12-07T08:00:00.000Z"))).toBe(1);
+    });
   });
 });
 

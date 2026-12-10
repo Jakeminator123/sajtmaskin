@@ -269,7 +269,9 @@ platsen, men också svar på en integrationsfråga och betalda turer. Skyddet ka
 alltså ta slut på gratisändringarna tidigare, men det stoppar aldrig ett betalt
 bygge. En version som väntar på verifiering håller sin plats och räknas inte.
 En tur som misslyckades på grund av oss räknas varken mot de tre försöken eller
-mot dygnstaket (Jakobs beslut 2026-12-10). Det gäller leverantörsfel, slut
+mot dygnstaket (Jakobs beslut 2026-12-10). Dygnstaket ger bara tillbaka turer
+som började samma svenska dygn: en tur som släpptes in före midnatt och
+misslyckades efter räknades aldrig det nya dygnet. Det gäller leverantörsfel, slut
 kvot, timeout och kapacitetssvar (`providerFault`) och ett undantag som kastas i
 strömmen eller i finalize, också i reservförsöket, från vår infrastruktur
 (`isOurFault` och `isInfrastructureError` i `provider-error-messages.ts`).
