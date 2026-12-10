@@ -25,7 +25,6 @@ import { shouldRequestBriefStarter } from "@/lib/gen/scaffolds/starter";
 import { generationAbortSignal } from "@/lib/gen/stream/generation-work";
 import { readAlinaStyle } from "@/lib/kostnadsfri/alina-style";
 import { buildCampaignFirstBuildContext } from "@/lib/kostnadsfri/campaign-first-build";
-import { ALINA_PLAN_PAGE_LIMIT } from "@/lib/kostnadsfri/alina-plan";
 import type { CanonicalModelId } from "@/lib/models/catalog";
 import { debugLog } from "@/lib/utils/debug";
 import type { ParsedChatRequestMeta } from "../parse-chat-request-meta";
@@ -63,8 +62,6 @@ export async function runCampaignFirstBuildPhase(params: {
     return null;
   }
   if (!input) return null;
-  // Kampanjsajter följer byggvalets sidtak (beslut 2026-09-14, 2026-12-10); a count the request carries wins.
-  parsedMeta.pageCountHint ??= ALINA_PLAN_PAGE_LIMIT;
   let context: string;
   try {
     context = buildCampaignFirstBuildContext(input);

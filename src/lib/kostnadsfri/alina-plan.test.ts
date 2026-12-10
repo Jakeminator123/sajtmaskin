@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { MAX_PAGE_COUNT_CHOICE } from "@/lib/builder/init-build-choices";
+import { MAX_ROUTES_PER_GENERATION } from "@/lib/gen/route-plan/route-plan-builder";
 import {
   ALINA_PLAN_KEYS,
   ALINA_PLAN_PAGE_LIMIT,
@@ -130,24 +130,23 @@ describe("the plan's text", () => {
     expect(alinaPlanLine(bygg, answers, ["start", "tjanster", "kontakt"])).not.toContain("eftersom");
   });
 
-  it("reads the builder's page choice ceiling, not a number of its own", () => {
-    expect(ALINA_PLAN_PAGE_LIMIT).toBe(MAX_PAGE_COUNT_CHOICE);
+  it("reads the route plan's ceiling per round, not a number of its own", () => {
+    expect(ALINA_PLAN_PAGE_LIMIT).toBe(MAX_ROUTES_PER_GENERATION);
     expect(alinaPlanPagesLine(ALINA_PLAN_PAGE_LIMIT)).toBe("");
     expect(alinaPlanPagesLine(ALINA_PLAN_PAGE_LIMIT + 1)).toBe(
-      "Första bygget gör högst tre av delarna till egna sidor, startsidan inräknad. Resten blir avsnitt på startsidan, och ni kan göra dem till egna sidor efteråt.",
+      "Första bygget gör högst fyra av delarna till egna sidor, startsidan inräknad. Resten blir avsnitt på startsidan, och ni kan göra dem till egna sidor efteråt.",
     );
   });
 
   it("says what the first build does with more parts than it can make into pages", () => {
-    // Bygg preselects six parts; the first build makes at most three pages.
+    // Bygg preselects six parts; the first build makes at most four pages.
     expect(alinaPlanDefaults(bygg)).toHaveLength(6);
-    expect(alinaPlanLine(bygg, [])).toContain("högst tre av delarna till egna sidor");
-    expect(alinaPlanLine(bygg, [], ["start", "offert", "kontakt"])).not.toContain("egna sidor");
-    expect(alinaPlanLine(bygg, [], ["start", "tjanster", "offert", "kontakt"])).toContain("högst tre av delarna till egna sidor");
+    expect(alinaPlanLine(bygg, [])).toContain("högst fyra av delarna till egna sidor");
+    expect(alinaPlanLine(bygg, [], ["start", "tjanster", "offert", "kontakt"])).not.toContain("egna sidor");
     // The locked parts count even when a stored choice leaves them out.
     expect(alinaPlanLine(bygg, [], ["tjanster", "projekt", "offert"])).toContain("egna sidor");
     // The reason for a part and the page line stand together.
-    expect(alinaPlanLine(bygg, [{ questionId: "action", choiceId: "offert" }])).toMatch(/eftersom .*högst tre/);
+    expect(alinaPlanLine(bygg, [{ questionId: "action", choiceId: "offert" }])).toMatch(/eftersom .*högst fyra/);
   });
 
   it("drops a stored choice whole when it names a section the plan no longer has", () => {

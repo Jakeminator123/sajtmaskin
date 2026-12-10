@@ -185,9 +185,10 @@ export function hasKostnadsfriPasswordSecret(secretKey?: string): boolean {
  * Listorna namngav tidigare 4–5 sidor och `buildPromptFromWizardData` skrev ut
  * antalet i prompten, vilket lät kampanjflödet sätta ett tal som ruttplanen och
  * byggvalsreglaget redan äger (ägarbeslut 2026-09-14, `docs/decisions/README.md`).
- * Antalet kommer nu enbart från `meta.pageCountHint`; ordningen här är
- * icke-bindande prioriteringar som ruttplanen kan välja inom det strukturerade
- * antalet. Prioriteringar som inte blir egna rutter kan bli sektioner i stället.
+ * Antalet ägs av ruttplanen: kampanjsajter följer byggarens Auto (ägarbeslut
+ * 2026-12-10), eller `meta.pageCountHint` när ett byggval finns. Ordningen här
+ * är icke-bindande prioriteringar som ruttplanen kan välja inom det taket.
+ * Prioriteringar som inte blir egna rutter kan bli sektioner i stället.
  */
 const INDUSTRY_PAGES: Record<string, string[]> = {
   cafe: ["Hem", "Meny", "Hitta hit", "Om oss"],
@@ -259,9 +260,10 @@ function resolvePageStructure(
  * (ägarbeslut 2026-09-15).
  *
  * Sidantalet finns medvetet inte i prompt-API:t eller prompttexten: ruttplanen
- * får det strukturerat via `meta.pageCountHint` från kampanjhandoffen. Annars
- * skulle prompten bli en andra sanning som kan motsäga ett uttryckligt byggval
- * på exempelvis en eller två sidor (ägarbeslut 2026-09-14).
+ * äger det (byggarens Auto för kampanjsajter, ägarbeslut 2026-12-10, eller
+ * `meta.pageCountHint` från ett byggval). Annars skulle prompten bli en andra
+ * sanning som kan motsäga ett uttryckligt byggval på exempelvis en eller två
+ * sidor (ägarbeslut 2026-09-14).
  */
 export function buildPromptFromWizardData(
   data: MiniWizardData,
@@ -300,7 +302,7 @@ export function buildPromptFromWizardData(
   // 3. Page priorities — suggestions only; structured meta owns the count
   const pageLines = pages.map((p) => `- ${p}`).join("\n");
   sections.push(
-    `\nPage priorities (ordered suggestions, not an exact page list):\n${pageLines}\n\nUse these as content priorities within the page count supplied separately. Suggestions that do not become standalone routes should be represented as sections when relevant. Use a shared navigation bar and footer across the planned site.`,
+    `\nPage priorities (ordered suggestions, not an exact page list):\n${pageLines}\n\nUse these as content priorities within the site's planned page count. Suggestions that do not become standalone routes should be represented as sections when relevant. Use a shared navigation bar and footer across the planned site.`,
   );
 
   // 4. Recommended sections based on purposes
