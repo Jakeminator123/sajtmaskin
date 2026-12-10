@@ -13,7 +13,7 @@ import { findOrCreateKostnadsfriCampaignUser } from "@/lib/db/services/kostnadsf
 import { withQuickDemo } from "@/lib/db/services/kostnadsfri-quick";
 import { getUserByEmail } from "@/lib/db/services/users";
 import { openQuickBuilder, QuickBuilderUnavailable } from "@/lib/db/services/kostnadsfri-builder";
-import { getKostnadsfriCampaignPolicy } from "@/lib/db/services/kostnadsfri-campaign";
+import { getKostnadsfriCampaignPolicy, hasKostnadsfriQuickBuild } from "@/lib/db/services/kostnadsfri-campaign";
 import { hasQuickBuilderCampaignMarker, readQuickBuilderCampaignMarker } from "@/lib/kostnadsfri/quick-builder-campaign";
 import { createKostnadsfriCampaignReceipt, KOSTNADSFRI_CAMPAIGN_COOKIE, KOSTNADSFRI_CAMPAIGN_RECEIPT_MAX_AGE } from "@/lib/kostnadsfri/campaign-receipt";
 import { quickMailCorrelationFromView } from "@/lib/kostnadsfri/quick-mail-link";
@@ -143,8 +143,19 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
       // and `/api/alina/*` serve this page only.
       const pass = live && hasMailToken && canStart && !marker && alinaAudience().campaign && alinaAvailable(request)
         ? await createAlinaCampaignPass(slug) : null;
+      const inBuilder = Boolean(marker && (canEdit || canStart));
+      // Återbesök (ägarbeslut 2026-12-10): only the mail's short link, and only when
+      // it may open the builder already, learns that the first build has begun or
+      // is done; its page then goes on to the builder with the `builder` call below.
+      // A failed read leaves the page as before («Fortsätt där ni slutade»).
+      const built = inBuilder && hasMailToken
+        ? await hasKostnadsfriQuickBuild(page).catch(() => {
+          console.error("[kostnadsfri/demo] Kunde inte läsa om bygget finns");
+          return false;
+        })
+        : false;
       // `live`: the proposal still holds. False only on återinträde, where download is not given.
-      const response = withSession(reply({ remaining, verifying, canEdit, canStart, inBuilder: Boolean(marker && (canEdit || canStart)), paused: quickEditingPaused(draft), live: Boolean(live), ...(pass ? { voice: true } : {}) }));
+      const response = withSession(reply({ remaining, verifying, canEdit, canStart, inBuilder, built, paused: quickEditingPaused(draft), live: Boolean(live), ...(pass ? { voice: true } : {}) }));
       if (pass) {
         response.cookies.set(ALINA_CAMPAIGN_PASS_COOKIE, pass, {
           httpOnly: true, secure: request.nextUrl.protocol === "https:", sameSite: "strict", path: "/", maxAge: ALINA_CAMPAIGN_PASS_MAX_AGE,
