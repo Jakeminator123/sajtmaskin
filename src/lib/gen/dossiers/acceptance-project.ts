@@ -13,6 +13,7 @@ import {
   dossierOutputPathsHaveFileDirectoryConflict,
   resolveDossierFilePath,
 } from "./output-path";
+import { ACCEPTANCE_MOUNT_BY_DOSSIER_ID } from "./acceptance-mounts";
 import { getDossierById, getDossierFileContent } from "./registry";
 import type { DossierEntry } from "./types";
 
@@ -32,65 +33,7 @@ const ACCEPTANCE_SCAFFOLD_BY_DOSSIER_ID: Readonly<
   "mailchimp-newsletter": "blog",
 };
 
-const ACCEPTANCE_MOUNT_PATH = "app/dossier-acceptance/page.tsx";
-
-const ACCEPTANCE_MOUNT_BY_DOSSIER_ID: Readonly<Partial<Record<string, string>>> = {
-  "record-csv-export": `import { RecordCsvExport } from "@/components/record-csv-export";
-export default function DossierAcceptancePage() {
-  return <main><h1>Orderrapport</h1><RecordCsvExport headers={["Order", "Status"]} rows={[["A-01", "Öppen"], ["=1+1", "Frakt, lager"]]} filename="order.csv" /></main>;
-}
-`,
-  "password-requirements": `"use client";
-import { useState } from "react";
-import { PasswordRequirements } from "@/components/password-requirements";
-export default function DossierAcceptancePage() {
-  const [password, setPassword] = useState("");
-  return <main><h1>Registrera</h1><label>Lösenord <input aria-describedby="password-rules" type="password" value={password} onChange={(event) => setPassword(event.currentTarget.value)} /></label>
-    <PasswordRequirements id="password-rules" password={password} minimumLength={12} />
-  </main>;
-}
-`,
-  "product-comparison": `import { ProductComparison } from "@/components/product-comparison";
-export default function DossierAcceptancePage() {
-  return <main><h1>Katalog</h1><ProductComparison
-    products={[
-      { id: "alva", name: "Alva", href: "/products/alva", facts: { material: "Ull" } },
-      { id: "bo", name: "Bo", href: "/products/bo", facts: { material: "Linne" } },
-    ]}
-    attributes={[{ id: "material", label: "Material" }]}
-  /></main>;
-}
-`,
-  "local-text-draft": `import { LocalTextDraft } from "@/components/local-text-draft";
-export default function DossierAcceptancePage() {
-  return <main><h1>Planering</h1><LocalTextDraft draftKey="planning" label="Planeringsanteckning" /></main>;
-}
-`,
-  "stripe-checkout": `import { CheckoutButton } from "@/components/checkout-button";
-
-export default function DossierAcceptancePage() {
-  return <CheckoutButton priceId="" />;
-}
-`,
-  "postgres-drizzle": `import { DbConfigNotice } from "@/components/db-config-notice";
-import { seedData } from "@/lib/db/seed-data";
-
-export default function DossierAcceptancePage() {
-  return (
-    <main>
-      <DbConfigNotice />
-      <p>Seed rows: {seedData.length}</p>
-    </main>
-  );
-}
-`,
-  "mailchimp-newsletter": `import { NewsletterForm } from "@/components/newsletter-form";
-
-export default function DossierAcceptancePage() {
-  return <NewsletterForm />;
-}
-`,
-};
+export const ACCEPTANCE_MOUNT_PATH = "app/dossier-acceptance/page.tsx";
 
 function asCodeFile(path: string, content: string): CodeFile {
   return { path, content, language: inferFileLanguage(path) };
@@ -133,6 +76,10 @@ function assertAcceptanceOutputCanMaterialize(
  * `.default`-import rotted unnoticed when maplibre-gl v6 dropped its default
  * export (prod chat 3a6c5472, 2026-08-05). A dossier with zero files has
  * nothing to build and is still rejected.
+ *
+ * Each file-shipping dossier is also used on a real page,
+ * `app/dossier-acceptance/page.tsx`, from `acceptance-mounts.ts`, so the build
+ * compiles its components with real props and hard dossiers in demo mode.
  */
 export function buildDossierAcceptanceProject(dossierId: string): DossierAcceptanceProject {
   const dossier = getDossierById(dossierId);

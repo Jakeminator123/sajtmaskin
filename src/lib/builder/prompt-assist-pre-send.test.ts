@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import {
   buildPromptAssistMessages,
@@ -80,25 +80,44 @@ describe("prompt-assist-pre-send", () => {
     expect(parsePromptAssistResponse('{"text":"En vanlig rättning"}')).toBe("En vanlig rättning");
   });
 
-  it("caps provider output at 8192 and uses the prompt_rewrite workload effort", () => {
-    expect(PROMPT_REWRITE_MAX_CHARS).toBe(8_000);
-    expect(PROMPT_REWRITE_MAX_OUTPUT_TOKENS).toBe(8_192);
-    expect(buildPromptAssistModelOptions("openai/gpt-6.2-sol")).toEqual({
-      maxOutputTokens: PROMPT_REWRITE_MAX_OUTPUT_TOKENS,
-      providerOptions: { openai: { reasoningEffort: "low" } },
-    });
-    // Explicit registered overrides keep the workload effort, not the model minimum.
-    expect(buildPromptAssistModelOptions("openai/gpt-6-luna")).toEqual({
-      maxOutputTokens: PROMPT_REWRITE_MAX_OUTPUT_TOKENS,
-      providerOptions: { openai: { reasoningEffort: "low" } },
-    });
-    expect(buildPromptAssistModelOptions("openai/gpt-5.6-terra")).toEqual({
-      maxOutputTokens: PROMPT_REWRITE_MAX_OUTPUT_TOKENS,
-      providerOptions: { openai: { reasoningEffort: "low" } },
-    });
-    // Unregistered legacy ids stay without an effort field.
-    expect(buildPromptAssistModelOptions("openai/gpt-5.4")).toEqual({
-      maxOutputTokens: PROMPT_REWRITE_MAX_OUTPUT_TOKENS,
-    });
+  it("caps provider output at 8192 and uses the prompt_rewrite workload effort and Fast tier", () => {
+    vi.stubEnv("OPENAI_SERVICE_TIER", "");
+    try {
+      expect(PROMPT_REWRITE_MAX_CHARS).toBe(8_000);
+      expect(PROMPT_REWRITE_MAX_OUTPUT_TOKENS).toBe(8_192);
+      // Fast (priority) per the manifest: owner decision 2026-12-10.
+      expect(buildPromptAssistModelOptions("openai/gpt-6.2-sol")).toEqual({
+        maxOutputTokens: PROMPT_REWRITE_MAX_OUTPUT_TOKENS,
+        providerOptions: { openai: { reasoningEffort: "low", serviceTier: "priority" } },
+      });
+      // Explicit registered overrides keep the workload effort, not the model minimum.
+      expect(buildPromptAssistModelOptions("openai/gpt-6-luna")).toEqual({
+        maxOutputTokens: PROMPT_REWRITE_MAX_OUTPUT_TOKENS,
+        providerOptions: { openai: { reasoningEffort: "low", serviceTier: "priority" } },
+      });
+      expect(buildPromptAssistModelOptions("openai/gpt-5.6-terra")).toEqual({
+        maxOutputTokens: PROMPT_REWRITE_MAX_OUTPUT_TOKENS,
+        providerOptions: { openai: { reasoningEffort: "low", serviceTier: "priority" } },
+      });
+      // Unregistered legacy ids stay without an effort field; the tier still goes.
+      expect(buildPromptAssistModelOptions("openai/gpt-5.4")).toEqual({
+        maxOutputTokens: PROMPT_REWRITE_MAX_OUTPUT_TOKENS,
+        providerOptions: { openai: { serviceTier: "priority" } },
+      });
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
+  it("lets a set OPENAI_SERVICE_TIER switch the prompt_rewrite Fast choice off", () => {
+    vi.stubEnv("OPENAI_SERVICE_TIER", "default");
+    try {
+      expect(buildPromptAssistModelOptions("openai/gpt-6.2-sol")).toEqual({
+        maxOutputTokens: PROMPT_REWRITE_MAX_OUTPUT_TOKENS,
+        providerOptions: { openai: { reasoningEffort: "low" } },
+      });
+    } finally {
+      vi.unstubAllEnvs();
+    }
   });
 });

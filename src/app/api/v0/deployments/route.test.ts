@@ -1103,6 +1103,29 @@ describe("POST /api/v0/deployments", () => {
       expect(json.typecheckGate?.code).toBe("DEPLOY_TYPECHECK_ADVISORY");
     });
 
+    // Granskningen av #2114 (N10–N12): deploy skickar versionens aktuella
+    // filrevision till verdiktläsningen. Utan den spärrar en bakgrundsrad för
+    // äldre filer en version som redan är rättad.
+    it.each([
+      ["rev_old", true],
+      ["rev_current", false],
+    ])("a background typecheck advisory stamped %s locks only the current files (stale=%s)", async (rowRevision, stale) => {
+      getEngineVersionForChatByIdForRequest.mockResolvedValue(designVersion({ files_revision: "rev_current" }));
+      getEngineVersionErrorLogs.mockResolvedValue([
+        {
+          ...advisoryVerdictRow,
+          category: "quality-gate:typecheck-advisory",
+          meta: { background: true, advisory: true, advisoryChecks: ["typecheck"], filesRevision: rowRevision },
+        },
+      ]);
+
+      const res = await POST(deployRequest({ precheckOnly: true }));
+      expect(res.status).toBe(200);
+      const json = (await res.json()) as { typecheckGate?: { allowed: boolean; code?: string } };
+      expect(json.typecheckGate?.allowed).toBe(stale);
+      if (!stale) expect(json.typecheckGate?.code).toBe("DEPLOY_TYPECHECK_ADVISORY");
+    });
+
     it("fails closed: a failing error-log read returns 503 DEPLOY_GATE_LOGS_UNAVAILABLE and never publishes", async () => {
       const { commit } = mockHappyDeployInfra();
       getEngineVersionForChatByIdForRequest.mockResolvedValue(designVersion());

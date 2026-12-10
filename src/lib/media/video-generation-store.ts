@@ -11,11 +11,12 @@ import { createTransaction } from "@/lib/db/services/transactions";
 import { MAX_MEDIA_VIDEOS } from "@/lib/media/upload-limits";
 import {
   parseVideoGenerationMediaId,
+  VIDEO_GENERATION_OPTIONS,
   VIDEO_GENERATION_SOURCE_MIME_TYPES,
   type VideoGenerationJob,
   type VideoGenerationOrder,
 } from "./video-generation-contract";
-import type { getVideoGenerationPrice } from "./video-generation-cost";
+import type { VideoGenerationPrice } from "./video-generation-cost";
 import { VideoGenerationError } from "./video-generation-error";
 
 const ACTIVE_STATUSES = ["pending", "processing"] as const;
@@ -39,11 +40,19 @@ function validSourceUrl(value: string | null | undefined): string {
 export async function orderVideoGeneration(
   userId: string,
   input: VideoGenerationOrder,
-  price: Awaited<ReturnType<typeof getVideoGenerationPrice>>,
+  price: VideoGenerationPrice,
   enabled: boolean,
 ) {
-  const sourceMediaId = parseVideoGenerationMediaId(input.sourceMediaId);
-  if (sourceMediaId === null) throw new VideoGenerationError("Ogiltig startbild.", 400);
+  // No start image means text to video. A given ID must still be exact.
+  const sourceMediaId = input.sourceMediaId === undefined
+    ? null : parseVideoGenerationMediaId(input.sourceMediaId);
+  if (input.sourceMediaId !== undefined && sourceMediaId === null) {
+    throw new VideoGenerationError("Ogiltig startbild.", 400);
+  }
+  const { model } = price.quote;
+  if (sourceMediaId === null && VIDEO_GENERATION_OPTIONS[model].requiresSourceImage) {
+    throw new VideoGenerationError("Den valda videomodellen kräver en startbild.", 400);
+  }
 
   return db.transaction(async (tx) => {
     // Same account lock as an ordinary video upload. The reservation and debit
@@ -57,7 +66,8 @@ export async function orderVideoGeneration(
     if (existing) {
       if (
         existing.project_id !== input.projectId ||
-        existing.source_media_id.toString() !== sourceMediaId ||
+        (existing.source_media_id?.toString() ?? null) !== sourceMediaId ||
+        existing.model !== model ||
         existing.prompt !== input.prompt
       ) {
         throw new VideoGenerationError("Beställnings-ID:t används redan för en annan film.", 409);
@@ -70,23 +80,26 @@ export async function orderVideoGeneration(
       throw new VideoGenerationError("Priset har ändrats. Kontrollera priset och godkänn igen.", 409);
     }
 
-    const [source] = await tx.select({
-      url: mediaLibrary.blob_url,
-      mimeType: mediaLibrary.mime_type,
-      fileType: mediaLibrary.file_type,
-    }).from(mediaLibrary).where(and(
-      eq(mediaLibrary.id, sql`${sourceMediaId}::bigint`),
-      eq(mediaLibrary.user_id, userId),
-      or(isNull(mediaLibrary.project_id), eq(mediaLibrary.project_id, input.projectId)),
-    )).for("share");
-    if (!source) throw new VideoGenerationError("Startbilden hittades inte.", 404);
-    if (
-      !["image", "logo"].includes(source.fileType) ||
-      !VIDEO_GENERATION_SOURCE_MIME_TYPES.includes(source.mimeType)
-    ) {
-      throw new VideoGenerationError("Välj en startbild i PNG-, JPEG- eller WebP-format.", 400);
+    let sourceUrl: string | null = null;
+    if (sourceMediaId !== null) {
+      const [source] = await tx.select({
+        url: mediaLibrary.blob_url,
+        mimeType: mediaLibrary.mime_type,
+        fileType: mediaLibrary.file_type,
+      }).from(mediaLibrary).where(and(
+        eq(mediaLibrary.id, sql`${sourceMediaId}::bigint`),
+        eq(mediaLibrary.user_id, userId),
+        or(isNull(mediaLibrary.project_id), eq(mediaLibrary.project_id, input.projectId)),
+      )).for("share");
+      if (!source) throw new VideoGenerationError("Startbilden hittades inte.", 404);
+      if (
+        !["image", "logo"].includes(source.fileType) ||
+        !VIDEO_GENERATION_SOURCE_MIME_TYPES.includes(source.mimeType)
+      ) {
+        throw new VideoGenerationError("Välj en startbild i PNG-, JPEG- eller WebP-format.", 400);
+      }
+      sourceUrl = validSourceUrl(source.url);
     }
-    const sourceUrl = validSourceUrl(source.url);
 
     const { videos } = await getMediaLibraryCounts(userId, input.projectId, tx);
     if (videos >= MAX_MEDIA_VIDEOS) {
@@ -106,9 +119,10 @@ export async function orderVideoGeneration(
       user_id: userId,
       project_id: input.projectId,
       request_id: input.requestId,
-      source_media_id: BigInt(sourceMediaId),
+      source_media_id: sourceMediaId === null ? null : BigInt(sourceMediaId),
       source_url: sourceUrl,
       prompt: input.prompt,
+      model,
       credits: price.credits,
       provider_cost_ore: price.providerCostOre,
       billable_ore: price.billableOre,
