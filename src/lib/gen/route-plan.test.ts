@@ -1823,6 +1823,76 @@ describe("buildRoutePlan — strict page count keeps the scaffold's required pag
     });
     expect(result.routes.map((r) => r.path)).toEqual(["/"]);
   });
+
+  // Granskningen av #2108, F1: /blogg är bloggens krävda sida under sitt svenska namn.
+  it("keeps the brief's /blogg as the blog scaffold's required page under a strict count", () => {
+    const result = buildRoutePlan({
+      prompt: "Bygg enligt briefen.",
+      buildIntent: "website",
+      brief: { pages: [{ path: "/", name: "Hem", purpose: "Start" }, { path: "/blogg", name: "Blogg", purpose: "Inlägg" }] },
+      resolvedScaffold: getScaffoldById("blog") ?? null,
+      pageCountHint: 1,
+    });
+    expect(result.routes.map((r) => r.path)).toEqual(["/", "/blogg"]);
+    expect(result.routes[1]!.intent).toMatch(/site's function requires it/);
+  });
+
+  // F3: briefens katalog under ett svenskt namn är ecommerce-scaffoldens /products.
+  it.each(["/produkter", "/butik", "/sortiment"])("plans one product list when the brief calls it %s", (alias) => {
+    const brief = {
+      pages: [
+        { path: "/", name: "Hem", purpose: "Start" },
+        { path: alias, name: "Produkter", purpose: "Katalog" },
+        { path: "/kontakt", name: "Kontakt", purpose: "Kontakt" },
+      ],
+    };
+    for (const pageCountHint of [3, null]) {
+      const result = buildRoutePlan({
+        prompt: "Bygg enligt briefen.",
+        buildIntent: "website",
+        brief,
+        resolvedScaffold: getScaffoldById("ecommerce") ?? null,
+        pageCountHint,
+      });
+      expect(result.routes.map((r) => r.path)).toEqual(["/", "/products", "/kontakt"]);
+    }
+  });
+
+  // F4: en valfri scaffoldsida tar inte platsen som den krävda sidan frigör.
+  it.each([
+    [2, [], ["/", "/login"]],
+    [3, [], ["/", "/login", "/signup"]],
+    [2, ["/tjanster"], ["/", "/tjanster", "/login"]],
+    [3, ["/tjanster"], ["/", "/tjanster", "/login"]],
+  ] as const)("count %i with a short brief %j gives %j", (pageCountHint, extra, expected) => {
+    const result = buildRoutePlan({
+      prompt: "Bygg enligt briefen.",
+      buildIntent: "website",
+      brief: { pages: [{ path: "/", name: "Hem", purpose: "Start" }, ...extra.map((path) => ({ path, name: path, purpose: "Sida" }))] },
+      resolvedScaffold: getScaffoldById("auth-pages") ?? null,
+      pageCountHint,
+    });
+    expect(result.routes.map((r) => r.path)).toEqual(expected);
+  });
+
+  // F2: bromsen på 8 gäller också krävda sidor ovanpå ett strikt antal.
+  it("cuts required pages at the absolute brake under a strict count", () => {
+    const auth = getScaffoldById("auth-pages")!;
+    const requiredRoutes = Array.from({ length: 9 }, (_, i) => ({
+      path: `/kravd-${i + 1}`,
+      name: `Krävd ${i + 1}`,
+      planIntent: "Funktion",
+    }));
+    const result = buildRoutePlan({
+      prompt: "Bygg enligt briefen.",
+      buildIntent: "website",
+      brief: fourPageBrief,
+      resolvedScaffold: { ...auth, routeContract: { ...auth.routeContract!, requiredRoutes, optionalRoutes: [] } },
+      pageCountHint: 3,
+    });
+    expect(result.routes).toHaveLength(ABSOLUTE_MAX_ROUTES_PER_GENERATION);
+    expect(result.routes.slice(0, 3).map((r) => r.path)).toEqual(["/", "/tjanster", "/om-oss"]);
+  });
 });
 
 // Per-round ceiling (ägarbeslut 2026-08-11, djupmedvetet 2026-08-14).
