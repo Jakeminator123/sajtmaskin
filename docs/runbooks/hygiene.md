@@ -28,14 +28,17 @@ verifieringsmotorn kontrolleras lokalt med `npm run test:workflow` (Node, fyra
 workers), `workflow:contract`, typecheck och berörda integrationstester; hela
 regressionen körs i CI, inte dubbelt lokalt. Full lokal körning finns kvar för
 felsökning eller ett uttryckligt fulltestuppdrag.
-Preview-push använder samma safe-docs-profil som PR. Dossiermatrisen körs bara
-vid promote (PR mot `master`, full katalog), veckovis och manuellt; PR och push
-mot `preview` skjuter upp den med orsaken `deferred-to-promote` (ägarbeslut
-2026-10-22). Saknad pushhistorik mot `preview` behåller full CI-profil.
+Preview-push använder samma safe-docs-profil som PR. Dossiermatrisen körs
+vid promote (PR mot `master`, full katalog), veckovis och manuellt. Push och
+merge till `preview` skjuter upp den med orsaken `deferred-to-promote`
+(ägarbeslut 2026-10-22). En PR mot `preview` bygger bara de dossiers den
+ändrar under `data/dossiers/<klass>/<id>/` (högst åtta, ägarbeslut
+2026-12-10), eller de dossiers diffen rör med etiketten `ci-tung`; annars
+skjuts den upp. Saknad pushhistorik mot `preview` behåller full CI-profil.
 Preview-genvägar kräver att respektive workflow lyckats på föregående exakta
 push-SHA. Klassificeraren läser ett GitHub-kvitto med read-only-token; fel,
-saknat eller pågående kvitto kör full CI-profil (dossiermatrisen påverkas inte;
-den skjuts alltid upp på `preview`). Ingen extra testsvit körs.
+saknat eller pågående kvitto kör full CI-profil (dossiermatrisen påverkas inte).
+Ingen extra testsvit körs.
 Det kompletta agent→preview/PR-flödet finns i
 [`agent-workflow.md`](agent-workflow.md).
 

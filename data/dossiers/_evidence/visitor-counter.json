@@ -1,0 +1,9 @@
+{
+  "id": "visitor-counter",
+  "date": "2026-12-09",
+  "commit": "ab00301a42b87453e882653ac00ea7261df9e443",
+  "contentHash": "sha256:e515f1ee77ff1a64bbd0bd1ff297b10f39c66612b36b4b034980bbdb59b8cece",
+  "levels": ["build", "demo", "live"],
+  "runUrl": "https://github.com/Jakeminator123/sajtmaskin/actions/runs/48245896256",
+  "notes": "Arbetsflödet provider-live mot Sajtmaskins Upstash-testdatabas. ok build: projektet byggdes med next build; ok demo: utan nyckel: demo=true; ok demo: besöket räknas (counted=true); ok demo: demoräknaren ökade; ok live: läser Upstash: demo=false; ok live: besöket räknas (counted=true); ok live: räknaren ökade i Upstash (INCR, GET); ok wrong-key: fel nyckel: 502 visits-read-failed. Godkänd 2026-12-10 enligt ägarbeslutet samma dag (bygge, demo och config eller live räcker); contentHash är densamma som i körningens utkast. Inte prövat: sidan /statistik i en webbläsare, botfiltret (att bottar och ägaren själv inte räknas; provet skickade bara en webbläsares user-agent) och en driftsatt förhandsvisning."
+}

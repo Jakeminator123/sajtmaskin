@@ -29,14 +29,21 @@
  * - Stripe-sessionen som provet skapar avslutas (`expire`) direkt.
  * - Bevisposten (`data/dossiers/_evidence/<id>.json`) checkas in för hand i en
  *   egen PR efter granskning; jobbet har bara läsrätt.
+ *
+ * Kontolöst läge (ägarbeslut 2026-12-10): `keyless <block> <projektmapp>` körs
+ * av `.github/workflows/dossier-acceptance.yml` direkt efter matrisens bygge,
+ * för alla hårda block och utan någon hemlighet eller GitHub-miljö. Blocket
+ * provas i demoläge och med påhittade värden (`KEYLESS_CONFIG_ENV`), som ska ge
+ * blockets lugna fel. Ett godkänt prov ger nivåerna `build`, `demo` och
+ * `config`; liveprovet ovan är ett eget märke ovanpå.
  */
 import { spawn, spawnSync } from "node:child_process";
-import { appendFileSync, existsSync, mkdirSync, openSync, readFileSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { computeDossierContentHashFromDir } from "./verification-evidence.mjs";
+import { computeDossierContentHashFromDir, manifestHasEnvVars } from "./verification-evidence.mjs";
 
 // Samma sökvägsberäkning som check-contract.mjs: den globala URL:en är jsdoms i
 // Vitests standardmiljö och ger ingen file-URL.
@@ -143,8 +150,9 @@ export function stripeSessionIdFromUrl(raw) {
 /**
  * Nivåerna ett block bevisade: ett läge räknas bara när det hade minst en
  * kontroll och alla var gröna. Ett avbrutet prov (`setup`-fel) bevisar ingen
- * nivå, och live kräver att även felnyckelprovet kördes och var grönt. Cal.com-
- * blocket har ingen route med demoläge.
+ * nivå. Ett grönt felnyckelprov (`wrong-key`) ger `config`, och live kräver
+ * att även felnyckelprovet kördes och var grönt. Cal.com-blocket har ingen
+ * route med demoläge.
  */
 export function provenLevels(checks) {
   if (checks.some((c) => c.mode === "setup" && !c.ok)) return [];
@@ -155,8 +163,198 @@ export function provenLevels(checks) {
   const levels = [];
   if (passed("build")) levels.push("build");
   if (passed("demo")) levels.push("demo");
+  if (passed("wrong-key")) levels.push("config");
   if (passed("live") && passed("wrong-key")) levels.push("live");
   return levels;
+}
+
+// ---------- kontolöst prov: falska värden och väntade svar ----------
+
+/** En stängd port på runnern själv: inget svarar där, och inget lämnar maskinen. */
+const CLOSED_LOCAL_HOST = "127.0.0.1:9";
+const zeros = (length) => "0".repeat(length);
+
+/**
+ * Påhittade värden per hårt block för konfigurationsprovet utan konto. Varje
+ * värde har rätt form, så att blocket lämnar demoläget och går sin riktiga
+ * kodväg, men inget är en riktig nyckel: nycklar är prefix plus nollor, och
+ * adresser pekar på en stängd port på runnern eller på reserverade namn
+ * (`example.com`, `.invalid`). Den leverantör som ändå nås nekar nyckeln.
+ * Cal.com-länken är en hel adress, som blocket avvisar och då stannar i
+ * demoläget. `vercel-analytics` har inga nycklar och saknas med avsikt.
+ */
+export const KEYLESS_CONFIG_ENV = Object.freeze({
+  "stripe-checkout": Object.freeze({ STRIPE_SECRET_KEY: fakeKey("sk_test_") }),
+  "resend-contact-form": Object.freeze({
+    RESEND_API_KEY: fakeKey("re_"),
+    EMAIL_FROM: "Sajtmaskin prov <prov@example.com>",
+    CONTACT_EMAIL_TO: "prov@example.com",
+  }),
+  "visitor-counter": Object.freeze({
+    UPSTASH_REDIS_REST_URL: `https://${CLOSED_LOCAL_HOST}`,
+    UPSTASH_REDIS_REST_TOKEN: fakeKey(""),
+  }),
+  "calcom-booking": Object.freeze({ NEXT_PUBLIC_CALCOM_LINK: "https://cal.com/sajtmaskin-prov" }),
+  "openai-chat": Object.freeze({ OPENAI_API_KEY: fakeKey("sk-") }),
+  "postgres-drizzle": Object.freeze({ DATABASE_URL: `postgres://prov:prov@${CLOSED_LOCAL_HOST}/prov?sslmode=disable` }),
+  "vercel-blob-media": Object.freeze({ BLOB_READ_WRITE_TOKEN: `vercel_blob_rw_${zeros(16)}_${zeros(32)}` }),
+  "mailchimp-newsletter": Object.freeze({ MAILCHIMP_API_KEY: `${zeros(32)}-us1`, MAILCHIMP_AUDIENCE_ID: zeros(10) }),
+  "supabase-auth": Object.freeze({
+    NEXT_PUBLIC_SUPABASE_URL: `http://${CLOSED_LOCAL_HOST}`,
+    NEXT_PUBLIC_SUPABASE_ANON_KEY: fakeKey(""),
+  }),
+  "clerk-auth": Object.freeze({
+    NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY: `pk_test_${Buffer.from("sajtmaskin-prov.clerk.invalid$").toString("base64")}`,
+    CLERK_SECRET_KEY: fakeKey("sk_test_"),
+  }),
+});
+
+/** Monteringssidan som acceptance-mounts.ts skriver för varje block. */
+export const ACCEPTANCE_PAGE_PATH = "/dossier-acceptance";
+const SAFE_CHAT_ERROR = "The assistant could not answer. Try again.";
+
+const outcome = (name, ok) => Object.freeze({ name, ok });
+const isRedirect = (r) => r.status >= 300 && r.status < 400;
+const redirectPath = (r) => {
+  try {
+    return new URL(String(r.location ?? ""), "http://sajt.invalid").pathname;
+  } catch {
+    return null;
+  }
+};
+
+/**
+ * Vad varje hårt block ska svara utan nyckel (`demo`) och med de falska
+ * värdena (`config`, blockets lugna fel), genom blockets egen route
+ * (`request`) eller på monteringssidan (`page`). Varje funktion får
+ * `{ status, json, text, location }` och avgör bara utfallet; samma tabell
+ * används av CI-provet och av enhetstesterna, som matar den med svar från
+ * blockens riktiga route-filer.
+ */
+export const KEYLESS_PROBES = Object.freeze({
+  "stripe-checkout": {
+    request: { path: "/api/checkout-session", method: "POST", body: { priceId: "price_sajtmaskinProv" } },
+    demo: outcome("utan nyckel: 503 payments-not-configured", (r) => r.status === 503 && r.json?.error === "payments-not-configured"),
+    config: outcome("falsk nyckel: 500 checkout-failed", (r) => r.status === 500 && r.json?.error === "checkout-failed"),
+  },
+  "resend-contact-form": {
+    request: {
+      path: "/api/contact",
+      method: "POST",
+      body: { name: "Sajtmaskin prov", email: "prov@example.com", subject: "Kontolöst prov", message: "Automatiskt prov utan konto.", elapsedMs: 10_000 },
+    },
+    demo: outcome("utan nyckel: ok med demo=true", (r) => r.status === 200 && r.json?.ok === true && r.json?.demo === true),
+    config: outcome("falsk nyckel: 502 send-failed", (r) => r.status === 502 && r.json?.error === "send-failed"),
+  },
+  "visitor-counter": {
+    request: { path: "/api/visits", method: "GET" },
+    demo: outcome("utan nyckel: demo=true", (r) => r.status === 200 && r.json?.demo === true),
+    config: outcome("falsk adress och nyckel: 502 visits-read-failed", (r) => r.status === 502 && r.json?.error === "visits-read-failed"),
+  },
+  "calcom-booking": {
+    page: {
+      demo: outcome("utan länk: demoläget syns på sidan", (r) => r.status === 200 && r.text.includes("Demoläge") && r.text.includes("NEXT_PUBLIC_CALCOM_LINK")),
+      config: outcome("ogiltig länk: sidan stannar i demoläget", (r) => r.status === 200 && r.text.includes("Demoläge")),
+    },
+  },
+  "openai-chat": {
+    request: {
+      path: "/api/chat",
+      method: "POST",
+      body: { messages: [{ id: "prov-1", role: "user", parts: [{ type: "text", text: "Hej" }] }] },
+    },
+    demo: outcome("utan nyckel: förberett demosvar strömmas", (r) => r.status === 200 && r.text.includes("demo-assistent")),
+    config: outcome(
+      "falsk nyckel: fast felrad, inget från leverantören",
+      (r) =>
+        !/incorrect api key|invalid_api_key|platform\.openai\.com/iu.test(r.text) &&
+        ((r.status === 200 && r.text.includes(SAFE_CHAT_ERROR) && !r.text.includes("demo-assistent")) ||
+          (r.status === 502 && r.json?.error === SAFE_CHAT_ERROR)),
+    ),
+  },
+  "postgres-drizzle": {
+    request: { path: "/api/health/db", method: "GET" },
+    demo: outcome("utan adress: 503 ok=false", (r) => r.status === 503 && r.json?.ok === false),
+    config: outcome("stängd databasadress: 500 med bara ok=false", (r) => r.status === 500 && JSON.stringify(r.json) === '{"ok":false}'),
+  },
+  "vercel-blob-media": {
+    request: { path: "/api/media", method: "GET" },
+    demo: outcome(
+      "utan nyckel: exempelbilder med demo=true",
+      (r) => r.status === 200 && r.json?.ok === true && r.json?.demo === true && Array.isArray(r.json?.items) && r.json.items.length > 0,
+    ),
+    config: outcome("falsk nyckel: 502 media-list-failed", (r) => r.status === 502 && r.json?.error === "media-list-failed"),
+  },
+  "mailchimp-newsletter": {
+    request: { path: "/api/newsletter-subscribe", method: "POST", body: { email: "prov@example.com" } },
+    demo: outcome("utan nyckel: ok med demo=true", (r) => r.status === 200 && r.json?.ok === true && r.json?.demo === true),
+    config: outcome("falsk nyckel: 502 send-failed", (r) => r.status === 502 && r.json?.error === "send-failed"),
+  },
+  "supabase-auth": {
+    request: { path: "/api/auth/callback?code=sajtmaskin-prov&next=/konto", method: "GET" },
+    demo: outcome("utan nycklar: inloggningen hoppas över, vidare till /konto", (r) => isRedirect(r) && redirectPath(r) === "/konto"),
+    config: outcome("falsk adress: inloggningen misslyckas lugnt, tillbaka till /", (r) => isRedirect(r) && redirectPath(r) === "/"),
+    page: {
+      demo: outcome("utan nycklar: notisen om demoläge syns", (r) => r.status === 200 && r.text.includes("Auth ej konfigurerat")),
+      config: outcome("med falska nycklar: sidan svarar utan notis", (r) => r.status === 200 && !r.text.includes("Auth ej konfigurerat")),
+    },
+  },
+  "clerk-auth": {
+    page: {
+      demo: outcome("utan nycklar: inloggning i demoläge syns", (r) => r.status === 200 && r.text.includes("Inloggning i demoläge")),
+      config: outcome("med falska nycklar: sidan svarar utan demonotis", (r) => r.status === 200 && !r.text.includes("Inloggning i demoläge")),
+    },
+  },
+  "vercel-analytics": {
+    page: {
+      demo: outcome("sidan renderar med analysskripten", (r) => r.status === 200),
+    },
+  },
+});
+
+/** Sidan svarar 2xx, eller skickar vidare inom samma sajt (aldrig 5xx eller bort). */
+export function pageStaysOnSite(r, baseUrl) {
+  if (r.status >= 200 && r.status < 300) return true;
+  if (!isRedirect(r)) return false;
+  try {
+    return new URL(String(r.location ?? ""), baseUrl).origin === new URL(baseUrl).origin;
+  } catch {
+    return false;
+  }
+}
+
+/** Alla env-namn som hårda block läser, så att demoläget aldrig får ett riktigt värde. */
+export function keylessEnvNames(root = REPO_ROOT) {
+  const names = new Set([...ALL_PROVIDER_SECRET_NAMES, "KV_REST_API_URL", "KV_REST_API_TOKEN"]);
+  for (const values of Object.values(KEYLESS_CONFIG_ENV)) for (const name of Object.keys(values)) names.add(name);
+  const hardRoot = join(root, "data", "dossiers", "hard");
+  for (const entry of readdirSync(hardRoot, { withFileTypes: true })) {
+    const manifestPath = join(hardRoot, entry.name, "manifest.json");
+    if (!entry.isDirectory() || !existsSync(manifestPath)) continue;
+    const manifest = JSON.parse(readFileSync(manifestPath, "utf8"));
+    for (const envVar of Array.isArray(manifest.envVars) ? manifest.envVars : []) {
+      if (typeof envVar?.key === "string") names.add(envVar.key);
+    }
+  }
+  return [...names].sort();
+}
+
+/** Miljön utan något av de hårda blockens env-namn. */
+export function keylessCleanEnv(env, root = REPO_ROOT) {
+  const clean = { ...env };
+  for (const name of keylessEnvNames(root)) delete clean[name];
+  return clean;
+}
+
+/**
+ * Vilka röda kontroller som stoppar CI. Bygget, demoläget och ett avbrutet
+ * prov stoppar alltid: utan nyckel är demoläget vad varje kund får. Ett rött
+ * konfigurationsprov stoppar bara ett block som redan är `accepted`; ett
+ * `unverified` block förblir obekräftat (kundens märke «Obekräftad koppling»)
+ * och får en varning med utkastet.
+ */
+export function blockingFailures(checks, verificationStatus) {
+  return checks.filter((c) => !c.ok && (c.mode !== "wrong-key" || verificationStatus === "accepted"));
 }
 
 // ---------- körning ----------
@@ -193,7 +391,9 @@ async function startServer({ projectRoot, env, port, logPath }) {
   const deadline = Date.now() + 60_000;
   while (Date.now() < deadline && child.exitCode === null) {
     try {
-      const res = await fetch(baseUrl, { signal: AbortSignal.timeout(2_000) });
+      // Vilket svar som helst betyder att servern är uppe; en omdirigering
+      // bort från sajten provas först i sidkontrollen.
+      const res = await fetch(baseUrl, { redirect: "manual", signal: AbortSignal.timeout(2_000) });
       await res.arrayBuffer();
       return { baseUrl, stop: () => stopServer(child) };
     } catch {
@@ -454,12 +654,159 @@ function report(env) {
   }
 }
 
+// ---------- kontolöst prov: körning ----------
+
+/** Ett anrop mot blocket utan att följa omdirigeringar; sidor hämtas som en webbläsare. */
+async function probeHttp(baseUrl, { path, method = "GET", body, page = false }) {
+  const res = await fetch(`${baseUrl}${path}`, {
+    method,
+    redirect: "manual",
+    headers: {
+      "user-agent": BROWSER_UA,
+      origin: baseUrl,
+      ...(page ? { accept: "text/html", "sec-fetch-dest": "document", "sec-fetch-mode": "navigate" } : {}),
+      ...(body === undefined ? {} : { "content-type": "application/json" }),
+    },
+    body: body === undefined ? undefined : JSON.stringify(body),
+    signal: AbortSignal.timeout(30_000),
+  });
+  const text = await res.text();
+  let json = null;
+  try {
+    json = JSON.parse(text);
+  } catch {
+    json = null;
+  }
+  return { status: res.status, json, text, location: res.headers.get("location") };
+}
+
+/** Falska värden som bara servern ser; de får aldrig synas i ett svar. */
+function serverOnlyFakeValues(dossierId) {
+  return Object.entries(KEYLESS_CONFIG_ENV[dossierId] ?? {})
+    .filter(([name]) => !name.startsWith("NEXT_PUBLIC_"))
+    .map(([, value]) => value);
+}
+
+async function keylessMode({ dossierId, mode, projectRoot, serverEnv, root, check }) {
+  const spec = KEYLESS_PROBES[dossierId];
+  const key = mode === "demo" ? "demo" : "config";
+  let server = null;
+  try {
+    server = await startServer({ projectRoot, env: serverEnv, port: 3420, logPath: join(root, `${dossierId}-keyless-${mode}.log`) });
+    const responses = [];
+    if (spec.request && spec[key]) {
+      const res = await probeHttp(server.baseUrl, spec.request);
+      responses.push(res);
+      check(mode, spec[key].name, spec[key].ok(res), `HTTP ${res.status}`);
+    }
+    const page = await probeHttp(server.baseUrl, { path: ACCEPTANCE_PAGE_PATH, page: true });
+    responses.push(page);
+    check(mode, `${ACCEPTANCE_PAGE_PATH} svarar utan 5xx och stannar på sajten`, pageStaysOnSite(page, server.baseUrl), `HTTP ${page.status}`);
+    if (spec.page?.[key]) check(mode, spec.page[key].name, spec.page[key].ok(page), `HTTP ${page.status}`);
+    if (mode === "wrong-key") {
+      const secrets = serverOnlyFakeValues(dossierId);
+      check(mode, "inget svar visar de falska nycklarna", responses.every((r) => secrets.every((value) => !r.text.includes(value))));
+    }
+  } catch (error) {
+    check(mode, "provet kördes klart", false, error instanceof Error ? error.message : "fel");
+  } finally {
+    await server?.stop();
+  }
+}
+
+/**
+ * Kontolöst prov av ett byggt block (matrisens projektmapp). Mjuka block har
+ * inget att prova. Resultat och utkast till bevispost skrivs till
+ * `PROVIDER_LIVE_RESULT`; ingen hemlighet läses, och nätanrop går bara med
+ * påhittade värden.
+ */
+async function keyless(dossierId, projectRootArg, env) {
+  const manifestPath = join(REPO_ROOT, "data", "dossiers", "hard", String(dossierId ?? ""), "manifest.json");
+  if (!dossierId || !projectRootArg) throw new Error("Användning: provider-live.mjs keyless <block> <projektmapp>");
+  if (!existsSync(manifestPath)) {
+    console.log(`${dossierId}: inget hårt block, inget kontolöst prov`);
+    return;
+  }
+  const manifest = JSON.parse(readFileSync(manifestPath, "utf8"));
+  const projectRoot = resolve(projectRootArg);
+  const root = workRoot(env);
+  mkdirSync(root, { recursive: true });
+  const { checks, check } = recorder(dossierId);
+  const cleanEnv = { ...keylessCleanEnv(env), NEXT_TELEMETRY_DISABLED: "1" };
+  try {
+    if (!KEYLESS_PROBES[dossierId]) throw new Error("blocket saknar kontolöst prov i KEYLESS_PROBES");
+    const fake = KEYLESS_CONFIG_ENV[dossierId];
+    if (manifestHasEnvVars(manifest) !== Boolean(fake)) {
+      throw new Error("KEYLESS_CONFIG_ENV stämmer inte med manifestets envVars");
+    }
+    check("build", "projektet byggdes med next build", existsSync(join(projectRoot, ".next", "BUILD_ID")));
+    await keylessMode({ dossierId, mode: "demo", projectRoot, serverEnv: cleanEnv, root, check });
+    if (fake) {
+      const configEnv = { ...cleanEnv, ...fake };
+      let built = true;
+      if (Object.keys(fake).some((name) => name.startsWith("NEXT_PUBLIC_"))) {
+        // Publika värden bakas in i bygget, så provet bygger om med dem.
+        try {
+          runNpm(["--prefix", projectRoot, "run", "build"], { cwd: REPO_ROOT, env: configEnv, label: `bygga om ${dossierId} med falska publika värden` });
+        } catch {
+          built = false;
+        }
+        check("wrong-key", "projektet byggdes om med de falska publika värdena", built);
+      }
+      if (built) await keylessMode({ dossierId, mode: "wrong-key", projectRoot, serverEnv: configEnv, root, check });
+    }
+  } catch (error) {
+    check("setup", "provet kunde startas", false, error instanceof Error ? error.message : "fel");
+  }
+
+  const date = new Date().toISOString().slice(0, 10);
+  const commit = env.GITHUB_SHA || spawnSync("git", ["rev-parse", "HEAD"], { cwd: REPO_ROOT, encoding: "utf8" }).stdout.trim();
+  const runUrl = env.GITHUB_RUN_ID
+    ? `${env.GITHUB_SERVER_URL}/${env.GITHUB_REPOSITORY}/actions/runs/${env.GITHUB_RUN_ID}`
+    : "lokal körning";
+  const evidenceDraft = {
+    id: dossierId,
+    date,
+    commit,
+    contentHash: computeDossierContentHashFromDir(dirname(manifestPath), manifest),
+    levels: provenLevels(checks),
+    runUrl,
+    notes: `Kontolöst prov i dossier-acceptance med påhittade värden, ingen hemlighet. ${checks
+      .map((c) => `${c.ok ? "ok" : "FEL"} ${c.mode}: ${c.name}`)
+      .join("; ")}`,
+  };
+  const output = env.PROVIDER_LIVE_RESULT || join(root, `${dossierId}.keyless.json`);
+  writeFileSync(output, `${JSON.stringify({ dossierId, mode: "keyless", checks, evidenceDraft }, null, 2)}\n`);
+
+  const summary = [
+    `## Kontolöst prov: ${dossierId}`,
+    "",
+    "| Läge | Kontroll | Utfall | Svar |",
+    "|---|---|---|---|",
+    ...checks.map((c) => `| ${c.mode} | ${c.name} | ${c.ok ? "ok" : "**FEL**"} | ${c.detail} |`),
+    "",
+    `Bevisade nivåer: ${evidenceDraft.levels.join(", ") || "inga"}. Utkastet till bevispost ligger i artefakten.`,
+  ].join("\n");
+  if (env.GITHUB_STEP_SUMMARY) appendFileSync(env.GITHUB_STEP_SUMMARY, `${summary}\n`);
+
+  const failed = checks.filter((c) => !c.ok);
+  const blocking = blockingFailures(checks, manifest.verificationStatus);
+  for (const c of failed.filter((item) => !blocking.includes(item))) {
+    console.log(`::warning title=${dossierId} är obekräftat::${c.mode}: ${c.name} gick inte igenom; blocket förblir unverified`);
+  }
+  if (blocking.length > 0) {
+    console.error(`::error::${dossierId}: ${blocking.map((c) => `[${c.mode}] ${c.name}`).join("; ")}`);
+    process.exitCode = 1;
+  }
+}
+
 async function main(argv, env) {
-  const [command, dossierId] = argv;
+  const [command, dossierId, projectRoot] = argv;
   if (command === "prepare") return prepare(env);
   if (command === "probe") return probe(dossierId, env);
   if (command === "report") return report(env);
-  throw new Error("Användning: provider-live.mjs prepare | probe <block> | report");
+  if (command === "keyless") return keyless(dossierId, projectRoot, env);
+  throw new Error("Användning: provider-live.mjs prepare | probe <block> | report | keyless <block> <projektmapp>");
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {

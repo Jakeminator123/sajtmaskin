@@ -1,6 +1,6 @@
 {
   "$comment": "Generated tooling projection from the validated runtime registry: dossier facts, capability → dossier ids, presentation groups from src/lib/builder/dossier-groups.ts, Swedish labels from src/lib/builder/dossier-axes.ts, the key-less description policy from validate-manifest.ts, and the F2 integration-mute from src/lib/gen/dossiers/f2-mute.ts#getF2MutedIntegrationCapabilities. Regenerated automatically by backoffice/pages/dossiers.py on source drift, explicitly with `npm run dossiers:capability-map:write`, and CI-gated by `npm run dossiers:capability-map:check`. Runtime walks data/dossiers/{hard,soft}/ directly; this file is not a runtime owner. Do not hand-edit.",
-  "generatedAt": "2026-12-10T06:33:40.366Z",
+  "generatedAt": "2026-12-10T10:06:35.645Z",
   "capabilities": {
     "ai-chat": [
       "openai-chat"
@@ -796,8 +796,8 @@
         "server-only"
       ],
       "summarySv": "En egen besöksräknare med en färdig statistiksida på /statistik: hur många som besökt sajten idag, totalt och per dag de senaste två veckorna. Räknar utan cookies och sparar inget om enskilda besökare. Tills statistiklagringen är kopplad visas exempelsiffror i demoläge med en tydlig notis; därefter räknas riktiga besök.",
-      "verificationStatus": "unverified",
-      "lastVerified": "2026-09-02",
+      "verificationStatus": "accepted",
+      "lastVerified": "2026-12-09",
       "f2Disposition": "deferred",
       "f2Reason": "build-server",
       "buildServerRequirement": true,
@@ -1866,7 +1866,7 @@
     "data/dossiers/hard/supabase-auth/manifest.json": "c8be57d590029d8c5d839c6e2fb77f14c899da4a0d55ae958086202e7cc2a530",
     "data/dossiers/hard/vercel-analytics/manifest.json": "dc317a2a9442d01e7a489e8c9ed3d25535c9e3f4e335b716074894e6fb85d8db",
     "data/dossiers/hard/vercel-blob-media/manifest.json": "1b0a984ba76ac84442073a290c6f6650eb36874395786268efeb0528b70dc5f4",
-    "data/dossiers/hard/visitor-counter/manifest.json": "3591e5a12a9189c77c0a87018dc082aa3971ff3eaa05cd62d517ef41ab15c736",
+    "data/dossiers/hard/visitor-counter/manifest.json": "3527abce7081efa55e664f4d54433f96182b9f49a879c21d63dcfc4989912684",
     "data/dossiers/soft/animated-logo-lottie/manifest.json": "67434ad12fddddcab044e26a672c133dbeb72e2af5802fb523051f2955960f31",
     "data/dossiers/soft/animated-logo-rive/manifest.json": "ac409a665d5d208d93a80a056b64d0570a853ff657e5e71d35f6ba0398cad25e",
     "data/dossiers/soft/animated-logo-svg/manifest.json": "6508754e5862c5a60dcbc193b89416792f069476960b1ca300b3194f9332344e",
