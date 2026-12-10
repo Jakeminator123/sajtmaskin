@@ -106,13 +106,14 @@ export async function acquireUserGenerationLock(
 async function acquireGenerationLock(
   chatId: string,
   scope?: "user",
+  ttlSeconds?: number,
 ): Promise<AcquireChatGenerationLockResult> {
   const trimmed = chatId.trim();
   if (!trimmed) return { status: "unavailable" };
   const token = randomUUID();
   const lock: ChatGenerationLock = { chatId: trimmed, token, ...(scope ? { scope } : {}) };
   const key = redisKey(trimmed, scope);
-  const ttl = scope ? USER_GENERATION_LOCK_TTL_SECONDS : CHAT_GENERATION_LOCK_TTL_SECONDS;
+  const ttl = ttlSeconds ?? (scope ? USER_GENERATION_LOCK_TTL_SECONDS : CHAT_GENERATION_LOCK_TTL_SECONDS);
   const redis = getRedis();
   if (redis) {
     try {
@@ -148,25 +149,42 @@ async function acquireGenerationLock(
 }
 
 /**
- * Read whether a build holds the chat lock, without taking it. For writers
- * that are not builds (the quick edit) but must not save during one: the build
- * saves its version from its old base, so the newest version would lack the
- * edit. A Redis error reads as free: an unreachable Redis also stops every new
- * build at admission (503), so only a build admitted before the error can race.
+ * How long a writer that is not a build may hold the chat lock. The save takes
+ * milliseconds; this is only the backstop if the writer dies mid-save, short so
+ * the chat's builds are not blocked for the build TTL.
  */
-export async function isChatGenerationLockHeld(chatId: string): Promise<boolean> {
-  const trimmed = chatId.trim();
-  if (!trimmed) return false;
-  const key = redisKey(trimmed);
-  const redis = getRedis();
-  if (redis) {
-    try {
-      return (await redis.exists(key)) > 0;
-    } catch {
-      return false;
-    }
+export const CHAT_WRITE_LOCK_TTL_SECONDS = 60;
+
+export type ChatWriteLockResult<T> = { status: "written"; value: T } | { status: "held" };
+
+/**
+ * The one gate for every writer that is not a build: Alina's quick edit,
+ * restoring a version, saving files in place, and finalize-design's F3 fork
+ * and approval. A build saves its version from the base it read when it
+ * started, so a write that lands while it runs is missing from the newest
+ * version.
+ *
+ * The writer takes the build's own lock around its save. `SET NX` checks and
+ * claims in one Redis command, so no build can start (and read its base)
+ * between the check and the save. A build already holding the lock gives
+ * `held` with nothing written; callers answer with the build's 409
+ * `generation_in_progress` (`chatGenerationLockFailureResponse("held")`). A
+ * second writer at the same moment gets the same answer, and a build that
+ * starts during the save gets its usual 409. A Redis error writes without the
+ * lock, as the read-only check before did: an unreachable Redis also stops
+ * every new build at admission (503).
+ */
+export async function withChatWriteLock<T>(
+  chatId: string,
+  write: () => Promise<T>,
+): Promise<ChatWriteLockResult<T>> {
+  const claim = await acquireGenerationLock(chatId, undefined, CHAT_WRITE_LOCK_TTL_SECONDS);
+  if (claim.status === "held") return { status: "held" };
+  try {
+    return { status: "written", value: await write() };
+  } finally {
+    if (claim.status === "acquired") await releaseChatGenerationLock(claim.lock);
   }
-  return pruneMemoryLock(key) !== undefined;
 }
 
 export async function releaseChatGenerationLock(

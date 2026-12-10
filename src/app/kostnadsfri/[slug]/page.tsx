@@ -10,6 +10,9 @@ import { QuickDemoPage } from "@/components/kostnadsfri/quick-demo-page";
 import { getKostnadsfriReentryProject } from "@/lib/db/services/kostnadsfri-campaign";
 import { acceptsQuickKey, QUICK_EDIT_LIMIT, readQuickDemoForReentry } from "@/lib/kostnadsfri/quick-access";
 import { renderQuickSiteHtml } from "@/lib/kostnadsfri/quick-site";
+import { isThemedQuickSite } from "@/lib/kostnadsfri/quick-site-themed";
+import { QUICK_THEMES } from "@/lib/kostnadsfri/quick-site-themes";
+import { draftLookOptions } from "@/lib/kostnadsfri/draft-look";
 import { buildAlinaStart, buildPersonalAlinaStart } from "@/lib/kostnadsfri/alina-questions";
 import { alinaAudience } from "@/lib/avatar/alina-audience";
 
@@ -79,10 +82,14 @@ export default async function KostnadsfriSlugPage({ params, searchParams }: Page
           // byggprompten.
           const alina = query.visa.length !== 27 ? undefined
             : alinaAudience().campaign ? buildPersonalAlinaStart(quick.site, page) : buildAlinaStart(quick.site);
+          // Utkastets sex utseenden, för väljaren på Alinas kub: bara ett branschtemat utkast.
+          const draftLooks = alina && isThemedQuickSite(quick.site)
+            ? { site: quick.site, options: draftLookOptions(QUICK_THEMES[quick.site.template].palettes) }
+            : undefined;
           return <QuickDemoPage slug={slug} companyName={quick.site.companyName} viewKey={query.visa}
             mailId={mailId} variant={query.variant === "rent" || query.variant === "animated" ? query.variant : undefined}
             initialHtml={renderQuickSiteHtml(quick.site)} initialRemaining={QUICK_EDIT_LIMIT - quick.completed.length}
-            alina={alina} />;
+            alina={alina} draftLooks={draftLooks} />;
         }
       }
       // Check if DB page is still accessible (expiry etc.)

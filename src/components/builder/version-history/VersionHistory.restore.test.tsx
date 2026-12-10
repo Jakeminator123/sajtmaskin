@@ -1,6 +1,7 @@
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { VersionHistory } from "../VersionHistory";
+import { WRITE_WAITS_FOR_BUILD_MESSAGE } from "@/lib/builder/build-in-progress";
 
 // Minimal stubs so the component renders in isolation.
 vi.mock("@/lib/auth/auth-store", () => ({
@@ -19,10 +20,16 @@ vi.mock("@/lib/hooks/useVersions", () => ({
 
 const toastSuccess = vi.fn();
 const toastError = vi.fn();
+const toastInfo = vi.fn();
 vi.mock("sonner", () => ({
   toast: Object.assign(
     (..._args: unknown[]) => undefined,
-    { success: (...a: unknown[]) => toastSuccess(...a), error: (...a: unknown[]) => toastError(...a), message: vi.fn() },
+    {
+      success: (...a: unknown[]) => toastSuccess(...a),
+      error: (...a: unknown[]) => toastError(...a),
+      info: (...a: unknown[]) => toastInfo(...a),
+      message: vi.fn(),
+    },
   ),
 }));
 
@@ -41,6 +48,53 @@ describe("VersionHistory — restore → preview-resync (fas 4)", () => {
   beforeEach(() => {
     toastSuccess.mockReset();
     toastError.mockReset();
+    toastInfo.mockReset();
+  });
+
+  it("säger lugnt att bygget pågår när servern svarar 409 generation_in_progress, och byter ingen version", async () => {
+    vi.mocked(globalThis.fetch).mockImplementation(async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (String(input).endsWith("/versions") && init?.method === "POST") {
+        // The chat lock's own 409 body (`chatGenerationLockFailureResponse("held")`).
+        return new Response(JSON.stringify({
+          error: "generation_in_progress", reason: "generation_in_progress",
+          message: "En generation pågår redan för den här sajten. Vänta tills den är klar.", chatId: "chat_1",
+        }), { status: 409, headers: { "Content-Type": "application/json" } });
+      }
+      return new Response(JSON.stringify({}), { status: 200, headers: { "Content-Type": "application/json" } });
+    });
+    const onVersionSelect = vi.fn();
+    const onPreviewResync = vi.fn();
+    render(
+      <VersionHistory
+        chatId="chat_1"
+        selectedVersionId={null}
+        onVersionSelect={onVersionSelect}
+        onPreviewResync={onPreviewResync}
+        versions={[
+          {
+            id: "ver_old",
+            versionId: "ver_old",
+            canPin: false,
+            versionNumber: 1,
+            createdAt: new Date("2026-07-01T10:00:00Z").toISOString(),
+            releaseState: "draft",
+            verificationState: "pending",
+          } as never,
+        ]}
+        mutateVersions={vi.fn(async () => undefined)}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: /Återställ som ny draftversion/i }));
+    fireEvent.click(await screen.findByRole("button", { name: /^Återställ$/ }));
+
+    await waitFor(() => {
+      expect(toastInfo).toHaveBeenCalledWith(WRITE_WAITS_FOR_BUILD_MESSAGE);
+    });
+    expect(toastError).not.toHaveBeenCalled();
+    expect(toastSuccess).not.toHaveBeenCalled();
+    expect(onVersionSelect).not.toHaveBeenCalled();
+    expect(onPreviewResync).not.toHaveBeenCalled();
   });
 
   it("anropar onVersionSelect OCH onPreviewResync med den nya versionId efter lyckad restore", async () => {

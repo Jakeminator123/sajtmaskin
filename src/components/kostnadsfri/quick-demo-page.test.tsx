@@ -5,7 +5,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { resetAlinaAvatarConfigForTests } from "@/lib/avatar/use-alina-config";
 import { ALINA_CLOSING_LINES, alinaQuestionCountText, buildAlinaStart } from "@/lib/kostnadsfri/alina-questions";
 import { alinaOpeningLine } from "@/lib/kostnadsfri/alina-voice-lines";
-import type { ThemedQuickSite } from "@/lib/kostnadsfri/quick-site-themed";
+import { draftLookOptions } from "@/lib/kostnadsfri/draft-look";
+import { renderThemedQuickSiteHtml, type ThemedQuickSite } from "@/lib/kostnadsfri/quick-site-themed";
+import { QUICK_THEMES } from "@/lib/kostnadsfri/quick-site-themes";
 import { LANYARD_CONSENT_KEY } from "@/components/landing-v2/lanyard-consent";
 import { ALINA_BLUEPRINT_LINE, ALINA_OPEN_LINE } from "./alina-cube";
 import { ALINA_SCENE_MIN_AREA_PX, QuickDemoPage } from "./quick-demo-page";
@@ -938,6 +940,111 @@ describe("QuickDemoPage med Alinas frågor (mejlets korta länk)", () => {
     expect(log.getAttribute("aria-live")).toBe("polite");
     await waitFor(() => expect(log.textContent).toContain("Hej Jalles Taxi, jag är Alina."));
     expect(log.textContent).toContain(alinaQuestionCountText(alina.questions.length, true));
+  });
+});
+
+// Arbetslistans rad 11, steg 1: utkastets sex utseenden på Alinas kub.
+describe("QuickDemoPage med utkastets utseenden", () => {
+  const initialHtml = renderThemedQuickSiteHtml(site);
+  const lookProps = { ...mailProps, initialHtml, draftLooks: { site, options: draftLookOptions(QUICK_THEMES.transport.palettes) } };
+  const bodyClass = () => /<body class="([^"]+)"/.exec(frame().getAttribute("srcdoc") ?? "")?.[1] ?? "";
+  const looksIn = (root: HTMLElement) => within(root).getByRole("group", { name: "Utkastets utseende" });
+  const lookButton = (root: HTMLElement, name: RegExp) => within(looksIn(root)).getByRole("button", { name }) as HTMLButtonElement;
+
+  it("ritar om utkastet i utseendet kunden väljer och skickar valet med bygget", async () => {
+    let releaseBuild: (value: Response) => void = () => {};
+    const fetchMock = answerFlow(
+      { remaining: 3, canStart: true, inBuilder: false },
+      () => new Promise<Response>((resolve) => (releaseBuild = resolve)),
+    );
+    render(<QuickDemoPage {...lookProps} />);
+    await screen.findByRole("heading", { name: alina.questions[0].prompt });
+    const panel = screen.getByRole("complementary", { name: "Alina, Sajtmaskins sajtagent" });
+    const style = sideOf(panel, "style");
+    expect(within(looksIn(style)).getAllByRole("button")).toHaveLength(6);
+    // The draft's own look (1: dark hero, first colours) is pressed from the start.
+    expect(lookButton(style, /^Mörk, färger 1, utkastets eget$/).getAttribute("aria-pressed")).toBe("true");
+    expect(bodyClass()).toContain("l1 p0");
+    for (const button of within(looksIn(style)).getAllByRole("button")) {
+      expect(button.className, button.textContent ?? "").toMatch(/(?:^|\s)max-sm:min-h-11(?:\s|$)/);
+    }
+
+    fireEvent.click(lookButton(style, /^Bred, färger 2$/));
+    await waitFor(() => expect(lookButton(style, /^Bred, färger 2$/).getAttribute("aria-pressed")).toBe("true"));
+    expect(lookButton(style, /utkastets eget/).getAttribute("aria-pressed")).toBe("false");
+    expect(bodyClass()).toContain("l2 p1");
+    expect(frame().getAttribute("srcdoc")).toContain(`--paper:${QUICK_THEMES.transport.palettes[1][0]}`);
+
+    fireEvent.click(within(panel).getByRole("button", { name: "Bygg vår sajt" }));
+    const handoff = await screen.findByTestId("alina-handoff");
+    expect(handoff.textContent).toContain("Utkastet följer med i utseendet bred, färger 2");
+    const builderCall = fetchMock.mock.calls.find((call) => bodyOf(call).kind === "builder");
+    expect(bodyOf(builderCall).start).toMatchObject({ answers: [], look: 5 });
+    releaseBuild(new Response(JSON.stringify({ error: "Försök igen." }), { status: 503 }));
+    await within(panel).findByRole("alert");
+    // A failed start keeps the look, as it keeps the answers and the style.
+    expect(lookButton(style, /^Bred, färger 2$/).getAttribute("aria-pressed")).toBe("true");
+  });
+
+  it("skickar inget utseende när kunden går tillbaka till utkastets eget, och glömmer valet efter bakåtknappen", async () => {
+    const fetchMock = answerFlow(
+      { remaining: 3, canStart: true, inBuilder: false },
+      async () => new Response(JSON.stringify({ error: "Försök igen." }), { status: 503 }),
+    );
+    render(<QuickDemoPage {...lookProps} />);
+    await screen.findByRole("heading", { name: alina.questions[0].prompt });
+    const panel = () => screen.getByRole("complementary", { name: "Alina, Sajtmaskins sajtagent" });
+    const style = () => sideOf(panel(), "style");
+    fireEvent.click(lookButton(style(), /^Ljus, färger 2$/));
+    await waitFor(() => expect(bodyClass()).toContain("l0 p1"));
+    fireEvent.click(lookButton(style(), /utkastets eget/));
+    await waitFor(() => expect(lookButton(style(), /utkastets eget/).getAttribute("aria-pressed")).toBe("true"));
+    expect(frame().getAttribute("srcdoc")).toBe(initialHtml);
+    fireEvent.click(within(panel()).getByRole("button", { name: "Bygg vår sajt" }));
+    await within(panel()).findByRole("alert");
+    expect(bodyOf(fetchMock.mock.calls.find((call) => bodyOf(call).kind === "builder")).start).not.toHaveProperty("look");
+
+    fireEvent.click(lookButton(style(), /^Bred, färger 1$/));
+    await waitFor(() => expect(bodyClass()).toContain("l2 p0"));
+    window.dispatchEvent(Object.assign(new Event("pageshow"), { persisted: true }));
+    await waitFor(() => expect(frame().getAttribute("srcdoc")).toBe(initialHtml));
+    await screen.findByRole("heading", { name: alina.questions[0].prompt });
+    expect(lookButton(style(), /utkastets eget/).getAttribute("aria-pressed")).toBe("true");
+  });
+
+  it("visar utseendena bredvid utkastet i färg när kunden tittar på det, och valet står kvar på kuben", async () => {
+    answerFlow({ remaining: 3, canStart: true, inBuilder: false });
+    render(<QuickDemoPage {...lookProps} />);
+    await screen.findByRole("heading", { name: alina.questions[0].prompt });
+    fireEvent.click(within(screen.getByRole("complementary")).getByRole("button", { name: "Titta på utkastet först" }));
+    expect(screen.queryByRole("complementary")).toBeNull();
+    expect(frame().className).toContain("grayscale-0");
+    const beside = document.body;
+    fireEvent.click(lookButton(beside, /^Mörk, färger 2$/));
+    await waitFor(() => expect(bodyClass()).toContain("l1 p1"));
+    expect(lookButton(beside, /^Mörk, färger 2$/).getAttribute("aria-pressed")).toBe("true");
+
+    fireEvent.click(screen.getByRole("button", { name: "Tillbaka till Alina" }));
+    const back = screen.getByRole("complementary", { name: "Alina, Sajtmaskins sajtagent" });
+    expect(lookButton(sideOf(back, "style"), /^Mörk, färger 2$/).getAttribute("aria-pressed")).toBe("true");
+    // Only the cube offers them now, not a second picker beside it.
+    expect(screen.getAllByRole("group", { name: "Utkastets utseende" })).toHaveLength(1);
+  });
+
+  it("erbjuder inga utseenden när inget bygge startar, och inga för ett utkast utan dem", async () => {
+    answerFlow({ remaining: 0, canStart: true, inBuilder: false });
+    render(<QuickDemoPage {...lookProps} />);
+    await screen.findByRole("heading", { name: alina.questions[0].prompt });
+    expect(screen.queryByRole("group", { name: "Utkastets utseende" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Titta på utkastet först" }));
+    expect(screen.queryByRole("group", { name: "Utkastets utseende" })).toBeNull();
+    cleanup();
+
+    answerFlow({ remaining: 3, canStart: true, inBuilder: false });
+    render(<QuickDemoPage {...mailProps} />);
+    await screen.findByRole("heading", { name: alina.questions[0].prompt });
+    expect(sideOf(screen.getByRole("complementary"), "style")).toBeTruthy();
+    expect(screen.queryByRole("group", { name: "Utkastets utseende" })).toBeNull();
   });
 });
 

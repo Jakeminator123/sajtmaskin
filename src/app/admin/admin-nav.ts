@@ -1,11 +1,13 @@
 import {
   Activity,
+  Blocks,
   CircleDollarSign,
   Coins,
   Compass,
   Database,
   FileText,
   Key,
+  Layers,
   LayoutDashboard,
   Link2,
   Users,
@@ -110,11 +112,25 @@ export const ADMIN_SECTIONS: readonly AdminSection[] = [
     kind: "read",
   },
   {
+    href: "/admin/byggblock",
+    label: "Byggblock",
+    description: "Alla byggblock: vad de levererar, hur de väljs, vilka som utesluter varandra och senaste provet.",
+    icon: Blocks,
+    kind: "read",
+  },
+  {
     href: "/admin/promptatlas",
     label: "Promptatlas",
     description:
       "Kodmodellens systemprompt per scaffold, variant och look, och vem som bestämmer integrationer, hero och typsnitt.",
     icon: Compass,
+    kind: "read",
+  },
+  {
+    href: "/admin/grundval",
+    label: "Byggets grundval",
+    description: "Vad varje bygge valde från start: scaffold, variant, look, sidor, byggblock, modellnivå och ingång.",
+    icon: Layers,
     kind: "read",
   },
 ] as const;

@@ -23,6 +23,8 @@ krävt: grön = granskad utan blockerande fynd, röd = fynd som måste hanteras.
   Verdikt: `MERGE`, `FIX FIRST` eller `BLOCK`.
 - Giltiga vägar: readonly-subagent (Claude, Codex), Cursor Bugbot,
   [bug-koll i ChatGPT](../.agents/skills/bug-koll/SKILL.md) eller Buggpass.
+  Bugbot körs en gång per PR ([`bugbot.yaml`](../.cursor/config/bugbot.yaml));
+  ny körning på begäran med PR-kommentaren `bugbot run` eller `cursor review`.
 
 Grönt kräver att inga öppna fynd med impact 3–5 finns. Fynd med impact 1–2 får
 skjutas upp med spårbar uppföljning.

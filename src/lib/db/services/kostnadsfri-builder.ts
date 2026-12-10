@@ -35,6 +35,7 @@ import {
   readQuickBuilderCampaignMarker,
   type QuickBuilderCampaignMarker,
 } from "@/lib/kostnadsfri/quick-builder-campaign";
+import { withDraftLook, type DraftLookId } from "@/lib/kostnadsfri/draft-look";
 import { KOSTNADSFRI_DRAFT_EDIT_KIND } from "@/lib/kostnadsfri/draft-version";
 import { buildQuickBuilderFiles } from "@/lib/kostnadsfri/quick-builder-files";
 import { quickMailCorrelationFromView } from "@/lib/kostnadsfri/quick-mail-link";
@@ -74,7 +75,7 @@ type Input = {
    * Alina's answers. Stored as a one-time pending start only when this call
    * creates the project and `viewKey` is the mail's own 27-char token.
    */
-  start?: { answers: NormalizedAlinaAnswer[]; sections?: string[]; style?: AlinaStyleId; onePage?: true };
+  start?: { answers: NormalizedAlinaAnswer[]; sections?: string[]; style?: AlinaStyleId; look?: DraftLookId; onePage?: true };
 };
 
 /** The existing pending start, if it is still unconsumed and belongs to this chat. */
@@ -176,9 +177,11 @@ export async function openQuickBuilder(input: Input) {
     if (!cap.allowed) throw new QuickBuilderUnavailable(403, cap.reason);
     const now = new Date();
     const site = draft.site;
-    const files = buildQuickBuilderFiles(site);
     // Only the mail token's own page may store a start (see `quickStart` below).
     const alinaStart = Boolean(input.start && isQuickMailViewToken(page, draft, input.viewKey));
+    // The builder's first version is the draft in the look the company picked on the
+    // cube, as the page showed it; the stored proposal keeps its own look.
+    const files = buildQuickBuilderFiles(alinaStart ? withDraftLook(site, input.start?.look) : site);
     await tx
       .insert(appProjects)
       .values({
@@ -295,6 +298,7 @@ export async function openQuickBuilder(input: Input) {
           answers: input.start.answers,
           ...(input.start.sections ? { sections: input.start.sections } : {}),
           ...(input.start.style ? { style: input.start.style } : {}),
+          ...(input.start.look !== undefined ? { look: input.start.look } : {}),
           ...(input.start.onePage ? { onePage: true as const } : {}),
           ...(serverTrace ? { correlation: serverTrace } : {}),
           createdAt: Date.now(),
