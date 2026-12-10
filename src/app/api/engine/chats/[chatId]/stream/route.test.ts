@@ -2538,6 +2538,24 @@ describe("POST /api/engine/chats/[chatId]/stream own-engine follow-up route (mig
       }));
     });
 
+    it("builds on without the brief when it ran out, and saves why on the build's prompt log", async () => {
+      getVersionsByChat.mockResolvedValueOnce([{ id: "ver_draft", edit_kind: "kostnadsfri_draft" }]);
+      resolveFollowUpPreviousFiles.mockResolvedValueOnce([]);
+      const briefOutcome = { applied: false, missing: "timeout", durationMs: 150_000, limitMs: 150_000 };
+      runCampaignFirstBuildPhase.mockResolvedValueOnce({ brief: null, briefOutcome, context: "## First build for an invited company" });
+      pipeline();
+
+      const response = await post();
+
+      expect(response.status).toBe(200);
+      expect(createGenerationPipeline).toHaveBeenCalled();
+      expect(createPromptLog).toHaveBeenCalledWith(expect.objectContaining({
+        event: "follow_up",
+        chatId: "chat_1",
+        meta: expect.objectContaining({ campaignBrief: briefOutcome }),
+      }));
+    });
+
     it("keeps the build going on the message alone when no invitation points at the chat", async () => {
       getVersionsByChat.mockResolvedValueOnce([{ id: "ver_draft", edit_kind: "kostnadsfri_draft" }]);
       resolveFollowUpPreviousFiles.mockResolvedValueOnce([]);
@@ -2550,6 +2568,8 @@ describe("POST /api/engine/chats/[chatId]/stream own-engine follow-up route (mig
       const prompt = (createGenerationPipeline.mock.calls[0]?.[0] as { prompt: string }).prompt;
       expect(prompt).toContain("Snickarglädje AB");
       expect(prompt).not.toContain("First build for an invited company");
+      const followUpLog = createPromptLog.mock.calls.find(([entry]) => (entry as { event?: string }).event === "follow_up")?.[0] as { meta?: unknown };
+      expect(followUpLog?.meta).not.toHaveProperty("campaignBrief");
     });
 
     it("stops before the user row and the generation when the invitation's draft cannot be read", async () => {

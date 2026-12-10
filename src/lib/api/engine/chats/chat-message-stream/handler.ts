@@ -981,7 +981,8 @@ export async function handleMessageStreamRequest(
           message,
           optimizedMessage,
           system,
-          meta,
+          // The campaign brief's outcome is saved with the rest of the build's foundation.
+          meta: campaignFirstBuild ? { ...(meta && typeof meta === "object" ? meta : {}), campaignBrief: campaignFirstBuild.briefOutcome } : meta,
           sessionId,
           creditCheck,
           metaAppProjectId,
