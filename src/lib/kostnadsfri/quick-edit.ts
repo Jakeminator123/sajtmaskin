@@ -44,7 +44,7 @@ export async function rewriteQuickSite(site: QuickSite, wish: string, userId: st
     abortSignal: AbortSignal.timeout(35_000),
     maxRetries: 0,
     maxOutputTokens: 3500,
-    providerOptions: workloadOpenAIProviderOptions(COPY_WORKLOAD, modelId),
+    ...workloadOpenAIProviderOptions(COPY_WORKLOAD, modelId),
   });
   recordLlmUsage({ phase: "prompt_assist", model: modelId, usage: answer.usage,
     providerMetadata: answer.providerMetadata, durationMs: Date.now() - start, userId, sessionId, meta: { workload: COPY_WORKLOAD } });
