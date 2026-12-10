@@ -6,11 +6,14 @@
  * section depends on, the decision chains) lives in `prompt-atlas-registry.ts`
  * and is held to the code by `prompt-atlas.test.ts`.
  */
+import { applyBriefColorPalette, applyBriefTypography } from "@/lib/builder/brief-build-choices";
 import { DESIGN_LOOK_IDS, getDesignLook } from "@/lib/builder/design-looks";
 import { getDesignThemeLabel, getThemeColors, resolveThemePalette, type DesignTheme } from "@/lib/builder/theme-presets";
 import { deriveBuildSpec } from "@/lib/gen/build-spec";
+import { resolveBuildDesignPlan } from "@/lib/gen/build-spec/design-plan";
 import { inferCapabilities } from "@/lib/gen/capability-inference";
 import { inferPreGenerationContracts } from "@/lib/gen/contract/pre-generation-contracts";
+import { resolveTemplateForGeneration } from "@/lib/gen/orchestrate/finalize-prompts";
 import { buildRoutePlan } from "@/lib/gen/route-plan/route-plan-builder";
 import { getDefaultVariantForScaffold, getVariantById, getVariantsForScaffold } from "@/lib/gen/scaffold-variants";
 import { getAllScaffolds, getScaffoldById } from "@/lib/gen/scaffolds/registry";
@@ -18,6 +21,7 @@ import { resolveScaffoldSerializeMode, serializeScaffoldForPrompt } from "@/lib/
 import { listStaticCoreFragments } from "@/lib/gen/static-core-loader";
 import { buildDynamicContext, SYSTEM_PROMPT_SEPARATOR, type Brief } from "@/lib/gen/system-prompt";
 import { splitContextIntoBudgetBlocks } from "@/lib/gen/system-prompt/budget";
+import { customerDirectedTypography } from "@/lib/gen/system-prompt/init-variant";
 import { PROMPT_ATLAS_EXAMPLES, findDynamicSection, type DynamicSectionEntry } from "./prompt-atlas-registry";
 
 export const NO_LOOK = "ingen";
@@ -92,9 +96,10 @@ export function listPromptAtlasOptions(scaffoldId: string): PromptAtlasOptions {
 
 /**
  * First build with Byggval scaffold (manual), the chosen variant pinned and the
- * look as the design theme, mirroring `finalize-prompts.ts` for those inputs.
- * Dossiers, customer interpretation and design plan need model output and are
- * left out; their sections are listed in the registry instead.
+ * look as the design theme, mirroring `finalize-prompts.ts` for those inputs
+ * (brief palette/typography, variant template). Dossiers, customer
+ * interpretation and design plan need model output and are left out; their
+ * sections are listed in the registry instead.
  */
 export function buildPromptAtlasPreview(selection: PromptAtlasSelection): PromptAtlasPreview {
   const example = PROMPT_ATLAS_EXAMPLES.find(({ id }) => id === selection.exampleId) ?? PROMPT_ATLAS_EXAMPLES[0]!;
@@ -112,7 +117,7 @@ export function buildPromptAtlasPreview(selection: PromptAtlasSelection): Prompt
   });
   const capabilities = inferCapabilities(example.prompt);
   const preGenerationContracts = inferPreGenerationContracts({ prompt: example.prompt, buildIntent, brief, capabilities });
-  const buildSpec = deriveBuildSpec({
+  const derivedBuildSpec = deriveBuildSpec({
     prompt: example.prompt,
     buildIntent,
     generationMode: "init",
@@ -122,6 +127,19 @@ export function buildPromptAtlasPreview(selection: PromptAtlasSelection): Prompt
     capabilities,
     isFirstCodeGeneration: true,
   });
+  // The design plan is derived from the brief without a model (`resolve-base.ts`);
+  // it marks brief palette and typography as suggestions. No customer decisions
+  // here, and the pinned variant closes the brief's composition choice.
+  const designPlan = resolveBuildDesignPlan({
+    brief,
+    decisions: [],
+    excludedCapabilities: [],
+    routes: routePlan.routes.map(({ path }) => path),
+    mode: "init",
+    buildIntent,
+    considerCompositions: false,
+  });
+  const buildSpec = designPlan ? { ...derivedBuildSpec, designPlan } : derivedBuildSpec;
   const serializeMode = resolveScaffoldSerializeMode({
     generationMode: "init",
     contextPolicy: buildSpec.contextPolicy,
@@ -138,23 +156,41 @@ export function buildPromptAtlasPreview(selection: PromptAtlasSelection): Prompt
         routePlan,
       })
     : undefined;
+  // Same init steps as `finalize-prompts.ts` (Färgläge Auto): a complete brief
+  // palette keeps the light/dark decision, otherwise the look locks the palette;
+  // the brief is rewritten with the locked palette and the look's font pair.
   const theme = (designLook?.id ?? "off") as DesignTheme;
-  const lockedColorPalette = designLook
-    ? resolveThemePalette(theme, "auto", { variantColorMode: variant?.colorMode ?? null })
+  const briefPalette = (brief.visualDirection?.colorPalette ?? {}) as { background?: unknown; text?: unknown };
+  const hasBriefSurfaces = [briefPalette.background, briefPalette.text]
+    .every((value) => typeof value === "string" && value.trim().length > 0);
+  const lockedColorPalette = hasBriefSurfaces
+    ? null
+    : resolveThemePalette(theme, "auto", { variantColorMode: variant?.colorMode ?? null });
+  const colorThemeOverride = lockedColorPalette ?? getThemeColors(theme);
+  const lookFonts = designLook && !customerDirectedTypography({ userPrompt: example.prompt, buildSpec })
+    ? designLook.fonts
     : null;
+  const effectiveBrief = applyBriefTypography(applyBriefColorPalette(brief, colorThemeOverride), lookFonts);
+  const { inspiration: variantTemplateInspiration } = resolveTemplateForGeneration(
+    { resolvedMode: "init", scaffoldId: scaffold?.id ?? null, searchCatalog: true },
+    variant,
+    { prompt: example.prompt, brief },
+  );
 
   const dynamic = buildDynamicContext({
     intent: buildIntent,
     generationMode: "init",
+    explicitStorefront: scaffold?.id === "ecommerce",
     userPrompt: example.prompt,
-    brief,
-    themeOverride: lockedColorPalette ?? getThemeColors(theme),
+    brief: effectiveBrief as Brief,
+    themeOverride: colorThemeOverride,
     designThemePreset: designLook?.id ?? null,
     lockedColorPalette,
     lockedColorPaletteLabel: lockedColorPalette ? getDesignThemeLabel(theme) : null,
     designLook,
     resolvedScaffold: scaffold,
     resolvedVariant: variant,
+    variantTemplateInspiration,
     scaffoldContext,
     routePlan,
     preGenerationContracts,

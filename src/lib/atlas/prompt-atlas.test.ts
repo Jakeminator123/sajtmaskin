@@ -5,6 +5,13 @@ import { DESIGN_LOOK_IDS } from "@/lib/builder/design-looks";
 import { getVariantsForScaffold } from "@/lib/gen/scaffold-variants";
 import { getAllScaffolds } from "@/lib/gen/scaffolds/registry";
 import { getStaticCoreFromWorkspace } from "@/lib/gen/static-core-loader";
+import type { BuildSpec } from "@/lib/gen/build-spec";
+import { inferCapabilities } from "@/lib/gen/capability-inference";
+import { inferPreGenerationContracts } from "@/lib/gen/contract/pre-generation-contracts";
+import { selectDossiersForRequest } from "@/lib/gen/dossiers/select";
+import { buildDynamicContext, type Brief } from "@/lib/gen/system-prompt";
+import { splitContextIntoBudgetBlocks } from "@/lib/gen/system-prompt/budget";
+import type { BusinessFactsPersisted } from "@/lib/projects/business-facts-schema";
 import { buildPromptAtlasPreview, NO_LOOK, resolvePromptAtlasSelection } from "./prompt-atlas";
 import {
   CORE_READERS,
@@ -12,6 +19,7 @@ import {
   DYNAMIC_SECTIONS,
   PRE_BLOCKS,
   PROMPT_ATLAS_EXAMPLES,
+  findDynamicSection,
   type SourceRef,
 } from "./prompt-atlas-registry";
 
@@ -19,6 +27,53 @@ const ROOT = process.cwd();
 
 function preview(scaffoldId: string, variantId: string, lookId: string, exampleId: string) {
   return buildPromptAtlasPreview({ scaffoldId, variantId, lookId, exampleId });
+}
+
+const FACTS: BusinessFactsPersisted = {
+  hours: { mode: "always_open", week: null },
+  contact: { phone: "070-111 22 33", email: "hej@example.se", orgNumber: null, address: null },
+  lastSetAt: "2026-12-10T04:00:00.000Z",
+};
+
+/**
+ * Inputs the preview cannot have (customer data, chosen dossiers, follow-up,
+ * F3, imported repo), rendered with the real builder for the sync guard.
+ */
+function extraScenarioTitles(): string[] {
+  const example = PROMPT_ATLAS_EXAMPLES[0]!;
+  const prompt = "Lägg till betalning med Stripe, inloggning och en karta";
+  const capabilities = inferCapabilities(prompt);
+  const contracts = inferPreGenerationContracts({ prompt, buildIntent: "website", brief: example.brief, capabilities });
+  const buildSpec: BuildSpec = {
+    buildIntent: "website", generationMode: "followUp", changeScope: "redesign",
+    contextPolicy: "normal", verificationPolicy: "standard", stage: "integrations",
+    qualityTarget: "premium", scaffoldId: "landing-page", routePlanSummary: "2 routes",
+    stylePack: "editorial", referenceCategories: [], forbiddenPatterns: [],
+    tokenBudgets: { scaffoldChars: 3_000, refsChars: 1_500, systemContextChars: 240_000, systemContextTokens: 60_000 },
+  };
+  const common = {
+    intent: "website" as const,
+    userPrompt: prompt,
+    brief: example.brief as Brief,
+    customInstructions: "Skriv kort och sakligt.",
+    businessFacts: FACTS,
+    mediaCatalog: [{ alias: "logga", url: "https://example.com/logga.png", alt: "Logga" }],
+    designReferences: [{ kind: "image" as const, label: "Referens", url: "https://example.com/ref.png" }],
+    dossierSelection: selectDossiersForRequest({ requestedCapabilities: ["contact-form", "map-display", "ai-chat"] }),
+    capabilityModifyHint: { capabilityIds: ["map-display"], references: ["kartan"] },
+    preGenerationContracts: contracts,
+  };
+  const followUp = buildDynamicContext({
+    ...common,
+    generationMode: "followUp",
+    previousFilePaths: ["app/page.tsx", "app/kontakt/page.tsx"],
+    variantChangeRequested: true,
+    canBrowseUiRecipes: true,
+    buildSpec: { ...buildSpec },
+  });
+  const init = buildDynamicContext({ ...common, generationMode: "init", buildSpec: { ...buildSpec, generationMode: "init", stage: "design" } });
+  const imported = buildDynamicContext({ ...common, generationMode: "init", importedRepoMode: true });
+  return [followUp, init, imported].flatMap(({ context }) => splitContextIntoBudgetBlocks(context).map(({ title }) => title));
 }
 
 describe("prompt atlas", () => {
@@ -44,6 +99,12 @@ describe("prompt atlas", () => {
     expect(withLook.blocks.find(({ entry }) => entry?.id === "locked-look")?.kept).toBe(true);
   });
 
+  // Review fix 2026-12-10: production sends the variant's template (finalize-prompts resolveTemplateForGeneration).
+  it("sends the variant template inspiration like production does", () => {
+    const withTemplate = preview("landing-page", "editorial-lux", NO_LOOK, "frisor");
+    expect(withTemplate.blocks.find(({ entry }) => entry?.id === "variant-template")?.kept).toBe(true);
+  });
+
   it("falls back to valid choices for unknown query values", () => {
     const selection = resolvePromptAtlasSelection({ scaffold: "finns-inte", variant: "x", look: "y", exempel: "z" });
     expect(selection.scaffoldId).toBe("landing-page");
@@ -67,6 +128,31 @@ describe("prompt atlas", () => {
     }
     for (const look of DESIGN_LOOK_IDS) collect(preview("landing-page", "", look, "frisor"), `look ${look}`);
     expect([...unknown]).toEqual([]);
+  });
+
+  // Rows no scenario reaches must say so on the page (`untested`), and only those.
+  it("marks exactly the registry rows that no scenario renders as untested", () => {
+    const matched = new Set<string>();
+    for (const scaffold of getAllScaffolds()) {
+      for (const variant of [{ id: "" }, ...getVariantsForScaffold(scaffold.id)]) {
+        for (const example of PROMPT_ATLAS_EXAMPLES) {
+          for (const block of preview(scaffold.id, variant.id, NO_LOOK, example.id).blocks) {
+            if (block.entry) matched.add(block.entry.id);
+          }
+        }
+      }
+    }
+    for (const look of DESIGN_LOOK_IDS) {
+      for (const block of preview("landing-page", "", look, "frisor").blocks) if (block.entry) matched.add(block.entry.id);
+    }
+    for (const title of extraScenarioTitles()) {
+      const entry = findDynamicSection(title);
+      expect(entry, title).not.toBeNull();
+      matched.add(entry!.id);
+    }
+    const untested = DYNAMIC_SECTIONS.filter(({ untested }) => untested).map(({ id }) => id);
+    const neverRendered = DYNAMIC_SECTIONS.filter(({ id }) => !matched.has(id)).map(({ id }) => id);
+    expect(neverRendered).toEqual(untested);
   });
 
   it("points every registry row at a file that still contains its symbol", () => {

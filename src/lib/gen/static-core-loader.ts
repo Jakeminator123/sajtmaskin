@@ -129,7 +129,7 @@ export function listStaticCoreFragments(
   const fragments = rels.map((rel) => {
     const fp = safeConfigFragmentPath(rel, root);
     if (fp === null) throw new Error(`[sajtmaskin] Invalid fragment path in manifest: ${rel}`);
-    const text = readFileSync(/* turbopackIgnore: true */ fp, "utf8").replace(/^﻿/, "").trimEnd();
+    const text = readFileSync(/* turbopackIgnore: true */ fp, "utf8").replace(/^\uFEFF/, "").trimEnd();
     return { path: `config/${rel.replace(/\\/g, "/")}`, text };
   });
   const separator = typeof parsed.fragmentSeparator === "string" ? parsed.fragmentSeparator : "\n\n";

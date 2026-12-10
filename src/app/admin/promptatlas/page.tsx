@@ -203,6 +203,9 @@ export default async function PromptAtlasPage({
                         </Badge>
                       ))}
                     </div>
+                    {block.entry.untested && (
+                      <p className="text-amber-600">Inget test renderar den här sektionen; raden kan vara inaktuell.</p>
+                    )}
                     {block.entry.note && <p className="text-muted-foreground">{block.entry.note}</p>}
                     <Source source={block.entry.source} />
                   </div>

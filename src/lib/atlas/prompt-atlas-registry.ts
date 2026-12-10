@@ -41,15 +41,11 @@ export interface DynamicSectionEntry {
   editable: EditPlace[];
   note: string;
   source: SourceRef;
+  /** No test scenario renders this section; the page says so. Kept honest by the test. */
+  untested?: boolean;
 }
 
 export const DYNAMIC_SECTIONS: readonly DynamicSectionEntry[] = [
-  {
-    id: "preamble", match: /^preamble$/, label: "Inledande rader (utan rubrik)",
-    drivers: ["läge", "variant"], editable: ["kod"],
-    note: "Rader före första rubriken, till exempel byte av variant efter briefen.",
-    source: { file: "src/lib/gen/system-prompt/build-dynamic-context.ts", symbol: "variantChangedAfterBrief" },
-  },
   {
     id: "generation-mode", match: /^generation mode:/i, label: "Generation Mode",
     drivers: ["läge"], editable: ["kod"], note: "Bara vid uppföljning.",
@@ -84,7 +80,8 @@ export const DYNAMIC_SECTIONS: readonly DynamicSectionEntry[] = [
   },
   {
     id: "file-surface-budget", match: /^file surface budget$/i, label: "File Surface Budget",
-    drivers: ["scaffold", "ruttplan"], editable: ["kod"], note: "Hur många filer modellen får skriva.",
+    drivers: ["scaffold", "ruttplan", "variant"], editable: ["kod"],
+    note: "Hur många filer modellen får skriva. Raderna om variantbyte (variantChangeRequested, variantChangedAfterBrief) saknar egen rubrik och hamnar sist här.",
     source: { file: "src/lib/gen/system-prompt/sections/session-contracts.ts", symbol: "renderFileSurfaceBudgetBlock" },
   },
   {
@@ -188,13 +185,9 @@ export const DYNAMIC_SECTIONS: readonly DynamicSectionEntry[] = [
   },
   {
     id: "app-router-contract", match: /^app router module contract$/i, label: "App Router module contract",
-    drivers: ["fast"], editable: ["kod"], note: "",
+    drivers: ["fast"], editable: ["kod"],
+    note: "Påminnelsen om Lucide-ikoner (### Lucide icons commonly needed) hamnar i blocket före, eftersom den saknar egen ##-rubrik.",
     source: { file: "src/lib/gen/system-prompt/sections/routing-and-tooling.ts", symbol: "renderAppRouterModuleContractBlock" },
-  },
-  {
-    id: "lucide", match: /^lucide/i, label: "Lucide-ikoner",
-    drivers: ["fast"], editable: ["kod"], note: "",
-    source: { file: "src/lib/gen/system-prompt/sections/routing-and-tooling.ts", symbol: "renderLucideIconsReminderBlock" },
   },
   {
     id: "tier3", match: /^tier-3 integration build plan$/i, label: "Tier-3 Integration Build Plan",
@@ -287,6 +280,7 @@ export const CORE_READERS: readonly CoreReader[] = [
   { step: "Live-granskning", core: false, dynamic: false, own: "SYSTEM_PROMPT", source: { file: "src/lib/gen/verify/live-review.ts", symbol: "system: SYSTEM_PROMPT" } },
   { step: "Brief (deep brief)", core: false, dynamic: false, own: "egen i site-brief-generation", source: { file: "src/lib/builder/site-brief-generation.ts", symbol: "generateObject" } },
   { step: "Kundtolkning (interpretation)", core: false, dynamic: false, own: "buildCustomerIntentGuidance", source: { file: "src/lib/builder/customer-intent.ts", symbol: "buildCustomerIntentGuidance" } },
+  { step: "Snabbredigering (kostnadsfri)", core: false, dynamic: false, own: "inline", source: { file: "src/lib/kostnadsfri/quick-edit.ts", symbol: "system: \"Du redigerar" } },
   { step: "Alina", core: false, dynamic: false, own: "egen + [KAPABILITETSKATALOG]", source: { file: "src/app/api/openclaw/chat/route.ts", symbol: "buildAgentCapabilityCatalogPrompt" } },
 ];
 
@@ -345,14 +339,16 @@ export const DECISION_CHAINS: readonly DecisionChain[] = [
   {
     id: "typsnitt",
     title: "Typsnitt",
-    summary: "Kundens egna typsnitt vinner över looken, som vinner över varianten. Utan look väljer kodmodellen med briefen och varianten som tips.",
+    summary:
+      "Kundens egna typsnitt vinner över looken, som vinner över varianten. Utan look är variantens första typsnittspar ett tips i prompten, " +
+      "men autofix gör det till ett hårt byte om kodmodellen lämnat scaffoldens Inter orörd.",
     steps: [
       { label: "Look i Byggval: fast typsnittspar", kind: "hård", source: { file: "src/lib/builder/design-looks.ts", symbol: "LOOK_DEFINITIONS" } },
-      { label: "Variantens fontPairings blir förslag", kind: "tips", source: { file: "src/lib/gen/system-prompt/sections/scaffold-stack.ts", symbol: "fontPairings" } },
+      { label: "Variantens fontPairings blir förslag i prompten", kind: "tips", source: { file: "src/lib/gen/system-prompt/sections/scaffold-stack.ts", symbol: "fontPairings" } },
       { label: "Kundens egna typsnitt vinner över looken", kind: "hård", source: { file: "src/lib/gen/system-prompt/init-variant.ts", symbol: "customerDirectedTypography" } },
       { label: "Locked Look ersätter variantens typsnitt", kind: "tips", source: { file: "src/lib/gen/system-prompt/sections/brief-visual-media.ts", symbol: "renderLockedLookBlock" } },
       { label: "Kodmodellen skriver layout.tsx med next/font", kind: "modell", source: { file: "src/lib/gen/scaffolds/landing-page/files/app/layout.tsx", symbol: "Inter" } },
-      { label: "Autofix byter Inter mot lookens par om modellen inte rört det", kind: "hård", source: { file: "src/lib/gen/autofix/rules/font-import-fixer.ts", symbol: "lookFontPair" } },
+      { label: "Autofix byter scaffoldens Inter om modellen inte rört den: mot lookens par, eller utan look mot variantens första fontPairings. Inte om kunden själv nämnt typsnitt", kind: "hård", source: { file: "src/lib/gen/autofix/rules/font-import-fixer.ts", symbol: "fontPairings?.[0]" } },
     ],
   },
   {
