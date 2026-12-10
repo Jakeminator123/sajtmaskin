@@ -18,6 +18,7 @@ import { hasQuickBuilderCampaignMarker, readQuickBuilderCampaignMarker } from "@
 import { createKostnadsfriCampaignReceipt, KOSTNADSFRI_CAMPAIGN_COOKIE, KOSTNADSFRI_CAMPAIGN_RECEIPT_MAX_AGE } from "@/lib/kostnadsfri/campaign-receipt";
 import { quickMailCorrelationFromView } from "@/lib/kostnadsfri/quick-mail-link";
 import { isInviteSlug, kostnadsfriEventPath, kostnadsfriStepEventPath, quickMailCorrelationReferrer, type KostnadsfriAnalyticsEvent } from "@/lib/kostnadsfri/analytics-paths";
+import { normalizeAlinaFunctions } from "@/lib/kostnadsfri/alina-functions";
 import { normalizeAlinaPlan } from "@/lib/kostnadsfri/alina-plan";
 import { alinaStartInputSchema, normalizeAlinaAnswers } from "@/lib/kostnadsfri/alina-start-prompt";
 import { readAlinaStyle } from "@/lib/kostnadsfri/alina-style";
@@ -188,9 +189,12 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
         const look = answers ? normalizeDraftLook(draft.site, command.start?.look) : undefined;
         // One page counts only as the literal tick; absent is the builder's Auto.
         const onePage = answers && command.start?.onePage === true ? (true as const) : undefined;
+        // Functions count only as the cube's own list ids; any other id is dropped without an error.
+        const functions = answers ? normalizeAlinaFunctions(command.start?.functions) : [];
         const start = answers
           ? { answers, ...(sections ? { sections } : {}), ...(style ? { style } : {}),
-              ...(look !== undefined ? { look } : {}), ...(onePage ? { onePage } : {}) }
+              ...(look !== undefined ? { look } : {}), ...(onePage ? { onePage } : {}),
+              ...(functions.length > 0 ? { functions } : {}) }
           : undefined;
         const opened = await openQuickBuilder({ slug, userId: user.id, sessionId: session.sessionId, viewKey,
           editKey: command.editKey, sessionKey: cookie, correlation, userAgent, start });

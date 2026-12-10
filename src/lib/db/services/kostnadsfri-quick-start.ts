@@ -3,6 +3,7 @@ import { db } from "@/lib/db/client";
 import { appProjects, engineVersions, kostnadsfriCampaignEntitlements, kostnadsfriPages, users } from "@/lib/db/schema";
 import { kostnadsfriStepEventPath } from "@/lib/kostnadsfri/analytics-paths";
 import { buildAlinaBuildGuide } from "@/lib/kostnadsfri/alina-build-guide";
+import type { AlinaFunctionId } from "@/lib/kostnadsfri/alina-functions";
 import { alinaCompanyFacts, composeAlinaStartPrompt } from "@/lib/kostnadsfri/alina-start-prompt";
 import { isUnclaimedCampaignAccount } from "@/lib/kostnadsfri/campaign-account";
 import { kostnadsfriCampaignEmail } from "@/lib/kostnadsfri/campaign-account-ticket";
@@ -248,7 +249,14 @@ export async function releaseQuickStart(input: {
  *   draft that may be read (none stored, the flag off, the company opted out,
  *   the invitation closed by hand). The turn is then an ordinary build.
  */
-export type CampaignFirstBuildRead = CampaignFirstBuildInput | "unreadable_draft" | null;
+export type CampaignFirstBuildRead = CampaignFirstBuildStart | "unreadable_draft" | null;
+
+/**
+ * The input plus the functions ticked in the blueprint's function row
+ * (`alina-functions.ts`). They are no text for the brief: the phase makes them
+ * the build's own clicks (`initBuildChoices.dossierIds`).
+ */
+export type CampaignFirstBuildStart = CampaignFirstBuildInput & { functions?: AlinaFunctionId[] };
 
 /**
  * What the first build after Alina's questions is made from: the saved draft,
@@ -284,5 +292,6 @@ export async function readCampaignFirstBuildInput(input: {
     style: record?.style,
     ...(record?.look !== undefined ? { look: record.look } : {}),
     ...(record?.onePage ? { onePage: true as const } : {}),
+    ...(record?.functions?.length ? { functions: record.functions } : {}),
   };
 }

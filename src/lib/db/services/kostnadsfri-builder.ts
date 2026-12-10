@@ -18,6 +18,7 @@ import {
   kostnadsfriStepEventPath,
   readQuickMailCorrelation,
 } from "@/lib/kostnadsfri/analytics-paths";
+import type { AlinaFunctionId } from "@/lib/kostnadsfri/alina-functions";
 import type { NormalizedAlinaAnswer } from "@/lib/kostnadsfri/alina-start-prompt";
 import type { AlinaStyleId } from "@/lib/kostnadsfri/alina-style";
 import { isUnclaimedCampaignAccount } from "@/lib/kostnadsfri/campaign-account";
@@ -75,7 +76,10 @@ type Input = {
    * Alina's answers. Stored as a one-time pending start only when this call
    * creates the project and `viewKey` is the mail's own 27-char token.
    */
-  start?: { answers: NormalizedAlinaAnswer[]; sections?: string[]; style?: AlinaStyleId; look?: DraftLookId; onePage?: true };
+  start?: {
+    answers: NormalizedAlinaAnswer[]; sections?: string[]; style?: AlinaStyleId; look?: DraftLookId; onePage?: true;
+    functions?: AlinaFunctionId[];
+  };
 };
 
 /** The existing pending start, if it is still unconsumed and belongs to this chat. */
@@ -300,6 +304,7 @@ export async function openQuickBuilder(input: Input) {
           ...(input.start.style ? { style: input.start.style } : {}),
           ...(input.start.look !== undefined ? { look: input.start.look } : {}),
           ...(input.start.onePage ? { onePage: true as const } : {}),
+          ...(input.start.functions?.length ? { functions: input.start.functions } : {}),
           ...(serverTrace ? { correlation: serverTrace } : {}),
           createdAt: Date.now(),
           consumedAt: null,

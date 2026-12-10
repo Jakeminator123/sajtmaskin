@@ -278,6 +278,12 @@ describe("readCampaignFirstBuildInput", () => {
     expect(input).toMatchObject({ site: { companyName: "Provekafé AB" }, activity: "Kafé med kaffe och bakverk.", answers: record.answers });
   });
 
+  it("carries the functions ticked on the cube, and none when the start has none", async () => {
+    expect(await read()).not.toHaveProperty("functions");
+    editExtra((extra) => { (extra.quickStart as Record<string, unknown>).functions = ["calcom-booking", "stripe-checkout"]; });
+    expect(await read()).toMatchObject({ functions: ["calcom-booking", "stripe-checkout"] });
+  });
+
   // «Gäller inte»: the turn is an ordinary build, exactly as before the unreadable outcome existed.
   it("answers null when the phase does not apply", async () => {
     expect(await read({ projectId: "other-project" })).toBeNull();

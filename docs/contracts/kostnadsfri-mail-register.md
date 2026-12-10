@@ -291,6 +291,21 @@ bygget som byggarens eget strikta sidantal 1 (`pageCountHint`), med ruttplanens
 regler för strikt sidantal; rutan vinner över ett sidantal som begäran redan
 har med sig; planen säger då att alla delar blir avsnitt på en
 sida.
+Under rutan finns funktionsraden «Funktioner (valfritt)» (FUNKTIONSRAD,
+2026-12-10): en fast lista med de åtta förmågor F2-spärren parkerar, var och en
+med sitt standardsyskon, plus bokningen (Cal.com), ordnad efter temat. Ingen
+ruta är förbockad. «Alina föreslår» märker högst en obockad ruta, härledd ur
+kundens klick på frågan om vad besökarna ska göra (`boka`, `handla`, `offert`),
+aldrig ur ord. Hårda block märks med Byggblock-panelens ord «Kräver
+integrationsbygge» (`describeF3Requirement` i `src/lib/builder/dossier-axes.ts`).
+Bockade id skickas som `start.functions`; servern behåller bara listans egna id
+och släpper allt annat utan fel. De sparas i `extra_data.quickStart.functions`
+och blir första byggets klick, `initBuildChoices.dossierIds`, samma väg som
+Byggförvalets: bokningen byggs direkt, ett hårt block parkeras av F2 med det
+valda syskonet och byggs vid «Bygg integrationer». Ett klick står kvar när
+tolkningen faller till säker standard. Ingen bock ger samma startbud och bygge
+som förut. Listan hålls mot blockregistret och F2-mängden av ett test. Källa:
+`src/lib/kostnadsfri/alina-functions.ts`.
 Medan byggaren öppnas visar sidan en överlämning med planen och att första
 versionen är en ren startpunkt. Källa: `src/lib/kostnadsfri/alina-plan.ts`.
 Alinas bild på kuben är en liten stillbild (`public/images/alina-portratt.webp`),

@@ -31,6 +31,14 @@ import {
   buildAlinaPlan,
   type AlinaPlanSection,
 } from "@/lib/kostnadsfri/alina-plan";
+import {
+  ALINA_FUNCTION_SUGGESTED,
+  ALINA_FUNCTIONS_HEADING,
+  ALINA_FUNCTIONS_NOTE,
+  ALINA_FUNCTIONS_SHOWN,
+  alinaFunctionBadge,
+  alinaFunctionRow,
+} from "@/lib/kostnadsfri/alina-functions";
 import { ALINA_STYLES, type AlinaStyleId } from "@/lib/kostnadsfri/alina-style";
 import { alinaCurrentVoiceLine } from "@/lib/kostnadsfri/alina-voice-lines";
 import {
@@ -681,6 +689,76 @@ function OnePageChoice({
 }
 
 /**
+ * The blueprint's function row (`alina-functions.ts`): a fixed list ordered by
+ * the theme, every box unticked until the visitor ticks it. Alina's suggestion
+ * is a mark on one unticked box, never a tick. Four rows show; the rest open
+ * with «Visa alla», and a ticked row stays in view.
+ */
+function FunctionRow({
+  items,
+  chosen,
+  disabled,
+  onToggle,
+}: {
+  items: ReturnType<typeof alinaFunctionRow>;
+  chosen: readonly string[];
+  disabled: boolean;
+  onToggle: (id: string, chosen: boolean) => void;
+}) {
+  const headingId = useId();
+  const noteId = useId();
+  const baseId = useId();
+  const [all, setAll] = useState(false);
+  const shown = items.filter((item, index) => all || index < ALINA_FUNCTIONS_SHOWN || chosen.includes(item.id));
+  return (
+    <div role="group" aria-labelledby={headingId} aria-describedby={noteId} data-testid="alina-functions" className="flex flex-col gap-1.5">
+      <p id={headingId} className="text-sm font-medium text-zinc-200">
+        {ALINA_FUNCTIONS_HEADING}
+      </p>
+      <ul className="flex flex-col gap-1">
+        {shown.map((item) => {
+          const inputId = `${baseId}-${item.id}`;
+          const badgeId = `${inputId}-badge`;
+          return (
+            <li key={item.id} className="flex items-start gap-2 text-sm text-zinc-200">
+              <input
+                id={inputId}
+                type="checkbox"
+                className="mt-0.5 size-4 shrink-0 accent-brand-teal"
+                checked={chosen.includes(item.id)}
+                disabled={disabled}
+                aria-describedby={badgeId}
+                onChange={(event) => onToggle(item.id, event.currentTarget.checked)}
+              />
+              <span className="flex min-w-0 flex-col gap-0.5">
+                <label htmlFor={inputId}>{item.label}</label>
+                <span className="flex flex-wrap items-center gap-1.5 text-xs text-zinc-400">
+                  {item.suggested ? (
+                    <span data-testid="alina-function-suggested" className="inline-flex items-center gap-1 rounded-full bg-brand-teal/15 px-2 py-0.5 text-brand-teal">
+                      <Sparkles aria-hidden="true" className="size-3" />
+                      {ALINA_FUNCTION_SUGGESTED}
+                    </span>
+                  ) : null}
+                  <span id={badgeId}>{alinaFunctionBadge(item)}</span>
+                </span>
+              </span>
+            </li>
+          );
+        })}
+      </ul>
+      {!all && shown.length < items.length ? (
+        <button type="button" className={`${quiet} self-start`} onClick={() => setAll(true)} disabled={disabled}>
+          Visa alla ({items.length})
+        </button>
+      ) : null}
+      <p id={noteId} className="text-xs text-zinc-400">
+        {ALINA_FUNCTIONS_NOTE}
+      </p>
+    </div>
+  );
+}
+
+/**
  * The line by the build button. `remaining` is the page's count of free changes
  * before the builder exists; the first build takes one of them, so the visitor
  * keeps `remaining - 1` afterwards. Never a negative or larger number.
@@ -773,6 +851,8 @@ export function AlinaCube({
   onStyle,
   onePage = false,
   onOnePage,
+  functions = [],
+  onFunctionToggle,
   looks,
   returning = false,
   voice = false,
@@ -802,6 +882,10 @@ export function AlinaCube({
   /** The plan's tick «Bara en sida, som utkastet». Unticked: the builder's Auto. */
   onePage?: boolean;
   onOnePage?: (onePage: boolean) => void;
+  /** The functions ticked in the blueprint's function row (`alina-functions.ts`). None by default. */
+  functions?: readonly string[];
+  /** Without it the row is not shown. The page keeps the ticks, so a failed start loses nothing. */
+  onFunctionToggle?: (id: string, chosen: boolean) => void;
   /** The draft's looks, for a themed draft (`draft-look.ts`). Shown on the style side. */
   looks?: AlinaDraftLooks;
   /** Shown again after «Titta på skissen först»: take focus, do not re-announce the log. */
@@ -1097,6 +1181,14 @@ export function AlinaCube({
               <Blueprint sections={plan} disabled={building} onToggle={onPlanToggle} />
               {onOnePage ? <OnePageChoice checked={onePage} disabled={building} onChange={onOnePage} /> : null}
               <p className="text-xs text-zinc-400">{alinaPlanLine(alinaPlanSite(start), planAnswers(answers), chosenIds, onePage)}</p>
+              {onFunctionToggle ? (
+                <FunctionRow
+                  items={alinaFunctionRow(alinaPlanSite(start), planAnswers(answers))}
+                  chosen={functions}
+                  disabled={building}
+                  onToggle={onFunctionToggle}
+                />
+              ) : null}
             </div>
           ) : null}
         </Side>

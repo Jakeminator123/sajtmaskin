@@ -30,6 +30,7 @@ const MAIL_LINK_CUSTOMER_TEXT_FILES = [
   "src/components/kostnadsfri/alina-start-panel.tsx",
   "src/app/q/[token]/route.ts",
   "src/lib/kostnadsfri/alina-questions.ts",
+  "src/lib/kostnadsfri/alina-functions.ts",
   "src/lib/kostnadsfri/alina-start-prompt.ts",
   "src/lib/kostnadsfri/alina-build-guide.ts",
   "src/lib/kostnadsfri/alina-build-voice.ts",

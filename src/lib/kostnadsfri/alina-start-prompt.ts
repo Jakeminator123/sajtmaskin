@@ -38,6 +38,10 @@ export const alinaAnswerInputSchema = z
  * (`draft-look.ts`); the server keeps it only for a themed draft and only when
  * it is not the draft's own. `onePage` is the plan's tick «Bara en sida, som
  * utkastet»: only `true` is a choice, absent means the builder's Auto.
+ * `functions` are the ticks in the blueprint's function row
+ * (`alina-functions.ts`): any short text passes here, and the server keeps only
+ * the list's own ids (`normalizeAlinaFunctions`), so a forged id is no choice
+ * and no error.
  */
 export const alinaStartInputSchema = z.object({
   answers: z.array(alinaAnswerInputSchema).max(3),
@@ -45,6 +49,7 @@ export const alinaStartInputSchema = z.object({
   style: z.string().regex(ALINA_STYLE_ID_PATTERN).optional(),
   look: z.number().int().min(0).max(DRAFT_LOOK_COUNT - 1).optional(),
   onePage: z.literal(true).optional(),
+  functions: z.array(z.string().max(60)).max(20).optional(),
 }).strict();
 
 export type AlinaAnswerInput = z.infer<typeof alinaAnswerInputSchema>;

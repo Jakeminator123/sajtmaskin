@@ -1,7 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { matchStrategyEnvKey } from "@/lib/ai-models/load-manifest";
 import { isAppScaffold } from "@/lib/builder/build-intent";
+import { FEATURES } from "@/lib/config";
 import { TRANSIENT_DB_RETRY_AFTER_SECONDS } from "@/lib/db/transient-error";
+import { resolvePendingIntegrationDossiers } from "@/lib/gen/dossiers/pending-integrations";
 import { resolveOrchestrationBase } from "@/lib/gen/orchestrate/resolve-base";
 import { buildRoutePlan, MAX_ROUTES_PER_GENERATION } from "@/lib/gen/route-plan/route-plan-builder";
 import { getScaffoldById } from "@/lib/gen/scaffolds/registry";
@@ -292,6 +295,126 @@ describe("runCampaignFirstBuildPhase", () => {
     // The tick wins over a count the request carries, so the plan and the text agree.
     const explicit = await run(parseChatRequestMeta({ buildIntent: "website", pageCountHint: 2 }));
     expect(explicit.parsedMeta.pageCountHint).toBe(1);
+  });
+
+  it("turns the functions ticked on the cube into the build's own clicks, and adds nothing without ticks", async () => {
+    // Without ticks the request's choices stand as before: none here.
+    const plain = await run();
+    expect(plain.parsedMeta.initBuildChoices).toBeUndefined();
+    expect(briefMock.mock.calls[0][0].variantHints ?? "").not.toContain("Requested building blocks");
+
+    inputMock.mockResolvedValue({ ...stored, functions: ["calcom-booking", "stripe-checkout"] });
+    const ticked = await run();
+    expect(ticked.parsedMeta.initBuildChoices?.dossierIds).toEqual(["calcom-booking", "stripe-checkout"]);
+    // The brief hears the same clicks, as from Byggförval.
+    expect(briefMock.mock.calls[1][0].variantHints).toContain("- Requested building blocks: calcom-booking, stripe-checkout");
+
+    // The phase trusts only the list's own ids, whatever the stored start says.
+    inputMock.mockResolvedValue({ ...stored, functions: ["supabase-auth", "stripe-checkout"] as never });
+    expect((await run()).parsedMeta.initBuildChoices?.dossierIds).toEqual(["stripe-checkout"]);
+
+    // A click the request already carries stays, and the cube's are added.
+    inputMock.mockResolvedValue({ ...stored, functions: ["stripe-checkout"] });
+    const both = await run(parseChatRequestMeta({ buildIntent: "website", dossierIds: ["embla-carousel"] }));
+    expect(both.parsedMeta.initBuildChoices?.dossierIds).toEqual(["embla-carousel", "stripe-checkout"]);
+  });
+
+  describe("a ticked function reaches the build (FUNKTIONSRAD)", () => {
+    const INTERPRETATION_KEY = matchStrategyEnvKey("capabilityDetection");
+    // The dossier selection is off in unit tests by default (`FEATURES.useDossierPipeline`).
+    // Switched on for this block only, and back afterwards.
+    const features = FEATURES as { useDossierPipeline: boolean };
+    let pipeline: boolean;
+    beforeEach(() => {
+      pipeline = features.useDossierPipeline;
+      features.useDossierPipeline = true;
+      vi.spyOn(console, "info").mockImplementation(() => undefined);
+      inputMock.mockResolvedValue({ ...stored, functions: ["calcom-booking", "stripe-checkout"] });
+    });
+    afterEach(() => {
+      features.useDossierPipeline = pipeline;
+      vi.unstubAllEnvs();
+      vi.restoreAllMocks();
+    });
+
+    /** The codegen turn's own path for the campaign chat: no follow-up base, so a first build. */
+    function orchestrate(parsedMeta: ReturnType<typeof parseChatRequestMeta>, interpretationFailed = false) {
+      const input = buildFollowUpOrchestrationInput({
+        mode: "codegen",
+        optimizedMessage: MESSAGE,
+        message: MESSAGE,
+        originalCustomerPrompt: MESSAGE,
+        ...(interpretationFailed && { interpretationCandidate: { value: null, source: "intent" as const, failure: "timeout" as const } }),
+        buildIntent: parsedMeta.buildIntent,
+        parsedMeta,
+        resolvedImageGenerations: false,
+        designReferences: [],
+        persistedScaffoldId: null,
+        previousFilesCount: 0,
+        hasFollowUpBase: false,
+        ignorePersistedScaffoldForMatch: false,
+        promptStrategyMeta: { strategy: "direct", promptType: "followup_general" },
+        existingRoutePaths: [],
+        existingShellRoutePaths: [],
+        followUpCapabilityDetection: {
+          capabilities: [], capabilityIds: [], tierByCapability: {}, wordCount: 0,
+          referencesExistingCapability: false, modifyReferenceMatches: [],
+        },
+        followUpIntent: null,
+        orchestrationSnapshot: null,
+        engineModelId: "gpt-5.4",
+        chatId: "chat_1",
+      });
+      return resolveOrchestrationBase({ ...input, embeddingScaffoldMatch: false }, { includeRemoteUiRecipes: false });
+    }
+
+    /** What «Bygg integrationer» builds from the version this turn saves (its snapshot's parked ids). */
+    function integrationsBuild(base: Awaited<ReturnType<typeof orchestrate>>) {
+      return resolvePendingIntegrationDossiers({
+        snapshot: { mutedDossierIds: base.mutedDossierIds, mutedCapabilities: base.mutedCapabilities },
+        versionFiles: [],
+      }).map(({ entry }) => entry.id);
+    }
+
+    it("is a first build's click: booking is built, payment is parked by F2 and built at «Bygg integrationer»", async () => {
+      const { parsedMeta } = await run();
+      const base = await orchestrate(parsedMeta);
+
+      // `init`: resolve-base keeps the build's clicks only on a first build.
+      expect(base.buildSpec.generationMode).toBe("init");
+      expect(base.buildSpec.initBuildChoices?.dossierIds).toEqual(["calcom-booking", "stripe-checkout"]);
+      expect(base.dossierSelection?.selected.map(({ entry }) => entry.id)).toContain("calcom-booking");
+      // F2 as before: payment is not injected into the design round, it is parked with its chosen sibling.
+      expect(base.dossierSelection?.selected.map(({ entry }) => entry.id)).not.toContain("stripe-checkout");
+      expect(base.mutedCapabilities).toEqual(["payments"]);
+      expect(base.mutedDossierIds).toEqual(["stripe-checkout"]);
+      expect(integrationsBuild(base)).toEqual(["stripe-checkout"]);
+    });
+
+    it("keeps the clicked blocks when the interpretation does not answer (D2: the safe default keeps clicks)", async () => {
+      vi.stubEnv(INTERPRETATION_KEY, "interpretation");
+      const { parsedMeta } = await run();
+      const base = await orchestrate(parsedMeta, true);
+
+      expect(base.interpretationDecision).toMatchObject({ source: "fallback" });
+      expect(base.interpretationFallback).toEqual({ reason: "timeout" });
+      expect(base.interpretationDecision?.add).toEqual(expect.arrayContaining(["booking", "payments"]));
+      expect(base.dossierSelection?.selected.map(({ entry }) => entry.id)).toContain("calcom-booking");
+      expect(base.mutedDossierIds).toEqual(["stripe-checkout"]);
+      expect(integrationsBuild(base)).toEqual(["stripe-checkout"]);
+    });
+
+    it("selects and parks nothing without a tick", async () => {
+      inputMock.mockResolvedValue(stored);
+      vi.stubEnv(INTERPRETATION_KEY, "interpretation");
+      const { parsedMeta } = await run();
+      const base = await orchestrate(parsedMeta, true);
+
+      expect(base.buildSpec.initBuildChoices?.dossierIds).toBeUndefined();
+      expect(base.interpretationDecision).toMatchObject({ source: "fallback", add: [] });
+      expect(base.mutedDossierIds ?? []).toEqual([]);
+      expect(integrationsBuild(base)).toEqual([]);
+    });
   });
 
   it("steps aside for a chat no invitation points at: the phase does not apply", async () => {

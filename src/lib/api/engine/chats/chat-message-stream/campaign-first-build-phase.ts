@@ -28,6 +28,7 @@ import { readCampaignFirstBuildInput } from "@/lib/db/services/kostnadsfri-quick
 import { isTransientDbError, TRANSIENT_DB_RETRY_AFTER_SECONDS } from "@/lib/db/transient-error";
 import { CAMPAIGN_DRAFT_REFERENCE_PURPOSE, type RequestAttachment } from "@/lib/gen/request-metadata";
 import { generationAbortSignal } from "@/lib/gen/stream/generation-work";
+import { normalizeAlinaFunctions } from "@/lib/kostnadsfri/alina-functions";
 import { buildCampaignFirstBuildContext, campaignDraftLeads } from "@/lib/kostnadsfri/campaign-first-build";
 import { withDraftLook } from "@/lib/kostnadsfri/draft-look";
 import { renderQuickDraftJpeg } from "@/lib/kostnadsfri/quick-email-image";
@@ -199,6 +200,16 @@ export async function runCampaignFirstBuildPhase(params: {
   // The tick wins over a count the request carries, because the build text below
   // follows the tick and the plan must agree with it.
   if (input.onePage) parsedMeta.pageCountHint = 1;
+  // The functions ticked on the cube (`alina-functions.ts`) are the builder's own
+  // clicks, as from Byggförval: the orchestration selects them, and a click
+  // survives an interpretation that falls to the safe default. A parked (hard)
+  // block is muted by F2 with its chosen sibling and built at «Bygg integrationer».
+  // Without ticks the request's choices stand untouched.
+  const functions = normalizeAlinaFunctions(input.functions);
+  if (functions.length > 0) {
+    const dossierIds = [...new Set([...(parsedMeta.initBuildChoices?.dossierIds ?? []), ...functions])];
+    parsedMeta.initBuildChoices = { ...parsedMeta.initBuildChoices, dossierIds };
+  }
   // A style the request already carries wins over the cube (`prepareCampaignBriefRequest`),
   // so the draft leads only when neither the cube nor the request chose one.
   const draftLeads = campaignDraftLeads(input) && !parsedMeta.styleChoiceHint;

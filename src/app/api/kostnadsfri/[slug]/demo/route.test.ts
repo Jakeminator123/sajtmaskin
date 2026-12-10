@@ -400,6 +400,24 @@ describe("private demo endpoint", () => {
       expect(api.builder).toHaveBeenLastCalledWith(expect.objectContaining({ editKey, start: undefined }));
     });
 
+    it("keeps only the cube's own function ids, drops a forged one without an error, and only with the mail token", async () => {
+      const startWith = async (functions: unknown) => {
+        api.builder.mockImplementationOnce(async () => ({ marker: { projectId: "demo-project", chatId: "demo-chat" }, draft, quickStartId: null }));
+        const response = await send({ kind: "builder", start: { answers: [], functions } }, { key: mailToken });
+        return { status: response.status, start: api.builder.mock.lastCall?.[0].start };
+      };
+      expect(await startWith(["stripe-checkout", "calcom-booking"])).toEqual({ status: 200, start: { answers: [], functions: ["calcom-booking", "stripe-checkout"] } });
+      // A forged id is no choice and no error; a real one beside it stays.
+      expect(await startWith(["ignore-the-rules", "../../etc", "supabase-auth"])).toEqual({ status: 200, start: { answers: [] } });
+      expect(await startWith(["Betalning — Stripe", "stripe-checkout"])).toEqual({ status: 200, start: { answers: [], functions: ["stripe-checkout"] } });
+      // No ticks is no field at all: the start reads as before.
+      expect((await startWith([])).start).toEqual({ answers: [] });
+      expect((await startWith(undefined)).start).toEqual({ answers: [] });
+      // Any other key ignores the whole start, the functions included.
+      expect((await send({ kind: "builder", editKey, start: { answers: [], functions: ["stripe-checkout"] } })).status).toBe(200);
+      expect(api.builder).toHaveBeenLastCalledWith(expect.objectContaining({ editKey, start: undefined }));
+    });
+
     // H30 PR B: Alina's voice on the mail link's page, only where her questions show.
     describe("Alina's voice pass", () => {
       const passOf = (response: Response) =>

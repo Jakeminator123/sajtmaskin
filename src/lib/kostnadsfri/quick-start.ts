@@ -6,6 +6,7 @@
  * Client-safe: no Node imports (the builder bundles this file).
  */
 import type { AlinaBuildGuide } from "./alina-build-guide";
+import { normalizeAlinaFunctions, type AlinaFunctionId } from "./alina-functions";
 import type { AlinaQuestionId } from "./alina-questions";
 import type { NormalizedAlinaAnswer } from "./alina-start-prompt";
 import { readAlinaStyle, type AlinaStyleId } from "./alina-style";
@@ -46,6 +47,8 @@ export type QuickStartRecord = {
   look?: DraftLookId;
   /** The plan's tick «Bara en sida, som utkastet». Absent: the builder's Auto. */
   onePage?: true;
+  /** The functions ticked in the blueprint's function row (`alina-functions.ts`). Absent: none. */
+  functions?: AlinaFunctionId[];
   /** Referrer form `kostnadsfri-klick/<variant>/<mailId>`. */
   correlation?: string;
   createdAt: number;
@@ -103,7 +106,10 @@ export function readQuickStartRecord(extra: unknown): QuickStartRecord | null {
         record.sections.some((id) => typeof id !== "string" || !SECTION_ID.test(id)))) ||
       (record.style !== undefined && !readAlinaStyle(record.style)) ||
       (record.look !== undefined && readDraftLook(record.look) === undefined) ||
-      (record.onePage !== undefined && record.onePage !== true)) return null;
+      (record.onePage !== undefined && record.onePage !== true) ||
+      (record.functions !== undefined && (!Array.isArray(record.functions) || record.functions.length > 20))) return null;
+  // Only the cube's own ids: one the list no longer has is dropped, the rest of the start stands.
+  const functions = normalizeAlinaFunctions(record.functions);
   const answers = record.answers.map(readAnswer);
   if (answers.some((answer) => answer === null)) return null;
   // Each question once, in the order shown: strictly ascending positions.
@@ -121,6 +127,7 @@ export function readQuickStartRecord(extra: unknown): QuickStartRecord | null {
     ...(record.style !== undefined ? { style: record.style } : {}),
     ...(record.look !== undefined ? { look: record.look } : {}),
     ...(record.onePage === true ? { onePage: true as const } : {}),
+    ...(functions.length > 0 ? { functions } : {}),
     ...(record.correlation !== undefined ? { correlation: record.correlation } : {}),
     createdAt: record.createdAt,
     consumedAt: record.consumedAt,

@@ -406,6 +406,57 @@ describe("QuickDemoPage med Alinas frågor (mejlets korta länk)", () => {
     await within(panel).findByRole("alert");
   });
 
+  it("visar funktionsraden obockad, låter Alinas förslag vara en märkning och skickar bara det kunden bockar", async () => {
+    let releaseBuild: (value: Response) => void = () => {};
+    const fetchMock = answerFlow(
+      { remaining: 3, canStart: true, inBuilder: false },
+      () => new Promise<Response>((resolve) => (releaseBuild = resolve)),
+    );
+    render(<QuickDemoPage {...mailProps} />);
+    await screen.findByRole("heading", { name: alina.questions[0].prompt });
+    const panel = screen.getByRole("complementary", { name: "Alina, Sajtmaskins sajtagent" });
+    const row = () => within(panel).getByRole("group", { name: "Funktioner (valfritt)" });
+    const boxes = () => within(row()).getAllByRole("checkbox") as HTMLInputElement[];
+    const box = (name: string) => within(row()).getByRole("checkbox", { name }) as HTMLInputElement;
+
+    // Fyra rader syns, ingen är bockad och inget är föreslaget före ett klick.
+    expect(boxes()).toHaveLength(4);
+    expect(boxes().every((item) => !item.checked)).toBe(true);
+    expect(within(row()).queryByText("Alina föreslår")).toBeNull();
+
+    // Kunden vill att besökarna ska boka: Alina föreslår bokningen, men rutan är tom.
+    fireEvent.click(within(sideOf(panel, "action")).getByRole("button", { name: /Boka en tid eller transport/ }));
+    await waitFor(() => expect(within(row()).getByTestId("alina-function-suggested")).toBeTruthy());
+    expect(within(row()).getAllByText("Alina föreslår")).toHaveLength(1);
+    expect(boxes()[0].labels?.[0]?.textContent).toBe("Tidsbokning — Cal.com");
+    expect(box("Tidsbokning — Cal.com").checked).toBe(false);
+
+    // «Visa alla» visar hela listan, fortfarande obockad. Hårda block har Byggblock-panelens ord.
+    fireEvent.click(within(row()).getByRole("button", { name: "Visa alla (9)" }));
+    expect(boxes()).toHaveLength(9);
+    expect(boxes().every((item) => !item.checked)).toBe(true);
+    const badgeOf = (input: HTMLInputElement) => document.getElementById(input.getAttribute("aria-describedby") ?? "")?.textContent;
+    expect(badgeOf(box("Betalning — Stripe"))).toBe("Kräver integrationsbygge");
+    expect(badgeOf(box("Tidsbokning — Cal.com"))).toBe("Klar utan extra bygge");
+
+    fireEvent.click(box("Betalning — Stripe"));
+    fireEvent.click(box("Inloggning — Clerk"));
+    fireEvent.click(box("Inloggning — Clerk"));
+    expect(box("Betalning — Stripe").checked).toBe(true);
+    fireEvent.click(within(panel).getByRole("button", { name: "Bygg vår sajt" }));
+    await screen.findByTestId("alina-handoff");
+    const builderCall = fetchMock.mock.calls.find((call) => bodyOf(call).kind === "builder");
+    expect(bodyOf(builderCall).start).toMatchObject({
+      answers: [{ questionId: "action", choiceId: "boka" }],
+      functions: ["stripe-checkout"],
+    });
+    // Medan bygget startar går raden inte att ändra; ett misslyckat försök behåller bocken.
+    expect(box("Betalning — Stripe").disabled).toBe(true);
+    releaseBuild(new Response(JSON.stringify({ error: "Försök igen." }), { status: 503 }));
+    await within(panel).findByRole("alert");
+    expect(box("Betalning — Stripe").checked).toBe(true);
+  });
+
   it("visar en sida i taget på mobil, med en väg till nästa", async () => {
     answerFlow({ remaining: 3, canStart: true, inBuilder: false });
     render(<QuickDemoPage {...mailProps} />);
