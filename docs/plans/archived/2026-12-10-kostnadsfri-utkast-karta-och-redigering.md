@@ -3,7 +3,9 @@
 > Do not use as runtime guidance.
 > Replaced by: [Aktiv router för planer](../active/README.md)
 
-Parkerad idé, inte påbörjad. Ingen kod är skriven, och inget här är beslutat utom där det står «beslut». Ta upp på Jakobs begäran och kontrollera läget i koden först: planen skrevs 2026-12-10 mot `preview` 50ff2b5c4 och kontrollerades samma dag mot c2fb201d7.
+Parkerad idé. Steg 1 (rad 1, variantväljaren) är byggt på Jakobs uppdrag 2026-12-10; resten är inte påbörjat, och inget här är beslutat utom där det står «beslut». Ta upp på Jakobs begäran och kontrollera läget i koden först: planen skrevs 2026-12-10 mot `preview` 50ff2b5c4 och kontrollerades samma dag mot c2fb201d7.
+
+Steg 1 avviker från rad 1 där koden säger annat: temat är branschen (frågor, planens delar och funktioner hör till det), så väljaren byter inte tema. Den byter utkastets sex utseenden inom temat, tre layouter gånger två paletter, och bara för tema-utkast; fotomallarna (kafé, frisör, vildmark) har inga. Kontraktet står i [`kostnadsfri-mail-register.md`](../../contracts/kostnadsfri-mail-register.md) under «Utkastets utseende».
 
 # Kostnadsfria utkastet: karta, kontaktuppgifter, varianter och redigering
 

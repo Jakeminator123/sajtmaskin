@@ -338,6 +338,32 @@ describe("private demo endpoint", () => {
       expect(api.builder).toHaveBeenLastCalledWith(expect.objectContaining({ editKey, start: undefined }));
     });
 
+    it("keeps the draft's look only for a themed draft, only when it is not its own, and only with the mail token", async () => {
+      const startWith = async (look: unknown, key = mailToken) => {
+        api.builder.mockImplementationOnce(async () => ({ marker: { projectId: "demo-project", chatId: "demo-chat" }, draft, quickStartId: null }));
+        const response = await send({ kind: "builder", start: { answers: [], look } }, { key });
+        return { status: response.status, start: api.builder.mock.lastCall?.[0].start };
+      };
+      // The photo template has one look: a look is no choice there.
+      expect((await startWith(2)).start).toEqual({ answers: [] });
+
+      draft = newQuickDemo(prepareQuickSite({ companyName: "Jalles Taxi AB", industry: "Transport – Taxi", businessDescription: "Taxitrafik i Kiruna." })!);
+      const prepared = prepareQuickMailTokens(row, draft, { mailId, variant: "rent" });
+      draft = prepared.next!;
+      row.extra_data = { quickDemo: draft };
+      const own = (draft.site as { look: number }).look;
+      const other = (own + 1) % 6;
+      expect((await startWith(other, prepared.view)).start).toEqual({ answers: [], look: other });
+      // The draft's own look is no choice: the start reads as before.
+      expect((await startWith(own, prepared.view)).start).toEqual({ answers: [] });
+      for (const forged of [6, -1, 1.5, "2"]) expect((await startWith(forged, prepared.view)).status).toBe(400);
+      // Any other key ignores the whole start, the look included.
+      const url = new URL(quickInviteUrl(row, draft));
+      const ownEditKey = new URLSearchParams(url.hash.slice(1)).get("demo")!;
+      expect((await send({ kind: "builder", editKey: ownEditKey, start: { answers: [], look: other } }, { key: url.searchParams.get("visa")! })).status).toBe(200);
+      expect(api.builder).toHaveBeenLastCalledWith(expect.objectContaining({ editKey: ownEditKey, start: undefined }));
+    });
+
     it("keeps the plan's one-page tick only as the literal true, and only with the mail token", async () => {
       const startWith = async (onePage: unknown) => {
         api.builder.mockImplementationOnce(async () => ({ marker: { projectId: "demo-project", chatId: "demo-chat" }, draft, quickStartId: null }));

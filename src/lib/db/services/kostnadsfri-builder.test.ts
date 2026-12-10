@@ -16,11 +16,16 @@ import { newQuickDemo, quickInviteUrl, QUICK_ATTEMPT_LIMIT, QUICK_EDIT_LEASE_MS 
 import { prepareQuickSite } from "@/lib/kostnadsfri/quick-site";
 import { prepareQuickMailTokens } from "@/lib/kostnadsfri/quick-mail-link";
 import { QUICK_START_ID_PATTERN, readQuickStartRecord } from "@/lib/kostnadsfri/quick-start";
+import { buildCampaignFirstBuildContext } from "@/lib/kostnadsfri/campaign-first-build";
+import { DRAFT_LAYOUTS, draftLookLayout, draftLookPalette, type DraftLookId } from "@/lib/kostnadsfri/draft-look";
+import { isThemedQuickSite } from "@/lib/kostnadsfri/quick-site-themed";
+import { QUICK_THEMES } from "@/lib/kostnadsfri/quick-site-themes";
 import type { KostnadsfriPage } from "./shared";
 import { openQuickBuilder } from "./kostnadsfri-builder";
+import { readCampaignFirstBuildInput } from "./kostnadsfri-quick-start";
 
-const effects = vi.hoisted(() => ({ invalidate: vi.fn(), transaction: vi.fn() }));
-vi.mock("@/lib/db/client", () => ({ db: { transaction: effects.transaction }, dbConfigured: true }));
+const effects = vi.hoisted(() => ({ invalidate: vi.fn(), transaction: vi.fn(), select: vi.fn() }));
+vi.mock("@/lib/db/client", () => ({ db: { transaction: effects.transaction, select: effects.select }, dbConfigured: true }));
 vi.mock("@/lib/projects/project-list-cache", () => ({ invalidateProjectListCache: effects.invalidate }));
 
 // The real service, repositories and Drizzle SQL run through an in-memory
@@ -110,7 +115,7 @@ function createFixture() {
     tail = result.catch(() => undefined);
     return result;
   }
-  return { db, transaction, invitationLocks, interruptTelemetry() { failTelemetry = true; },
+  return { db, writer, transaction, invitationLocks, interruptTelemetry() { failTelemetry = true; },
     interruptProjectData() { failProjectData = true; } };
 }
 
@@ -139,6 +144,7 @@ beforeEach(() => {
   vi.stubEnv("KOSTNADSFRI_PASSWORD_SEED", "quick-builder-test-only");
   fixture = createFixture();
   effects.transaction.mockImplementation(fixture.transaction);
+  effects.select.mockImplementation((...args: Parameters<typeof fixture.writer.select>) => fixture.writer.select(...args));
   effects.invalidate.mockReset().mockResolvedValue(undefined);
   const site = prepareQuickSite({ companyName: "Provekafé AB", industry: "Restaurang/Café", businessDescription: "Kafé med kaffe och bakverk." })!;
   draft = newQuickDemo(site);
@@ -348,6 +354,33 @@ describe("openQuickBuilder transaction", () => {
       // Once consumed, a later open no longer hands out the id.
       fixture.db.prepare("UPDATE kostnadsfri_pages SET extra_data = json_set(extra_data, '$.quickStart.consumedAt', ?)").run(Date.now());
       expect((await openQuickBuilder({ slug, sessionId, userId: ownerId, viewKey: mailToken })).quickStartId).toBeNull();
+    });
+
+    it("stores the draft's look picked on the cube with the start, and the first build reads it as its reference", async () => {
+      // A themed draft: the photo templates have one look.
+      const site = prepareQuickSite({ companyName: "Jalles Taxi AB", industry: "Transport – Taxi", businessDescription: "Taxitrafik i Kiruna." })!;
+      if (!isThemedQuickSite(site)) throw new Error("the fixture is a themed draft");
+      const page = { id: 17, slug, company_name: site.companyName, status: "active", expires_at: null } as KostnadsfriPage;
+      const prepared = prepareQuickMailTokens(page, newQuickDemo(site), { mailId, variant: "rent" });
+      fixture.db.prepare("UPDATE kostnadsfri_pages SET extra_data = json_set(extra_data, '$.quickDemo', json(?))").run(JSON.stringify(prepared.next));
+      const own = site.look as DraftLookId;
+      // Another palette and another layout than the draft's own.
+      const picked = ((own < 3 ? 3 : 0) + ((own + 1) % 3)) as DraftLookId;
+
+      const opened = await openQuickBuilder({ slug, sessionId, userId: ownerId, viewKey: prepared.view, start: { answers: [], look: picked } });
+      expect(readQuickStartRecord(storedExtra())).toMatchObject({ id: opened.quickStartId, answers: [], look: picked });
+      // The builder's first version is the draft as the page showed it; the stored proposal keeps its own look.
+      const files = JSON.parse(String(persistedRows().versions[0].files_json)) as Array<{ path: string; content: string }>;
+      expect(files.find((file) => file.path === "app/layout.tsx")?.content).toContain(`l${draftLookLayout(picked)} p${draftLookPalette(picked)}`);
+      expect(storedExtra().quickDemo.site.look).toBe(own);
+
+      const input = await readCampaignFirstBuildInput({ projectId: opened.marker.projectId, chatId: opened.marker.chatId });
+      if (!input) throw new Error("the first build reads the invitation's start");
+      expect(input.look).toBe(picked);
+      const reference = buildCampaignFirstBuildContext(input);
+      const palette = QUICK_THEMES[site.template].palettes[draftLookPalette(picked)];
+      expect(reference).toContain(`- Colours: background ${palette[0]}, text ${palette[1]}`);
+      expect(reference).toContain(`- Look chosen by the company: ${DRAFT_LAYOUTS[draftLookLayout(picked)].cue}`);
     });
 
     it("ignores answers sent with any other key and never stores a client-reported mail id on the new steps", async () => {
