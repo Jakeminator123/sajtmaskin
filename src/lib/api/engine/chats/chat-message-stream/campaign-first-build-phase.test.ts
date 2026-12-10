@@ -1,5 +1,8 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
+import { buildRoutePlan, MAX_ROUTES_PER_GENERATION } from "@/lib/gen/route-plan/route-plan-builder";
+import { getScaffoldById } from "@/lib/gen/scaffolds/registry";
+import { ALINA_PLAN_PAGE_LIMIT } from "@/lib/kostnadsfri/alina-plan";
 import { prepareQuickSite } from "@/lib/kostnadsfri/quick-site";
 import { parseChatRequestMeta } from "../parse-chat-request-meta";
 import { runCampaignFirstBuildPhase } from "./campaign-first-build-phase";
@@ -135,6 +138,31 @@ describe("runCampaignFirstBuildPhase", () => {
     expect(parsedMeta.styleKeywordsHint).toEqual(["minimal"]);
   });
 
+  it("leaves the page count on Auto, so a scaffold's required page is built above the four parts", async () => {
+    // Ägarbeslut 2026-12-10 (ersätter 2026-09-14): kampanjsajter följer byggarens
+    // Auto. The chat already has the draft as its version and the client sends no
+    // page count; the phase adds none, so the route plan's soft ceiling of four
+    // holds and a scaffold's required route (here /login) stays.
+    const { parsedMeta } = await run();
+    expect(parsedMeta.pageCountHint).toBeNull();
+    expect(briefMock.mock.calls[0][0].variantHints ?? "").not.toContain("Page count ceiling");
+
+    const brief = { pages: ["/", "/tjanster", "/offert", "/kontakt"].map((path) => ({ name: path, path, sections: [] })) };
+    const plan = buildRoutePlan({
+      prompt: MESSAGE,
+      buildIntent: "website",
+      brief: brief as never,
+      resolvedScaffold: getScaffoldById("auth-pages") ?? null,
+      pageCountHint: parsedMeta.pageCountHint,
+    });
+    expect(plan.routes.map((route) => route.path)).toEqual(["/", "/tjanster", "/offert", "/kontakt", "/login"]);
+    expect(ALINA_PLAN_PAGE_LIMIT).toBe(MAX_ROUTES_PER_GENERATION);
+
+    // A count the request already carries still reaches the route plan.
+    const explicit = await run(parseChatRequestMeta({ buildIntent: "website", pageCountHint: 1 }));
+    expect(explicit.parsedMeta.pageCountHint).toBe(1);
+  });
+
   it("turns the plan's one-page tick into the builder's strict page count 1, and leaves Auto otherwise", async () => {
     const plain = await run();
     expect(plain.parsedMeta.pageCountHint).toBeNull();
@@ -146,9 +174,9 @@ describe("runCampaignFirstBuildPhase", () => {
     expect(briefMock.mock.calls[1][0].variantHints).toContain("- Page count ceiling (this round): 1");
     expect(ticked.result?.context).toContain("The company chose one page, like the draft");
 
-    // A count the request already carries wins.
+    // The tick wins over a count the request carries, so the plan and the text agree.
     const explicit = await run(parseChatRequestMeta({ buildIntent: "website", pageCountHint: 2 }));
-    expect(explicit.parsedMeta.pageCountHint).toBe(2);
+    expect(explicit.parsedMeta.pageCountHint).toBe(1);
   });
 
   it("steps aside when the stored draft cannot be described, instead of failing the turn", async () => {

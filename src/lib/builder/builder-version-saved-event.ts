@@ -7,10 +7,16 @@ export interface BuilderVersionSavedDetail {
   actionId?: string;
   turnId?: string;
   /**
-   * The guards reverted the whole change and the version is a copy of its
-   * base (`changeNotApplied` on `done`). The reason is written for the owner.
+   * The guards reverted the whole change and no version was created
+   * (`changeNotApplied` on `done`): `versionId` is the base, which stays
+   * current. The reason is written for the owner.
    */
   changeNotApplied?: { reason: string };
+  /**
+   * Tells two results for the same version apart: an unchanged result names
+   * the base, which may already have had its own result (the build order id).
+   */
+  outcomeId?: string;
 }
 
 export function dispatchBuilderVersionSaved(detail: BuilderVersionSavedDetail): void {

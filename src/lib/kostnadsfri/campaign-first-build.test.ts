@@ -107,7 +107,7 @@ describe("buildCampaignFirstBuildContext", () => {
     const text = buildCampaignFirstBuildContext({
       site, facts: alinaCompanyFacts(page, site), activity: profile.businessDescription, answers: [], sections: parts, onePage: true,
     });
-    expect(text).toContain("- The company chose one page, like the draft: build the whole site on the start page (/), with navigation to its sections on that page. Add no other pages.");
+    expect(text).toContain("- The company chose one page, like the draft: build the whole site on the start page (/), with navigation to its sections on that page. Add no other pages, except the ones the site's function requires (such as login), which the route plan lists.");
     expect(text).toContain("Build exactly these parts, in this order, each as a section of the one page.");
     // The ceiling line is for pages, which one page has none of.
     expect(text).not.toContain("at most");

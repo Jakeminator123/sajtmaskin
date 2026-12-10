@@ -211,6 +211,7 @@
     "OC_REPO_READ_TOKEN",
     "OC_REPO_SLUG",
     "OPENAI_ADMIN_KEY",
+    "OPENAI_SERVICE_TIER",
     "OPENAI_WEBHOOK",
     "OPENCLAW_GATEWAY_TOKEN",
     "OPENCLAW_GATEWAY_URL",
@@ -858,6 +859,12 @@
       "classification": "optional_runtime",
       "recommendedVercelTargets": ["development", "preview", "production"],
       "notes": "Server-only OpenAI Admin key (sk-admin-…) for the admin-gated organization Costs API reconciliation and the local last-generated-usersite.py report. It is never exposed to the browser and never used for generation."
+    },
+    {
+      "key": "OPENAI_SERVICE_TIER",
+      "classification": "optional_runtime",
+      "recommendedVercelTargets": ["development", "preview", "production"],
+      "notes": "Service tier sent on every OpenAI Responses and Chat Completions call (src/lib/openai/service-tier.ts): default, auto, flex or priority. Unset or any other value means default (standard price), so the OpenAI project's own setting never decides the tier. llm_usage prices at standard and the customer markup builds on that, so leave it unset unless the price model changes."
     },
     {
       "key": "DID_API_KEY",

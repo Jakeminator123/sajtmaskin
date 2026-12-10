@@ -277,7 +277,7 @@ export function alinaPlanPagesLine(chosenCount: number, onePage = false): string
 export const ALINA_ONE_PAGE_LABEL = "Bara en sida, som utkastet";
 export const ALINA_ONE_PAGE_HINT = `Annars bygger Alina upp till ${PAGE_LIMIT_WORD} sidor och använder utkastet som inspiration.`;
 /** What the plan says when the visitor has ticked one page. */
-export const ALINA_ONE_PAGE_PLAN_LINE = "Första bygget gör en sida, som utkastet. Alla delar blir avsnitt på den, och ni kan göra dem till egna sidor efteråt.";
+export const ALINA_ONE_PAGE_PLAN_LINE = "Första bygget gör en sida, som utkastet. Alla delar blir avsnitt på den, och ni kan göra dem till egna sidor efteråt. Kräver en funktion en egen sida, till exempel inloggning, byggs den också.";
 
 /**
  * Alina's line above the plan. It says why a section is in when the visitor's

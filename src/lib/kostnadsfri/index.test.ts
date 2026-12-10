@@ -129,9 +129,9 @@ function promptPagePriorities(prompt: string): string[] {
     .filter(Boolean);
 }
 
-// Ägarbeslut 2026-09-14: kampanjflödet äger inte sidantalet. Prompten ger
-// enbart prioriteringar; ruttplanen får enda antalssanningen som
-// `meta.pageCountHint`.
+// Ägarbeslut 2026-09-14, ersatt 2026-12-10: kampanjflödet äger inte sidantalet.
+// Prompten ger enbart prioriteringar. Ruttplanen följer byggarens Auto, eller
+// `meta.pageCountHint` när ett byggval eller rutan «Bara en sida» finns.
 describe("buildPromptFromWizardData — sidantal", () => {
   it("lists ordered page priorities without turning them into an exact route list", () => {
     const prompt = buildPromptFromWizardData(wizardData());

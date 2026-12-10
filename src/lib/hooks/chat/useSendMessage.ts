@@ -873,11 +873,20 @@ export function useSendMessage(
         }
         clearPendingBuilderDraft();
         const versionId = streamResult?.savedVersionId !== trimmedVersionId ? streamResult?.savedVersionId : undefined;
-        if (versionId) dispatchBuilderVersionSaved({
-          chatId, versionId, baseVersionId: trimmedVersionId || undefined,
+        const agentAttribution = {
           actionId: options.buildOrder?.agentActionId ?? options.agentActionId,
           turnId: options.buildOrder?.agentCustomerTurnId ?? options.agentCustomerTurnId,
-          ...(streamResult?.changeNotApplied && { changeNotApplied: streamResult.changeNotApplied }),
+        };
+        if (versionId) dispatchBuilderVersionSaved({
+          chatId, versionId, baseVersionId: trimmedVersionId || undefined, ...agentAttribution,
+        });
+        // The guards reverted the whole change and no version was created
+        // (ägarbeslut 2026-12-10): the agent chat reports the base as unchanged.
+        const unchanged = !versionId ? streamResult?.changeNotApplied : undefined;
+        const unchangedBase = unchanged ? unchanged.baseVersionId || trimmedVersionId : undefined;
+        if (unchanged && unchangedBase) dispatchBuilderVersionSaved({
+          chatId, versionId: unchangedBase, baseVersionId: unchangedBase, outcomeId: order.id, ...agentAttribution,
+          changeNotApplied: { reason: unchanged.reason },
         });
         return { status: "started", via: "stream", ...(versionId && { versionId }) };
       } catch (error) {

@@ -144,8 +144,8 @@ type QueuedBuildDigest = {
   retryAt: number;
 };
 
-function digestKey({ chatId, versionId }: BuilderVersionSavedDetail) {
-  return `${chatId}:${versionId}`;
+function digestKey({ chatId, versionId, outcomeId }: BuilderVersionSavedDetail) {
+  return outcomeId ? `${chatId}:${versionId}:${outcomeId}` : `${chatId}:${versionId}`;
 }
 
 function latestCustomerTurnId(messages: readonly OpenClawMessage[]) {
@@ -691,7 +691,8 @@ export function SajtagentProvider({
           return next;
         });
       };
-      const repairMission = isForeground && status !== "superseded" &&
+      // Nothing was built when the change was not applied: no repair of the base.
+      const repairMission = isForeground && status !== "superseded" && !receipt.changeNotApplied &&
         canConsiderPostBuildRepair(status) && readOpenClawPowers().armedAutonomy
         ? peekMissionContinuation(missionResult)
         : null;
@@ -706,7 +707,7 @@ export function SajtagentProvider({
       }).kind === "digest";
       const reportOutcome = () => {
         const row: OpenClawMessage = {
-          id: `build-outcome:${receipt.versionId}`,
+          id: `build-outcome:${receipt.versionId}${receipt.outcomeId ? `:${receipt.outcomeId}` : ""}`,
           role: "assistant", kind: "chat", timestamp: Date.now(),
           content: describePostBuildOutcome(receipt.versionId, status, receipt.baseVersionId, receipt.changeNotApplied),
           builderTarget: { chatId, versionId: receipt.versionId },

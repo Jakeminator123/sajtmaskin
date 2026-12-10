@@ -60,7 +60,9 @@ export async function runCampaignFirstBuildPhase(params: {
   if (!input) return null;
   // The plan's tick «Bara en sida, som utkastet» is the builder's own strict page
   // count 1, read by the brief and the route plan. Without it the builder's Auto holds.
-  if (input.onePage) parsedMeta.pageCountHint ??= 1;
+  // The tick wins over a count the request carries, because the build text below
+  // follows the tick and the plan must agree with it.
+  if (input.onePage) parsedMeta.pageCountHint = 1;
   let context: string;
   try {
     context = buildCampaignFirstBuildContext(input);

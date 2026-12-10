@@ -3,7 +3,6 @@ import { act, renderHook } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   DEFAULT_INIT_BUILD_CHOICES,
-  MAX_PAGE_COUNT_CHOICE,
   getCurrentInitBuildChoices,
   resetInitBuildChoices,
   setCurrentInitBuildChoices,
@@ -155,9 +154,9 @@ describe("useBuilderAutoStartGeneration", () => {
     expect(requestCreateChat).not.toHaveBeenCalled();
   });
 
-  // Ägarbeslut 2026-09-14: kampanjsajter följer produktens sidtak, och talet
-  // reser strukturerat (meta.pageCountHint) i stället för i prompttexten.
-  it("fills the campaign page count into byggvalen before the create call", () => {
+  // Ägarbeslut 2026-12-10 (ersätter 2026-09-14): kampanjsajter följer byggarens
+  // Auto, så handoffen fyller inget sidantal och ruttplanens mjuka tak gäller.
+  it("leaves the campaign page count on Auto before the create call", () => {
     const requestCreateChat = vi.fn();
     const { rerender } = renderHook(
       (props: HookProps) => useBuilderAutoStartGeneration(props),
@@ -174,7 +173,7 @@ describe("useBuilderAutoStartGeneration", () => {
       }),
     );
 
-    expect(getCurrentInitBuildChoices().pageCount).toBe(MAX_PAGE_COUNT_CHOICE);
+    expect(getCurrentInitBuildChoices().pageCount).toBe(0);
 
     act(() => {
       vi.advanceTimersByTime(500);

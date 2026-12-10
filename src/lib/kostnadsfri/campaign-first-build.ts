@@ -149,7 +149,7 @@ export function buildCampaignFirstBuildContext(input: CampaignFirstBuildInput): 
       ? `- Make the answer under «Besökaren ska kunna» the primary call to action in the header, the hero and the closing section.${plan.length > 0 ? " When the chosen parts have no part for it, the call to action leads to the contact part." : ""}`
       : null,
     onePage
-      ? "- The company chose one page, like the draft: build the whole site on the start page (/), with navigation to its sections on that page. Add no other pages."
+      ? "- The company chose one page, like the draft: build the whole site on the start page (/), with navigation to its sections on that page. Add no other pages, except the ones the site's function requires (such as login), which the route plan lists."
       : null,
   ].filter((line): line is string => Boolean(line));
   const context = [

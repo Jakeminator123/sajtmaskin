@@ -235,12 +235,15 @@ delar än ruttplanens tak per runda (`MAX_ROUTES_PER_GENERATION`, i dag 4,
 `src/lib/gen/route-plan/page-ceiling.ts`) säger planen att första bygget gör
 högst så många av delarna till egna sidor och resten till avsnitt på
 startsidan, och byggets underlag säger samma sak, så att taket inte skär bort
-en vald del.
+en vald del. Första bygget följer byggarens Auto (ägarbeslut 2026-12-10): inget
+sidantal skickas, så scaffoldens obligatoriska sidor (till exempel `/login`)
+får byggas över taket.
 Under delarna finns rutan «Bara en sida, som utkastet» (2026-12-10, Jakobs idé
 med koordinatorns förval): urkryssad gäller byggarens Auto. Ikryssad skickas
 `start.onePage: true`, sparas i `extra_data.quickStart.onePage` och når första
-bygget som byggarens eget strikta sidantal 1 (`pageCountHint`); planen säger
-då att alla delar blir avsnitt på en sida.
+bygget som byggarens eget strikta sidantal 1 (`pageCountHint`), med ruttplanens
+regler för strikt sidantal; planen säger då att alla delar blir avsnitt på en
+sida.
 Medan byggaren öppnas visar sidan en överlämning med planen och att första
 versionen är en ren startpunkt. Källa: `src/lib/kostnadsfri/alina-plan.ts`.
 Alinas bild på kuben är en liten stillbild (`public/images/alina-portratt.webp`),
