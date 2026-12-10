@@ -4,9 +4,7 @@ Use for real appointment availability via Cal.com.
 
 # How to integrate
 
-Mount `<BookingCalendar />`; configure the public event path and retain its hosted fallback link.
-
-Leave out `description` unless the customer gave a text: the component then picks an honest default for demo mode and for a connected calendar. A `description` you pass is shown in demo mode too, so it must not say that a booking is confirmed.
+Mount `<BookingCalendar />`; configure the public event path and retain its hosted fallback link. Omit `description` for an honest default per mode.
 
 # UX rules
 
@@ -18,7 +16,7 @@ Leave out `description` unless the customer gave a text: the component then pick
 
 # Avoid
 
-Do not accept full URLs, invent API keys, or fake bookings in demo mode. Do not write copy around the calendar that promises an instant confirmation; Cal.com owns confirmation, and in demo mode nothing is booked.
+Do not accept full URLs, invent API keys, or fake bookings in demo mode. No copy may promise a confirmed booking; demo mode books nothing.
 
 # Verification
 
