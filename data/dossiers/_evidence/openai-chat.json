@@ -1,0 +1,9 @@
+{
+  "id": "openai-chat",
+  "date": "2026-12-10",
+  "commit": "f81d48dd224d19be82ce51f5f06a33938b44d50b",
+  "contentHash": "sha256:350d3efec3ff5bde28719cbb3068762e3923e5b08d027aac19fb1f908bfd04f4",
+  "levels": ["build", "demo", "config"],
+  "runUrl": "https://github.com/Jakeminator123/sajtmaskin/actions/runs/48569278785",
+  "notes": "Kontolöst prov i dossier-acceptance med påhittade värden, ingen hemlighet. ok build: projektet byggdes med next build; ok demo: utan nyckel: förberett demosvar strömmas; ok demo: /dossier-acceptance svarar utan 5xx och stannar på sajten; ok wrong-key: falsk nyckel: fast felrad, inget från leverantören; ok wrong-key: falsk nyckel: fast felrad, inget från leverantören: demolägets svar underkänns av samma kontroll (värdet lästes); ok wrong-key: /dossier-acceptance svarar utan 5xx och stannar på sajten; ok wrong-key: inget svar visar de falska nycklarna"
+}
