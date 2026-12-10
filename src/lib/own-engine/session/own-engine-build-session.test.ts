@@ -130,6 +130,22 @@ describe("buildOwnEngineGenerationStreamMeta", () => {
     expect(meta.buildSpec).toEqual(buildSpec);
   });
 
+  it("saves the first build's page suggestions in the stream meta, and omits the key without them", () => {
+    // Ägarbeslut 2026-12-10: the meta is what the snapshot persists.
+    const suggestedPages = [{ path: "/tjanster", name: "Tjänster", summary: "Tjänsterna.", anchor: "tjanster" }];
+    const base = minimalOrchestrationBase();
+    const meta = buildOwnEngineGenerationStreamMeta({
+      ...common,
+      routeVariant: "new-chat",
+      chatPrivacy: "private",
+      scaffoldLabel: null,
+      orchestrationBase: { ...base, routePlan: { ...base.routePlan, suggestedPages } },
+    });
+    expect(meta.suggestedPages).toEqual(suggestedPages);
+    const followUp = buildOwnEngineGenerationStreamMeta({ ...common, routeVariant: "follow-up" });
+    expect("suggestedPages" in followUp).toBe(false);
+  });
+
   it("omits chatPrivacy and scaffoldLabel for follow-up", () => {
     const meta = buildOwnEngineGenerationStreamMeta({
       ...common,

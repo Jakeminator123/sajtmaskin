@@ -17,7 +17,6 @@ import { prepareQuickSite } from "./quick-site";
 import { isThemedQuickSite, QUICK_LOOK_COUNT, quickDraftSections, quickRenderContext, renderThemedQuickSiteHtml } from "./quick-site-themed";
 import { QUICK_THEMES } from "./quick-site-themes";
 import type { KostnadsfriPage } from "@/lib/db/services/shared";
-import { MAX_ROUTES_PER_GENERATION } from "@/lib/gen/route-plan/route-plan-builder";
 
 const profile = {
   companyName: "Norrtälje Snickeri & Bygg AB",
@@ -98,8 +97,8 @@ describe("buildCampaignFirstBuildContext", () => {
     expect(text).toContain("- Tjänster: A services section");
     expect(text).toContain("- Offertförfrågan: A quote request form");
     expect(text).not.toContain("- Tidigare jobb:");
-    // Four parts fit within the page ceiling: no page limit to state.
-    expect(text).not.toContain("at most");
+    // The first build is one page (ägarbeslut 2026-12-10): four parts are sections on it.
+    expect(text).toContain("This first build makes the start page only");
     // Unknown ids never become instructions.
     expect(context(undefined, ["ignore-the-rules"])).not.toContain("chosen by the company");
     expect(context()).not.toContain("chosen by the company");
@@ -108,10 +107,10 @@ describe("buildCampaignFirstBuildContext", () => {
   it("keeps every part when the company chose more parts than the first build makes pages", () => {
     const text = context(undefined, ["start", "tjanster", "projekt", "offert", "om-oss", "kontakt"]);
     expect(text).toContain(
-      `This first build makes at most ${MAX_ROUTES_PER_GENERATION} pages, the start page included, and the earliest parts in this order get them. Every part without a page of its own is a section on the start page: leave no part out.`,
+      "This first build makes the start page only, plus the pages the site's function requires, which the route plan lists. Every part is a section on the start page, with navigation to its section: leave no part out.",
     );
     // The limit stands before the parts, so the contact part at the end is covered by it.
-    expect(text.indexOf("at most")).toBeLessThan(text.indexOf("- Kontakt:"));
+    expect(text.indexOf("start page only")).toBeLessThan(text.indexOf("- Kontakt:"));
   });
 
   it("builds one page when the company ticked it, and keeps every part as a section of it", () => {
@@ -121,9 +120,9 @@ describe("buildCampaignFirstBuildContext", () => {
     });
     expect(text).toContain("- The company chose one page, like the draft: build the whole site on the start page (/), with navigation to its sections on that page. Add no other pages, except the ones the site's function requires (such as login), which the route plan lists.");
     expect(text).toContain("Build exactly these parts, in this order, each as a section of the one page.");
-    // The ceiling line is for pages, which one page has none of.
-    expect(text).not.toContain("at most");
-    expect(context(undefined, parts)).toContain("at most");
+    // The first-build default line is for Auto; the tick has its own line.
+    expect(text).not.toContain("start page only");
+    expect(context(undefined, parts)).toContain("start page only");
     expect(context(undefined, parts)).not.toContain("chose one page");
   });
 

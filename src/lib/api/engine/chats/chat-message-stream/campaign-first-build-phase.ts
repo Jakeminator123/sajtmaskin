@@ -28,6 +28,7 @@ import { readCampaignFirstBuildInput } from "@/lib/db/services/kostnadsfri-quick
 import { isTransientDbError, TRANSIENT_DB_RETRY_AFTER_SECONDS } from "@/lib/db/transient-error";
 import { CAMPAIGN_DRAFT_REFERENCE_PURPOSE, type RequestAttachment } from "@/lib/gen/request-metadata";
 import { generationAbortSignal } from "@/lib/gen/stream/generation-work";
+import { alinaPlanPageTopics } from "@/lib/kostnadsfri/alina-plan";
 import { buildCampaignFirstBuildContext, campaignDraftLeads } from "@/lib/kostnadsfri/campaign-first-build";
 import { withDraftLook } from "@/lib/kostnadsfri/draft-look";
 import { renderQuickDraftJpeg } from "@/lib/kostnadsfri/quick-email-image";
@@ -194,8 +195,8 @@ export async function runCampaignFirstBuildPhase(params: {
   // build to app (`resolveBuildIntentWithScaffold`), whatever the request sent.
   parsedMeta.buildMethod = "kostnadsfri";
   parsedMeta.buildIntent = "website";
-  // The plan's tick «Bara en sida, som utkastet» is the builder's own strict page
-  // count 1, read by the brief and the route plan. Without it the builder's Auto holds.
+  // An older client's tick for one page is the builder's own strict page count 1,
+  // read by the brief and the route plan; it plans the same pages as the default.
   // The tick wins over a count the request carries, because the build text below
   // follows the tick and the plan must agree with it.
   if (input.onePage) parsedMeta.pageCountHint = 1;
@@ -209,6 +210,12 @@ export async function runCampaignFirstBuildPhase(params: {
     // A stored draft this code cannot describe: ours, and trying again does not help.
     return campaignDraftUnavailable("undescribable", chatId, error);
   }
+  // Ägarbeslut 2026-12-10: every chosen part that is not a page of the first
+  // build is saved as a page suggestion, in the plan's own Swedish words, as the
+  // plan promises. The route plan reads them in place of its own guesses. After
+  // the context: a draft that cannot be described has stopped above.
+  const pageTopics = alinaPlanPageTopics(input.site, input.answers, input.sections);
+  if (pageTopics.length > 0) parsedMeta.pageTopics = pageTopics;
   const { request, candidates, scaffoldId } = prepareCampaignBriefRequest({ message, context, style: input.style, parsedMeta });
   const startedAt = Date.now();
   const customerSignal = generationAbortSignal(params.req);

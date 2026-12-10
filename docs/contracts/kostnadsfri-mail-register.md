@@ -277,21 +277,21 @@ bygger samma plan igen och behåller bara dess egna id:n; ett val med okänt id
 släpps helt och bygget går utan plan; detsamma gäller ett sparat val som
 namnger en del planen inte längre har. Etiketterna står i kundens första
 meddelande («Sajten ska ha: …») och delarnas instruktioner i byggets underlag.
-En del blir en egen sida eller ett avsnitt på startsidan. Väljer kunden fler
-delar än ruttplanens tak per runda (`MAX_ROUTES_PER_GENERATION`, i dag 4,
-`src/lib/gen/route-plan/page-ceiling.ts`) säger planen att första bygget gör
-högst så många av delarna till egna sidor och resten till avsnitt på
-startsidan, och byggets underlag säger samma sak, så att taket inte skär bort
-en vald del. Första bygget följer byggarens Auto (ägarbeslut 2026-12-10): inget
-sidantal skickas, så scaffoldens obligatoriska sidor (till exempel `/login`)
-får byggas över taket.
-Under delarna finns rutan «Bara en sida, som utkastet» (2026-12-10, Jakobs idé
-med koordinatorns förval): urkryssad gäller byggarens Auto. Ikryssad skickas
-`start.onePage: true`, sparas i `extra_data.quickStart.onePage` och når första
-bygget som byggarens eget strikta sidantal 1 (`pageCountHint`), med ruttplanens
-regler för strikt sidantal; rutan vinner över ett sidantal som begäran redan
-har med sig; planen säger då att alla delar blir avsnitt på en
-sida.
+En del blir ett avsnitt på startsidan. Första bygget gör en sida som standard
+(`DEFAULT_FIRST_BUILD_PAGE_COUNT`, ägarbeslut 2026-12-10,
+`src/lib/gen/route-plan/page-ceiling.ts`): väljer kunden fler delar än så säger
+planen att första bygget gör startsidan och att övriga delar blir avsnitt på
+den och sparas som förslag på egna sidor, och byggets underlag säger samma sak,
+så att ingen vald del faller bort. Varje vald del utom startsidan sparas som
+sidförslag med planens svenska namn och beskrivning (`alinaPlanPageTopics`,
+`parsedMeta.pageTopics`). Inget sidantal skickas, så scaffoldens obligatoriska
+sidor (till exempel `/login`) läggs ovanpå den enda sidan.
+De valda delarna blir hela avsnitt på startsidan, inte korta. Kortet har ingen
+ruta för en sida längre: med en sida som standard ändrade den inget kunden
+kunde märka (#2165, 2026-12-10). Servern tar fortfarande emot
+`start.onePage: true` från äldre klienter, sparar den i
+`extra_data.quickStart.onePage` och bygger den som strikt sidantal 1
+(`pageCountHint`), vilket ger samma plan som standarden.
 Medan byggaren öppnas visar sidan en överlämning med planen och att första
 versionen är en ren startpunkt. Källa: `src/lib/kostnadsfri/alina-plan.ts`.
 Alinas bild på kuben är en liten stillbild (`public/images/alina-portratt.webp`),

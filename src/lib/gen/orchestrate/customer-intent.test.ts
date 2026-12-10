@@ -150,8 +150,10 @@ describe("grounded customer intentions", () => {
       expect(order).toMatchObject({ game: true, gameInstruction: true, gameDossier: ["interactive-game-loop"] });
     }
     expect(shop).toMatchObject({ shopProfile: true, shopInstruction: true, checkoutInstruction: true });
+    // First build is one page plus the shop's product list (ägarbeslut 2026-12-10);
+    // the cart is the scaffold's drawer, not a page of its own.
     expect(noCheckout).toMatchObject({ shopProfile: true, shopInstruction: true, checkoutInstruction: false,
-      exclusions: expect.arrayContaining(["payments", "contact-form"]), paths: expect.arrayContaining(["/cart"]) });
+      exclusions: expect.arrayContaining(["payments", "contact-form"]), paths: ["/", "/products"] });
     expect(lockedShop).toMatchObject({ shopProfile: true, shopInstruction: true });
     for (const ref of [gallery, tournament]) {
       expect(ref).toMatchObject({ game: false, gameDossier: [], gameInstruction: false });
@@ -162,7 +164,7 @@ describe("grounded customer intentions", () => {
     expect(localVideo).toMatchObject({ videoDossier: ["native-video-embed"], videoVeto: false });
     expect(localVideo.exclusions).not.toContain("video-embed");
     for (const catalog of [noCheckout, laterWithoutCheckout]) {
-      expect(catalog.paths).toContain("/cart");
+      expect(catalog.paths).toContain("/products");
       expect(catalog.paths).not.toContain("/checkout");
       expect(catalog.paths).not.toContain("/kassa");
       expect(catalog.exclusions).toContain("payments");
@@ -227,11 +229,13 @@ describe("grounded customer intentions", () => {
     expect(plannedPaths).not.toContain("/booking");
     expect(plannedPaths).not.toContain("/checkout");
     expect(plannedPaths).not.toContain("/varukorg");
-    expect(result.effectiveBrief?.pages).toEqual([
-      { path: "/", name: "Studio" },
-      { path: "/products", name: "Katalog" },
-      { path: "/contact", name: "Kontaktuppgifter" },
-    ]);
+    // One page by default (ägarbeslut 2026-12-10): the kept pages are suggestions
+    // and home page sections; the excluded feature pages are neither.
+    expect(result.routePlan.suggestedPages?.map(({ path }) => path)).toEqual(["/products", "/contact"]);
+    expect(result.effectiveBrief?.pages).toEqual([{ path: "/", name: "Studio", sections: [
+      expect.objectContaining({ heading: "Katalog" }),
+      expect.objectContaining({ heading: "Kontaktuppgifter" }),
+    ] }]);
     expect(result.capabilityHints).not.toContain("**Interactive Game");
   });
 

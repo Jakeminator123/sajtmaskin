@@ -13,13 +13,14 @@
  * Planen behöver bara temats id, så panelen får den utan att hela utkastet
  * följer med till webbläsaren.
  *
- * Delarna blir egna sidor eller avsnitt på startsidan. Första bygget gör högst
- * så många sidor som ruttplanens tak per runda (`MAX_ROUTES_PER_GENERATION`),
- * startsidan inräknad. Har kunden valt fler delar än så säger planen det
- * (`alinaPlanLine`) och bygget lägger resten på startsidan
- * (`campaign-first-build.ts`), så ingen del försvinner när taket skär.
+ * Delarna blir egna sidor eller avsnitt på startsidan. Första bygget gör så
+ * många sidor som första byggets standard (`DEFAULT_FIRST_BUILD_PAGE_COUNT`,
+ * ägarbeslut 2026-12-10: en sida), startsidan inräknad. Har kunden valt fler
+ * delar än så säger planen det (`alinaPlanLine`) och bygget lägger resten på
+ * startsidan (`campaign-first-build.ts`), så ingen del försvinner. Resten sparas
+ * som förslag på egna sidor.
  */
-import { MAX_ROUTES_PER_GENERATION } from "@/lib/gen/route-plan/page-ceiling";
+import { DEFAULT_FIRST_BUILD_PAGE_COUNT } from "@/lib/gen/route-plan/page-ceiling";
 
 /** The draft's template id and, for a theme with subtypes, its variant (`ThemedQuickSite.variant`). */
 export type AlinaPlanSite = { template: string; variant?: string };
@@ -106,6 +107,28 @@ const CATALOG = {
 } as const satisfies Record<string, CatalogEntry>;
 
 type SectionId = keyof typeof CATALOG;
+
+/**
+ * What each part holds, in the customer's words: the description of a page
+ * suggestion for a part the first build made a start page section of.
+ */
+const PAGE_ABOUT: Record<SectionId, string> = {
+  start: "Vad företaget gör och var, med den viktigaste knappen.",
+  tjanster: "Tjänsterna, en punkt per verksamhet, med en eller två meningar var.",
+  utbud: "Meny och utbud, med platser för rätter, varor och priser som ni fyller i.",
+  sortiment: "Sortimentet per kategori, med platser för produkter och bilder.",
+  lediga: "Lediga lokaler eller bostäder, som kort som ni fyller i.",
+  projekt: "Tidigare jobb, med plats för era egna bilder och korta beskrivningar.",
+  kunder: "Vilka ni hjälper och typiska uppdrag.",
+  arbetssatt: "Så arbetar ni, i tre eller fyra steg från första kontakt till färdigt jobb.",
+  offert: "Ett formulär för offertförfrågan: vad jobbet gäller, var, när och kontaktuppgifter.",
+  bokning: "Bokning, med en tydlig knapp och ett kort formulär.",
+  omrade: "Orterna ni arbetar på, med den registrerade orten som utgångspunkt.",
+  hitta: "Adress, karta och öppettider.",
+  "om-oss": "Om företaget: bransch, ort och historia, med plats för personer och bilder.",
+  faq: "Vanliga frågor för branschen, med svar som ni justerar.",
+  kontakt: "Telefon, e-post, adress och ett enkelt kontaktformulär.",
+};
 /** A section, optionally with the theme's own label; `true` means preselected. */
 type ThemeRow = readonly [SectionId, boolean, string?];
 
@@ -243,55 +266,66 @@ export function alinaPlanBuildHints(
     .map((section) => ({ id: section.id, label: section.label, hint: CATALOG[section.id as SectionId].hint }));
 }
 
+/**
+ * The chosen parts except the start page, as the first build's page
+ * suggestions (ägarbeslut 2026-12-10): the route plan saves them, so what the
+ * plan promises («Övriga delar … sparas som förslag på egna sidor») holds for
+ * every part. Name and description are Swedish, for the customer and Alina;
+ * the anchor is the part's id, the start page section's id.
+ */
+export function alinaPlanPageTopics(
+  site: AlinaPlanSite,
+  answers: ReadonlyArray<AlinaPlanAnswer>,
+  ids: ReadonlyArray<string>,
+): Array<{ path: string; name: string; summary: string; anchor: string }> {
+  return alinaPlanBuildHints(site, answers, ids)
+    .filter((section) => section.id !== "start")
+    .map((section) => ({
+      path: `/${section.id}`,
+      name: section.label,
+      summary: `${PAGE_ABOUT[section.id as SectionId]} Byggs som ett följdbygge: avsnittet på startsidan blir en egen sida och menyn länkar dit.`,
+      anchor: section.id,
+    }));
+}
+
 /** «Startsida, Tjänster, Tidigare jobb och Kontakt». */
 export function alinaPlanLabels(site: AlinaPlanSite, answers: ReadonlyArray<AlinaPlanAnswer>, ids: ReadonlyArray<string>): string {
   const labels = alinaPlanBuildHints(site, answers, ids).map((section) => section.label);
   return labels.length > 1 ? `${labels.slice(0, -1).join(", ")} och ${labels.at(-1)}` : (labels[0] ?? "");
 }
 
-/** How many of the parts the first build can make into pages, the start page included: the route plan's ceiling per round. */
-export const ALINA_PLAN_PAGE_LIMIT = MAX_ROUTES_PER_GENERATION;
+/** How many of the parts the first build makes into pages, the start page included: the route plan's first-build default. */
+export const ALINA_PLAN_PAGE_LIMIT = DEFAULT_FIRST_BUILD_PAGE_COUNT;
 
 const NUMBER_WORDS: Record<number, string> = { 2: "två", 3: "tre", 4: "fyra", 5: "fem", 6: "sex", 7: "sju", 8: "åtta" };
 const PAGE_LIMIT_WORD = NUMBER_WORDS[ALINA_PLAN_PAGE_LIMIT] ?? String(ALINA_PLAN_PAGE_LIMIT);
 
 /**
- * The plan's promise about pages: one page when the visitor ticked it,
- * otherwise a line only when the visitor has chosen more parts than the first
- * build can make into pages. The number is the ceiling's own, so the line
- * follows the ceiling if the owner changes it.
+ * The plan's promise about pages: a line only when the visitor has chosen more
+ * parts than the first build can make into pages. The number is the ceiling's
+ * own, so the line follows the ceiling if the owner changes it. The card has no
+ * tick for one page: one page is the default (ägarbeslut 2026-12-10), and the
+ * server still takes `start.onePage` from older clients.
  */
-export function alinaPlanPagesLine(chosenCount: number, onePage = false): string {
-  if (onePage) return ALINA_ONE_PAGE_PLAN_LINE;
+export function alinaPlanPagesLine(chosenCount: number): string {
   if (chosenCount <= ALINA_PLAN_PAGE_LIMIT) return "";
+  if (ALINA_PLAN_PAGE_LIMIT === 1) {
+    return "Första bygget gör startsidan. Övriga delar blir avsnitt på den och sparas som förslag på egna sidor, som ni kan bygga efteråt.";
+  }
   return `Första bygget gör högst ${PAGE_LIMIT_WORD} av delarna till egna sidor, startsidan inräknad. Resten blir avsnitt på startsidan, och ni kan göra dem till egna sidor efteråt.`;
 }
-
-/**
- * The plan's choice of one page (Jakob 2026-12-10, the coordinator's default):
- * unticked, the first build follows the builder's Auto (up to the ceiling's
- * pages, the draft as inspiration); ticked, it makes one page like the draft.
- * The choice travels as `start.onePage` and reaches the build as the builder's
- * own strict page count, `pageCountHint` 1 (`campaign-first-build-phase.ts`).
- */
-export const ALINA_ONE_PAGE_LABEL = "Bara en sida, som utkastet";
-export const ALINA_ONE_PAGE_HINT = `Annars bygger Alina upp till ${PAGE_LIMIT_WORD} sidor, plus de sidor en funktion kräver, och använder utkastet som inspiration.`;
-/** What the plan says when the visitor has ticked one page. */
-export const ALINA_ONE_PAGE_PLAN_LINE = "Första bygget gör en sida, som utkastet. Alla delar blir avsnitt på den, och ni kan göra dem till egna sidor efteråt. Kräver en funktion en egen sida, till exempel inloggning, byggs den också.";
 
 /**
  * Alina's line above the plan. It says why a section is in when the visitor's
  * own answer put it there, and stops saying so once the visitor has taken the
  * section out (`chosen`: the ids now selected). It ends with what the first
- * build does with the parts: one page when `onePage` is ticked, or what happens
- * to more parts than it can make into pages. Shown in the panel, never said
+ * build does with more parts than it can make into pages. Shown in the panel, never said
  * aloud.
  */
 export function alinaPlanLine(
   site: AlinaPlanSite,
   answers: ReadonlyArray<AlinaPlanAnswer>,
   chosen?: ReadonlyArray<string>,
-  onePage = false,
 ): string {
   const plan = buildAlinaPlan(site, answers);
   const action = answers.find((answer) => answer.questionId === "action")?.choiceId;
@@ -303,7 +337,7 @@ export function alinaPlanLine(
   const lines = [
     "Så här tänker jag lägga upp sajten. Tryck på en del för att ta bort eller lägga till den.",
     section ? `«${section.label}» är med eftersom ni vill att besökarna ska kunna det.` : "",
-    alinaPlanPagesLine(picked.length, onePage),
+    alinaPlanPagesLine(picked.length),
   ];
   return lines.filter(Boolean).join(" ");
 }

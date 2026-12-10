@@ -46,7 +46,7 @@ export type QuickStartRecord = {
   style?: AlinaStyleId;
   /** The draft's look chosen on the cube (`draft-look.ts`). Absent: the draft's own look. */
   look?: DraftLookId;
-  /** The plan's tick «Bara en sida, som utkastet». Absent: the builder's Auto. */
+  /** One page, from an older client's tick (the card no longer has it: one page is the default). */
   onePage?: true;
   /** Referrer form `kostnadsfri-klick/<variant>/<mailId>`. */
   correlation?: string;

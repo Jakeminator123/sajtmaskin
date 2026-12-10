@@ -235,7 +235,10 @@ export function buildCampaignFirstBuildContext(
   // last parts (contact among them) could vanish. The cube says the same (`alinaPlanLine`).
   const onePage = input.onePage === true;
   const pageLimit = !onePage && plan.length > ALINA_PLAN_PAGE_LIMIT
-    ? `This first build makes at most ${ALINA_PLAN_PAGE_LIMIT} pages, the start page included, and the earliest parts in this order get them. Every part without a page of its own is a section on the start page: leave no part out.`
+    ? ALINA_PLAN_PAGE_LIMIT === 1
+      // Ägarbeslut 2026-12-10: the first build is one page; the route plan saves the rest as suggestions.
+      ? "This first build makes the start page only, plus the pages the site's function requires, which the route plan lists. Every part is a section on the start page, with navigation to its section: leave no part out."
+      : `This first build makes at most ${ALINA_PLAN_PAGE_LIMIT} pages, the start page included, and the earliest parts in this order get them. Every part without a page of its own is a section on the start page: leave no part out.`
     : null;
   // The cue and the label are the server's own (`alina-style.ts`), not customer text.
   const style = readAlinaStyle(input.style);

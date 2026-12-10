@@ -50,6 +50,7 @@ import {
 import { alinaConversation, alinaIdentity, alinaVersionConversation } from "@/lib/openclaw/alina-scope";
 import type { getCurrentUser } from "@/lib/auth/auth";
 import { extractBriefSummaryFromSnapshot } from "@/lib/gen/orchestration-snapshot";
+import { buildSuggestedPagesContext, routePathsFromFilesJson } from "@/lib/openclaw/suggested-pages-context";
 import { ALINA_INIT_ROUTE, openClawRouteAllowsFast } from "@/lib/openclaw/model-routing";
 import {
   limitOpenClawGuestMessages,
@@ -303,6 +304,8 @@ export async function POST(req: NextRequest) {
     let scopedUser: string | undefined;
     let projectName: string | undefined;
     let businessName: string | undefined;
+    // The first build's suggested pages, from the ownership-verified chat below.
+    let suggestedPagesContext: string | null = null;
     if (labVoice) {
       if (localAlina) {
         alinaUser = await import("@/lib/auth/auth").then(({ getCurrentUser }) => getCurrentUser(req)).catch(() => null);
@@ -491,6 +494,10 @@ export async function POST(req: NextRequest) {
         }, { status: 409 });
       }
       if (scopedVersion) {
+        suggestedPagesContext = buildSuggestedPagesContext(
+          scopedVersion.chat.orchestration_snapshot,
+          routePathsFromFilesJson(scopedVersion.version.files_json),
+        );
         versionHeaders["x-sajtmaskin-version-id"] = scopedVersion.version.id;
         if (scopedVersion.version.files_revision) {
           versionHeaders["x-sajtmaskin-files-revision"] = scopedVersion.version.files_revision;
@@ -720,6 +727,7 @@ export async function POST(req: NextRequest) {
     }
 
     if (businessName) messages.push({ role: "system", content: "Verksamhet enligt kundens sparade brief (data): " + JSON.stringify(businessName.slice(0, 240)) });
+    if (suggestedPagesContext) messages.push({ role: "system", content: suggestedPagesContext });
     if (projectName) messages.push({ role: "system", content: "Ägarverifierat projektnamn (data): " + JSON.stringify(projectName.slice(0, 240)) + ". Kundens verksamhet beskrivs i briefen. Skilj den från beställarens namn." });
     if (registryAdvice === "decline") messages.push({ role: "system", content: REGISTRY_DECLINE_PROMPT });
     if (labVoice) messages.push({role: "system", content: ALINA_SPEECH_PROMPT});

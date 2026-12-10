@@ -20,3 +20,17 @@
  * first build can make into pages (`alina-plan.ts`).
  */
 export const MAX_ROUTES_PER_GENERATION = 4;
+
+/**
+ * Pages a website's first build makes when the customer chose no count
+ * (ägarbeslut 2026-12-10: «standard blir en sida»). The one place to raise it.
+ *
+ * Applies to `buildIntent` "website" on the first build only, from free text and
+ * from the mail link's sketch alike. A count from Byggval or the order's text
+ * ("3 sidor") wins. Pages the site's function requires (the shop's product list,
+ * login when login was ordered) come on top, as for any chosen count. The other
+ * planned pages become sections on the home page and are saved as suggestions
+ * (`RoutePlan.suggestedPages`) that a follow-up build can make into pages.
+ * Apps and follow-up builds are not affected.
+ */
+export const DEFAULT_FIRST_BUILD_PAGE_COUNT = 1;
