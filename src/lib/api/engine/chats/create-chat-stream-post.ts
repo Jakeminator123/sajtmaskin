@@ -851,6 +851,9 @@ export async function handleCreateChatStreamPost(req: Request): Promise<Response
             // Byggval (init controls): spegla huvudflödet så plan-läge får
             // samma route-plan, variantmatchning och BuildSpec som vanlig init.
             pageCountHint: parsedMeta.pageCountHint,
+            // Samordnarbeslut 2026-12-10: en sajtanalys planerar sidor som före
+            // första byggets standard på en sida, för kundens sajt har redan sidor.
+            ...(auditPayload && { firstBuildPageCount: null }),
             styleKeywordsHint: parsedMeta.styleKeywordsHint.length
               ? parsedMeta.styleKeywordsHint
               : undefined,
@@ -1075,6 +1078,9 @@ export async function handleCreateChatStreamPost(req: Request): Promise<Response
             // prompt-text regex in buildRoutePlan; style keywords merge into
             // scaffold-variant matching; complexity biases BuildSpec.
             pageCountHint: parsedMeta.pageCountHint,
+            // Samordnarbeslut 2026-12-10: en sajtanalys planerar sidor som före
+            // första byggets standard på en sida, för kundens sajt har redan sidor.
+            ...(auditPayload && { firstBuildPageCount: null }),
             styleKeywordsHint: parsedMeta.styleKeywordsHint.length
               ? parsedMeta.styleKeywordsHint
               : undefined,

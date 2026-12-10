@@ -860,6 +860,9 @@ export async function resolveOrchestrationBase(
     locale: resolvedLocale,
     // Byggval (init controls): structured hint wins over prompt-text regex.
     pageCountHint: input.pageCountHint ?? null,
+    // Ägarbeslut 2026-12-10: unset is the first build's default of one page.
+    ...(input.firstBuildPageCount !== undefined && { firstBuildPageCount: input.firstBuildPageCount }),
+    ...(input.pageTopics?.length && { pageTopics: input.pageTopics }),
   });
 
   // ── 5-6 freeze-enforcement (route) — HARD CLAMP + explicit route-removal ──

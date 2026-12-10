@@ -6,6 +6,7 @@
  */
 import { extractAppRoutePathsFromFilePaths, normalizeRoutePath } from "@/lib/gen/route-plan/path-utils";
 import { readSuggestedPages, suggestedPageBuildPrompt } from "@/lib/gen/route-plan/page-suggestions";
+import { swedishRouteName } from "@/lib/gen/route-plan/swedish-route-names";
 
 /** Route paths of the version's page files; empty when the files cannot be read. */
 export function routePathsFromFilesJson(filesJson: unknown): string[] {
@@ -33,7 +34,11 @@ export function buildSuggestedPagesContext(
 ): string | null {
   const record = snapshot && typeof snapshot === "object" ? (snapshot as Record<string, unknown>) : null;
   const existing = new Set(existingRoutePaths.map((path) => normalizeRoutePath(path)));
-  const open = readSuggestedPages(record?.suggestedPages).filter(({ path }) => !existing.has(path));
+  // Alina speaks Swedish with the customer: a keyword guess's English name
+  // (saved before names were said in Swedish) is said in Swedish here too.
+  const open = readSuggestedPages(record?.suggestedPages)
+    .filter(({ path }) => !existing.has(path))
+    .map((page) => ({ ...page, name: swedishRouteName(page.name) }));
   if (open.length === 0) return null;
   const data = open.map((page) => ({
     name: page.name,

@@ -11,6 +11,7 @@ import {
   extractThemeColorsFromMeta,
   extractToneKeywordsHintFromMeta,
 } from "@/lib/gen/request-metadata";
+import type { SuggestedPage } from "@/lib/gen/route-plan/route-plan-types";
 import type { ScaffoldMode } from "@/lib/gen/scaffolds/types";
 import type { ThemeColors } from "@/lib/builder/theme-presets";
 import { parseAgentBuildOrder, type AgentBuildOrder } from "@/lib/openclaw/agent-build-order";
@@ -79,6 +80,11 @@ export interface ParsedChatRequestMeta {
   brief: Record<string, unknown> | null;
   /** Set internally by the redesign brief phase after it offers design options. */
   variantBriefCandidateIds?: string[];
+  /**
+   * Set internally by the campaign's first build phase: the parts the customer
+   * chose in the mail link's plan, as page suggestions. Never read from the request.
+   */
+  pageTopics?: SuggestedPage[];
   designThemePreset: string | null;
   promptAssistModel: string | null;
   promptAssistDeep: boolean | null;

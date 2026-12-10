@@ -278,6 +278,25 @@ describe("runCampaignFirstBuildPhase", () => {
       expect(isAppScaffold(base.resolvedScaffold?.id)).toBe(true);
     });
 
+    it("saves every chosen part except the start page as a Swedish page suggestion, through to the route plan (F6)", async () => {
+      const parsedMeta = await phase(parseChatRequestMeta({}));
+      expect(parsedMeta.pageTopics?.map(({ name, path }) => `${name} ${path}`)).toEqual([
+        "Tjänster /tjanster", "Offertförfrågan /offert", "Kontakt /kontakt",
+      ]);
+
+      const base = await orchestrate(parsedMeta);
+      expect(base.routePlan.suggestedPages?.map(({ name, path }) => `${name} ${path}`)).toEqual([
+        "Tjänster /tjanster", "Offertförfrågan /offert", "Kontakt /kontakt",
+      ]);
+
+      // Ticked one page: the same suggestions. Outside the campaign: none from the phase.
+      inputMock.mockResolvedValue({ ...stored, onePage: true });
+      const ticked = await phase(parseChatRequestMeta({}));
+      expect(ticked.pageTopics?.map(({ path }) => path)).toEqual(["/tjanster", "/offert", "/kontakt"]);
+      inputMock.mockResolvedValue(null);
+      expect((await phase(parseChatRequestMeta({}))).pageTopics).toBeUndefined();
+    });
+
     it("keeps the /kostnadsfri page's own lock, which needs no campaign phase", async () => {
       const parsedMeta = parseChatRequestMeta({ buildMethod: "kostnadsfri", buildIntent: "app" });
 

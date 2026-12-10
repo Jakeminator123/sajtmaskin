@@ -15,6 +15,7 @@ import { tryGenerateServerAutoBrief } from "@/lib/builder/site-brief-generation"
 import { readCampaignFirstBuildInput } from "@/lib/db/services/kostnadsfri-quick-start";
 import { isTransientDbError, TRANSIENT_DB_RETRY_AFTER_SECONDS } from "@/lib/db/transient-error";
 import { generationAbortSignal } from "@/lib/gen/stream/generation-work";
+import { alinaPlanPageTopics } from "@/lib/kostnadsfri/alina-plan";
 import { buildCampaignFirstBuildContext } from "@/lib/kostnadsfri/campaign-first-build";
 import type { CanonicalModelId } from "@/lib/models/catalog";
 import {
@@ -144,6 +145,12 @@ export async function runCampaignFirstBuildPhase(params: {
     // A stored draft this code cannot describe: ours, and trying again does not help.
     return campaignDraftUnavailable("undescribable", chatId, error);
   }
+  // Ägarbeslut 2026-12-10: every chosen part that is not a page of the first
+  // build is saved as a page suggestion, in the plan's own Swedish words, as the
+  // plan promises. The route plan reads them in place of its own guesses. After
+  // the context: a draft that cannot be described has stopped above.
+  const pageTopics = alinaPlanPageTopics(input.site, input.answers, input.sections);
+  if (pageTopics.length > 0) parsedMeta.pageTopics = pageTopics;
   const { request, candidates, scaffoldId } = prepareCampaignBriefRequest({ message, context, style: input.style, parsedMeta });
   const startedAt = Date.now();
   const generated = await tryGenerateServerAutoBrief({

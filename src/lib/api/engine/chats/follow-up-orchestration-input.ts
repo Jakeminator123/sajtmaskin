@@ -46,7 +46,7 @@ export interface BuildFollowUpOrchestrationInputParams {
     | "complexityHint"
     | "buildIntentExplicit"
   > &
-    Partial<Pick<ParsedChatRequestMeta, "buildMethod" | "initBuildChoices" | "variantBriefCandidateIds" | "buildOrder">>;
+    Partial<Pick<ParsedChatRequestMeta, "buildMethod" | "initBuildChoices" | "variantBriefCandidateIds" | "buildOrder" | "pageTopics">>;
   resolvedImageGenerations: boolean;
   designReferences: OrchestrationInput["designReferences"];
   /**
@@ -216,6 +216,8 @@ export function buildFollowUpOrchestrationInput(
         colorModeHint: params.parsedMeta.colorModeHint,
         complexityHint: params.parsedMeta.complexityHint,
         buildIntentExplicit: params.parsedMeta.buildIntentExplicit || undefined,
+        // The mail link's chosen parts, saved as page suggestions (ägarbeslut 2026-12-10).
+        ...(params.parsedMeta.pageTopics?.length && { pageTopics: params.parsedMeta.pageTopics }),
       };
 
   const commonInput: OrchestrationInput = {

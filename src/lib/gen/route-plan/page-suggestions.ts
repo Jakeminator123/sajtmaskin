@@ -8,9 +8,11 @@
  * Pure and import-light, so the stream, the snapshot and Alina's chat route
  * read the same shape.
  */
+import { localeAlternatePath } from "./locale-dedupe";
 import { normalizeRoutePath } from "./path-utils";
 import { briefPagePath } from "./planning-helpers";
 import type { PlannedRoute, RoutePlan, SuggestedPage } from "./route-plan-types";
+import { swedishRouteName } from "./swedish-route-names";
 
 /** Enough for any plan the soft ceiling and the brief can produce. */
 const MAX_SUGGESTED_PAGES = 8;
@@ -58,10 +60,23 @@ function summaryFor(route: PlannedRoute, page: BriefPage | undefined): string {
   return summary.length > MAX_SUMMARY_CHARS ? `${summary.slice(0, MAX_SUMMARY_CHARS - 1).trimEnd()}…` : summary;
 }
 
+/** The brief's page for a planned path, also when the plan renamed it (`/produkter` → `/products`). */
+function briefPageFor(
+  pages: readonly BriefPage[],
+  path: string,
+  aliases: Readonly<Record<string, string>> | undefined,
+): BriefPage | undefined {
+  return pages.find((entry) => {
+    const own = briefPagePath(entry);
+    return own === path || aliases?.[own] === path;
+  });
+}
+
 /** Routes the first build planned and then left out, in plan order, as suggestions. */
 export function describeSuggestedPages(
   leftOut: readonly PlannedRoute[],
   brief: Record<string, unknown> | null | undefined,
+  aliases?: Readonly<Record<string, string>>,
 ): SuggestedPage[] {
   const pages = briefPages(brief);
   const seen = new Set<string>();
@@ -70,11 +85,13 @@ export function describeSuggestedPages(
     const path = normalizeRoutePath(route.path);
     if (path === "/" || path.includes("[") || seen.has(path)) continue;
     seen.add(path);
-    const page = pages.find((entry) => briefPagePath(entry) === path);
+    const page = briefPageFor(pages, path, aliases);
     // `buildRoutesFromBrief` names an unnamed brief page "Page"; the path reads better.
     const segment = path.split("/").filter(Boolean).at(-1)?.replace(/[-_]+/g, " ") ?? "";
     const fromPath = segment ? segment.charAt(0).toUpperCase() + segment.slice(1) : path;
-    const name = text(page?.name) || (route.name.trim() && route.name.trim() !== "Page" ? route.name.trim() : fromPath);
+    // The customer reads the name: a keyword guess's English name is said in Swedish.
+    const name = text(page?.name) ||
+      swedishRouteName(route.name.trim() && route.name.trim() !== "Page" ? route.name.trim() : fromPath);
     suggestions.push({ path, name, summary: summaryFor({ ...route, name }, page), anchor: suggestedPageAnchor(path) });
     if (suggestions.length >= MAX_SUGGESTED_PAGES) break;
   }
@@ -96,10 +113,18 @@ export function scopeBriefToPlannedPages(
   const pages = briefPages(brief);
   if (pages.length === 0) return brief;
   const planned = new Set((plan?.routes ?? []).map((route) => normalizeRoutePath(route.path)));
-  const kept = pages.filter((page) => planned.has(briefPagePath(page)));
+  const aliases = plan?.briefPathAliases ?? {};
+  // A brief page is kept under its own path, the scaffold's route the plan
+  // renamed it to (`/produkter` → `/products`) or its locale twin.
+  const isPlanned = (page: BriefPage): boolean => {
+    const path = briefPagePath(page);
+    const alternate = localeAlternatePath(path);
+    return planned.has(path) || planned.has(aliases[path] ?? "") || Boolean(alternate && planned.has(normalizeRoutePath(alternate)));
+  };
+  const kept = pages.filter(isPlanned);
   const home = kept.find((page) => briefPagePath(page) === "/") ?? { name: "Start", path: "/", purpose: "", sections: [] };
   const teaserSections = suggestions.map((suggestion) => {
-    const page = pages.find((entry) => briefPagePath(entry) === suggestion.path);
+    const page = briefPageFor(pages, suggestion.path, aliases);
     return {
       type: "custom",
       heading: suggestion.name,
@@ -138,11 +163,16 @@ export function formatSuggestedPagesForCustomer(
   };
 }
 
-/** The follow-up order that builds one suggested page, for Alina's `start_build` or the composer. */
+/**
+ * The follow-up order that builds one suggested page, for Alina's
+ * `start_build` or the composer. It names the page and the home page section
+ * only: the summary stays out, because the route plan reads topic words in an
+ * order («galleri» would add `/bilder` too), and the section already holds the content.
+ */
 export function suggestedPageBuildPrompt(page: SuggestedPage): string {
   // «Bygg en ny sida på /path» is the wording the route plan reads as an
   // explicit page order (`extractExplicitPathPages`), so the follow-up adds it.
-  return `Bygg en ny sida på ${page.path} för «${page.name}». ${page.summary} Flytta innehållet från avsnittet #${page.anchor} på startsidan till den nya sidan och låt menyn länka till ${page.path}.`;
+  return `Bygg en ny sida på ${page.path} för «${page.name}». Flytta innehållet från avsnittet #${page.anchor} på startsidan till den nya sidan och låt menyn länka till ${page.path}.`;
 }
 
 /** Reads suggestions back from a persisted snapshot or stream meta. Invalid entries are dropped. */

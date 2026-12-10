@@ -898,6 +898,49 @@ it("visar deklarerade tabellfält från Alinas ägarverifierade byggarversion", 
   expect(prompt).not.toContain("private-row");
 });
 
+it("ger Alina första byggets sidförslag ur den ägarverifierade chatten, utom sidor som redan finns", async () => {
+  // Ägarbeslut 2026-12-10: the suggestions saved on the chat's snapshot reach Alina.
+  const messages = [{ role: "user", content: "Vad kan vi lägga till?" }];
+  mocks.studio.mockReturnValueOnce(true);
+  mocks.admin.mockResolvedValueOnce({ ok: true, user: { id: "owner", name: "Eva" } });
+  mocks.lookupChat.mockResolvedValue({ id: "chat", project_id: "project" });
+  mocks.lookupProject.mockResolvedValueOnce({ name: "Ateljén" });
+  mocks.routingIntent.mockReturnValueOnce("question");
+  mocks.validateMessages.mockReturnValueOnce({ ok: true, messages });
+  mocks.latestVersion.mockResolvedValueOnce({
+    chat: {
+      id: "chat",
+      project_id: "project",
+      orchestration_snapshot: {
+        suggestedPages: [
+          { path: "/tjanster", name: "Tjänster", summary: "Tjänsterna.", anchor: "tjanster" },
+          { path: "/kontakt", name: "Kontakt", summary: "Kontakten.", anchor: "kontakt" },
+        ],
+      },
+    },
+    version: {
+      id: "v1",
+      files_revision: "rev-1",
+      chat_id: "chat",
+      version_number: 1,
+      lifecycle_stage: "design",
+      verification_state: "pending",
+      files_json: JSON.stringify([
+        { path: "app/page.tsx", content: "export default function P() { return null; }" },
+        { path: "app/kontakt/page.tsx", content: "export default function K() { return null; }" },
+      ]),
+    },
+  });
+  const response = await POST(request(JSON.stringify({ messages, alinaVoice: true, context: { chatId: "chat" } })));
+  expect(response.status).toBe(200);
+  const prompt = mocks.gateway.mock.calls[0][0].body.messages
+    .map((m: { content: string }) => m.content)
+    .join("\n");
+  expect(prompt).toContain("Sidförslag från sajtens första bygge");
+  expect(prompt).toContain("Bygg en ny sida på /tjanster för «Tjänster».");
+  expect(prompt).not.toContain('"path":"/kontakt"');
+});
+
 describe("Alinas kostnadsskydd (H04, ägarbeslut 2026-12-06)", () => {
   function guestRequest(content: string) {
     vi.mocked(getCurrentUser).mockResolvedValueOnce(null);

@@ -51,7 +51,7 @@ describe("guided init dossier exclusions", () => {
     // is a suggestion and a home page section; the deselected gallery is neither.
     expect(after.effectiveBrief?.pages).toEqual([{ path: "/", sections: [
       { type: "hero" },
-      expect.objectContaining({ type: "custom", heading: "Contact" }),
+      expect.objectContaining({ type: "custom", heading: "Kontakt" }),
     ] }]);
     expect(before.routePlan.suggestedPages?.map(({ path }) => path)).toContain("/galleri");
     expect(after.routePlan.routes.map((route) => route.path)).toEqual(["/"]);

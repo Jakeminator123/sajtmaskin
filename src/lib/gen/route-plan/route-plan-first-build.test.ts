@@ -3,8 +3,9 @@ import { getScaffoldById } from "../scaffolds/registry";
 import { renderRoutePlanBlock } from "../system-prompt/sections/routing-and-tooling";
 import { buildTurnSummaryReceipt } from "../stream/turn-summary";
 import { buildPersistedOrchestrationSnapshot } from "../orchestration-snapshot";
+import { alinaPlanPageTopics } from "@/lib/kostnadsfri/alina-plan";
 import { buildSuggestedPagesContext } from "@/lib/openclaw/suggested-pages-context";
-import { linkSuggestedPagesToAnchors } from "./one-page-delivery";
+import { linkSuggestedPagesToAnchors, scopeOnePageDelivery } from "./one-page-delivery";
 import { DEFAULT_FIRST_BUILD_PAGE_COUNT } from "./page-ceiling";
 import { scopeBriefToPlannedPages, suggestedPageBuildPrompt } from "./page-suggestions";
 import { buildRoutePlan } from "./route-plan-builder";
@@ -112,6 +113,175 @@ describe("first build: one page by default", () => {
     expect(followUp.suggestedPages).toBeUndefined();
     expect(followUp.pageCountSource).toBeUndefined();
   });
+
+  it("builds only the suggested page even when its description names other topics (F5)", () => {
+    const suggestion = {
+      path: "/om-oss",
+      name: "Om oss",
+      summary: "Visa personalen, ett galleri med bilder från verkstaden och hur man bokar tid. Innehåll: Team, Galleri, Kontakt.",
+      anchor: "om-oss",
+    };
+    const order = suggestedPageBuildPrompt(suggestion);
+    expect(order).not.toContain("galleri");
+    const followUp = buildRoutePlan({
+      prompt: order,
+      buildIntent: "website",
+      brief: null,
+      resolvedScaffold: getScaffoldById("landing-page") ?? null,
+      generationMode: "followUp",
+      existingRoutePaths: ["/"],
+    });
+    expect(paths(followUp)).toEqual(["/", "/om-oss"]);
+  });
+
+  it("never sets the default on a neutral follow-up (F10)", () => {
+    const neutral = { ...BASE, prompt: "Gör färgerna varmare.", originalCustomerPrompt: "Gör färgerna varmare.", generationMode: "followUp" as const };
+    const kept = buildRoutePlan({ ...neutral, existingRoutePaths: ["/", "/om", "/kontakt"] });
+    expect(paths(kept)).toEqual(["/", "/om", "/kontakt"]);
+    expect(kept.pageCountSource).toBeUndefined();
+    expect(kept.explicitPageCount).toBeUndefined();
+    // A follow-up without a route list is not a first build either.
+    const unknown = buildRoutePlan(neutral);
+    expect(unknown.pageCountSource).toBeUndefined();
+    expect(unknown.suggestedPages).toBeUndefined();
+  });
+});
+
+// F1 and F2 on #2165: one rule, two ways. A choice in the customer's own words
+// turns the default off and is never dropped; ordinary sentences leave it on.
+const TURNS_DEFAULT_OFF = [
+  "Vi vill ha en sida för priser och en sida för kontakt.",
+  "Lägg gärna till en undersida om priser.",
+  "Sidan Om oss ska berätta vår historia.",
+  "Om oss-sidan ska ha bilder på personalen.",
+  "Vi behöver en kontaktsida.",
+  "Kontaktsidan ska ha en karta.",
+  "Prislistan ska ligga på en egen sida.",
+  "Gör separata sidor för tjänster och priser.",
+  "Sajten ska ha flera sidor.",
+  "En flersidig sajt för vår byrå.",
+  "Undersidorna ska ha samma stil.",
+  "Lägg till en sida där besökare kan boka tid.",
+  "Vi vill ha en bokningssida.",
+  "Bygg en hemsida med fyra sidor.",
+  "Skapa en ny sida med galleri.",
+  "Sidan för priserna ska vara tydlig.",
+  "Vi vill ha en separat sida för bokning.",
+  "I want a pricing page.",
+];
+const LEAVES_DEFAULT_ON = [
+  "Skapa en sida för Kalles VVS i Borås.",
+  "Gör en ny sida för Bageriet Linnea.",
+  "Vi har 5 sidor erfarenhet av brandskydd.",
+  "Lunchen får plats på en meny på två sidor.",
+  "Hjälp mig skapa en sida för min frisörsalong.",
+  "En snygg sida för vår restaurang i Malmö.",
+  "Sidan ska kännas modern och trygg.",
+  "Startsidan ska visa våra tjänster och priser.",
+  "Vi vill ha en hemsida med bokning och kontaktformulär.",
+  "Bygg en webbsida för vårt kafé.",
+  "En landningssida för vår nya kampanj.",
+  "Logotypen ska synas högst upp på sidan.",
+  "Gör en sida åt min firma.",
+  "Vi behöver en ny sida för företaget.",
+  "Make a page for my bakery.",
+];
+
+describe("first build: the customer's own words choose the pages", () => {
+  it.each(TURNS_DEFAULT_OFF)("«%s» turns the default off", (phrase) => {
+    const order = `${ORDER} ${phrase}`;
+    const plan = buildRoutePlan({ ...BASE, prompt: order, originalCustomerPrompt: order });
+    expect(plan.pageCountSource).not.toBe("default");
+    expect(plan.suggestedPages).toBeUndefined();
+    expect(paths(plan).length).toBeGreaterThan(1);
+  });
+
+  it.each(LEAVES_DEFAULT_ON)("«%s» leaves the default on", (phrase) => {
+    const order = `${ORDER} ${phrase}`;
+    const plan = buildRoutePlan({ ...BASE, prompt: order, originalCustomerPrompt: order });
+    expect(plan.pageCountSource).toBe("default");
+    expect(paths(plan)).toEqual(["/"]);
+  });
+
+  it("keeps the pages the customer asked for in plain Swedish, as before the default", () => {
+    const order = "Bygg en sajt för Snickeri Berg. Vi vill ha en sida för priser och en sida för kontakt.";
+    const plan = buildRoutePlan({ ...BASE, prompt: order, originalCustomerPrompt: order, brief: null });
+    const before = buildRoutePlan({ ...BASE, prompt: order, originalCustomerPrompt: order, brief: null, firstBuildPageCount: null });
+    expect(paths(plan)).toEqual(expect.arrayContaining(["/pricing", "/contact"]));
+    expect(paths(plan)).toEqual(paths(before));
+  });
+
+  it("does not let a document's page count or a counted noun stand for the site's pages", () => {
+    for (const phrase of ["Vi har 5 sidor erfarenhet.", "En meny på två sidor."]) {
+      const order = `${ORDER} ${phrase}`;
+      const plan = buildRoutePlan({ ...BASE, prompt: order, originalCustomerPrompt: order });
+      expect(plan).toMatchObject({ pageCountSource: "default", explicitPageCount: 1 });
+    }
+    const counted = `${ORDER} Sajten ska ha tre sidor.`;
+    expect(buildRoutePlan({ ...BASE, prompt: counted, originalCustomerPrompt: counted })).toMatchObject({
+      pageCountSource: "customer",
+      explicitPageCount: 3,
+    });
+  });
+});
+
+describe("first build: shop pages", () => {
+  const SHOP_BRIEF = {
+    pages: [
+      { name: "Start", path: "/", sections: [{ type: "hero", heading: "Välkommen" }] },
+      { name: "Produkter", path: "/produkter", purpose: "Visa sortimentet.", sections: [{ type: "products", heading: "Alla produkter" }] },
+      { name: "Kategorier", path: "/categories", purpose: "Bläddra per kategori.", sections: [{ type: "grid", heading: "Kategorier" }] },
+      { name: "Om oss", path: "/om-oss", purpose: "Berätta om butiken.", sections: [] },
+    ],
+  };
+  const shop = { ...BASE, resolvedScaffold: getScaffoldById("ecommerce") ?? null, brief: SHOP_BRIEF };
+
+  it("keeps the Swedish brief's product page in the brief the code generation reads (F3)", () => {
+    const plan = buildRoutePlan(shop);
+    expect(paths(plan)).toEqual(expect.arrayContaining(["/", "/products"]));
+    const scoped = scopeBriefToPlannedPages(SHOP_BRIEF, plan) as typeof SHOP_BRIEF;
+    const products = scoped.pages.find((page) => page.path === "/produkter");
+    expect(products?.purpose).toBe("Visa sortimentet.");
+    expect(products?.sections.map(({ heading }) => heading)).toEqual(["Alla produkter"]);
+  });
+
+  it("saves a brief page the shop scaffold declares as a suggestion, and never the cart drawer (F4)", () => {
+    const plan = buildRoutePlan(shop);
+    expect(paths(plan)).not.toContain("/categories");
+    const suggested = plan.suggestedPages?.map(({ path }) => path) ?? [];
+    expect(suggested).toEqual(expect.arrayContaining(["/categories", "/om-oss"]));
+    expect(suggested).not.toContain("/cart");
+    const scoped = scopeBriefToPlannedPages(SHOP_BRIEF, plan) as typeof SHOP_BRIEF;
+    expect(JSON.stringify(scoped.pages[0]!.sections)).toContain('id=\\"categories\\"');
+  });
+});
+
+describe("first build: the mail link's chosen parts are the suggestions (F6)", () => {
+  const site = { template: "it" };
+  const chosen = ["start", "tjanster", "kunder", "arbetssatt", "om-oss", "kontakt"];
+  const order = "Bygg vår sajt. Sajten ska ha: Startsida, Tjänster, Kunder och uppdrag, Så arbetar vi, Om oss och Kontakt.";
+
+  it("saves every chosen part except the start page, in Swedish, in place of the plan's guesses", () => {
+    const topics = alinaPlanPageTopics(site, [], chosen);
+    expect(topics.map(({ path, name }) => `${name} ${path}`)).toEqual([
+      "Tjänster /tjanster", "Kunder och uppdrag /kunder", "Så arbetar vi /arbetssatt", "Om oss /om-oss", "Kontakt /kontakt",
+    ]);
+    const plan = buildRoutePlan({ ...BASE, prompt: order, originalCustomerPrompt: order, brief: null, pageTopics: topics });
+    expect(paths(plan)).toEqual(["/"]);
+    expect(plan.suggestedPages).toEqual(topics);
+    expect(plan.suggestedPages!.every(({ summary }) => summary.includes("följdbygge"))).toBe(true);
+    // Without the parts the plan falls back to its own guesses, in English names.
+    const guessed = buildRoutePlan({ ...BASE, prompt: order, originalCustomerPrompt: order, brief: null });
+    expect(guessed.suggestedPages?.length ?? 0).toBeLessThan(topics.length);
+  });
+
+  it("saves them also when the company ticked one page, and never on a follow-up", () => {
+    const topics = alinaPlanPageTopics(site, [], chosen);
+    const ticked = buildRoutePlan({ ...BASE, prompt: order, originalCustomerPrompt: order, brief: null, pageTopics: topics, pageCountHint: 1 });
+    expect(ticked.suggestedPages?.map(({ path }) => path)).toEqual(topics.map(({ path }) => path));
+    const followUp = buildRoutePlan({ ...BASE, prompt: "Gör rubrikerna större.", generationMode: "followUp", existingRoutePaths: ["/"], pageTopics: topics });
+    expect(followUp.suggestedPages).toBeUndefined();
+  });
 });
 
 describe("first build: no dead menu links", () => {
@@ -150,6 +320,39 @@ describe("first build: no dead menu links", () => {
     const kept = linkSuggestedPagesToAnchors([header, { path: "app/tjanster/page.tsx", language: "tsx", content: "export default function P() { return null; }" }], plan);
     expect(kept[0]!.content).toContain('href: "/tjanster"');
   });
+
+  it("rewrites the links in the delivery step finalize runs (F10)", () => {
+    const plan = buildRoutePlan(BASE);
+    const header = { path: "components/site-header.tsx", language: "tsx", content: 'export function H() { return <a href="/utbildningar">Utbildningar</a>; }\n' };
+    const home = { path: "app/page.tsx", language: "tsx", content: "export default function Page() { return <main />; }" };
+    const delivered = scopeOnePageDelivery([header, home], plan);
+    expect(delivered.find(({ path }) => path === header.path)!.content).toContain('href="/#utbildningar"');
+  });
+
+  it("keeps the visitor counter's /statistik page and its links on a one-page first build", () => {
+    // The `visitor-counter` block installs app/statistik/page.tsx itself. Planned
+    // in the brief, /statistik is a suggestion, but the block's page is kept and
+    // so are links to it, and the customer is not offered a page that exists.
+    const brief = { pages: [...BRIEF.pages, { name: "Statistik", path: "/statistik", purpose: "Besöken per dag." }] };
+    const plan = buildRoutePlan({ ...BASE, brief, firstBuildPageCount: 1 });
+    expect(paths(plan)).toEqual(["/"]);
+    const stats = {
+      path: "app/statistik/page.tsx", language: "tsx",
+      content: 'import { VisitorStats } from "@/components/visitor-stats";\nexport default function StatistikPage() { return <VisitorStats />; }\n',
+    };
+    const footer = { path: "components/site-footer.tsx", language: "tsx", content: 'export function F() { return <a href="/statistik">Statistik</a>; }\n' };
+    const home = { path: "app/page.tsx", language: "tsx", content: "export default function Page() { return <main />; }" };
+    const delivered = scopeOnePageDelivery([home, stats, footer], plan);
+    expect(delivered.map(({ path }) => path)).toContain("app/statistik/page.tsx");
+    expect(delivered.find(({ path }) => path === footer.path)!.content).toContain('href="/statistik"');
+    const receipt = buildTurnSummaryReceipt({
+      generationMode: "init",
+      files: delivered.map(({ path, content }) => ({ path, content })),
+      plannedRoutes: plan.routes,
+      suggestedPages: plan.suggestedPages,
+    });
+    expect(receipt.fallbackSummary).not.toContain("(/statistik)");
+  });
 });
 
 describe("first build: the suggestions reach the customer and Alina", () => {
@@ -169,6 +372,16 @@ describe("first build: the suggestions reach the customer and Alina", () => {
     // A page the site already has is not offered again.
     expect(context).not.toContain('"path":"/boka"');
     expect(buildSuggestedPagesContext({}, ["/"])).toBeNull();
+  });
+
+  it("gives Alina Swedish names, also for an English name saved earlier (F7)", () => {
+    const order = "Bygg vår sajt. Besökarna ska kunna boka och kontakta oss.";
+    const plan = buildRoutePlan({ ...BASE, prompt: order, originalCustomerPrompt: order, brief: null });
+    expect(plan.suggestedPages?.map(({ name }) => name)).not.toContain("Booking");
+    const saved = { suggestedPages: [{ path: "/booking", name: "Booking", summary: "En egen sida för booking.", anchor: "booking" }] };
+    const context = buildSuggestedPagesContext(saved, ["/"])!;
+    expect(context).toContain('"name":"Bokning"');
+    expect(context).not.toContain('"name":"Booking"');
   });
 
   it("names the suggestions in the first build's summary, also after the model's prose", () => {

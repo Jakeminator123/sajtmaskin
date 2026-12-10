@@ -107,6 +107,28 @@ const CATALOG = {
 } as const satisfies Record<string, CatalogEntry>;
 
 type SectionId = keyof typeof CATALOG;
+
+/**
+ * What each part holds, in the customer's words: the description of a page
+ * suggestion for a part the first build made a start page section of.
+ */
+const PAGE_ABOUT: Record<SectionId, string> = {
+  start: "Vad företaget gör och var, med den viktigaste knappen.",
+  tjanster: "Tjänsterna, en punkt per verksamhet, med en eller två meningar var.",
+  utbud: "Meny och utbud, med platser för rätter, varor och priser som ni fyller i.",
+  sortiment: "Sortimentet per kategori, med platser för produkter och bilder.",
+  lediga: "Lediga lokaler eller bostäder, som kort som ni fyller i.",
+  projekt: "Tidigare jobb, med plats för era egna bilder och korta beskrivningar.",
+  kunder: "Vilka ni hjälper och typiska uppdrag.",
+  arbetssatt: "Så arbetar ni, i tre eller fyra steg från första kontakt till färdigt jobb.",
+  offert: "Ett formulär för offertförfrågan: vad jobbet gäller, var, när och kontaktuppgifter.",
+  bokning: "Bokning, med en tydlig knapp och ett kort formulär.",
+  omrade: "Orterna ni arbetar på, med den registrerade orten som utgångspunkt.",
+  hitta: "Adress, karta och öppettider.",
+  "om-oss": "Om företaget: bransch, ort och historia, med plats för personer och bilder.",
+  faq: "Vanliga frågor för branschen, med svar som ni justerar.",
+  kontakt: "Telefon, e-post, adress och ett enkelt kontaktformulär.",
+};
 /** A section, optionally with the theme's own label; `true` means preselected. */
 type ThemeRow = readonly [SectionId, boolean, string?];
 
@@ -242,6 +264,28 @@ export function alinaPlanBuildHints(
   return plan
     .filter((section) => picked.has(section.id))
     .map((section) => ({ id: section.id, label: section.label, hint: CATALOG[section.id as SectionId].hint }));
+}
+
+/**
+ * The chosen parts except the start page, as the first build's page
+ * suggestions (ägarbeslut 2026-12-10): the route plan saves them, so what the
+ * plan promises («Övriga delar … sparas som förslag på egna sidor») holds for
+ * every part. Name and description are Swedish, for the customer and Alina;
+ * the anchor is the part's id, the start page section's id.
+ */
+export function alinaPlanPageTopics(
+  site: AlinaPlanSite,
+  answers: ReadonlyArray<AlinaPlanAnswer>,
+  ids: ReadonlyArray<string>,
+): Array<{ path: string; name: string; summary: string; anchor: string }> {
+  return alinaPlanBuildHints(site, answers, ids)
+    .filter((section) => section.id !== "start")
+    .map((section) => ({
+      path: `/${section.id}`,
+      name: section.label,
+      summary: `${PAGE_ABOUT[section.id as SectionId]} Byggs som ett följdbygge: avsnittet på startsidan blir en egen sida och menyn länkar dit.`,
+      anchor: section.id,
+    }));
 }
 
 /** «Startsida, Tjänster, Tidigare jobb och Kontakt». */

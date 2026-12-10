@@ -1,6 +1,7 @@
 import { appendStreamWarning, splitTrailingStreamWarning } from "@/lib/builder/stream-warning";
 import { extractAppRoutePathsFromFilePaths, normalizeRoutePath } from "../route-plan/path-utils";
 import { formatSuggestedPagesForCustomer } from "../route-plan/page-suggestions";
+import { swedishRouteName } from "../route-plan/swedish-route-names";
 import type { PlannedRoute, SuggestedPage } from "../route-plan/route-plan-types";
 
 /**
@@ -337,47 +338,6 @@ function describeSiteAreas(paths: ReadonlyArray<string>, kind: "modified" | "cre
     else areas.push(n === 1 ? "en annan del av sajten" : `${n} andra delar av sajten`);
   }
   return areas;
-}
-
-/**
- * Vanliga engelska sidnamn från ruttplanen, på svenska i kvittot (V-12,
- * 2026-11-11). Bara exakta träffar; ett eget namn står kvar som det är.
- */
-const SWEDISH_ROUTE_NAMES: Record<string, string> = {
-  home: "Startsida",
-  "home page": "Startsida",
-  homepage: "Startsida",
-  about: "Om oss",
-  "about us": "Om oss",
-  pricing: "Priser",
-  prices: "Priser",
-  contact: "Kontakt",
-  "contact us": "Kontakt",
-  menu: "Meny",
-  services: "Tjänster",
-  blog: "Blogg",
-  news: "Nyheter",
-  gallery: "Galleri",
-  faq: "Vanliga frågor",
-  careers: "Jobb",
-  jobs: "Jobb",
-  products: "Produkter",
-  shop: "Butik",
-  store: "Butik",
-  projects: "Projekt",
-  testimonials: "Omdömen",
-  reviews: "Omdömen",
-  booking: "Bokning",
-  "opening hours": "Öppettider",
-  hours: "Öppettider",
-  location: "Hitta hit",
-  features: "Funktioner",
-  privacy: "Integritet",
-  terms: "Villkor",
-};
-
-function swedishRouteName(name: string): string {
-  return SWEDISH_ROUTE_NAMES[name.trim().toLowerCase()] ?? name;
 }
 
 function smallFixesSentence(count: number): string {

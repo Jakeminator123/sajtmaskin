@@ -59,6 +59,11 @@ export interface RoutePlan {
   pageCountSource?: "customer" | "default";
   /** First build only: planned pages left out of this round, as suggestions. */
   suggestedPages?: SuggestedPage[];
+  /**
+   * With suggestions only: brief page paths the plan renamed to the scaffold's
+   * route (`/produkter` → `/products`), so the brief scoping keeps their pages.
+   */
+  briefPathAliases?: Record<string, string>;
 }
 
 export function isExplicitOnePagePlan(plan: RoutePlan | null | undefined): boolean {

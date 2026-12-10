@@ -520,6 +520,15 @@ describe("create handler — which turns the interpretation decides", () => {
     expect(input.interpretationExempt).toBeUndefined();
   });
 
+  it("a site analysis plans its pages as before the one-page default; an ordinary first build keeps the default (F12)", async () => {
+    vi.mocked(resolveAuditHandoffForOwner).mockResolvedValueOnce(auditPayload());
+    const audit = await orchestrationInputFor({}, { capabilityDetection: "interpretation" });
+    expect(audit.firstBuildPageCount).toBeNull();
+    vi.mocked(resolveOrchestrationBase).mockClear();
+    const ordinary = await orchestrationInputFor({}, { capabilityDetection: "interpretation" });
+    expect(ordinary).not.toHaveProperty("firstBuildPageCount");
+  });
+
   it.each([
     ["technical prompt (approved plan)", { promptSourceTechnical: true }],
     ["preserved payload without the customer's order", { promptSourcePreservePayload: true }],
