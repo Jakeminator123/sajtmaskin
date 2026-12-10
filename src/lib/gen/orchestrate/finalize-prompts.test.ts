@@ -49,6 +49,12 @@ vi.mock("../scaffold-variants", async (importOriginal) => {
   };
 });
 
+const openingImageMocks = vi.hoisted(() => ({ available: vi.fn(() => false) }));
+vi.mock("@/lib/gen/post-process/ai-opening-image", async (importOriginal) => ({
+  ...await importOriginal<typeof import("@/lib/gen/post-process/ai-opening-image")>(),
+  openingAiImageAvailable: openingImageMocks.available,
+}));
+
 // Testa den riktiga keyword-matchningen utan nätberoende till Blob/OpenAI.
 // Embedding-matchningen har egna tester i scaffold-variants/matcher.test.ts.
 vi.mock("@/lib/gen/embeddings/embeddings-storage", async (importOriginal) => {
@@ -64,6 +70,7 @@ import {
 } from "./finalize-prompts";
 import { resolveOrchestrationBase } from "./resolve-base";
 import { buildGenerationInputPackage } from "./generation-package";
+import { OPENING_PHOTO_SLOT_INSTRUCTION, OPENING_PHOTO_SLOT_URL, resolveBuildDesignPlan } from "../build-spec/design-plan";
 
 const noCapabilities: InferredCapabilities = {
   needsMotion: false,
@@ -136,6 +143,61 @@ describe("explicit contact in generator prompts", () => {
     expect(engineSystemPrompt).toContain("## Explicit customer contact address");
     expect(engineSystemPrompt).toContain("Show " + JSON.stringify(expected) + " as visible, readable text");
     expect(engineSystemPrompt).not.toContain('Show "rewritten@example.com" as visible');
+  });
+});
+
+// AIBILDSPILL: the opening's AI image starts with the code only when this
+// prompt asks for its photo slot. With the flag off the prompt is as before.
+describe("the opening's photo slot in the code prompt", () => {
+  const FALLBACK_LINE = "If the opening has no selected source, use its graphic or typographic fallback.";
+  const composition = {
+    direction: "image-led" as const, opening: "Verkstaden i arbete", primaryAction: "Boka service",
+    visualRole: "Verkstadsfotot bär öppningen", mobile: "Rubrik, knapp, foto", sectionOrder: ["Verkstaden", "Tjänster"],
+    rhythm: "Lugn öppning", signature: "Verktygsvagnen återkommer",
+  };
+  async function finalizeImageLed(overrides: Record<string, unknown> = {}) {
+    const input = {
+      ...followUpInput({ previousFilesCount: 0 }),
+      generationMode: "init" as const,
+      prompt: "En hemsida för vår bilverkstad",
+      chatId: "chat-aibild",
+      imageGenerations: true,
+      ...overrides,
+    };
+    const base = await resolveOrchestrationBase(input);
+    const designPlan = resolveBuildDesignPlan({
+      brief: {
+        brandName: "Verkstaden", primaryCallToAction: "Boka service", designCompositions: [composition],
+        imagery: { needsImages: true, suggestedSubjects: ["Bilverkstad med verktygsvagn"] },
+      },
+      decisions: [], excludedCapabilities: [], assets: [], routes: ["/"], mode: "init", considerCompositions: true,
+    });
+    inspirationMocks.resolve.mockReturnValueOnce({
+      inspiration: null, decision: { status: "skipped", templateId: null, reason: "Testval." },
+    });
+    return finalizeOrchestrationPrompts({ ...base, buildSpec: { ...base.buildSpec, designPlan } }, input);
+  }
+
+  afterEach(() => {
+    openingImageMocks.available.mockReset().mockReturnValue(false);
+  });
+
+  it("asks for the slot when the build's AI image will start with the code", async () => {
+    openingImageMocks.available.mockReturnValue(true);
+    const { engineSystemPrompt } = await finalizeImageLed();
+    expect(engineSystemPrompt).toContain(OPENING_PHOTO_SLOT_INSTRUCTION);
+    expect(engineSystemPrompt).not.toContain(FALLBACK_LINE);
+    expect(openingImageMocks.available).toHaveBeenCalledWith(expect.objectContaining({ chatId: "chat-aibild", imageGenerations: true }));
+  });
+
+  it("keeps the graphic fallback with the flag off, and for a customer's named photo", async () => {
+    for (const prompt of [await finalizeImageLed(), await (async () => {
+      openingImageMocks.available.mockReturnValue(true);
+      return finalizeImageLed({ prompt: "Använd https://unsplash.com/photos/abc-XYZ123def45 som hero" });
+    })()]) {
+      expect(prompt.engineSystemPrompt).toContain(FALLBACK_LINE);
+      expect(prompt.engineSystemPrompt).not.toContain(OPENING_PHOTO_SLOT_URL);
+    }
   });
 });
 

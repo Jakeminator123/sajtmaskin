@@ -460,9 +460,24 @@ function openingImagePlan(
   };
 }
 
+/** The opening's photo slot when the build's AI image starts with the code (`OPENING_PHOTO_SLOT_INSTRUCTION`). */
+export const OPENING_PHOTO_SLOT_URL = "/placeholder.svg?role=hero&width=1440&height=900&mobileWidth=375&mobileHeight=500";
+/**
+ * AIBILDSPILL: replaces the graphic fallback line when the build's opening
+ * image is ordered with the code generation (`plansOpeningImagePrefetch`).
+ * Without a slot the image was made and thrown away (`opening_image_unused`).
+ * The prefetch starts only when the system prompt carries this exact text.
+ */
+export const OPENING_PHOTO_SLOT_INSTRUCTION = `The opening's requestedSubject gets a photo after generation, so the opening has a photo slot instead of its graphic fallback. Put exactly one image with the literal src "${OPENING_PHOTO_SLOT_URL}" in a sibling <figure data-stock-photo-frame> next to or behind the homepage heading, keep the photo box landscape, and draw no illustration or SVG artwork in its place. The server fills the slot with that subject, or replaces it with a quiet panel when no image is available.`;
+
 export function formatVersionDesignPlan(
   plan: DesignPlan | undefined,
-  input: { inherit: boolean; currentDecisions: readonly CustomerDesignDecision[] },
+  input: {
+    inherit: boolean;
+    currentDecisions: readonly CustomerDesignDecision[];
+    /** The build's AI image fills the opening (`plansOpeningImagePrefetch`). Absent: the prompt as before. */
+    openingPhotoSlot?: boolean;
+  },
 ): string | undefined {
   if (!plan) return undefined;
   const { sectionDecisions, ...design } = plan;
@@ -484,9 +499,10 @@ export function formatVersionDesignPlan(
       "Where the composition leaves treatment open, choose a focal motif, heading and body contrast, and background, text and accent roles suited to the first viewport and the visitor's task.",
       "Treat sectionNeeds as scoped design guidance. Use supplied content and available assets, size for text and touch, and support keyboard use and reduced motion. A local React component may use CSS, SVG illustrations, 2D Canvas or Web Audio when the task benefits. Keep browser APIs in a client component and start audio on user action. Follow existing component and dependency contracts.",
     ] : []),
-    ...(!input.inherit && plan.imagery ? [
-      "An imagery requestedSubject is an asset need. Use selected as the bound source when present. If the opening has no selected source, use its graphic or typographic fallback.",
-    ] : []),
+    ...(input.openingPhotoSlot && plan.imagery?.opening.requestedSubject ? [OPENING_PHOTO_SLOT_INSTRUCTION]
+      : !input.inherit && plan.imagery ? [
+        "An imagery requestedSubject is an asset need. Use selected as the bound source when present. If the opening has no selected source, use its graphic or typographic fallback.",
+      ] : []),
     "Keep every exclusion in this plan out of the site unless the customer explicitly asks to restore it.",
     JSON.stringify({ ...design, sectionDecisions: sectionDecisions.map(instruction), currentDecisions: sectionDecisions.filter((stored) =>
       input.currentDecisions.some((decision) => stored.evidence === decision.evidence && stored.description === decision.description &&

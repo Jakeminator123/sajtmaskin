@@ -81,9 +81,11 @@ export function createOwnEnginePipelineAndGenerationStream(
   const accumulatedThinkingRef: { current: string | null } = { current: null };
   input.onGenerationStarted?.();
   // BILD 2 B: when the plan already knows the opening's subject, its AI image
-  // runs alongside the code generation instead of inside finalize.
+  // runs alongside the code generation instead of inside finalize, and only
+  // when the system prompt asked the model for the opening's photo slot.
   const openingAiImageSession = startOpeningImagePrefetch({
     chatId: input.chatId,
+    systemPrompt: input.pipeline.systemPrompt,
     imageGenerations: input.generationInput.imageGenerations,
     buildSpec: input.generationInput.buildSpec,
     originalPrompt: input.rawPrompt ?? input.optimizedMessage,

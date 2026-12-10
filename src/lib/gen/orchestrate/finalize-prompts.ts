@@ -6,6 +6,7 @@
 import { formatCustomerContactOrderForPrompt } from "@/lib/builder/customer-contact-order";
 import { formatCustomerIntentForPrompt } from "@/lib/builder/customer-intent";
 import { formatVersionDesignPlan } from "../build-spec/design-plan";
+import { plansOpeningImagePrefetch } from "../post-process/opening-image-prefetch";
 import type { BuildIntent } from "@/lib/builder/build-intent";
 import { applyBriefColorPalette, applyBriefTypography } from "@/lib/builder/brief-build-choices";
 import {
@@ -473,9 +474,21 @@ export async function finalizeOrchestrationPrompts(
     input.originalCustomerPrompt ?? input.rawPrompt ?? "",
     base.customerIntent?.requested.map(({ evidence }) => evidence),
   );
+  // AIBILDSPILL: when the opening's AI image will start with the code, the
+  // model is asked for its photo slot. The prefetch then reads this prompt.
+  const openingPhotoSlot = plansOpeningImagePrefetch({
+    chatId: input.chatId,
+    imageGenerations,
+    buildSpec: base.buildSpec,
+    originalPrompt: input.originalCustomerPrompt ?? input.rawPrompt ?? prompt,
+    isFollowUp: followingUp || base.buildSpec.generationMode === "followUp" ||
+      Boolean(input.previousFiles?.length) || (input.previousFilesCount ?? 0) > 0,
+    isRepair: false,
+  });
   const versionDesignContext = formatVersionDesignPlan(base.buildSpec.designPlan, {
     inherit: followingUp && input.followUpIntent !== "clear-redesign",
     currentDecisions: base.customerIntent?.designDecisions ?? [],
+    ...(openingPhotoSlot && { openingPhotoSlot }),
   });
   const dynamicContext = [originalOrderContext, customerOrderContext, contactOrderContext, versionDesignContext, dynamic.context]
     .filter(Boolean)

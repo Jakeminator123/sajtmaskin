@@ -173,6 +173,16 @@ const sameImage = (a: OpeningAiImageRequest, b: OpeningAiImageRequest) =>
   openingImageFormat(a.width, a.height) === openingImageFormat(b.width, b.height);
 
 /**
+ * Kan bygget få en AI-bild alls: flaggan, kundens reglage, chatten och
+ * nycklarna. Samma villkor som `createOpeningAiImageSession`; läses också
+ * innan prompten skrivs (`plansOpeningImagePrefetch`).
+ */
+export function openingAiImageAvailable(input: { chatId?: string | null; imageGenerations?: boolean }): boolean {
+  return FEATURES.aiOpeningImage && input.imageGenerations === true && !!input.chatId &&
+    getImageGenerationCredentials() !== null;
+}
+
+/**
  * Returnerar en bildskapare för ett bygge, eller `undefined` när flaggan,
  * reglaget, nycklarna eller chatten saknas. Skaparen kastar aldrig.
  */
@@ -192,7 +202,7 @@ export function createOpeningAiImageSession(input: {
   imageGenerations?: boolean;
   signal?: AbortSignal;
 }): OpeningAiImageSession | undefined {
-  if (!FEATURES.aiOpeningImage || input.imageGenerations !== true || !input.chatId) return undefined;
+  if (!openingAiImageAvailable(input) || !input.chatId) return undefined;
   const credentials = getImageGenerationCredentials();
   if (!credentials) return undefined;
   const chatId = input.chatId;

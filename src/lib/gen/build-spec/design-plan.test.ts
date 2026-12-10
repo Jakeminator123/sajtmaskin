@@ -7,7 +7,12 @@ import {
   type DesignComposition,
 } from "@/lib/builder/design-plan";
 import { readCustomerIntentForPrompt } from "@/lib/builder/customer-intent";
-import { formatVersionDesignPlan, resolveBuildDesignPlan } from "./design-plan";
+import {
+  formatVersionDesignPlan,
+  OPENING_PHOTO_SLOT_INSTRUCTION,
+  OPENING_PHOTO_SLOT_URL,
+  resolveBuildDesignPlan,
+} from "./design-plan";
 import { projectDesignBrief } from "./design-exclusions";
 
 const imageLed: DesignComposition = {
@@ -283,5 +288,51 @@ describe("the brief's English search for the opening photo", () => {
     expect(prompt).not.toContain("searchQuery");
     expect(prompt).not.toContain("cup of coffee");
     expect(prompt.replace(plan.revision, "")).toBe(formatVersionDesignPlan(base, { inherit: false, currentDecisions: [] })!.replace(base.revision, ""));
+  });
+});
+
+// AIBILDSPILL: the opening's AI image was ordered while the plan told the model
+// to draw a graphic opening, so the image had no slot and was thrown away.
+describe("the opening's photo slot when the build's AI image starts with the code", () => {
+  const FALLBACK_LINE = "An imagery requestedSubject is an asset need. Use selected as the bound source when present. If the opening has no selected source, use its graphic or typographic fallback.";
+  const pending = resolveBuildDesignPlan({
+    ...initial,
+    assets: [],
+    brief: { ...initial.brief, imagery: { needsImages: true, suggestedSubjects: ["Matsal i kvällsljus"] } },
+  })!;
+
+  it("asks for the slot instead of the graphic fallback, also on a follow-up order", () => {
+    for (const inherit of [false, true]) {
+      const prompt = formatVersionDesignPlan(pending, { inherit, currentDecisions: [], openingPhotoSlot: true })!;
+      expect(prompt).toContain(OPENING_PHOTO_SLOT_INSTRUCTION);
+      expect(prompt).toContain(`"${OPENING_PHOTO_SLOT_URL}"`);
+      expect(prompt).not.toContain(FALLBACK_LINE);
+    }
+  });
+
+  it("asks for no slot when the plan requests no opening subject", () => {
+    const { imagery: _imagery, ...withoutImagery } = pending;
+    const prompt = formatVersionDesignPlan(withoutImagery, { inherit: false, currentDecisions: [], openingPhotoSlot: true })!;
+    expect(prompt).not.toContain(OPENING_PHOTO_SLOT_URL);
+    expect(prompt).toBe(formatVersionDesignPlan(withoutImagery, { inherit: false, currentDecisions: [] }));
+  });
+
+  // The flag off (production, local development): the prompt character for character as before.
+  it("keeps the prompt exactly as before without the slot", () => {
+    const before = formatVersionDesignPlan(pending, { inherit: false, currentDecisions: [] })!;
+    expect(formatVersionDesignPlan(pending, { inherit: false, currentDecisions: [], openingPhotoSlot: false })).toBe(before);
+    expect(before.split("\n").slice(0, 7)).toEqual([
+      "## Version-bound design plan",
+      "Explicit customer choices and the locked theme take priority. Preserve supplied facts, route and integration contracts, and the same main action across screen sizes.",
+      "Use the selected composition for layout and visual treatment where the customer leaves choices open. Automatic scaffold variant cues and brief styling suggestions support that composition.",
+      "Where the composition leaves treatment open, choose a focal motif, heading and body contrast, and background, text and accent roles suited to the first viewport and the visitor's task.",
+      "Treat sectionNeeds as scoped design guidance. Use supplied content and available assets, size for text and touch, and support keyboard use and reduced motion. A local React component may use CSS, SVG illustrations, 2D Canvas or Web Audio when the task benefits. Keep browser APIs in a client component and start audio on user action. Follow existing component and dependency contracts.",
+      FALLBACK_LINE,
+      "Keep every exclusion in this plan out of the site unless the customer explicitly asks to restore it.",
+    ]);
+    expect(before).not.toContain(OPENING_PHOTO_SLOT_URL);
+    const inherited = formatVersionDesignPlan(pending, { inherit: true, currentDecisions: [] })!;
+    expect(formatVersionDesignPlan(pending, { inherit: true, currentDecisions: [], openingPhotoSlot: false })).toBe(inherited);
+    expect(inherited).not.toContain(FALLBACK_LINE);
   });
 });
