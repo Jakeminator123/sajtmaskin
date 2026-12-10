@@ -528,3 +528,54 @@ describe("generate-config.mjs concurrency cap (H04)", () => {
     },
   );
 });
+
+// The gateway was OOM-killed at 2 GiB right after the nightly dreaming sweep
+// (03:00 UTC) on 2026-12-01, 12-03 and 12-10. The boot log listed 14 plugins.
+describe("generate-config.mjs memory footprint (2 GiB Render gateway)", () => {
+  type PluginEntry = { enabled?: boolean; config?: { dreaming?: { enabled?: boolean } } };
+  function generatePlugins() {
+    const dir = mkdtempSync(path.join(tmpdir(), "openclaw-plugins-"));
+    sandboxes.push(dir);
+    const configFile = path.join(dir, "openclaw.json");
+    const stdout = execFileSync(process.execPath, [CONFIG_GENERATOR, configFile, dir], {
+      env: { NODE_ENV: "test", OPENCLAW_GATEWAY_TOKEN: "test-token" },
+      stdio: "pipe",
+      encoding: "utf8",
+    });
+    const config = JSON.parse(readFileSync(configFile, "utf8")) as {
+      plugins?: { entries?: Record<string, PluginEntry> };
+    };
+    return { entries: config.plugins?.entries ?? {}, stdout };
+  }
+
+  it("turns off memory-core dreaming but keeps the memory plugin", () => {
+    const { entries, stdout } = generatePlugins();
+    expect(entries["memory-core"]).toEqual({ config: { dreaming: { enabled: false } } });
+    expect(stdout).toContain("dreaming=off");
+  });
+
+  it("disables the bundled plugins no agent or app path uses, and only those", () => {
+    const { entries } = generatePlugins();
+    const disabled = Object.entries(entries)
+      .filter(([, entry]) => entry.enabled === false)
+      .map(([id]) => id)
+      .sort();
+    expect(disabled).toEqual([
+      "browser",
+      "canvas",
+      "cua-computer",
+      "file-transfer",
+      "geolocation",
+      "github",
+      "linux-node",
+      "ollama",
+      "talk-voice",
+      "xai",
+    ]);
+    // Kept: the OpenAI provider, Anthropic for an OPENCLAW_MODEL_* override,
+    // device pairing for the dashboard login, and the memory slot.
+    for (const id of ["openai", "anthropic", "device-pair", "memory-core"]) {
+      expect(entries[id]?.enabled).not.toBe(false);
+    }
+  });
+});
