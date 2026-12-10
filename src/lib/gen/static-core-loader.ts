@@ -112,6 +112,30 @@ function tryLoadFromManifestFile(manifestPath: string, root: string): string | n
   return text;
 }
 
+/**
+ * The manifest's fragments one by one, trimmed exactly as the loader joins them.
+ * Read-only view for the admin prompt atlas; generation keeps using
+ * `getStaticCoreFromWorkspace()`.
+ */
+export function listStaticCoreFragments(
+  root: string = PROJECT_ROOT,
+): { separator: string; fragments: Array<{ path: string; text: string }> } {
+  const parsed = JSON.parse(
+    readFileSync(/* turbopackIgnore: true */ getCoreManifestPath(root), "utf8"),
+  ) as ManifestJson;
+  const rels = Array.isArray(parsed.fragments)
+    ? parsed.fragments.filter((x): x is string => typeof x === "string" && x.length > 0)
+    : [];
+  const fragments = rels.map((rel) => {
+    const fp = safeConfigFragmentPath(rel, root);
+    if (fp === null) throw new Error(`[sajtmaskin] Invalid fragment path in manifest: ${rel}`);
+    const text = readFileSync(/* turbopackIgnore: true */ fp, "utf8").replace(/^\uFEFF/, "").trimEnd();
+    return { path: `config/${rel.replace(/\\/g, "/")}`, text };
+  });
+  const separator = typeof parsed.fragmentSeparator === "string" ? parsed.fragmentSeparator : "\n\n";
+  return { separator, fragments };
+}
+
 /** Explicit roots let offline validation use the same loader on isolated fixtures. */
 export function getStaticCoreFromWorkspace(root: string = PROJECT_ROOT): string {
   const fromCore = tryLoadFromManifestFile(getCoreManifestPath(root), root);
