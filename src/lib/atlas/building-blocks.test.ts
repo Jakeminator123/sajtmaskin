@@ -2,12 +2,15 @@ import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 
+import { listDossiers } from "@/../scripts/dossiers/check-verification-freshness.mjs";
+import { acceptanceCatalog } from "@/../scripts/dossiers/list-acceptance-matrix.mjs";
+import { ACCEPTANCE_MOUNT_BY_DOSSIER_ID } from "@/lib/gen/dossiers/acceptance-mounts";
 import { buildDossierAcceptanceProject } from "@/lib/gen/dossiers/acceptance-project";
 import {
   BUILDING_BLOCK_COMMANDS,
   PROOF_STATE_LABEL,
+  UNRESOLVED_PROOF_DETAIL,
   buildBuildingBlockAtlas,
-  projectShowsBlock,
   resolveBuildingBlockProofs,
 } from "./building-blocks";
 
@@ -83,6 +86,17 @@ describe("buildBuildingBlockAtlas", () => {
     expect(atlas.counts.unverified).toBe(atlas.blocks.filter((block) => block.proof.state === "unverified").length);
   });
 
+  it("varje block får sitt utfall ur färskhetskontrollen, inte ur en reserv", () => {
+    // Ett nytt utfall eller ett block som kontrollen inte läser fäller den här raden.
+    for (const block of atlas.blocks) {
+      expect(block.proof.detail, block.id).not.toBe(UNRESOLVED_PROOF_DETAIL);
+      expect(block.proof.detail, block.id).not.toMatch(/^Okänt utfall/);
+    }
+    expect(listDossiers(ROOT).map(({ id }: { id: string }) => id).sort()).toEqual(
+      atlas.blocks.map(({ id }) => id).sort(),
+    );
+  });
+
   it("block med samma förmåga utesluter varandra åt båda håll, och ett av dem är standard", () => {
     for (const block of atlas.blocks) {
       for (const other of block.relations.excludes) {
@@ -95,10 +109,15 @@ describe("buildBuildingBlockAtlas", () => {
         expect(block.selection.markers).toContain(block.id);
       } else {
         expect(block.selection.markers).toEqual([]);
+        expect(block.selection.weakMarkers).toEqual([]);
       }
     }
     expect(byId.get("supabase-auth")?.relations.excludes).toEqual(["clerk-auth"]);
-    expect(byId.get("supabase-auth")?.selection.markers).toContain("supabase");
+    // Väljaren godtar inte ett bart «supabase» som inloggningsval (select.ts), men «clerk» räcker.
+    expect(byId.get("supabase-auth")?.selection.markers).toContain("supabase-auth");
+    expect(byId.get("supabase-auth")?.selection.markers).not.toContain("supabase");
+    expect(byId.get("supabase-auth")?.selection.weakMarkers).toEqual(["supabase"]);
+    expect(byId.get("clerk-auth")?.selection.markers).toContain("clerk");
   });
 
   it("delade filer gäller åt båda håll, och syskon under samma förmåga räknas inte som krock", () => {
@@ -124,39 +143,28 @@ describe("buildBuildingBlockAtlas", () => {
     expect(byId.get("calcom-booking")?.selection.policy?.requiresExplicitAsk).toBe(true);
   });
 
-  it("CI-raden följer filerna: block utan filer byggs inte, block med filer får provkommandot", () => {
+  it("CI-raden följer acceptansprovets matris och provsidor", () => {
+    const matrix = new Set(acceptanceCatalog(ROOT).map(({ id }: { id: string }) => id));
+    expect(matrix.size).toBeGreaterThan(0);
     for (const block of atlas.blocks) {
       const commands = block.commands.map(({ command }) => command).join("\n");
-      expect(block.ci.keylessBuild, block.id).toBe(block.files.length > 0);
-      if (block.files.length) {
+      expect(block.ci.keylessBuild, block.id).toBe(matrix.has(block.id));
+      expect(block.ci.acceptancePage, block.id).toBe(Object.hasOwn(ACCEPTANCE_MOUNT_BY_DOSSIER_ID, block.id));
+      if (block.ci.keylessBuild) {
         expect(commands).toContain(`npm run dossiers:acceptance:materialize -- --id=${block.id} --out=`);
       } else {
-        expect(block.ci.usedOnPage).toBe(false);
+        expect(block.files).toEqual([]);
+        expect(block.ci.acceptancePage, block.id).toBe(false);
         expect(commands).toContain("npm run dossiers:validate-all");
       }
-      expect(block.ci.usedOnPage, block.id).not.toBeNull();
       expect(commands).toContain(`npm run dossiers:check-freshness -- --content-hash ${block.id}`);
       expect(commands.includes("provider-live.yml"), block.id).toBe(block.ci.liveProbe);
     }
-    // Monterad på en egen provsida i acceptance-project.ts.
-    expect(byId.get("record-csv-export")?.ci.usedOnPage).toBe(true);
-  });
-});
-
-describe("projectShowsBlock", () => {
-  const entry = {
-    exposes: [{ name: "Widget", type: "component" as const, import: "@/components/widget" }],
-    files: [{ path: "components/widget.tsx", role: "client" as const }],
-  };
-  it("räknar en sida eller layout som importerar blocket", () => {
-    expect(projectShowsBlock([{ path: "app/page.tsx", content: 'import { Widget } from "@/components/widget";' }], entry)).toBe(true);
-    expect(projectShowsBlock([{ path: "app/layout.tsx", content: "import { Widget } from '@/components/widget';" }], entry)).toBe(true);
-  });
-  it("räknar inte blockets egen fil, en vanlig komponent eller ett block utan publika delar", () => {
-    expect(projectShowsBlock([{ path: "components/widget.tsx", content: '"@/components/widget"' }], entry)).toBe(false);
-    expect(projectShowsBlock([{ path: "components/hero.tsx", content: 'import "@/components/widget";' }], entry)).toBe(false);
-    expect(projectShowsBlock([{ path: "app/page.tsx", content: "export default function Page() {}" }], entry)).toBe(false);
-    expect(projectShowsBlock([{ path: "app/page.tsx", content: '"@/components/widget"' }], { ...entry, exposes: [] })).toBe(false);
+    // #2133: varje block med filer har en provsida eller ett skäl.
+    for (const block of atlas.blocks.filter(({ ci }) => ci.keylessBuild)) {
+      expect(block.ci.acceptancePage || block.ci.unmountedReason !== null, block.id).toBe(true);
+    }
+    expect(byId.get("record-csv-export")?.ci.acceptancePage).toBe(true);
   });
 });
 

@@ -3,29 +3,30 @@
  *
  * Läser allt nerifrån, som promptatlasen: manifesten genom registret,
  * reglerna i `config/capability-policy.json`, ordlistan, mallarnas tillval,
- * bevisposterna i `data/dossiers/_evidence/` och färskhetsregeln i
- * `config/dossier-verification-policy.json`. Statusen räknas av samma kod som
- * `npm run dossiers:check-freshness`. Vyn har ingen egen kopia av fakta: ett
- * nytt block i katalogen syns här utan ändring.
+ * väljarens markörer, acceptansprovets sidor och matris, bevisposterna i
+ * `data/dossiers/_evidence/` och färskhetsregeln i
+ * `config/dossier-verification-policy.json`. Statusen räknas av samma kod och
+ * på samma indata som `npm run dossiers:check-freshness`. Vyn har ingen egen
+ * kopia av fakta: ett nytt block i katalogen syns här utan ändring.
  */
-import { readFileSync } from "node:fs";
-import { join, resolve } from "node:path";
+import { resolve } from "node:path";
 
 import verificationPolicy from "@/../config/dossier-verification-policy.json";
-import { evaluateVerificationFreshness } from "@/../scripts/dossiers/check-verification-freshness.mjs";
-import { PROVIDER_LIVE_DOSSIERS } from "@/../scripts/dossiers/provider-live.mjs";
 import {
-  computeDossierContentHashFromDir,
-  readEvidenceRecord,
-} from "@/../scripts/dossiers/verification-evidence.mjs";
+  evaluateVerificationFreshness,
+  listDossiers,
+} from "@/../scripts/dossiers/check-verification-freshness.mjs";
+import { acceptanceCatalog } from "@/../scripts/dossiers/list-acceptance-matrix.mjs";
+import { PROVIDER_LIVE_DOSSIERS } from "@/../scripts/dossiers/provider-live.mjs";
 import { getCapabilityPolicy } from "@/lib/builder/customer-intent-capabilities";
 import { resolveDossierGroup } from "@/lib/builder/dossier-groups";
 import { CAPABILITY_VOCABULARY } from "@/lib/builder/follow-up-capability-vocabulary";
 import { INFERRED_CAPABILITY_DOSSIER_BRIDGE } from "@/lib/gen/capability-dossier-bridge";
-import { buildDossierAcceptanceProject } from "@/lib/gen/dossiers/acceptance-project";
+import { ACCEPTANCE_MOUNT_BY_DOSSIER_ID, ACCEPTANCE_UNMOUNTED_DOSSIERS } from "@/lib/gen/dossiers/acceptance-mounts";
 import { getF2MutedIntegrationCapabilities } from "@/lib/gen/dossiers/f2-mute";
 import { dossierOutputPathIdentity, resolveDossierFilePath } from "@/lib/gen/dossiers/output-path";
-import { getAllDossiers, getDossierFileContent } from "@/lib/gen/dossiers/registry";
+import { findDossierPoolOutputConflicts, getAllDossiers, getDossierFileContent } from "@/lib/gen/dossiers/registry";
+import { collectDossierMarkers, matchesRelevanceKeyword } from "@/lib/gen/dossiers/select";
 import { dossierRequiresF3, type DossierEntry } from "@/lib/gen/dossiers/types";
 import { getVariantsForScaffold } from "@/lib/gen/scaffold-variants/registry";
 import { getAllScaffolds } from "@/lib/gen/scaffolds/registry";
@@ -90,8 +91,10 @@ export interface BuildingBlockRow {
   buildsInIntegrations: boolean;
   selection: {
     isDefault: boolean;
-    /** Ord, leverantör och id som väljer blocket före förmågans standardblock. */
+    /** Ord, leverantör och id som ensamma väljer blocket före ett syskon (`select.ts`). */
     markers: string[];
+    /** Markörer som väljaren inte godtar ensamma, till exempel en leverantör utan sammanhang. */
+    weakMarkers: string[];
     policy: {
       whenToUse: string;
       notWhen: string[];
@@ -117,13 +120,12 @@ export interface BuildingBlockRow {
   };
   proof: BuildingBlockProof;
   ci: {
-    /** Med i den nyckellösa matrisen i «Dossier acceptance» (block med filer). */
+    /** Med i den nyckellösa matrisen i «Dossier acceptance» (`list-acceptance-matrix.mjs`). */
     keylessBuild: boolean;
-    /**
-     * Provprojektet visar blocket på en sida eller i en layout. `null` när
-     * provprojektet inte gick att skriva.
-     */
-    usedOnPage: boolean | null;
+    /** Har en provsida i `acceptance-mounts.ts`. */
+    acceptancePage: boolean;
+    /** Skälet i `ACCEPTANCE_UNMOUNTED_DOSSIERS` när blocket medvetet saknar provsida. */
+    unmountedReason: string | null;
     /** Med i «Provider live» med Sajtmaskins testkonton. */
     liveProbe: boolean;
   };
@@ -174,31 +176,49 @@ export function resolveBuildingBlockProofs({
 }): Map<string, Omit<BuildingBlockProof, "lastVerified" | "evidence">> {
   const result = evaluateVerificationFreshness({ dossiers, policy, now }) as Record<string, FreshnessRow[]>;
   const out = new Map<string, Omit<BuildingBlockProof, "lastVerified" | "evidence">>();
-  const put = (rows: FreshnessRow[], state: BuildingBlockProofState, detail: (row: FreshnessRow) => string) => {
-    for (const row of rows) out.set(row.id, { state, label: PROOF_STATE_LABEL[state], detail: detail(row) });
-  };
-  put(result.current, "current", (row) => `Bevisposten stämmer med dagens innehåll, ${row.daysRemaining} dagar kvar.`);
-  put(result.warnings, "due-soon", (row) => `Bevisposten stämmer, men bara ${row.daysRemaining} dagar kvar.`);
-  put(result.stale, "stale", (row) => `Provet är ${row.ageDays} dagar gammalt. Gör om det.`);
-  put(result.changed, "changed", () => "Manifest, instruktion eller fil har ändrats efter provet. Gör om det.");
-  put(result.invalid, "invalid", (row) =>
-    [INVALID_REASON[row.reason ?? ""] ?? "Bevisposten är ogiltig.", ...(row.problems ?? [])].join(" "),
-  );
-  put(result.future, "invalid", () => "lastVerified ligger i framtiden.");
-  put(result.unverified, "unverified", () => "Manifestet säger obekräftat. Datumet i manifestet är inget bevis.");
+  for (const [bucket, rows] of Object.entries(result)) {
+    const known = FRESHNESS_BUCKETS[bucket];
+    for (const row of rows ?? []) {
+      // Ett nytt utfall i färskhetskontrollen visas som ogiltigt med sitt namn
+      // tills vyn har en etikett för det; det tystnar aldrig.
+      const state = known?.state ?? "invalid";
+      const detail = known ? known.detail(row) : `Okänt utfall «${bucket}» i färskhetskontrollen.`;
+      out.set(row.id, { state, label: PROOF_STATE_LABEL[state], detail });
+    }
+  }
   return out;
 }
 
+/** Hinkarna i `evaluateVerificationFreshness` och hur vyn säger dem. */
+const FRESHNESS_BUCKETS: Record<
+  string,
+  { state: BuildingBlockProofState; detail: (row: FreshnessRow) => string } | undefined
+> = {
+  current: {
+    state: "current",
+    detail: (row) => `Bevisposten stämmer med dagens innehåll, ${row.daysRemaining} dagar kvar.`,
+  },
+  warnings: { state: "due-soon", detail: (row) => `Bevisposten stämmer, men bara ${row.daysRemaining} dagar kvar.` },
+  stale: { state: "stale", detail: (row) => `Provet är ${row.ageDays} dagar gammalt. Gör om det.` },
+  changed: { state: "changed", detail: () => "Manifest, instruktion eller fil har ändrats efter provet. Gör om det." },
+  invalid: {
+    state: "invalid",
+    detail: (row) => [INVALID_REASON[row.reason ?? ""] ?? "Bevisposten är ogiltig.", ...(row.problems ?? [])].join(" "),
+  },
+  future: { state: "invalid", detail: () => "lastVerified ligger i framtiden." },
+  unverified: {
+    state: "unverified",
+    detail: () => "Manifestet säger obekräftat. Datumet i manifestet är inget bevis.",
+  },
+};
+
+/** Visas när färskhetskontrollen inte gav blocket något utfall. */
+export const UNRESOLVED_PROOF_DETAIL = "Färskhetskontrollen gav inget utfall för blocket.";
+
 function repoRoot(): string {
-  return resolve(process.cwd());
-}
-
-function dossierDir(entry: Pick<DossierEntry, "class" | "id">): string {
-  return join(repoRoot(), "data", "dossiers", entry.class, entry.id);
-}
-
-function readRawManifest(entry: Pick<DossierEntry, "class" | "id">): Record<string, unknown> {
-  return JSON.parse(readFileSync(join(dossierDir(entry), "manifest.json"), "utf8")) as Record<string, unknown>;
+  // Samma rot som registret läser. turbopackIgnore: filerna är redan
+  // force-inkluderade i next.config.ts, bundlern ska inte skanna repot.
+  return resolve(/* turbopackIgnore: true */ process.cwd());
 }
 
 function toEvidence(record: unknown): BuildingBlockEvidence | null {
@@ -233,17 +253,36 @@ function optionalInScaffolds(id: string): string[] {
   return places;
 }
 
+type FileLink = { output: string; with: string[] };
+
+function addLink(map: Map<string, FileLink[]>, id: string, link: FileLink) {
+  const list = map.get(id) ?? [];
+  list.push(link);
+  map.set(id, list);
+}
+
 /**
- * Filer som flera block lägger på samma plats i kundens projekt. Samma
- * innehåll delas; olika innehåll krockar, men bara mellan olika förmågor,
- * eftersom syskon under samma förmåga aldrig väljs tillsammans (samma regel
- * som `findDossierPoolOutputConflicts`).
+ * Filer som flera block lägger på samma plats i kundens projekt. Krockarna
+ * kommer från `findDossierPoolOutputConflicts`, samma regel som registret
+ * använder: bara mellan olika förmågor, eftersom syskon under samma förmåga
+ * aldrig väljs tillsammans. Delad är en fil med samma sökväg och samma innehåll.
  */
 function fileOverlaps(entries: DossierEntry[]) {
-  const claims = new Map<
-    string,
-    Array<{ id: string; capability: string; output: string; content: string | null }>
-  >();
+  const shared = new Map<string, FileLink[]>();
+  const conflicting = new Map<string, FileLink[]>();
+  for (const conflict of findDossierPoolOutputConflicts(entries)) {
+    for (const claim of conflict.claims) {
+      const others = conflict.claims
+        .filter(
+          (other) =>
+            other.dossierId !== claim.dossierId &&
+            other.capability.toLowerCase() !== claim.capability.toLowerCase(),
+        )
+        .map((other) => other.dossierId);
+      if (others.length) addLink(conflicting, claim.dossierId, { output: conflict.outputPath, with: [...new Set(others)] });
+    }
+  }
+  const claims = new Map<string, Array<{ id: string; output: string; content: string | null }>>();
   for (const entry of entries) {
     for (const file of entry.files ?? []) {
       let output: string;
@@ -254,84 +293,44 @@ function fileOverlaps(entries: DossierEntry[]) {
       }
       const identity = dossierOutputPathIdentity(output);
       const list = claims.get(identity) ?? [];
-      list.push({
-        id: entry.id,
-        capability: entry.capability,
-        output,
-        content: getDossierFileContent(entry.class, entry.id, file.path),
-      });
+      list.push({ id: entry.id, output, content: getDossierFileContent(entry.class, entry.id, file.path) });
       claims.set(identity, list);
     }
   }
-  const shared = new Map<string, Array<{ output: string; with: string[] }>>();
-  const conflicting = new Map<string, Array<{ output: string; with: string[] }>>();
   for (const list of claims.values()) {
-    if (new Set(list.map((claim) => claim.id)).size < 2) continue;
     for (const claim of list) {
-      const others = list.filter((other) => other.id !== claim.id);
-      const same = others.filter((other) => other.content !== null && other.content === claim.content);
-      const differ = others.filter((other) => !same.includes(other) && other.capability !== claim.capability);
-      if (same.length) {
-        (shared.get(claim.id) ?? shared.set(claim.id, []).get(claim.id)!).push({
-          output: claim.output,
-          with: same.map((other) => other.id),
-        });
-      }
-      if (differ.length) {
-        (conflicting.get(claim.id) ?? conflicting.set(claim.id, []).get(claim.id)!).push({
-          output: claim.output,
-          with: differ.map((other) => other.id),
-        });
-      }
+      const same = list.filter(
+        (other) =>
+          other.id !== claim.id &&
+          other.output === claim.output &&
+          other.content !== null &&
+          other.content === claim.content,
+      );
+      if (same.length) addLink(shared, claim.id, { output: claim.output, with: same.map((other) => other.id) });
     }
   }
   return { shared, conflicting };
 }
 
 /**
- * Importerar en sida eller layout i projektet blockets publika delar, utanför
- * blockets egna filer? Då visas blocket, inte bara byggs.
+ * Väljarens egna markörer (`collectDossierMarkers`), delade efter om
+ * `matchesRelevanceKeyword` godtar markören ensam. Vyn upprepar inte väljarens
+ * undantag, den frågar väljaren.
  */
-export function projectShowsBlock(
-  files: ReadonlyArray<{ path: string; content: string }>,
-  entry: Pick<DossierEntry, "exposes" | "files">,
-): boolean {
-  const imports = [...new Set((entry.exposes ?? []).map((item) => item.import))];
-  if (!imports.length) return false;
-  const ownOutputs = new Set(
-    (entry.files ?? []).flatMap((file) => {
-      try {
-        return [dossierOutputPathIdentity(resolveDossierFilePath(file.path).outputPath)];
-      } catch {
-        return [];
-      }
-    }),
-  );
-  return files.some(
-    (file) =>
-      /(^|\/)(page|layout)\.[jt]sx?$/.test(file.path) &&
-      !ownOutputs.has(dossierOutputPathIdentity(file.path)) &&
-      imports.some((path) => file.content.includes(`"${path}"`) || file.content.includes(`'${path}'`)),
-  );
-}
-
-/**
- * Provprojektet som `dossier-acceptance.yml` bygger, inte en lista här. `null`
- * när projektet inte går att skriva; då är CI-bygget rött för blocket.
- */
-function acceptanceProjectShowsBlock(entry: DossierEntry): boolean | null {
-  try {
-    return projectShowsBlock(buildDossierAcceptanceProject(entry.id).files, entry);
-  } catch {
-    return null;
+function selectionMarkers(entry: DossierEntry): { markers: string[]; weakMarkers: string[] } {
+  const markers: string[] = [];
+  const weakMarkers: string[] = [];
+  for (const marker of collectDossierMarkers(entry)) {
+    (matchesRelevanceKeyword(entry, marker) ? markers : weakMarkers).push(marker);
   }
+  return { markers, weakMarkers };
 }
 
 const MATERIALIZE_DIR = "../byggblocksprov";
 
-function blockCommands(entry: DossierEntry, liveProbe: boolean): BuildingBlockCommand[] {
+function blockCommands(entry: DossierEntry, keylessBuild: boolean, liveProbe: boolean): BuildingBlockCommand[] {
   const commands: BuildingBlockCommand[] = [];
-  if ((entry.files ?? []).length > 0) {
+  if (keylessBuild) {
     const out = `${MATERIALIZE_DIR}/${entry.id}`;
     commands.push(
       {
@@ -355,7 +354,7 @@ function blockCommands(entry: DossierEntry, liveProbe: boolean): BuildingBlockCo
   });
   if (liveProbe) {
     commands.push({
-      label: "Liveprov med testkonton (hela gruppen, bara från preview eller master, Jakobs beslut)",
+      label: "Liveprov med testkonton för hela gruppen. Körs bara från preview eller master",
       command: "gh workflow run provider-live.yml --ref preview",
     });
   }
@@ -388,25 +387,11 @@ export function buildBuildingBlockAtlas({ fresh = false, now }: { fresh?: boolea
     warningWindowDays: verificationPolicy.warningWindowDays,
   };
   const root = repoRoot();
-  const evidenceById = new Map<string, unknown>();
-  const proofs = resolveBuildingBlockProofs({
-    policy,
-    now,
-    dossiers: entries.map((entry) => {
-      const manifest = readRawManifest(entry);
-      const { record, error } = readEvidenceRecord(root, entry.id) as { record: unknown; error?: string };
-      evidenceById.set(entry.id, record);
-      return {
-        id: entry.id,
-        class: entry.class,
-        lastVerified: manifest.lastVerified,
-        verificationStatus: manifest.verificationStatus,
-        evidence: record,
-        ...(error ? { evidenceError: error } : {}),
-        contentHash: computeDossierContentHashFromDir(dossierDir(entry), manifest),
-      };
-    }),
-  });
+  // Samma indata som `npm run dossiers:check-freshness`: manifest, bevispost och innehållshash.
+  const freshnessInput = listDossiers(root) as FreshnessInput[];
+  const evidenceById = new Map(freshnessInput.map((input) => [input.id, input.evidence]));
+  const proofs = resolveBuildingBlockProofs({ policy, now, dossiers: freshnessInput });
+  const matrix = new Set(acceptanceCatalog(root).map((item: { id: string }) => item.id));
   const capabilityPolicy = getCapabilityPolicy();
   const ruleText = new Map(capabilityPolicy.projectRules.map((rule) => [rule.id, rule.text]));
   const muted = getF2MutedIntegrationCapabilities();
@@ -421,11 +406,12 @@ export function buildBuildingBlockAtlas({ fresh = false, now }: { fresh?: boolea
       const proof = proofs.get(entry.id) ?? {
         state: "invalid" as const,
         label: PROOF_STATE_LABEL.invalid,
-        detail: "Statusen kunde inte räknas ut.",
+        detail: UNRESOLVED_PROOF_DETAIL,
       };
       const siblings = entries.filter((other) => other.id !== entry.id && other.capability === entry.capability);
       const providers = (entry.providers ?? []).map((provider) => provider.toLowerCase());
-      const keylessBuild = (entry.files ?? []).length > 0;
+      const keylessBuild = matrix.has(entry.id);
+      const { markers, weakMarkers } = siblings.length ? selectionMarkers(entry) : { markers: [], weakMarkers: [] };
       return {
         id: entry.id,
         label: entry.label,
@@ -448,9 +434,8 @@ export function buildBuildingBlockAtlas({ fresh = false, now }: { fresh?: boolea
         buildsInIntegrations: dossierRequiresF3(entry) || muted.has(entry.capability),
         selection: {
           isDefault: entry.defaultForCapability,
-          markers: siblings.length
-            ? [...new Set([entry.id, ...(entry.relevanceKeywords ?? []), ...(entry.providers ?? [])])]
-            : [],
+          markers,
+          weakMarkers,
           policy: policyEntry
             ? {
                 whenToUse: policyEntry.whenToUse,
@@ -499,10 +484,11 @@ export function buildBuildingBlockAtlas({ fresh = false, now }: { fresh?: boolea
         },
         ci: {
           keylessBuild,
-          usedOnPage: keylessBuild ? acceptanceProjectShowsBlock(entry) : false,
+          acceptancePage: Object.hasOwn(ACCEPTANCE_MOUNT_BY_DOSSIER_ID, entry.id),
+          unmountedReason: ACCEPTANCE_UNMOUNTED_DOSSIERS[entry.id] ?? null,
           liveProbe: live.has(entry.id),
         },
-        commands: blockCommands(entry, live.has(entry.id)),
+        commands: blockCommands(entry, keylessBuild, live.has(entry.id)),
       };
     })
     .sort((a, b) => (a.kind === b.kind ? a.label.localeCompare(b.label, "sv") : a.kind === "hard" ? -1 : 1));

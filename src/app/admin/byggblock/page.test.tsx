@@ -22,6 +22,9 @@ describe("/admin/byggblock", () => {
     expect(html).toContain("Inte bekräftat");
     expect(html).toContain("Så väljs det");
     expect(html).toContain("Utesluter (samma förmåga, ett block per bygge)");
+    expect(html).toContain("Räcker inte ensamt");
+    expect(html).toContain("Provet använder blocket på en riktig sida, i demoläge.");
+    expect(html).not.toContain("Saknar provsida");
     expect(html).toContain("npm run dossiers:acceptance:materialize -- --id=calcom-booking --out=");
     expect(html).toContain("npm run dossiers:check-freshness");
   });

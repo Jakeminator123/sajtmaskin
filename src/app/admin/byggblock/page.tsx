@@ -129,14 +129,25 @@ function Selection({ block }: { block: BuildingBlockRow }) {
       )}
       {selection.suggestedByAlina && <p>Alina föreslår blocket i rosa byggaren.</p>}
       {noWords && <p>Ingen ordlista leder hit. Blocket kommer bara från en modells val ur katalogen eller ett klick.</p>}
-      {block.relations.excludes.length > 0 &&
-        (selection.isDefault ? (
-          <p>Standardblock för förmågan.</p>
-        ) : (
+      {block.relations.excludes.length > 0 && (
+        <>
           <p>
-            Väljs före standardblocket när texten nämner: <List items={selection.markers} />
+            {selection.isDefault
+              ? "Standardblock för förmågan. Väljs när texten inte pekar ut ett syskon."
+              : "Väljs i stället för standardblocket när texten pekar ut det."}
           </p>
-        ))}
+          {selection.markers.length > 0 && (
+            <p>
+              Ord som pekar ut blocket: <List items={selection.markers} />
+            </p>
+          )}
+          {selection.weakMarkers.length > 0 && (
+            <p>
+              Räcker inte ensamt: <List items={selection.weakMarkers} />
+            </p>
+          )}
+        </>
+      )}
     </Section>
   );
 }
@@ -204,15 +215,14 @@ function Proof({ block }: { block: BuildingBlockRow }) {
       )}
       <ul className="list-disc pl-4">
         <li>{ci.keylessBuild ? "Byggs utan nycklar i CI-provet «Dossier acceptance»." : "Ingår inte i CI-bygget: blocket har inga filer."}</li>
-        {ci.keylessBuild && (
-          <li className={ci.usedOnPage === null ? "text-destructive" : undefined}>
-            {ci.usedOnPage === null
-              ? "Provprojektet gick inte att skriva. Kör första kommandot nedan för att se felet."
-              : ci.usedOnPage
-                ? "Provprojektet visar blocket på en sida."
-                : "Provprojektet bygger filerna men visar dem inte på någon sida."}
-          </li>
-        )}
+        {ci.keylessBuild &&
+          (ci.acceptancePage ? (
+            <li>Provet använder blocket på en riktig sida{block.kind === "hard" ? ", i demoläge" : ""}.</li>
+          ) : ci.unmountedReason ? (
+            <li>Provet bygger filerna men visar dem inte på någon sida: {ci.unmountedReason}</li>
+          ) : (
+            <li className="text-destructive">Saknar provsida i acceptance-mounts.ts.</li>
+          ))}
         {ci.liveProbe && <li>Ingår i liveprovet «Provider live» med Sajtmaskins testkonton.</li>}
       </ul>
     </Section>
