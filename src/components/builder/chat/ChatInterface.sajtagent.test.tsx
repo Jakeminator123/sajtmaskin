@@ -59,6 +59,7 @@ import { BUILDER_VIDEO_DRAFT_EVENT, prepareGeneratedVideoInBuilder, type Builder
 import { useComposerMode } from "@/lib/builder/use-composer-mode";
 import { useOpenClawStore } from "@/lib/openclaw/openclaw-store";
 import { INSPECT_CAPTURE_EVENT } from "@/lib/builder/inspect-events";
+import { FOCUS_POINT_MARKER } from "@/lib/builder/focus-point-prompt";
 import { toAIElementsFormat } from "@/lib/builder/message-adapter";
 import { getLatestPendingReply } from "./tooling/pending-replies";
 import {
@@ -1779,6 +1780,11 @@ it.each(["Fråga", "Auto"])("sends a completed captured image as an owned read-o
   expect(uploadZone.snapshot?.files).toEqual([]);
   await typeAndSend("Vad tycker du om texten?");
   expect(agent.send).toHaveBeenCalledTimes(2);
+  // F5: markeringen följer med en gång. Byggmotorns tillägg ligger inte i
+  // Alinas text, och nästa fråga skickar inte samma markering igen.
+  const [firstText] = vi.mocked(agent.send).mock.calls[0]!;
+  expect(firstText).not.toContain(FOCUS_POINT_MARKER);
+  expect(vi.mocked(agent.send).mock.calls[1]![1]?.readTask).toBeUndefined();
 });
 
 it("ger Alina markeringens element och källfil, men inte bildens pixlar som text", async () => {

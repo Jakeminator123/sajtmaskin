@@ -19,6 +19,7 @@ vi.mock("@/lib/observability/llm-usage", () => ({ recordLlmUsage: vi.fn() }));
 import { recordLlmUsage } from "@/lib/observability/llm-usage";
 import { answerOpenClawReadTask } from "./read-task";
 import { resolveOpenClawReadTask } from "./read-task-input";
+import { FOCUS_POINT_MARKER } from "@/lib/builder/focus-point-prompt";
 const request = new Request("https://example.com/api/openclaw/chat");
 afterEach(() => vi.resetAllMocks());
 
@@ -388,8 +389,9 @@ describe("markerat element i förhandsvisningen (ALINAPEK)", () => {
   const textOf = (payload: { input: Array<{ content: Array<{ type: string; text?: string }> }> }) =>
     payload.input.at(-1)!.content[0].text!;
   const blockOf = (text: string) => text.slice(text.indexOf("[MARKERAT ELEMENT]"), text.indexOf("[/MARKERAT ELEMENT]") + "[/MARKERAT ELEMENT]".length);
-  // Uppmätt med citattecken i alla fält (2026-12-10, efter rensningen av styrtecken).
-  const WORST_CASE = 13_457;
+  // Uppmätt med citattecken i alla fält (2026-12-10, efter rensningen av
+  // styrtecken och utan adress- och sammanfattningsrader i blocket).
+  const WORST_CASE = 12_300;
 
   it("ger Alina selektor, text, närmaste rubrik och källfil med rad i ett avgränsat block", async () => {
     const { response, payload } = await ask({ focusPoints: [point()] });
@@ -404,6 +406,37 @@ describe("markerat element i förhandsvisningen (ALINAPEK)", () => {
     expect(block).toContain("  - Källfil: app/page.tsx:14");
     expect(payload.input.at(-1).content).toContainEqual({ type: "input_image", image_url: imageUrl, detail: "auto" });
     expect(payload.tools).toBeUndefined();
+  });
+
+  // F5 (Jakob 2026-12-10): Alina läser inte markeringen dubbelt.
+  it("ger varje uppgift om markeringen, adressen, sidan och temat exakt en gång, och bilden en gång", async () => {
+    logIn();
+    const demoUrl = "https://preview.example/chat_1";
+    getVersion.mockResolvedValue({ version: { id: "version-own", files_revision: "rev" } });
+    buildContext.mockResolvedValue({ codeContextMode: "manifest", content: [
+      "[BUILDER-KONTEXT]", `Demo-URL: ${demoUrl}`, "Öppen sida i förhandsvisningen: /om-oss",
+      "Valt tema i Byggval (gäller nästa bygge): Skogsgrön", "[/BUILDER-KONTEXT]",
+    ].join("\n") });
+    getMediaLibraryItemById.mockResolvedValue({ blob_url: imageUrl, mime_type: "image/png" });
+    create.mockResolvedValue({ output_text: "Rubriken." });
+    const response = await answerOpenClawReadTask(request, {
+      attachmentIds: [42, 42],
+      focusPoints: [{ ...point({ text: "Boka bord", nearestHeading: "Meny", ariaLabel: "Boka" }),
+        pointSummary: 'Bridge: <h1> vid 50%/40% "Boka bord"' }],
+    }, "Vilket element är det här?", { context: { page: "builder", chatId: "chat-own", activeVersionId: "version-own" } });
+    expect(response.status).toBe(200);
+    const [payload] = create.mock.calls[0]!;
+    const text = textOf(payload);
+    const once = (fact: string) => expect(text.split(fact), fact).toHaveLength(2);
+    for (const fact of ["main > section.hero > h1:nth-of-type(1)", "Boka bord", "Meny", "app/page.tsx:14", ".hero-title.text-4xl",
+      demoUrl, "/om-oss", "Skogsgrön", "[MARKERAT ELEMENT]"]) once(fact);
+    expect(text).not.toContain("Sammanfattning");
+    expect(text).not.toContain(FOCUS_POINT_MARKER);
+    // Byggmotorns tillägg följer inte med: frågan står som kunden skrev den.
+    expect(text.startsWith("Vilket element är det här?\n\n[MARKERAT ELEMENT]\n")).toBe(true);
+    expect(payload.input.at(-1).content.filter((part: { type: string }) => part.type === "input_image")).toEqual([
+      { type: "input_image", image_url: imageUrl, detail: "auto" },
+    ]);
   });
 
   it("lämnar meddelandet oförändrat utan markering", async () => {
@@ -501,14 +534,13 @@ describe("markerat element i förhandsvisningen (ALINAPEK)", () => {
     expect(block).not.toMatch(/[\r\u0085\u2028\u2029\u200b\u2060\ufeff\u0000-\u0009\u000b-\u001f]/u);
     expect(block).not.toContain("\\u");
     for (const line of block.split("\n")) {
-      expect(["[MARKERAT ELEMENT]", "Kunden har markerat", "Källa: ", "- Punkt ", "  - ", "[/MARKERAT ELEMENT]"]
+      expect(["[MARKERAT ELEMENT]", "Kunden har markerat", "- Punkt ", "  - ", "[/MARKERAT ELEMENT]"]
         .some((start) => line.startsWith(start)), line).toBe(true);
     }
-    for (const label of ["Sammanfattning", "Slutlig capture-URL", "CSS-selector", "Närmaste rubrik", "Träff-text", "Aria-label", "href", "Källfil"]) {
+    for (const label of ["Slutlig capture-URL", "CSS-selector", "Närmaste rubrik", "Träff-text", "Aria-label", "href", "Källfil"]) {
       expect(block).toContain(`  - ${label}: ${clean}`);
     }
     expect(block).toContain(`  - DOM-träff: <${clean}> #${clean} .a.b.c`);
-    expect(block).toContain(`Källa: ${clean}`);
     expect(JSON.parse(block.split("\n").find((line) => line.startsWith("  - SVG-träff: "))!.slice("  - SVG-träff: ".length)))
       .toEqual({ selector: `svg${clean}`, name: clean, text: clean, sourcePath: null });
   });
