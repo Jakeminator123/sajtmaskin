@@ -10,7 +10,6 @@ import type { QualityGateCheckResult } from "../preview-quality-gate";
 import * as steps from "./gate-steps";
 import {
   BACKGROUND_TYPECHECK_BUDGET_MS,
-  BACKGROUND_TYPECHECK_WRITE_MARGIN_MS,
   runBackgroundDesignTypecheck,
 } from "./background-typecheck";
 
@@ -104,8 +103,10 @@ describe("runBackgroundDesignTypecheck", () => {
   it("lämnar marginal före kedjans deadline så raden hinner skrivas", async () => {
     laneReturns([typecheck(true, "")]);
     await run({ verifyDeadlineEpochMs: NOW + 60_000 });
+    // Literal 10 s, not the constant: a test that reads the constant passes for
+    // any margin, zero included (granskningen av #2114, N8).
     expect(steps.evaluateVersionGateSnapshot).toHaveBeenCalledWith(expect.objectContaining({
-      verifyDeadlineEpochMs: NOW + 60_000 - BACKGROUND_TYPECHECK_WRITE_MARGIN_MS }));
+      verifyDeadlineEpochMs: NOW + 60_000 - 10_000 }));
   });
 });
 
