@@ -141,6 +141,26 @@ describe("deriveAuditInitHints", () => {
     expect(withAddress("Storgatan 1, Kalmar", "Hitta hit med vår karta.")).toContain("map-display");
   });
 
+  it("ORDTRUBB: matches whole words, so sitemap and bokaffär seed nothing", () => {
+    const withSection = (content: string) => {
+      const result = sampleResult();
+      result.site_content!.description = "Vi säljer böcker.";
+      result.site_content!.services = ["Bokförsäljning"];
+      result.site_content!.sections = [{ name: "Om oss", content, type: "about" }];
+      result.content_strategy!.key_pages = ["Startsida", "Om oss"];
+      result.template_data!.must_have_sections = ["hero", "about"];
+      return deriveAuditInitHints(extractAuditHandoffPayload(result)).requestedCapabilities;
+    };
+
+    expect(withSection("Sajten saknar sitemap.xml och en tydlig sitemap.")).not.toContain("map-display");
+    expect(withSection("Vi är en bokaffär i centrum.")).not.toContain("booking");
+    expect(withSection("Kunden bokade förra året.")).not.toContain("booking");
+    expect(withSection("Boka tid hos oss.")).toContain("booking");
+    expect(withSection("Se vägen på Google Maps.")).toContain("map-display");
+    expect(withSection("Bokningen sker via Cal.com.")).toContain("booking");
+    expect(withSection("Se vårt galleri.")).toContain("gallery-lightbox");
+  });
+
   it("H05: seeds contact-form only from form wording, not from a contact section or 'kontakt'", () => {
     const withSection = (content: string) => {
       const result = sampleResult();

@@ -10,7 +10,11 @@ import { z } from "zod";
 import type { ThemeColors } from "@/lib/builder/theme-presets";
 import type { AuditResult } from "@/types/audit";
 import type { PublicAnalysReport } from "@/lib/audit/public-report";
-import { uWordRegex } from "@/lib/utils/unicode-word-boundary";
+import {
+  containsUnicodeWord,
+  escapeRegexLiteral,
+  uWordRegex,
+} from "@/lib/utils/unicode-word-boundary";
 
 export const AUDIT_HANDOFF_PAYLOAD_KIND = "audit" as const;
 
@@ -555,8 +559,12 @@ export function buildAuditBriefContext(
   return lines.join("\n");
 }
 
+/**
+ * Whole words only (ORDTRUBB 2026-12-10): a substring let "map" hit
+ * "sitemap" and "boka" hit "bokaffär" and "bokade".
+ */
 function mentions(haystack: string, needles: string[]): boolean {
-  return needles.some((needle) => haystack.includes(needle));
+  return containsUnicodeWord(haystack, needles.map(escapeRegexLiteral));
 }
 
 /** Form wording in the analysis text, matched as whole words. */
