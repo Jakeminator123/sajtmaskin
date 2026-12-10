@@ -2476,7 +2476,7 @@ describe("POST /api/engine/chats/[chatId]/stream own-engine follow-up route (mig
       }));
     });
 
-    it("keeps the build going on the message alone when the invitation cannot be read", async () => {
+    it("keeps the build going on the message alone when no invitation points at the chat", async () => {
       getVersionsByChat.mockResolvedValueOnce([{ id: "ver_draft", edit_kind: "kostnadsfri_draft" }]);
       resolveFollowUpPreviousFiles.mockResolvedValueOnce([]);
       runCampaignFirstBuildPhase.mockResolvedValueOnce(null);
@@ -2488,6 +2488,24 @@ describe("POST /api/engine/chats/[chatId]/stream own-engine follow-up route (mig
       const prompt = (createGenerationPipeline.mock.calls[0]?.[0] as { prompt: string }).prompt;
       expect(prompt).toContain("Snickarglädje AB");
       expect(prompt).not.toContain("First build for an invited company");
+    });
+
+    it("stops before the user row and the generation when the invitation's draft cannot be read", async () => {
+      // The user row is what the campaign's free-build guard counts, so a stop
+      // before it is our fault and never the customer's failed attempt.
+      getVersionsByChat.mockResolvedValueOnce([{ id: "ver_draft", edit_kind: "kostnadsfri_draft" }]);
+      resolveFollowUpPreviousFiles.mockResolvedValueOnce([]);
+      runCampaignFirstBuildPhase.mockResolvedValueOnce(
+        Response.json({ error: "Tillfälligt fel", code: "campaign_draft_unavailable" }, { status: 503 }),
+      );
+      pipeline();
+
+      const response = await post();
+
+      expect(response.status).toBe(503);
+      expect(await response.json()).toMatchObject({ code: "campaign_draft_unavailable" });
+      expect(addMessage).not.toHaveBeenCalled();
+      expect(createGenerationPipeline).not.toHaveBeenCalled();
     });
 
     it("leaves later turns alone once a real build is the base", async () => {
