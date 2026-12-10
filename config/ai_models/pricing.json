@@ -7,6 +7,11 @@
     {
       "vendor": "OpenAI",
       "url": "https://developers.openai.com/api/docs/pricing",
+      "note": "Read 2026-12-10, Images, Standard: gpt-image-2 text input $5, cached text input $1.25, image input $8, image output $30 per 1M tokens. Images have no Fast tab and the Images API has no service_tier field. The row holds the text-input and image-output rates (Sajtmaskin sends text prompts only). Price per image is in the image guide, 'Historical output costs': medium $0.041 (1536x1024, 1024x1536), $0.053 (1024x1024); low $0.005 and $0.006."
+    },
+    {
+      "vendor": "OpenAI",
+      "url": "https://developers.openai.com/api/docs/pricing",
       "note": "Read 2026-12-09, tab Fast: GPT-6.2 Astra $16/$0.80/$80 (30-minute cache write $20), GPT-6.2 Sol $4/$0.20/$20 (cache write $5), short context; long context is 2x input and cache, 1.5x output, the same threshold as standard. The page says 'Priority processing was renamed Fast mode on July 30, 2026', so the key here stays 'priority' and a response with service_tier 'fast' or 'priority' is priced with it. Ultrafast is not added. The API reference says an unset service_tier means 'auto', which uses the project setting."
     },
     {
@@ -273,6 +278,20 @@
         "standard": { "input": 2.5, "cachedInput": 1.25, "output": 10 },
         "batch": { "input": 1.25, "cachedInput": null, "output": 5 },
         "priority": { "input": 4.25, "cachedInput": 2.125, "output": 17 }
+      }
+    },
+    "gpt-image-2": {
+      "provider": "openai",
+      "label": "GPT Image 2",
+      "match": [
+        "gpt-image-2"
+      ],
+      "tiers": {
+        "standard": {
+          "input": 5,
+          "cachedInput": 1.25,
+          "output": 30
+        }
       }
     },
     "text-embedding-3-small": {

@@ -339,6 +339,10 @@ export function MediaDrawer({ isOpen, onClose, projectId, chatId, onFileSelect }
                   const refresh = activeRefresh.current;
                   if (refresh?.scopeKey === scopeKey) void refresh.load(true);
                 }}
+                onImageSaved={() => {
+                  const refresh = activeRefresh.current;
+                  if (refresh?.scopeKey === scopeKey) void refresh.load(true);
+                }}
               />
             ) : (
               <Button type="button" variant="outline" className="w-full" onClick={() => setVideoScope(scopeKey)}>
