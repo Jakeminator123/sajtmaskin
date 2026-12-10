@@ -25,6 +25,9 @@ describe("/admin/byggblock", () => {
     expect(html).toContain("Räcker inte ensamt");
     expect(html).toContain("Provet använder blocket på en riktig sida, i demoläge.");
     expect(html).not.toContain("Saknar provsida");
+    // Utan ordväg sägs att förmågan, inte blocket, kommer från modellen eller ett klick.
+    expect(html).toContain("Ingen ordlista, ordflagga, scaffold eller Alina leder till förmågan.");
+    expect(html).not.toContain("Blocket kommer bara från");
     expect(html).toContain("npm run dossiers:acceptance:materialize -- --id=calcom-booking --out=");
     expect(html).toContain("npm run dossiers:check-freshness");
   });

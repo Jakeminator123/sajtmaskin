@@ -371,15 +371,17 @@ export const BUILDING_BLOCK_COMMANDS: readonly BuildingBlockCommand[] = [
   },
 ];
 
-let cached: BuildingBlockAtlas | null = null;
+let cached: { day: string; atlas: BuildingBlockAtlas } | null = null;
 
 /**
  * Alla byggblock med val, samband, bevis och provkommandon. Resultatet
- * sparas per serverprocess: allt det läser ändras bara med en ny version av
- * koden. `fresh` läser om (tester).
+ * sparas per serverprocess och UTC-dygn: filerna ändras bara med en ny version
+ * av koden, men bevisstatusen räknas mot dagens datum (samma dygn som
+ * färskhetskontrollen). `fresh` läser om (tester).
  */
 export function buildBuildingBlockAtlas({ fresh = false, now }: { fresh?: boolean; now?: Date } = {}): BuildingBlockAtlas {
-  if (cached && !fresh && !now) return cached;
+  const day = new Date().toISOString().slice(0, 10);
+  if (cached && cached.day === day && !fresh && !now) return cached.atlas;
   const entries = getAllDossiers();
   const policy = {
     hardMaxAgeDays: verificationPolicy.hardMaxAgeDays,
@@ -507,6 +509,6 @@ export function buildBuildingBlockAtlas({ fresh = false, now }: { fresh?: boolea
   for (const block of blocks) counts[block.proof.state] += 1;
 
   const atlas = { blocks, counts, policy, commands: [...BUILDING_BLOCK_COMMANDS] };
-  if (!now) cached = atlas;
+  if (!now) cached = { day, atlas };
   return atlas;
 }

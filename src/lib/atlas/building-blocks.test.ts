@@ -1,6 +1,6 @@
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { listDossiers } from "@/../scripts/dossiers/check-verification-freshness.mjs";
 import { acceptanceCatalog } from "@/../scripts/dossiers/list-acceptance-matrix.mjs";
@@ -165,6 +165,23 @@ describe("buildBuildingBlockAtlas", () => {
       expect(block.ci.acceptancePage || block.ci.unmountedReason !== null, block.id).toBe(true);
     }
     expect(byId.get("record-csv-export")?.ci.acceptancePage).toBe(true);
+  });
+});
+
+describe("cachen", () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it("räknar om bevisstatusen när dygnet byts, annars återanvänds den", () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2026-12-10T23:59:00Z"));
+    const first = buildBuildingBlockAtlas({ fresh: true });
+    expect(buildBuildingBlockAtlas()).toBe(first);
+    vi.setSystemTime(new Date("2026-12-11T00:01:00Z"));
+    const nextDay = buildBuildingBlockAtlas();
+    expect(nextDay).not.toBe(first);
+    expect(buildBuildingBlockAtlas()).toBe(nextDay);
   });
 });
 

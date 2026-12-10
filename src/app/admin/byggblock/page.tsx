@@ -128,7 +128,13 @@ function Selection({ block }: { block: BuildingBlockRow }) {
         </p>
       )}
       {selection.suggestedByAlina && <p>Alina föreslår blocket i rosa byggaren.</p>}
-      {noWords && <p>Ingen ordlista leder hit. Blocket kommer bara från en modells val ur katalogen eller ett klick.</p>}
+      {noWords && (
+        <p>
+          Ingen ordlista, ordflagga, scaffold eller Alina leder till förmågan. Den kommer från en modells val ur katalogen
+          eller ett klick i byggblockspanelen.
+          {block.relations.excludes.length > 0 && " Orden nedan väljer bara bland blocken för förmågan."}
+        </p>
+      )}
       {block.relations.excludes.length > 0 && (
         <>
           <p>
