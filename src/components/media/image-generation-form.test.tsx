@@ -82,3 +82,17 @@ it("says so when image generation is off", async () => {
   expect(await screen.findByText("Bildgenerering är inte aktiverad i den här miljön.")).toBeTruthy();
   expect(screen.queryByRole("button", { name: /Skapa bild/ })).toBeNull();
 });
+
+it("fills in a proposal but orders nothing until the customer clicks (BILD 2)", async () => {
+  const fetchMock = imageFetch();
+  vi.stubGlobal("fetch", fetchMock);
+  render(<ImageGenerationForm projectId="site-a" intent={{ prompt: "Tecknad trädgård", format: "portrait" }} />);
+  const order = await screen.findByRole("button", { name: "Skapa bild för 1 krediter" });
+  expect((screen.getByLabelText("Beskriv bilden") as HTMLTextAreaElement).value).toBe("Tecknad trädgård");
+  expect(screen.getByRole("radio", { name: "Stående · 1 krediter" }).getAttribute("aria-checked")).toBe("true");
+  expect(fetchMock.mock.calls.every(([, init]) => init?.method !== "POST")).toBe(true);
+  fireEvent.click(order);
+  await screen.findByText("Bilden har sparats i mediebiblioteket.");
+  const post = fetchMock.mock.calls.find(([, init]) => init?.method === "POST");
+  expect(JSON.parse(String(post?.[1]?.body))).toMatchObject({ prompt: "Tecknad trädgård", format: "portrait", maxCredits: 1 });
+});

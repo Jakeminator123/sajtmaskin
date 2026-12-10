@@ -11,6 +11,7 @@ import {
 } from "react";
 import { VideoGenerationPanel } from "@/components/media/video-generation-panel";
 import { videoIntentFromProposal, type OpenClawVideoProposal } from "@/lib/openclaw/video-proposal";
+import { imageIntentFromProposal, type OpenClawImageProposal } from "@/lib/openclaw/image-proposal";
 import {
   AlertCircle,
   AlertTriangle,
@@ -323,6 +324,19 @@ function VideoProposalCard({ action, chatId }: { action: OpenClawVideoProposal; 
   );
 }
 
+/** Öppnar fliken Bild ifylld. Kunden ser priset och beställer själv i formuläret. */
+function ImageProposalCard({ action, chatId }: { action: OpenClawImageProposal; chatId: string }) {
+  const [open, setOpen] = useState(false);
+  if (open) {
+    return <VideoGenerationPanel chatId={chatId} imageIntent={imageIntentFromProposal(action)}
+      onClose={() => setOpen(false)} />;
+  }
+  return (
+    <button type="button" className="rounded-md border px-3 py-2 text-sm underline"
+      onClick={() => setOpen(true)}>Visa pris och skapa bilden</button>
+  );
+}
+
 export function OpenClawMessage({
   msg,
   streaming = false,
@@ -622,6 +636,11 @@ export function OpenClawMessage({
 
         {interactive && action?.type === "propose_video_generation" && msg.builderTarget?.chatId ? (
           <VideoProposalCard key={`video:${msg.id}:${msg.builderTarget.chatId}`}
+            action={action} chatId={msg.builderTarget.chatId} />
+        ) : null}
+
+        {interactive && action?.type === "propose_image_generation" && msg.builderTarget?.chatId ? (
+          <ImageProposalCard key={`image:${msg.id}:${msg.builderTarget.chatId}`}
             action={action} chatId={msg.builderTarget.chatId} />
         ) : null}
 
