@@ -61,6 +61,7 @@ vi.mock("@/lib/gen/embeddings/embeddings-storage", async (importOriginal) => {
 import {
   finalizeOrchestrationPrompts,
   shouldResolveVariantTemplateInspiration,
+  subordinateTemplateToCampaignDraft,
 } from "./finalize-prompts";
 import { resolveOrchestrationBase } from "./resolve-base";
 import { buildGenerationInputPackage } from "./generation-package";
@@ -193,16 +194,6 @@ describe("shouldResolveVariantTemplateInspiration", () => {
         resolvedMode: "followUp",
         followUpIntent: "clear-redesign",
         scaffoldId: SCAFFOLD_OFF_BASELINE_ID,
-      }),
-    ).toBe(false);
-  });
-
-  it("never resolves when the campaign draft leads the first build", () => {
-    expect(
-      shouldResolveVariantTemplateInspiration({
-        resolvedMode: "init",
-        scaffoldId: "landing-page",
-        campaignDraftLeads: true,
       }),
     ).toBe(false);
   });
@@ -611,26 +602,65 @@ describe("finalizeOrchestrationPrompts variant inspiration", () => {
     expect(finalized.dynamicContext).not.toContain("## Variant Template Inspiration");
   });
 
-  it("sends no catalog template picture or excerpt when the campaign draft leads the first build", async () => {
+  describe("when the campaign draft leads the first build", () => {
     const input = {
       prompt: "Gör en färdig första version av sajten.", rawPrompt: "Gör en färdig första version av sajten.",
       buildIntent: "website" as const, generationMode: "init" as const,
       scaffoldMode: "manual" as const, scaffoldId: "landing-page",
       embeddingScaffoldMatch: false, capabilities: noCapabilities,
     };
-    // The same first build without the draft's lead gets the template.
-    const ordinary = await finalizeOrchestrationPrompts(await resolveOrchestrationBase(input), input);
-    expect(ordinary.variantTemplateReferenceAttachments).toHaveLength(1);
-    inspirationMocks.resolve.mockClear();
+    const STYLES_EXCERPT = ":root { --color-primary: oklch(0.6 0.2 30); --font-sans: 'Template Sans'; }";
+    const withStyles: VariantTemplateInspiration = {
+      ...inspirationMocks.fixture,
+      structuralReferences: [
+        ...inspirationMocks.fixture.structuralReferences,
+        { path: "app/globals.css", language: "css", reason: "global-styles", excerpt: STYLES_EXCERPT },
+      ],
+    };
+    beforeEach(() => {
+      inspirationMocks.resolve.mockReturnValue({
+        inspiration: withStyles,
+        decision: { status: "selected", templateId: withStyles.templateId, reason: "Testval." },
+      });
+    });
 
-    const led = { ...input, campaignDraftLeads: true };
-    const finalized = await finalizeOrchestrationPrompts(await resolveOrchestrationBase(led), led);
-    expect(inspirationMocks.resolve).not.toHaveBeenCalled();
-    expect(finalized.variantTemplateId).toBeNull();
-    expect(finalized.variantTemplateReferenceAttachments).toEqual([]);
-    expect(finalized.dynamicContext).not.toContain("## Variant Template Inspiration");
-    expect(finalized.variantSelection.templateDecision).toEqual({
-      status: "skipped", templateId: null, reason: "Kampanjens utkast är förlagan för första bygget.",
+    it("keeps the template's code excerpts but sends neither its still image nor its global styles", async () => {
+      const finalized = await finalizeOrchestrationPrompts(
+        await resolveOrchestrationBase({ ...input, campaignDraftLeads: true }),
+        { ...input, campaignDraftLeads: true },
+      );
+      // Chosen exactly as always.
+      expect(inspirationMocks.resolve).toHaveBeenCalledTimes(1);
+      expect(finalized.variantTemplateId).toBe("k3-redesign-fixture");
+      expect(finalized.dynamicContext).toContain("## Variant Template Inspiration");
+      expect(finalized.dynamicContext).toContain("export default function Page() { return <main />; }");
+      expect(finalized.dynamicContext).not.toContain(STYLES_EXCERPT);
+      expect(finalized.variantTemplateReferenceAttachments).toEqual([]);
+      expect(finalized.dynamicContext).not.toContain(withStyles.stillImageUrl);
+      expect(finalized.variantSelection.templateDecision).toEqual({
+        status: "selected", templateId: "k3-redesign-fixture",
+        reason: "Testval. Skissen styr utseendet; mallen ger uppbyggnaden, utan sin bild och sina globala stilar.",
+      });
+      // The receipt says the template's picture did not reach the model.
+      expect(finalized.sources).toEqual(expect.arrayContaining([
+        expect.objectContaining({ kind: "variant-reference", stillImageSent: false, addendumTextSent: true }),
+      ]));
+    });
+
+    it("leaves every other first build as before: still image and global styles included", async () => {
+      const finalized = await finalizeOrchestrationPrompts(await resolveOrchestrationBase(input), input);
+      expect(finalized.variantTemplateReferenceAttachments).toEqual([
+        expect.objectContaining({ url: withStyles.stillImageUrl, purpose: VARIANT_TEMPLATE_STYLE_REFERENCE_PURPOSE }),
+      ]);
+      expect(finalized.dynamicContext).toContain(STYLES_EXCERPT);
+      expect(finalized.variantSelection.templateDecision).toEqual({
+        status: "selected", templateId: "k3-redesign-fixture", reason: "Testval.",
+      });
+    });
+
+    it("keeps an abstention unchanged", () => {
+      const abstained = { status: "abstained" as const, templateId: null, reason: "Ingen positiv träff." };
+      expect(subordinateTemplateToCampaignDraft(null, abstained)).toEqual({ inspiration: null, decision: abstained });
     });
   });
 

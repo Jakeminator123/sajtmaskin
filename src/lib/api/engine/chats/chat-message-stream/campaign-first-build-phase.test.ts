@@ -85,8 +85,9 @@ describe("runCampaignFirstBuildPhase", () => {
     jpegMock.mockResolvedValue(JPEG);
   });
 
-  it("gives the code generation the draft's picture when the draft leads, and skips the catalog template", async () => {
-    const { parsedMeta } = await run();
+  it("gives the code generation the draft's picture when the draft leads, and makes the catalog template serve it", async () => {
+    const { parsedMeta, result } = await run();
+    expect(result?.context).toContain("- LOOK follows the draft");
 
     // The picture is made from the draft in the look the company saw.
     expect(jpegMock).toHaveBeenCalledWith(site, expect.any(AbortSignal));
@@ -101,7 +102,7 @@ describe("runCampaignFirstBuildPhase", () => {
     expect(image?.url).not.toMatch(/^https?:/);
     expect(campaignDraftReferenceAttachments(parsedMeta)).toEqual([image]);
 
-    // The code turn's orchestration resolves no catalog template picture.
+    // The code turn's orchestration keeps the catalog template's code but not its picture.
     const orchestration = buildFollowUpOrchestrationInput({
       mode: "codegen",
       optimizedMessage: MESSAGE,
@@ -133,6 +134,9 @@ describe("runCampaignFirstBuildPhase", () => {
     const requested = await run(parseChatRequestMeta({ buildIntent: "website", styleChoiceHint: "minimal" }));
     expect(requested.parsedMeta.campaignDraftLead).toBeUndefined();
     expect(jpegMock).not.toHaveBeenCalled();
+    // The text follows the same decision: no promise that the draft's picture is the only one.
+    expect(requested.result?.context).not.toContain("LOOK follows the draft");
+    expect(requested.result?.context).toContain("- The company chose a style in the builder.");
   });
 
   it("keeps the draft leading without a picture when the picture cannot be made", async () => {

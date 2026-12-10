@@ -182,7 +182,8 @@ function draftLines(site: QuickSite, lookChosen: boolean): string[] {
  * tonen bakom korten». A chosen style promises another look, so the style
  * leads then and the draft stays a reference for colours and order only.
  * When the draft leads, its picture goes to the code generation and the
- * catalog's template picture does not (`campaign-first-build-phase.ts`).
+ * catalog template's picture does not; the template's code excerpts still do
+ * (`campaign-first-build-phase.ts`, `subordinateTemplateToCampaignDraft`).
  */
 export function campaignDraftLeads(input: Pick<CampaignFirstBuildInput, "style">): boolean {
   return readAlinaStyle(input.style) === undefined;
@@ -193,7 +194,25 @@ export function campaignDraftLeads(input: Pick<CampaignFirstBuildInput, "style">
  * code generation, never into the stored chat message. All company and
  * customer text stands quoted under a data heading.
  */
-export function buildCampaignFirstBuildContext(input: CampaignFirstBuildInput): string {
+/**
+ * Ägarbeslut 2026-12-10: when the draft leads, it is still a sketch. The site
+ * looks like it, but is far more worked out; the catalog template's code
+ * excerpts (`subordinateTemplateToCampaignDraft`) and the brief give the depth.
+ */
+export const DRAFT_LEADS_RULES = [
+  "- LOOK follows the draft: its colours, typefaces, header and hero layout, heading and section order, as described under the draft heading below, lead wherever the company's answers and chosen parts do not say otherwise, so the company recognises its site. The only picture supplied is the draft's.",
+  "- DEPTH follows the catalog template and the brief: the site must be far more worked out than the draft, with more content in every section, real components and interactions (forms, tabs, accordions, carousels, motion, where they fit) and the functions the company chose. Take structure from the catalog template's code excerpts under «Variant Template Inspiration» when present, and from the scaffold. Do not copy the draft's simplicity, and do not copy the draft's markup.",
+  "- On a conflict, the draft wins on look and the catalog template wins on structure.",
+].join("\n");
+
+/**
+ * `draftLeads` is the send path's own decision (the cube's style, or a style the
+ * request carries, takes the lead from the draft); it defaults to the cube alone.
+ */
+export function buildCampaignFirstBuildContext(
+  input: CampaignFirstBuildInput,
+  { draftLeads = campaignDraftLeads(input) }: { draftLeads?: boolean } = {},
+): string {
   const { facts } = input;
   // The reference shows the look the company chose; a photo template has only its own.
   const lookChosen = input.look !== undefined && isThemed(input.site);
@@ -225,7 +244,9 @@ export function buildCampaignFirstBuildContext(input: CampaignFirstBuildInput): 
     "- Never invent facts about the company: no prices, reviews, opening hours, staff, history, phone numbers, e-mail addresses or street addresses. Where the company must fill something in, show a clearly marked placeholder.",
     style
       ? `- The company chose the style «${style.cue}» (shown to them as «${style.label}»). Let it lead layout, typography, spacing and mood. Keep the draft's colour family only where it suits that style, keep the draft's section order where the chosen parts allow, and do not copy the draft's markup: build proper sections, real layout depth and imagery from the scaffold.`
-      : "- The draft is the visual reference for this first build: its colours, typefaces, header and hero layout, imagery and section order, as described under the draft heading below, lead the design wherever the company's answers and chosen parts do not say otherwise, so the company recognises its site; do not copy the draft's markup: build proper sections, real layout depth and imagery from the scaffold, in the draft's look.",
+      : draftLeads
+        ? DRAFT_LEADS_RULES
+        : "- The company chose a style in the builder. Let it lead layout, typography, spacing and mood. Keep the draft's colour family only where it suits that style, keep the draft's section order where the chosen parts allow, and do not copy the draft's markup: build proper sections, real layout depth and imagery from the scaffold.",
     plan.length > 0
       ? "- Where the chosen parts differ from the draft's sections, the chosen parts decide which parts exist and their order; a part the draft also has keeps the draft's look."
       : null,

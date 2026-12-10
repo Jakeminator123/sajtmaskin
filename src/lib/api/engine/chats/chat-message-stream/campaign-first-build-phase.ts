@@ -11,8 +11,10 @@
  *
  * När utkastet leder utseendet («Som utkastet», `campaignDraftLeads`) får
  * kodgenereringen också mejlets bild av utkastets första skärm som
- * referensbild, och katalogens mallbild skickas inte (`campaignDraftLead` på
- * `parsedMeta`, läst av orkestreringen och kodturen).
+ * referensbild. Mallen ur katalogen väljs som vanligt och dess kodutdrag går
+ * med för djupet, men mallens bild och globala stilar skickas inte
+ * (`campaignDraftLead` på `parsedMeta`, läst av orkestreringen och kodturen;
+ * `subordinateTemplateToCampaignDraft`).
  */
 import { NextResponse } from "next/server";
 import { createServerAutoBriefSignal } from "@/lib/builder/server-auto-brief-policy";
@@ -177,16 +179,16 @@ export async function runCampaignFirstBuildPhase(params: {
   // The tick wins over a count the request carries, because the build text below
   // follows the tick and the plan must agree with it.
   if (input.onePage) parsedMeta.pageCountHint = 1;
+  // A style the request already carries wins over the cube (`prepareCampaignBriefRequest`),
+  // so the draft leads only when neither the cube nor the request chose one.
+  const draftLeads = campaignDraftLeads(input) && !parsedMeta.styleChoiceHint;
   let context: string;
   try {
-    context = buildCampaignFirstBuildContext(input);
+    context = buildCampaignFirstBuildContext(input, { draftLeads });
   } catch (error) {
     // A stored draft this code cannot describe: ours, and trying again does not help.
     return campaignDraftUnavailable("undescribable", chatId, error);
   }
-  // A style the request already carries wins over the cube (`prepareCampaignBriefRequest`),
-  // so the draft leads only when neither the cube nor the request chose one.
-  const draftLeads = campaignDraftLeads(input) && !parsedMeta.styleChoiceHint;
   const { request, candidates, scaffoldId } = prepareCampaignBriefRequest({ message, context, style: input.style, parsedMeta });
   const startedAt = Date.now();
   // The picture is taken while the brief is written, so it adds no wait.

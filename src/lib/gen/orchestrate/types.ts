@@ -184,8 +184,10 @@ export interface OrchestrationInput {
   requestAttachments?: RequestAttachment[];
   /**
    * The campaign's first build where the draft leads the look
-   * (`campaignDraftLeads` in `campaign-first-build.ts`). The draft is the visual
-   * reference, so no catalog template picture or excerpt competes with it.
+   * (`campaignDraftLeads` in `campaign-first-build.ts`). The catalog template is
+   * still chosen and its code excerpts give structure and depth, but the draft's
+   * picture is the only visual reference: no template still image and no
+   * `global-styles` excerpt (`subordinateTemplateToCampaignDraft`).
    */
   campaignDraftLeads?: boolean;
   /**

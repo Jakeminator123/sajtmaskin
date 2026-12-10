@@ -176,11 +176,16 @@ Det står i kundens första meddelande («Stil: …»), blir byggets
 underlaget. Utan val («Som utkastet») är utkastet förlagan för utseendet
 (`campaignDraftLeads`): underlaget beskriver dess färger, typsnitt (med
 närmaste webbtypsnitt), toppens upplägg, sektionernas ordning med rubriker och
-bilder, och regeln säger att de leder där kundens svar och valda delar inte
-säger annat; de valda delarna avgör vilka delar som finns och deras ordning.
-Kodgenereringen får då också mejlets bild av utkastets första skärm (760×600,
-samma bild som mejlet, `renderQuickDraftJpeg`) som referensbild, inbäddad som
-data och märkt «do not embed», och ingen mallbild ur katalogen. Med en vald
+bilder. Regeln delar upp ansvaret (ägarbeslut 2026-12-10): UTSEENDET följer
+utkastet där kundens svar och valda delar inte säger annat; DJUPET följer
+katalogens mall och briefen, så sajten blir betydligt mer genomarbetad än
+utkastet; vid krock vinner utkastet om utseende och mallen om uppbyggnad. De
+valda delarna avgör vilka delar som finns och deras ordning. Kodgenereringen
+får då också mejlets bild av utkastets första skärm (760×600, samma bild som
+mejlet, `renderQuickDraftJpeg`) som referensbild, inbäddad som data och märkt
+«do not embed». Mallen ur katalogen väljs som vanligt och dess kodutdrag går
+med, men inte mallens bild och inte utdraget med globala stilar
+(`subordinateTemplateToCampaignDraft`). Med en vald
 stil leder stilen, utkastets sektionsordning behålls där delarna tillåter, och
 ingen utkastbild skickas. Stilen visas inte när ingen fri ändring finns kvar,
 eftersom inget bygge då startar. Källa: `src/lib/kostnadsfri/alina-style.ts`
