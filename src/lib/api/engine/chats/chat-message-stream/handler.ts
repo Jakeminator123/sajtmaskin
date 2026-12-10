@@ -1051,6 +1051,13 @@ export async function handleMessageStreamRequest(
               onInterpretation: (value) => {
                 interpretationShadow.interpretationCandidate = { value, source: "intent" };
               },
+              // D2: keep why the safe default applies, beside any earlier candidate.
+              onInterpretationFailure: (failure) => {
+                const earlier = interpretationShadow.interpretationCandidate;
+                interpretationShadow.interpretationCandidate = {
+                  value: earlier?.value ?? null, source: earlier?.source ?? "intent", failure,
+                };
+              },
             });
 
         if (metaPlanMode) {
@@ -1065,6 +1072,7 @@ export async function handleMessageStreamRequest(
             originalCustomerPrompt,
             customerIntent,
             interpretationExempt: interpretationShadow.interpretationExempt,
+            interpretationFailure: interpretationShadow.interpretationCandidate?.failure,
             metaBuildIntent,
             metaScaffoldMode,
             parsedMeta,

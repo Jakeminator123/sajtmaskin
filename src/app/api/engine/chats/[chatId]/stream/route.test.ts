@@ -24,6 +24,7 @@ import { prepareRegistrySection } from "@/lib/sajtmaskin-registry/customer-secti
 import { resolveAcceptedRegistryBlock, type AcceptedRegistryBlock } from "@/lib/openclaw/registry-choice.server";
 import { verifyAcceptedRegistrySource } from "@/lib/gen/orchestrate/source-receipt";
 import type { CodeFile } from "@/lib/gen/parser";
+import { CAMPAIGN_DRAFT_REFERENCE_PURPOSE } from "@/lib/gen/request-metadata";
 
 const delegatedPost = vi.hoisted(() => vi.fn());
 
@@ -1313,6 +1314,42 @@ describe("POST /api/engine/chats/[chatId]/stream own-engine follow-up route (mig
     );
   });
 
+  // D2, F3 on #2163: the plan turn logs the same reason as a build turn.
+  it("hands a failed interpretation's reason to the plan turn's orchestration", async () => {
+    computePlanModePlannerPrompts.mockReturnValueOnce({ planPreamble: "PLAN", planSystemPrompt: "PLAN SYSTEM" });
+    resolvePlanModePlannerSettings.mockReturnValueOnce({ modelId: "test-planner-model", thinking: true, reasoningEffort: "medium" });
+    createOwnEnginePlanModeResponse.mockReturnValueOnce(
+      new Response("event: done\ndata: {}\n\n", { headers: { "Content-Type": "text/event-stream" } }),
+    );
+    sendMessageSchemaSafeParse.mockImplementationOnce((body: Record<string, unknown>) => ({
+      success: true,
+      data: {
+        message: typeof body.message === "string" ? body.message : "",
+        attachments: [], modelId: "test-model-id", thinking: true, imageGenerations: true, system: "",
+        designSystemId: null, meta: { appProjectId: "app_proj_1", planMode: true },
+      },
+    }));
+    vi.mocked(tryGenerateCustomerIntent).mockImplementationOnce(async (params) => {
+      params.onInterpretationFailure?.("timeout");
+      return null;
+    });
+
+    const response = await POST(
+      new Request("https://example.com/api/engine/chats/chat_1/stream", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ message: "Planera en bokningssida." }),
+      }),
+      { params: Promise.resolve({ chatId: "chat_1" }) },
+    );
+
+    expect(response.status).toBe(200);
+    expect(vi.mocked(tryGenerateCustomerIntent)).toHaveBeenCalledOnce();
+    expect(prepareGenerationContext).toHaveBeenCalledWith(expect.objectContaining({
+      interpretationCandidate: { value: null, source: "intent", failure: "timeout" },
+    }), expect.anything());
+  });
+
   it("rejects follow-up while another chat holds account admission, before paid work", async () => {
     expect(await acquireUserGenerationLock("user_1")).toMatchObject({ status: "acquired" });
     const response = await POST(new Request("https://example.com/api/engine/chats/chat_1/stream", {
@@ -2476,6 +2513,32 @@ describe("POST /api/engine/chats/[chatId]/stream own-engine follow-up route (mig
       }));
     });
 
+    // D2, F2 on #2163: when the turn still makes its own call and it fails,
+    // the reason joins the brief's raw candidate; the candidate is kept.
+    it("keeps the campaign brief's candidate when the turn's own call fails, and adds why", async () => {
+      getVersionsByChat.mockResolvedValueOnce([{ id: "ver_draft", edit_kind: "kostnadsfri_draft" }]);
+      resolveFollowUpPreviousFiles.mockResolvedValueOnce([]);
+      const brief = { projectTitle: "CAMPAIGN_BRIEF_SENTINEL" };
+      const rawIntent = { version: 2, claims: "RAW_V2_SENTINEL" };
+      runCampaignFirstBuildPhase.mockImplementationOnce(async (...args: unknown[]) => {
+        (args[0] as { parsedMeta: { brief?: unknown } }).parsedMeta.brief = brief;
+        return { brief, context: "## First build for an invited company", interpretationCandidate: rawIntent };
+      });
+      vi.mocked(tryGenerateCustomerIntent).mockImplementationOnce(async (params) => {
+        params.onInterpretationFailure?.("timeout");
+        return null;
+      });
+      pipeline();
+
+      const response = await post();
+
+      expect(response.status).toBe(200);
+      expect(vi.mocked(tryGenerateCustomerIntent)).toHaveBeenCalledOnce();
+      expect(resolveOrchestrationBase).toHaveBeenCalledWith(expect.objectContaining({
+        interpretationCandidate: { value: rawIntent, source: "brief", failure: "timeout" },
+      }));
+    });
+
     it("builds on without the brief when it ran out, and saves why on the build's prompt log", async () => {
       getVersionsByChat.mockResolvedValueOnce([{ id: "ver_draft", edit_kind: "kostnadsfri_draft" }]);
       resolveFollowUpPreviousFiles.mockResolvedValueOnce([]);
@@ -2601,6 +2664,78 @@ describe("POST /api/engine/chats/[chatId]/stream own-engine follow-up route (mig
 
       expect(response.status).toBe(200);
       expect(runCampaignFirstBuildPhase).not.toHaveBeenCalled();
+    });
+
+    const DRAFT_IMAGE = {
+      type: "image" as const,
+      url: "data:image/jpeg;base64,RFJBRlRfU0VOVElORUw=",
+      filename: "draft-first-screen.jpg",
+      mimeType: "image/jpeg",
+      purpose: CAMPAIGN_DRAFT_REFERENCE_PURPOSE,
+    };
+    // What the route hands the own engine's pipeline (`createGenerationPipeline` options).
+    const sentReferences = () => {
+      const calls = vi.mocked(createOwnEnginePipelineAndGenerationStream).mock.calls;
+      expect(calls).toHaveLength(1);
+      const references = (calls[0]?.[0] as { pipeline: { referenceAttachments?: Array<{ purpose?: string }> } })
+        .pipeline.referenceAttachments;
+      expect(Array.isArray(references)).toBe(true);
+      return references ?? [];
+    };
+    const orchestrationInputs = () =>
+      resolveOrchestrationBase.mock.calls.map((call) => call[0] as { campaignDraftLeads?: boolean });
+
+    it("carries the draft's picture into the code model's call when the draft leads the first build", async () => {
+      getVersionsByChat.mockResolvedValueOnce([{ id: "ver_draft", edit_kind: "kostnadsfri_draft" }]);
+      resolveFollowUpPreviousFiles.mockResolvedValueOnce([]);
+      runCampaignFirstBuildPhase.mockImplementationOnce(async (...args: unknown[]) => {
+        (args[0] as { parsedMeta: { campaignDraftLead?: unknown } }).parsedMeta.campaignDraftLead = { image: DRAFT_IMAGE };
+        return { brief: null, context: "## First build for an invited company" };
+      });
+      pipeline();
+
+      const response = await post();
+
+      expect(response.status).toBe(200);
+      expect(sentReferences()[0]).toEqual(DRAFT_IMAGE);
+      expect(orchestrationInputs().some((input) => input.campaignDraftLeads === true)).toBe(true);
+    });
+
+    it.each([
+      ["a free-text first build", () => {
+        getVersionsByChat.mockResolvedValueOnce([]);
+        resolveFollowUpPreviousFiles.mockResolvedValueOnce([]);
+      }],
+      ["a free-text app build", () => {
+        getVersionsByChat.mockResolvedValueOnce([]);
+        resolveFollowUpPreviousFiles.mockResolvedValueOnce([]);
+        withMeta({ buildIntent: "app" });
+      }],
+      ["a later turn once a real build is the base", () => {
+        getVersionsByChat.mockResolvedValueOnce([
+          { id: "ver_built", edit_kind: null },
+          { id: "ver_draft", edit_kind: "kostnadsfri_draft" },
+        ]);
+      }],
+      ["a repair of a real build", () => {
+        getVersionsByChat.mockResolvedValueOnce([{ id: "ver_built", edit_kind: null }]);
+        withMeta({ promptSourceKind: "autofix", engineBaseVersionId: "ver_built" });
+      }],
+      ["a draft chat no invitation points at", () => {
+        getVersionsByChat.mockResolvedValueOnce([{ id: "ver_draft", edit_kind: "kostnadsfri_draft" }]);
+        resolveFollowUpPreviousFiles.mockResolvedValueOnce([]);
+        runCampaignFirstBuildPhase.mockResolvedValueOnce(null);
+      }],
+    ])("sends no draft picture and no draft lead for %s", async (_name, arrange) => {
+      arrange();
+      pipeline();
+
+      const response = await post();
+
+      expect(response.status).toBe(200);
+      expect(createGenerationPipeline).toHaveBeenCalled();
+      expect(sentReferences().some((attachment) => attachment.purpose === CAMPAIGN_DRAFT_REFERENCE_PURPOSE)).toBe(false);
+      expect(orchestrationInputs().some((input) => "campaignDraftLeads" in input)).toBe(false);
     });
   });
 

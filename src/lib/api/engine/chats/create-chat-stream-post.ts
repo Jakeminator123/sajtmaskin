@@ -642,6 +642,13 @@ export async function handleCreateChatStreamPost(req: Request): Promise<Response
               onInterpretation: (value) => {
                 interpretationShadow.interpretationCandidate = { value, source: "intent" };
               },
+              // D2: keep why the safe default applies, beside any earlier candidate.
+              onInterpretationFailure: (failure) => {
+                const earlier = interpretationShadow.interpretationCandidate;
+                interpretationShadow.interpretationCandidate = {
+                  value: earlier?.value ?? null, source: earlier?.source ?? "intent", failure,
+                };
+              },
             })
           : null;
         let effectiveBrief = clientBriefFromMeta ?? serverAutoBrief;

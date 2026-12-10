@@ -49,6 +49,15 @@ vi.mock("../scaffold-variants", async (importOriginal) => {
   };
 });
 
+// The real `openingAiImageAvailable` runs; only the image keys are stubbed.
+const openingImageMocks = vi.hoisted(() => ({
+  credentials: vi.fn((): { apiKey: string; blobToken: string } | null => null),
+}));
+vi.mock("@/lib/media/image-generation-provider", async (importOriginal) => ({
+  ...await importOriginal<typeof import("@/lib/media/image-generation-provider")>(),
+  getImageGenerationCredentials: openingImageMocks.credentials,
+}));
+
 // Testa den riktiga keyword-matchningen utan nätberoende till Blob/OpenAI.
 // Embedding-matchningen har egna tester i scaffold-variants/matcher.test.ts.
 vi.mock("@/lib/gen/embeddings/embeddings-storage", async (importOriginal) => {
@@ -61,9 +70,12 @@ vi.mock("@/lib/gen/embeddings/embeddings-storage", async (importOriginal) => {
 import {
   finalizeOrchestrationPrompts,
   shouldResolveVariantTemplateInspiration,
+  subordinateTemplateToCampaignDraft,
 } from "./finalize-prompts";
 import { resolveOrchestrationBase } from "./resolve-base";
 import { buildGenerationInputPackage } from "./generation-package";
+import { OPENING_PHOTO_SLOT_INSTRUCTION, OPENING_PHOTO_SLOT_URL, resolveBuildDesignPlan } from "../build-spec/design-plan";
+import { FEATURES } from "@/lib/config";
 
 const noCapabilities: InferredCapabilities = {
   needsMotion: false,
@@ -136,6 +148,82 @@ describe("explicit contact in generator prompts", () => {
     expect(engineSystemPrompt).toContain("## Explicit customer contact address");
     expect(engineSystemPrompt).toContain("Show " + JSON.stringify(expected) + " as visible, readable text");
     expect(engineSystemPrompt).not.toContain('Show "rewritten@example.com" as visible');
+  });
+});
+
+// AIBILDSPILL: the opening's AI image starts with the code only when this
+// prompt asks for its photo slot. With the flag off the prompt is as before.
+describe("the opening's photo slot in the code prompt", () => {
+  const FALLBACK_LINE = "If the opening has no selected source, use its graphic or typographic fallback.";
+  const composition = {
+    direction: "image-led" as const, opening: "Verkstaden i arbete", primaryAction: "Boka service",
+    visualRole: "Verkstadsfotot bär öppningen", mobile: "Rubrik, knapp, foto", sectionOrder: ["Verkstaden", "Tjänster"],
+    rhythm: "Lugn öppning", signature: "Verktygsvagnen återkommer",
+  };
+  const features = FEATURES as { aiOpeningImage: boolean };
+  const flagBefore = features.aiOpeningImage;
+  // Like the first build's caller (`create-chat-stream-post.ts`), the input
+  // carries no chat id: the chat is created after the prompt is written.
+  async function finalizeImageLed(overrides: Record<string, unknown> = {}) {
+    const input = {
+      ...followUpInput({ previousFilesCount: 0 }),
+      generationMode: "init" as const,
+      prompt: "En hemsida för vår bilverkstad",
+      imageGenerations: true,
+      ...overrides,
+    };
+    const base = await resolveOrchestrationBase(input);
+    const designPlan = resolveBuildDesignPlan({
+      brief: {
+        brandName: "Verkstaden", primaryCallToAction: "Boka service", designCompositions: [composition],
+        imagery: { needsImages: true, suggestedSubjects: ["Bilverkstad med verktygsvagn"] },
+      },
+      decisions: [], excludedCapabilities: [], assets: [], routes: ["/"], mode: "init", considerCompositions: true,
+    });
+    return finalizeOrchestrationPrompts({ ...base, buildSpec: { ...base.buildSpec, designPlan } }, input);
+  }
+
+  beforeEach(() => {
+    features.aiOpeningImage = true;
+    openingImageMocks.credentials.mockReturnValue({ apiKey: "k", blobToken: "b" });
+    inspirationMocks.resolve.mockReturnValue({
+      inspiration: null, decision: { status: "skipped", templateId: null, reason: "Testval." },
+    });
+  });
+  afterEach(() => {
+    features.aiOpeningImage = flagBefore;
+    openingImageMocks.credentials.mockReset().mockReturnValue(null);
+    inspirationMocks.resolve.mockReset();
+  });
+
+  it("asks for the slot in a first build, whose chat does not exist yet", async () => {
+    const { engineSystemPrompt } = await finalizeImageLed();
+    expect(engineSystemPrompt).toContain(OPENING_PHOTO_SLOT_INSTRUCTION);
+    expect(engineSystemPrompt).not.toContain(FALLBACK_LINE);
+  });
+
+  it("keeps the graphic fallback with the flag off, without the switch or keys, and for a customer's named photo", async () => {
+    const prompts = [await finalizeImageLed({ prompt: "Använd https://unsplash.com/photos/abc-XYZ123def45 som hero" })];
+    prompts.push(await finalizeImageLed({ imageGenerations: false }));
+    openingImageMocks.credentials.mockReturnValue(null);
+    prompts.push(await finalizeImageLed());
+    features.aiOpeningImage = false;
+    openingImageMocks.credentials.mockReturnValue({ apiKey: "k", blobToken: "b" });
+    prompts.push(await finalizeImageLed());
+    for (const { engineSystemPrompt } of prompts) {
+      expect(engineSystemPrompt).toContain(FALLBACK_LINE);
+      expect(engineSystemPrompt).not.toContain(OPENING_PHOTO_SLOT_URL);
+    }
+  });
+
+  // An image-led follow-up keeps its opening, so the prefetch never starts there.
+  it("asks for no slot on an image-led follow-up", async () => {
+    for (const overrides of [{}, { followUpIntent: "clear-redesign" }]) {
+      const { engineSystemPrompt } = await finalizeImageLed({
+        ...followUpInput(overrides), prompt: "Gör startsidan modernare med mer luft och starkare färger", imageGenerations: true,
+      });
+      expect(engineSystemPrompt).not.toContain(OPENING_PHOTO_SLOT_URL);
+    }
   });
 });
 
@@ -599,6 +687,68 @@ describe("finalizeOrchestrationPrompts variant inspiration", () => {
     expect(finalized.variantTemplateId).toBeNull();
     expect(finalized.variantTemplateReferenceAttachments).toEqual([]);
     expect(finalized.dynamicContext).not.toContain("## Variant Template Inspiration");
+  });
+
+  describe("when the campaign draft leads the first build", () => {
+    const input = {
+      prompt: "Gör en färdig första version av sajten.", rawPrompt: "Gör en färdig första version av sajten.",
+      buildIntent: "website" as const, generationMode: "init" as const,
+      scaffoldMode: "manual" as const, scaffoldId: "landing-page",
+      embeddingScaffoldMatch: false, capabilities: noCapabilities,
+    };
+    const STYLES_EXCERPT = ":root { --color-primary: oklch(0.6 0.2 30); --font-sans: 'Template Sans'; }";
+    const withStyles: VariantTemplateInspiration = {
+      ...inspirationMocks.fixture,
+      structuralReferences: [
+        ...inspirationMocks.fixture.structuralReferences,
+        { path: "app/globals.css", language: "css", reason: "global-styles", excerpt: STYLES_EXCERPT },
+      ],
+    };
+    beforeEach(() => {
+      inspirationMocks.resolve.mockReturnValue({
+        inspiration: withStyles,
+        decision: { status: "selected", templateId: withStyles.templateId, reason: "Testval." },
+      });
+    });
+
+    it("keeps the template's code excerpts but sends neither its still image nor its global styles", async () => {
+      const finalized = await finalizeOrchestrationPrompts(
+        await resolveOrchestrationBase({ ...input, campaignDraftLeads: true }),
+        { ...input, campaignDraftLeads: true },
+      );
+      // Chosen exactly as always.
+      expect(inspirationMocks.resolve).toHaveBeenCalledTimes(1);
+      expect(finalized.variantTemplateId).toBe("k3-redesign-fixture");
+      expect(finalized.dynamicContext).toContain("## Variant Template Inspiration");
+      expect(finalized.dynamicContext).toContain("export default function Page() { return <main />; }");
+      expect(finalized.dynamicContext).not.toContain(STYLES_EXCERPT);
+      expect(finalized.variantTemplateReferenceAttachments).toEqual([]);
+      expect(finalized.dynamicContext).not.toContain(withStyles.stillImageUrl);
+      expect(finalized.variantSelection.templateDecision).toEqual({
+        status: "selected", templateId: "k3-redesign-fixture",
+        reason: "Testval. Skissen styr utseendet; mallen ger uppbyggnaden, utan sin bild och sina globala stilar.",
+      });
+      // The receipt says the template's picture did not reach the model.
+      expect(finalized.sources).toEqual(expect.arrayContaining([
+        expect.objectContaining({ kind: "variant-reference", stillImageSent: false, addendumTextSent: true }),
+      ]));
+    });
+
+    it("leaves every other first build as before: still image and global styles included", async () => {
+      const finalized = await finalizeOrchestrationPrompts(await resolveOrchestrationBase(input), input);
+      expect(finalized.variantTemplateReferenceAttachments).toEqual([
+        expect.objectContaining({ url: withStyles.stillImageUrl, purpose: VARIANT_TEMPLATE_STYLE_REFERENCE_PURPOSE }),
+      ]);
+      expect(finalized.dynamicContext).toContain(STYLES_EXCERPT);
+      expect(finalized.variantSelection.templateDecision).toEqual({
+        status: "selected", templateId: "k3-redesign-fixture", reason: "Testval.",
+      });
+    });
+
+    it("keeps an abstention unchanged", () => {
+      const abstained = { status: "abstained" as const, templateId: null, reason: "Ingen positiv träff." };
+      expect(subordinateTemplateToCampaignDraft(null, abstained)).toEqual({ inspiration: null, decision: abstained });
+    });
   });
 
   it("still skips inspiration on clear-redesign in Imported repo mode", async () => {

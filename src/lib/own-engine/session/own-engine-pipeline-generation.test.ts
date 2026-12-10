@@ -58,10 +58,18 @@ it("starts the opening image before the code generation and hands it to the stre
   const build = input();
   createOwnEnginePipelineAndGenerationStream(build);
   expect(mocks.prefetch).toHaveBeenCalledExactlyOnceWith({
-    chatId: "c", imageGenerations: true, buildSpec, originalPrompt: "raw order",
+    chatId: "c", systemPrompt: "s", imageGenerations: true, buildSpec, originalPrompt: "raw order",
     isFollowUp: false, isRepair: false, signal: build.pipeline.abortSignal,
   });
   expect(mocks.stream.mock.calls[0][0].openingAiImageSession).toBe(session);
+});
+
+// SKISSREF: the campaign draft's picture rides the same reference list as every system picture.
+it("hands the route's reference pictures to the code generation unchanged", () => {
+  const draft = { type: "image" as const, url: "data:image/jpeg;base64,AA==", purpose: "campaign-draft-reference" };
+  const build = input();
+  createOwnEnginePipelineAndGenerationStream({ ...build, pipeline: { ...build.pipeline, referenceAttachments: [draft] } });
+  expect(mocks.pipeline.mock.calls[0][0].referenceAttachments).toEqual([draft]);
 });
 
 it("tells the prefetch about follow-ups and repairs", () => {

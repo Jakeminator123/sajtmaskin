@@ -73,6 +73,12 @@ function greyStep(answered: number, total: number): string {
   return GREY_STEPS[level];
 }
 
+/** The builder's address from a `builder` answer, only on this host's `/builder`. */
+function builderTarget(res: Response, result: { url?: unknown }): URL | null {
+  const target = res.ok && typeof result.url === "string" ? new URL(result.url, window.location.origin) : null;
+  return target && target.origin === window.location.origin && target.pathname === "/builder" ? target : null;
+}
+
 /** Alinas löfte följer räknaren: hon lovar aldrig fler fria ändringar än som finns kvar. */
 function freeEditsPromise(remaining: number): string {
   if (remaining >= 3) return "Tre ändringar ingår utan kostnad.";
@@ -117,6 +123,13 @@ export function QuickDemoPage({
   const [returning, setReturning] = useState(false);
   const [alinaError, setAlinaError] = useState("");
   const [inBuilder, setInBuilder] = useState(false);
+  /**
+   * Återbesök (ägarbeslut 2026-12-10): the state said the first build has begun
+   * or is done, and the page is on its way to the builder. At most once per page
+   * load (`autoOpened`); a refusal shows the page as before, with the reason.
+   */
+  const [autoOpening, setAutoOpening] = useState(false);
+  const autoOpened = useRef(false);
   /**
    * The server's `canEdit`: this browser holds the session key that only the
    * response to its own `start` or `builder` call sets. Alina says «Välkommen
@@ -179,6 +192,40 @@ export function QuickDemoPage({
     [slug, viewKey, mailId, variant],
   );
 
+  // Återbesök (ägarbeslut 2026-12-10): the same `builder` call as «Fortsätt där ni
+  // slutade», without a start, so the server's checks are the same and no new
+  // build starts. `replace` keeps this page out of the history: the back button
+  // from the builder does not lead here and on to the builder again.
+  const openBuiltSite = useCallback(async () => {
+    setAutoOpening(true);
+    setBusy("builder");
+    funnel.flush();
+    let text = "Byggaren kunde inte öppnas.";
+    let lostAccess = false;
+    try {
+      const res = await action({ kind: "builder", editKey: editKey.current });
+      const result = await res.json();
+      const target = builderTarget(res, result);
+      if (target) {
+        window.location.replace(target.href);
+        return;
+      }
+      lostAccess = res.status === 403;
+      if (typeof result.error === "string" && result.error) text = result.error;
+    } catch (error) {
+      if (error instanceof Error && error.message) text = error.message;
+    }
+    setAutoOpening(false);
+    setBusy(null);
+    if (lostAccess) {
+      setCanBuild(false);
+      setCanStart(false);
+      setMessage(text);
+    } else {
+      setAlinaError(text);
+    }
+  }, [action, funnel]);
+
   const loadState = useCallback(
     (data: { kind: "view" | "state"; editKey?: string; firstLoad?: true }) =>
       action(data)
@@ -198,10 +245,17 @@ export function QuickDemoPage({
           setRemaining(state.remaining);
           setVerifying(state.verifying ?? 0);
           setVoiceOffered(state.voice === true && !voiceDropped.current);
+          // Återbesök: only the mail link's page, only where the link may open the
+          // builder, and only once per page load (not again after the back button).
+          if (withAlina && state.canStart === true && state.inBuilder === true && state.built === true &&
+              !autoOpened.current) {
+            autoOpened.current = true;
+            void openBuiltSite();
+          }
         })
         .catch(() => setStateFailed(true))
         .finally(() => setStateLoaded(true)),
-    [action],
+    [action, withAlina, openBuiltSite],
   );
 
   useEffect(() => {
@@ -255,6 +309,8 @@ export function QuickDemoPage({
       setCanStart(false);
       setCanBuild(false);
       setInBuilder(false);
+      // `autoOpened` stays set: the page goes on to the builder once per page load.
+      setAutoOpening(false);
       setKnownBrowser(false);
       setStateFailed(false);
       setStateLoaded(false);
@@ -307,7 +363,9 @@ export function QuickDemoPage({
   const alinaPending = Boolean(alina) && !stateLoaded;
   const alinaQuestions = Boolean(alina) && stateLoaded && canStart && !inBuilder;
   const alinaReturning = Boolean(alina) && stateLoaded && canStart && inBuilder;
-  const greyed = (alinaPending || alinaQuestions) && !peek;
+  /** On the way to the builder (återbesök): the page keeps its waiting look, no greeting. */
+  const alinaOpening = Boolean(alina) && autoOpening;
+  const greyed = (alinaPending || alinaQuestions || alinaOpening) && !peek;
 
   // The cube reports the questions on screen (positions 1–3): every question at
   // once from 640 px, the side in view on a phone. Once per question and page load.
@@ -378,11 +436,8 @@ export function QuickDemoPage({
         ...(start ? { start } : {}),
       });
       const result = await res.json();
-      const target =
-        res.ok && typeof result.url === "string"
-          ? new URL(result.url, window.location.origin)
-          : null;
-      if (!target || target.origin !== window.location.origin || target.pathname !== "/builder") {
+      const target = builderTarget(res, result);
+      if (!target) {
         if (res.status === 403) {
           lostAccess = true;
           setCanBuild(false);
@@ -534,7 +589,9 @@ export function QuickDemoPage({
       <div ref={areaRef} className={`relative flex min-h-0 flex-1 justify-center bg-zinc-900${alina ? " overflow-hidden" : ""}`}>
         {/* Alina comes before the base page in the source, so Tab reaches her
             choices first; she is positioned on top, so the layout is the same. */}
-        {alina && alinaPending && <AlinaWaiting />}
+        {alina && (alinaPending || alinaOpening) && (
+          <AlinaWaiting text={alinaOpening ? "Öppnar byggaren …" : undefined} />
+        )}
         {alina && alinaQuestions && !peek && (
           <AlinaCube
             start={alina}
@@ -594,7 +651,7 @@ export function QuickDemoPage({
             }}
           />
         )}
-        {alina && alinaReturning && greeting && (
+        {alina && alinaReturning && greeting && !alinaOpening && (
           <AlinaReturning
             companyName={companyName}
             knownBrowser={knownBrowser}

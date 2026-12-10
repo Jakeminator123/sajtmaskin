@@ -55,7 +55,7 @@ import { pendingMarketDataOrder } from "@/lib/gen/verify/market-data-order";
 import type { AcceptedRegistryBlock } from "@/lib/openclaw/registry-choice.server";
 import { buildBoundedChatHistory } from "../follow-up-history";
 import { buildFollowUpVersionContext, explicitlyRequestsHistoricalSource } from "../follow-up-version-context";
-import type { ParsedChatRequestMeta } from "../parse-chat-request-meta";
+import { campaignDraftReferenceAttachments, type ParsedChatRequestMeta } from "../parse-chat-request-meta";
 import type { F3ContinuationDecision } from "./f3-continuation-phase";
 import { buildQaShortCircuitStream, generateQaShortCircuitText } from "./qa-short-circuit";
 
@@ -608,6 +608,9 @@ export async function runCodegenTurn(params: {
         isFollowUp: hasFollowUpBase,
       }),
       referenceAttachments: [
+        // The campaign draft's picture when it leads the first build; then the
+        // template picture is not resolved (`campaignDraftLeads` in orchestration).
+        ...campaignDraftReferenceAttachments(parsedMeta),
         ...finalized.variantTemplateReferenceAttachments,
         ...requestAttachments,
       ],

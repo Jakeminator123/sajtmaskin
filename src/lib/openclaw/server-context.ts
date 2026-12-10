@@ -54,7 +54,17 @@ const CONTEXT_OPEN = "[BUILDER-KONTEXT]";
 const CONTEXT_CLOSE = "[/BUILDER-KONTEXT]";
 const CONTEXT_TRUNCATED_NOTE = "(Resten av byggkontexten är utelämnad: den var större än budgeten.)";
 
+/**
+ * SKISSREF (2026-12-10): when the open version is the campaign draft
+ * (`edit_kind = kostnadsfri_draft`), Alina is told what it is. The server
+ * decides it from the ownership-verified version, never from the client.
+ */
+export const OPENCLAW_DRAFT_VERSION_LINE =
+  "[UTKAST] Den öppna versionen (version 1) är utkastet: ett enkelt HTML-förslag som gjordes ur en mall från bolagsregistret, utan modell och innan något bygge. Det är inte en byggd version. Kunden såg det i mejlet och på förslagssidan. Första bygget gör en riktig sajt med utkastet som förlaga för utseendet och sektionernas ordning, och bygger inte vidare på utkastets kod.";
+
 type BuildContextBlockOptions = {
+  /** The open version is the campaign draft: add `OPENCLAW_DRAFT_VERSION_LINE`. */
+  draftVersion?: boolean;
   fileBlock?: string | null;
   includeCurrentCode?: boolean;
   fieldValueMaxChars?: number;
@@ -110,6 +120,11 @@ type BuildOpenClawContextSystemMessageParams = {
    * (`view_page`). Bara där klienten kan svara på begäran (byggchatten).
    */
   pageViews?: boolean;
+  /**
+   * SKISSREF: the ownership-verified open version is the campaign draft
+   * (`kostnadsfri_draft`). The caller reads it from the stored version.
+   */
+  draftVersion?: boolean;
   /**
    * Ownership gate for generated file/code context. Generated files are fetched
    * ONLY for ids this verifier confirms the caller owns. Fail-closed: when it is
@@ -261,6 +276,8 @@ export function buildOpenClawContextBlock(
   }
 
   const kept = fitContextParts(parts, contextMaxChars);
+  // The server's own lines, outside the client's budget like the file block.
+  if (options?.draftVersion) kept.push(`\n${OPENCLAW_DRAFT_VERSION_LINE}`);
   if (options?.fileBlock) kept.push(`\n${options.fileBlock}`);
   kept.push(CONTEXT_CLOSE);
   return kept.join("\n");
@@ -283,6 +300,7 @@ export async function buildOpenClawContextSystemMessage(
     smallSiteFullCode = false,
     guest = false,
     pageViews = false,
+    draftVersion = false,
     verifyOwnership,
   } = params;
 
@@ -347,6 +365,7 @@ export async function buildOpenClawContextSystemMessage(
     codeContextMode,
     fullCode,
     content: buildOpenClawContextBlock(context, {
+      draftVersion,
       fileBlock,
       includeCurrentCode: codeContextMode === "light",
       currentCodeMaxChars,

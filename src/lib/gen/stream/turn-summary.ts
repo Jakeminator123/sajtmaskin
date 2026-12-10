@@ -47,6 +47,30 @@ export const TURN_SUMMARY_TECHNICAL_PREFIX = "Tekniska detaljer:";
 const EXAMPLE_FACTS_NOTE =
   "Kontrollera uppgifter som öppettider, priser, kontaktuppgifter och omdömen: det du inte själv har angett är exempel som du behöver byta ut.";
 
+/**
+ * The card for the safe default (plan 2026-12-08 §5.6, D2): the turn could
+ * not read what the customer asked for, so no function was added from the
+ * text; only blocks the customer clicked count. The chat puts a «Välj block»
+ * button under a receipt that carries one of these (`GenerationSurface`), so
+ * the exact wording is shared.
+ *
+ * - `init` never says nothing was added, so it holds next to clicked Byggval.
+ * - `followUp` says no new function was added: only when no block's files
+ *   came into the site this turn.
+ * - `followUpWithBlocks` when the receipt names an added block (a click).
+ */
+export const CAPABILITIES_NOT_ADDED_NOTE = {
+  init: "Det här är grunden: lägg till funktioner under Byggblock, eller skriv vad du saknar.",
+  followUp:
+    "Jag kunde inte läsa ut allt du bad om, så nya funktioner lades inte till. Lägg till dem under Byggblock, eller skriv vad du saknar.",
+  followUpWithBlocks:
+    "Jag kunde inte läsa ut resten av det du bad om, så inga andra nya funktioner än de block du valde lades till. Lägg till fler under Byggblock, eller skriv vad du saknar.",
+} as const;
+
+export function hasCapabilitiesNotAddedNote(text: string): boolean {
+  return Object.values(CAPABILITIES_NOT_ADDED_NOTE).some((note) => text.includes(note));
+}
+
 export type TurnSummaryFile = {
   path: string;
   content: string;
@@ -79,6 +103,8 @@ export type TurnSummaryInput = {
   unfulfilledStructuralEdits?: number;
   focusedIllustration?: ReturnType<typeof import("../context/focused-illustration").assessFocusedIllustration>;
   replacedContactFormRoute?: string;
+  /** The turn's capabilities fell to the safe default (D2): say so once, never on a repair pass. */
+  capabilitiesNotAdded?: boolean;
   /** Preview was blocked before boot (preflight). */
   previewBlocked?: boolean;
   /**
@@ -460,6 +486,7 @@ export function buildTurnSummaryReceipt(input: TurnSummaryInput): {
     unfulfilledStructuralEdits = 0,
     focusedIllustration,
     replacedContactFormRoute,
+    capabilitiesNotAdded = false,
     previewBlocked = false,
     unresolvedFindings,
   } = input;
@@ -566,6 +593,17 @@ export function buildTurnSummaryReceipt(input: TurnSummaryInput): {
     addOutcome("Jag kunde inte bekräfta den beställda ändringen av den markerade illustrationen.");
   } else if (focusedIllustration === "interaction_unverified") {
     addOutcome("Den markerade illustrationen ändrades i de sparade filerna. Interaktionen är ännu obekräftad.");
+  }
+
+  // D2: an outcome, so it stays next to the model's own explanation too. The
+  // safe default still adds clicked blocks; a follow-up whose receipt names an
+  // added block must not say that nothing was added (F1 on #2163).
+  if (capabilitiesNotAdded && !isRepair) {
+    addOutcome(isInit
+      ? CAPABILITIES_NOT_ADDED_NOTE.init
+      : dossiers.length > 0
+        ? CAPABILITIES_NOT_ADDED_NOTE.followUpWithBlocks
+        : CAPABILITIES_NOT_ADDED_NOTE.followUp);
   }
 
   // Repairs to a reverted change were thrown away with it.

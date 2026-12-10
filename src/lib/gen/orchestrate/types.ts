@@ -37,6 +37,12 @@ import type { DossierIntegrationDecision } from "../contract/provider-compatibil
 
 import type { InitBuildChoicesMeta } from "@/lib/builder/init-build-choices";
 
+/**
+ * Why the interpretation fell to the safe default (plan 2026-12-08 §5.6):
+ * the call hit its time limit, failed, or answered something unreadable.
+ */
+export type InterpretationFailure = "timeout" | "error" | "unparsed";
+
 export interface OrchestrationInput {
   /** Verified hero-only correction for one existing version; never inherited from the snapshot. */
   confirmedHeroCorrection?: InitBuildChoicesMeta["heroChoice"];
@@ -63,6 +69,12 @@ export interface OrchestrationInput {
   interpretationCandidate?: {
     value: unknown;
     source: import("./interpretation-shadow").InterpretationSource;
+    /**
+     * Why the turn's interpretation call gave no answer (`interpretation`
+     * only). Kept next to an earlier candidate, which it never replaces; the
+     * value is `null` when there was none.
+     */
+    failure?: InterpretationFailure;
   };
   /**
    * PR-4: this turn keeps today's capability path even when
@@ -182,6 +194,14 @@ export interface OrchestrationInput {
    * The send path owns attaching media to the model request.
    */
   requestAttachments?: RequestAttachment[];
+  /**
+   * The campaign's first build where the draft leads the look
+   * (`campaignDraftLeads` in `campaign-first-build.ts`). The catalog template is
+   * still chosen and its code excerpts give structure and depth, but the draft's
+   * picture is the only visual reference: no template still image and no
+   * `global-styles` excerpt (`subordinateTemplateToCampaignDraft`).
+   */
+  campaignDraftLeads?: boolean;
   /**
    * Optional alias catalog for `## Media Catalog`. Callers that already
    * compressed uploads/URLs into aliases pass them here so the receipt
@@ -403,6 +423,12 @@ export interface OrchestrationBase {
    * catalog ids only, never customer text.
    */
   interpretationDecision?: import("./interpretation").ValidatedInterpretation;
+  /**
+   * Plan 2026-12-08 §5.6, D2: set only when `interpretationDecision` is the
+   * safe default. The turn summary tells the customer (a card in the chat) and
+   * the build's telemetry keeps the reason (`/admin/grundval`).
+   */
+  interpretationFallback?: { reason: InterpretationFailure };
   resolvedScaffold: ScaffoldManifest | null;
   scaffoldSelection?: ScaffoldSelectionMeta;
   orchestrationContract: OrchestrationContract;

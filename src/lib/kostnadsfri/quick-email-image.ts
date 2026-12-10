@@ -10,13 +10,24 @@ type ImagePreparation = "ready" | "pending" | "unavailable";
 const pending = new Map<string, ImageJob>();
 const knownScreenshots: Record<string, string> = presets;
 
-async function createImage(token: string, site: QuickSite, signal: AbortSignal) {
+/**
+ * The draft's first screen as the mail shows it (760×600 JPEG): the stored
+ * preset for a known draft, otherwise the mail's own capture. The campaign's
+ * first build uses the same picture as its visual reference
+ * (`campaign-first-build-phase.ts`).
+ */
+export async function renderQuickDraftJpeg(site: QuickSite, signal: AbortSignal): Promise<Buffer> {
   const html = renderQuickSiteHtml(site);
   const preset = knownScreenshots[createHash("sha256").update(html).digest("hex")];
   const jpeg = preset
     ? Buffer.from(preset, "base64")
     : await (await import("./quick-email-image-capture")).captureQuickEmailImage(html, site, signal);
   signal.throwIfAborted();
+  return jpeg;
+}
+
+async function createImage(token: string, site: QuickSite, signal: AbortSignal) {
+  const jpeg = await renderQuickDraftJpeg(site, signal);
   return saveQuickEmailImage(token, jpeg, signal);
 }
 

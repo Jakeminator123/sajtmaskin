@@ -29,6 +29,7 @@ import {
   type QuickBuilderCampaignMarker,
   type QuickBuilderCampaignPhase,
 } from "@/lib/kostnadsfri/quick-builder-campaign";
+import { readQuickStartRecord } from "@/lib/kostnadsfri/quick-start";
 import { unsubscribedAtFromExtra } from "@/lib/kostnadsfri/unsubscribe";
 import {
   countFailedQuickFreeAttempts,
@@ -737,4 +738,32 @@ export async function getKostnadsfriReentryProject(
       row.chatProjectId !== row.projectId || row.email !== kostnadsfriCampaignEmail(invitationSlug) ||
       !isUnclaimedCampaignAccount(row)) return null;
   return { projectId: row.projectId, chatId: row.chatId, userId: row.ownerId };
+}
+
+/**
+ * Återbesök (ägarbeslut 2026-12-10): the invitation's first real build has
+ * begun or is done, so the mail's short link goes on to the builder instead of
+ * showing the draft again. Read only from what the invitation's own row already
+ * stores: its builder marker, and either the marker chat's start taken by the
+ * builder (`quickStart.consumedAt`) or a version after the seeded draft in the
+ * marker chat (the same «moved on» `consumeQuickStart` checks). A start still
+ * waiting (a capped day, or a send handed back) is no build. It decides no
+ * access: the caller has checked the link, and the builder call checks again.
+ */
+export async function hasKostnadsfriQuickBuild(page: KostnadsfriPage): Promise<boolean> {
+  const marker = readQuickBuilderCampaignMarker(page.extra_data);
+  if (!marker) return false;
+  const start = readQuickStartRecord(page.extra_data);
+  if (start && start.consumedAt !== null && start.chatId === marker.chatId && start.projectId === marker.projectId) {
+    return true;
+  }
+  assertDbConfigured();
+  const [later] = await db
+    .select({ chatId: engineVersions.chatId, projectId: engineChats.projectId })
+    .from(engineVersions)
+    .innerJoin(engineChats, eq(engineChats.id, engineVersions.chatId))
+    .where(and(eq(engineVersions.chatId, marker.chatId), eq(engineChats.projectId, marker.projectId),
+      gt(engineVersions.versionNumber, 1)))
+    .limit(1);
+  return Boolean(later && later.chatId === marker.chatId && later.projectId === marker.projectId);
 }

@@ -148,7 +148,7 @@ vi.mock("./create-chat-plan-mode-trace", () => ({
   startTracedCreateChatPlanModeResponse: vi.fn(),
 }));
 
-import { tryGenerateServerAutoBrief } from "@/lib/builder/site-brief-generation";
+import { tryGenerateCustomerIntent, tryGenerateServerAutoBrief } from "@/lib/builder/site-brief-generation";
 import { buildVariantHintsForBrief } from "@/lib/gen/scaffold-variants/variant-hints";
 import { getVariantById } from "@/lib/gen/scaffold-variants/registry";
 import { handleCreateChatStreamPost } from "./create-chat-stream-post";
@@ -516,6 +516,38 @@ describe("create handler — which turns the interpretation decides", () => {
   it("an ordinary first build is interpreted", async () => {
     const input = await orchestrationInputFor({}, { capabilityDetection: "interpretation" });
     expect(input.interpretationExempt).toBeUndefined();
+  });
+
+  // D2, F2 on #2163: a failed interpretation call records why, beside the
+  // brief's raw candidate, which it never throws away.
+  it.each([
+    ["keeps the brief's candidate", { version: 2, claims: "RAW_BRIEF_SENTINEL" }, "brief"],
+    ["without a brief candidate the value is null", undefined, "intent"],
+  ] as const)("a failed call %s and adds the reason", async (_name, raw, source) => {
+    vi.mocked(tryGenerateCustomerIntent).mockImplementationOnce(async (params) => {
+      params.onInterpretationFailure?.("timeout");
+      return null;
+    });
+    vi.stubEnv(matchStrategyEnvKey("capabilityDetection"), "interpretation");
+    vi.mocked(tryGenerateServerAutoBrief).mockResolvedValueOnce({
+      brief: { projectTitle: "Brief" }, modelUsed: "test-model",
+      trace: { traceId: "t", promptHash: "h", source: "server" },
+      ...(raw && { interpretationCandidate: raw }),
+    } as never);
+    vi.mocked(resolveConfiguredEnvKeys).mockResolvedValueOnce(new Set());
+    vi.mocked(resolveOrchestrationBase).mockRejectedValueOnce(new Error("orchestration boundary"));
+    try {
+      await handleCreateChatStreamPost(new Request("https://example.com/api/engine/chats/stream", {
+        method: "POST", headers: { "content-type": "application/json" },
+        body: JSON.stringify({ message: landingPrompt, thinking: false, meta: { buildMethod: "freeform" } }),
+      }));
+    } finally {
+      vi.unstubAllEnvs();
+    }
+    expect(vi.mocked(tryGenerateCustomerIntent)).toHaveBeenCalledOnce();
+    expect(vi.mocked(resolveOrchestrationBase).mock.calls[0][0].interpretationCandidate).toEqual({
+      value: raw ?? null, source, failure: "timeout",
+    });
   });
 
   it.each([

@@ -6,6 +6,7 @@
 import { formatCustomerContactOrderForPrompt } from "@/lib/builder/customer-contact-order";
 import { formatCustomerIntentForPrompt } from "@/lib/builder/customer-intent";
 import { formatVersionDesignPlan } from "../build-spec/design-plan";
+import { plansOpeningImagePrefetch } from "../post-process/opening-image-prefetch";
 import type { BuildIntent } from "@/lib/builder/build-intent";
 import { applyBriefColorPalette, applyBriefTypography } from "@/lib/builder/brief-build-choices";
 import {
@@ -83,6 +84,32 @@ export function shouldResolveVariantTemplateInspiration(input: TemplateTurn): bo
   return (
     allowedMode && input.importedRepoMode !== true && input.scaffoldId !== SCAFFOLD_OFF_BASELINE_ID
   );
+}
+
+/**
+ * The campaign's first build where the draft leads the look
+ * (`OrchestrationInput.campaignDraftLeads`): the catalog template is chosen as
+ * always and its code excerpts give the build its structure and depth, but the
+ * draft's picture is the only visual reference. So the template's still image
+ * stays out (the caller sends no template attachment), and so does its
+ * `global-styles` excerpt: that excerpt is the template's colours, fonts and
+ * surface tokens, exactly where the draft wins, so it could only compete.
+ */
+export function subordinateTemplateToCampaignDraft(
+  inspiration: VariantTemplateInspiration | null,
+  decision: VariantTemplateDecisionReceipt,
+): { inspiration: VariantTemplateInspiration | null; decision: VariantTemplateDecisionReceipt } {
+  if (!inspiration || decision.status !== "selected") return { inspiration, decision };
+  return {
+    inspiration: {
+      ...inspiration,
+      structuralReferences: inspiration.structuralReferences.filter(({ reason }) => reason !== "global-styles"),
+    },
+    decision: {
+      ...decision,
+      reason: `${decision.reason} Skissen styr utseendet; mallen ger uppbyggnaden, utan sin bild och sina globala stilar.`,
+    },
+  };
 }
 
 /** The canvas uses its variant's anchors. Customer builds can also search the catalog. */
@@ -302,22 +329,34 @@ export async function finalizeOrchestrationPrompts(
   const templateSelectionBrief = chosenComposition
     ? { ...brief, designCompositions: undefined, designComposition: chosenComposition }
     : brief;
-  const { inspiration: variantTemplateInspiration, decision: templateDecision } =
-    resolveTemplateForGeneration(
-      {
-        resolvedMode,
-        followUpIntent: input.followUpIntent,
-        redesigningVariant,
-        importedRepoMode: input.importedRepoMode,
-        scaffoldId: scaffoldIdForVariant,
-        searchCatalog: true,
-      },
-      resolvedVariant,
-      { prompt: designRequest || prompt, brief: templateSelectionBrief },
-    );
-  const variantTemplateReferenceAttachments = buildVariantTemplateReferenceAttachments(
-    variantTemplateInspiration,
+  const resolvedTemplate = resolveTemplateForGeneration(
+    {
+      resolvedMode,
+      followUpIntent: input.followUpIntent,
+      redesigningVariant,
+      importedRepoMode: input.importedRepoMode,
+      scaffoldId: scaffoldIdForVariant,
+      searchCatalog: true,
+    },
+    resolvedVariant,
+    { prompt: designRequest || prompt, brief: templateSelectionBrief },
   );
+  const campaignDraftLeads = input.campaignDraftLeads === true;
+  const { inspiration: variantTemplateInspiration, decision: templateDecision } = campaignDraftLeads
+    ? subordinateTemplateToCampaignDraft(resolvedTemplate.inspiration, resolvedTemplate.decision)
+    : resolvedTemplate;
+  // The draft's own picture is the visual reference (the send path attaches it).
+  const variantTemplateReferenceAttachments = campaignDraftLeads
+    ? []
+    : buildVariantTemplateReferenceAttachments(variantTemplateInspiration);
+  if (campaignDraftLeads) {
+    console.info("[orchestrate] campaign_draft_leads_template", {
+      templateId: variantTemplateInspiration?.templateId ?? null,
+      decision: templateDecision.status,
+      excerpts: variantTemplateInspiration?.structuralReferences.map(({ reason }) => reason) ?? [],
+      templateImage: false,
+    });
+  }
 
   // ── Dossier capability vs final selection diff (v2 — capability-driven) ──
   // Logs which REQUESTED capabilities resolved to dossiers and which did not.
@@ -473,9 +512,21 @@ export async function finalizeOrchestrationPrompts(
     input.originalCustomerPrompt ?? input.rawPrompt ?? "",
     base.customerIntent?.requested.map(({ evidence }) => evidence),
   );
+  // AIBILDSPILL: when the opening's AI image will start with the code, the
+  // model is asked for its photo slot. The prefetch then reads this prompt.
+  // No chat id: a first build writes this prompt before its chat exists.
+  const openingPhotoSlot = plansOpeningImagePrefetch({
+    imageGenerations,
+    buildSpec: base.buildSpec,
+    originalPrompt: input.originalCustomerPrompt ?? input.rawPrompt ?? prompt,
+    isFollowUp: followingUp || base.buildSpec.generationMode === "followUp" ||
+      Boolean(input.previousFiles?.length) || (input.previousFilesCount ?? 0) > 0,
+    isRepair: false,
+  });
   const versionDesignContext = formatVersionDesignPlan(base.buildSpec.designPlan, {
     inherit: followingUp && input.followUpIntent !== "clear-redesign",
     currentDecisions: base.customerIntent?.designDecisions ?? [],
+    ...(openingPhotoSlot && { openingPhotoSlot }),
   });
   const dynamicContext = [originalOrderContext, customerOrderContext, contactOrderContext, versionDesignContext, dynamic.context]
     .filter(Boolean)

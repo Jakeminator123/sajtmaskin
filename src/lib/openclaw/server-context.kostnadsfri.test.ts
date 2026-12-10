@@ -4,7 +4,7 @@ import { describe, expect, it, vi } from "vitest";
 // Kontextblocket är rent och rör aldrig filkontexten här.
 vi.mock("./resolve-file-context", () => ({ resolveFileContext: vi.fn() }));
 
-import { buildOpenClawContextBlock } from "./server-context";
+import { buildOpenClawContextBlock, buildOpenClawContextSystemMessage, OPENCLAW_DRAFT_VERSION_LINE } from "./server-context";
 
 /**
  * Kampanjunderlaget reser från browsern i `window.__SITEMASKIN_CONTEXT`, så
@@ -78,5 +78,26 @@ describe("buildOpenClawContextBlock — kampanjunderlag", () => {
     expect(block).toContain("Fråga vad som skiljer dem från konkurrenterna.");
     expect(block).toContain("Rådgivningskvot: 5");
     expect(block.toLowerCase()).not.toMatch(/generering|ombyggnad/);
+  });
+});
+
+describe("buildOpenClawContextSystemMessage — utkastet som version 1 (SKISSREF)", () => {
+  it("säger att den öppna versionen är utkastet när servern har läst det ur versionen", async () => {
+    const { content } = await buildOpenClawContextSystemMessage({
+      messages: [{ role: "user", content: "Hur ser sajten ut nu?" }],
+      context: { page: "builder", chatId: "chat_1", activeVersionId: "v1" },
+      draftVersion: true,
+    });
+    expect(content).toContain(OPENCLAW_DRAFT_VERSION_LINE);
+    expect(content).toContain("(version 1) är utkastet");
+    expect(content.indexOf(OPENCLAW_DRAFT_VERSION_LINE)).toBeLessThan(content.indexOf("[/BUILDER-KONTEXT]"));
+  });
+
+  it("säger inget om utkastet för en byggd version, och klientens fält styr det aldrig", async () => {
+    const { content } = await buildOpenClawContextSystemMessage({
+      messages: [{ role: "user", content: "Hur ser sajten ut nu?" }],
+      context: { page: "builder", chatId: "chat_1", activeVersionId: "v2", draftVersion: true, editKind: "kostnadsfri_draft" },
+    });
+    expect(content).not.toContain("[UTKAST]");
   });
 });

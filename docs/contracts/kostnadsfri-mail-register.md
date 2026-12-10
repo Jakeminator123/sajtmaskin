@@ -173,9 +173,23 @@ uttrycksfull, redaktionell, minimalistisk) eller «Som utkastet», som är
 förvalt. Valet skickas som `start.style`; servern behåller bara sina egna id:n.
 Det står i kundens första meddelande («Stil: …»), blir byggets
 `styleChoiceHint` (som väljer designvariant, som i byggaren) och en regel i
-underlaget. Utan val leder utkastets färger och ton. Stilen visas inte när
-ingen fri ändring finns kvar, eftersom inget bygge då startar. Källa:
-`src/lib/kostnadsfri/alina-style.ts`.
+underlaget. Utan val («Som utkastet») är utkastet förlagan för utseendet
+(`campaignDraftLeads`): underlaget beskriver dess färger, typsnitt (med
+närmaste webbtypsnitt), toppens upplägg, sektionernas ordning med rubriker och
+bilder. Regeln delar upp ansvaret (ägarbeslut 2026-12-10): UTSEENDET följer
+utkastet där kundens svar och valda delar inte säger annat; DJUPET följer
+katalogens mall och briefen, så sajten blir betydligt mer genomarbetad än
+utkastet; vid krock vinner utkastet om utseende och mallen om uppbyggnad. De
+valda delarna avgör vilka delar som finns och deras ordning. Kodgenereringen
+får då också mejlets bild av utkastets första skärm (760×600, samma bild som
+mejlet, `renderQuickDraftJpeg`) som referensbild, inbäddad som data och märkt
+«do not embed». Mallen ur katalogen väljs som vanligt och dess kodutdrag går
+med, men inte mallens bild och inte utdraget med globala stilar
+(`subordinateTemplateToCampaignDraft`). Med en vald
+stil leder stilen, utkastets sektionsordning behålls där delarna tillåter, och
+ingen utkastbild skickas. Stilen visas inte när ingen fri ändring finns kvar,
+eftersom inget bygge då startar. Källa: `src/lib/kostnadsfri/alina-style.ts`
+och `src/lib/kostnadsfri/campaign-first-build.ts`.
 
 Utkastets utseende (arbetslistans rad 11, steg 1): ett tema-utkast har sex
 utseenden, tre layouter (ljus, mörk, bred) gånger temats två färgsättningar.
@@ -367,7 +381,8 @@ och stoppas inte av taket eller försöksspärren; bara nivåregeln gäller där
 leder mejlets korta länk, den långa reservadressen och länk med kod tillbaka
 till samma projekt i byggaren, även efter förslagets tidsgräns och efter
 inbjudans slutdatum (`readQuickDemoForReentry`, `getKostnadsfriReentryProject`).
-Då visar förslagssidan bara läget och «Fortsätt i byggaren»; textändringar,
+Då visar förslagssidan bara läget och «Fortsätt i byggaren» (mejlets korta länk
+går direkt vidare när ett bygge finns, se Återbesök nedan); textändringar,
 nedladdning (tillståndet svarar `live: false`, så knappen visas inte), en
 väntande start och nya gratisändringar ges inte. Bildlänken i
 mejlet slutar gälla som förut. Ett förslag som aldrig öppnade byggaren ger
@@ -385,6 +400,21 @@ Godtagen följd: den som bara har sluggen kan
 se om en utgången inbjudan har ett byggt osparat projekt, eftersom sidan då visar
 kodrutan i stället för «Länken har gått ut» och verify svarar 401 på fel kod i
 stället för 403.
+
+Återbesök (ägarbeslut 2026-12-10): har inbjudans första riktiga bygge börjat
+eller är det klart, går mejlets korta länk direkt till byggaren med den byggda
+sajten, utan skissen och Alinas frågor. Servern läser det bara ur inbjudans egen
+rad (`hasKostnadsfriQuickBuild`): byggarens markör och antingen en start som
+byggaren har tagit (`quickStart.consumedAt`) eller en version efter skissen
+(version 2 eller senare) i markörens chatt och projekt. Tillståndet svarar då
+`built: true`, bara till mejlets korta länk och bara när länken redan får öppna
+byggaren (`inBuilder`). Sidan gör samma `builder`-anrop som «Fortsätt där ni
+slutade», utan start och med samma kontroller, och ersätter sig själv i
+historiken. Nekar servern visar sidan samma besked som förut. En start som väntar
+(taket nåddes, eller byggarens första sändning lämnades tillbaka) är inget bygge:
+då visar sidan «Fortsätt där ni slutade» som förut, och starten körs i byggaren.
+Skissen finns kvar som version 1, märkt «Utkast», i byggarens versionshistorik.
+Den långa reservadressen och länken med kod visar förslaget som förut.
 
 ### Stegen i registret (sedan 2026-12-07)
 

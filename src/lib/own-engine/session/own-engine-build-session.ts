@@ -158,6 +158,9 @@ export function buildOwnEngineGenerationStreamMeta(
     briefApplied: input.metaBriefApplied,
     briefSummary,
     customerIntent: orch.customerIntent ?? null,
+    // D2 (plan 2026-12-08 §5.6): only on the safe default; finalize turns it
+    // into the customer's card and the telemetry row's reason.
+    ...(orch.interpretationFallback && { interpretationFallback: orch.interpretationFallback }),
     selectedDossierIds,
     requestedCapabilities,
     instructionDossierIds: orch.instructionDossierIds ?? [],

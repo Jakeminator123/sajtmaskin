@@ -248,6 +248,16 @@ export async function resolveOrchestrationBase(
         suggestedCapabilities: input.interpretationSuggestions,
       })
     : null;
+  // D2: the safe default reaches the customer (a card in the turn summary) and
+  // the build keeps why. The call's own failure wins; otherwise an unreadable
+  // candidate, and no answer at all without a reported reason is an error.
+  const interpretationFallback: OrchestrationBase["interpretationFallback"] =
+    interpretationDecision?.source === "fallback"
+      ? {
+          reason: input.interpretationCandidate?.failure ??
+            (interpretationDecision.dropped.includes("*:unparsed") ? "unparsed" : "error"),
+        }
+      : undefined;
   const interpretedIds = new Set(interpretationDecision ? selectedInterpretationIds(interpretationDecision) : []);
   const followUp3D = resolvedMode === "followUp" && !interpretationDecision ? resolveFollowUp3DRequest(
     intentSourcePrompt,
@@ -331,6 +341,7 @@ export async function resolveOrchestrationBase(
     intent: interpretationDecision
       ? interpretationDecision.source === "fallback" ? "safe-default" : "interpretation"
       : semantic ? "llm" : "fallback",
+    ...(interpretationFallback && { fallbackReason: interpretationFallback.reason }),
     keywordAdded: semantic?.keywordAddedIds.size ?? 0,
     capabilitySources: interpretationDecision ? { interpretation: [...(semantic?.requestedIds ?? [])] } : semantic ? {
       llm: [...semantic.requestedIds],
@@ -1428,6 +1439,7 @@ export async function resolveOrchestrationBase(
       ? { ...brief, primaryCallToAction: designPlan.primaryAction } : brief,
     customerIntent,
     ...(interpretationDecision && { interpretationDecision }),
+    ...(interpretationFallback && { interpretationFallback }),
     buildSpec,
     serializeMode: resolvedSerializeMode,
     uiRecipes: [],
