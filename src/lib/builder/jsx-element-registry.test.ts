@@ -768,6 +768,17 @@ describe("bildtvillingar: alt och src som skiljare (granskningen av #2176)", () 
     ["långt alt som skiljer efter 160 tecken", [f("app/page.tsx", [`<img src={a} alt="${"Lång text ".repeat(20)}A" className="h-8" />`, `<img src={b} alt="${"Lång text ".repeat(20)}B" className="h-8" />`])], img(`${"Lång text ".repeat(20)}B`.slice(0, 160), "/x.jpg", "h-8"), "osäker app/page.tsx:[1,2]"],
   ];
 
+  it("en delad topp på samma rad ger raden men aldrig en kolumn (R2-1)", () => {
+    const sameLine = f("app/page.tsx", ['<img src={a} alt={a} className="w-8" /><img src={b} alt={b} className="w-8" />']);
+    const tie = matchCapturedElementWithCandidates(buildJsxElementRegistry([sameLine]), img("B", "/b.jpg", "w-8"));
+    expect(tie.match?.item).toMatchObject({ filePath: "app/page.tsx", lineNumber: 1 });
+    expect(tie.match?.item).not.toHaveProperty("column");
+    // En ensam topp, och en tvilling som skiljs ut av alt, behåller sin kolumn.
+    const twoFixed = f("app/page.tsx", ['<img src="/a.jpg" alt="A" className="w-8" /><img src="/b.jpg" alt="B" className="w-8" />']);
+    expect(matchCapturedElementWithCandidates(buildJsxElementRegistry([twoFixed]), img("B", "/b.jpg", "w-8")).match?.item.column)
+      .toBe(twoFixed.content.indexOf('<img src="/b.jpg"') + 1);
+  });
+
   it("kandidatraderna sorteras också när registret inte är sorterat", () => {
     const registry = buildJsxElementRegistry([trio]).reverse();
     expect(matchCapturedElementWithCandidates(registry, img(undefined, undefined)).candidates?.lineNumbers).toEqual([1, 2, 3]);
@@ -793,5 +804,109 @@ describe("bildtvillingar: alt och src som skiljare (granskningen av #2176)", () 
     expect(outcome([tennis], img("Racket och bollar på banan.", enc("/court-study.svg"), cover))).toBe("app/page.tsx:2");
     expect(outcome([tennis], img("Forehand på utomhusbana.", enc("https://images.unsplash.com/photo-1?w=850"), cover))).toBe("app/page.tsx:4");
     expect(outcome([tennis], img("Baslinjen", enc("https://images.unsplash.com/photo-2?w=850"), cover))).toBe("app/page.tsx:5");
+  });
+});
+
+// Andra granskningen av #2176 (N1–N32): uteslutning kräver SÄKER olikhet.
+// JSX avkodar entiteter i attributsträngar; en strängliteral med `\` är
+// okänd; adressen trimmas; en egen bildladdare på en annan värd är okänd.
+// Förväntan ur regeln, satt före körning. Raderna börjar på 2 (rad 1 är
+// funktionshuvudet).
+describe("bildtvillingar, andra granskningen: N1–N32", () => {
+  type Hint = Parameters<typeof matchCapturedElementWithCandidates>[1];
+  const f = (path: string, lines: string[]) => ({
+    name: path.split("/").pop()!, path, type: "file" as const, content: lines.join("\n"),
+  });
+  const page = (lines: string[]) => f("app/page.tsx", ["export default function P(){return (<main>", ...lines, "</main>)}"]);
+  const om = (lines: string[]) => f("app/om/page.tsx", ["export default function O(){return (<main>", ...lines, "</main>)}"]);
+  const header = (line: string) => f("components/site-header.tsx", ["export function H(){return (<header>", line, "</header>)}"]);
+  const footer = (line: string) => f("components/site-footer.tsx", ["export function F(){return (<footer>", line, "</footer>)}"]);
+  const enc = (url: string) => `/_next/image?url=${encodeURIComponent(url)}&w=3840&q=75`;
+  const img = (alt: string | null | undefined, src: string | null | undefined, className: string | null = "x"): Hint =>
+    ({ tag: "img", className, text: null, ...(alt !== undefined && { alt }), ...(src !== undefined && { src }) });
+  const backslash = String.fromCharCode(92);
+  const outcome = (files: ReturnType<typeof f>[], hint: Hint): string => {
+    const result = matchCapturedElementWithCandidates(buildJsxElementRegistry(files), hint);
+    if (result.match) return `${result.match.item.filePath}:${result.match.item.lineNumber}`;
+    if (result.candidates) return `osäker ${result.candidates.filePath}:[${result.candidates.lineNumbers.join(",")}]`;
+    return "ingen";
+  };
+
+  const cases: [string, ReturnType<typeof f>[], Hint, string][] = [
+    ["N1 alt med &amp;, tvilling med okänt alt och samma src", [page(['<img src="/a.jpg" alt="Kaffe &amp; kaka" className="x" />', '<img src="/a.jpg" alt={t} className="x" />'])], img("Kaffe & kaka", "/a.jpg"), "osäker app/page.tsx:[2,3]"],
+    ["N2 samma som N1 i olika filer", [header('<img src="/a.jpg" alt="Kaffe &amp; kaka" className="x" />'), footer('<img src="/a.jpg" alt={t} className="x" />')], img("Kaffe & kaka", "/a.jpg"), "ingen"],
+    ["N3 alt med &amp;, tvilling med annat fast alt", [page(['<img src={a} alt="Kaffe &amp; kaka" className="x" />', '<img src={b} alt="Te" className="x" />'])], img("Kaffe & kaka", "/a.jpg"), "app/page.tsx:2"],
+    ["N4 alt med &quot; och &#39;", [page(['<img src={a} alt="&quot;Hamnen&quot; vid &#39;Asperö&#39;" className="x" />', '<img src={b} alt="Fyren" className="x" />'])], img(`"Hamnen" vid 'Asperö'`, "/a.jpg"), "app/page.tsx:2"],
+    ["N5 alt med blanksteg runt", [page(['<img src={a} alt="  Hamnen " className="x" />', '<img src={b} alt="Fyren" className="x" />'])], img("Hamnen", "/a.jpg"), "app/page.tsx:2"],
+    ["N6 alt med radbrytning och dubbla blanksteg", [page(['<img src={a} alt="Hamnen\n    i  Asperö" className="x" />', '<img src={b} alt="Fyren" className="x" />'])], img("Hamnen i Asperö", "/a.jpg"), "app/page.tsx:2"],
+    ["N7 /_next/image med basväg", [page(['<Image src="/a.jpg" alt={a} className="x" />', '<Image src="/b.jpg" alt={b} className="x" />'])], img("A", "/base/_next/image?url=%2Fb.jpg&w=640&q=75"), "app/page.tsx:3"],
+    ["N8 /_next/image på en CDN-värd", [page(['<Image src="/a.jpg" alt={a} className="x" />', '<Image src="/b.jpg" alt={b} className="x" />'])], img("A", "https://cdn.example.com/_next/image?url=%2Fa.jpg&w=640&q=75"), "app/page.tsx:2"],
+    ["N9 egen bildladdare på en annan värd är okänd", [page(['<Image src="/a.jpg" alt="Hamnen" className="x" />', '<Image src={b} alt="Hamnen" className="x" />'])], img("Hamnen", "https://res.cloudinary.com/demo/image/upload/w_640/a.jpg"), "osäker app/page.tsx:[2,3]"],
+    ["N10 srcSet bredvid fast src", [page(['<img srcSet="/a-2x.jpg 2x" src="/a.jpg" alt={a} className="x" />', '<img srcSet="/b-2x.jpg 2x" src="/b.jpg" alt={b} className="x" />'])], img("A", "/b.jpg"), "app/page.tsx:3"],
+    ["N11 bara srcSet", [page(['<img srcSet="/a-2x.jpg 2x" alt={a} className="x" />', '<img srcSet="/b-2x.jpg 2x" alt={b} className="x" />'])], img("A", null), "osäker app/page.tsx:[2,3]"],
+    ["N12 picture med source och img två gånger", [page(['<picture><source srcSet="/a.webp" type="image/webp" /><img src="/a.jpg" alt="A" className="x" /></picture>', '<picture><source srcSet="/b.webp" type="image/webp" /><img src="/b.jpg" alt="B" className="x" /></picture>'])], img("B", "/b.jpg"), "app/page.tsx:3"],
+    ["N13 bakgrundsbild i style, ingen img", [page(['<div className="hero" style={{ backgroundImage: "url(/a.jpg)" }}>Hej</div>', '<div className="hero" style={{ backgroundImage: "url(/b.jpg)" }}>Hej</div>'])], { tag: "div", className: "hero", text: "Hej" }, "osäker app/page.tsx:[2,3]"],
+    ["N14 importerad bild (uttryck) mot fast alt", [page(['<Image src={hero} alt="Hero" className="x" />', '<Image src={other} alt="Annan" className="x" />'])], img("Hero", enc("/_next/static/media/hero.abc.jpg")), "app/page.tsx:2"],
+    ["N15 samma bild två gånger på olika rader", [page(['<img src="/a.jpg" alt="A" className="x" />', "<p>mellan</p>", '<img src="/a.jpg" alt="A" className="x" />'])], img("A", "/a.jpg"), "osäker app/page.tsx:[2,4]"],
+    ["N16 samma bild två gånger på samma rad: raden utan kolumn", [page(['<img src="/a.jpg" alt="A" className="x" /><img src="/a.jpg" alt="A" className="x" />'])], img("A", "/a.jpg"), "app/page.tsx:2"],
+    ["N17 en div med samma klasser räknas inte", [page(['<div className="x" />', '<img src="/a.jpg" alt="A" className="x" />', '<img src="/b.jpg" alt="B" className="x" />'])], img("B", "/b.jpg"), "app/page.tsx:4"],
+    ["N18 sidan utan alt: tomt alt mot okänt i samma fil", [page(['<img src={a} alt="" className="x" />', '<img src={b} alt={t} className="x" />'])], img(null, "/b.jpg"), "osäker app/page.tsx:[2,3]"],
+    ["N19 sidan utan alt: tomt alt mot saknat i olika filer", [header('<img src={a} alt="" className="x" />'), footer('<img src={b} className="x" />')], img(null, "/b.jpg"), "ingen"],
+    ["N20 sidan utan alt: fast alt bort, okänd ensam", [page(['<img src={a} alt="Logga" className="x" />', '<img src={b} alt={t} className="x" />'])], img(null, "/b.jpg"), "ingen"],
+    ["N21 strängliteral med JS-escape är okänd", [page([`<img src="/a.jpg" alt={"S${backslash}u00e5gen"} className="x" />`, '<img src="/a.jpg" alt={t} className="x" />'])], img("Sågen", "/a.jpg"), "osäker app/page.tsx:[2,3]"],
+    ["N22 next/image med blanksteg runt src", [page(['<Image src=" /a.jpg " alt="Hamnen" className="x" />', '<Image src={b} alt="Hamnen" className="x" />'])], img("Hamnen", enc(" /a.jpg ")), "osäker app/page.tsx:[2,3]"],
+    ["N23 data-alt räknas inte", [page(['<img src={a} data-alt="B" alt={x} className="x" />', '<img src={b} alt="B" className="x" />'])], img("B", "/b.jpg"), "osäker app/page.tsx:[2,3]"],
+    ["N24 alt={ 'Hamnen' } med blanksteg i klamrarna", [page(["<img src={a} alt={ 'Hamnen' } className=\"x\" />", '<img src={b} alt="Fyren" className="x" />'])], img("Hamnen", "/a.jpg"), "app/page.tsx:2"],
+    ["N25 mall utan uttryck är okänd", [page(['<img src={a} alt={`Hamnen`} className="x" />', '<img src={b} alt="Fyren" className="x" />'])], img("Hamnen", "/a.jpg"), "ingen"],
+    ["N26 två fasta i en fil och en okänd i en annan", [page(['<img src="/a.jpg" alt="A" className="x" />', '<img src="/b.jpg" alt="B" className="x" />']), om(['<img src={s} alt={t} className="x" />'])], img("A", "/a.jpg"), "ingen"],
+    ["N27 alt som skiljer först efter 160 tecken", [page([`<img src={a} alt="${"x".repeat(160)}A" className="x" />`, `<img src={b} alt="${"x".repeat(160)}B" className="x" />`])], img("x".repeat(160), "/a.jpg"), "osäker app/page.tsx:[2,3]"],
+    ["N28 svg utan optimering, rå src", [page(['<Image src="/a.svg" alt={a} className="x" />', '<Image src="/b.svg" alt={b} className="x" />'])], img("A", "/b.svg"), "app/page.tsx:3"],
+    ["N29 spridda attribut efter fast alt", [page(['<Image alt="A" src="/a.jpg" {...rest} className="x" />', '<Image alt="A" src="/b.jpg" className="x" />'])], img("A", "/a.jpg"), "ingen"],
+    ["N30 inga alt eller src i markeringen", [page(['<img src="/a.jpg" alt="A" className="x" />', '<img src="/b.jpg" alt="B" className="x" />'])], img(undefined, undefined), "osäker app/page.tsx:[2,3]"],
+    ["N31 under tröskeln lyfts inte", [page(['<img src="/a.jpg" alt="A" />']), om(["<img src={s} alt={t} />"])], img("A", "/a.jpg", null), "ingen"],
+    ["N32 src med &amp; i frågesträngen", [page(['<img src="/a.jpg?w=1&amp;h=2" alt="Hamnen" className="x" />', '<img src={b} alt="Hamnen" className="x" />'])], img("Hamnen", "/a.jpg?w=1&h=2"), "osäker app/page.tsx:[2,3]"],
+  ];
+  // R2-3 och ogiltiga adresser: egna fall utöver granskarens.
+  const loaderTwins = page(['<Image src="/a.jpg" alt="A" className="x" />', '<Image src="/b.jpg" alt="A" className="x" />']);
+  const extra: [string, ReturnType<typeof f>[], Hint, string][] = [
+    ["egen laddare på annan värd med ogenomskinlig adress är okänd", [loaderTwins], img("A", "https://res.cloudinary.com/demo/image/upload/v1/hamn_x1"), "osäker app/page.tsx:[2,3]"],
+    ["egen laddare: frågeparameter med källans adress är lika", [loaderTwins], img("A", "/resize?src=%2Fb.jpg&w=640"), "app/page.tsx:3"],
+    // På en annan värd är rad 2:s rotrelativa adress okänd, så båda står kvar.
+    ["egen laddare på annan värd: frågeparametern räcker inte för att utesluta", [loaderTwins], img("A", "https://img.example.com/resize?src=%2Fb.jpg&w=640"), "osäker app/page.tsx:[2,3]"],
+    ["egen laddare på samma värd som innehåller källans adress är okänd", [loaderTwins], img("A", "/bilder/w640/a.jpg"), "app/page.tsx:2"],
+    ["ogiltig adress som innehåller källans är okänd", [loaderTwins], img("A", "http://[/b.jpg"), "app/page.tsx:3"],
+    // Toppen står i två filer, men den andra filens bild har ett annat fast alt:
+    // filen avgörs av de som står kvar, inte av hela toppen.
+    ["delad topp i två filer, den ena utesluten: osäker i den kvarvarande filen", [page(["<img src={a} alt={t} className=\"x\" />", "<img src={b} alt={u} className=\"x\" />"]), footer('<img src="/t.jpg" alt="Te" className="x" />')], img("Kaffe", "/k.jpg"), "osäker app/page.tsx:[2,3]"],
+  ];
+
+  it("har alla 32 fall", () => {
+    expect(cases).toHaveLength(32);
+  });
+
+  it.each(extra)("%s", (_name, files, hint, expected) => {
+    expect(outcome(files, hint)).toBe(expected);
+  });
+
+  it.each(cases)("%s", (_name, files, hint, expected) => {
+    expect(outcome(files, hint)).toBe(expected);
+  });
+
+  it("N16: samma rad ger ingen kolumn", () => {
+    const match = matchCapturedElementWithCandidates(buildJsxElementRegistry([cases[15]![1][0]!]), cases[15]![2]).match;
+    expect(match?.item).not.toHaveProperty("column");
+  });
+
+  it("fasta värden avkodas som JSX gör; okända entiteter och JS-escape är okända", () => {
+    const registry = buildJsxElementRegistry([page([
+      '<img src="/a.jpg?w=1&amp;h=2" alt="&#8220;Ja&#x201D; &hellip;" className="x" />',
+      '<img src="/b.jpg" alt="Okänd &zzz; entitet" className="x" />',
+      `<img src={"/c${backslash}u002ejpg"} alt={"Kaffe &amp; kaka"} className="x" />`,
+    ])]);
+    expect(registry.filter((item) => item.tag === "img").map((item) => [item.alt, item.src])).toEqual([
+      ["“Ja” …", "/a.jpg?w=1&h=2"],
+      [null, "/b.jpg"],
+      ["Kaffe &amp; kaka", null],
+    ]);
   });
 });

@@ -106,11 +106,40 @@ function getStaticAttribute(attrs: string, name: "className" | "class" | "id"): 
   return value.replace(/\s+/g, " ").trim() || null;
 }
 
+// Entiteter som JSX avkodar i attributsträngar och som syns i bildtexter.
+const ATTRIBUTE_ENTITIES: Record<string, string> = {
+  nbsp: " ", amp: "&", lt: "<", gt: ">", quot: '"', apos: "'", hellip: "…", ndash: "–", mdash: "—",
+  middot: "·", rarr: "→", larr: "←", copy: "©", reg: "®", trade: "™", laquo: "«", raquo: "»",
+  lsquo: "‘", rsquo: "’", ldquo: "“", rdquo: "”", euro: "€", times: "×", eacute: "é",
+  aring: "å", auml: "ä", ouml: "ö", Aring: "Å", Auml: "Ä", Ouml: "Ö",
+};
+
 /**
- * Ett fast `alt` eller `src`: `alt="…"`, `alt='…'` eller `alt={"…"}`; `alt=""`
- * ger `""`. `null` betyder okänt: ett uttryck (`src={bild.url}`, en mall med
- * `${…}`), inget attribut, eller spridda attribut (`{...bild}`) som kan sätta
- * värdet. Attributet måste stå för sig självt, så `data-src` räknas inte.
+ * Avkodar entiteterna i en attributsträng som JSX gör (`&amp;` blir `&`).
+ * `null` när en entitet är okänd: då går värdet i sidan inte att veta.
+ */
+function decodeAttributeEntities(value: string): string | null {
+  let unknown = false;
+  const decoded = value.replace(/&(#x[0-9a-f]+|#\d+|[a-z][a-z0-9]*);/gi, (entity, name: string) => {
+    if (!name.startsWith("#")) {
+      const named = ATTRIBUTE_ENTITIES[name];
+      if (named === undefined) unknown = true;
+      return named ?? entity;
+    }
+    const code = /^#x/i.test(name) ? Number.parseInt(name.slice(2), 16) : Number(name.slice(1));
+    if (!(code > 0 && code <= 0x10ffff)) unknown = true;
+    return unknown ? entity : String.fromCodePoint(code);
+  });
+  return unknown ? null : decoded;
+}
+
+/**
+ * Ett fast `alt` eller `src` som sidan visar det: `alt="…"` och `alt='…'`
+ * med entiteterna avkodade som JSX gör, eller `alt={"…"}`; `alt=""` ger `""`.
+ * `null` betyder okänt: ett uttryck (`src={bild.url}`, en mall), inget
+ * attribut, spridda attribut (`{...bild}`) som kan sätta värdet, en okänd
+ * entitet eller en strängliteral med `\` (en JS-escape som `å`).
+ * Attributet måste stå för sig självt, så `data-src` räknas inte.
  */
 function getFixedImageAttribute(attrs: string, name: "alt" | "src"): string | null {
   if (/\{\s*\.\.\./.test(attrs)) return null;
@@ -118,7 +147,10 @@ function getFixedImageAttribute(attrs: string, name: "alt" | "src"): string | nu
     new RegExp(`(?:^|\\s)${name}\\s*=\\s*(?:"([^"]*)"|'([^']*)'|\\{\\s*(?:"([^"]*)"|'([^']*)')\\s*\\})`),
   );
   if (!match) return null;
-  return (match[1] ?? match[2] ?? match[3] ?? match[4] ?? "").replace(/\s+/g, " ").trim();
+  const quoted = match[1] ?? match[2];
+  const literal = match[3] ?? match[4] ?? "";
+  const value = quoted !== undefined ? decodeAttributeEntities(quoted) : literal.includes("\\") ? null : literal;
+  return value === null ? null : value.replace(/\s+/g, " ").trim();
 }
 
 /**
@@ -349,13 +381,23 @@ const HINT_ATTRIBUTE_MAX = 160;
 
 type ImageValueCheck = "same" | "different" | "unknown";
 
+const PAGE_BASE = "http://sidan.invalid";
+const REPLACEMENT_CHARACTER = String.fromCharCode(0xfffd);
+const normalizeSpace = (value: string) => value.replace(/\s+/g, " ").trim();
+
 /**
- * Jämför sidans `alt` eller `src` med källans fasta värde. `unknown` när
- * något av dem saknas: källan har ett uttryck eller spridda attribut, eller
- * bryggan skickade inget. Next.js kan skriva om `src` till
- * `/_next/image?url=…`; då gäller adressen i `url`, och en adress som inte
- * går att avkoda är okänd. Bryggan kortar värden till 160 tecken: ett kortat
- * värde jämförs som början av källans.
+ * Jämför sidans `alt` eller `src` med källans fasta värde. Uteslutning kräver
+ * SÄKER olikhet (granskningen av #2176, R2-2): allt som kan vara samma värde
+ * efter avkodning eller omskrivning är `unknown`. `unknown` också när något
+ * av dem saknas: källan har ett uttryck eller spridda attribut, eller bryggan
+ * skickade inget. Bryggan kortar värden till 160 tecken: ett kortat värde
+ * jämförs som början av källans.
+ *
+ * `src` kan skrivas om av bildoptimeringen. `/_next/image?url=…` (också med
+ * basväg eller CDN-värd) gäller adressen i `url`; går den inte att avkoda är
+ * den okänd. En egen bildladdare (R2-3): en frågeparameter vars avkodade
+ * värde är källans adress räknas som lika; en annan värd än källans
+ * rotrelativa adress, eller en adress som innehåller källans, är okänd.
  */
 function compareImageValue(
   name: "alt" | "src",
@@ -368,23 +410,27 @@ function compareImageValue(
   if (shown === null && name === "src") return "unknown";
   // Kortat före trimningen: bryggans 160 tecken kan sluta med ett mellanslag.
   const truncated = (shown ?? "").length >= HINT_ATTRIBUTE_MAX;
-  const value = (shown ?? "").replace(/\s+/g, " ").trim();
-  let page = value;
-  if (name === "src") {
-    let optimized: URL | null = null;
-    try {
-      optimized = new URL(value, "http://sidan.invalid");
-    } catch {
-      optimized = null;
-    }
-    if (optimized?.pathname.endsWith("/_next/image")) {
-      const inner = optimized.searchParams.get("url");
-      if (!inner || inner.includes("\uFFFD")) return "unknown";
-      // En kortad adress kan sluta mitt i en `%xx`; den kom då inte med.
-      page = truncated ? inner.replace(/%[0-9a-f]?$/i, "") : inner;
-    }
+  const value = normalizeSpace(shown ?? "");
+  const equal = (page: string) => page === source || (truncated && source.startsWith(page));
+  if (equal(value)) return "same";
+  if (name === "alt") return "different";
+
+  let url: URL;
+  try {
+    url = new URL(value, PAGE_BASE);
+  } catch {
+    // Ingen bildladdare ger en ogiltig adress ur en giltig.
+    return value.includes(source) ? "unknown" : "different";
   }
-  if (page === source || (truncated && source.startsWith(page))) return "same";
+  if (url.pathname.endsWith("/_next/image")) {
+    const inner = url.searchParams.get("url");
+    if (!inner || inner.includes(REPLACEMENT_CHARACTER)) return "unknown";
+    // En kortad adress kan sluta mitt i en `%xx`; den kom då inte med.
+    return equal(normalizeSpace(truncated ? inner.replace(/%[0-9a-f]?$/i, "") : inner)) ? "same" : "different";
+  }
+  if ([...url.searchParams.values()].some((param) => normalizeSpace(param) === source)) return "same";
+  const rootRelative = source.startsWith("/") && !source.startsWith("//");
+  if ((url.origin !== PAGE_BASE && rootRelative) || value.includes(source)) return "unknown";
   return "different";
 }
 
@@ -407,6 +453,12 @@ function imageTwinsLeft(hint: CapturedElementHint, tops: RegistryMatch[]) {
 }
 
 const NO_MATCH: RegistryMatchResult = { match: null, candidates: null };
+
+function withoutColumn(entry: RegistryMatch): RegistryMatch {
+  const item = { ...entry.item };
+  delete item.column;
+  return { ...entry, item };
+}
 
 /**
  * Källfälten i en punkt till chatten. Säker träff: fil och rad. Rätt fil,
@@ -511,8 +563,10 @@ export function matchCapturedElementWithCandidates(
   const lineNumbers = [...new Set(left.map((entry) => entry.item.lineNumber))].sort((a, b) => a - b);
   const oneFile = left.every((entry) => entry.item.filePath === first.item.filePath);
   if (left.length === 1 || !oneFile || lineNumbers.length > SOURCE_LINE_CANDIDATES_MAX) return NO_MATCH;
-  // Flera element på samma rad i samma fil: fil och rad är säkra.
-  if (lineNumbers.length === 1) return { match: first, candidates: null };
+  // Flera element på samma rad i samma fil: fil och rad är säkra, men inte
+  // vilket av dem. En delad topp ger aldrig en kolumn (granskningen av #2176,
+  // R2-1): utan kolumn nekar elementmenyn när raden har flera möjliga taggar.
+  if (lineNumbers.length === 1) return { match: withoutColumn(first), candidates: null };
   // Annars går de inte att skilja: hellre rätt fil och kandidatraderna än
   // den första i sorteringen. Filen ges bara när den är entydig.
   return { match: null, candidates: { filePath: first.item.filePath, lineNumbers } };
