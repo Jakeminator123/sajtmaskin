@@ -59,11 +59,11 @@ import {
 } from "./llm-usage";
 
 /** Writes a call the way `recordLlmUsageAsync` does and returns the row it inserted. */
-async function recordedRow(input: RecordLlmUsageInput) {
+async function recordedRow(input: RecordLlmUsageInput): Promise<Record<string, unknown>> {
   const record = buildLlmUsageRecord(input);
   if (!record) throw new Error("buildLlmUsageRecord returned no row");
   await createLlmUsageRecord(record);
-  return { ...insertedValues.value, created_at: new Date("2026-12-11T15:00:00.000Z") };
+  return { ...(insertedValues.value ?? {}), created_at: new Date("2026-12-11T15:00:00.000Z") };
 }
 
 /** What settlement draws for a version with these rows, at the default settings (X2, 10,50, 1 kr). */
