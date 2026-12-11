@@ -4,6 +4,7 @@ import {
   DEFAULT_INIT_BUILD_CHOICES,
   MAX_PAGE_COUNT_CHOICE,
   SITE_TYPE_SCAFFOLD_IDS,
+  autoPageCountHelpText,
   buildInitBuildChoicesInstructions,
   buildInitBuildChoicesMeta,
   describeInitHero,
@@ -17,12 +18,24 @@ import {
   type InitBuildChoices,
 } from "./init-build-choices";
 import { getScaffoldById } from "@/lib/gen/scaffolds/registry";
+import { DEFAULT_FIRST_BUILD_PAGE_COUNT } from "@/lib/gen/route-plan/page-ceiling";
 import { PREVIEW_BACKDROP_VIDEO_SOURCES } from "./preview-backdrop-media";
 
 it("identifies the platform sample without labelling customer video as Sajtmaskin footage", () => {
   const hero = { kind: "video", placement: "after-title" } as const;
   expect(describeInitHero({ ...hero, url: PREVIEW_BACKDROP_VIDEO_SOURCES[1].src })).toContain("Sajtmaskin's sample film");
   expect(describeInitHero({ ...hero, url: "https://media.example.com/kaffet.mp4" })).not.toContain("sample film");
+});
+
+it("says what Auto under Antal sidor means from the first build's default (BEVIS-F1)", () => {
+  expect(DEFAULT_FIRST_BUILD_PAGE_COUNT).toBe(1);
+  expect(autoPageCountHelpText()).toBe(
+    "Auto: en hemsida börjar med en sida. Övriga ämnen blir avsnitt på startsidan och kan bli egna sidor senare. " +
+      "Sidor som en butik eller inloggning kräver läggs till. För en app väljer AI antalet.",
+  );
+  // A raised default changes the number, not the rest of the sentence.
+  expect(autoPageCountHelpText(2)).toContain("en hemsida börjar med 2 sidor.");
+  expect(autoPageCountHelpText(2)).not.toContain("en sida");
 });
 
 function withChoices(partial: Partial<InitBuildChoices>): InitBuildChoices {

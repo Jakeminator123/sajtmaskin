@@ -31,6 +31,7 @@
 import { z } from "zod";
 import { PREVIEW_BACKDROP_VIDEO_SOURCES } from "./preview-backdrop-media";
 import { SCAFFOLD_CLIENT_LIST } from "@/lib/gen/scaffolds/scaffold-client-list.generated";
+import { DEFAULT_FIRST_BUILD_PAGE_COUNT } from "@/lib/gen/route-plan/page-ceiling";
 
 /**
  * Hemsida vs App. Maps onto the existing `BuildIntent` (`website` | `app`), which
@@ -183,6 +184,17 @@ export const DEFAULT_INIT_BUILD_CHOICES: InitBuildChoices = {
  * scaffold companions; an absolute brake of 8 still caps a long name-list.
  */
 export const MAX_PAGE_COUNT_CHOICE = 3;
+
+/**
+ * Help text under «Antal sidor» when Auto is chosen (BEVIS-F1). Read from
+ * `DEFAULT_FIRST_BUILD_PAGE_COUNT`, so it follows the first build's default
+ * (`page-ceiling.ts`): apps and the pages a shop or login needs are outside it.
+ */
+export function autoPageCountHelpText(defaultPageCount = DEFAULT_FIRST_BUILD_PAGE_COUNT): string {
+  const pages = defaultPageCount === 1 ? "en sida" : `${defaultPageCount} sidor`;
+  return `Auto: en hemsida börjar med ${pages}. Övriga ämnen blir avsnitt på startsidan och kan bli egna sidor senare. ` +
+    "Sidor som en butik eller inloggning kräver läggs till. För en app väljer AI antalet.";
+}
 
 /** Scaffold ids per site-type choice (must resolve in the scaffold registry). */
 export const SITE_TYPE_SCAFFOLD_IDS: Record<Exclude<SiteTypeChoice, "auto">, string> = {

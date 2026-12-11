@@ -34,7 +34,10 @@ export function resolveDeepBriefVisibilityFields(params: {
     return { deepBriefReasoning: null, deepBriefBlueprint: null, deepBriefAssumptions: null };
   }
   const metaAssumptions = params.meta ? readBriefAssumptionLinesFromMeta(params.meta) : null;
-  const clientAssumptions = readBriefAssumptionLines(params.initBrief);
+  // Suggested pages on the meta: the server scoped the brief to the pages it
+  // builds, so the client's own copy, which still lists every page, stays out (G1).
+  const serverScopedPages = Array.isArray(params.meta?.suggestedPages) && params.meta.suggestedPages.length > 0;
+  const clientAssumptions = serverScopedPages ? [] : readBriefAssumptionLines(params.initBrief);
   const deepBriefAssumptions =
     metaAssumptions ?? (clientAssumptions.length > 0 ? clientAssumptions : null);
   const fromMeta = params.meta ? readDeepBriefVisibilityFromMeta(params.meta) : null;

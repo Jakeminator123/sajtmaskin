@@ -17,6 +17,8 @@ import { swedishRouteName } from "./swedish-route-names";
 /** Enough for any plan the soft ceiling and the brief can produce. */
 const MAX_SUGGESTED_PAGES = 8;
 const MAX_SUMMARY_CHARS = 360;
+/** `briefExpansionSchema` allows eight assumptions. */
+const MAX_ASSUMPTIONS = 8;
 
 type BriefSection = { type?: unknown; heading?: unknown; bullets?: unknown };
 type BriefPage = { path?: unknown; name?: unknown; purpose?: unknown; sections?: unknown };
@@ -72,6 +74,16 @@ function briefPageFor(
   });
 }
 
+/** The name the customer reads for a planned route: the brief page's own name first. */
+function customerPageName(route: PlannedRoute, path: string, page: BriefPage | undefined): string {
+  // `buildRoutesFromBrief` names an unnamed brief page "Page"; the path reads better.
+  const segment = path.split("/").filter(Boolean).at(-1)?.replace(/[-_]+/g, " ") ?? "";
+  const fromPath = segment ? segment.charAt(0).toUpperCase() + segment.slice(1) : path;
+  // The customer reads the name: a keyword guess's English name is said in Swedish.
+  return text(page?.name) ||
+    swedishRouteName(route.name.trim() && route.name.trim() !== "Page" ? route.name.trim() : fromPath);
+}
+
 /** Routes the first build planned and then left out, in plan order, as suggestions. */
 export function describeSuggestedPages(
   leftOut: readonly PlannedRoute[],
@@ -86,12 +98,7 @@ export function describeSuggestedPages(
     if (path === "/" || path.includes("[") || seen.has(path)) continue;
     seen.add(path);
     const page = briefPageFor(pages, path, aliases);
-    // `buildRoutesFromBrief` names an unnamed brief page "Page"; the path reads better.
-    const segment = path.split("/").filter(Boolean).at(-1)?.replace(/[-_]+/g, " ") ?? "";
-    const fromPath = segment ? segment.charAt(0).toUpperCase() + segment.slice(1) : path;
-    // The customer reads the name: a keyword guess's English name is said in Swedish.
-    const name = text(page?.name) ||
-      swedishRouteName(route.name.trim() && route.name.trim() !== "Page" ? route.name.trim() : fromPath);
+    const name = customerPageName(route, path, page);
     suggestions.push({ path, name, summary: summaryFor({ ...route, name }, page), anchor: suggestedPageAnchor(path) });
     if (suggestions.length >= MAX_SUGGESTED_PAGES) break;
   }
@@ -99,9 +106,73 @@ export function describeSuggestedPages(
 }
 
 /**
+ * The customer's line about the pages on a first build with suggestions (G1):
+ * which pages this build makes and which topics become home page sections that
+ * can be pages later. Written from the plan, never from the brief model's
+ * sentence. `null` without suggestions.
+ */
+export function describePlannedPagesForCustomer(
+  plan: RoutePlan | null | undefined,
+  brief?: Record<string, unknown> | null,
+): string | null {
+  const suggestions = plan?.suggestedPages ?? [];
+  if (!plan || suggestions.length === 0) return null;
+  const pages = briefPages(brief);
+  const built = ["startsidan"];
+  const seen = new Set(["/"]);
+  for (const route of plan.routes) {
+    const path = normalizeRoutePath(route.path);
+    if (seen.has(path) || path.includes("[")) continue;
+    seen.add(path);
+    built.push(customerPageName(route, path, briefPageFor(pages, path, plan.briefPathAliases)));
+  }
+  const topics = suggestions.map((page) => page.name);
+  const later = topics.length === 1
+    ? `${topics[0]} blir ett avsnitt på startsidan och kan bli en egen sida efteråt.`
+    : `${joinTopics(topics)} blir avsnitt på startsidan och kan bli egna sidor efteråt.`;
+  return `Vi bygger ${joinTopics(built)} nu. ${later}`;
+}
+
+/** Like `joinNames`, with «samt» before the last when a name holds «och» («Turneringar och läger»). */
+function joinTopics(names: string[]): string {
+  if (names.length <= 1 || !names.some((name) => /\soch\s/i.test(name))) return joinNames(names);
+  return `${names.slice(0, -1).join(", ")} samt ${names[names.length - 1]}`;
+}
+
+type BriefAssumption = { area?: unknown; text?: unknown };
+
+/**
+ * The brief model's `pages` assumptions describe the pages it planned, also the
+ * ones the plan left out. On a first build with suggestions they give way to
+ * the plan's own line, at the first one's place (first when there was none),
+ * so the card, the admin log and the code generation's "Assumed" lines all say
+ * what is built. Other areas are kept as they are.
+ */
+function scopeAssumptionsToPlan(
+  brief: Record<string, unknown>,
+  plan: RoutePlan | null | undefined,
+): Record<string, unknown> {
+  const expansion = brief.expansion;
+  if (!expansion || typeof expansion !== "object" || Array.isArray(expansion)) return brief;
+  const { applied, assumptions } = expansion as { applied?: unknown; assumptions?: unknown };
+  if (applied !== true || !Array.isArray(assumptions) || assumptions.length === 0) return brief;
+  const line = describePlannedPagesForCustomer(plan, brief);
+  if (!line) return brief;
+  const planned = { area: "pages", text: line };
+  const isPages = (item: unknown) => Boolean(item && typeof item === "object" && (item as BriefAssumption).area === "pages");
+  const at = assumptions.findIndex(isPages);
+  const others = assumptions.filter((item) => !isPages(item));
+  // The schema's cap of eight holds also when the line is added first.
+  const next = (at < 0 ? [planned, ...others] : [...others.slice(0, at), planned, ...others.slice(at)])
+    .slice(0, MAX_ASSUMPTIONS);
+  return { ...brief, expansion: { ...expansion, assumptions: next } };
+}
+
+/**
  * The brief the code generation reads on a first build with suggestions:
- * pages the plan left out are dropped from the brief's page list, and the home
- * page gets one short section per left-out page, with the id the menu links to.
+ * pages the plan left out are dropped from the brief's page list, the home
+ * page gets one short section per left-out page, with the id the menu links to,
+ * and the brief's page assumptions give way to the plan's own line.
  * Without suggestions the brief is returned as it is.
  */
 export function scopeBriefToPlannedPages(
@@ -110,8 +181,9 @@ export function scopeBriefToPlannedPages(
 ): Record<string, unknown> | null {
   const suggestions = plan?.suggestedPages ?? [];
   if (!brief || suggestions.length === 0) return brief ?? null;
+  const scopedBrief = scopeAssumptionsToPlan(brief, plan);
   const pages = briefPages(brief);
-  if (pages.length === 0) return brief;
+  if (pages.length === 0) return scopedBrief;
   const planned = new Set((plan?.routes ?? []).map((route) => normalizeRoutePath(route.path)));
   const aliases = plan?.briefPathAliases ?? {};
   // A brief page is kept under its own path, the scaffold's route the plan
@@ -144,7 +216,7 @@ export function scopeBriefToPlannedPages(
   const homeSections = Array.isArray(home.sections) ? home.sections : [];
   const nextHome = { ...home, path: "/", sections: [...homeSections, ...teaserSections] };
   return {
-    ...brief,
+    ...scopedBrief,
     pages: [nextHome, ...kept.filter((page) => page !== home)],
   };
 }
