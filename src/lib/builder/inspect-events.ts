@@ -20,6 +20,11 @@ export type InspectCapturedElement = {
    */
   sourcePath?: string | null;
   sourceLine?: number | null;
+  /**
+   * Rätt fil, osäker rad: elementet är en av de här raderna i `sourcePath`
+   * (lika poäng i registret, alla i samma fil). Bara när `sourceLine` saknas.
+   */
+  sourceLineCandidates?: number[] | null;
   svgTarget?: InspectSvgTarget;
 };
 

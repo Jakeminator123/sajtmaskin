@@ -6,8 +6,13 @@ export type JsxElementRegistryItem = {
   className: string | null;
   idAttribute: string | null;
   text: string | null;
+  /** Bildens fasta `alt` och `src` (bara `img` och `Image`; aldrig ur `{…}`). */
+  alt?: string | null;
+  src?: string | null;
   filePath: string;
   lineNumber: number;
+  /** 1-baserad kolumn för taggens `<` på raden. Elementmenyn tar exakt den taggen. */
+  column?: number;
 };
 
 // Attributen får innehålla `{…}` med `>` i (`onClick={() => välj(dag)}`,
@@ -27,6 +32,17 @@ const COMPONENT_TAGS: Record<string, string> = { Link: "a", Image: "img", Button
 function renderedTag(name: string): string | null {
   if (/^[a-z]/.test(name)) return name.toLowerCase();
   return COMPONENT_TAGS[name] ?? null;
+}
+
+/**
+ * Namnen som en tagg i sidan kan ha i källan: `a` står som `<a>` eller
+ * `<Link>`. Elementmenyn letar efter starttaggen på registrets rad och måste
+ * godta samma namn som registret (fel 14: `<Link>` gav «Vi hittade inte
+ * elementet» fast punkten till Alina hade rätt fil och rad).
+ */
+export function sourceTagNames(tag: string): string[] {
+  const lower = tag.toLowerCase();
+  return [lower, ...Object.keys(COMPONENT_TAGS).filter((name) => COMPONENT_TAGS[name] === lower)];
 }
 
 function flattenFileNodes(nodes: FileNode[]): FileNode[] {
@@ -88,6 +104,53 @@ function getStaticAttribute(attrs: string, name: "className" | "class" | "id"): 
   // I en mall (`…${villkor ? "a" : ""}`) är bara texten utanför `${…}` säker.
   const value = match[1] === "`" ? withoutTemplateExpressions(match[2]) : match[2];
   return value.replace(/\s+/g, " ").trim() || null;
+}
+
+// Entiteter som JSX avkodar i attributsträngar och som syns i bildtexter.
+const ATTRIBUTE_ENTITIES: Record<string, string> = {
+  nbsp: " ", amp: "&", lt: "<", gt: ">", quot: '"', apos: "'", hellip: "…", ndash: "–", mdash: "—",
+  middot: "·", rarr: "→", larr: "←", copy: "©", reg: "®", trade: "™", laquo: "«", raquo: "»",
+  lsquo: "‘", rsquo: "’", ldquo: "“", rdquo: "”", euro: "€", times: "×", eacute: "é",
+  aring: "å", auml: "ä", ouml: "ö", Aring: "Å", Auml: "Ä", Ouml: "Ö",
+};
+
+/**
+ * Avkodar entiteterna i en attributsträng som JSX gör (`&amp;` blir `&`).
+ * `null` när en entitet är okänd: då går värdet i sidan inte att veta.
+ */
+function decodeAttributeEntities(value: string): string | null {
+  let unknown = false;
+  const decoded = value.replace(/&(#x[0-9a-f]+|#\d+|[a-z][a-z0-9]*);/gi, (entity, name: string) => {
+    if (!name.startsWith("#")) {
+      const named = ATTRIBUTE_ENTITIES[name];
+      if (named === undefined) unknown = true;
+      return named ?? entity;
+    }
+    const code = /^#x/i.test(name) ? Number.parseInt(name.slice(2), 16) : Number(name.slice(1));
+    if (!(code > 0 && code <= 0x10ffff)) unknown = true;
+    return unknown ? entity : String.fromCodePoint(code);
+  });
+  return unknown ? null : decoded;
+}
+
+/**
+ * Ett fast `alt` eller `src` som sidan visar det: `alt="…"` och `alt='…'`
+ * med entiteterna avkodade som JSX gör, eller `alt={"…"}`; `alt=""` ger `""`.
+ * `null` betyder okänt: ett uttryck (`src={bild.url}`, en mall), inget
+ * attribut, spridda attribut (`{...bild}`) som kan sätta värdet, en okänd
+ * entitet eller en strängliteral med `\` (en JS-escape som `å`).
+ * Attributet måste stå för sig självt, så `data-src` räknas inte.
+ */
+function getFixedImageAttribute(attrs: string, name: "alt" | "src"): string | null {
+  if (/\{\s*\.\.\./.test(attrs)) return null;
+  const match = attrs.match(
+    new RegExp(`(?:^|\\s)${name}\\s*=\\s*(?:"([^"]*)"|'([^']*)'|\\{\\s*(?:"([^"]*)"|'([^']*)')\\s*\\})`),
+  );
+  if (!match) return null;
+  const quoted = match[1] ?? match[2];
+  const literal = match[3] ?? match[4] ?? "";
+  const value = quoted !== undefined ? decodeAttributeEntities(quoted) : literal.includes("\\") ? null : literal;
+  return value === null ? null : value.replace(/\s+/g, " ").trim();
 }
 
 /**
@@ -182,6 +245,7 @@ export function buildJsxElementRegistry(files: FileNode[]): JsxElementRegistryIt
       const isSelfClosing = wholeTag.endsWith("/>");
       const text = isSelfClosing ? null : extractPossibleText(content, index + wholeTag.length);
       const lineNumber = getLineNumber(content, index);
+      const image = tag === "img";
 
       result.push({
         id: `${file.path}:${lineNumber}:${result.length}`,
@@ -189,8 +253,10 @@ export function buildJsxElementRegistry(files: FileNode[]): JsxElementRegistryIt
         className,
         idAttribute,
         text,
+        ...(image && { alt: getFixedImageAttribute(attrs, "alt"), src: getFixedImageAttribute(attrs, "src") }),
         filePath: file.path,
         lineNumber,
+        column: index - (content.lastIndexOf("\n", index - 1) + 1) + 1,
       });
     }
   }
@@ -227,12 +293,32 @@ export type CapturedElementHint = {
   className?: string | null;
   text?: string | null;
   selector?: string | null;
+  /** Bildens `alt` och `src` i sidan (bryggan kortar dem till 160 tecken). */
+  alt?: string | null;
+  src?: string | null;
 };
 
 export type RegistryMatch = {
   item: JsxElementRegistryItem;
   score: number;
 };
+
+/**
+ * Lika poäng i toppen, men alla toppkandidater står i samma fil: filen är
+ * säker, raden är en av `lineNumbers`.
+ */
+export type SourceLineCandidates = {
+  filePath: string;
+  lineNumbers: number[];
+};
+
+export type RegistryMatchResult = {
+  match: RegistryMatch | null;
+  candidates: SourceLineCandidates | null;
+};
+
+/** Fler lika rader än så i samma fil ger ingen träff alls. */
+export const SOURCE_LINE_CANDIDATES_MAX = 10;
 
 function classOverlap(a: string, b: string): number {
   const setA = new Set(a.split(/\s+/).filter(Boolean));
@@ -290,15 +376,130 @@ function textSimilarity(hintText: string, sourceText: string): number {
   return 0;
 }
 
+// Bryggan kortar `alt` och `src` till 160 tecken (inspect-bridge-script).
+const HINT_ATTRIBUTE_MAX = 160;
+
+type ImageValueCheck = "same" | "different" | "unknown";
+
+const PAGE_BASE = "http://sidan.invalid";
+const REPLACEMENT_CHARACTER = String.fromCharCode(0xfffd);
+const normalizeSpace = (value: string) => value.replace(/\s+/g, " ").trim();
+
+/**
+ * Jämför sidans `alt` eller `src` med källans fasta värde. Uteslutning kräver
+ * SÄKER olikhet (granskningen av #2176, R2-2): allt som kan vara samma värde
+ * efter avkodning eller omskrivning är `unknown`. `unknown` också när något
+ * av dem saknas: källan har ett uttryck eller spridda attribut, eller bryggan
+ * skickade inget. Bryggan kortar värden till 160 tecken: ett kortat värde
+ * jämförs som början av källans.
+ *
+ * `src` kan skrivas om av bildoptimeringen. `/_next/image?url=…` (också med
+ * basväg eller CDN-värd) gäller adressen i `url`; går den inte att avkoda är
+ * den okänd. En egen bildladdare (R2-3): en frågeparameter vars avkodade
+ * värde är källans adress räknas som lika; en annan värd än källans
+ * rotrelativa adress, eller en adress som innehåller källans, är okänd.
+ */
+function compareImageValue(
+  name: "alt" | "src",
+  shown: string | null | undefined,
+  source: string | null | undefined,
+): ImageValueCheck {
+  if (shown === undefined || source === null || source === undefined) return "unknown";
+  // Bryggan skickar `null` för ett tomt eller saknat attribut. Ett tomt `alt`
+  // är ett värde; en bild utan `src` i sidan säger inget om källan.
+  if (shown === null && name === "src") return "unknown";
+  // Kortat före trimningen: bryggans 160 tecken kan sluta med ett mellanslag.
+  const truncated = (shown ?? "").length >= HINT_ATTRIBUTE_MAX;
+  const value = normalizeSpace(shown ?? "");
+  const equal = (page: string) => page === source || (truncated && source.startsWith(page));
+  if (equal(value)) return "same";
+  if (name === "alt") return "different";
+
+  let url: URL;
+  try {
+    url = new URL(value, PAGE_BASE);
+  } catch {
+    // Ingen bildladdare ger en ogiltig adress ur en giltig.
+    return value.includes(source) ? "unknown" : "different";
+  }
+  if (url.pathname.endsWith("/_next/image")) {
+    const inner = url.searchParams.get("url");
+    if (!inner || inner.includes(REPLACEMENT_CHARACTER)) return "unknown";
+    // En kortad adress kan sluta mitt i en `%xx`; den kom då inte med.
+    return equal(normalizeSpace(truncated ? inner.replace(/%[0-9a-f]?$/i, "") : inner)) ? "same" : "different";
+  }
+  if ([...url.searchParams.values()].some((param) => normalizeSpace(param) === source)) return "same";
+  const rootRelative = source.startsWith("/") && !source.startsWith("//");
+  if ((url.origin !== PAGE_BASE && rootRelative) || value.includes(source)) return "unknown";
+  return "different";
+}
+
+/**
+ * Delad topp bland bilder: ta bort toppkandidater vars FASTA `alt` eller
+ * `src` skiljer sig från sidans. Okända värden stannar. `confirmed` räknar
+ * hur många fasta värden som stämmer.
+ */
+function imageTwinsLeft(hint: CapturedElementHint, tops: RegistryMatch[]) {
+  const left: { entry: RegistryMatch; confirmed: number }[] = [];
+  for (const entry of tops) {
+    const checks = [
+      compareImageValue("alt", hint.alt, entry.item.alt),
+      compareImageValue("src", hint.src, entry.item.src),
+    ];
+    if (checks.includes("different")) continue;
+    left.push({ entry, confirmed: checks.filter((check) => check === "same").length });
+  }
+  return left;
+}
+
+const NO_MATCH: RegistryMatchResult = { match: null, candidates: null };
+
+function withoutColumn(entry: RegistryMatch): RegistryMatch {
+  const item = { ...entry.item };
+  delete item.column;
+  return { ...entry, item };
+}
+
+/**
+ * Källfälten i en punkt till chatten. Säker träff: fil och rad. Rätt fil,
+ * osäker rad: filen och kandidatraderna, ingen rad. Annars `fallbackPath`
+ * (sidans egen källmärkning) utan rad, men bara om den inte motsäger
+ * kandidaternas fil.
+ */
+export function focusPointSourceFields(
+  result: RegistryMatchResult,
+  fallbackPath: string | null = null,
+): { sourcePath: string | null; sourceLine: number | null; sourceLineCandidates?: number[] } {
+  if (result.match) {
+    return { sourcePath: result.match.item.filePath, sourceLine: result.match.item.lineNumber };
+  }
+  const candidates = result.candidates;
+  if (candidates && (!fallbackPath || fallbackPath === candidates.filePath)) {
+    return { sourcePath: candidates.filePath, sourceLine: null, sourceLineCandidates: [...candidates.lineNumbers] };
+  }
+  return { sourcePath: fallbackPath, sourceLine: null };
+}
+
 export function matchCapturedElement(
   registry: JsxElementRegistryItem[],
   hint: CapturedElementHint,
 ): RegistryMatch | null {
-  if (!hint.tag || ["html", "body", "head", "style", "script"].includes(hint.tag)) return null;
-  if (registry.length === 0) return null;
+  return matchCapturedElementWithCandidates(registry, hint).match;
+}
 
-  let best: RegistryMatch | null = null;
-  let tied = false;
+/**
+ * Som matchCapturedElement, men med kandidatraderna när toppen är delad och
+ * alla toppkandidater står i samma fil («rätt fil, osäker rad»). Står de i
+ * olika filer blir det ingen träff alls: fel fil är värre än ingen.
+ */
+export function matchCapturedElementWithCandidates(
+  registry: JsxElementRegistryItem[],
+  hint: CapturedElementHint,
+): RegistryMatchResult {
+  if (!hint.tag || ["html", "body", "head", "style", "script"].includes(hint.tag)) return NO_MATCH;
+  if (registry.length === 0) return NO_MATCH;
+
+  const scored: RegistryMatch[] = [];
 
   for (const item of registry) {
     let score = 0;
@@ -338,16 +539,35 @@ export function matchCapturedElement(
     }
 
     if (score <= 30) continue;
-
-    if (!best || score > best.score + SCORE_EPSILON) {
-      best = { item, score };
-      tied = false;
-    } else if (Math.abs(score - best.score) <= SCORE_EPSILON) {
-      tied = true;
-    }
+    scored.push({ item, score });
   }
 
-  // Två element med samma poäng i toppen (bilder med samma klasser) går inte
-  // att skilja: hellre ingen säker träff än det första i sorteringen.
-  return tied ? null : best;
+  if (scored.length === 0) return NO_MATCH;
+  const top = Math.max(...scored.map((entry) => entry.score));
+  const tops = scored.filter((entry) => top - entry.score <= SCORE_EPSILON);
+  if (tops.length === 1) return { match: tops[0] ?? null, candidates: null };
+
+  // Delad topp. Bilder med samma klasser (fel 15) skiljs åt av fasta `alt`
+  // och `src`, aldrig av poäng: en kandidat vars fasta värde skiljer sig från
+  // sidans är en annan bild. Står exakt en kvar och den har ett fast värde
+  // som stämmer är den säker.
+  let left = tops;
+  if (hint.tag === "img") {
+    const twins = imageTwinsLeft(hint, tops);
+    const [only] = twins;
+    if (twins.length === 1 && only && only.confirmed > 0) return { match: only.entry, candidates: null };
+    left = twins.map((twin) => twin.entry);
+  }
+  const [first] = left;
+  if (!first) return NO_MATCH;
+  const lineNumbers = [...new Set(left.map((entry) => entry.item.lineNumber))].sort((a, b) => a - b);
+  const oneFile = left.every((entry) => entry.item.filePath === first.item.filePath);
+  if (left.length === 1 || !oneFile || lineNumbers.length > SOURCE_LINE_CANDIDATES_MAX) return NO_MATCH;
+  // Flera element på samma rad i samma fil: fil och rad är säkra, men inte
+  // vilket av dem. En delad topp ger aldrig en kolumn (granskningen av #2176,
+  // R2-1): utan kolumn nekar elementmenyn när raden har flera möjliga taggar.
+  if (lineNumbers.length === 1) return { match: withoutColumn(first), candidates: null };
+  // Annars går de inte att skilja: hellre rätt fil och kandidatraderna än
+  // den första i sorteringen. Filen ges bara när den är entydig.
+  return { match: null, candidates: { filePath: first.item.filePath, lineNumbers } };
 }

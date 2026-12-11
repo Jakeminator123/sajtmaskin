@@ -65,6 +65,10 @@ it("keeps attachments, page selections and late callbacks within their widget co
   expect(harness.send).toHaveBeenLastCalledWith("Vad visar bild B?", expect.objectContaining({
     readTask: { attachmentIds: [21], source: undefined },
   }));
+  // Panelen tömmer texten när frågan skickas. Därför får ett 429 här inte
+  // säga att texten ligger kvar i rutan (granskningen av #2176, F3).
+  expect((screen.getByPlaceholderText("Fråga Alina...") as HTMLTextAreaElement).value).toBe("");
+  expect(harness.send.mock.lastCall?.[1]).not.toHaveProperty("keepsDraftUntilAccepted");
 
   switchChat("A");
   act(() => { lateUpload([file("15")]); lateImport(source, file("16")); });

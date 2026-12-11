@@ -48,6 +48,7 @@ import {
   usePreviewPanelInspectMapPlacement,
 } from "./inspect/usePreviewPanelInspectMapPlacement";
 import {
+  bridgePickLocation,
   usePreviewInspectBridge,
   type BridgePick,
   type BridgeRect,
@@ -592,9 +593,7 @@ export function PreviewPanel({
   );
 
   const handleBridgePick = useCallback((pick: BridgePick) => {
-    const location = pick.match
-      ? { filePath: pick.match.item.filePath, lineNumber: pick.match.item.lineNumber }
-      : null;
+    const location = bridgePickLocation(pick);
     const fileContent = location
       ? (findFileNodeByPath(filesRef.current, location.filePath)?.content ?? null)
       : null;

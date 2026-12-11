@@ -413,6 +413,45 @@ describe("useOpenClawChat — Alinas kostnadsskydd (H04)", () => {
     await act(async () => { await result.current.send("hej"); });
     expect(lastAssistantContent()).toBe(error);
   });
+
+  // Fel 12 (staging 2026-12-10): fråga sju med markering inom en timme gav
+  // «Hm, jag fick ett fel (429) … Too many requests» utan väntetid.
+  it("fel 12: gränsen för frågor med markering ger ett svenskt besked med väntetid", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => Response.json(
+      { error: "Too many requests", retryAfter: 1380, code: "read_task_limit" },
+      { status: 429, headers: { "Retry-After": "1380" } },
+    )));
+    const { result } = renderHook(() => useOpenClawChat());
+    await act(async () => {
+      await result.current.send("Vad är det jag har markerat?", { keepsDraftUntilAccepted: true });
+    });
+    const content = lastAssistantContent();
+    expect(content).toMatch(
+      /^Du har nått gränsen för frågor med markering, bilaga, källa, sökning eller granskning\. Du kan fråga igen om 23 minuter, kl\. \d{2}\.\d{2}\. Din text och det du har markerat eller bifogat ligger kvar i rutan\.$/,
+    );
+    expect(content).not.toContain("429");
+    expect(content).not.toContain("Too many");
+  });
+
+  it("fel 12: Retry-After räcker utan retryAfter i svaret, och utan bevarat utkast lovas inget", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => Response.json(
+      { error: "Too many requests", code: "read_task_limit" },
+      { status: 429, headers: { "Retry-After": "1380" } },
+    )));
+    const { result } = renderHook(() => useOpenClawChat());
+    await act(async () => { await result.current.send("Vad visar bilagan?"); });
+    expect(lastAssistantContent()).toMatch(
+      /^Du har nått gränsen för frågor med markering, bilaga, källa, sökning eller granskning\. Du kan fråga igen om 23 minuter, kl\. \d{2}\.\d{2}\.$/,
+    );
+  });
+
+  it("fel 12: en annan gräns säger också på svenska när kunden kan fråga igen", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => Response.json({ error: "Too many requests", retryAfter: 40 }, { status: 429 })));
+    const { result } = renderHook(() => useOpenClawChat());
+    await act(async () => { await result.current.send("hej", { keepsDraftUntilAccepted: true }); });
+    expect(lastAssistantContent()).toBe(
+      "Du har skickat många frågor på kort tid. Du kan fråga igen om en minut. Din text ligger kvar i rutan.");
+  });
 });
 
 describe("useOpenClawChat — H23: läsrundor i anropet", () => {
