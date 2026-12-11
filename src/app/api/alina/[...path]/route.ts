@@ -23,6 +23,7 @@ import { buildAlinaBuildGuide, type AlinaBuildGuide } from "@/lib/kostnadsfri/al
 import { ALINA_BUILD_GUIDE_VOICE_MS, isAlinaBuildVoicePart } from "@/lib/kostnadsfri/alina-build-voice";
 import { buildPersonalAlinaStart } from "@/lib/kostnadsfri/alina-questions";
 import { isAlinaVoiceScriptPart } from "@/lib/kostnadsfri/alina-voice-lines";
+import { alinaPlanSiteFor } from "@/lib/kostnadsfri/draft-floor";
 import { readQuickDemo } from "@/lib/kostnadsfri/quick-access";
 import { hasQuickBuilderCampaignMarker, readQuickBuilderCampaignMarker } from "@/lib/kostnadsfri/quick-builder-campaign";
 import { readQuickStartRecord } from "@/lib/kostnadsfri/quick-start";
@@ -83,7 +84,7 @@ function firstBuildGuide(page: KostnadsfriPage, now = Date.now()): AlinaBuildGui
   const started = record?.consumedAt ?? null;
   if (!marker || marker.expiresAt <= now || !record || !draft || started === null) return null;
   if (now < started || now - started > ALINA_BUILD_GUIDE_VOICE_MS) return null;
-  return buildAlinaBuildGuide({ site: draft.site, answers: record.answers, sections: record.sections });
+  return buildAlinaBuildGuide({ site: alinaPlanSiteFor(draft.site), answers: record.answers, sections: record.sections });
 }
 
 /**

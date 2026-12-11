@@ -307,7 +307,8 @@ export function renderGenerationProfileBlock(buildSpec: BuildSpec | null | undef
 
 /**
  * The campaign's first build (SKISSGOLV, ägarbeslut 2026-12-10): the start page
- * carries the draft's sections and at least three more, each with a component
+ * carries the draft's sections, the chosen parts and at least two new sections
+ * (seven sections at least, SKISSGOLV2), each with a component
  * of its own, so the surface is larger than a simple website's 8 to 12 files.
  * Measured in the SKISSGOLV runs; every other build keeps its budget.
  */

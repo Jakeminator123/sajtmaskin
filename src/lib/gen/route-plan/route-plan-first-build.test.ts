@@ -485,6 +485,35 @@ describe("first build: the mail link's chosen parts are the suggestions (F6)", (
     const scopedGuessed = scopeBriefToPlannedPages(BRIEF, guessed) as typeof BRIEF;
     expect(scopedGuessed.pages[0]!.sections.length).toBeGreaterThan(BRIEF.pages[0]!.sections.length);
   });
+
+  it("never gives the campaign's first build the short teaser line, also without chosen parts (F5)", () => {
+    const render = (plan: ReturnType<typeof buildRoutePlan>) => renderRoutePlanBlock({
+      routePlan: plan, buildSpec: null, isFollowUp: false, chatId: null, userPrompt: ORDER, resolvedScaffold: null,
+    }).join("\n");
+    // A campaign build without a plan: the left-out pages are still saved, with their ids and the link rule.
+    const campaign = buildRoutePlan({ ...BASE, campaignFirstBuild: true });
+    expect(campaign.suggestedPagesSource).toBe("campaign");
+    expect(campaign.suggestedPages?.map(({ path }) => path)).toEqual(buildRoutePlan(BASE).suggestedPages?.map(({ path }) => path));
+    expect(campaign.reason).toContain("become sections on / with in-page anchors, built like the start page's other sections");
+    const block = render(campaign);
+    expect(block).toContain(campaign.reason);
+    expect(block).toContain('id="tjanster"');
+    expect(block).toContain("Never link to `/tjanster`");
+    expect(block).toContain("the draft's own section on this topic when it has one");
+    expect(block).not.toMatch(/\bshort\b|two or three sentences/i);
+    // The brief the code generation reads: a section per left-out page, never the short form.
+    const scoped = scopeBriefToPlannedPages(BRIEF, campaign) as typeof BRIEF;
+    const added = JSON.stringify(scoped.pages[0]!.sections.slice(BRIEF.pages[0]!.sections.length));
+    expect(added).toContain('id=\\"tjanster\\"');
+    expect(added).toContain("built like the start page's other sections");
+    expect(added).not.toMatch(/\bshort\b|two or three sentences/i);
+    // With chosen parts the campaign build keeps the parts' own form.
+    const topics = alinaPlanPageTopics({ template: "it" }, [], ["start", "tjanster", "om-oss", "kontakt"]);
+    expect(buildRoutePlan({ ...BASE, campaignFirstBuild: true, pageTopics: topics }).suggestedPagesSource).toBe("customer-parts");
+    // A follow-up has no suggestions, campaign or not.
+    const followUp = buildRoutePlan({ ...BASE, campaignFirstBuild: true, generationMode: "followUp", existingRoutePaths: ["/"] });
+    expect(followUp.suggestedPagesSource).toBeUndefined();
+  });
 });
 
 describe("first build: no dead menu links", () => {

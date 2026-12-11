@@ -60,6 +60,12 @@ export type AlinaStart = {
   /** The theme's subtype, when the draft has one. */
   planVariant?: string;
   /**
+   * The parts the sketch has a section for: the cube preselects them, so it
+   * shows what the build makes. Set by the server page (`draft-floor.ts`
+   * `draftPlanParts`), which keeps the theme registry off the client.
+   */
+  planDraftParts?: string[];
+  /**
    * Alina's personal wording on the campaign mail's page (H30 PR B), only
    * when `ALINA_AVATAR_AUDIENCE` includes `campaign`: the contact's first name
    * in the greeting when there is one, and «Först har jag bara …».

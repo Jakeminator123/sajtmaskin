@@ -51,13 +51,17 @@ export type CampaignFirstBuildInput = {
 
 const ACTIVITY_MAX = 600;
 /**
- * Above the longest context the blocks' own caps allow (about 9 600 characters
- * with every part chosen and the start page's sections with their
- * instructions, SKISSGOLV), so the cap is a backstop and never cuts a block.
- * The rules and the draft stand first all the same: whatever is cut is cut
- * from the end.
+ * At least 1 500 characters above the longest context the blocks' own caps
+ * allow (samordnarbeslut 2026-12-10), so the cap is a backstop and never cuts a
+ * block. Measured worst case 11 416 characters: industri on look 1 with both
+ * its own sections, «hitta» chosen for what visitors should do, every part
+ * chosen, one page and every field and input at its cap; with the draft's
+ * photographs 10 460 (wilderness). The test «keeps 1 500 characters under the
+ * cap» measures every theme, subtype, look, style and photo template. The
+ * rules and the draft stand first all the same: whatever is cut is cut from
+ * the end.
  */
-const CONTEXT_MAX = 12_000;
+export const CONTEXT_MAX = 13_000;
 
 const PALETTE_ROLES = ["background", "text", "muted text", "line", "deep surface", "accent", "light accent"] as const;
 
@@ -224,30 +228,40 @@ export const DRAFT_LEADS_RULES = [
  * SKISSGOLV (ägarbeslut 2026-12-10): the draft's sections are the start page's
  * floor, in the draft's order, whatever the style. Only a part the company took
  * out on the cube removes its section; the chosen parts add sections
- * (`draft-floor.ts`).
+ * (`draft-floor.ts`). Each of the draft's sections keeps the draft's own
+ * heading word for word, in every theme (SKISSGOLV2 T1).
  */
 export const DRAFT_FLOOR_RULE =
-  "- SECTIONS: the draft gives the start page's sections and their order, and the parts the company chose add to them; only a part the company took out on the cube removes the draft's section for it. Build every section listed under «The start page's sections», in that order, whatever the style.";
+  "- SECTIONS: the draft gives the start page's sections and their order, and the parts the company chose add to them; only a part the company took out on the cube removes the draft's section for it. Build every section listed under «The start page's sections», in that order, whatever the style. A section from the draft keeps the draft's heading, quoted first on its line, word for word; the name of a part on the cube is not a heading.";
 
 /**
  * SKISSGOLV: depth as a measurable floor, for every campaign first build. The
  * rule against invented facts above stands unchanged; depth comes from
- * structure and function.
+ * structure and function. A new section is one that is neither the draft's nor
+ * a chosen part (samordnarens beslut 2026-12-10, SKISSGOLV2 T2): a thin draft
+ * plus the cube's parts once counted as «beyond the draft» and got nothing new.
  */
 export const FIRST_BUILD_DEPTH_RULES = [
   "- DEPTH is measured, because the draft is only a sketch: every section gets a heading, a short introduction and a component of its own with real structure, such as cards that open to show what is included, a numbered step-by-step process, a checklist, a form with choices and validation, tabs or an accordion. One or two sentences is never a section.",
-  "- Build at least three sections beyond the draft's and at least two interactive components besides the contact form (tabs, accordion, filter, stepper, image viewer or similar). The start page carries at least 400 words of visible text.",
+  "- Add at least two new sections that are neither one of the draft's sections nor a part the company chose, and more when needed so that the start page has at least seven sections, the hero included. A new section must work without company facts: a guide for the visitor, a form with real validation, a gallery of the draft's own photographs where it has them. A section that would mostly be placeholders the company fills in is not a valid new section.",
+  "- Build at least two interactive components besides the contact form (tabs, accordion, filter, stepper, image viewer or similar). The start page carries at least 400 words of visible text.",
   "- The depth comes from structure and function, never from invented facts: where a fact is missing, show a clearly marked placeholder the company fills in, or write what is true without company facts (how an order goes, what the customer should have ready).",
 ].join("\n");
 
-/** How many sections beyond the draft's the start page gets at least (SKISSGOLV). */
-export const SECTIONS_BEYOND_DRAFT = 3;
+/** New sections the start page gets at least: neither the draft's nor a chosen part (SKISSGOLV2 T2). */
+export const NEW_SECTIONS_MIN = 2;
+/** Sections on the start page at least, the hero included (SKISSGOLV2 T2). */
+export const START_PAGE_SECTIONS_MIN = 7;
 
 /** A photo draft's photograph as the build gets it: the address of its file in the project, and the draft's alt text. */
 export type CampaignDraftPhotoRef = { src: string; alt: string };
 
 /** Where the photo draft shows its photographs, in the draft's order (`quick-site.ts`). */
 const DRAFT_PHOTO_PLACES = ["Hero, as its large photograph", "Beside the offer's list"] as const;
+
+/** FOTO: how the build uses the draft's photographs, in one line (the context's cap, SKISSGOLV2 U1). */
+export const DRAFT_PHOTO_RULE =
+  "- Use them in these places whatever the style, as <img> or next/image with this src and alt: no placeholder, stock photo, AI image or drawing in their place, and leave the files as they are. A picture the company supplied for a place comes first.";
 
 /**
  * FOTO (ägarbeslut 2026-12-10): the photo draft's photographs are files in the
@@ -259,42 +273,36 @@ function draftPhotoLines(site: QuickSite, photos: readonly CampaignDraftPhotoRef
   const note = quickSitePhotoNote(site);
   return [
     "### The draft's photographs (image files in this project)",
-    "The draft's photographs are image files in this project. Use them on the site in the same places as in the draft, whatever the style, with exactly these src and alt values:",
     ...photos.map((photo, index) =>
       `- ${DRAFT_PHOTO_PLACES[index] ?? "Elsewhere on the start page"}: src "${photo.src}", alt ${quoted(photo.alt, 160)}`),
-    "- Show them with <img> or next/image as they are. Put no placeholder, stock photo, AI image, illustration or SVG artwork in their places, and do not write, rename or replace the files.",
-    "- A picture the company supplied itself for this build comes first: where it has one for a place, its picture goes there. These photographs keep the places it leaves.",
-    `- Name no photographer and add no photo credit.${note ? ` The footer carries the draft's line ${quoted(note, 80)}.` : ""}`,
+    DRAFT_PHOTO_RULE,
+    `- No photographer and no photo credit${note ? `; the footer keeps the draft's line ${quoted(note, 80)}` : ""}.`,
   ];
 }
 
 /** «1. «Det här gör vi.» (the draft's offer; the part «Tjänster», id "tjanster"): …» */
 function floorLines(input: CampaignFirstBuildInput, site: QuickSite): string[] {
-  const { sections, removed } = startPageFloor(site, input.answers, input.sections);
+  const { sections, unchosen } = startPageFloor(site, input.answers, input.sections);
   const lines = sections.map((section, index) => {
-    const title = section.kind === "hero"
-      ? "Hero"
-      : section.heading !== undefined
-        ? quotedPublic(section.heading, 80)
-        : section.source === "part" ? quoted(section.label ?? section.part ?? "", 60) : "Offer";
+    // The draft's own heading leads its line, in every theme: the hero's and the photo templates' offer too.
+    const heading = section.heading !== undefined && withoutContacts(cleanText(section.heading))
+      ? quotedPublic(section.heading, 120) : null;
+    const title = heading
+      ?? (section.source === "part" ? quoted(section.label ?? section.part ?? "", 60) : section.kind === "hero" ? "Hero" : "Offer");
     const origin = section.source === "part"
       ? "a part the company chose that the draft lacks"
-      : section.kind === "hero"
-        ? "the draft's hero, with the heading above"
-        : `the draft's ${SECTION_NAMES[section.kind ?? "feature"]}${section.label ? `; the part ${quoted(section.label, 60)}` : ""}`;
+      : `the draft's ${SECTION_NAMES[section.kind ?? "feature"]}${section.label && section.part !== "start" ? `; the part ${quoted(section.label, 60)}` : ""}`;
     const anchor = section.part && section.part !== "start" ? `, id "${section.part}"` : "";
     return `${index + 1}. ${title} (${origin}${anchor}): ${section.hint}`;
   });
-  const beyond = sections.filter((section) => section.source === "part").length;
-  const more = Math.max(0, SECTIONS_BEYOND_DRAFT - beyond);
+  const more = Math.max(NEW_SECTIONS_MIN, START_PAGE_SECTIONS_MIN - sections.length);
   return [
-    "The draft's sections are the floor: every one of them stands on the start page, in the draft's order, built far deeper than in the draft. The parts the company chose add sections where they belong. Each line is one section and what it must hold.",
+    "The draft's sections are the floor: every one of them stands on the start page, in the draft's order, with the draft's heading, built far deeper than in the draft. The parts the company chose add sections where they belong. Each line is one section and what it must hold.",
     ...lines,
-    more > 0
-      ? `Then add at least ${more} more section${more === 1 ? "" : "s"} of your own, chosen from the brief and the company's answers, each with a component of its own, where they fit before the contact section. The start page then has at least ${sections.length + more} sections.`
-      : `The start page has at least ${sections.length} sections; add more where the brief calls for them.`,
-    ...(removed.length > 0
-      ? [`The company took these parts out on the cube: ${removed.map((label) => quoted(label, 60)).join(", ")}. Add no section for them.`]
+    `Then add at least ${more} new sections that are neither the draft's nor a chosen part, each with a component of its own and working without company facts, where they fit before the contact section. The start page then has at least ${sections.length + more} sections, the hero included.`,
+    // SKISSGOLV2 T3: an unticked part is never built, not as one of the new sections either.
+    ...(unchosen.length > 0
+      ? [`The company left these parts of the cube unticked: ${unchosen.map((label) => quoted(label, 60)).join(", ")}. Add no section for them, not as a new section either.`]
       : []),
   ];
 }

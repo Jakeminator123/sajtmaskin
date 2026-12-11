@@ -124,15 +124,20 @@ export function scopeBriefToPlannedPages(
   const kept = pages.filter(isPlanned);
   const home = kept.find((page) => briefPagePath(page) === "/") ?? { name: "Start", path: "/", purpose: "", sections: [] };
   // The mail link's chosen parts are already full start page sections through
-  // the campaign context: no teaser sections are added for them.
+  // the campaign context: no teaser sections are added for them. The campaign's
+  // first build without chosen parts gets its sections, never the short form.
+  const campaign = plan?.suggestedPagesSource === "campaign";
   const teaserSections = plan?.suggestedPagesSource === "customer-parts" ? [] : suggestions.map((suggestion) => {
     const page = briefPageFor(pages, suggestion.path, aliases);
+    const form = campaign
+      ? `Section on the home page with id="${suggestion.anchor}": the draft's own section on this topic when it has one, otherwise a section built like the start page's other sections.`
+      : `Short section on the home page with id="${suggestion.anchor}": a heading and two or three sentences.`;
     return {
       type: "custom",
       heading: suggestion.name,
       bullets: [
         ...(text(page?.purpose) ? [text(page?.purpose)] : []),
-        `Short section on the home page with id="${suggestion.anchor}": a heading and two or three sentences. Menu and footer link to "#${suggestion.anchor}" ("/#${suggestion.anchor}" from other pages). The page ${suggestion.path} is not built in this round; never link to it.`,
+        `${form} Menu and footer link to "#${suggestion.anchor}" ("/#${suggestion.anchor}" from other pages). The page ${suggestion.path} is not built in this round; never link to it.`,
       ],
     };
   });

@@ -1,16 +1,22 @@
 import { describe, expect, it } from "vitest";
-import { alinaPlanDefaults, buildAlinaPlan } from "./alina-plan";
+import { alinaPlanDefaults, alinaPlanPartHint, buildAlinaPlan } from "./alina-plan";
+import { alinaPlanSiteFor, startPageFloor } from "./draft-floor";
 import { buildAlinaQuestions } from "./alina-questions";
 import { alinaCompanyFacts, normalizeAlinaAnswers } from "./alina-start-prompt";
+import { ALINA_STYLES, type AlinaStyleId } from "./alina-style";
 import {
   buildCampaignFirstBuildContext,
   campaignDraftLeads,
+  CONTEXT_MAX,
+  type CampaignDraftPhotoRef,
   DRAFT_FLOOR_RULE,
   DRAFT_LEADS_RULES,
+  DRAFT_PHOTO_RULE,
   draftPrimaryButton,
   FIRST_BUILD_DEPTH_RULES,
+  NEW_SECTIONS_MIN,
   PHOTO_LOOK,
-  SECTIONS_BEYOND_DRAFT,
+  START_PAGE_SECTIONS_MIN,
 } from "./campaign-first-build";
 import { themedSiteStyles } from "./quick-site-themed-styles";
 import {
@@ -25,7 +31,7 @@ import {
 } from "./draft-look";
 import { buildQuickBuilderFiles, quickDraftPhotos } from "./quick-builder-files";
 import { quickSiteStyles } from "./quick-site-styles";
-import { prepareQuickSite, QUICK_PHOTO_NOTE, renderQuickSiteHtml } from "./quick-site";
+import { isQuickSite, photoOfferHeading, prepareQuickSite, QUICK_PHOTO_NOTE, renderQuickSiteHtml, type QuickSite } from "./quick-site";
 import { isThemedQuickSite, QUICK_LOOK_COUNT, quickDraftSections, quickRenderContext, renderThemedQuickSiteHtml } from "./quick-site-themed";
 import { QUICK_THEMES } from "./quick-site-themes";
 import type { KostnadsfriPage } from "@/lib/db/services/shared";
@@ -114,7 +120,8 @@ describe("buildCampaignFirstBuildContext", () => {
     expect(text).toContain("the part «Offertförfrågan», id \"offert\"): A quote request form");
     // A preselected part the company took out has no section, and the list says so.
     expect(text.split("\n").filter((line) => /^\d+\. /.test(line)).join("\n")).not.toContain("«Tidigare jobb»");
-    expect(text).toContain("The company took these parts out on the cube: «Tidigare jobb», «Om oss». Add no section for them.");
+    // Every part left unticked on the cube is named, preselected or not, so none comes back as a new section (T3).
+    expect(text).toContain("The company left these parts of the cube unticked: «Tidigare jobb», «Om oss», «Var vi arbetar», «Vanliga frågor». Add no section for them, not as a new section either.");
     // The first build is one page (ägarbeslut 2026-12-10): every section stands on it.
     expect(text).toContain("This first build makes the start page only");
     // Unknown ids never become instructions: the draft alone is the floor, as without a plan.
@@ -355,7 +362,7 @@ describe("buildCampaignFirstBuildContext", () => {
     expect(every).toContain(DRAFT_FLOOR_RULE);
     expect(every).toContain(FIRST_BUILD_DEPTH_RULES);
     // The section list closes the context, whole: its last line is the floor's own count.
-    expect(every.trimEnd().split("\n").at(-1)).toMatch(/^(Then add at least|The start page has at least|The company took these parts out)/);
+    expect(every.trimEnd().split("\n").at(-1)).toMatch(/^(Then add at least|The company left these parts of the cube unticked)/);
     expect(every).toContain("the call to action leads to the contact part.");
     expect(every).toContain("- Typefaces:");
     expect(every).toContain("- Section order:");
@@ -433,12 +440,16 @@ describe("buildCampaignFirstBuildContext", () => {
     }
   });
 
-  it("measures depth: every section a component of its own, three sections beyond the draft, two interactive parts, 400 words", () => {
+  it("measures depth: every section a component of its own, two new sections and seven in all, two interactive parts, 400 words", () => {
     expect(FIRST_BUILD_DEPTH_RULES).toContain("every section gets a heading, a short introduction and a component of its own with real structure");
     expect(FIRST_BUILD_DEPTH_RULES).toContain("One or two sentences is never a section.");
-    expect(FIRST_BUILD_DEPTH_RULES).toContain(`Build at least three sections beyond the draft's and at least two interactive components besides the contact form`);
+    // SKISSGOLV2 T2: new means neither the draft's nor a chosen part, as one rule for every theme.
+    expect(FIRST_BUILD_DEPTH_RULES).toContain("Add at least two new sections that are neither one of the draft's sections nor a part the company chose, and more when needed so that the start page has at least seven sections, the hero included.");
+    expect(FIRST_BUILD_DEPTH_RULES).toContain("A new section must work without company facts: a guide for the visitor, a form with real validation, a gallery of the draft's own photographs where it has them.");
+    expect(FIRST_BUILD_DEPTH_RULES).toContain("A section that would mostly be placeholders the company fills in is not a valid new section.");
+    expect(FIRST_BUILD_DEPTH_RULES).toContain("Build at least two interactive components besides the contact form");
     expect(FIRST_BUILD_DEPTH_RULES).toContain("The start page carries at least 400 words of visible text.");
-    expect(SECTIONS_BEYOND_DRAFT).toBe(3);
+    expect([NEW_SECTIONS_MIN, START_PAGE_SECTIONS_MIN]).toEqual([2, 7]);
     // The depth never comes from invented facts: placeholders or what is true without company facts.
     expect(FIRST_BUILD_DEPTH_RULES).toContain("never from invented facts: where a fact is missing, show a clearly marked placeholder the company fills in, or write what is true without company facts");
   });
@@ -471,19 +482,56 @@ describe("the draft's sections as the start page's floor, in the context", () =>
   it("lists every section of the draft in the draft's order, with the chosen parts the draft lacks where they belong", () => {
     if (!isThemedQuickSite(site)) throw new Error("the fixture is a themed draft");
     const lines = list(buildCampaignFirstBuildContext(input));
-    const headings = quickDraftSections(site).slice(1).map((section) => section.heading);
-    expect(lines[0]).toMatch(/^1\. Hero \(the draft's hero, with the heading above\): A hero/);
+    const [hero, ...headings] = quickDraftSections(site).map((section) => section.heading);
+    expect(lines[0]).toBe(`1. «${hero}» (the draft's hero): ${alinaPlanPartHint("start")}`);
     expect(lines.map((line) => line.replace(/^\d+\. /, "").split(" (")[0])).toEqual([
-      "Hero", `«${headings[0]}»`, `«${headings[1]}»`, "«Tidigare jobb»", `«${headings[2]}»`, `«${headings[3]}»`, `«${headings[4]}»`,
+      `«${hero}»`, `«${headings[0]}»`, `«${headings[1]}»`, "«Tidigare jobb»", `«${headings[2]}»`, `«${headings[3]}»`, `«${headings[4]}»`,
     ]);
     // Bygg's own sections: «Inför offerten» is the quote part, «Så går det till» is the draft's steps.
     expect(lines[2]).toContain("(the draft's section; the part «Offertförfrågan», id \"offert\"): A quote request form");
     expect(lines[3]).toContain("(a part the company chose that the draft lacks, id \"projekt\"): A reference gallery");
     expect(lines[4]).toContain("(the draft's steps, id \"arbetssatt\"): A process section in four or five numbered steps");
-    // Six from the draft and one part: two more of the build's own make nine.
+    // Six from the draft and one part: two new ones make nine.
     expect(sectionList(buildCampaignFirstBuildContext(input))).toContain(
-      "Then add at least 2 more sections of your own, chosen from the brief and the company's answers, each with a component of its own, where they fit before the contact section. The start page then has at least 9 sections.",
+      "Then add at least 2 new sections that are neither the draft's nor a chosen part, each with a component of its own and working without company facts, where they fit before the contact section. The start page then has at least 9 sections, the hero included.",
     );
+  });
+
+  it("counts new sections apart from the draft and the chosen parts, and fills a thin draft up to seven (T2)", () => {
+    const cafe = prepareQuickSite({ companyName: "Exempelkaféet AB", industry: "Restaurang/Café", businessDescription: "Kafé med kaffe och bakverk.", city: "Exempelstad" })!;
+    expect(isThemedQuickSite(cafe)).toBe(false);
+    const facts = alinaCompanyFacts({ ...page, extra_data: {} } as KostnadsfriPage, cafe);
+    const cafeInput = { site: cafe, facts, activity: null, answers: [], sections: alinaPlanDefaults(alinaPlanSiteFor(cafe)) };
+    // Two from the sketch and three chosen parts: two new ones make seven, never zero.
+    const thin = sectionList(buildCampaignFirstBuildContext(cafeInput));
+    expect(list(buildCampaignFirstBuildContext(cafeInput))).toHaveLength(5);
+    expect(thin).toContain("Then add at least 2 new sections that are neither the draft's nor a chosen part");
+    expect(thin).toContain("The start page then has at least 7 sections, the hero included.");
+    // Without a plan the sketch's two sections need five new ones to reach seven.
+    const bare = sectionList(buildCampaignFirstBuildContext({ ...cafeInput, sections: [] }));
+    expect(bare).toContain("Then add at least 5 new sections");
+    expect(bare).toContain("at least 7 sections, the hero included.");
+  });
+
+  it("carries the sketch's own heading on its line, word for word, for every theme and subtype and the photo templates (T1)", () => {
+    const themed = isThemedQuickSite(site) ? site : null;
+    if (!themed) throw new Error("the fixture is a themed draft");
+    const photo = prepareQuickSite({ companyName: "Exempelkaféet AB", industry: "Restaurang/Café", businessDescription: "Kafé med kaffe och bakverk." })!;
+    const drafts: QuickSite[] = [
+      ...Object.values(QUICK_THEMES).flatMap((theme) => [undefined, ...(theme.variants ?? []).map(({ id }) => id)]
+        .map((variant) => ({ ...themed, template: theme.id, category: theme.label, variant }) as typeof themed)),
+      ...(["cafe", "barber", "wilderness"] as const).map((template) => ({ ...photo, template }) as QuickSite),
+    ];
+    for (const draft of drafts) {
+      const name = `${String(draft.template)}/${isThemedQuickSite(draft) ? draft.variant ?? "-" : "-"}`;
+      const lines = list(buildCampaignFirstBuildContext({ site: draft, facts: alinaCompanyFacts(page, site), activity: null, answers: [], sections: [] }));
+      const headings = isThemedQuickSite(draft)
+        ? quickDraftSections(draft).map((section) => section.heading)
+        : [draft.heading.replace(/\s*\n+\s*/g, " "), photoOfferHeading(String(draft.template))!];
+      expect(lines.length, name).toBe(headings.length);
+      headings.forEach((heading, index) => expect(lines[index], `${name} ${index}`).toMatch(new RegExp(`^${index + 1}\\. «${heading.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}» \\(the draft's `)));
+    }
+    expect(DRAFT_FLOOR_RULE).toContain("A section from the draft keeps the draft's heading, quoted first on its line, word for word; the name of a part on the cube is not a heading.");
   });
 
   it("leaves out only the sections whose parts the company took out, and says so", () => {
@@ -492,8 +540,17 @@ describe("the draft's sections as the start page's floor, in the context", () =>
     expect(text).not.toContain("«Det här är bra att ha med.»");
     expect(text).not.toMatch(/«Om [^»]+\.» \(the draft's about/);
     expect(text).toContain("«Från första samtal till färdigt jobb.» (the draft's steps");
-    expect(text).toContain("The company took these parts out on the cube: «Offertförfrågan», «Om oss». Add no section for them.");
+    expect(text).toContain("The company left these parts of the cube unticked: «Offertförfrågan», «Om oss», «Var vi arbetar», «Vanliga frågor». Add no section for them, not as a new section either.");
     expect(list(buildCampaignFirstBuildContext({ ...input, sections }))).toHaveLength(5);
+  });
+
+  it("names a part that was never ticked too, so the build cannot add it as a new section (T3)", () => {
+    // Bygg leaves «Vanliga frågor» unticked by default; the build added it as a new section on staging (S1).
+    const text = sectionList(buildCampaignFirstBuildContext(input));
+    expect(text).toContain("The company left these parts of the cube unticked: «Var vi arbetar», «Vanliga frågor». Add no section for them, not as a new section either.");
+    // Every part ticked: no such line. No plan: no such line either.
+    expect(sectionList(buildCampaignFirstBuildContext({ ...input, sections: buildAlinaPlan(site).map((part) => part.id) }))).not.toContain("unticked");
+    expect(sectionList(buildCampaignFirstBuildContext({ ...input, sections: [] }))).not.toContain("unticked");
   });
 
   it("holds the same sections and order when the company chose another style than the draft's", () => {
@@ -510,11 +567,12 @@ describe("the draft's sections as the start page's floor, in the context", () =>
   it("is the draft alone without a plan, for the photo templates too", () => {
     const lines = list(context());
     expect(lines).toHaveLength(6);
-    expect(sectionList(context())).toContain("Then add at least 3 more sections");
+    expect(sectionList(context())).toContain("Then add at least 2 new sections");
     const cafe = prepareQuickSite({ companyName: "A&M Café AB", industry: "Restaurang/Café", businessDescription: "Kafé med kaffe och bakverk." })!;
     const photo = list(buildCampaignFirstBuildContext({ site: cafe, facts: alinaCompanyFacts({ ...page, extra_data: {} } as KostnadsfriPage, cafe), activity: null, answers: [], sections: [] }));
-    expect(photo.map((line) => line.split(" (")[0])).toEqual(["1. Hero", "2. Offer"]);
-    expect(photo[1]).toContain("(the draft's offer");
+    // The photo template's offer carries its own heading, not the part's name (T1).
+    expect(photo.map((line) => line.split(" (")[0])).toEqual([`1. «${cafe.heading.replace(/\s*\n+\s*/g, " ")}»`, "2. «För fikat och den lilla hungern.»"]);
+    expect(photo[1]).toContain("(the draft's offer; the part «Meny och utbud», id \"utbud\")");
   });
 
   it("never asks for thin sections: no part says one or two sentences", () => {
@@ -578,10 +636,11 @@ describe("the draft's photographs (FOTO)", () => {
     expect(text).toContain("### The draft's photographs (image files in this project)");
     expect(text).toContain('- Hero, as its large photograph: src "/bilder/foto-1.webp", alt «Kaffe bryggs för hand genom ett filter.»');
     expect(text).toContain('- Beside the offer\'s list: src "/bilder/foto-2.webp", alt «Genrebild av ett gyllene bakverk.»');
-    expect(text).toContain("in the same places as in the draft, whatever the style");
-    expect(text).toContain("Put no placeholder, stock photo, AI image, illustration or SVG artwork in their places");
+    expect(text).toContain(`alt «Genrebild av ett gyllene bakverk.»\n${DRAFT_PHOTO_RULE}\n`);
+    expect(DRAFT_PHOTO_RULE).toContain("in these places whatever the style");
+    expect(DRAFT_PHOTO_RULE).toContain("no placeholder, stock photo, AI image or drawing in their place");
     // The company's own pictures first.
-    expect(text).toContain("A picture the company supplied itself for this build comes first");
+    expect(DRAFT_PHOTO_RULE.endsWith("A picture the company supplied for a place comes first.")).toBe(true);
     expect(text.indexOf("### The draft's photographs")).toBeGreaterThan(text.indexOf("### The draft the company saw"));
     expect(text.indexOf("### The draft's photographs")).toBeLessThan(text.indexOf("### Company"));
     // A chosen style keeps the same photographs.
@@ -595,12 +654,12 @@ describe("the draft's photographs (FOTO)", () => {
   it("carries the draft's line about its photographs, word for word, and no more", () => {
     expect(renderQuickSiteHtml(cafe)).toContain(`Kafé · ${QUICK_PHOTO_NOTE}</p>`);
     expect(QUICK_PHOTO_NOTE).toBe("Fotografierna är genrebilder.");
-    expect(photoContext(cafe)).toContain(`- Name no photographer and add no photo credit. The footer carries the draft's line «${QUICK_PHOTO_NOTE}».`);
+    expect(photoContext(cafe)).toContain(`- No photographer and no photo credit; the footer keeps the draft's line «${QUICK_PHOTO_NOTE}».`);
     // The demo's footer says nothing about its photographs: neither does the build.
     const demo = { ...cafe, isDemo: true };
     expect(renderQuickSiteHtml(demo)).not.toContain(QUICK_PHOTO_NOTE);
     const demoText = photoContext(demo);
-    expect(demoText).toContain("- Name no photographer and add no photo credit.\n");
+    expect(demoText).toContain("- No photographer and no photo credit.\n");
     expect(demoText).not.toContain(QUICK_PHOTO_NOTE);
   });
 
@@ -610,19 +669,125 @@ describe("the draft's photographs (FOTO)", () => {
       .not.toContain("### The draft's photographs");
   });
 
-  it("stays whole under the cap with every part chosen", () => {
-    const sections = buildAlinaPlan(cafe).map((part) => part.id);
-    const long = "Kaffe, bakverk och lättare måltider ".repeat(40);
-    const text = buildCampaignFirstBuildContext(
-      {
-        site: { ...cafe, introduction: long }, facts: { companyName: "Provkaféet Kvarnsten ".repeat(10), industryLabel: long, place: long },
-        activity: long, answers: normalizeAlinaAnswers(cafe, buildAlinaQuestions(cafe).map((question) => ({ questionId: question.id, text: long.slice(0, 200) })) as never),
-        sections,
-      },
-      { photos: refs(cafe) },
-    );
-    expect(text.endsWith("…")).toBe(false);
-    expect(text.trimEnd().split("\n").at(-1)).toMatch(/^(Then add at least|The start page has at least|The company took these parts out)/);
-    expect(text).toContain('- Beside the offer\'s list: src "/bilder/foto-2.webp"');
-  });
+  // Samordnarbeslut 2026-12-10 (SKISSGOLV2 U1, U2): the cap is a backstop at
+  // least 1 500 characters above the longest context of all: every theme,
+  // subtype and look and every photo template, every field and input at its
+  // cap, the themes' own sections, every choice on what visitors should do,
+  // every style, every part chosen or all but one, one page or not. Nothing is
+  // cut, so the rules, the floor's lines, the rule on new sections, the line on
+  // unticked parts and the photo lines all stand word for word.
+  it("keeps 1 500 characters under the cap in the longest context of all, and cuts nothing", () => {
+    const themed = isThemedQuickSite(site) ? site : null;
+    if (!themed) throw new Error("the fixture is a themed draft");
+    // Facts, activity and answers just over the longest cap on free text (the activity's 600 characters).
+    const long = (word: string) => `${word} `.repeat(Math.ceil(700 / (word.length + 1)));
+    // A theme adds its own sections (at most two) when the company's text names
+    // what they show: this text names it for every theme. It stands only where
+    // the context never quotes it (the about text and the offer's descriptions).
+    const topics = "fordon lantbruk skog livsmedel medicinteknik, ai maskininlärning dataanalys automatisering integration, " +
+      "rådgivning projektledning interim utbildning utredning, allmänheten föreningar skolor företag privatpersoner, " +
+      "quiz livemusik konsert, uthyrning lokaler bostäder förvaltning";
+    // Every field of the draft at the draft's own cap (`isQuickSite`, `isThemedQuickSite`).
+    const atCap = (word: string, max: number) => `${word} `.repeat(Math.ceil(max / (word.length + 1))).slice(0, max);
+    const filled = <T extends QuickSite>(draft: T, named = false): T => ({
+      ...draft, companyName: atCap("Exempelbolaget", 200), heading: atCap("Rubrik", 500), introduction: atCap("Inledning", 2_000),
+      offerings: Array.from({ length: 12 }, (_, index) => ({ title: atCap(`Tjänst${index}`, 120), description: named ? topics : atCap("Beskrivning", 500) })),
+      ...(isThemedQuickSite(draft) && { about: named ? topics : atCap("Om", 2_000), place: atCap("Ort", 40) }),
+    });
+    const drafts: Array<{ draft: QuickSite; looks: Array<DraftLookId | undefined>; photos: CampaignDraftPhotoRef[] }> = [
+      ...Object.values(QUICK_THEMES).flatMap((theme) => [undefined, ...(theme.variants ?? []).map(({ id }) => id)].flatMap((variant) =>
+        [false, true].map((named) => ({
+          draft: filled({ ...themed, template: theme.id, category: theme.label, variant } as typeof themed, named),
+          looks: [undefined, ...Array.from({ length: DRAFT_LOOK_COUNT }, (_, look) => look as DraftLookId)],
+          photos: [],
+        })))),
+      ...(["cafe", "barber", "wilderness"] as const).map((template) => {
+        const draft = { ...cafe, template } as QuickSite;
+        return { draft: filled(draft), looks: [undefined], photos: refs(draft as typeof cafe) };
+      }),
+    ];
+    let worst = { length: 0, name: "" };
+    let unticked = 0;
+    let worstPhoto = { length: 0, name: "" };
+    const facts = { companyName: long("Namn"), industryLabel: long("Bransch"), place: long("Ort") };
+    type Case = { answers: number; look?: DraftLookId; sections: readonly string[]; onePage: boolean; style?: AlinaStyleId; draftLeads?: false };
+    const twoOwn = new Set<string>();
+    for (const { draft, looks, photos } of drafts) {
+      // A draft the page could have saved: every field within its cap.
+      expect(photos.length > 0 ? isQuickSite(draft) : isThemedQuickSite(draft), String(draft.template)).toBe(true);
+      const own = isThemedQuickSite(draft) ? quickDraftSections(draft).filter(({ kind }) => kind === "feature").length : 0;
+      if (own === 2) twoOwn.add(String(draft.template));
+      // Every answer as text at its cap; the answer on what visitors should do
+      // also as each of its choices, since a choice can add its part to the plan.
+      const questions = buildAlinaQuestions(draft);
+      const asText = questions.map((question) => ({ questionId: question.id, text: long("Svar") }));
+      const answerSets = [
+        asText,
+        ...(questions.find((question) => question.id === "action")?.choices ?? []).map((choice) =>
+          asText.map((answer) => answer.questionId === "action" ? { questionId: "action", choiceId: choice.id } : answer)),
+      ].map((set) => normalizeAlinaAnswers(draft, set as never));
+      const partsOf = (set: number) => buildAlinaPlan(alinaPlanSiteFor(draft), answerSets[set]).map((part) => part.id);
+      const texts = new Map<string, string>();
+      const build = ({ answers, look, sections, onePage, style, draftLeads }: Case) => {
+        const key = `${answers}|${look}|${sections.join()}|${onePage}|${style}|${draftLeads}`;
+        const text = texts.get(key) ?? buildCampaignFirstBuildContext({
+          site: draft, facts, activity: long("Verksamhet"), answers: answerSets[answers], sections: [...sections],
+          ...(look !== undefined && { look }), ...(onePage && { onePage: true as const }), ...(style && { style }),
+        }, { photos, ...(draftLeads === false && { draftLeads }) });
+        texts.set(key, text);
+        return text;
+      };
+      // The answers only change their block and the parts; the look only the
+      // draft's block; the parts and the one page only the section list; the
+      // style only its rule. So every answer set and every look with every
+      // part, then the longest of both with every style, without the draft's
+      // lead, and with every part but one.
+      const longest = <T,>(options: T[], toCase: (option: T) => Case) =>
+        options.reduce((best, next) => build(toCase(next)).length > build(toCase(best)).length ? next : best);
+      const answers = longest(answerSets.map((_, index) => index), (set) => ({ answers: set, sections: partsOf(set), onePage: true }));
+      const parts = partsOf(answers);
+      const look = longest(looks, (other) => ({ answers, look: other, sections: parts, onePage: true }));
+      const cases: Case[] = [
+        ...answerSets.map((_, set) => ({ answers: set, look, sections: partsOf(set), onePage: true })),
+        ...looks.map((other) => ({ answers, look: other, sections: parts, onePage: true })),
+        { answers, look, sections: parts, onePage: false },
+        ...ALINA_STYLES.map(({ id }) => ({ answers, look, sections: parts, onePage: true, style: id })),
+        { answers, look, sections: parts, onePage: true, draftLeads: false },
+        ...parts.flatMap((out) => [false, true].map((onePage) => ({ answers, look, sections: parts.filter((id) => id !== out), onePage }))),
+      ];
+      for (const one of cases) {
+        const { look: caseLook, sections, onePage } = one;
+        const action = answerSets[one.answers].find((answer) => answer.questionId === "action");
+        const name = `${String(draft.template)}/${isThemedQuickSite(draft) ? draft.variant ?? "-" : "-"} with ${own} own sections, look ${caseLook ?? "-"}, action ${action?.kind === "choice" ? action.choiceId : action?.kind}, ${sections.length} of ${partsOf(one.answers).length} parts, one page ${onePage}, style ${one.style ?? (one.draftLeads === false ? "builder" : "draft")}`;
+        const text = build(one);
+        if (text.length > worst.length) worst = { length: text.length, name };
+        if (photos.length > 0 && text.length > worstPhoto.length) worstPhoto = { length: text.length, name };
+        expect(text.endsWith("…"), name).toBe(false);
+        expect(text, name).toContain(DRAFT_FLOOR_RULE);
+        expect(text, name).toContain(FIRST_BUILD_DEPTH_RULES);
+        // The floor's lines, its rule on new sections and its line on unticked parts, word for word.
+        const floor = startPageFloor(withDraftLook(draft, caseLook), answerSets[one.answers], sections);
+        const block = sectionList(text).split("\n");
+        expect(block.filter((line) => /^\d+\. /.test(line)), name).toHaveLength(floor.sections.length);
+        const more = Math.max(NEW_SECTIONS_MIN, START_PAGE_SECTIONS_MIN - floor.sections.length);
+        expect(block, name).toContain(`Then add at least ${more} new sections that are neither the draft's nor a chosen part, each with a component of its own and working without company facts, where they fit before the contact section. The start page then has at least ${floor.sections.length + more} sections, the hero included.`);
+        expect(block.at(-1), name).toBe(floor.unchosen.length > 0
+          ? `The company left these parts of the cube unticked: ${floor.unchosen.map((label) => `«${label}»`).join(", ")}. Add no section for them, not as a new section either.`
+          : `Then add at least ${more} new sections that are neither the draft's nor a chosen part, each with a component of its own and working without company facts, where they fit before the contact section. The start page then has at least ${floor.sections.length + more} sections, the hero included.`);
+        if (sections.length < partsOf(one.answers).length && floor.unchosen.length > 0) unticked += 1;
+        if (photos.length > 0) {
+          expect(text, name).toContain(`${DRAFT_PHOTO_RULE}\n`);
+          for (const { src, alt } of photos) expect(text, name).toContain(`src "${src}", alt «${alt}»`);
+        }
+      }
+    }
+    // The line on unticked parts was among the lines checked, in every theme.
+    expect(unticked).toBeGreaterThan(drafts.length);
+    // So were the themes' own two sections (`MAX_FEATURES`).
+    expect([...twoOwn]).toEqual(expect.arrayContaining(["industri", "mat", "vard"]));
+    // The photo lines were measured too (wilderness is the longest photo draft).
+    expect(worstPhoto.length).toBeGreaterThan(0);
+    expect(worst.length + 1_500, worst.name).toBeLessThanOrEqual(CONTEXT_MAX);
+    expect(worstPhoto.length + 1_500, worstPhoto.name).toBeLessThanOrEqual(CONTEXT_MAX);
+  }, 60_000);
 });

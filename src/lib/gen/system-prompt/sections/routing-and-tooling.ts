@@ -60,7 +60,8 @@ export function renderExistingRoutePagesBlock(params: {
  * short home page sections with fixed ids, and the menu links to those ids.
  * The mail link's chosen parts (`suggestedPagesSource: "customer-parts"`) are
  * full sections of the start page, described by the campaign context: they get
- * the ids and the link rule, never the short-section rule.
+ * the ids and the link rule, never the short-section rule. Nor does the
+ * campaign's first build without chosen parts (`"campaign"`, SKISSGOLV2).
  */
 function renderSuggestedPagesLines(routePlan: RoutePlan): string[] {
   const pages = routePlan.suggestedPages ?? [];
@@ -71,6 +72,14 @@ function renderSuggestedPagesLines(routePlan: RoutePlan): string[] {
       "### The chosen parts are sections on `/` now (pages later)",
       "",
       ...pages.map((page) => `- ${page.name}: the section on \`/\` for this part, with \`id="${page.anchor}"\`; menu and footer link to \`#${page.anchor}\` (\`/#${page.anchor}\` from other pages). Never link to \`${page.path}\` and do not create that page.`),
+    ];
+  }
+  if (routePlan.suggestedPagesSource === "campaign") {
+    return [
+      "",
+      "### Topics left for later pages (sections on `/` now)",
+      "",
+      ...pages.map((page) => `- ${page.name}: a section on \`/\` with \`id="${page.anchor}"\`, the draft's own section on this topic when it has one; menu and footer link to \`#${page.anchor}\` (\`/#${page.anchor}\` from other pages). Never link to \`${page.path}\` and do not create that page.`),
     ];
   }
   return [

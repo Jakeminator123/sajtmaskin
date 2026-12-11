@@ -459,6 +459,31 @@ describe("runCampaignFirstBuildPhase", () => {
       expect((await phase(parseChatRequestMeta({}))).pageTopics).toBeUndefined();
     });
 
+    it("gives the campaign's first build without chosen parts no short teaser sections either, through to the route plan (F5)", async () => {
+      // A stored start without a choice, and a brief that plans more pages than the first build makes.
+      inputMock.mockResolvedValue({ ...stored, sections: [] });
+      briefMock.mockResolvedValue({
+        brief: { projectTitle: "Norrtälje Snickeri & Bygg", pages: [
+          { name: "Start", path: "/", purpose: "Visa vad bolaget gör.", sections: [] },
+          { name: "Tjänster", path: "/tjanster", purpose: "Beskriva tjänsterna.", sections: [] },
+          { name: "Om oss", path: "/om-oss", purpose: "Berätta om bolaget.", sections: [] },
+        ] },
+        modelUsed: "fixture-model", trace: {} as never,
+      });
+      const parsedMeta = await phase(parseChatRequestMeta({}));
+      expect(parsedMeta.pageTopics).toBeUndefined();
+
+      const base = await orchestrate(parsedMeta);
+      expect(base.routePlan.suggestedPages?.length ?? 0).toBeGreaterThan(0);
+      expect(base.routePlan.suggestedPagesSource).toBe("campaign");
+      expect(base.routePlan.reason).not.toMatch(/short sections?/);
+      // The same input without the campaign's flag keeps the builder's own teaser design.
+      const plain = await orchestrate({ ...parsedMeta, campaignFirstBuild: undefined });
+      expect(plain.routePlan.suggestedPages?.map(({ path }) => path)).toEqual(base.routePlan.suggestedPages?.map(({ path }) => path));
+      expect(plain.routePlan.suggestedPagesSource).toBeUndefined();
+      expect(plain.routePlan.reason).toMatch(/short sections/);
+    });
+
     it("keeps the /kostnadsfri page's own lock, which needs no campaign phase", async () => {
       const parsedMeta = parseChatRequestMeta({ buildMethod: "kostnadsfri", buildIntent: "app" });
 

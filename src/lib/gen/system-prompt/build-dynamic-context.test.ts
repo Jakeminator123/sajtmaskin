@@ -58,12 +58,12 @@ describe("buildDynamicContext", () => {
       .toMatchObject({ priority: 94, required: true, kept: true });
   });
   it("gives the campaign's first build its own file surface, and every other build today's (SKISSGOLV)", () => {
-    const surface = (generationMode: "init" | "followUp", campaignFirstBuild?: boolean) =>
+    const surface = (generationMode: "init" | "followUp", campaignFirstBuild?: boolean, specMode = generationMode) =>
       buildDynamicContext({
         intent: "website", generationMode, userPrompt: "Bygg en sajt för en snickerifirma",
         ...(campaignFirstBuild !== undefined && { campaignFirstBuild }),
         buildSpec: {
-          buildIntent: "website", generationMode, changeScope: "redesign",
+          buildIntent: "website", generationMode: specMode, changeScope: "redesign",
           contextPolicy: "normal", verificationPolicy: "standard", stage: "design",
           qualityTarget: "premium", scaffoldId: "landing-page", routePlanSummary: "1 route",
           stylePack: "editorial", referenceCategories: [], forbiddenPatterns: [],
@@ -78,6 +78,9 @@ describe("buildDynamicContext", () => {
     expect(surface("init", false)).toBe(plain);
     expect(surface("followUp", true)).toBe(surface("followUp"));
     expect(surface("followUp", true)).not.toContain("aim for <= 20");
+    // The follow-up guard here holds on its own, even when the build spec still says init (M22).
+    expect(surface("followUp", true, "init")).toBe(surface("followUp", undefined, "init"));
+    expect(surface("followUp", true, "init")).not.toContain("aim for <= 20");
   });
   it("renders the Build Intent wording of the BuildSpec stage next to the stage contract", () => {
     const context = (stage: BuildSpec["stage"]) =>
