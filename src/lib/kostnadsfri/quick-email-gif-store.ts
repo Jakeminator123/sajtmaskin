@@ -26,12 +26,26 @@ function pageKey(pageId: unknown): string | null {
   return typeof pageId === "string" && /^[1-9]\d{0,18}$/.test(pageId) ? pageId : null;
 }
 
+/**
+ * The Blob token and the seed are one value for every Vercel environment, the
+ * page ids are not: Preview and Development share the DEV database, Production
+ * has its own. Production therefore gets its own namespace, in the HMAC input and
+ * in the folder, so a GIF uploaded via staging or locally for DEV page N is never
+ * served for PROD page N, and the other way round. Every other environment
+ * (including a missing `VERCEL_ENV`) keeps the original path. Read per call.
+ */
+function isProductionStore(): boolean {
+  return process.env.VERCEL_ENV?.trim().toLowerCase() === "production";
+}
+
 function gifPath(pageId: QuickPageId): string | null {
   const seed = process.env.KOSTNADSFRI_PASSWORD_SEED?.trim();
   const key = pageKey(pageId);
   if (!seed || !process.env.BLOB_READ_WRITE_TOKEN || !key) return null;
-  const digest = createHmac("sha256", seed).update("kostnadsfri-mail-gif-v1\0" + key).digest("hex");
-  return `kostnadsfri/mail-gifs/v1/${digest}.gif`;
+  const production = isProductionStore();
+  const label = production ? "kostnadsfri-mail-gif-v1-production\0" : "kostnadsfri-mail-gif-v1\0";
+  const digest = createHmac("sha256", seed).update(label + key).digest("hex");
+  return production ? `kostnadsfri/mail-gifs/production/v1/${digest}.gif` : `kostnadsfri/mail-gifs/v1/${digest}.gif`;
 }
 
 function validMetadata(blob: { pathname: string; contentType: string; size: number }, path: string) {

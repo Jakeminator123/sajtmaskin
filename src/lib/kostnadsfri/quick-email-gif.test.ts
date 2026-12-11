@@ -1,10 +1,11 @@
-import { randomBytes } from "node:crypto";
+import { createHmac, randomBytes } from "node:crypto";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { GET } from "../../app/q-image/[token]/route";
 import {
   hasQuickPageGif,
   isGifBytes,
   MAX_QUICK_EMAIL_GIF_BYTES,
+  readQuickPageGif,
   removeQuickPageGif,
   saveQuickPageGif,
 } from "./quick-email-gif-store";
@@ -38,6 +39,7 @@ beforeEach(() => {
   writes = 0;
   vi.stubEnv("KOSTNADSFRI_PASSWORD_SEED", randomBytes(32).toString("hex"));
   vi.stubEnv("BLOB_READ_WRITE_TOKEN", "local-mocked-sdk");
+  vi.stubEnv("VERCEL_ENV", undefined);
   dependencies.head.mockImplementation(async (path: string) => {
     const stored = storage.get(path);
     if (!stored) throw new BlobNotFoundError();
@@ -192,6 +194,57 @@ describe("/q-image chooses the page GIF over the draft JPEG", () => {
     expect(response.status).toBe(200);
     expect(response.headers.get("Content-Type")).toBe("image/gif");
     expect(Buffer.from(await response.arrayBuffer())).toEqual(animation);
+  });
+});
+
+describe("one namespace for production, the original path everywhere else", () => {
+  // Invented seed: the real one is a single value for every Vercel environment.
+  const seed = "invented-test-seed-not-a-secret";
+  const originalPath = (id: string) =>
+    `kostnadsfri/mail-gifs/v1/${createHmac("sha256", seed).update("kostnadsfri-mail-gif-v1\0" + id).digest("hex")}.gif`;
+  const storedPath = async (vercelEnv: string | undefined, id: number | string = 42) => {
+    vi.stubEnv("VERCEL_ENV", vercelEnv);
+    dependencies.put.mockClear();
+    expect(await saveQuickPageGif(id, gif(64), signal())).toBe(true);
+    return dependencies.put.mock.calls[0]![0] as string;
+  };
+  beforeEach(() => { vi.stubEnv("KOSTNADSFRI_PASSWORD_SEED", seed); });
+
+  it.each([["preview"], ["development"], [undefined], [""], ["staging"]])(
+    "keeps the original staging path when VERCEL_ENV is %j",
+    async (vercelEnv) => {
+      expect(await storedPath(vercelEnv)).toBe(originalPath("42"));
+      expect(await storedPath(vercelEnv, "43")).toBe(originalPath("43"));
+    },
+  );
+
+  it("gives production another path for the same page id and seed, in its own folder", async () => {
+    const production = await storedPath("production");
+    expect(production).toMatch(/^kostnadsfri\/mail-gifs\/production\/v1\/[a-f0-9]{64}\.gif$/);
+    for (const other of ["preview", "development", undefined]) {
+      const path = await storedPath(other);
+      expect(path).not.toBe(production);
+      // Not only the folder: the digest itself differs too.
+      expect(path.split("/").pop()).not.toBe(production.split("/").pop());
+    }
+  });
+
+  it.each([[" production "], ["PRODUCTION"], ["Production\n"]])("treats VERCEL_ENV %j as production", async (vercelEnv) => {
+    expect(await storedPath(vercelEnv)).toBe(await storedPath("production"));
+  });
+
+  it("never lets a staging upload be read in production, or the other way round", async () => {
+    vi.stubEnv("VERCEL_ENV", "preview");
+    expect(await saveQuickPageGif(42, gif(64), signal())).toBe(true);
+    vi.stubEnv("VERCEL_ENV", "production");
+    expect(await hasQuickPageGif(42)).toBe(false);
+    expect(await readQuickPageGif(42)).toBeNull();
+    expect(await removeQuickPageGif(42, signal())).toBe(false);
+    expect(await saveQuickPageGif(42, gif(80), signal())).toBe(true);
+    vi.stubEnv("VERCEL_ENV", "development");
+    expect(await hasQuickPageGif(42)).toBe(true);
+    expect(storage.get(originalPath("42"))!.bytes.length).toBe(64);
+    expect(storage.size).toBe(2);
   });
 });
 
