@@ -10,6 +10,8 @@ import {
   isOurFault,
   OUTPUT_TRUNCATED_SV,
   PROVIDER_ERROR_CATALOG,
+  STREAM_INCOMPLETE_CODE,
+  STREAM_INCOMPLETE_SV,
 } from "./provider-error-messages";
 
 /** Our fault, and trying again right away cannot help. */
@@ -198,7 +200,10 @@ describe("classifyProviderError (B3)", () => {
     expect(classifyProviderError({ message: first.userMessage })).toEqual(first);
   });
 
-  it.each([{ status: 401 }, { status: 503 }, { code: "context_length_exceeded" }, { status: 413 }, { code: "output_truncated" }])(
+  it.each([
+    { status: 401 }, { status: 503 }, { code: "context_length_exceeded" }, { status: 413 }, { code: "output_truncated" },
+    { code: "provider_stream_incomplete" },
+  ])(
     "reclassifies its own public text to the same verdict (%o)",
     (error) => {
       const first = classifyProviderError(error);
@@ -283,6 +288,36 @@ describe("customer text for a provider fault", () => {
       expect(result.userMessage).not.toMatch(/prompt|scope|trunkera|kontext|provider|OpenAI/i);
     }
     expect(classifyProviderError({ code: "output_truncated" }).userMessage).toBe(OUTPUT_TRUNCATED_SV);
+  });
+});
+
+// Bygge B2 on preview 2026-12-11: the model stream stopped before the
+// provider's final event, after tool calls, and the chat said nothing true.
+describe("an interrupted model stream", () => {
+  it("tells the customer in Swedish that nothing was saved and what to do", () => {
+    expect(STREAM_INCOMPLETE_SV).toBe(
+      "Bygget avbröts innan någon kod hann skrivas, och ingen version sparades. Starta bygget igen med samma beskrivning.",
+    );
+    expect(classifyProviderError({ code: STREAM_INCOMPLETE_CODE, message: "ignored" }).userMessage)
+      .toBe(STREAM_INCOMPLETE_SV);
+  });
+
+  it("names no internal or English word and promises nothing about credits", () => {
+    expect(STREAM_INCOMPLETE_SV).not.toMatch(/Own-engine|preview|model|text events|stream|provider/i);
+    expect(STREAM_INCOMPLETE_SV).not.toMatch(/kredit|credit|drar inget|kostar inget|debiter/i);
+  });
+
+  // The run is charged like a silent model (owner's call). Flipping the row to
+  // `providerFault: true` is the switch; this test then has to change with it.
+  it("is no provider fault and not ours, so the run is charged as before", () => {
+    expect(classifyProviderError({ code: STREAM_INCOMPLETE_CODE })).toEqual({
+      userMessage: STREAM_INCOMPLETE_SV,
+      code: STREAM_INCOMPLETE_CODE,
+      permanent: false,
+      providerFault: false,
+    });
+    expect(isOurFault({ code: STREAM_INCOMPLETE_CODE }, classifyProviderError({ code: STREAM_INCOMPLETE_CODE })))
+      .toBe(false);
   });
 });
 

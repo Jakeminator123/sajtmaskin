@@ -363,8 +363,8 @@ export async function GET(req: Request, ctx: { params: Promise<{ chatId: string 
     return NextResponse.json({
       versions: [],
       // No version yet for this chat. The status decides whether the UI
-      // should keep polling (in_progress) or stop and show "Starta om
-      // generation" (aborted/failed).
+      // should keep polling (in_progress) or stop (aborted/failed);
+      // `hasVersion: false` alone makes the empty state offer «Bygg igen».
       chatStatus: buildChatRunStatus(engineChat?.id ?? chatId, false),
     });
   } catch (err) {

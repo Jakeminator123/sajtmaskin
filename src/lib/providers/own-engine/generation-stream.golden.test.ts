@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { APICallError, streamText } from "ai";
-import { MockLanguageModelV3 } from "ai/test";
+import { APICallError, jsonSchema, stepCountIs, streamText, tool } from "ai";
+import { convertArrayToReadableStream, MockLanguageModelV3 } from "ai/test";
 import { DrizzleQueryError } from "drizzle-orm/errors";
 import { APIConnectionError, APIConnectionTimeoutError } from "openai";
 import { DatabaseError } from "pg";
@@ -74,6 +74,7 @@ import { createCommitCreditsOnce } from "@/lib/api/engine/chats/credits-handler"
 import { OUR_FAULT_LOG_PREFIX } from "@/lib/db/chat-repository/generation-logs";
 import { createOwnEngineGenerationStream } from "./generation-stream";
 import { runOwnEngineStreamPostFinalize } from "./generation-stream-post-finalize";
+import { STREAM_INCOMPLETE_CODE, STREAM_INCOMPLETE_SV } from "./provider-error-messages";
 import { devLogAppend } from "@/lib/logging/dev-log";
 import { errorLog } from "@/lib/utils/debug";
 import { createCodeGenSSEStream } from "@/lib/gen/stream/stream-format";
@@ -1732,6 +1733,170 @@ describe("createOwnEngineGenerationStream (golden SSE)", () => {
     // generation, however disappointing. Only OUR failures are free.
     expect(commitCredits).toHaveBeenCalledTimes(1);
     expect(logGenerationMock).not.toHaveBeenCalled();
+  });
+
+  // Bygge B2 on preview 2026-12-11: tool calls, then the next request stopped
+  // before OpenAI's final event. No code, no error, an open build order, and
+  // the client fell back to "Own-engine genererade ingen användbar kod…".
+  // Real `streamText` with the AI SDK's mock model, through the SSE formatter.
+  describe("a model stream that stopped before the final event", () => {
+    const EMPTY_V3_USAGE = {
+      inputTokens: { total: undefined, noCache: undefined, cacheRead: undefined, cacheWrite: undefined },
+      outputTokens: { total: undefined, text: undefined, reasoning: undefined },
+    };
+    const v3Usage = (input: number, output: number) => ({
+      inputTokens: { total: input, noCache: input, cacheRead: 0, cacheWrite: undefined },
+      outputTokens: { total: output, text: output, reasoning: 0 },
+    });
+    const modelStep = (parts: unknown[]) => ({
+      stream: convertArrayToReadableStream([{ type: "stream-start", warnings: [] }, ...parts] as never[]),
+    });
+    const toolStep = () => modelStep([
+      { type: "tool-call", toolCallId: "call_1", toolName: "browseUiRecipes", input: "{}" },
+      { type: "finish", finishReason: { unified: "tool-calls", raw: "tool_calls" }, usage: v3Usage(900, 40) },
+    ]);
+    const interruptedStep = () => modelStep([
+      { type: "finish", finishReason: { unified: "other", raw: undefined }, usage: EMPTY_V3_USAGE },
+    ]);
+    const cleanEmptyStep = () => modelStep([
+      { type: "finish", finishReason: { unified: "stop", raw: undefined }, usage: v3Usage(500, 0) },
+    ]);
+    const codegenStream = (chatId: string, steps: Array<ReturnType<typeof modelStep>>) => {
+      const result = streamText({
+        model: new MockLanguageModelV3({ doStream: steps as never }),
+        prompt: "bygg en sida",
+        tools: {
+          browseUiRecipes: tool({
+            description: "recipes",
+            inputSchema: jsonSchema<Record<string, never>>({ type: "object", properties: {} }),
+            execute: async () => ({ recipes: [] }),
+          }),
+        },
+        stopWhen: stepCountIs(4),
+        onError: () => {},
+      });
+      return createCodeGenSSEStream(result, { meta: { chatId } });
+    };
+    const run = async (
+      chatId: string,
+      steps: Array<ReturnType<typeof modelStep>>,
+      overrides: Partial<Parameters<typeof createOwnEngineGenerationStream>[0]> = {},
+    ) => {
+      const { EmptyGenerationError } = await import("@/lib/gen/stream/finalize-version");
+      finalizeAndSaveVersionMock.mockRejectedValueOnce(new EmptyGenerationError(chatId, null));
+      return collectSseEvents(createOwnEngineGenerationStream({
+        ...providerFaultParams(chatId, {}),
+        pipelineStream: codegenStream(chatId, steps),
+        ...overrides,
+      }));
+    };
+    const errorsOf = (events: Array<{ event: string; data: unknown }>) =>
+      events.filter((event) => event.event === "error").map((event) => event.data);
+
+    it("after tool calls: one Swedish error, a failed build order and no our-fault row", async () => {
+      const onConfirmedNoArtifact = vi.fn(async () => {});
+      const events = await run("chat_b2", [toolStep(), interruptedStep()], { onConfirmedNoArtifact });
+      expect(errorsOf(events)).toEqual([{ message: STREAM_INCOMPLETE_SV, code: STREAM_INCOMPLETE_CODE }]);
+      expect(events.at(-1)).toEqual({
+        event: "done",
+        data: expect.objectContaining({
+          versionId: null, awaitingInput: false, reason: "done_empty_output", buildRequestOutcome: "failed",
+        }),
+      });
+      expect(onConfirmedNoArtifact).toHaveBeenCalledOnce();
+      expect(commitCredits).toHaveBeenCalledTimes(1);
+      expect(logGenerationMock).not.toHaveBeenCalled();
+    });
+
+    // Mergvakten F1 on #2192: this branch never wrote the receipt before, so
+    // a failed receipt write must not cost the fixed charge or `done`.
+    it("after tool calls: a failed receipt write still charges as before and sends done", async () => {
+      const commit = vi.fn(async (_options: unknown) => {});
+      const realCommitCredits = createCommitCreditsOnce(
+        { ok: true, user: { id: "user_1" }, isTest: false, commit } as never,
+        { fixedChargeKey: "order_1" },
+      );
+      const onConfirmedNoArtifact = vi.fn(async () => {
+        throw new Error("receipt update failed");
+      });
+      const events = await run("chat_b2_receipt_down", [toolStep(), interruptedStep()], {
+        commitCredits: realCommitCredits,
+        onConfirmedNoArtifact,
+      });
+      expect(onConfirmedNoArtifact).toHaveBeenCalledOnce();
+      expect(commit.mock.calls).toEqual([[{ rejectIfNegative: true, idempotencyKey: "order_1" }]]);
+      expect(errorsOf(events)).toEqual([{ message: STREAM_INCOMPLETE_SV, code: STREAM_INCOMPLETE_CODE }]);
+      // The order stays unconfirmed, as it was before this branch marked it.
+      expect(events.at(-1)?.event).toBe("done");
+      expect(events.at(-1)?.data).toMatchObject({ versionId: null, awaitingInput: false, reason: "done_empty_output" });
+      expect(events.at(-1)?.data).not.toHaveProperty("buildRequestOutcome");
+      expect(logGenerationMock).not.toHaveBeenCalled();
+    });
+
+    it("without tool calls: the Swedish error replaces the generic text and the retry line", async () => {
+      const events = await run("chat_b2_silent", [interruptedStep()]);
+      expect(errorsOf(events)).toEqual([{ message: STREAM_INCOMPLETE_SV, code: STREAM_INCOMPLETE_CODE }]);
+      expect(JSON.stringify(events)).not.toMatch(/Ingen kod genererades|Own-engine|Model produced/);
+      expect(events.at(-1)?.data).toMatchObject({ versionId: null, buildRequestOutcome: "failed" });
+    });
+
+    // The charge is the owner's call: an interrupted run costs what a silent
+    // model costs (10 credits on Mellan). The switch is the catalog row in
+    // `provider-error-messages.ts`; flipping it turns this test red.
+    it.each([
+      ["after tool calls", () => [toolStep(), interruptedStep()], () => [toolStep(), cleanEmptyStep()]],
+      ["without tool calls", () => [interruptedStep()], () => [cleanEmptyStep()]],
+    ])("charges the fixed price exactly as a silent model does, %s", async (_label, interrupted, silent) => {
+      const charges = async (chatId: string, steps: Array<ReturnType<typeof modelStep>>) => {
+        const commit = vi.fn(async (_options: unknown) => {});
+        const realCommitCredits = createCommitCreditsOnce(
+          { ok: true, user: { id: "user_1" }, isTest: false, commit } as never,
+          { fixedChargeKey: "order_1" },
+        );
+        await run(chatId, steps, { commitCredits: realCommitCredits });
+        return commit.mock.calls;
+      };
+      const interruptedCharges = await charges("chat_charge_interrupted", interrupted());
+      const silentCharges = await charges("chat_charge_silent", silent());
+      expect(interruptedCharges).toEqual([[{ rejectIfNegative: true, idempotencyKey: "order_1" }]]);
+      expect(interruptedCharges).toEqual(silentCharges);
+      expect(establishGenerationBillingMock).not.toHaveBeenCalled();
+      expect(logGenerationMock).not.toHaveBeenCalled();
+    });
+
+    it("keeps a clean empty ending after tool calls as before", async () => {
+      const onConfirmedNoArtifact = vi.fn(async () => {});
+      const events = await run("chat_clean_empty", [toolStep(), cleanEmptyStep()], { onConfirmedNoArtifact });
+      expect(errorsOf(events)).toEqual([]);
+      expect(events.at(-1)?.data).toMatchObject({ versionId: null, awaitingInput: false });
+      expect(events.at(-1)?.data).not.toHaveProperty("buildRequestOutcome");
+      expect(onConfirmedNoArtifact).not.toHaveBeenCalled();
+      expect(commitCredits).toHaveBeenCalledTimes(1);
+    });
+
+    it("leaves a question to the customer untouched", async () => {
+      const { EmptyGenerationError } = await import("@/lib/gen/stream/finalize-version");
+      finalizeAndSaveVersionMock.mockRejectedValueOnce(new EmptyGenerationError("chat_question", null));
+      const onConfirmedNoArtifact = vi.fn(async () => {});
+      const events = await collectSseEvents(createOwnEngineGenerationStream({
+        ...providerFaultParams("chat_question", {}),
+        onConfirmedNoArtifact,
+        pipelineStream: pipelineStreamFromSsePayload(
+          formatSSEEvent("tool-call", {
+            toolName: "askClarifyingQuestion",
+            toolCallId: "q1",
+            args: { question: "Vilken färg vill du ha?" },
+          }) +
+            formatSSEEvent("error", { code: STREAM_INCOMPLETE_CODE, message: STREAM_INCOMPLETE_SV }) +
+            formatSSEEvent("done", {}),
+        ),
+      }));
+      expect(errorsOf(events)).toEqual([]);
+      expect(events.at(-1)?.data).toMatchObject({ versionId: null, awaitingInput: true });
+      expect(events.at(-1)?.data).not.toHaveProperty("buildRequestOutcome");
+      expect(onConfirmedNoArtifact).not.toHaveBeenCalled();
+      expect(commitCredits).toHaveBeenCalledTimes(1);
+    });
   });
 
   // ── A stream that dies must say so ────────────────────────────────────────

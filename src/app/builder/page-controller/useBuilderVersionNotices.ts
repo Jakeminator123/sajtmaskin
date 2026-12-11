@@ -17,8 +17,8 @@ type Params = {
 export function useBuilderVersionNotices({ versions, chatStatus }: Params) {
   // P0 stream-abort recovery (2026-04-26). When the chat has no versions
   // and the most recent run is in `aborted` status, we treat it as
-  // "versionless aborted" — the preview empty-state shows "Starta om
-  // generation" instead of "Försök reparera preview", and the parent
+  // "versionless aborted" — the preview empty-state shows «Bygg igen»
+  // instead of "Försök reparera preview", and the parent
   // component will route a click into a fresh chat rather than a
   // followup_general against the dead chatId. Failed runs (verifier
   // rejected real content) do NOT count here — those still have a
@@ -29,6 +29,14 @@ export function useBuilderVersionNotices({ versions, chatStatus }: Params) {
     if (chatStatus.hasVersion) return false;
     return chatStatus.status === "aborted";
   }, [versions, chatStatus]);
+
+  // The server has answered and the chat has no saved version, whatever the
+  // run status says (the status comes from local logs and reads in_progress
+  // on a deployment). There is nothing to repair, only to build again.
+  const chatHasNoVersion = useMemo(
+    () => Array.isArray(versions) && versions.length === 0 && chatStatus?.hasVersion === false,
+    [versions, chatStatus],
+  );
 
   const repairAvailableToastShownRef = useRef<Set<string>>(new Set());
   useEffect(() => {
@@ -45,5 +53,5 @@ export function useBuilderVersionNotices({ versions, chatStatus }: Params) {
     }
   }, [versions]);
 
-  return { versionlessAborted };
+  return { versionlessAborted, chatHasNoVersion };
 }

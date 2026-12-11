@@ -60,6 +60,16 @@ export const OUR_FAULT_TRANSIENT_SV =
 export const OUTPUT_TRUNCATED_SV =
   "Svaret blev för långt och kan ha klippts av. Försök igen och be om en mindre ändring i taget.";
 
+/**
+ * The model's last step ended without the provider's final event and wrote
+ * no code (`stream-format.ts`; bygge B2 on preview 2026-12-11). The text
+ * promises nothing about credits: the run is still charged like a silent
+ * model.
+ */
+export const STREAM_INCOMPLETE_CODE = "provider_stream_incomplete";
+export const STREAM_INCOMPLETE_SV =
+  "Bygget avbröts innan någon kod hann skrivas, och ingen version sparades. Starta bygget igen med samma beskrivning.";
+
 const CODE_TO_USER_MESSAGE: Record<string, Mapping> = {
   insufficient_quota: { sv: OUR_FAULT_PERMANENT_SV, permanent: true, providerFault: true },
   // OpenAI's Responses API reports an empty prepaid balance with this code and
@@ -73,6 +83,9 @@ const CODE_TO_USER_MESSAGE: Record<string, Mapping> = {
   server_error: { sv: OUR_FAULT_TRANSIENT_SV, permanent: false, providerFault: true },
   service_unavailable: { sv: OUR_FAULT_TRANSIENT_SV, permanent: false, providerFault: true },
   output_truncated: { sv: OUTPUT_TRUNCATED_SV, permanent: false },
+  // Charged as before (the owner decides otherwise). `providerFault: true`
+  // here stops the charge and keeps the turn out of the campaign guard.
+  [STREAM_INCOMPLETE_CODE]: { sv: STREAM_INCOMPLETE_SV, permanent: false },
 };
 
 const STATUS_TO_USER_MESSAGE: Record<number, Mapping> = {

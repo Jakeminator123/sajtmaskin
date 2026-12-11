@@ -790,6 +790,7 @@ export function BuilderShellContent(vm: BuilderViewModel) {
               awaitingPlanApproval={vm.isAwaitingPlanApproval}
               onFixPreview={vm.handleFixPreview}
               versionlessAborted={vm.versionlessAborted}
+              chatHasNoVersion={vm.chatHasNoVersion}
               onRestartGeneration={vm.handleRestartGeneration}
               templateInitError={vm.templateInitError}
               onRetryTemplateInit={vm.retryTemplateInit}

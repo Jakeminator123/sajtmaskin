@@ -107,6 +107,7 @@ export function PreviewPanel({
   isGenerating = false,
   onFixPreview,
   versionlessAborted = false,
+  chatHasNoVersion = false,
   onRestartGeneration,
   templateInitError = null,
   onRetryTemplateInit,
@@ -1078,6 +1079,7 @@ export function PreviewPanel({
         onDesignThemeChange={onDesignThemeChange}
         themeLocked={themeLocked}
         versionlessAborted={versionlessAborted}
+        chatHasNoVersion={chatHasNoVersion}
         onRestartGeneration={onRestartGeneration}
         templateInitError={templateInitError}
         onRetryTemplateInit={onRetryTemplateInit}

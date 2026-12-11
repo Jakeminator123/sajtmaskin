@@ -44,6 +44,10 @@ function renderEmptyState(
       previewLifecycle={props.previewLifecycle}
       openingChat={props.openingChat}
       previewBuildError={props.previewBuildError}
+      awaitingPlanApproval={props.awaitingPlanApproval}
+      versionlessAborted={props.versionlessAborted}
+      chatHasNoVersion={props.chatHasNoVersion}
+      onRestartGeneration={props.onRestartGeneration}
     />,
   );
 }
@@ -130,6 +134,55 @@ describe("PreviewPanelEmptyState — reparationsgrind", () => {
     } finally {
       act(() => release());
     }
+  });
+});
+
+// Bygge B2 på preview 2026-12-11: bygget avbröts utan sparad version och
+// panelen erbjöd «Försök reparera preview», som inte hade något att reparera.
+describe("PreviewPanelEmptyState — chatt utan sparad version", () => {
+  const REBUILD_LABEL = "Bygg igen";
+
+  it("erbjuder Bygg igen och ingen reparation när servern säger att versionen saknas", () => {
+    const onRestartGeneration = vi.fn();
+    renderEmptyState({ versionId: null, chatHasNoVersion: true, onRestartGeneration });
+    expect(screen.getByText("Ingen förhandsvisning ännu")).toBeTruthy();
+    expect(screen.getByText(
+      "Ingen version har sparats, så det finns inget att visa eller reparera. Bygg igen öppnar en ny byggare där du skriver din beskrivning på nytt.",
+    )).toBeTruthy();
+    expect(screen.queryByRole("button", { name: FIX_LABEL })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: REBUILD_LABEL }));
+    expect(onRestartGeneration).toHaveBeenCalledOnce();
+  });
+
+  it("erbjuder reparation som förut när chatten har en version", () => {
+    renderEmptyState({ versionId: "ver_1", chatHasNoVersion: false, onRestartGeneration: vi.fn() });
+    expect(screen.getByRole("button", { name: FIX_LABEL })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: REBUILD_LABEL })).toBeNull();
+  });
+
+  it("låter en vald version vinna över en inaktuell serveruppgift", () => {
+    renderEmptyState({ versionId: "ver_1", chatHasNoVersion: true, onRestartGeneration: vi.fn() });
+    expect(screen.getByRole("button", { name: FIX_LABEL })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: REBUILD_LABEL })).toBeNull();
+  });
+
+  it.each([
+    ["ett bygge pågår", { externalLoading: true }],
+    ["en fråga väntar på kunden", { awaitingInput: true }],
+    ["planen väntar på godkännande", { awaitingPlanApproval: true }],
+    ["chatten läses in", { openingChat: true }],
+  ])("visar ingen knapp alls när %s", (_label, props) => {
+    renderEmptyState({ versionId: null, chatHasNoVersion: true, onRestartGeneration: vi.fn(), ...props });
+    expect(screen.queryByRole("button", { name: REBUILD_LABEL })).toBeNull();
+    expect(screen.queryByRole("button", { name: FIX_LABEL })).toBeNull();
+  });
+
+  it("kallar den befintliga omstarten Bygg igen också efter ett avbrutet bygge", () => {
+    renderEmptyState({ versionId: null, versionlessAborted: true, onRestartGeneration: vi.fn() });
+    expect(screen.getByText("Genereringen avbröts")).toBeTruthy();
+    expect(screen.getByRole("button", { name: REBUILD_LABEL })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Starta om generation" })).toBeNull();
+    expect(screen.queryByRole("button", { name: FIX_LABEL })).toBeNull();
   });
 });
 

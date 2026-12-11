@@ -12,6 +12,8 @@ import {
   classifyProviderError,
   isInfrastructureError,
   OUTPUT_TRUNCATED_SV,
+  STREAM_INCOMPLETE_CODE,
+  STREAM_INCOMPLETE_SV,
 } from "@/lib/providers/own-engine/provider-error-messages";
 
 export interface StreamMeta {
@@ -93,6 +95,25 @@ interface StreamTextLike {
 
 function aggregateUsage(result: StreamTextLike): PromiseLike<StreamUsageLike> {
   return result.totalUsage != null ? result.totalUsage : result.usage;
+}
+
+/**
+ * A step whose stream stopped before the provider's final event. The AI SDK's
+ * OpenAI Responses stream starts each call with the reason `other` and no
+ * token counts, and replaces both only when `response.completed` or
+ * `response.incomplete` arrives (`@ai-sdk/openai` 3.0.147). A model that ends
+ * its own answer, even an empty one, reports `stop` (or `tool-calls`) with
+ * its counts; a provider error reports `error`.
+ */
+function stepEndedWithoutFinalEvent(part: {
+  finishReason?: string | null;
+  usage?: StreamUsageLike;
+}): boolean {
+  return (
+    part.finishReason === "other" &&
+    typeof part.usage?.inputTokens !== "number" &&
+    typeof part.usage?.outputTokens !== "number"
+  );
 }
 
 function resolveStreamText(part: { text?: string; textDelta?: string }): string | undefined {
@@ -449,6 +470,21 @@ export function createCodeGenSSEStream(
       let truncatedByLength = false;
       let finishedCleanly = false;
       /**
+       * Codegen only. Plan mode reads any `error` event as a reason not to
+       * charge (`plan-mode-stream.ts`), so a new event there would change the
+       * customer's charge.
+       */
+      const recognizeIncompleteStep = (usagePhase ?? "codegen") === "codegen";
+      /** Text or a tool call since the previous finish-step. */
+      let stepOutputSeen = false;
+      /**
+       * The last step stopped before the provider's final event and gave
+       * neither text nor a tool call (`stepEndedWithoutFinalEvent`). A step
+       * that ends on a tool call stays as before: a question to the customer
+       * ends the stream there by design.
+       */
+      let lastStepIncomplete = false;
+      /**
        * Sant så snart strömmen sagt VARFÖR den föll. Klienten behåller bara
        * det sista error-eventet, så en generisk rad efteråt raderar diagnosen.
        */
@@ -625,8 +661,14 @@ export function createCodeGenSSEStream(
             case "finish-step":
             case "finish": {
               ensureGenerationStarted();
-              if (part.type === "start-step") stepStartedAt = Date.now();
+              if (part.type === "start-step") {
+                stepStartedAt = Date.now();
+                stepOutputSeen = false;
+              }
               if (part.type === "finish-step") {
+                lastStepIncomplete =
+                  recognizeIncompleteStep && !stepOutputSeen && stepEndedWithoutFinalEvent(part);
+                stepOutputSeen = false;
                 if (part.usage) {
                   completedSteps.push({
                     usage: part.usage,
@@ -635,8 +677,11 @@ export function createCodeGenSSEStream(
                       : {}),
                     model: part.response?.modelId,
                     durationMs: stepStartedAt === null ? null : Date.now() - stepStartedAt,
+                    // A failed row keeps the call in llm_usage without token
+                    // counts; an ok row without counts is dropped.
                     errorCode: part.finishReason === "length" ? "output_truncated"
-                      : part.finishReason === "error" ? "provider_stream_error" : null,
+                      : part.finishReason === "error" ? "provider_stream_error"
+                        : lastStepIncomplete ? STREAM_INCOMPLETE_CODE : null,
                   });
                 }
                 stepStartedAt = null;
@@ -753,6 +798,7 @@ export function createCodeGenSSEStream(
                   firstContentTokenAt = Date.now();
                 }
                 sawContentEvent = true;
+                stepOutputSeen = true;
                 enqueue(createBuilderStreamEvent("content", { text: contentText }));
               }
               break;
@@ -766,6 +812,7 @@ export function createCodeGenSSEStream(
             case "tool-input-start":
             case "tool_call_streaming_start": {
               ensureGenerationStarted();
+              stepOutputSeen = true;
               rememberToolInput(part, "reset");
               break;
             }
@@ -786,6 +833,7 @@ export function createCodeGenSSEStream(
 
             case "tool-call": {
               ensureGenerationStarted();
+              stepOutputSeen = true;
               emitToolCall(part);
               break;
             }
@@ -853,6 +901,11 @@ export function createCodeGenSSEStream(
           return;
         }
 
+        // The provider stopped mid-answer without saying so: no final event,
+        // no error part, no code in the last step. A clean empty answer has
+        // the final event and keeps the branches below.
+        const streamIncomplete = lastStepIncomplete && !providerErrorEmitted;
+
         if (abortedByProvider) {
           await recordCodegenUsage("provider_aborted");
           eventCounts.set(
@@ -891,6 +944,24 @@ export function createCodeGenSSEStream(
               }),
             );
           }
+        } else if (streamIncomplete) {
+          // Also after tool calls in earlier steps: that path used to end
+          // without any error, so the chat had nothing true to say. No
+          // `providerFault` flag: the run is charged as before
+          // (`provider-error-messages.ts`, STREAM_INCOMPLETE_CODE row).
+          eventCounts.set("stream_incomplete", 1);
+          enqueue(
+            createBuilderStreamEvent("progress", {
+              step: "generation",
+              phase: "empty-output",
+            }),
+          );
+          enqueue(
+            createBuilderStreamEvent("error", {
+              code: STREAM_INCOMPLETE_CODE,
+              message: STREAM_INCOMPLETE_SV,
+            }),
+          );
         } else if (!sawContentEvent && toolCallCounts.size === 0) {
           enqueue(
             createBuilderStreamEvent("progress", {
@@ -929,7 +1000,8 @@ export function createCodeGenSSEStream(
         const usage = await aggregateUsage(result);
         const streamTiming = summarizeStream("done", usage);
         await recordCodegenUsage(
-          providerErrorEmitted && !finishedCleanly ? "provider_stream_error" : null,
+          streamIncomplete ? STREAM_INCOMPLETE_CODE
+            : providerErrorEmitted && !finishedCleanly ? "provider_stream_error" : null,
           usage,
           streamTiming.durationMs,
         );
