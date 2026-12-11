@@ -8,6 +8,7 @@
 
 import { REDIS_KEY_PREFIX } from "@/lib/config";
 import { getRedis } from "@/lib/data/redis";
+import { noteRedisFailure, redisBreakerOpen } from "@/lib/redis-quota-breaker";
 
 export type Tier2Provider = "preview_host";
 
@@ -106,9 +107,28 @@ function parsePreviewSessionJson(raw: string): PreviewSessionEntry | null {
   }
 }
 
-async function readPreviewSessionFromRedis(chatId: string): Promise<PreviewSessionEntry | null> {
+/**
+ * Redis could not be read (or was skipped after a quota error), so the store
+ * cannot say whether the chat has a session. Only callers that ask with
+ * `strictStore` see it; every other read answers as if nothing were stored.
+ */
+export class PreviewSessionStoreUnavailableError extends Error {
+  constructor(cause?: unknown) {
+    super("Preview session store is unavailable.", { cause });
+    this.name = "PreviewSessionStoreUnavailableError";
+  }
+}
+
+async function readPreviewSessionFromRedis(
+  chatId: string,
+  strictStore = false,
+): Promise<PreviewSessionEntry | null> {
   const redis = getRedis();
   if (!redis) return null;
+  if (redisBreakerOpen("tcp")) {
+    if (strictStore) throw new PreviewSessionStoreUnavailableError();
+    return null;
+  }
   try {
     const raw =
       (await redis.get(redisSessionKey(chatId))) ||
@@ -116,6 +136,8 @@ async function readPreviewSessionFromRedis(chatId: string): Promise<PreviewSessi
     if (!raw || typeof raw !== "string") return null;
     return parsePreviewSessionJson(raw);
   } catch (err) {
+    noteRedisFailure("tcp", err);
+    if (strictStore) throw new PreviewSessionStoreUnavailableError(err);
     console.warn("[preview-session] Redis get failed:", err instanceof Error ? err.message : err);
     return null;
   }
@@ -405,17 +427,22 @@ export function clearPreviewSession(chatId: string): void {
 
 /**
  * Prefer in preview start/resume paths when Redis may be available — cross-instance resume (`llm-pipeline.md` § VM-resume).
+ *
+ * A Redis read error answers from this instance's cache (often null). With
+ * `strictStore` it throws `PreviewSessionStoreUnavailableError` instead, for a
+ * caller whose client treats "no session" as a reason to restart the preview.
  */
 export async function getActivePreviewSessionAsync(
   chatId: string,
-  options?: GetPreviewSessionOptions,
+  options?: GetPreviewSessionOptions & { strictStore?: boolean },
 ): Promise<PreviewSessionEntry | null> {
   const now = options?.now ?? Date.now();
   const idleMs = options?.idleMs ?? DEFAULT_IDLE_MS;
   const hardCapMs = options?.hardCapMs ?? DEFAULT_HARD_CAP_MS;
+  const strictStore = options?.strictStore === true;
 
   if (getRedis()) {
-    const fromRedis = await readPreviewSessionFromRedis(chatId);
+    const fromRedis = await readPreviewSessionFromRedis(chatId, strictStore);
     if (fromRedis) {
       if (isExpired(fromRedis, now, idleMs, hardCapMs)) {
         const removed = await deletePreviewSessionFromRedis(chatId, {
@@ -425,7 +452,7 @@ export async function getActivePreviewSessionAsync(
         if (!removed) {
           // Another instance advanced the pointer between our read and expiry
           // cleanup. Re-read once so this request can observe lifecycle N+1.
-          const refreshed = await readPreviewSessionFromRedis(chatId);
+          const refreshed = await readPreviewSessionFromRedis(chatId, strictStore);
           if (refreshed && !isExpired(refreshed, now, idleMs, hardCapMs)) {
             cachePreviewSession(chatId, refreshed);
             return refreshed;
