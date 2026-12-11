@@ -34,6 +34,8 @@ import {
   getKostnadsfriRegisterSteps,
 } from "@/lib/db/services/kostnadsfri-step-stats";
 import { prepareQuickEmailImage } from "@/lib/kostnadsfri/quick-email-image";
+import { hasQuickPageGif } from "@/lib/kostnadsfri/quick-email-gif-store";
+import { hasKostnadsfriApiKey } from "@/lib/kostnadsfri/api-key";
 import type { QuickDemo } from "@/lib/kostnadsfri/quick-access";
 import { buildKostnadsfriInvite, KostnadsfriInviteError } from "@/lib/kostnadsfri/invite";
 import { normalizeKostnadsfriOpenClawConfig } from "@/lib/kostnadsfri/openclaw-config";
@@ -153,10 +155,7 @@ function logKostnadsfriFailure(operation: string, error: unknown) {
   console.error(`[API/kostnadsfri] Failed to ${operation} (${kind})`);
 }
 
-function isAuthorized(request: NextRequest): boolean {
-  const expectedKey = process.env.KOSTNADSFRI_API_KEY;
-  return Boolean(expectedKey) && request.headers.get("x-api-key") === expectedKey;
-}
+const isAuthorized = hasKostnadsfriApiKey;
 
 function unauthorized() {
   return NextResponse.json({ success: false, error: "Unauthorized" }, { status: 401 });
@@ -326,10 +325,12 @@ export async function POST(request: NextRequest) {
       // D1 (2026-12-07): the short link alone may open and start; new mail links carry no fragment.
       const mailUrl = new URL(`/q/${linked.view}`, fallback.origin);
       const imageStatus = await prepareQuickEmailImage(linked.image, linked.draft.site).catch(() => "unavailable");
+      // The same /q-image key serves the page's uploaded GIF, so it is usable without the screenshot.
+      const gifReady = imageStatus !== "ready" && await hasQuickPageGif(linked.page.id).catch(() => false);
       return {
         quickPreviewUrl: fallback.href, quickMailUrl: mailUrl.href,
-        ...(imageStatus === "ready" && { quickPreviewImageUrl: new URL(`/q-image/${linked.image}`, fallback.origin).href }),
-        ...(imageStatus === "pending" && { quickPreviewImagePending: true }),
+        ...((imageStatus === "ready" || gifReady) && { quickPreviewImageUrl: new URL(`/q-image/${linked.image}`, fallback.origin).href }),
+        ...(imageStatus === "pending" && !gifReady && { quickPreviewImagePending: true }),
       };
     };
     const quickLinkResponse = async (row: KostnadsfriPage, draft: QuickDemo) => {

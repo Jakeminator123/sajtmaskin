@@ -26,8 +26,21 @@ ger fortfarande 409.
   en ny länk. En okänd länk skriver inget. En giltig länk skriver sedan
   2026-12-08 en `klick`-rad i trattloggen efter omdirigeringen; ett fel där
   fäller aldrig omdirigeringen (se [Trattloggen](#trattloggen-sedan-2026-12-08)).
-- `quickPreviewImageUrl` finns när en faktisk skärmbild är redo. Den har en
-  separat nyckel under `/q-image/`. Bildhämtning skapar varken klick, demokonto eller projekt.
+- `quickPreviewImageUrl` finns när en faktisk skärmbild är redo, eller när sidan har
+  en uppladdad GIF. Den har en separat nyckel under `/q-image/`. Bildhämtning skapar
+  varken klick, demokonto eller projekt.
+- Mejlbild som GIF (sedan 2026-12-10): `PUT /api/kostnadsfri/<slug>/mail-gif` med
+  `x-api-key`, `Content-Type: image/gif` och GIF-filen som rå kropp (GIF87a/GIF89a,
+  högst 1 500 000 byte) sparar eller ersätter sidans GIF. Då svarar varje
+  `/q-image/`-länk för sidan, gamla och nya, med GIF:en i stället för skärmbilden.
+  `DELETE` på samma adress tar bort den; länkarna svarar då med skärmbilden igen. Har
+  sidan ingen skärmbild svarar länken 404, och ett redan skickat mejl visar en trasig
+  bild: ersätt hellre GIF:en än ta bort den efter utskick. En ersatt eller borttagen GIF
+  kan visas i upp till en minut till. GIF:en hör till miljön den laddades upp i:
+  produktionen har ett eget namnrum i bildlagret, staging och lokalt delar ett (de
+  delar databas), så en uppladdning via staging eller lokalt visas aldrig i
+  produktionens länkar och tvärtom. Ladda upp mot samma miljö som skickar mejlet. Svar: 401 fel nyckel, 404 okänd sida, 415 fel
+  `Content-Type`, 413 för stor, 422 ingen hel GIF, 503 bildlagret otillgängligt.
 - `quickPreviewImagePending: true` betyder att skärmbilden fortfarande förbereds på servern.
   Avsändaren kan vänta kort och göra ett omprov med samma mejl-id innan innehållet
   sparas för sändning. Den första giltiga knapplänken fungerar även om bilden uteblir.
