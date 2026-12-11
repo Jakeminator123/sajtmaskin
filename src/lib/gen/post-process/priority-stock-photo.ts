@@ -68,7 +68,10 @@ export const STOCK_PHOTO_FALLBACK = "data:image/svg+xml," + encodeURIComponent(
 
 type PriorityStockPhoto = {
   subject: string;
+  /** The model's avoid for the slot: words the subject also names fall away. */
   avoid: string;
+  /** Strike word for word, like the customer's order: the opening subject's own "no …" when the search runs on another text. */
+  excluded?: readonly string[];
   mood: string;
   role: StockPhotoRole;
   width: number;
@@ -108,7 +111,8 @@ function rankPhoto(photo: UnsplashPhoto, intent: PriorityStockPhoto, exclusions:
     excluded.push("concert audience stage performance performing recital");
   }
   if (!photo.credit || !subject.length ||
-      photoMatchesExclusion(photo.description, excluded, photoIsDescribedAsEmpty(photo.description))) return 0;
+      photoMatchesExclusion(photo.description, excluded, photoIsDescribedAsEmpty(photo.description),
+        { avoid: intent.avoid, subject: intent.subject })) return 0;
   const matched = subject.filter((term) => metadata.has(term) || intent.arrayGallery && [...metadata].some((word) => {
     const a = visualStem(term);
     const b = visualStem(word);
@@ -179,10 +183,12 @@ export async function resolvePriorityStockPhoto(
   order: string,
 ): Promise<PhotoSelection | null> {
   const subject = stockPhotoOrder(intent.subject);
-  const exclusions = [intent.avoid, ...stockPhotoOrder(order).excluded, ...subject.excluded];
+  // Word for word; the slot's avoid goes separately (`photoMatchesExclusion`).
+  const exclusions = [...stockPhotoOrder(order).excluded, ...subject.excluded, ...(intent.excluded ?? [])];
   if (intent.explicitId) {
     const photo = await lookupUnsplashPhoto(intent.explicitId, accessKey);
-    if (photo && photoMatchesExclusion(photo.description, exclusions, photoIsDescribedAsEmpty(photo.description))) return null;
+    if (photo && photoMatchesExclusion(photo.description, exclusions, photoIsDescribedAsEmpty(photo.description),
+      { avoid: intent.avoid, subject: subject.positive })) return null;
     return availableUnsplashPhoto(photo, intent, intent.explicitId, "customer-choice");
   }
   const selected = await findUnsplashPhoto({ ...intent, subject: subject.positive }, accessKey, exclusions);
@@ -191,7 +197,7 @@ export async function resolvePriorityStockPhoto(
   const verified = matchingVerifiedStockPhoto(intent.subject, intent.avoid, order, [
     { width: intent.width, height: intent.height },
     { width: intent.mobileWidth, height: intent.mobileHeight },
-  ]);
+  ], intent.excluded);
   if (!verified || !await hasStockPhotoBytes(new URL(verified.url))) return null;
   return { url: verified.url, query: verified.subject, source: "open-photo", credit: verified.credit };
 }
