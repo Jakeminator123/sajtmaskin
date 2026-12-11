@@ -55,6 +55,7 @@ import {
   type BridgeRegion,
 } from "./inspect/usePreviewInspectBridge";
 import { classifyInspectedElement } from "@/lib/builder/inspect-element-actions";
+import { flattenSourceFiles, judgeElementRepetition } from "@/lib/builder/element-repetition";
 import { usePreviewPanelCodeFiles } from "./code/usePreviewPanelCodeFiles";
 import { usePreviewPanelPreviewRoutes } from "./pages/usePreviewPanelPreviewRoutes";
 import { publishPreviewPageNavigator } from "./pages/preview-page-navigator";
@@ -608,6 +609,16 @@ export function PreviewPanel({
       },
       location,
       fileContent,
+      // Ritar källelementet fler element än det kunden klickade på? Källan
+      // och sidans räkning (bryggans `twins`) avgör tillsammans.
+      repetitionAt: (index) =>
+        judgeElementRepetition({
+          files: flattenSourceFiles(filesRef.current),
+          registry: elementRegistryRef.current,
+          filePath: location?.filePath ?? "",
+          index,
+          element: { tag: pick.element.tag, className: pick.element.className, twins: pick.element.twins },
+        }),
     });
     setInspectRegion(null);
     setInspectEditError(null);

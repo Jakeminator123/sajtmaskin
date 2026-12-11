@@ -3,6 +3,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { PreviewPanel } from "./PreviewPanel";
 import { usePreviewSurfaceMode } from "./usePreviewSurfaceMode";
 import { INSPECT_BRIDGE_MESSAGE } from "@/lib/builder/inspect-bridge-feature";
+import { INSPECT_CAPTURE_EVENT, type InspectCaptureEventDetail } from "@/lib/builder/inspect-events";
+import { REPETITION_REASONS } from "@/lib/builder/inspect-element-actions";
 import { usePreviewInspectBridge } from "./inspect/usePreviewInspectBridge";
 
 vi.mock("@/lib/hooks/useIntegrationStatus", () => ({
@@ -395,5 +397,71 @@ describe("PreviewPanel inspect bridge recovery", () => {
     // Fortfarande fail-closed: ingen pick-meny och ingen bridge-återhämtning.
     expect(screen.queryByRole("menu")).toBeNull();
     expect(screen.getByText("Inspektion aktiv")).toBeTruthy();
+  }, 15000);
+
+  // LISTPEK (granskningen av #2184, M39–M41): panelen ger elementmenyn
+  // versionens filer och sidans räkning, och punkten till chatten bär domen.
+  it("menyn bedömer upprepning med versionens filer och sidans räkning", async () => {
+    const page = [
+      "export default function Page() {",
+      "  return (",
+      "    <main>",
+      "      <h1 className=\"rubrik\">Välkommen hit</h1>",
+      "      <ul>{[\"Ett\", \"Två\", \"Tre\"].map((item) => <li key={item} className=\"rad\">{item}</li>)}</ul>",
+      "    </main>",
+      "  );",
+      "}",
+    ].join("\n");
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) =>
+      String(input).includes("/files?versionId=")
+        ? new Response(JSON.stringify({ files: [{ name: "app/page.tsx", content: page }] }), {
+          status: 200, headers: { "Content-Type": "application/json" } })
+        : new Response(JSON.stringify({ success: false }), { status: 503, headers: { "Content-Type": "application/json" } }));
+    vi.stubGlobal("fetch", fetchMock);
+    const captured: InspectCaptureEventDetail[] = [];
+    const onCapture = (event: Event) => captured.push((event as CustomEvent<InspectCaptureEventDetail>).detail);
+    window.addEventListener(INSPECT_CAPTURE_EVENT, onCapture);
+    try {
+      render(<InspectOnHarness {...buildPreviewPanelProps()} />);
+      const iframe = document.getElementById("preview-iframe") as HTMLIFrameElement | null;
+      const contentWindow = attachFakeContentWindow(iframe!);
+      await act(async () => {
+        postBridgeMessage(contentWindow, INSPECT_BRIDGE_MESSAGE.ready);
+      });
+      vi.useRealTimers();
+      await waitFor(() => expect(fetchMock.mock.calls.some(([url]) => String(url).includes("/files?versionId="))).toBe(true));
+      const item = (label: string) => screen.getAllByRole("menuitem").find((node) => node.textContent?.startsWith(label))!;
+      const pickAt = async (payload: Record<string, unknown>) => {
+        await act(async () => {
+          postBridgeMessage(contentWindow, INSPECT_BRIDGE_MESSAGE.pick, {
+            childElementCount: 0,
+            rect: { x: 40, y: 80, width: 120, height: 40 },
+            viewport: { w: 1280, h: 800 },
+            click: { x: 100, y: 100 },
+            ...payload,
+          });
+        });
+        await waitFor(() => expect(screen.getByRole("menu")).toBeTruthy());
+      };
+
+      // Ett ensamt element: källan läses ur versionens filer, så textändringen står öppen.
+      // Registret byggs när filerna har kommit: klicka igen tills menyn har läst dem.
+      let open = false;
+      for (let attempt = 0; attempt < 20 && !open; attempt += 1) {
+        await pickAt({ tag: "h1", className: "rubrik", text: "Välkommen hit", ownText: "Välkommen hit", twins: { count: 1, index: 1 } });
+        open = item("Ändra texten").getAttribute("aria-disabled") === "false";
+        if (!open) await act(async () => { await new Promise((resolve) => setTimeout(resolve, 50)); });
+      }
+      expect(open).toBe(true);
+
+      // En rad i en lista: sidans räkning (3, nummer 2) ger beskedet med antal och följer med till chatten.
+      await pickAt({ tag: "li", className: "rad", text: "Två", ownText: "Två", twins: { count: 3, index: 2 } });
+      await waitFor(() => expect(item("Ta bort elementet").getAttribute("title")).toBe(REPETITION_REASONS.listShown));
+      expect(item("Ta bort elementet").getAttribute("aria-disabled")).toBe("true");
+      fireEvent.click(item("Skicka punkt till chatten"));
+      expect(captured.at(-1)?.element?.repetition).toEqual({ kind: "list", count: 3, index: 2 });
+    } finally {
+      window.removeEventListener(INSPECT_CAPTURE_EVENT, onCapture);
+    }
   }, 15000);
 });
