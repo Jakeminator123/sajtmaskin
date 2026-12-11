@@ -31,6 +31,9 @@ const {
 
 const ROOT = path.resolve(__dirname, "../../..");
 
+// The manifest's tier is sent only on Vercel's preview and production
+// deployments (owner decision 2026-12-11), so these tests run as on preview
+// unless a test says otherwise.
 describe("service tier per workload", () => {
   const savedTier = process.env.OPENAI_SERVICE_TIER;
   const savedKey = process.env.OPENAI_API_KEY;
@@ -38,10 +41,12 @@ describe("service tier per workload", () => {
   beforeEach(() => {
     delete process.env.OPENAI_SERVICE_TIER;
     process.env.OPENAI_API_KEY = "test-key";
+    vi.stubEnv("VERCEL_ENV", "preview");
   });
 
   afterEach(() => {
     vi.unstubAllGlobals();
+    vi.unstubAllEnvs();
     if (savedTier === undefined) delete process.env.OPENAI_SERVICE_TIER;
     else process.env.OPENAI_SERVICE_TIER = savedTier;
     if (savedKey === undefined) delete process.env.OPENAI_API_KEY;
@@ -51,8 +56,21 @@ describe("service tier per workload", () => {
   it("reads the manifest, lets a valid OPENAI_SERVICE_TIER override it and defaults to standard", () => {
     expect(resolveWorkloadServiceTier("qa_short_circuit")).toBe("priority");
     expect(resolveWorkloadServiceTier("domain_suggestions")).toBe("default");
-    expect(resolveWorkloadServiceTier("qa_short_circuit", { OPENAI_SERVICE_TIER: "default" })).toBe("default");
-    expect(resolveWorkloadServiceTier("qa_short_circuit", { OPENAI_SERVICE_TIER: "fast" })).toBe("priority");
+    const preview = { VERCEL_ENV: "preview" };
+    expect(resolveWorkloadServiceTier("qa_short_circuit", { ...preview, OPENAI_SERVICE_TIER: "default" })).toBe("default");
+    expect(resolveWorkloadServiceTier("qa_short_circuit", { ...preview, OPENAI_SERVICE_TIER: "fast" })).toBe("priority");
+  });
+
+  it("sends the manifest's priority only on preview and production, default locally (2026-12-11)", () => {
+    expect(resolveWorkloadServiceTier("qa_short_circuit", {})).toBe("default");
+    expect(resolveWorkloadServiceTier("qa_short_circuit", { VERCEL_ENV: "development" })).toBe("default");
+    expect(resolveWorkloadServiceTier("qa_short_circuit", { VERCEL_ENV: "preview" })).toBe("priority");
+    expect(resolveWorkloadServiceTier("qa_short_circuit", { VERCEL_ENV: "production" })).toBe("priority");
+    // OPENAI_SERVICE_TIER wins in all three.
+    for (const env of [{}, { VERCEL_ENV: "preview" }, { VERCEL_ENV: "production" }]) {
+      expect(resolveWorkloadServiceTier("qa_short_circuit", { ...env, OPENAI_SERVICE_TIER: "default" })).toBe("default");
+      expect(resolveWorkloadServiceTier("domain_suggestions", { ...env, OPENAI_SERVICE_TIER: "priority" })).toBe("priority");
+    }
   });
 
   it("puts the tier in every spread only when it differs from the global one", () => {
@@ -111,10 +129,17 @@ describe("service tier per workload", () => {
     await generateText({ model, prompt: "hej", ...workloadOpenAIProviderOptions("domain_suggestions", "gpt-6.2-sol") });
 
     expect(bodies.map((body) => body.service_tier)).toEqual(["priority", "default"]);
+
+    // Locally (no Vercel deployment) the same workload goes on the standard tier.
+    vi.stubEnv("VERCEL_ENV", "development");
+    await generateText({ model, prompt: "hej", ...workloadOpenAIProviderOptions("qa_short_circuit", "gpt-6.2-sol") });
+    expect(bodies.at(-1)?.service_tier).toBe("default");
   });
 });
 
-describe("build steps on Fast (owner decision 2026-12-10, «Mellan + Fast»)", () => {
+// Fast for the build steps (owner decision 2026-12-10), only on Vercel's
+// preview and production deployments (owner decision 2026-12-11).
+describe("build steps on Fast on preview and production", () => {
   const savedTier = process.env.OPENAI_SERVICE_TIER;
   const savedKey = process.env.OPENAI_API_KEY;
   let bodies: Array<Record<string, unknown>>;
@@ -139,6 +164,7 @@ describe("build steps on Fast (owner decision 2026-12-10, «Mellan + Fast»)", (
   beforeEach(() => {
     delete process.env.OPENAI_SERVICE_TIER;
     process.env.OPENAI_API_KEY = "test-key";
+    vi.stubEnv("VERCEL_ENV", "production");
     bodies = [];
     // Records the request body and refuses the call (400 is not retried).
     vi.stubGlobal(
@@ -155,6 +181,7 @@ describe("build steps on Fast (owner decision 2026-12-10, «Mellan + Fast»)", (
 
   afterEach(() => {
     vi.unstubAllGlobals();
+    vi.unstubAllEnvs();
     if (savedTier === undefined) delete process.env.OPENAI_SERVICE_TIER;
     else process.env.OPENAI_SERVICE_TIER = savedTier;
     if (savedKey === undefined) delete process.env.OPENAI_API_KEY;
@@ -219,6 +246,31 @@ describe("build steps on Fast (owner decision 2026-12-10, «Mellan + Fast»)", (
     process.env.OPENAI_SERVICE_TIER = "default";
     const { interpretationProviderOptions } = siteBrief;
     expect(await sendWith(interpretationProviderOptions("openai", "gpt-6.2-sol"))).toBe("default");
+  });
+
+  it("locally every build step sends the standard tier, unless OPENAI_SERVICE_TIER says otherwise", async () => {
+    vi.stubEnv("VERCEL_ENV", "development");
+    const { runLlmFixer } = llmFixer;
+    const { resolveVerifierProviderOptions } = verifierPass;
+    const { openaiBriefReasoningProviderOptions } = deepBrief;
+    const { interpretationProviderOptions } = siteBrief;
+
+    const stream = engine.generateCode({
+      prompt: "Bygg en sida",
+      systemPrompt: "Du bygger hemsidor.",
+      model: "gpt-6.2-astra",
+      thinking: false,
+      usagePhase: "codegen",
+    });
+    await new Response(stream).text();
+    await runLlmFixer("// FILE: app/page.tsx\nexport default 1", ["syntax error"], { model: "gpt-6.2-sol" });
+    expect(await sendWith({ providerOptions: resolveVerifierProviderOptions({ modelId: "gpt-6.2-sol", thinking: false }) })).toBe("default");
+    expect(await sendWith({ providerOptions: openaiBriefReasoningProviderOptions("gpt-6.2-sol") })).toBe("default");
+    expect(await sendWith(interpretationProviderOptions("openai", "gpt-6.2-sol"))).toBe("default");
+    expect(bodies.map((body) => body.service_tier)).toEqual(["default", "default", "default", "default", "default"]);
+
+    process.env.OPENAI_SERVICE_TIER = "priority";
+    expect(await sendWith(interpretationProviderOptions("openai", "gpt-6.2-sol"))).toBe("priority");
   });
 });
 

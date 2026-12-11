@@ -888,7 +888,7 @@
       "key": "OPENAI_SERVICE_TIER",
       "classification": "optional_runtime",
       "recommendedVercelTargets": ["development", "preview", "production"],
-      "notes": "Service tier sent on every OpenAI Responses and Chat Completions call (src/lib/openai/service-tier.ts): default, auto, flex or priority. When set to a valid value it overrides every workload's serviceTier in config/ai_models/manifest.json; unset or any other value lets each workload use its manifest serviceTier, else default (standard price), so the OpenAI project's own setting never decides the tier. llm_usage prices at standard and the customer markup builds on that, so leave it unset unless the price model changes."
+      "notes": "Service tier sent on every OpenAI Responses and Chat Completions call (src/lib/openai/service-tier.ts): default, auto, flex or priority. When set to a valid value it overrides every workload's serviceTier in config/ai_models/manifest.json; unset or any other value lets each workload use its manifest serviceTier on a Vercel preview or production deployment (VERCEL_ENV) and default (standard price) everywhere else, locally included, so the OpenAI project's own setting never decides the tier. llm_usage prices at standard and the customer markup builds on that, so leave it unset unless the price model changes."
     },
     {
       "key": "DID_API_KEY",

@@ -323,9 +323,10 @@ export async function POST(req: Request) {
             );
 
       // H19 D3: den importerade chattens nivå är förvalet för ett nytt bygge.
-      // Nästa debiterbara steg är kundens första ändring, så förvalet (Mellan
-      // sedan 2026-12-10) väljs när saldot efter importen (eller kontots
-      // gratisversioner) räcker till en ändring där, annars Låg. Startkraven räknas med samma
+      // Nästa debiterbara steg är kundens första ändring, så förvalet Hög
+      // (igen sedan 2026-12-11) väljs när saldot efter importen (eller kontots
+      // gratisversioner) räcker till en ändring på Hög, annars den högsta nivå
+      // som räcker (Mellan, sedan Låg). Startkraven räknas med samma
       // prislista som grinden just läste, inte med standardpriserna.
       const importTier = resolveNewBuildDefaultTier({
         action: "prompt.refine",

@@ -52,7 +52,8 @@ export function getServiceTierOverview(
         title: workload.title,
         model,
         tier,
-        source: envTier ? "env" : manifestTier ? "manifest" : "standard",
+        // The manifest's tier applies only on a Vercel deployment; locally the row is standard.
+        source: envTier ? "env" : manifestTier && tier === manifestTier ? "manifest" : "standard",
         priceFactor: model ? serviceTierPriceFactor(model, tier) : tier === "default" ? 1 : null,
       };
     });

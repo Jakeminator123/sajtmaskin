@@ -7,10 +7,14 @@
  * customer markup are built on. So the app always says which tier it wants.
  *
  * The tier comes from, in order: `OPENAI_SERVICE_TIER` when it holds a valid
- * value (an override for every call), the workload's `serviceTier` in
- * `config/ai_models/manifest.json`, then `default`. Values: `default`
- * (standard), `auto` (the project setting), `flex` or `priority` (Fast, about
- * twice the standard price). Anything else counts as missing.
+ * value (an override for every call, everywhere), the workload's `serviceTier`
+ * in `config/ai_models/manifest.json` when the process runs on a Vercel
+ * preview or production deployment, then `default`. So locally (`next dev`,
+ * scripts, eval, a Development env file pulled from Vercel) every call goes
+ * on the standard tier unless `OPENAI_SERVICE_TIER` says otherwise (owner
+ * decision 2026-12-11: Fast only on preview and production). Values:
+ * `default` (standard), `auto` (the project setting), `flex` or `priority`
+ * (Fast, about twice the standard price). Anything else counts as missing.
  *
  * The fetch wrapper below knows no workload, so it adds the env tier (or
  * `default`). A call that belongs to a manifest workload sets its own tier
@@ -37,8 +41,19 @@ export function parseOpenAIServiceTier(value: unknown): OpenAIServiceTier | null
 }
 
 /**
+ * True on Vercel's preview and production deployments, read from `VERCEL_ENV`
+ * like `readDeploymentStamp`. False without it, and for `development` (a
+ * Development env file pulled from Vercel carries `VERCEL_ENV=development`).
+ */
+export function isVercelPreviewOrProduction(env: Record<string, string | undefined>): boolean {
+  const vercelEnv = env.VERCEL_ENV?.trim().toLowerCase();
+  return vercelEnv === "preview" || vercelEnv === "production";
+}
+
+/**
  * The tier to send: a valid `OPENAI_SERVICE_TIER` wins, then `workloadTier`
- * (the manifest's `serviceTier` for the call's workload), then `default`.
+ * (the manifest's `serviceTier` for the call's workload) on a Vercel preview
+ * or production deployment, then `default`.
  */
 export function resolveOpenAIServiceTier(
   env: Record<string, string | undefined> = process.env,
@@ -46,7 +61,7 @@ export function resolveOpenAIServiceTier(
 ): OpenAIServiceTier {
   return (
     parseOpenAIServiceTier(env.OPENAI_SERVICE_TIER) ??
-    parseOpenAIServiceTier(workloadTier) ??
+    (isVercelPreviewOrProduction(env) ? parseOpenAIServiceTier(workloadTier) : null) ??
     DEFAULT_OPENAI_SERVICE_TIER
   );
 }

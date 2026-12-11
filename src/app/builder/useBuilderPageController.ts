@@ -926,7 +926,7 @@ export function useBuilderPageController(workspaceRouter?: ReturnType<typeof use
   });
 
   // Alina start (2026-12-07): the quick proposal's first follow-up, on the
-  // new-build default Mellan since 2026-12-10.
+  // new-build default, Hög again since 2026-12-11.
   useQuickStartFollowup({
     isAuthenticated,
     chatId: state.chatId,

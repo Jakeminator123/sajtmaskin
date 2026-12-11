@@ -225,29 +225,30 @@ Utanför Vercel: gatewayns modeller (`OPENCLAW_MODEL_*`) sätts i Render och tal
 
 Raderna i [beslutsregistret](../decisions/README.md) som registret hänvisar till, och alla andra rader vars område eller rubrik nämner Alina, Sajtagenten eller OpenClaw. Sök på datum och område i beslutsregistret; texten skrivs inte av här.
 
-| Datum      | Område                                                           | Används i                                                       |
-| ---------- | ---------------------------------------------------------------- | --------------------------------------------------------------- |
-| 2026-12-10 | Kostnadsfri / HTML-sidan före bygget heter «skiss»               | Nämner Alina                                                    |
-| 2026-12-09 | Alina / videoavataren som standard i byggkubens chatt            | Var Alina finns                                                 |
-| 2026-12-09 | Kostnadsfri / Alinas frågor om affären medan första bygget pågår | Var Alina finns, Kampanjsidan                                   |
-| 2026-12-09 | Kostnadsfri / Alinas kub på förslagssidan                        | Var Alina finns, Kampanjsidan                                   |
-| 2026-12-09 | Kostnadsfri / Alinas råd medan första bygget pågår               | Var Alina finns, Kampanjsidan                                   |
-| 2026-12-08 | Alina / blockkälla och block som förlaga (B4)                    | Verktyg                                                         |
-| 2026-12-08 | Alina / katalogval i bygget (B3)                                 | Verktyg, Får inte                                               |
-| 2026-12-08 | Alina / publiken och de gamla avatarvariablerna                  | Var Alina finns, Röst och bild, Flaggor                         |
-| 2026-12-08 | Alina / webbsökning, sidläsning och domänkoll (B1, B5)           | Verktyg, Får inte                                               |
-| 2026-12-08 | Byggmotorn / tolkning i stället för ordmatchning                 | Modell                                                          |
-| 2026-12-08 | Kostnadsfri / första bygget är en riktig första generering       | Var Alina finns, Kampanjsidan                                   |
-| 2026-12-07 | Alina / modellval per tur (H23)                                  | Får inte, Modell                                                |
-| 2026-12-07 | Alina / månadstak 200 USD                                        | Kostnad, Röst och bild                                          |
-| 2026-12-07 | Alina / talande avatar för kunder med kostnadstak (H30)          | Var Alina finns, Kostnad, Röst och bild, Flaggor                |
-| 2026-12-07 | Alina / talande hälsning på mejllänken (H30 PR B)                | Var Alina finns, Får inte, Röst och bild, Kampanjsidan, Flaggor |
-| 2026-12-07 | Kostnadsfri / direktlänken till Alina (D1–D6, D8)                | Var Alina finns, Kostnad, Kampanjsidan                          |
-| 2026-12-06 | utloggade besökare får chatta med Alina inom ett kostnadstak     | Var Alina finns, Kostnad, Får inte, Modell, Flaggor             |
-| 2026-11-21 | Sajtagenten / `OC_EDIT`                                          | Befogenheter, Flaggor                                           |
-| 2026-11-20 | Sajtagenten / orkestrator                                        | Var Alina finns, Verktyg, Får inte                              |
-| 2026-11-11 | Chatt / routing                                                  | Får inte                                                        |
-| 2026-10-22 | En chatt (Sajtagenten)                                           | Var Alina finns, Verktyg, Befogenheter, Får inte                |
-| 2026-08-27 | Live review                                                      | Befogenheter, Flaggor                                           |
-| 2026-08-14 | OpenClaw-mandat                                                  | Verktyg, Kostnad, Får inte                                      |
-| 2026-08-11 | OpenClaw agera-grind                                             | Verktyg, Befogenheter, Flaggor                                  |
+| Datum      | Område                                                            | Används i                                                       |
+| ---------- | ----------------------------------------------------------------- | --------------------------------------------------------------- |
+| 2026-12-11 | Modellnivå / Hög som förval igen, Fast bara på preview och master | Nämner Alina                                                    |
+| 2026-12-10 | Kostnadsfri / HTML-sidan före bygget heter «skiss»                | Nämner Alina                                                    |
+| 2026-12-09 | Alina / videoavataren som standard i byggkubens chatt             | Var Alina finns                                                 |
+| 2026-12-09 | Kostnadsfri / Alinas frågor om affären medan första bygget pågår  | Var Alina finns, Kampanjsidan                                   |
+| 2026-12-09 | Kostnadsfri / Alinas kub på förslagssidan                         | Var Alina finns, Kampanjsidan                                   |
+| 2026-12-09 | Kostnadsfri / Alinas råd medan första bygget pågår                | Var Alina finns, Kampanjsidan                                   |
+| 2026-12-08 | Alina / blockkälla och block som förlaga (B4)                     | Verktyg                                                         |
+| 2026-12-08 | Alina / katalogval i bygget (B3)                                  | Verktyg, Får inte                                               |
+| 2026-12-08 | Alina / publiken och de gamla avatarvariablerna                   | Var Alina finns, Röst och bild, Flaggor                         |
+| 2026-12-08 | Alina / webbsökning, sidläsning och domänkoll (B1, B5)            | Verktyg, Får inte                                               |
+| 2026-12-08 | Byggmotorn / tolkning i stället för ordmatchning                  | Modell                                                          |
+| 2026-12-08 | Kostnadsfri / första bygget är en riktig första generering        | Var Alina finns, Kampanjsidan                                   |
+| 2026-12-07 | Alina / modellval per tur (H23)                                   | Får inte, Modell                                                |
+| 2026-12-07 | Alina / månadstak 200 USD                                         | Kostnad, Röst och bild                                          |
+| 2026-12-07 | Alina / talande avatar för kunder med kostnadstak (H30)           | Var Alina finns, Kostnad, Röst och bild, Flaggor                |
+| 2026-12-07 | Alina / talande hälsning på mejllänken (H30 PR B)                 | Var Alina finns, Får inte, Röst och bild, Kampanjsidan, Flaggor |
+| 2026-12-07 | Kostnadsfri / direktlänken till Alina (D1–D6, D8)                 | Var Alina finns, Kostnad, Kampanjsidan                          |
+| 2026-12-06 | utloggade besökare får chatta med Alina inom ett kostnadstak      | Var Alina finns, Kostnad, Får inte, Modell, Flaggor             |
+| 2026-11-21 | Sajtagenten / `OC_EDIT`                                           | Befogenheter, Flaggor                                           |
+| 2026-11-20 | Sajtagenten / orkestrator                                         | Var Alina finns, Verktyg, Får inte                              |
+| 2026-11-11 | Chatt / routing                                                   | Får inte                                                        |
+| 2026-10-22 | En chatt (Sajtagenten)                                            | Var Alina finns, Verktyg, Befogenheter, Får inte                |
+| 2026-08-27 | Live review                                                       | Befogenheter, Flaggor                                           |
+| 2026-08-14 | OpenClaw-mandat                                                   | Verktyg, Kostnad, Får inte                                      |
+| 2026-08-11 | OpenClaw agera-grind                                              | Verktyg, Befogenheter, Flaggor                                  |

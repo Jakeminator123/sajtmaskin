@@ -16,8 +16,12 @@ type Props = {
 
 const keepAccount = () => Promise.resolve();
 
+// Harnessen startar på Extra hög, som aldrig är ett förval, så att ett förval
+// som sätts syns som en ändring.
+const HARNESS_START: ModelTier = "ultra";
+
 function useHarness({ chatId, templateId = null, buildMethod = null, user, isAuthInitialized = true }: Props) {
-  const [selectedModelTier, setSelectedModelTier] = useState<ModelTier>("premium");
+  const [selectedModelTier, setSelectedModelTier] = useState<ModelTier>(HARNESS_START);
   const result = useNewBuildDefaultTier({
     chatId,
     templateId,
@@ -37,7 +41,7 @@ function useHarness({ chatId, templateId = null, buildMethod = null, user, isAut
  */
 function useStoreHarness({ chatId, stale, fresh }: { chatId: string | null; stale: Account; fresh: Account }) {
   const [user, setUser] = useState<Account>(stale);
-  const [selectedModelTier, setSelectedModelTier] = useState<ModelTier>("premium");
+  const [selectedModelTier, setSelectedModelTier] = useState<ModelTier>(HARNESS_START);
   const refreshAccount = useCallback(async () => setUser(fresh), [fresh]);
   const result = useNewBuildDefaultTier({
     chatId,
@@ -54,45 +58,47 @@ function useStoreHarness({ chatId, stale, fresh }: { chatId: string | null; stal
 
 const paidOnly = (diamonds: number): Account => ({ diamonds, freeGenerationAvailable: false });
 
-// Harnessen startar på Hög, så att ett förval som sätts syns som en ändring.
-describe("useNewBuildDefaultTier (H19 D3, Mellan som förval 2026-12-10)", () => {
-  it("förväljer Mellan även när saldot räcker till Högs startkrav", () => {
+describe("useNewBuildDefaultTier (H19 D3, Hög som förval igen 2026-12-11)", () => {
+  it("förväljer Hög när saldot räcker till Högs startkrav", () => {
     const { result } = renderHook(() => useHarness({ chatId: null, user: paidOnly(60) }));
-    expect(result.current.selectedModelTier).toBe("max");
+    expect(result.current.selectedModelTier).toBe("premium");
     expect(result.current.isNewBuildTierReady).toBe(true);
   });
 
-  it("sänker till Låg när saldot inte räcker till Mellan", () => {
-    const { result } = renderHook(() => useHarness({ chatId: null, user: paidOnly(11) }));
-    expect(result.current.selectedModelTier).toBe("pro");
-    expect(result.current.isNewBuildTierReady).toBe(true);
+  it("sänker till den högsta nivå saldot räcker till: Mellan, sedan Låg", () => {
+    // Startkrav: Hög 60, Mellan 12, Låg 10.
+    const mid = renderHook(() => useHarness({ chatId: null, user: paidOnly(20) }));
+    expect(mid.result.current.selectedModelTier).toBe("max");
+    expect(mid.result.current.isNewBuildTierReady).toBe(true);
+    const low = renderHook(() => useHarness({ chatId: null, user: paidOnly(11) }));
+    expect(low.result.current.selectedModelTier).toBe("pro");
   });
 
-  it("förväljer Mellan när den kostnadsfria genereringen finns kvar", () => {
+  it("förväljer Hög när den kostnadsfria genereringen finns kvar", () => {
     const { result } = renderHook(() =>
       useHarness({ chatId: null, user: { diamonds: 0, freeGenerationAvailable: true } }),
     );
-    expect(result.current.selectedModelTier).toBe("max");
+    expect(result.current.selectedModelTier).toBe("premium");
   });
 
-  it("förväljer Mellan för kampanjbygget och för en gäst", () => {
+  it("förväljer Hög för kampanjbygget och för en gäst", () => {
     const campaign = renderHook(() =>
       useHarness({ chatId: null, buildMethod: "kostnadsfri", user: paidOnly(0) }),
     );
-    expect(campaign.result.current.selectedModelTier).toBe("max");
+    expect(campaign.result.current.selectedModelTier).toBe("premium");
     const guest = renderHook(() => useHarness({ chatId: null, user: null }));
-    expect(guest.result.current.selectedModelTier).toBe("max");
+    expect(guest.result.current.selectedModelTier).toBe("premium");
     expect(guest.result.current.isNewBuildTierReady).toBe(true);
   });
 
   it("räknar en mall som fast drag följt av en ändring", () => {
-    // 17 räcker till ett nytt bygge på Mellan (12), men efter mallen (10) finns
-    // 7 kvar: för lite för en ändring på Mellan (8), nog för Låg (6).
+    // 45 räcker inte till ett nytt bygge på Hög (60) men väl till mallen (10)
+    // och en ändring på Hög (30).
     const template = renderHook(() =>
-      useHarness({ chatId: null, templateId: "tmpl_1", user: paidOnly(17) }),
+      useHarness({ chatId: null, templateId: "tmpl_1", user: paidOnly(45) }),
     );
-    expect(template.result.current.selectedModelTier).toBe("pro");
-    const freeform = renderHook(() => useHarness({ chatId: null, user: paidOnly(17) }));
+    expect(template.result.current.selectedModelTier).toBe("premium");
+    const freeform = renderHook(() => useHarness({ chatId: null, user: paidOnly(45) }));
     expect(freeform.result.current.selectedModelTier).toBe("max");
   });
 
@@ -111,7 +117,7 @@ describe("useNewBuildDefaultTier (H19 D3, Mellan som förval 2026-12-10)", () =>
     const { result } = renderHook(() =>
       useHarness({ chatId: null, user: null, isAuthInitialized: false }),
     );
-    expect(result.current.selectedModelTier).toBe("premium");
+    expect(result.current.selectedModelTier).toBe(HARNESS_START);
     expect(result.current.isNewBuildTierReady).toBe(false);
   });
 
@@ -119,7 +125,7 @@ describe("useNewBuildDefaultTier (H19 D3, Mellan som förval 2026-12-10)", () =>
     const { result, rerender } = renderHook((props: Props) => useHarness(props), {
       initialProps: { chatId: null, user: paidOnly(100) },
     });
-    expect(result.current.selectedModelTier).toBe("max");
+    expect(result.current.selectedModelTier).toBe("premium");
     act(() => result.current.setCustomerModelTier("ultra"));
     expect(result.current.selectedModelTier).toBe("ultra");
 
@@ -128,14 +134,14 @@ describe("useNewBuildDefaultTier (H19 D3, Mellan som förval 2026-12-10)", () =>
     expect(result.current.isNewBuildTierReady).toBe(true);
   });
 
-  it("rör inte en befintlig chatts nivå, inte heller en sparad Hög", () => {
+  it("rör inte en befintlig chatts nivå, inte heller en sparad Mellan", () => {
     const { result } = renderHook(() => {
-      const harness = useHarness({ chatId: "chat_1", user: paidOnly(20) });
+      const harness = useHarness({ chatId: "chat_1", user: paidOnly(100) });
       return harness;
     });
-    expect(result.current.selectedModelTier).toBe("premium");
-    act(() => result.current.setSelectedModelTier("pro"));
-    expect(result.current.selectedModelTier).toBe("pro");
+    expect(result.current.selectedModelTier).toBe(HARNESS_START);
+    act(() => result.current.setSelectedModelTier("max"));
+    expect(result.current.selectedModelTier).toBe("max");
     expect(result.current.isNewBuildTierReady).toBe(true);
   });
 
@@ -143,43 +149,43 @@ describe("useNewBuildDefaultTier (H19 D3, Mellan som förval 2026-12-10)", () =>
     const { result, rerender } = renderHook((props: Props) => useHarness(props), {
       initialProps: { chatId: null, user: paidOnly(20) } as Props,
     });
-    act(() => result.current.setCustomerModelTier("premium"));
+    act(() => result.current.setCustomerModelTier("pro"));
     rerender({ chatId: "chat_1", user: paidOnly(20) });
-    expect(result.current.selectedModelTier).toBe("premium");
+    expect(result.current.selectedModelTier).toBe("pro");
 
-    // «Ny chatt» återställer nivån till konstanten (Mellan) innan chatten släpps.
-    act(() => result.current.setSelectedModelTier("max"));
-    rerender({ chatId: null, user: paidOnly(11) });
-    await waitFor(() => expect(result.current.selectedModelTier).toBe("pro"));
+    // «Ny chatt» återställer nivån till konstanten (Hög) innan chatten släpps.
+    act(() => result.current.setSelectedModelTier("premium"));
+    rerender({ chatId: null, user: paidOnly(20) });
+    await waitFor(() => expect(result.current.selectedModelTier).toBe("max"));
   });
 
   it("räknar förvalet på ett nyhämtat konto efter ett bygge, inte på storens gamla saldo", async () => {
-    // Nytt konto: 11 credits och gratisbygget kvar. Första bygget går gratis på
-    // Mellan, men storen säger fortfarande att gratisbygget finns kvar.
-    const stale: Account = { diamonds: 11, freeGenerationAvailable: true };
-    const fresh = paidOnly(11);
+    // Nytt konto: 49 credits och gratisbygget kvar. Första bygget går gratis på
+    // Hög, men storen säger fortfarande att gratisbygget finns kvar.
+    const stale: Account = { diamonds: 49, freeGenerationAvailable: true };
+    const fresh = paidOnly(49);
     const { result, rerender } = renderHook(useStoreHarness, {
       initialProps: { chatId: null as string | null, stale, fresh },
     });
-    expect(result.current.selectedModelTier).toBe("max");
+    expect(result.current.selectedModelTier).toBe("premium");
     rerender({ chatId: "chat_1", stale, fresh });
 
-    // «Ny»: utan nyhämtat konto blev förvalet Mellan och starten stoppades (12 > 11).
+    // «Ny»: utan nyhämtat konto blev förvalet Hög och starten stoppades (60 > 49).
     rerender({ chatId: null, stale, fresh });
     expect(result.current.isNewBuildTierReady).toBe(false);
-    await waitFor(() => expect(result.current.selectedModelTier).toBe("pro"));
+    await waitFor(() => expect(result.current.selectedModelTier).toBe("max"));
     expect(result.current.isNewBuildTierReady).toBe(true);
   });
 
   it("hämtar kontot igen och sätter förvalet när kunden trycker «Ny» i en tom byggare", async () => {
     const refreshAccount = vi.fn(() => Promise.resolve());
     const { result } = renderHook(() => {
-      const [selectedModelTier, setSelectedModelTier] = useState<ModelTier>("premium");
+      const [selectedModelTier, setSelectedModelTier] = useState<ModelTier>(HARNESS_START);
       const hook = useNewBuildDefaultTier({
         chatId: null,
         templateId: null,
         buildMethod: null,
-        user: paidOnly(11),
+        user: paidOnly(49),
         isAuthInitialized: true,
         refreshAccount,
         selectedModelTier,
@@ -187,15 +193,15 @@ describe("useNewBuildDefaultTier (H19 D3, Mellan som förval 2026-12-10)", () =>
       });
       return { selectedModelTier, setSelectedModelTier, ...hook };
     });
-    expect(result.current.selectedModelTier).toBe("pro");
-    act(() => result.current.setCustomerModelTier("premium"));
+    expect(result.current.selectedModelTier).toBe("max");
+    act(() => result.current.setCustomerModelTier("pro"));
 
-    // resetToNewChat skriver konstanten (Mellan) och ber hooken om ett nytt förval.
+    // resetToNewChat skriver konstanten (Hög) och ber hooken om ett nytt förval.
     act(() => {
-      result.current.setSelectedModelTier("max");
+      result.current.setSelectedModelTier("premium");
       result.current.resetNewBuildTier();
     });
-    await waitFor(() => expect(result.current.selectedModelTier).toBe("pro"));
+    await waitFor(() => expect(result.current.selectedModelTier).toBe("max"));
     expect(result.current.isNewBuildTierReady).toBe(true);
     expect(refreshAccount).toHaveBeenCalledTimes(1);
   });
@@ -212,7 +218,7 @@ describe("useNewBuildDefaultTier med auth-storen (H19, svajigt nät)", () => {
     email: null,
     name: null,
     image: null,
-    diamonds: 11,
+    diamonds: 20,
     freeGenerationAvailable: false,
     provider: "email",
     github_username: null,
@@ -223,7 +229,7 @@ describe("useNewBuildDefaultTier med auth-storen (H19, svajigt nät)", () => {
     const user = useAuthStore((state) => state.user);
     const isInitialized = useAuthStore((state) => state.isInitialized);
     const refreshAccount = useAuthStore((state) => state.refreshAccount);
-    const [selectedModelTier, setSelectedModelTier] = useState<ModelTier>("premium");
+    const [selectedModelTier, setSelectedModelTier] = useState<ModelTier>(HARNESS_START);
     const hook = useNewBuildDefaultTier({
       chatId: null,
       templateId: null,
@@ -237,10 +243,10 @@ describe("useNewBuildDefaultTier med auth-storen (H19, svajigt nät)", () => {
     return { user, selectedModelTier, setSelectedModelTier, ...hook };
   }
 
-  /** «Ny» i byggaren: konstanten (Mellan) skrivs och hooken hämtar kontot igen. */
+  /** «Ny» i byggaren: konstanten (Hög) skrivs och hooken hämtar kontot igen. */
   async function pressNew(result: { current: ReturnType<typeof useAuthStoreHarness> }) {
     act(() => {
-      result.current.setSelectedModelTier("max");
+      result.current.setSelectedModelTier("premium");
       result.current.resetNewBuildTier();
     });
     await waitFor(() => expect(fetch).toHaveBeenCalledWith("/api/auth/me"));
@@ -265,14 +271,14 @@ describe("useNewBuildDefaultTier med auth-storen (H19, svajigt nät)", () => {
       ),
     );
     const { result } = renderHook(useAuthStoreHarness);
-    expect(result.current.selectedModelTier).toBe("pro");
+    expect(result.current.selectedModelTier).toBe("max");
 
     await pressNew(result);
 
     expect(useAuthStore.getState().user).toEqual(signedIn);
     expect(result.current.user).toEqual(signedIn);
-    // 11 credits räcker till Låg (10) men inte till Mellan (12).
-    expect(result.current.selectedModelTier).toBe("pro");
+    // 20 credits räcker till Mellan (12) men inte till Hög (60).
+    expect(result.current.selectedModelTier).toBe("max");
   });
 
   it("behåller kunden inloggad och räknar förvalet på senast kända kontot vid nätverksfel", async () => {
@@ -284,12 +290,12 @@ describe("useNewBuildDefaultTier med auth-storen (H19, svajigt nät)", () => {
       }),
     );
     const { result } = renderHook(useAuthStoreHarness);
-    expect(result.current.selectedModelTier).toBe("pro");
+    expect(result.current.selectedModelTier).toBe("max");
 
     await pressNew(result);
 
     expect(useAuthStore.getState().user).toEqual(signedIn);
-    expect(result.current.selectedModelTier).toBe("pro");
+    expect(result.current.selectedModelTier).toBe("max");
   });
 
   it.each([
@@ -305,12 +311,12 @@ describe("useNewBuildDefaultTier med auth-storen (H19, svajigt nät)", () => {
   ])("loggar ut kunden vid ett uttryckligt besked ($name)", async ({ response }) => {
     vi.stubGlobal("fetch", vi.fn(async () => response()));
     const { result } = renderHook(useAuthStoreHarness);
-    expect(result.current.selectedModelTier).toBe("pro");
+    expect(result.current.selectedModelTier).toBe("max");
 
     await pressNew(result);
 
     expect(useAuthStore.getState().user).toBeNull();
-    // Inget känt konto: förvalet blir Mellan och grinden visar vad som krävs.
-    expect(result.current.selectedModelTier).toBe("max");
+    // Inget känt konto: förvalet blir Hög och grinden visar vad som krävs.
+    expect(result.current.selectedModelTier).toBe("premium");
   });
 });

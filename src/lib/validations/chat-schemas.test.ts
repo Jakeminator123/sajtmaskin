@@ -85,13 +85,13 @@ describe("chatSchemas prompt metadata guards", () => {
     ).toBe(false);
   });
 
-  // Ägarbeslut 2026-12-10 (Mellan + Fast, ändrar H19 D1): ett nytt bygge utan
-  // skickad nivå startar på Mellan; följdmeddelanden får ingen förvald nivå här
-  // (de läser chattens sparade nivå). Ett uttryckligt Hög står kvar.
-  it("defaults a new build without a tier to Mellan and keeps an explicit Hög", () => {
+  // Ägarbeslut 2026-12-11 (Hög som förval igen, H19 D1): ett nytt bygge utan
+  // skickad nivå startar på Hög; följdmeddelanden får ingen förvald nivå här
+  // (de läser chattens sparade nivå). Ett uttryckligt Mellan står kvar.
+  it("defaults a new build without a tier to Hög and keeps an explicit Mellan", () => {
     const created = createChatSchema.parse({ message: "Build a site" });
-    expect(created.modelId).toBe("max");
-    expect(createChatSchema.parse({ message: "Build a site", modelId: "premium" }).modelId).toBe("premium");
+    expect(created.modelId).toBe("premium");
+    expect(createChatSchema.parse({ message: "Build a site", modelId: "max" }).modelId).toBe("max");
     expect(sendMessageSchema.parse({ message: "Change the title" }).modelId).toBeUndefined();
   });
 });

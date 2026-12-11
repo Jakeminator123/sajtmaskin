@@ -163,7 +163,7 @@ export async function consumeQuickStart(input: {
     // Fixed script from the theme, the answers' ids and the chosen sections: no model call, no register text.
     // Without a stored choice the guide names the cube's defaults, the sketch's parts among them.
     const guide = buildAlinaBuildGuide({ site: alinaPlanSiteFor(draft.site), answers: current.answers, sections: current.sections });
-    // The first build runs on the new-build default, Mellan (owner decision 2026-12-10, which changed D4's Hög).
+    // The first build runs on the new-build default, Hög (owner decision 2026-12-11, D4's Hög again).
     return { status: "started", prompt, modelTier: DEFAULT_MODEL_ID, baseVersionId: marker.initialVersionId, guide, httpStatus: 200 };
   });
 }

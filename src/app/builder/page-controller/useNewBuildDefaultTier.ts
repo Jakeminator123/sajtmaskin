@@ -23,12 +23,12 @@ type Params = {
 };
 
 /**
- * Förvald nivå för ett nytt bygge (H19 D3; förvalet är Mellan sedan
- * ägarbeslutet 2026-12-10 «Mellan + Fast»).
+ * Förvald nivå för ett nytt bygge (H19 D3; förvalet är Hög igen sedan
+ * ägarbeslutet 2026-12-11).
  *
  * Så länge byggaren saknar chatt sätts nivån av `resolveNewBuildDefaultTier`
- * utifrån saldot och kontot som klienten redan har: Mellan när kunden kan
- * starta där, annars Låg om saldot räcker. Hög väljer kunden själv. En mall börjar med ett
+ * utifrån saldot och kontot som klienten redan har: Hög när kunden kan starta
+ * på Hög, annars den högsta nivå saldot räcker till. En mall börjar med ett
  * fast drag, så då gäller den första ändringens startkrav efter mallens pris.
  *
  * Kundens eget val (`setCustomerModelTier`) ändras aldrig, och en befintlig
@@ -40,7 +40,7 @@ type Params = {
  * ett bygge. Saldot och kontots gratisversioner kan alltså vara inaktuella
  * när byggaren går tillbaka till ett nytt bygge, så kontot hämtas igen och
  * förvalet väntar på svaret. Misslyckas hämtningen (nätverksfel eller 5xx)
- * räknas förvalet på det senast kända kontot, eller Mellan om inget konto är känt.
+ * räknas förvalet på det senast kända kontot, eller Hög om inget konto är känt.
  * Servern är alltid grinden; det här är bara förvalet.
  *
  * Förvalet räknas med standardpriserna i `pricing.ts`, inte med en prislista

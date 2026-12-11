@@ -365,12 +365,15 @@ describe("runVerifierPass LLM availability receipt", () => {
     phaseRoutingOverride.modelId = "gpt-5.3-codex";
     phaseRoutingOverride.thinking = false;
     phaseRoutingOverride.reasoningEffort = "none";
+    // Fast for the verifier only on a Vercel deployment (owner decision 2026-12-11).
+    vi.stubEnv("VERCEL_ENV", "production");
     generateObject.mockResolvedValueOnce({
       object: { blocking: [], quality: [] },
       usage: { inputTokens: 2, outputTokens: 3 },
     });
 
     const result = await runVerifierPass(CLEAN_PAGE, { resolvedTier: "pro" });
+    vi.unstubAllEnvs();
 
     expect(result.llmAvailability).toBe("completed");
     expect(generateObject).toHaveBeenCalledWith(

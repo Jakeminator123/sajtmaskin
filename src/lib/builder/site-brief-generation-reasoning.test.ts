@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const generateObjectMock = vi.hoisted(() => vi.fn());
 const createDirectModelMock = vi.hoisted(() => vi.fn());
@@ -464,6 +464,9 @@ describe("generateSiteBriefObject expansion", () => {
 });
 
 describe("generateSiteBriefObject reasoning", () => {
+  // Fast for the brief only on a Vercel deployment (owner decision 2026-12-11).
+  beforeEach(() => vi.stubEnv("VERCEL_ENV", "preview"));
+
   it("requests canonical Sol high plus detailed summary and returns reasoning", async () => {
     const { generateSiteBriefObject } = await loadModule();
     generateObjectMock.mockResolvedValue({
@@ -480,7 +483,7 @@ describe("generateSiteBriefObject reasoning", () => {
     });
 
     expect(generateObjectMock).toHaveBeenCalledTimes(1);
-    // Fast for the brief (manifest serviceTier, owner decision 2026-12-10).
+    // Fast for the brief (manifest serviceTier, owner decisions 2026-12-10 and 2026-12-11).
     expect(generateObjectMock.mock.calls[0][0].providerOptions).toEqual({
       openai: { reasoningSummary: "detailed", reasoningEffort: "high", serviceTier: "priority" },
     });
@@ -565,6 +568,8 @@ function expectSystemOptionWithoutSystemMessage(call: {
 }
 
 describe("generateSiteBriefObject system option", () => {
+  beforeEach(() => vi.stubEnv("VERCEL_ENV", "preview"));
+
   it("sends the system prompt via system, not as a system-role message", async () => {
     const { generateSiteBriefObject } = await loadModule();
     generateObjectMock.mockResolvedValue({

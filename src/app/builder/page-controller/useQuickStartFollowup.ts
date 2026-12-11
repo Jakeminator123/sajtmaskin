@@ -22,8 +22,8 @@ import { canAutoStartQuickFollowup } from "./auto-start-generation";
 
 /**
  * The first real build of a quick proposal runs on the new-build default,
- * Mellan (owner decision 2026-12-10, which changed D4's Hög from 2026-12-07).
- * The server's `started` answer names the same tier.
+ * Hög (owner decision 2026-12-11, D4's Hög from 2026-12-07 again after Mellan
+ * on 2026-12-10). The server's `started` answer names the same tier.
  */
 const QUICK_START_MODEL_TIER: ModelTier = DEFAULT_MODEL_TIER;
 /** How often the tier is set again if something else changes it back. */
@@ -106,7 +106,7 @@ function isFinalRefusal(httpStatus: number): boolean {
  * on the seeded marker chat. On the first hydration this hook trades the id for
  * the server-composed prompt (`POST /api/kostnadsfri/quick-start`, once per
  * mount; the server releases it once in total) and sends it as an ordinary
- * follow-up on that chat at the default tier (Mellan). The server picks the free quick slot itself, and
+ * follow-up on that chat at the default tier (Hög). The server picks the free quick slot itself, and
  * the existing generation overlay shows the base page with the shimmer while the
  * first real version is built.
  *

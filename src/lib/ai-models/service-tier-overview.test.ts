@@ -17,7 +17,7 @@ const { getServiceTierOverview } = await import("./service-tier-overview");
 
 describe("getServiceTierOverview", () => {
   it("shows standard by default, the manifest tier with its price and skips untiered calls", () => {
-    const overview = getServiceTierOverview({});
+    const overview = getServiceTierOverview({ VERCEL_ENV: "production" });
     const byId = new Map(overview.rows.map((row) => [row.id, row]));
 
     expect(overview.envTier).toBeNull();
@@ -35,8 +35,15 @@ describe("getServiceTierOverview", () => {
     expect(byId.has("transcribe")).toBe(false);
   });
 
+  it("shows the standard tier for a manifest Fast row outside a Vercel deployment (2026-12-11)", () => {
+    for (const env of [{}, { VERCEL_ENV: "development" }]) {
+      const row = getServiceTierOverview(env).rows.find((r) => r.id === "qa_short_circuit");
+      expect(row).toMatchObject({ tier: "default", source: "standard", priceFactor: 1 });
+    }
+  });
+
   it("reports the env override on every row", () => {
-    const overview = getServiceTierOverview({ OPENAI_SERVICE_TIER: "default" });
+    const overview = getServiceTierOverview({ OPENAI_SERVICE_TIER: "default", VERCEL_ENV: "production" });
 
     expect(overview.envTier).toBe("default");
     expect(overview.rows.every((row) => row.source === "env" && row.tier === "default")).toBe(true);

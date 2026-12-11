@@ -1,6 +1,6 @@
 // @vitest-environment node
 import { generateText } from "ai";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createDirectModel } from "./direct-model";
 import { briefGenerateObjectProviderOptions } from "./site-brief-generation";
 import {
@@ -32,7 +32,11 @@ describe("supportsOpenAIReasoningSummary", () => {
 });
 
 describe("openai brief provider options", () => {
-  // The brief runs on Fast (manifest serviceTier, owner decision 2026-12-10).
+  // The brief runs on Fast (manifest serviceTier, owner decision 2026-12-10)
+  // on Vercel's preview and production deployments (owner decision 2026-12-11).
+  beforeEach(() => vi.stubEnv("VERCEL_ENV", "preview"));
+  afterEach(() => vi.unstubAllEnvs());
+
   it("requests detailed summaries and canonical high for the actual Sol model", () => {
     expect(openaiBriefReasoningProviderOptions()).toEqual({
       openai: { reasoningSummary: "detailed", reasoningEffort: "high", serviceTier: "priority" },
