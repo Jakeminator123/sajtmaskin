@@ -26,7 +26,7 @@ import { parseCodeProject, serializeCodeProject, type CodeFile } from "@/lib/gen
 import { isEnvArtifactPath } from "@/lib/integrations/stub-env-filter";
 import { collectBuiltTier3SdkModules } from "@/lib/integrations/tier3-sdk-deny";
 import { mergeVersionFilesWithWarnings } from "@/lib/gen/version-file-merge";
-import { serializeProjectCandidateForVerifier, updateEmittedFilesAfterRepair } from "../finalize-merge";
+import { nonTextFilePaths, serializeProjectCandidateForVerifier, updateEmittedFilesAfterRepair } from "../finalize-merge";
 import type { CanonicalModelId } from "@/lib/models/catalog";
 import type { RoutePlan } from "@/lib/gen/route-plan";
 import type { DossierEntry } from "@/lib/gen/dossiers/types";
@@ -234,7 +234,6 @@ export async function runFinalizeFastPath(params: {
   } = params;
   // A first build only: with a base, the photos are already the base's files.
   const draftPhotos = previousFiles?.length ? [] : campaignDraftPhotos ?? [];
-  const draftPhotoPaths = new Set(draftPhotos.map(({ path }) => path));
   let contentForVersion = params.contentForVersion;
   const stepTelemetry: FinalizeStepTelemetryMap = {};
   const repairLedger = new RepairLedger();
@@ -500,7 +499,7 @@ export async function runFinalizeFastPath(params: {
         }
       : {}),
     repairPassIndex, onProgress, repairLedger, repairScopeId,
-    contentForVersion: serializeProjectCandidateForVerifier(JSON.parse(preflightOutcome.filesJson) as CodeFile[], draftPhotoPaths),
+    contentForVersion: serializeProjectCandidateForVerifier(JSON.parse(preflightOutcome.filesJson) as CodeFile[]),
     // The verifier judges the whole prepared project. For an imported repo that
     // includes the repo's own package.json, which must stay verbatim.
     runAutoFix: (content) =>
@@ -519,9 +518,10 @@ export async function runFinalizeFastPath(params: {
         : repairedContent;
       const healedRepair = applyKnownImageReplacementsToContent(repairWithSavedPhotos, knownImageReplacements);
       const credited = applyMaterializedPhotoCredits(healedRepair.content, photoCredits);
-      // The draft's photos reach the model as a line each: an echo is no edit.
+      // Binary files reach the model as a line each: an echo is no edit.
+      const binaryPaths = nonTextFilePaths(currentFiles);
       const repairedFiles = parseCodeProject(credited).files
-        .filter((file) => !isEnvArtifactPath(file.path) && !draftPhotoPaths.has(file.path));
+        .filter((file) => !isEnvArtifactPath(file.path) && !binaryPaths.has(file.path));
       const emittedFiles = updateEmittedFilesAfterRepair(
         preflightOutcome.emittedFiles, currentFiles, repairedFiles, source,
       );
@@ -533,7 +533,7 @@ export async function runFinalizeFastPath(params: {
         importedRepoModeHint: preflightOutcome.importedRepoMode,
       });
       const preparedFiles = JSON.parse(prepared.filesJson) as CodeFile[];
-      const content = serializeProjectCandidateForVerifier(preparedFiles, draftPhotoPaths);
+      const content = serializeProjectCandidateForVerifier(preparedFiles);
       return {
         content,
         preflightRegressed: Boolean(prepared.previewBlockingReason && prepared.previewBlockingReason !== preflightOutcome.previewBlockingReason) ||

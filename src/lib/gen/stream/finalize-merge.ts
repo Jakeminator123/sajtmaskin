@@ -10,6 +10,7 @@ import { parseCodeProject, serializeCodeProject, type CodeFile } from "@/lib/gen
 import { isEnvArtifactPath } from "@/lib/integrations/stub-env-filter";
 import { mergeVersionFilesWithWarnings, type MergeResult } from "@/lib/gen/version-file-merge";
 import { buildStructuralSnapshot } from "@/lib/gen/context/structural-markup";
+import { isNonTextContentFile, nonTextFileView } from "@/lib/gen/context/file-context-builder";
 import { devLogAppend } from "@/lib/logging/dev-log";
 import { warnLog } from "@/lib/utils/debug";
 import { deriveFollowUpStateFromInputs } from "@/lib/gen/follow-up-predicate";
@@ -235,21 +236,20 @@ export function updateEmittedFilesAfterRepair(
 }
 
 /**
- * A campaign draft photo's stand-in in a model's view: the file is there, its
- * bytes are not (FOTO). Callers drop an echo of it from the model's answer.
+ * The paths of the binary files a model is shown one line for (FOTO F1). A
+ * repair's echo on one of them is no edit: callers drop it and keep the file.
  */
-export const DRAFT_PHOTO_VIEW = "[image file from the draft; its bytes are left out here and stay as they are]";
+export function nonTextFilePaths(files: readonly CodeFile[]): ReadonlySet<string> {
+  return new Set(files.filter(isNonTextContentFile).map(({ path }) => path));
+}
 
 /**
  * Env requirements may be judged, but stored values must never reach a model.
- * `draftPhotoPaths` (FOTO): the campaign draft's photo files, shown by path only.
+ * Nor do a binary file's bytes (FOTO F1): one line with its path, type and size.
  */
-export function serializeProjectCandidateForVerifier(
-  files: CodeFile[],
-  draftPhotoPaths: ReadonlySet<string> = new Set(),
-): string {
-  return serializeCodeProject(files.map((file) => draftPhotoPaths.has(file.path)
-    ? { ...file, content: DRAFT_PHOTO_VIEW }
+export function serializeProjectCandidateForVerifier(files: CodeFile[]): string {
+  return serializeCodeProject(files.map((file) => isNonTextContentFile(file)
+    ? { ...file, content: nonTextFileView(file) }
     : !isEnvArtifactPath(file.path) ? file : {
     ...file,
     content: file.content.split(/\r?\n/).flatMap((line) => {
@@ -356,12 +356,28 @@ function applyNavPlanSync(
 /**
  * FOTO: a campaign first build's version carries the draft's photo files, the
  * same bytes as the draft's version. Added after every merge branch, so no
- * scaffold, model or repair file can take their place; a follow-up merges on
- * its base, which already has them.
+ * scaffold, model or repair file can take their place.
+ * FOTO F1: no model sees a binary file's bytes, so none rewrites one. A
+ * follow-up merges on its base, which keeps its binary files (the draft's
+ * photos, an imported repo's images and fonts); a file a model wrote on one of
+ * their paths gives way to the base's own bytes.
  */
 export function mergeGeneratedProjectFiles(params: MergeGeneratedProjectFilesParams): MergeGeneratedProjectFilesResult {
   const result = mergeProjectFiles(params);
-  const photos = params.previousFiles?.length ? [] : params.campaignDraftPhotos ?? [];
+  if (params.previousFiles?.length) {
+    const originals = new Map(params.previousFiles.filter(isNonTextContentFile).map((file) => [file.path, file]));
+    if (originals.size === 0) return result;
+    const merged = JSON.parse(result.filesJson) as CodeFile[];
+    const kept = merged.map((file) => {
+      const original = originals.get(file.path);
+      return original && original.content !== file.content ? original : file;
+    });
+    const restored = kept.filter((file, index) => file !== merged[index]).map(({ path }) => path);
+    if (restored.length === 0) return result;
+    devLogAppend("in-progress", { type: "binary-overwrite-blocked", chatId: params.chatId, paths: restored });
+    return { ...result, filesJson: JSON.stringify(kept) };
+  }
+  const photos = params.campaignDraftPhotos ?? [];
   if (photos.length === 0) return result;
   const photoPaths = new Set(photos.map(({ path }) => path));
   const merged = (JSON.parse(result.filesJson) as CodeFile[])

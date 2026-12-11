@@ -116,6 +116,13 @@ export interface MaterializeImagesOptions {
    * inte gav något foto. Används som ett hittat foto (samma bindning och URL).
    */
   aiOpeningImage?: OpeningAiImage;
+  /**
+   * FOTO F2: the campaign's first build, where the draft's opening leads. A
+   * hero placeholder on the start page keeps the local fallback instead of a
+   * stock photo, whatever the code asked for; the company's own photo still
+   * goes there. Other placeholders are filled as before.
+   */
+  draftOpening?: boolean;
 }
 
 type SelectedPhoto = {
@@ -360,7 +367,11 @@ export async function materializeImages(
           ? { url: approved.url, query: match.text, source: approved.source }
           : null;
         const order = priority.role === "hero" && homeFiles && !homeFiles.has(match.file ?? "") ? "" : options.originalPrompt ?? "";
-        const search = prioritySearchKeys.has(cacheKey);
+        // FOTO F2: where the draft's opening leads, the start page's hero gets
+        // no stock photo and no AI image, only the company's own photo.
+        const draftOpening = options.draftOpening === true && priority.role === "hero" &&
+          (!homeFiles || (!!match.file && homeFiles.has(match.file)));
+        const search = prioritySearchKeys.has(cacheKey) && !draftOpening;
         // B1/BILD 2: only the opening's photo slot, never in place of a
         // customer's photo, a named Unsplash id or a trusted source URL.
         const aiOpeningImage = search && match.opening && !customer && !priority.explicitId && !priority.directUrl

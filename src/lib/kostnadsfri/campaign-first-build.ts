@@ -53,15 +53,15 @@ const ACTIVITY_MAX = 600;
 /**
  * At least 1 500 characters above the longest context the blocks' own caps
  * allow (samordnarbeslut 2026-12-10), so the cap is a backstop and never cuts a
- * block. Measured worst case 11 416 characters: industri on look 1 with both
+ * block. Measured worst case 11 535 characters: industri on look 1 with both
  * its own sections, «hitta» chosen for what visitors should do, every part
- * chosen, one page and every field and input at its cap; with the draft's
- * photographs 10 460 (wilderness). The test «keeps 1 500 characters under the
- * cap» measures every theme, subtype, look, style and photo template. The
- * rules and the draft stand first all the same: whatever is cut is cut from
- * the end.
+ * chosen, one page and every field and input at its cap with no space in it;
+ * with the draft's photographs 10 546 (wilderness). The test «keeps 1 500
+ * characters under the cap» measures every theme, subtype, look, style and
+ * photo template. The rules and the draft stand first all the same: whatever
+ * is cut is cut from the end.
  */
-export const CONTEXT_MAX = 13_000;
+export const CONTEXT_MAX = 13_100;
 
 const PALETTE_ROLES = ["background", "text", "muted text", "line", "deep surface", "accent", "light accent"] as const;
 

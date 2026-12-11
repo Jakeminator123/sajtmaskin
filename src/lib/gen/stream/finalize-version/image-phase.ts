@@ -40,9 +40,11 @@ export async function runDeepImageMaterialization(params: {
   openingAiImage?: OpeningAiImage;
   /**
    * FOTO (samordnarbeslut 2026-12-10): the campaign's first build, where the
-   * draft's opening leads. No AI image is ordered and no opening subject is
-   * requested, so neither replaces the draft's photograph or drawn opening.
-   * The company's own opening photo still comes first.
+   * draft's opening leads. No AI image is ordered, no opening subject is
+   * requested and no stock photo fills the start page's hero (FOTO F2, also
+   * where the code itself wrote a placeholder there), so none replaces the
+   * draft's photograph or drawn opening. The company's own opening photo
+   * still comes first.
    */
   campaignDraftOpening?: boolean;
 }) {
@@ -67,6 +69,7 @@ export async function runDeepImageMaterialization(params: {
     ...(activeOpening && { openingImage: activeOpening }),
     ...(homepageFiles && openingImage && { homepageFiles }),
     ...(aiOpeningImage && { aiOpeningImage }),
+    ...(campaignDraftOpening && { draftOpening: true }),
   });
   return {
     ...image,

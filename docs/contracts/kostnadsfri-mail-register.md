@@ -249,14 +249,21 @@ Unsplash (vanliga foto-id, inte Unsplash+), och Unsplash-licensen kräver ingen
 källhänvisning. Har skissen en ritad öppning ritas den om som i skissen. I båda
 fallen beställs ingen AI-bild för öppningen i kampanjens första bygge
 (`campaignFirstBuild`): prompten får ingen fotoplats, så förhandsbilden startar
-inte, och finaliseringens bildsteg får ingen AI-bild och begär inget motiv för
-öppningen. Modellerna i finaliseringen (granskning och reparation) ser fotona
-som en rad med sökvägen, aldrig deras innehåll. Uppföljningar, byggarens egna
-första byggen, appar, importer och reparationer är oförändrade; i en
-uppföljning är fotona vanliga filer i basversionen och kan bytas som andra
-bilder. Källa: `src/lib/kostnadsfri/quick-builder-files.ts`,
-`src/lib/kostnadsfri/campaign-first-build.ts` och
-`src/lib/gen/stream/finalize-merge.ts`.
+inte, och finaliseringens bildsteg får ingen AI-bild, begär inget motiv för
+öppningen och fyller inte en hero-platshållare på startsidan med ett stockfoto
+(FOTO F2; kundens eget öppningsfoto går fortfarande först, och platshållare
+längre ner fylls som förut). Ingen modell får en binärfils innehåll (bild,
+typsnitt, annat som lagras base64) i någon tur eller något byggslag (FOTO F1,
+samordnarbeslut 2026-12-11): granskningen och alla reparationer ser en rad per
+fil med sökväg, typ och storlek, en modells eko på raden är ingen ändring, och
+skriver en modell en fil på en binärfils sökväg i en uppföljning behåller
+versionen basens byte. I en uppföljning är fotona vanliga filer i basversionen;
+sidan kan peka på en annan bild, men filen skrivs inte över av en modell.
+Källa: `src/lib/kostnadsfri/quick-builder-files.ts`,
+`src/lib/kostnadsfri/campaign-first-build.ts`,
+`src/lib/gen/stream/finalize-merge.ts`,
+`src/lib/gen/context/file-context-builder.ts` (`nonTextFileView`) och
+`src/lib/gen/post-process/image-materializer.ts` (`draftOpening`).
 
 Utkastets utseende (arbetslistans rad 11, steg 1): ett tema-utkast har sex
 utseenden, tre layouter (ljus, mörk, bred) gånger temats två färgsättningar.

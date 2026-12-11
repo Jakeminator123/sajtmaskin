@@ -679,8 +679,11 @@ describe("the draft's photographs (FOTO)", () => {
   it("keeps 1 500 characters under the cap in the longest context of all, and cuts nothing", () => {
     const themed = isThemedQuickSite(site) ? site : null;
     if (!themed) throw new Error("the fixture is a themed draft");
-    // Facts, activity and answers just over the longest cap on free text (the activity's 600 characters).
-    const long = (word: string) => `${word} `.repeat(Math.ceil(700 / (word.length + 1)));
+    // No space anywhere (F7): a cap cuts at the last space, so a text without
+    // one keeps every character up to the cap, as a run-together name, answer
+    // or link does. Facts, activity and answers just over the longest cap on
+    // free text (the activity's 600 characters).
+    const long = (word: string) => word.repeat(Math.ceil(700 / word.length));
     // A theme adds its own sections (at most two) when the company's text names
     // what they show: this text names it for every theme. It stands only where
     // the context never quotes it (the about text and the offer's descriptions).
@@ -688,7 +691,7 @@ describe("the draft's photographs (FOTO)", () => {
       "rådgivning projektledning interim utbildning utredning, allmänheten föreningar skolor företag privatpersoner, " +
       "quiz livemusik konsert, uthyrning lokaler bostäder förvaltning";
     // Every field of the draft at the draft's own cap (`isQuickSite`, `isThemedQuickSite`).
-    const atCap = (word: string, max: number) => `${word} `.repeat(Math.ceil(max / (word.length + 1))).slice(0, max);
+    const atCap = (word: string, max: number) => word.repeat(Math.ceil(max / word.length)).slice(0, max);
     const filled = <T extends QuickSite>(draft: T, named = false): T => ({
       ...draft, companyName: atCap("Exempelbolaget", 200), heading: atCap("Rubrik", 500), introduction: atCap("Inledning", 2_000),
       offerings: Array.from({ length: 12 }, (_, index) => ({ title: atCap(`Tjänst${index}`, 120), description: named ? topics : atCap("Beskrivning", 500) })),

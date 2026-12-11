@@ -19,9 +19,10 @@ import type { DossierEntry } from "@/lib/gen/dossiers";
 import type { RoutePlan } from "@/lib/gen/route-plan";
 import { parseCodeProject, serializeCodeProject } from "@/lib/gen/parser";
 import { devLogAppend } from "@/lib/logging/dev-log";
+import { nonTextFileView } from "@/lib/gen/context/file-context-builder";
 import {
-  DRAFT_PHOTO_VIEW,
   mergeGeneratedProjectFiles,
+  nonTextFilePaths,
   prepareGeneratedProjectCandidate,
   serializeProjectCandidateForVerifier,
   updateEmittedFilesAfterRepair,
@@ -356,14 +357,55 @@ describe("shared project candidate preparation", () => {
     });
 
     it("shows a model their paths only, never their bytes", () => {
-      const paths = new Set(photos.map(({ path }) => path));
-      const view = serializeProjectCandidateForVerifier([page, ...photos], paths);
+      const view = serializeProjectCandidateForVerifier([page, ...photos]);
       expect(view).not.toContain("UklGR");
-      expect(parseCodeProject(view).files.map(({ path }) => path)).toEqual([page.path, ...paths]);
-      expect(view).toContain(DRAFT_PHOTO_VIEW);
-      // Without the paths the view is as before.
-      expect(serializeProjectCandidateForVerifier([page, ...photos])).toContain("base64:UklGRmhlcm8=");
+      expect(parseCodeProject(view).files).toEqual([page, ...photos.map((photo) => ({ ...photo, content: nonTextFileView(photo) }))]);
+      expect(nonTextFileView(photos[0]!)).toBe("[binary file public/bilder/foto-1.webp: webp, 8 bytes; left out here and kept as it is]");
     });
+
+  // FOTO F1 (samordnarbeslut 2026-12-11): no model sees a binary file's bytes
+  // in any turn, so none rewrites one: the base's bytes stay in a follow-up.
+  describe("binary files in a follow-up", () => {
+    const font = { path: "public/fonts/brand.woff2", language: "binary", content: "base64:d09GMgABAAAA" };
+    const logo = { path: "public/logo.png", language: "png", content: "iVBORw0KGgo-raw" };
+
+    it("one line each in a model's view, whatever marks them binary: the language, the base64 prefix or the path", () => {
+      const view = serializeProjectCandidateForVerifier([page, font, logo]);
+      expect(view).not.toContain("d09GM");
+      expect(view).not.toContain("iVBORw0KGgo");
+      expect(view).toContain("[binary file public/fonts/brand.woff2: woff2, 9 bytes; left out here and kept as it is]");
+      expect(view).toContain("[binary file public/logo.png: png, 15 bytes; left out here and kept as it is]");
+      // A view of a view stays the same line.
+      expect(nonTextFileView({ path: font.path, content: nonTextFileView(font) })).toBe(nonTextFileView(font));
+      expect(nonTextFilePaths([page, font, logo])).toEqual(new Set([font.path, logo.path]));
+    });
+
+    it.each([
+      ["the campaign's photos", photos],
+      ["an imported site's font and logo", [font, logo]],
+    ])("keeps %s byte for byte where the model wrote text on their paths", (_name, binaries) => {
+      const written = binaries.map((binary) => ({ path: binary.path, language: "svg", content: "<svg>rewritten</svg>" }));
+      const result = prepareGeneratedProjectCandidate({
+        chatId: "binary-follow-up", resolvedScaffold: null,
+        previousFiles: [page, ...binaries],
+        contentForVersion: serializeCodeProject([{ ...page, content: page.content.replace("Kaffe", "Kaffe och bakverk") }, ...written]),
+      });
+      const files = filesOf(result.filesJson);
+      for (const binary of binaries) expect(files.filter((file) => file.path === binary.path)).toEqual([binary]);
+      expect(files.find((file) => file.path === page.path)?.content).toContain("Kaffe och bakverk");
+    });
+
+    it("leaves a follow-up without a rewrite as the merge made it", () => {
+      const params = {
+        chatId: "binary-follow-up-untouched", resolvedScaffold: null,
+        previousFiles: [page, font], contentForVersion: serializeCodeProject([{ ...page, content: page.content.replace("Kaffe", "Te") }]),
+      };
+      const result = prepareGeneratedProjectCandidate(params);
+      expect(filesOf(result.filesJson).find((file) => file.path === font.path)).toEqual(font);
+      expect(prepareGeneratedProjectCandidate({ ...params, previousFiles: [page] }).filesJson)
+        .toBe(JSON.stringify(filesOf(result.filesJson).filter((file) => file.path !== font.path)));
+    });
+  });
   });
 
   it("preserves a scaffold-less imported base and unions dependencies without mutating inputs", () => {

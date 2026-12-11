@@ -95,6 +95,14 @@ describe("the campaign's first build", () => {
     expect(options).not.toHaveProperty("aiOpeningImage");
   });
 
+  // FOTO F2: the image step keeps the start page's hero off Unsplash only here.
+  it("tells the image step the draft's opening leads, and no other build", async () => {
+    await runDeepImageMaterialization({ content: heroPhoto, maxReplacements: 4, chatId: "c", campaignDraftOpening: true });
+    await runDeepImageMaterialization({ content: heroPhoto, maxReplacements: 4, chatId: "c" });
+    expect(mocks.materializeImages.mock.calls[0][1]).toMatchObject({ draftOpening: true });
+    expect(mocks.materializeImages.mock.calls[1][1]).not.toHaveProperty("draftOpening");
+  });
+
   it("still puts the company's own opening photo first", async () => {
     await runDeepImageMaterialization({
       content: heroPhoto, buildSpec: imageLed(ownPhoto), maxReplacements: 4, chatId: "c", imageGenerations: true, campaignDraftOpening: true,
