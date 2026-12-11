@@ -236,6 +236,31 @@ export function SiteHeader() {
     expect(result.ok).toBe(true);
   });
 
+  // FOTO A1: the server never writes text over a binary file, whoever asks.
+  describe("binary files", () => {
+    const photo: CodeFile = { path: "public/bilder/foto-1.webp", content: "base64:UklGRiQAAABXRUJQVlA4", language: "binary" };
+    const encodedSvg: CodeFile = { path: "public/logo.svg", content: "base64:PHN2Zz48L3N2Zz4=", language: "svg" };
+    const files = [...baseFiles, photo, encodedSvg];
+
+    it.each([
+      { kind: "replace_content", path: photo.path, content: "<svg/>" },
+      { kind: "replace_text", path: photo.path, find: "UklGR", replace: "x" },
+      { kind: "replace_text", path: encodedSvg.path, find: "PHN2", replace: "x" },
+      { kind: "replace_content", path: "public/ny-bild.png", content: "text" },
+    ] as const)("refuses $kind on $path and keeps the bytes", (op) => {
+      const result = applyQuickEdits(files, [op], { guardSyntax: false });
+      expect(result).toEqual({ ok: false, reason: "binary_file", message: expect.stringContaining(op.path) });
+    });
+
+    it("still deletes a binary file and edits a photo's src", () => {
+      const result = applyQuickEdits(files, [
+        { kind: "replace_text", path: "app/page.tsx", find: "Hello world", replace: "<img src=\"/bilder/foto-2.webp\" alt=\"\" />" },
+        { kind: "delete_file", path: photo.path },
+      ]);
+      expect(result.ok && result.removedPaths).toEqual([photo.path]);
+    });
+  });
+
   it("ignores paths the TypeScript parser does not cover", () => {
     const result = applyQuickEdits(baseFiles, [
       { kind: "replace_content", path: "app/globals.css", content: "body { color: red;" },

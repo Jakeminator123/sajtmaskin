@@ -78,6 +78,7 @@ function httpStatusForQuickEditFailure(reason: string): number {
   switch (reason) {
     case "unsafe_path":
     case "protected_path":
+    case "binary_file":
     case "empty_ops":
     case "jsx_delete_unsupported":
       return 400;

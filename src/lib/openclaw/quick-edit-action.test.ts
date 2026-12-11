@@ -261,6 +261,33 @@ describe("parseOpenClawMessage — apply_quick_edit action", () => {
     );
   });
 
+  // FOTO A1: with Alina's powers on, a quick edit runs without a click, so the
+  // card must never offer to write text over a photo or another binary file.
+  it.each([
+    { kind: "replace_content", path: "public/bilder/foto-1.webp", content: "<svg xmlns=\"http://www.w3.org/2000/svg\"/>" },
+    { kind: "replace_text", path: "public/bilder/foto-1.webp", find: "UklGR", replace: "x" },
+    { kind: "replace_content", path: "public\\logo.PNG", content: "x" },
+  ])("refuses $kind on the binary file $path with a Swedish next step", (op) => {
+    const result = validateOpenClawApplyQuickEditAction({ type: "apply_quick_edit", ops: [op] });
+    expect(result).toEqual({
+      ok: false,
+      error: expect.stringContaining("är en bild eller annan binärfil och kan inte skrivas över med text"),
+    });
+    if (!result.ok) expect(result.error).toContain("ändra bildens src");
+  });
+
+  it("still lets Alina change a photo's src and delete a photo", () => {
+    const result = validateOpenClawApplyQuickEditAction({
+      type: "apply_quick_edit",
+      ops: [
+        { kind: "replace_text", path: "app/page.tsx", find: "/bilder/foto-1.webp", replace: "/bilder/foto-2.webp" },
+        { kind: "delete_file", path: "public/bilder/foto-1.webp" },
+        { kind: "replace_content", path: "public/logo.svg", content: "<svg xmlns=\"http://www.w3.org/2000/svg\"/>" },
+      ],
+    });
+    expect(result.ok).toBe(true);
+  });
+
   it("still parses a request_repair action (regression)", () => {
     const parsed = parseOpenClawMessage(
       wrapAction('{"type":"request_repair","label":"Laga fel"}'),

@@ -150,19 +150,19 @@ export async function resolveFileContext(
       options?.includeOtherPaths === true,
     );
 
-    const totalChars = files.reduce((sum, f) => sum + f.content.length, 0);
+    // FOTO N1: a binary file is one line (path, type, size), never its bytes.
+    // FOTO A2: the cap counts that line too, so photos do not cost the code.
+    const shown = files.map((f) => {
+      const file = { path: f.name, content: f.content, language: f.language ?? "" };
+      return { name: f.name, content: isNonTextContentFile(file) ? nonTextFileView(file) : f.content };
+    });
+    const totalChars = shown.reduce((sum, f) => sum + f.content.length, 0);
     const maxFullTextChars = options?.maxFullTextChars ?? MAX_FULL_TEXT_CHARS;
     const includeFullText = options?.includeFullText !== false;
 
     let fullText: string | null = null;
     if (includeFullText && totalChars <= maxFullTextChars) {
-      // FOTO N1: a binary file is one line (path, type, size), never its bytes.
-      fullText = files
-        .map((f) => {
-          const file = { path: f.name, content: f.content, language: f.language ?? "" };
-          return `--- ${f.name} ---\n${isNonTextContentFile(file) ? nonTextFileView(file) : f.content}`;
-        })
-        .join("\n\n");
+      fullText = shown.map((f) => `--- ${f.name} ---\n${f.content}`).join("\n\n");
     }
 
     return { files, manifest, manifestListed, fullText };

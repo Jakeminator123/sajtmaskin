@@ -168,6 +168,9 @@ export function describeQuickEditHardError(result: { error: string; reason?: str
   if (result.reason === "lease_unavailable" || result.error === "lease_unavailable") {
     return VERSION_LEASE_UNAVAILABLE_USER_MESSAGE;
   }
+  if (result.reason === "binary_file") {
+    return "Bilder och andra binärfiler kan inte skrivas över med text. Byt bild genom att ändra bildens src eller ladda upp en ny bild; en bild som ska bort kan tas bort som fil.";
+  }
   return result.error;
 }
 
