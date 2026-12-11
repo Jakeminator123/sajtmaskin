@@ -83,7 +83,7 @@ const SEVERAL_ON_LINE =
 const TEXT_DIFFERS = "Texten på skärmen ser inte likadan ut som i koden.";
 const IMAGE_DIFFERS = "Bilden på skärmen är inte samma som i koden.";
 
-const ASK_ALINA = "Skicka punkten till chatten och be Alina ändra just det här.";
+const ASK_ALINA = "Skicka punkten till chatten och be Alina ändra eller ta bort just det här.";
 /**
  * Beskeden när källelementet ritar flera element i sidan (staging
  * 2026-12-11: «Er del:» ändrades i alla fem stegen, alla nio sidfotslänkar
@@ -94,7 +94,7 @@ export const REPETITION_REASONS = {
   list: `Elementet ritas från en mall i koden som kan rita flera likadana, så en ändring här kan ändra fler än det här. ${ASK_ALINA}`,
   component: `Elementet ligger i en del som används på flera ställen på sajten, så en ändring här ändrar alla ställena. ${ASK_ALINA}`,
   page: `Elementet ligger i en mall som ritar flera sidor, så en ändring här ändrar alla de sidorna. ${ASK_ALINA}`,
-  unknown: "Vi kan inte se säkert att en ändring här bara gäller det här elementet. Skicka punkten till chatten och be Alina ändra det.",
+  unknown: "Vi kan inte se säkert att en ändring här bara gäller det här elementet. Skicka punkten till chatten och be Alina ändra eller ta bort det.",
 } as const;
 
 function repetitionReason(verdict: RepetitionVerdict): string | null {
@@ -309,15 +309,20 @@ function literalBody(element: InspectedElement, content: string, opening: Openin
 const OWN_TEXT_MAX = 400;
 const TEXT_MAX = 160;
 
+/** En HTML-entitet som `normalizeVisibleText` inte avkodar (`&copy;`, `&rsquo;`, `&#x27;`). */
+const UNDECODED_ENTITY_RE = /&(?:#\d+|#x[0-9a-f]+|[a-z][a-z0-9]*);/i;
+
 /**
  * Sidans text mot källans: `same`, `cut` (sidans text är kortad av bryggan
- * och är början av källans) eller `different`.
+ * och är början av källans), `unknown` (källan har en entitet som inte
+ * avkodas, så texterna går inte att jämföra) eller `different`.
  */
-function compareVisibleText(element: InspectedElement, literal: string): "same" | "cut" | "different" {
+function compareVisibleText(element: InspectedElement, literal: string): "same" | "cut" | "unknown" | "different" {
   const visible = element.ownText ?? element.text ?? "";
   const shown = normalizeVisibleText(visible);
   const source = normalizeVisibleText(literal);
   if (shown === source) return "same";
+  if (UNDECODED_ENTITY_RE.test(source)) return "unknown";
   const max = element.ownText != null ? OWN_TEXT_MAX : TEXT_MAX;
   return visible.length >= max && source.startsWith(shown) ? "cut" : "different";
 }
@@ -432,10 +437,14 @@ function classifyText(
   }
 
   // Olika text är redan nekad (identityProblem). En kortad text pekar ut
-  // elementet, men rutan kan inte visa och spara den säkert.
-  if (compareVisibleText(element, literal) === "cut") {
+  // elementet, men rutan kan inte visa och spara den säkert. En entitet som
+  // inte avkodas säger inget om elementet, men texten går inte att jämföra:
+  // bara textändringen nekas (som före 2d).
+  const comparison = compareVisibleText(element, literal);
+  if (comparison === "cut") {
     return unavailable("Texten är för lång för att ändras här. Skicka punkten till chatten och be Alina ändra den.");
   }
+  if (comparison === "unknown") return unavailable(TEXT_DIFFERS);
   const literalIndex = bodyStart + rawBody.indexOf(literal);
   return {
     available: true,

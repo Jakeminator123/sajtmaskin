@@ -12,7 +12,9 @@ import type { FileNode } from "@/lib/builder/types";
  * Två oberoende belägg:
  * - källan (`sourceRepetitionAt`): en läsning av filerna som hittar
  *   upprepningar (`.map`, `.flatMap`, `.forEach`, `.reduce`, `Array.from`,
- *   `for`, `while`) och följer komponenten till varje ställe där den används;
+ *   `for`, `while`) och följer komponenten till varje ställe där den används.
+ *   Ett JSX-värde i en variabel följs till där variabeln används, och en
+ *   komponent runt elementet till hur många gånger den ritar sina barn;
  * - sidan (`readPageTwins`): bryggan räknar element med samma tagg, samma
  *   klasser och samma kedja av föräldrataggar som det klickade.
  *
@@ -91,10 +93,16 @@ type Token = {
   depth: number;
   /** Radbrytning mellan förra token och den här. */
   newline: boolean;
+  /** Står direkt i ett JSX-uttryck `{…}`: bland barnen eller som attribut. */
+  container?: "child" | "attr";
+  /** Står i ett destruktureringsmönster `const { … } =`. */
+  destructure?: boolean;
 };
 
 type FunctionRecord = {
   start: number;
+  /** Där kroppen börjar (efter parametrarna). */
+  bodyStart: number;
   end: number;
   name: string | null;
   isDefault: boolean;
@@ -119,14 +127,44 @@ type CodeFrame = {
   loopHead?: boolean;
   loopBody?: boolean;
   jsx?: boolean;
+  /** Ett JSX-uttryck `{…}` bland barnen eller i en starttagg. */
+  jsxParent?: "child" | "attr";
+  /** Värdet på token före klammern (`const` i `const { a } =`). */
+  openerPrev?: string;
 };
 type Frame =
   | CodeFrame
   | { kind: "template"; open: number }
-  | { kind: "jsxTag"; name: string; open: number }
-  | { kind: "jsxChildren"; name: string; open: number };
+  | { kind: "jsxTag"; name: string; open: number; el: JsxRegion }
+  | { kind: "jsxChildren"; name: string; open: number; el: JsxRegion };
 
 type Region = { start: number; end: number };
+
+/**
+ * Vad ett JSX-element står direkt i: ett annat element (`jsx`), parenteser
+ * utan anrop (`paren`), argumenten till ett anrop (`call`), en array
+ * (`array`), klamrar (`brace`: block, funktionskropp eller objekt) eller
+ * modulen (`top`).
+ */
+type ElementWrap = "jsx" | "paren" | "call" | "array" | "brace" | "top" | "other";
+
+/** Ett JSX-element: från `<` till sluttaggen. */
+type JsxRegion = {
+  start: number;
+  /** Där barnen börjar; `null` för `<X />`. */
+  childrenStart: number | null;
+  end: number;
+  name: string;
+  wrap: ElementWrap;
+  /** Var omslaget (parentesen, arrayen, klammern) öppnas. */
+  wrapOpen: number;
+};
+
+/** `const NAMN = …` eller `NAMN = …`: värdet står mellan `start` och `end`. */
+type Binding = { name: string; start: number; end: number; depth: number };
+
+/** Ett ställe där `children` används: ritas (`{children}`) eller annat. */
+type ChildrenUse = { index: number; kind: "render" | "other" };
 
 type ImportRecord = {
   spec: string;
@@ -135,7 +173,17 @@ type ImportRecord = {
   named: Array<{ imported: string; local: string }>;
 };
 
-type Reference = { name: string; index: number; kind: "jsx" | "call" | "ref" };
+type Reference = {
+  name: string;
+  index: number;
+  kind: "jsx" | "call" | "ref";
+  /**
+   * Var värdet hamnar: direkt bland JSX-barnen (`{x}`, `{a && x}`), som
+   * attribut (`<A b={x} />`), som returvärde (`return x`, `=> x`), som mål
+   * för en tilldelning (`x = …`) eller annat.
+   */
+  place: "child" | "attr" | "return" | "assign" | "other";
+};
 
 export type FileStructure = {
   /** Argumenten till `.map(…)` m.fl. och kroppen i `for`/`while`. */
@@ -143,6 +191,14 @@ export type FileStructure = {
   functions: FunctionRecord[];
   /** Index för `<` i varje JSX-starttagg som läsningen såg. */
   jsxOpenings: Set<number>;
+  /** Varje JSX-element med utsträckning och omslag. */
+  elements: JsxRegion[];
+  /** Värden i variabler: `const x = …` och `x = …`. */
+  bindings: Binding[];
+  /** Var `children` används (och `props.children`). */
+  childrenUses: ChildrenUse[];
+  /** `{...props}` i en starttagg (index för `...`). */
+  spreads: number[];
   references: Reference[];
   imports: ImportRecord[];
   /** Specifikationer i `export … from "…"` och `import("…")`. */
@@ -179,6 +235,10 @@ class Scanner {
   private readonly functions: FunctionRecord[] = [];
   private readonly jsxOpenings = new Set<number>();
   private readonly jsxTags: Reference[] = [];
+  private readonly elements: JsxRegion[] = [];
+  private readonly bindings: Binding[] = [];
+  private readonly openBindings: Binding[] = [];
+  private readonly spreads: number[] = [];
   private readonly arrowBodies: Array<{ fn: FunctionRecord; depth: number }> = [];
   private readonly loopStatements: Array<{ start: number; depth: number }> = [];
   private pendingFn: PendingFunction | null = null;
@@ -212,6 +272,12 @@ class Scanner {
   private push(type: Token["type"], value: string, index: number): Token {
     const token: Token = { type, value, index, depth: this.depth(), newline: this.newline };
     this.newline = false;
+    const frame = this.top();
+    if (frame.kind === "code") {
+      if (frame.jsx) token.container = frame.jsxParent;
+      if (frame.close === "}" && frame.openerPrev && DECLARATION_KEYWORDS.has(frame.openerPrev)) token.destructure = true;
+      if (type === "p" && value === "..." && frame.jsxParent === "attr") this.spreads.push(index);
+    }
     const loop = this.loopBodyPending;
     if (loop && token.depth === loop.depth && !(type === "p" && value === "{")) {
       // `for (…) sats;` utan klamrar: upprepningen räcker till satsens slut.
@@ -246,6 +312,45 @@ class Scanner {
         this.loopStatements.splice(k, 1);
       }
     }
+    for (let k = this.openBindings.length - 1; k >= 0; k -= 1) {
+      const binding = this.openBindings[k]!;
+      if (sameLevel ? binding.depth >= level : binding.depth > level) {
+        binding.end = index;
+        this.bindings.push(binding);
+        this.openBindings.splice(k, 1);
+      }
+    }
+  }
+
+  /**
+   * Namnet som `=` på position `index` binder ett värde till: `const x =`,
+   * `let x: Typ =` eller en tilldelning `x =` först i en sats. Annars `null`
+   * (medlem, standardvärde i parametrar, jämförelse).
+   */
+  private bindingName(): string | null {
+    const tokens = this.tokens;
+    const last = tokens.length - 1;
+    const prev = tokens[last];
+    if (!prev) return null;
+    const level = prev.depth;
+    for (let k = last, steps = 0; k >= 0 && steps < 40; k -= 1, steps += 1) {
+      const token = tokens[k]!;
+      if (token.depth < level) break;
+      if (token.depth > level) continue;
+      if (token.type === "kw" && DECLARATION_KEYWORDS.has(token.value)) {
+        const nameToken = tokens[k + 1];
+        if (nameToken?.type !== "id") return null;
+        return k + 1 === last || tokens[k + 2]?.value === ":" ? nameToken.value : null;
+      }
+      if (token.type === "kw" || [";", ",", "=", "{", "}", "(", ")"].includes(token.value)) break;
+    }
+    if (prev.type !== "id") return null;
+    const before = tokens[last - 1];
+    if (!before || prev.newline || [";", "{", "}", ")", ","].includes(before.value) ||
+      (before.type === "kw" && before.value === "else")) {
+      return prev.value;
+    }
+    return null;
   }
 
   /** Får ett uttryck börja här (`<` som JSX, `/` som reguljärt uttryck)? */
@@ -278,7 +383,7 @@ class Scanner {
   }
 
   private newFunction(start: number): FunctionRecord {
-    return { start, end: this.n, name: null, isDefault: false, exported: false, topLevel: false, context: "other" };
+    return { start, bodyStart: start, end: this.n, name: null, isDefault: false, exported: false, topLevel: false, context: "other" };
   }
 
   /** Namn och sammanhang för en funktion vars första token har position `startPos`. */
@@ -370,13 +475,23 @@ class Scanner {
   private readJsxTagStart(index: number): number {
     const name = stickyMatch(JSX_NAME_RE, this.content, index + 1) ?? "";
     this.jsxOpenings.add(index);
-    if (name) this.jsxTags.push({ name, index, kind: "jsx" });
-    this.stack.push({ kind: "jsxTag", name, open: index });
+    if (name) this.jsxTags.push({ name, index, kind: "jsx", place: "other" });
+    const frame = this.top();
+    let wrap: ElementWrap = "other";
+    if (frame.kind === "jsxChildren" || (frame.kind === "code" && frame.jsx)) wrap = "jsx";
+    else if (frame.kind === "code") {
+      wrap = frame.close === "" ? "top" : frame.close === "]" ? "array" : frame.close === "}" ? "brace"
+        : frame.callee ? "call" : "paren";
+    }
+    const el: JsxRegion = { start: index, childrenStart: null, end: this.n, name, wrap, wrapOpen: frame.open };
+    this.elements.push(el);
+    this.stack.push({ kind: "jsxTag", name, open: index, el });
     return index + 1 + name.length;
   }
 
   /** Ett helt JSX-element är klart: i kod räknas det som ett värde. */
-  private jsxElementDone(index: number) {
+  private jsxElementDone(index: number, el: JsxRegion) {
+    el.end = index + 1;
     if (this.top().kind === "code") this.push("jsx", "", index);
   }
 
@@ -395,6 +510,10 @@ class Scanner {
       repeatRegions: this.repeatRegions,
       functions: this.functions,
       jsxOpenings: this.jsxOpenings,
+      elements: this.elements,
+      bindings: this.bindings,
+      childrenUses: readChildrenUses(this.tokens),
+      spreads: this.spreads,
       references: [...this.jsxTags, ...readReferences(this.tokens)],
       ...readModuleBindings(this.tokens),
     };
@@ -418,7 +537,7 @@ class Scanner {
     }
   }
 
-  private stepJsxTag(frame: { name: string }) {
+  private stepJsxTag(frame: { name: string; el: JsxRegion }) {
     const { content } = this;
     const c = content[this.i]!;
     if (c === "\"" || c === "'") {
@@ -427,15 +546,18 @@ class Scanner {
       this.i = end + 1;
     } else if (c === "{") {
       this.push("p", "{", this.i);
-      this.pushCode("}", this.i).jsx = true;
+      const code = this.pushCode("}", this.i);
+      code.jsx = true;
+      code.jsxParent = "attr";
       this.i += 1;
     } else if (c === "/" && content[this.i + 1] === ">") {
       this.stack.pop();
       this.i += 2;
-      this.jsxElementDone(this.i - 1);
+      this.jsxElementDone(this.i - 1, frame.el);
     } else if (c === ">") {
       this.stack.pop();
-      this.stack.push({ kind: "jsxChildren", name: frame.name, open: this.i });
+      frame.el.childrenStart = this.i + 1;
+      this.stack.push({ kind: "jsxChildren", name: frame.name, open: this.i, el: frame.el });
       this.i += 1;
     } else if (c === "<") {
       this.fail();
@@ -444,12 +566,14 @@ class Scanner {
     }
   }
 
-  private stepJsxChildren(frame: { name: string }) {
+  private stepJsxChildren(frame: { name: string; el: JsxRegion }) {
     const { content } = this;
     const c = content[this.i]!;
     if (c === "{") {
       this.push("p", "{", this.i);
-      this.pushCode("}", this.i).jsx = true;
+      const code = this.pushCode("}", this.i);
+      code.jsx = true;
+      code.jsxParent = "child";
       this.i += 1;
     } else if (c === "<" && content[this.i + 1] === "/") {
       JSX_CLOSE_RE.lastIndex = this.i;
@@ -457,7 +581,7 @@ class Scanner {
       if (!close || (close[1] ?? "") !== frame.name) this.fail();
       this.stack.pop();
       this.i += close![0].length;
-      this.jsxElementDone(this.i - 1);
+      this.jsxElementDone(this.i - 1, frame.el);
     } else if (c === "<") {
       if (!/[A-Za-z_$>]/.test(content[this.i + 1] ?? "")) this.fail();
       this.i = this.readJsxTagStart(this.i);
@@ -548,7 +672,9 @@ class Scanner {
       this.i += 1;
       return;
     }
+    const bound = c === "=" ? this.bindingName() : null;
     this.push("p", c, i);
+    if (bound) this.openBindings.push({ name: bound, start: i, end: n, depth: this.depth() });
     this.i += 1;
   }
 
@@ -637,6 +763,7 @@ class Scanner {
     this.describeFunction(fn, startPos);
     this.push("p", "=>", index);
     this.i = index + 2;
+    fn.bodyStart = this.i;
     if (this.content[this.nextSignificant(this.i)] === "{") this.pendingArrowBlock = fn;
     else this.arrowBodies.push({ fn, depth: this.depth() });
   }
@@ -647,6 +774,7 @@ class Scanner {
     const prev3 = this.tokens[this.tokens.length - 3];
     const token = this.push("p", c, index);
     const frame = this.pushCode(c === "(" ? ")" : c === "[" ? "]" : "}", index);
+    if (prev) frame.openerPrev = prev.value;
     if (c === "(") {
       if (prev?.type === "id") {
         frame.callee = prev.value;
@@ -664,6 +792,7 @@ class Scanner {
         this.pendingArrowBlock = null;
       } else if (pending && pending.stage === "body" && pending.depth === token.depth) {
         frame.fnBody = pending.fn;
+        pending.fn.bodyStart = index;
         this.pendingFn = null;
       } else if (this.loopBodyPending && this.loopBodyPending.depth === token.depth) {
         frame.loopBody = true;
@@ -712,7 +841,55 @@ function readReferences(tokens: Token[]): Reference[] {
     if (prev?.value === "default" && tokens[k - 2]?.value === "export") continue;
     if (next?.value === ":" && (prev?.value === "{" || prev?.value === ",")) continue;
     if (prev?.value === "*" && tokens[k - 2]?.value === "function") continue;
-    out.push({ name: token.value, index: token.index, kind: next?.value === "(" ? "call" : "ref" });
+    out.push({ name: token.value, index: token.index, kind: next?.value === "(" ? "call" : "ref", place: placeOf(tokens, k) });
+  }
+  return out;
+}
+
+/** Var värdet i token `k` hamnar (se `Reference.place`). */
+function placeOf(tokens: Token[], k: number): Reference["place"] {
+  const token = tokens[k]!;
+  const next = tokens[k + 1];
+  if (next?.type === "p" && next.value === "=") return "assign";
+  if (token.container) return token.container;
+  return isReturned(tokens, k) ? "return" : "other";
+}
+
+/** `return x`, `return (x)`, `=> x` och `=> (x)`, och uttrycket slutar där. */
+function isReturned(tokens: Token[], k: number): boolean {
+  let before = tokens[k - 1];
+  let after = tokens[k + 1];
+  if (before?.value === "(" && after?.value === ")") {
+    before = tokens[k - 2];
+    after = tokens[k + 2];
+  }
+  const returns = (before?.type === "kw" && before.value === "return") || (before?.type === "p" && before.value === "=>");
+  const ends = !after || after.newline || [";", ")", "}", ","].includes(after.value);
+  return returns && ends;
+}
+
+/**
+ * Var `children` (eller `props.children`) används. Nycklar, typer och
+ * destrukturering är ingen användning. `{children}` bland JSX-barnen och
+ * `return children` ritar barnen; allt annat (skickas vidare, mappas,
+ * klonas) går inte att räkna.
+ */
+function readChildrenUses(tokens: Token[]): ChildrenUse[] {
+  const out: ChildrenUse[] = [];
+  for (let k = 0; k < tokens.length; k += 1) {
+    const token = tokens[k]!;
+    if (token.type !== "id" || token.value !== "children") continue;
+    const prev = tokens[k - 1];
+    const next = tokens[k + 1];
+    if (next?.value === ":" || (next?.value === "?" && tokens[k + 2]?.value === ":")) continue;
+    if (token.destructure) continue;
+    if (prev?.value === "." && tokens[k - 2]?.value !== "props") continue;
+    if (prev?.type === "kw" && DECLARING_KEYWORDS.has(prev.value)) {
+      out.push({ index: token.index, kind: "other" });
+      continue;
+    }
+    const place = placeOf(tokens, k);
+    out.push({ index: token.index, kind: place === "child" || place === "return" ? "render" : "other" });
   }
   return out;
 }
@@ -851,7 +1028,16 @@ function joinPath(dir: string, spec: string): string {
 
 const RESOLVE_SUFFIXES = ["", ".tsx", ".ts", ".jsx", ".js", "/index.tsx", "/index.ts", "/index.jsx", "/index.js"];
 
-/** Filen som en import pekar på, eller `null` (ett paket eller en fil som inte finns). */
+/** Relativ sökväg eller sajtens alias: pekar på en fil i sajten om den finns. */
+function isSiteSpec(spec: string): boolean {
+  return spec.startsWith("./") || spec.startsWith("../") || spec.startsWith("@/") || spec.startsWith("~/");
+}
+
+/**
+ * Filen som en import pekar på, eller `null` (ett paket eller en fil som inte
+ * finns). En import utan `./` eller alias som ändå träffar en fil i sajten
+ * (`components/card` med `baseUrl`) pekar på den filen.
+ */
 function resolveImport(fromPath: string, spec: string, paths: Set<string>): string | null {
   let bases: string[];
   if (spec.startsWith("./") || spec.startsWith("../")) {
@@ -860,7 +1046,7 @@ function resolveImport(fromPath: string, spec: string, paths: Set<string>): stri
   } else if (spec.startsWith("@/") || spec.startsWith("~/")) {
     bases = [spec.slice(2), `src/${spec.slice(2)}`];
   } else {
-    return null;
+    bases = [spec, `src/${spec}`];
   }
   for (const base of bases) {
     for (const suffix of RESOLVE_SUFFIXES) {
@@ -868,6 +1054,16 @@ function resolveImport(fromPath: string, spec: string, paths: Set<string>): stri
     }
   }
   return null;
+}
+
+/**
+ * Kan en import som inte gick att lösa upp ändå peka på modulen? Ett annat
+ * alias (`@components/card`, `#/card`) slutar på modulens namn.
+ */
+function mayPointAt(spec: string, needle: string): boolean {
+  if (!needle || isSiteSpec(spec)) return false;
+  const parts = spec.split("/");
+  return parts.length > 1 && parts[parts.length - 1] === needle;
 }
 
 /** Importer som en fil som inte går att läsa ändå visar (sista utvägen). */
@@ -913,19 +1109,181 @@ function inRegion(regions: Region[], index: number): boolean {
   return regions.some((region) => region.start < index && index < region.end);
 }
 
-function repetitionAt(site: SiteIndex, path: string, index: number, level: number, seen: Set<string>): SourceRepetition {
+/** Den innersta funktionen runt `index`. */
+function innermostFunction(structure: FileStructure, index: number): FunctionRecord | undefined {
+  let unit: FunctionRecord | undefined;
+  for (const fn of structure.functions) {
+    if (fn.start <= index && index < fn.end && (!unit || fn.start > unit.start)) unit = fn;
+  }
+  return unit;
+}
+
+/** Hur många steg ett prov får ta (komponent i komponent, variabel i variabel). */
+const MAX_STEPS = 200;
+type Budget = { steps: number };
+
+function isComponentTag(name: string): boolean {
+  return /^[A-Z_$]/.test(name) || name.includes(".");
+}
+
+type ComponentDef = { path: string; structure: FileStructure; fn: FunctionRecord };
+
+/**
+ * Funktionen som ritar `<Namn>` i filen: en egen funktion eller en import från
+ * en annan fil i sajten. `outside` när komponenten kommer utifrån (ett paket,
+ * eller en fil som inte finns bland filerna, som byggmallens `components/ui`);
+ * `null` när den inte går att följa.
+ */
+function resolveComponent(site: SiteIndex, path: string, structure: FileStructure, name: string): ComponentDef | "outside" | null {
+  const root = name.includes(".") ? name.slice(0, name.indexOf(".")) : name;
+  const record = structure.imports.find((item) =>
+    item.defaultLocal === root || item.namespaceLocal === root || item.named.some((named) => named.local === root));
+  if (name.includes(".")) {
+    // `motion.div` från ett paket och Reacts `Kontext.Provider` ritar barnen en
+    // gång; `Card.Header` i sajten följs inte.
+    if (record && !resolveImport(path, record.spec, site.paths)) return "outside";
+    if (name.endsWith(".Provider")) return "outside";
+    return null;
+  }
+  const local = structure.functions.filter((fn) => fn.context === "named" && fn.name === name);
+  if (local.length > 0 && !record) {
+    const top = local.filter((fn) => fn.topLevel);
+    if (local.length === 1) return { path, structure, fn: local[0]! };
+    return top.length === 1 ? { path, structure, fn: top[0]! } : null;
+  }
+  if (!record || record.namespaceLocal === root) return null;
+  const target = resolveImport(path, record.spec, site.paths);
+  if (!target) return "outside";
+  const other = structureOf(target, site.files.get(target) ?? "");
+  if (!other) return null;
+  const imported = record.defaultLocal === root ? "default" : record.named.find((named) => named.local === root)!.imported;
+  const fn = imported === "default"
+    ? other.functions.find((item) => item.isDefault ||
+      (item.topLevel && item.context === "named" && item.name !== null && item.name === other.defaultExportName))
+    : other.functions.find((item) => item.topLevel && item.context === "named" &&
+      item.name === (other.exportNames.get(imported) ?? imported));
+  return fn ? { path: target, structure: other, fn } : null;
+}
+
+/**
+ * Hur många gånger ritar komponenten `def` sina barn? `{children}` en gång är
+ * en gång (där den står kan i sin tur upprepa); två eller fler gånger, eller i
+ * en lista, är flera; skickas barnen vidare eller används de på annat sätt går
+ * det inte att veta. Utan `{children}` men med en enda `{...props}` hamnar
+ * barnen i den starttaggen.
+ */
+function childrenMultiplicity(site: SiteIndex, def: ComponentDef, level: number, budget: Budget): SourceRepetition {
+  const { structure, fn } = def;
+  const inBody = (index: number) => index >= fn.bodyStart && index < fn.end;
+  const uses = structure.childrenUses.filter((use) => inBody(use.index));
+  for (const use of uses) {
+    if (inRegion(structure.repeatRegions, use.index)) return several("list");
+    if (use.kind === "other" || innermostFunction(structure, use.index) !== fn) return UNKNOWN;
+  }
+  if (uses.length > 1) return several("component");
+  if (uses.length === 1) return localRepetition(site, def.path, structure, uses[0]!.index, fn, level + 1, budget);
+  const spreads = structure.spreads.filter((index) => inBody(index) && innermostFunction(structure, index) === fn);
+  if (spreads.length !== 1) return UNKNOWN;
+  const spread = spreads[0]!;
+  let carrier: JsxRegion | undefined;
+  for (const el of structure.elements) {
+    if (el.start < spread && spread < (el.childrenStart ?? el.end) && (!carrier || el.start > carrier.start)) carrier = el;
+  }
+  if (!carrier) return UNKNOWN;
+  if (isComponentTag(carrier.name)) {
+    const inner = resolveComponent(site, def.path, structure, carrier.name);
+    // En bärare som inte är en funktion i sajten (`const Comp = asChild ? Slot : "button"`,
+    // ett paket) räknas som en gång, som en komponent utifrån.
+    if (inner && inner !== "outside") {
+      const passed = childrenMultiplicity(site, inner, level + 1, budget);
+      if (passed.kind !== "single") return passed;
+    }
+  }
+  return localRepetition(site, def.path, structure, carrier.start, fn, level + 1, budget);
+}
+
+/**
+ * Ritas platsen `pos` en gång varje gång funktionen `unit` ritas? Tre saker
+ * kan rita den fler gånger eller göra det okänt:
+ * - en komponent runt den som ritar sina barn flera gånger (`{children}{children}`);
+ * - ett JSX-värde i en variabel som används på flera ställen, i en lista, som
+ *   attribut eller inte alls;
+ * - ett JSX-värde som skickas till ett anrop eller står i en array.
+ */
+function localRepetition(
+  site: SiteIndex,
+  path: string,
+  structure: FileStructure,
+  pos: number,
+  unit: FunctionRecord,
+  level: number,
+  budget: Budget,
+): SourceRepetition {
+  budget.steps -= 1;
+  if (level > MAX_USAGE_DEPTH || budget.steps < 0) return UNKNOWN;
+  if (inRegion(structure.repeatRegions, pos)) return several("list");
+
+  const own = structure.elements.find((el) => el.start === pos);
+  const enclosing = structure.elements
+    .filter((el) => el.start < pos && pos < el.end && el.start > unit.start)
+    .sort((a, b) => b.start - a.start);
+  for (const el of enclosing) {
+    if (!isComponentTag(el.name)) continue;
+    // Ett JSX-värde som attribut till en komponent (`<A ikon={<B />} />`): hur
+    // många gånger komponenten ritar det går inte att se.
+    if (el.childrenStart === null || pos < el.childrenStart) return UNKNOWN;
+    const def = resolveComponent(site, path, structure, el.name);
+    // En komponent utifrån (paket eller byggmallens filer) antas rita sina barn en gång.
+    if (def === "outside") continue;
+    if (!def) return UNKNOWN;
+    const passed = childrenMultiplicity(site, def, level + 1, budget);
+    if (passed.kind !== "single") return passed;
+  }
+
+  const chain = own ? [own, ...enclosing] : enclosing;
+  let binding: Binding | undefined;
+  for (const item of structure.bindings) {
+    if (item.start > unit.start && item.start < pos && pos < item.end && (!binding || item.start > binding.start)) binding = item;
+  }
+  if (binding) {
+    const value = binding;
+    // Värdet ska vara JSX-elementet självt (`const x = <…>`, `= (<…>)`,
+    // `= a ? <…> : null`), inte en del av ett objekt, en array eller ett anrop.
+    const wrapped = chain.some((el) => el.start > value.start && el.wrap !== "jsx" && el.wrap !== "paren" && el.wrapOpen > value.start);
+    if (wrapped) return UNKNOWN;
+    const uses = structure.references.filter((ref) => ref.name === value.name && ref.kind === "ref" && ref.place !== "assign" &&
+      ref.index >= unit.start && ref.index < unit.end && !(ref.index > value.start && ref.index < value.end));
+    if (uses.length === 0) return UNKNOWN;
+    if (uses.some((ref) => inRegion(structure.repeatRegions, ref.index))) return several("list");
+    if (uses.length > 1) return several("component");
+    const use = uses[0]!;
+    if (use.place !== "child" && use.place !== "return") return UNKNOWN;
+    if (innermostFunction(structure, use.index) !== unit) return UNKNOWN;
+    return localRepetition(site, path, structure, use.index, unit, level + 1, budget);
+  }
+  if (chain.some((el) => (el.wrap === "call" || el.wrap === "array") && el.wrapOpen > unit.start)) return UNKNOWN;
+  return SINGLE;
+}
+
+function repetitionAt(
+  site: SiteIndex,
+  path: string,
+  index: number,
+  level: number,
+  seen: Set<string>,
+  budget: Budget = { steps: MAX_STEPS },
+): SourceRepetition {
   if (level > MAX_USAGE_DEPTH) return UNKNOWN;
   const structure = structureOf(path, site.files.get(path) ?? "");
   if (!structure) return UNKNOWN;
   if (inRegion(structure.repeatRegions, index)) return several("list");
 
   // Den innersta funktionen runt elementet bestämmer vem som ritar det.
-  let unit: FunctionRecord | undefined;
-  for (const fn of structure.functions) {
-    if (fn.start <= index && index < fn.end && (!unit || fn.start > unit.start)) unit = fn;
-  }
+  const unit = innermostFunction(structure, index);
   if (!unit) return UNKNOWN;
   if (unit.context === "repeat") return several("list");
+  const local = localRepetition(site, path, structure, index, unit, level, budget);
+  if (local.kind !== "single") return local;
   if (unit.context !== "named" || !unit.name) return UNKNOWN;
 
   const key = `${path}#${unit.start}`;
@@ -989,21 +1347,29 @@ function usagesOf(
   const base = path.slice(path.lastIndexOf("/") + 1).replace(/\.[^.]+$/, "");
   const dirPath = path.includes("/") ? path.slice(0, path.lastIndexOf("/")) : "";
   const needle = base === "index" ? dirPath.slice(dirPath.lastIndexOf("/") + 1) : base;
+  const pointsHere = (fromPath: string, spec: string) => {
+    const target = resolveImport(fromPath, spec, site.paths);
+    return target === path || (target === null && mayPointAt(spec, needle));
+  };
   for (const [otherPath, content] of site.files) {
-    if (otherPath === path || !SCRIPT_FILE_RE.test(otherPath)) continue;
+    if (otherPath === path) continue;
     // Billig sållning: en fil som importerar modulen nämner dess namn.
     if (needle && !content.includes(needle)) continue;
-    const other = structureOf(otherPath, content);
+    // En fil som läsaren inte förstår (`.mdx`), eller som inte går att läsa,
+    // kan ändå importera och rita komponenten.
+    const other = SCRIPT_FILE_RE.test(otherPath) ? structureOf(otherPath, content) : null;
     if (!other) {
-      // En fil som inte går att läsa kan ändå importera komponenten.
       for (const match of content.matchAll(LOOSE_IMPORT_RE)) {
-        if (resolveImport(otherPath, match[1]!, site.paths) === path) return "unknown";
+        if (pointsHere(otherPath, match[1]!)) return "unknown";
       }
       continue;
     }
-    if (other.indirectImports.some((spec) => resolveImport(otherPath, spec, site.paths) === path)) return "unknown";
+    if (other.indirectImports.some((spec) => pointsHere(otherPath, spec))) return "unknown";
     for (const record of other.imports) {
-      if (resolveImport(otherPath, record.spec, site.paths) !== path) continue;
+      const target = resolveImport(otherPath, record.spec, site.paths);
+      // Ett alias som inte går att lösa upp kan peka hit.
+      if (target === null && mayPointAt(record.spec, needle)) return "unknown";
+      if (target !== path) continue;
       if (record.namespaceLocal) return "unknown";
       const locals: string[] = [];
       if (isDefault && record.defaultLocal) locals.push(record.defaultLocal);

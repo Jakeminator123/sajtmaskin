@@ -607,3 +607,237 @@ describe("kortad text räknas bara vid bryggans tak", () => {
     allDenied(actions, DIFFERS);
   });
 });
+
+// Granskningen av #2184 (F1): ett JSX-värde i en variabel som ritas på två
+// ställen samtidigt bedömdes som ett. Formen är tagen ur ett riktigt bygge i
+// svepet (en kundportal): bokningsknappen i sidhuvudet ritas både i
+// desktopgrenen och i mobilgrenen, och tomläget i utrustningsregistret både i
+// tabellen och i kortlistan.
+const COMMAND_BAR = `"use client";
+
+import Link from "next/link";
+import { usePathname } from "next/navigation";
+import { CalendarPlus } from "lucide-react";
+import { Button } from "@/components/ui/button";
+
+export function CommandBar() {
+  const pathname = usePathname();
+  const booking = /\\/boka\\/?$/.test(pathname);
+  const bookingButton = (
+    <Button asChild className="h-10 gap-2.5 rounded-lg bg-primary px-4 text-[13px] font-medium text-primary-foreground">
+      <Link href="/boka" className="boka-lank"><CalendarPlus className="h-4 w-4" /> Boka service eller utbildning</Link>
+    </Button>
+  );
+
+  return (
+    <header className="relative z-20 shrink-0 border-b bg-card">
+      <div className="flex h-[68px] items-center justify-between gap-4 px-4">
+        <span aria-current="page" className="font-medium">{booking ? "Boka" : "Kontroller"}</span>
+        <div className="hidden sm:block">{bookingButton}</div>
+        <span className="rounded-full border bg-muted/50 px-2.5 py-1 text-[10px] font-medium sm:hidden">Förhandsvisning</span>
+      </div>
+      <div className="flex justify-end border-t px-4 py-2.5 sm:hidden">{bookingButton}</div>
+    </header>
+  );
+}
+`;
+
+const REGISTER = `"use client";
+
+import { useState } from "react";
+import { Table, TableBody, TableCell, TableRow } from "@/components/ui/table";
+
+const equipment = [{ id: "a1", name: "Brandsläckare, kontor" }];
+
+export function EquipmentRegister() {
+  const [query, setQuery] = useState("");
+  const filtered = equipment.filter((item) => item.name.includes(query));
+  const activeFilter = query.length > 0;
+  const clearFilters = () => setQuery("");
+
+  const empty = (
+    <div className="flex min-h-[227px] flex-col items-center justify-center px-5 py-7 text-center">
+      <h3 className="text-[17px] font-semibold tracking-[-0.025em]">
+        {activeFilter ? "Ingen matchande utrustning" : "Ingen utrustning registrerad"}
+      </h3>
+      {activeFilter && (
+        <button type="button" onClick={clearFilters} className="mt-3 rounded-sm text-xs font-semibold text-primary underline">
+          Återställ sökning och filter
+        </button>
+      )}
+    </div>
+  );
+
+  return (
+    <div className="space-y-6">
+      <div className="hidden md:block">
+        <Table>
+          <TableBody>
+            {filtered.length === 0 ? (
+              <TableRow><TableCell colSpan={4} className="p-0">{empty}</TableCell></TableRow>
+            ) : filtered.map((item) => (
+              <TableRow key={item.id}><TableCell>{item.name}</TableCell></TableRow>
+            ))}
+          </TableBody>
+        </Table>
+      </div>
+      <div className="md:hidden">
+        {filtered.length === 0 ? empty : filtered.map((item) => (
+          <article key={item.id} className="rounded-lg border p-4">{item.name}</article>
+        ))}
+      </div>
+    </div>
+  );
+}
+`;
+
+const PORTAL: FileNode[] = [
+  file("app/layout.tsx", `import { CommandBar } from "@/components/command-bar";\n\nexport default function RootLayout({ children }: { children: React.ReactNode }) {\n  return (\n    <html lang="sv">\n      <body>\n        <CommandBar />\n        {children}\n      </body>\n    </html>\n  );\n}\n`),
+  file("app/page.tsx", `import { EquipmentRegister } from "@/components/equipment-register";\n\nexport default function Page() {\n  return <main className="p-6"><EquipmentRegister /></main>;\n}\n`),
+  file("components/command-bar.tsx", COMMAND_BAR),
+  file("components/equipment-register.tsx", REGISTER),
+];
+
+describe("granskningen av #2184 (F1): ett JSX-värde i en variabel", () => {
+  it("bokningsknappen ritas i både desktop- och mobilgrenen: «Ta bort» och «Ändra texten» nekas", () => {
+    const at = sourceRepetitionAt(PORTAL as never, "components/command-bar.tsx", COMMAND_BAR.indexOf("<Link href=\"/boka\""));
+    expect(at).toEqual({ kind: "several", reason: "component" });
+    // `Button asChild` lägger sina klasser på länken: sidans `a` bär båda.
+    const className = "h-10 gap-2.5 rounded-lg bg-primary px-4 text-[13px] font-medium text-primary-foreground boka-lank";
+    const { location, actions, before } = menuFor(
+      { tag: "a", className, text: "Boka service eller utbildning" }, { childElementCount: 1 }, PORTAL);
+    expect(location?.filePath).toBe("components/command-bar.tsx");
+    // Felet: borttagningen var öppen och hade tagit bort knappen i båda grenarna.
+    expect(before.deleteElement.available).toBe(true);
+    allDenied(actions, REPETITION_REASONS.component);
+  });
+
+  it("tomläget ritas i tabellen och i kortlistan: återställningsknappen kan inte ändras eller tas bort", () => {
+    const { actions, before } = menuFor(
+      { tag: "button", className: "mt-3 rounded-sm text-xs font-semibold text-primary underline", text: "Återställ sökning och filter" },
+      {}, PORTAL);
+    expect(before.editText.available).toBe(true);
+    expect(before.deleteElement.available).toBe(true);
+    allDenied(actions, REPETITION_REASONS.component);
+    expect(sourceRepetitionAt(PORTAL as never, "components/equipment-register.tsx", REGISTER.indexOf("<h3")))
+      .toEqual({ kind: "several", reason: "component" });
+  });
+
+  it("samma komponenter utanför variabeln är fortfarande ett", () => {
+    expect(sourceRepetitionAt(PORTAL as never, "components/command-bar.tsx", COMMAND_BAR.indexOf("<span aria-current")))
+      .toEqual({ kind: "single" });
+    expect(sourceRepetitionAt(PORTAL as never, "components/equipment-register.tsx", REGISTER.indexOf("<div className=\"space-y-6\"")))
+      .toEqual({ kind: "single" });
+  });
+});
+
+describe("granskningen av #2184 (F5): upprepat som bedömdes som ensamt", () => {
+  const pageWith = (body: string, before = "") =>
+    `${before}export default function Home() {\n${body}\n}\n`;
+  const at = (files: FileNode[], path: string, needle: string) =>
+    sourceRepetitionAt(files as never, path, (files.find((node) => node.path === path)!.content ?? "").indexOf(needle));
+
+  it("en JSX-variabel som används två gånger, eller i en lista, ritas flera gånger", () => {
+    const twice = [file("app/page.tsx", pageWith("  const cta = <a className=\"cta\" href=\"/boka\">Boka</a>;\n  return <main><header>{cta}</header><footer>{cta}</footer></main>;"))];
+    expect(at(twice, "app/page.tsx", "<a className")).toEqual({ kind: "several", reason: "component" });
+    const inList = [file("app/page.tsx", pageWith("  const divider = <hr className=\"skiljare\" />;\n  return <main>{xs.map((x) => <div key={x}>{x}{divider}</div>)}</main>;", "const xs = [1, 2];\n"))];
+    expect(at(inList, "app/page.tsx", "<hr")).toEqual({ kind: "several", reason: "list" });
+  });
+
+  it("en JSX-variabel som används en gång följer användningen; går den inte att följa är den okänd", () => {
+    const once = (body: string, extra = "") => [file("app/page.tsx", pageWith(`  const heading = <h1 className="rubrik">Hej</h1>;\n${body}`, extra))];
+    expect(at(once("  return <main>{heading}</main>;"), "app/page.tsx", "<h1")).toEqual({ kind: "single" });
+    expect(at(once("  return <main>{open && heading}</main>;", "const open = true;\n"), "app/page.tsx", "<h1")).toEqual({ kind: "single" });
+    expect(at(once("  return heading;"), "app/page.tsx", "<h1")).toEqual({ kind: "single" });
+    // Används aldrig, skickas som attribut eller till en funktion.
+    expect(at(once("  return <main />;"), "app/page.tsx", "<h1")).toEqual({ kind: "unknown" });
+    expect(at(once("  return <Section title={heading} />;", "function Section({ title }) { return <section>{title}{title}</section>; }\n"), "app/page.tsx", "<h1"))
+      .toEqual({ kind: "unknown" });
+    expect(at(once("  return <main>{wrap(heading)}</main>;", "const wrap = (x) => x;\n"), "app/page.tsx", "<h1")).toEqual({ kind: "unknown" });
+    // Ett JSX-värde i ett objekt eller en array.
+    const inObject = [file("app/page.tsx", pageWith("  const parts = { icon: <span className=\"ikon\">★</span> };\n  return <main>{parts.icon}</main>;"))];
+    expect(at(inObject, "app/page.tsx", "<span")).toEqual({ kind: "unknown" });
+    const inArray = [file("app/page.tsx", pageWith("  const parts = [<span className=\"ikon\" key=\"a\">★</span>];\n  return <main>{parts}</main>;"))];
+    expect(at(inArray, "app/page.tsx", "<span")).toEqual({ kind: "unknown" });
+    // Tilldelad i en gren och använd på två ställen.
+    const assigned = [file("app/page.tsx", pageWith("  let badge = null;\n  if (xs.length) badge = <em className=\"ny\">Ny</em>;\n  return <main>{badge}<footer>{badge}</footer></main>;", "const xs = [1];\n"))];
+    expect(at(assigned, "app/page.tsx", "<em")).toEqual({ kind: "several", reason: "component" });
+  });
+
+  it("JSX som skickas direkt till ett anrop, eller som attribut till en komponent, är okänt", () => {
+    const call = [file("app/page.tsx", pageWith("  return <main>{wrap(<span className=\"x\">x</span>)}</main>;", "const wrap = (x) => x;\n"))];
+    expect(at(call, "app/page.tsx", "<span")).toEqual({ kind: "unknown" });
+    const prop = [file("app/page.tsx", pageWith("  return <Section title={<h2 className=\"t\">Rubrik</h2>}>Text</Section>;",
+      "function Section({ title, children }) { return <section>{title}{title}{children}</section>; }\n"))];
+    expect(at(prop, "app/page.tsx", "<h2")).toEqual({ kind: "unknown" });
+  });
+
+  it("en komponent som ritar sina barn två gånger (marquee) ritar barnet två gånger", () => {
+    const logo = "import { Marquee } from \"@/components/marquee\";\nexport default function Home() {\n  return <Marquee><img className=\"logga\" src=\"/logo.png\" alt=\"Logga\" /></Marquee>;\n}\n";
+    const withMarquee = (marquee: string) => [file("components/marquee.tsx", marquee), file("app/page.tsx", logo)];
+    expect(at(withMarquee("export function Marquee({ children }) {\n  return <div className=\"flex animate-marquee\">{children}{children}</div>;\n}\n"), "app/page.tsx", "<img"))
+      .toEqual({ kind: "several", reason: "component" });
+    expect(at(withMarquee("export function Marquee({ children }) {\n  return <div className=\"flex\">{[0, 1].map((k) => <span key={k}>{children}</span>)}</div>;\n}\n"), "app/page.tsx", "<img"))
+      .toEqual({ kind: "several", reason: "list" });
+    // En gång, via `{...props}`, eller genom en kontext: ett.
+    expect(at(withMarquee("export function Marquee({ children }: { children: React.ReactNode }) {\n  return <div className=\"flex\">{children}</div>;\n}\n"), "app/page.tsx", "<img"))
+      .toEqual({ kind: "single" });
+    expect(at(withMarquee("export function Marquee({ className, ...props }) {\n  return <div className={className} {...props} />;\n}\n"), "app/page.tsx", "<img"))
+      .toEqual({ kind: "single" });
+    expect(at(withMarquee("const Ctx = createContext(null);\nexport function Marquee({ children }) {\n  return <Ctx.Provider value={1}>{children}</Ctx.Provider>;\n}\n"), "app/page.tsx", "<img"))
+      .toEqual({ kind: "single" });
+    // Barnen skickas vidare till en funktion: okänt.
+    expect(at(withMarquee("export function Marquee({ children }) {\n  return <div>{renderSlot(children)}</div>;\n}\n"), "app/page.tsx", "<img"))
+      .toEqual({ kind: "unknown" });
+  });
+
+  it("en import utan @/ som träffar en fil i sajten (baseUrl) räknas; ett annat alias är okänt", () => {
+    const card = file("components/card.tsx", "export function Card() {\n  return <div className=\"kort\">x</div>;\n}\n");
+    const home = file("app/page.tsx", "import { Card } from \"@/components/card\";\nexport default function Home() { return <main><Card /></main>; }\n");
+    expect(at([card, home], "components/card.tsx", "<div")).toEqual({ kind: "single" });
+    const baseUrl = file("app/om/page.tsx", "import { Card } from \"components/card\";\nexport default function Om() { return <main><Card /></main>; }\n");
+    expect(at([card, home, baseUrl], "components/card.tsx", "<div")).toEqual({ kind: "several", reason: "component" });
+    const alias = file("app/om/page.tsx", "import { Card } from \"@components/card\";\nexport default function Om() { return <main><Card /></main>; }\n");
+    expect(at([card, home, alias], "components/card.tsx", "<div")).toEqual({ kind: "unknown" });
+  });
+
+  it("en fil som läsaren inte förstår (.mdx) och som importerar komponenten gör den okänd", () => {
+    const note = file("components/note.tsx", "export function Note() {\n  return <aside className=\"notis\">obs</aside>;\n}\n");
+    const home = file("app/page.tsx", "import { Note } from \"@/components/note\";\nexport default function Home() { return <main><Note /></main>; }\n");
+    expect(at([note, home], "components/note.tsx", "<aside")).toEqual({ kind: "single" });
+    const mdx = file("app/blogg/page.mdx", "import { Note } from \"@/components/note\";\n\n# Blogg\n\n<Note />\n");
+    expect(at([note, home, mdx], "components/note.tsx", "<aside")).toEqual({ kind: "unknown" });
+  });
+});
+
+// Granskningen av #2184 (F2): luckor som mutationer visade.
+describe("granskningen av #2184 (F2): dynamiska adresser och exporterade const-komponenter", () => {
+  it("catch-all, valfri catch-all och andra parameternamn är dynamiska adresser (M7)", () => {
+    for (const path of ["app/blogg/[...slug]/page.tsx", "app/[[...slug]]/page.tsx", "app/produkter/[productId]/page.tsx"]) {
+      const content = "export default function Page() {\n  return <h1 className=\"rubrik\">Produkt</h1>;\n}\n";
+      expect(sourceRepetitionAt([file(path, content)] as never, path, content.indexOf("<h1")), path)
+        .toEqual({ kind: "several", reason: "page" });
+    }
+  });
+
+  it("en exporterad const-komponent följs till filerna som använder den (M15)", () => {
+    const hero = "export const Hero = () => {\n  return <h1 className=\"rubrik\">Välkommen</h1>;\n};\n";
+    const files = [file("components/hero.tsx", hero),
+      file("app/page.tsx", "import { Hero } from \"@/components/hero\";\nexport default function Home() { return <main><Hero /><Hero /></main>; }\n")];
+    expect(sourceRepetitionAt(files as never, "components/hero.tsx", hero.indexOf("<h1"))).toEqual({ kind: "several", reason: "component" });
+  });
+});
+
+// Buggranskning 1 av 2 på #2184: entiteter som jämförelsen inte avkodar nekade
+// alla tre åtgärderna (på preview bara textändringen).
+describe("en entitet i källans text pekar inte ut ett annat element", () => {
+  it("«&copy;» och «&rsquo;»: borttagningen står öppen, textändringen nekas som förut", () => {
+    for (const [source, shown] of [["&copy; 2026 Exempel AB", "© 2026 Exempel AB"], ["Don&rsquo;t miss", "Don’t miss"]] as const) {
+      const content = `export default function Page() {\n  return <p className="fot">${source}</p>;\n}\n`;
+      const files = [file("app/page.tsx", content)];
+      const { actions } = menuFor({ tag: "p", className: "fot", text: shown }, { ownText: shown }, files);
+      expect(actions.deleteElement.available, source).toBe(true);
+      expect(actions.editText).toEqual({ available: false, reason: "Texten på skärmen ser inte likadan ut som i koden." });
+    }
+  });
+});
