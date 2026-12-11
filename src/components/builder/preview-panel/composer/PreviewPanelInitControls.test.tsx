@@ -1,15 +1,18 @@
 import { useState } from "react";
-import { fireEvent, render, screen, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { PreviewPanelInitControls } from "./PreviewPanelInitControls";
 import { parseChatRequestMeta } from "@/lib/api/engine/chats/parse-chat-request-meta";
 import {
+  autoPageCountHelpText,
   buildInitBuildChoicesInstructions,
   buildInitBuildChoicesMeta,
   getCurrentInitBuildChoices,
   resetInitBuildChoices,
+  setCurrentInitBuildChoices,
 } from "@/lib/builder/init-build-choices";
+import { DEFAULT_FIRST_BUILD_PAGE_COUNT } from "@/lib/gen/route-plan/page-ceiling";
 import { DESIGN_LOOKS, DESIGN_LOOK_IDS } from "@/lib/builder/design-looks";
 import {
   THEME_CLUSTERS,
@@ -337,6 +340,16 @@ describe("PreviewPanelInitControls — Fler byggval", () => {
     expect(getCurrentInitBuildChoices().style).toBe("bold");
     fireEvent.click(within(row).getByRole("radio", { name: "Redaktionell" }));
     expect(getCurrentInitBuildChoices().style).toBe("editorial");
+  });
+
+  it("säger vad Auto under Antal sidor betyder, och bara när Auto är valt (BEVIS-F1)", () => {
+    render(<ControlledControls />);
+    openMoreChoices();
+    const help = autoPageCountHelpText();
+    expect(help).toContain(DEFAULT_FIRST_BUILD_PAGE_COUNT === 1 ? "börjar med en sida" : `börjar med ${DEFAULT_FIRST_BUILD_PAGE_COUNT} sidor`);
+    expect(screen.getByText(help)).toBeTruthy();
+    act(() => setCurrentInitBuildChoices({ ...getCurrentInitBuildChoices(), pageCount: 2 }));
+    expect(screen.queryByText(help)).toBeNull();
   });
 
   it("håller Hemsida eller app på första nivån när beskrivningen är oklar", () => {
