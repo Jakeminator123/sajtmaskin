@@ -528,7 +528,7 @@ describe("prepareCredits account-bound free generation", () => {
 
 describe("H03: startkrav, negativt saldo och gratisnivåer", () => {
   it("gates a build on the start requirement while the fixed charge stays the action price", async () => {
-    getCurrentUser.mockResolvedValue(account({ diamonds: 59, free_generation_available: false }));
+    getCurrentUser.mockResolvedValue(account({ diamonds: 124, free_generation_available: false }));
     const short = await prepareCredits(new Request("https://example.test"), "prompt.create", {
       modelId: "premium",
     });
@@ -537,13 +537,13 @@ describe("H03: startkrav, negativt saldo och gratisnivåer", () => {
       expect(short.response.status).toBe(402);
       await expect(short.response.json()).resolves.toMatchObject({
         insufficientCredits: true,
-        required: 60,
-        current: 59,
-        error: expect.stringContaining("minst 60 credits"),
+        required: 125,
+        current: 124,
+        error: expect.stringContaining("minst 125 credits"),
       });
     }
 
-    getCurrentUser.mockResolvedValue(account({ diamonds: 60, free_generation_available: false }));
+    getCurrentUser.mockResolvedValue(account({ diamonds: 125, free_generation_available: false }));
     const enough = await prepareCredits(new Request("https://example.test"), "prompt.create", {
       modelId: "premium",
     });
@@ -563,7 +563,7 @@ describe("H03: startkrav, negativt saldo och gratisnivåer", () => {
   });
 
   it("H20: charges under a key given at commit, without that key ever passing the gate", async () => {
-    getCurrentUser.mockResolvedValue(account({ diamonds: 60, free_generation_available: false }));
+    getCurrentUser.mockResolvedValue(account({ diamonds: 70, free_generation_available: false }));
     const check = await prepareCredits(new Request("https://example.test"), "prompt.refine", { modelId: "premium" });
     expect(check.ok).toBe(true);
     if (!check.ok) return;

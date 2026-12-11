@@ -39,8 +39,10 @@ export type PricingContext = {
 // Ett bygge som ger en version debiteras i stället på uppmätta tokens vid
 // avräkningen och kräver minst `GENERATION_START_CREDITS` i saldo.
 // Extra hög och Super: ungefär halva det övre typiska värdet i
-// `TYPICAL_GENERATION_CREDITS`, avrundat till närmaste 5 (samma kvot som Låg,
-// Mellan och Extra hög på Astra max hade, 0,47-0,52).
+// `TYPICAL_GENERATION_CREDITS` som det var räknat på standardpris före
+// 2026-12-11, avrundat till närmaste 5 (samma kvot som Låg, Mellan och Extra
+// hög på Astra max hade, 0,47-0,52). De fasta priserna ändrades inte när
+// avräkningen gick över till serverad nivå.
 const PROMPT_CREATE_COSTS: Record<ModelTier, number> = {
   premium: 10,
   pro: 7,
@@ -78,32 +80,35 @@ export const GENERATION_OVERDRAFT_CREDITS = 10;
  * 10 credits under det övre värdet i {@link TYPICAL_GENERATION_CREDITS}.
  * `typical-generation-cost.test.ts` låser det. Startkravet är aldrig lägre än
  * åtgärdens fasta pris, så ett adminsatt högre pris höjer också startkravet.
- * Hög och Extra hög: övre typiska värdet minus övertrasseringen, avrundat uppåt
- * till närmaste 5. Super (ägarbeslut 2026-12-08): samma regel räknad på det
- * övre värdets tokenprofil helt utan cacheträffar, 130 − 10 → 120 för bygge och
- * 88 − 10 → 80 för ändring; testet räknar om båda.
+ * Låg, Mellan, Hög och Extra hög · Astra: övre typiska värdet minus
+ * övertrasseringen, avrundat uppåt till närmaste 5, räknat på Fast-pris sedan
+ * avräkningen tar betalt för serverad nivå (ägarbeslut 2026-12-11; före dess
+ * Låg 10/6, Mellan 12/8, Hög 60/30 och Extra hög 75/40). Super (ägarbeslut
+ * 2026-12-08): samma regel räknad på det övre värdets tokenprofil helt utan
+ * cacheträffar, 130 − 10 → 120 för bygge och 88 − 10 → 80 för ändring; testet
+ * räknar om båda. Claude-nivåerna har ingen OpenAI-nivå och är oförändrade.
  */
 export const GENERATION_START_CREDITS: {
   promptCreate: Record<ModelTier, number>;
   promptRefine: Record<ModelTier, number>;
 } = {
   promptCreate: {
-    premium: 60,
-    pro: 10,
-    max: 12,
-    codex: 12,
+    premium: 125,
+    pro: 20,
+    max: 35,
+    codex: 35,
     anthropic: 45,
-    ultra: 75,
+    ultra: 160,
     "ultra-opus": 35,
     super: 120,
   },
   promptRefine: {
-    premium: 30,
-    pro: 6,
-    max: 8,
-    codex: 8,
+    premium: 70,
+    pro: 15,
+    max: 15,
+    codex: 15,
     anthropic: 25,
-    ultra: 40,
+    ultra: 90,
     "ultra-opus": 15,
     super: 80,
   },
@@ -113,7 +118,9 @@ export type TypicalCreditRange = { low: number; high: number };
 
 /**
  * Typisk slutkostnad i credits per nivå vid 1 kr per credit, påslag 2 och
- * USD/SEK 10,50. Räknad med tarifferna i `config/ai_models/pricing.json` och
+ * USD/SEK 10,50. Räknad med tarifferna i `config/ai_models/pricing.json` på
+ * den OpenAI-nivå byggets arbetslaster går på i preview och produktion (Fast),
+ * samma pris som avräkningen tar sedan ägarbeslutet 2026-12-11, och
  * tokenprofilerna i `typical-generation-cost.ts` (ett test kräver att talen
  * stämmer). Det är en uppskattning, inte ett tak: avräkningen följer uppmätta tokens.
  */
@@ -122,22 +129,22 @@ export const TYPICAL_GENERATION_CREDITS: {
   promptRefine: Record<ModelTier, TypicalCreditRange>;
 } = {
   promptCreate: {
-    premium: { low: 30, high: 67 },
-    pro: { low: 9, high: 15 },
-    max: { low: 10, high: 21 },
-    codex: { low: 10, high: 21 },
+    premium: { low: 60, high: 134 },
+    pro: { low: 18, high: 30 },
+    max: { low: 20, high: 42 },
+    codex: { low: 20, high: 42 },
     anthropic: { low: 20, high: 42 },
-    ultra: { low: 39, high: 84 },
+    ultra: { low: 77, high: 168 },
     "ultra-opus": { low: 20, high: 42 },
     super: { low: 47, high: 102 },
   },
   promptRefine: {
-    premium: { low: 18, high: 39 },
-    pro: { low: 6, high: 11 },
-    max: { low: 6, high: 13 },
-    codex: { low: 6, high: 13 },
+    premium: { low: 35, high: 77 },
+    pro: { low: 11, high: 21 },
+    max: { low: 11, high: 25 },
+    codex: { low: 11, high: 25 },
     anthropic: { low: 11, high: 25 },
-    ultra: { low: 22, high: 49 },
+    ultra: { low: 44, high: 98 },
     "ultra-opus": { low: 11, high: 25 },
     super: { low: 26, high: 57 },
   },

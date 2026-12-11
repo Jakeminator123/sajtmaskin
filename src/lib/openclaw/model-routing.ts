@@ -95,7 +95,7 @@ const FAST_BALANCED_REASONS: ReadonlySet<string> = new Set(["manifest_context"])
  * automatically), on a round with a lookup (files, web, register, domain,
  * block source) or on a turn with an attachment, with or without powers
  * (#2112 F2). Only the tier changes: the route and its model stay as chosen.
- * Fast costs twice the standard price the customer markup is built on.
+ * Fast costs about twice the standard price.
  */
 export function openClawRouteAllowsFast(
   route: OpenClawModelRoute,

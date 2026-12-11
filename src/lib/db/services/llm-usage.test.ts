@@ -35,11 +35,133 @@ vi.mock("@/lib/db/client", () => ({
 vi.mock("./shared", () => ({ assertDbConfigured: vi.fn() }));
 
 import {
+  calculateCustomerCharge,
+  DEFAULT_MARKUP_BASIS_POINTS,
+  DEFAULT_SEK_PER_CREDIT_ORE,
+  DEFAULT_USD_TO_SEK_ORE,
+  MODEL_PRICE_VERSION,
+  SERVED_TIER_PRICE_VERSION,
+} from "@/lib/billing/model-cost";
+import { TYPICAL_GENERATION_CREDITS } from "@/lib/credits/pricing";
+import {
+  estimateGenerationCredits,
+  TYPICAL_GENERATION_USAGE,
+  TYPICAL_TIER_MODELS,
+  typicalBucketServiceTier,
+} from "@/lib/credits/typical-generation-cost";
+import { buildLlmUsageRecord, type RecordLlmUsageInput } from "@/lib/observability/llm-usage";
+import { buildGenerationQuote } from "./generation-billing";
+import {
   attachVersionToUnassignedLlmUsage,
   createLlmUsageRecord,
   hasRecordedBriefUsageClaim,
   sumChatImageCostMicroUsd,
 } from "./llm-usage";
+
+/** Writes a call the way `recordLlmUsageAsync` does and returns the row it inserted. */
+async function recordedRow(input: RecordLlmUsageInput) {
+  const record = buildLlmUsageRecord(input);
+  if (!record) throw new Error("buildLlmUsageRecord returned no row");
+  await createLlmUsageRecord(record);
+  return { ...insertedValues.value, created_at: new Date("2026-12-11T15:00:00.000Z") };
+}
+
+/** What settlement draws for a version with these rows, at the default settings (X2, 10,50, 1 kr). */
+function customerCharge(rows: unknown[]) {
+  const quote = buildGenerationQuote(rows as never);
+  return calculateCustomerCharge({
+    providerCostMicroUsd: quote.providerCostMicroUsd,
+    usdToSekOre: DEFAULT_USD_TO_SEK_ORE,
+    markupBasisPoints: DEFAULT_MARKUP_BASIS_POINTS,
+    sekPerCreditOre: DEFAULT_SEK_PER_CREDIT_ORE,
+  });
+}
+
+describe("createLlmUsageRecord: the cost is frozen at the tier OpenAI served (ägarbeslut 2026-12-11)", () => {
+  // gpt-6.2-astra, 100k in + 10k out: standard $8/$40 = $1.20, Fast $16/$80 = $2.40.
+  const usage = { inputTokens: 100_000, outputTokens: 10_000 };
+
+  it("freezes a Fast call at the Fast price and says so", async () => {
+    await createLlmUsageRecord({ phase: "codegen", model: "gpt-6.2-astra", priceTier: "priority", ...usage });
+    expect(insertedValues.value).toMatchObject({
+      cost_microusd: 2_400_000,
+      pricing_version: SERVED_TIER_PRICE_VERSION,
+      cost_breakdown: expect.objectContaining({
+        priceTier: "priority",
+        priceVersion: SERVED_TIER_PRICE_VERSION,
+        rates: expect.objectContaining({ input: 16, output: 80 }),
+      }),
+    });
+    expect(insertedValues.value).not.toHaveProperty("priceTier");
+  });
+
+  it("freezes a standard call at the standard price, as before", async () => {
+    await createLlmUsageRecord({ phase: "codegen", model: "gpt-6.2-astra", priceTier: "standard", ...usage });
+    expect(insertedValues.value).toMatchObject({
+      cost_microusd: 1_200_000,
+      pricing_version: SERVED_TIER_PRICE_VERSION,
+      cost_breakdown: expect.objectContaining({ priceTier: "standard" }),
+    });
+    await createLlmUsageRecord({ phase: "codegen", model: "gpt-6.2-astra", ...usage });
+    expect(insertedValues.value).toMatchObject({ cost_microusd: 1_200_000, pricing_version: MODEL_PRICE_VERSION });
+    expect(insertedValues.value?.cost_breakdown).not.toHaveProperty("priceTier");
+  });
+
+  it("keeps a cost the caller already knows and a tier without rates at standard", async () => {
+    await createLlmUsageRecord({ phase: "image", model: "gpt-6.2-astra", priceTier: "priority", costMicroUsd: 7, ...usage });
+    expect(insertedValues.value).toMatchObject({ cost_microusd: 7, pricing_version: MODEL_PRICE_VERSION });
+    // GPT-6.1 Sol has no Fast rates in pricing.json.
+    await createLlmUsageRecord({ phase: "codegen", model: "gpt-6.1-sol", priceTier: "priority", ...usage });
+    expect(insertedValues.value).toMatchObject({ cost_microusd: 300_000, pricing_version: MODEL_PRICE_VERSION });
+  });
+
+  it("draws the markup times what OpenAI charged for a Fast call from the customer", async () => {
+    const fast = await recordedRow({
+      phase: "codegen", model: "gpt-6.2-astra", usage, versionId: "ver_1", chatId: "chat_1",
+      providerMetadata: { openai: { serviceTier: "priority" } },
+    });
+    // The frozen cost equals our cost at the served tier in meta, so the admin's
+    // served-tier delta is 0 for a new row and nothing is counted twice.
+    expect(fast.meta).toMatchObject({ priceTier: "priority", tierCostMicroUsd: fast.cost_microusd });
+    const charge = customerCharge([fast]);
+    // $2.40 × 10,50 = 25,20 kr; X2 = 50,40 kr; 51 credits at 1 kr each.
+    expect(charge).toEqual({ providerCostOre: 2_520, billableOre: 5_040, credits: 51 });
+    expect(charge.billableOre).toBe((charge.providerCostOre * DEFAULT_MARKUP_BASIS_POINTS) / 10_000);
+    const standard = await recordedRow({
+      phase: "codegen", model: "gpt-6.2-astra", usage, versionId: "ver_1", chatId: "chat_1",
+      providerMetadata: { openai: { serviceTier: "default" } },
+    });
+    expect(customerCharge([standard])).toEqual({ providerCostOre: 1_260, billableOre: 2_520, credits: 26 });
+  });
+
+  it.each(["max", "premium"] as const)(
+    "shows the same typical %s credits before a build as settlement draws for that profile",
+    async (tier) => {
+      for (const bound of ["low", "high"] as const) {
+        const profile = TYPICAL_GENERATION_USAGE.promptCreate[tier][bound];
+        const rows = [];
+        for (const bucket of ["build", "support"] as const) {
+          rows.push(await recordedRow({
+            phase: bucket === "build" ? "codegen" : "verifier",
+            model: TYPICAL_TIER_MODELS[tier][bucket],
+            usage: profile[bucket],
+            versionId: "ver_1",
+            chatId: "chat_1",
+            // OpenAI answers with the tier it served; Fast is reported as `priority`.
+            providerMetadata: { openai: { serviceTier: typicalBucketServiceTier(bucket) } },
+          }));
+        }
+        const drawn = customerCharge(rows).credits;
+        expect({ tier, bound, drawn }).toEqual({
+          tier,
+          bound,
+          drawn: TYPICAL_GENERATION_CREDITS.promptCreate[tier][bound],
+        });
+        expect(drawn).toBe(estimateGenerationCredits(tier, profile));
+      }
+    },
+  );
+});
 
 describe("createLlmUsageRecord (H23)", () => {
   const usage = { inputTokens: 10_000, outputTokens: 1_000 };
