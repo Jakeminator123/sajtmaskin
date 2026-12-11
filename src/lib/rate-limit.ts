@@ -1,6 +1,13 @@
 import { Ratelimit } from "@upstash/ratelimit";
 import { Redis } from "@upstash/redis";
 import { REDIS_KEY_PREFIX } from "./config";
+import {
+  noteRedisFailure,
+  REDIS_QUOTA_BREAKER_MS,
+  redisBreakerOpen,
+  redisFailureReason,
+  shouldLogRedisFailure,
+} from "./redis-quota-breaker";
 
 const _resolvedRestUrl = process.env.UPSTASH_REDIS_REST_URL || process.env.KV_REST_API_URL || "";
 const _resolvedRestToken =
@@ -352,14 +359,41 @@ export async function consumeRateLimit(
       if (failClosed && isProductionRuntime()) return "unavailable";
       return checkRateLimit(clientId, endpoint, limits).allowed ? "allowed" : "limited";
     }
+    // After a quota error Upstash refuses every command: answer as for a failure.
+    if (redisBreakerOpen("rest")) return storageTrouble;
     const { success, reason } = await limiter.limiter.limit(clientId);
     if (reason === "timeout") return storageTrouble;
     return success ? "allowed" : "limited";
   } catch (error) {
-    console.error(`[RateLimit] Quota check failed for ${endpoint}:`, error);
+    noteRedisFailure("rest", error);
+    if (shouldLogRedisFailure("ratelimit:quota")) {
+      console.error(`[RateLimit] Quota check failed for ${endpoint}:`, redisFailureReason(error));
+    }
     return storageTrouble;
   }
 }
+
+function logDegradedRateLimit(endpoint: string, error: unknown): void {
+  if (!shouldLogRedisFailure("ratelimit:degraded")) return;
+  console.warn(
+    `[RateLimit] Distributed limiter unavailable (${endpoint}); counting per instance in memory for at least ${REDIS_QUOTA_BREAKER_MS / 1000} s: ${redisFailureReason(error)}`,
+  );
+}
+
+function rateLimitUnavailable(endpoint: string, error: unknown, mode: string): Response {
+  if (shouldLogRedisFailure("ratelimit:closed")) {
+    console.error(`[RateLimit] Distributed limiter failed for ${endpoint}:`, redisFailureReason(error));
+  }
+  return new Response(JSON.stringify({ error: "Rate limiting is temporarily unavailable" }), {
+    status: 503,
+    headers: {
+      "Content-Type": "application/json",
+      "X-RateLimit-Mode": mode,
+    },
+  });
+}
+
+const BREAKER_OPEN = new Error("Skipped: Upstash request quota was exceeded moments ago");
 
 function createRateLimitHeaders(result: {
   remaining: number;
@@ -371,6 +405,15 @@ function createRateLimitHeaders(result: {
   };
 }
 
+/**
+ * Run `handler` inside the endpoint's bucket. When the shared counter cannot be
+ * asked (the client cannot be built, Upstash fails, or its request quota was
+ * exceeded moments ago), a limiter with `failClosedOnTimeout` answers 503, as
+ * before. Every other limiter counts in this instance's memory instead (the
+ * counter local development uses) and marks the answer
+ * `X-RateLimit-Mode: degraded`: weaker across instances, never unlimited, and
+ * never a 500. A timeout still admits unless `failClosedOnTimeout` is set.
+ */
 export async function withRateLimit(
   request: Request,
   endpoint: string,
@@ -387,54 +430,49 @@ export async function withRateLimit(
   const clientId = resourceId ? `resource:${resourceId}` : getClientId(request, options);
   const limits = RATE_LIMITS[endpoint] || RATE_LIMITS["default"];
   let limiter: ReturnType<typeof getLimiter>;
+  let storageError: unknown = null;
   try {
     limiter = getLimiter(endpoint, limits, options?.failClosedOnTimeout ? 2_000 : undefined);
   } catch (error) {
-    if (!options?.failClosedOnTimeout) throw error;
-    console.error(`[RateLimit] Failed to configure distributed limiter for ${endpoint}:`, error);
-    return new Response(JSON.stringify({ error: "Rate limiting is temporarily unavailable" }), {
-      status: 503,
-      headers: {
-        "Content-Type": "application/json",
-        "X-RateLimit-Mode": "unavailable",
-      },
-    });
+    if (options?.failClosedOnTimeout) return rateLimitUnavailable(endpoint, error, "unavailable");
+    limiter = { mode: "memory" };
+    storageError = error;
   }
-  const rateLimitMode = limiter.mode;
+  let rateLimitMode: string = limiter.mode;
 
-  let result: { allowed: boolean; remaining: number; resetAt: number };
+  let result: { allowed: boolean; remaining: number; resetAt: number } | null = null;
 
   if (limiter.mode === "upstash") {
-    let distributedResult: Awaited<ReturnType<Ratelimit["limit"]>>;
-    try {
-      distributedResult = await limiter.limiter.limit(clientId);
-    } catch (error) {
-      if (!options?.failClosedOnTimeout) throw error;
-      console.error(`[RateLimit] Distributed limiter failed for ${endpoint}:`, error);
-      return new Response(JSON.stringify({ error: "Rate limiting is temporarily unavailable" }), {
-        status: 503,
-        headers: {
-          "Content-Type": "application/json",
-          "X-RateLimit-Mode": rateLimitMode,
-        },
-      });
+    let distributedResult: Awaited<ReturnType<Ratelimit["limit"]>> | null = null;
+    if (redisBreakerOpen("rest")) {
+      storageError = BREAKER_OPEN;
+    } else {
+      try {
+        distributedResult = await limiter.limiter.limit(clientId);
+      } catch (error) {
+        noteRedisFailure("rest", error);
+        storageError = error;
+      }
     }
-
-    const { success, remaining, reset, reason } = distributedResult;
-    if (reason === "timeout" && options?.failClosedOnTimeout) {
-      return new Response(JSON.stringify({ error: "Rate limiting is temporarily unavailable" }), {
-        status: 503,
-        headers: {
-          "Content-Type": "application/json",
-          "X-RateLimit-Mode": rateLimitMode,
-        },
-      });
+    if (distributedResult) {
+      const { success, remaining, reset, reason } = distributedResult;
+      if (reason === "timeout" && options?.failClosedOnTimeout) {
+        return new Response(JSON.stringify({ error: "Rate limiting is temporarily unavailable" }), {
+          status: 503,
+          headers: {
+            "Content-Type": "application/json",
+            "X-RateLimit-Mode": rateLimitMode,
+          },
+        });
+      }
+      result = {
+        allowed: success,
+        remaining: Math.max(0, Number(remaining ?? 0)),
+        resetAt: typeof reset === "number" ? reset : Date.now() + limits.windowMs,
+      };
+    } else if (options?.failClosedOnTimeout) {
+      return rateLimitUnavailable(endpoint, storageError, rateLimitMode);
     }
-    result = {
-      allowed: success,
-      remaining: Math.max(0, Number(remaining ?? 0)),
-      resetAt: typeof reset === "number" ? reset : Date.now() + limits.windowMs,
-    };
   } else if (limiter.mode === "unconfigured") {
     return new Response(
       JSON.stringify({
@@ -448,7 +486,15 @@ export async function withRateLimit(
         },
       },
     );
-  } else {
+  }
+
+  if (!result) {
+    // Memory mode, or the shared counter failed for a limiter that admits on
+    // storage trouble: this instance's counter decides.
+    if (storageError !== null) {
+      logDegradedRateLimit(endpoint, storageError);
+      rateLimitMode = "degraded";
+    }
     result = checkRateLimit(clientId, endpoint, limits);
   }
 

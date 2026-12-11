@@ -12,6 +12,8 @@ const { fakeStore, redisControl, redisStub } = vi.hoisted(() => {
     deleteEntered: null as (() => void) | null,
     releaseDelete: null as Promise<void> | null,
     evalError: null as Error | null,
+    getError: null as Error | null,
+    getCalls: 0,
   };
   const maybeBlockWrite = async (raw: string | undefined) => {
     if (!raw || (!redisControl.blockedLifecycleToken && !redisControl.blockedVersionId)) return;
@@ -27,7 +29,11 @@ const { fakeStore, redisControl, redisStub } = vi.hoisted(() => {
     fakeStore,
     redisControl,
     redisStub: {
-      get: async (k: string) => fakeStore.get(k) ?? null,
+      get: async (k: string) => {
+        redisControl.getCalls += 1;
+        if (redisControl.getError) throw redisControl.getError;
+        return fakeStore.get(k) ?? null;
+      },
       setex: async (k: string, _ttl: number, v: string) => {
         await maybeBlockWrite(v);
         fakeStore.set(k, v);
@@ -76,12 +82,18 @@ vi.mock("@/lib/data/redis", () => ({
 import {
   clearPreviewSessionAsync,
   getActivePreviewSessionAsync,
+  PreviewSessionStoreUnavailableError,
   resetPreviewSessionStoreForTests,
   touchPreviewSessionAsync,
 } from "./session-store";
+import { REDIS_QUOTA_BREAKER_MS, resetRedisQuotaBreakerForTests } from "@/lib/redis-quota-breaker";
 
 afterEach(() => {
   resetPreviewSessionStoreForTests();
+  resetRedisQuotaBreakerForTests();
+  vi.restoreAllMocks();
+  redisControl.getError = null;
+  redisControl.getCalls = 0;
   fakeStore.clear();
   redisControl.blockedLifecycleToken = null;
   redisControl.blockedVersionId = null;
@@ -91,6 +103,37 @@ afterEach(() => {
   redisControl.deleteEntered = null;
   redisControl.releaseDelete = null;
   redisControl.evalError = null;
+});
+
+describe("preview-session-store when Redis cannot be read (REDISTÅL)", () => {
+  it("answers no session by default, and store-unavailable with strictStore", async () => {
+    redisControl.getError = new Error("ECONNRESET");
+    vi.spyOn(console, "warn").mockImplementation(() => undefined);
+
+    expect(await getActivePreviewSessionAsync("c-down")).toBeNull();
+    await expect(getActivePreviewSessionAsync("c-down", { strictStore: true }))
+      .rejects.toBeInstanceOf(PreviewSessionStoreUnavailableError);
+  });
+
+  it("skips Redis for the breaker window after the quota error", async () => {
+    const now = vi.spyOn(Date, "now").mockReturnValue(5_000_000);
+    redisControl.getError = new Error("ERR max requests limit exceeded. Limit: 500000, Usage: 500000");
+
+    await expect(getActivePreviewSessionAsync("c-quota", { strictStore: true }))
+      .rejects.toBeInstanceOf(PreviewSessionStoreUnavailableError);
+    expect(redisControl.getCalls).toBe(1);
+
+    // Open: neither kind of read asks Redis, and each answers as for a failure.
+    expect(await getActivePreviewSessionAsync("c-quota")).toBeNull();
+    await expect(getActivePreviewSessionAsync("c-quota", { strictStore: true }))
+      .rejects.toBeInstanceOf(PreviewSessionStoreUnavailableError);
+    expect(redisControl.getCalls).toBe(1);
+
+    redisControl.getError = null;
+    now.mockReturnValue(5_000_000 + REDIS_QUOTA_BREAKER_MS + 1);
+    expect(await getActivePreviewSessionAsync("c-quota", { strictStore: true })).toBeNull();
+    expect(redisControl.getCalls).toBeGreaterThan(1);
+  });
 });
 
 describe("preview-session-store async + Redis", () => {

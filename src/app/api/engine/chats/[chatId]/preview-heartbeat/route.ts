@@ -4,8 +4,10 @@ import { withRateLimit } from "@/lib/rate-limit";
 import { getEngineChatByIdForRequest } from "@/lib/tenant";
 import {
   getActivePreviewSessionAsync,
+  PreviewSessionStoreUnavailableError,
   touchPreviewSessionAsync,
 } from "@/lib/gen/preview/session-store";
+import { noteRedisFailure } from "@/lib/redis-quota-breaker";
 import { logPreviewLifecycleTelemetry } from "@/lib/gen/preview/lifecycle-telemetry";
 import { isTier2PreviewConfigured } from "@/lib/gen/preview/tier2-config";
 import { tryResumeTier2Runtime } from "@/lib/gen/preview/tier2-resume";
@@ -23,6 +25,26 @@ const bodySchema = z.object({
 });
 
 const MAX_PREVIEW_RESOURCE_ID_CHARS = 200;
+
+/**
+ * The session store (Redis) could not be read or written. The preview itself
+ * lives on: the iframe talks to the host directly, and the host's own idle
+ * timers are unchanged. So this is not `no_session`, which makes the builder
+ * restart a working preview, and not a 500. The client ignores this reason.
+ */
+function sessionStoreUnavailable(chatId: string, viewerId: string): Response {
+  logPreviewLifecycleTelemetry({
+    kind: "heartbeat",
+    ok: false,
+    chatId,
+    reason: "session_store_unavailable",
+    viewerId,
+  });
+  return NextResponse.json(
+    { ok: false, reason: "session_store_unavailable" } satisfies PreviewHeartbeatApiJson,
+    { status: 503, headers: { "Retry-After": "60" } },
+  );
+}
 
 export async function POST(req: Request, ctx: { params: Promise<{ chatId: string }> }) {
   return withRateLimit(req, "preview-session:heartbeat", async () => {
@@ -63,7 +85,15 @@ export async function POST(req: Request, ctx: { params: Promise<{ chatId: string
       }
 
       const { versionId, previewSessionId, viewerId } = parsed.data;
-      const session = await getActivePreviewSessionAsync(chatId);
+      let session: Awaited<ReturnType<typeof getActivePreviewSessionAsync>>;
+      try {
+        session = await getActivePreviewSessionAsync(chatId, { strictStore: true });
+      } catch (err) {
+        if (err instanceof PreviewSessionStoreUnavailableError) {
+          return sessionStoreUnavailable(chatId, viewerId);
+        }
+        throw err;
+      }
 
       if (!session) {
         logPreviewLifecycleTelemetry({
@@ -87,15 +117,21 @@ export async function POST(req: Request, ctx: { params: Promise<{ chatId: string
         return NextResponse.json({ ok: false, reason: "session_mismatch" } satisfies PreviewHeartbeatApiJson);
       }
 
-      await touchPreviewSessionAsync({
-        chatId,
-        previewSessionId: session.previewSessionId,
-        previewUrl: session.previewUrl,
-        versionId: session.versionId,
-        lifecycleToken: session.lifecycleToken,
-        mutationRevision: session.mutationRevision,
-        writeIntent: "refresh",
-      });
+      try {
+        await touchPreviewSessionAsync({
+          chatId,
+          previewSessionId: session.previewSessionId,
+          previewUrl: session.previewUrl,
+          versionId: session.versionId,
+          lifecycleToken: session.lifecycleToken,
+          mutationRevision: session.mutationRevision,
+          writeIntent: "refresh",
+        });
+      } catch (err) {
+        // A refresh only throws from Redis (read or compare-and-set write).
+        noteRedisFailure("tcp", err);
+        return sessionStoreUnavailable(chatId, viewerId);
+      }
 
       // M#pv1 (PR #377 runda 3): the heartbeat is the receipt point that
       // provably fires on EVERY normal successful boot — the client
