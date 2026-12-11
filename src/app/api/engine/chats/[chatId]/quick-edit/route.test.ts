@@ -1,4 +1,4 @@
-import { quickEditChatFiles } from "@/lib/builder/engine-files-patch";
+import { describeQuickEditHardError, quickEditChatFiles } from "@/lib/builder/engine-files-patch";
 import { getEngineVersionForChatByIdForRequest } from "@/lib/tenant";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { getPreferredVersion, type Version } from "@/lib/db/chat-repository-pg";
@@ -199,6 +199,39 @@ describe("POST quick-edit", () => {
         expect.objectContaining({ baseFilesRevision: revision }), expect.objectContaining({ baseFilesRevision: revision }),
         expect.objectContaining({ baseFilesRevision: freshRevision }),
       ]);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  // FOTO A1: Alina's quick edit can run without a click; the server refuses to
+  // write text over the sketch's photo and says so in Swedish.
+  it("refuses text over a photo for every caller and gives a Swedish next step", async () => {
+    const base = { id: "v1", lifecycle_stage: "design", files_revision: "1".repeat(32) } as Version;
+    const photo = { path: "public/bilder/foto-1.webp", content: "base64:UklGRiQAAABXRUJQVlA4", language: "binary" };
+    const files = [{ path: "app/page.tsx", content: "<main>Current</main>", language: "tsx" }, photo];
+    getEngineChatByIdForRequest.mockResolvedValue({ id: "chat-1", project_id: null });
+    vi.mocked(getEngineVersionForChatByIdForRequest).mockResolvedValue({ version: base } as NonNullable<Awaited<ReturnType<typeof getEngineVersionForChatByIdForRequest>>>);
+    vi.mocked(getPreferredVersion).mockResolvedValue(base);
+    vi.mocked(getVersionFilesSnapshot).mockResolvedValue({ files, filesRevision: base.files_revision } as NonNullable<Awaited<ReturnType<typeof getVersionFilesSnapshot>>>);
+    vi.mocked(runQuickEdit).mockImplementation(runRealQuickEdit);
+    const statuses: number[] = [];
+    vi.stubGlobal("fetch", async (path: string, init: RequestInit) => {
+      const response = await POST(new Request(new URL(path, "http://localhost"), init), { params: Promise.resolve({ chatId: "chat-1" }) });
+      statuses.push(response.status);
+      return response;
+    });
+    try {
+      const result = await quickEditChatFiles({
+        chatId: "chat-1", baseVersionId: "v1", engineLatestKnownVersionId: "v1",
+        ops: [{ kind: "replace_content", path: photo.path, content: "<svg xmlns=\"http://www.w3.org/2000/svg\"/>" }],
+      });
+      expect(result).toMatchObject({ ok: false, reason: "binary_file" });
+      expect(statuses).toEqual([400]);
+      expect(describeQuickEditHardError(result as { error: string; reason?: string }))
+        .toBe("Bilder och andra binärfiler kan inte skrivas över med text. Byt bild genom att ändra bildens src eller ladda upp en ny bild; en bild som ska bort kan tas bort som fil.");
+      expect(acquireVersionLease).not.toHaveBeenCalled();
+      expect(addAssistantMessageAndCreateDraftVersion).not.toHaveBeenCalled();
     } finally {
       vi.unstubAllGlobals();
     }

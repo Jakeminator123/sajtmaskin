@@ -160,6 +160,36 @@ describe("codegen consumes the same effective metadata without late promotion", 
     expect(generated.pipeline.prompt).not.toContain("helt annan sida");
     expect(generated.lifecycleParentVersionId).toBe("design");
   });
+  // FOTO: the campaign's first build hands its flag and the draft's photo files
+  // to finalize; a turn on a base version never does, whatever its meta says.
+  it("hands the campaign flag and the draft's photos to finalize in a first build only", async () => {
+    const photos = [{ path: "public/bilder/foto-1.webp", language: "binary", content: "base64:UklGRmhlcm8=" }];
+    vi.mocked(resolveOrchestrationBase).mockResolvedValue({
+      resolvedScaffold: null, routePlan: { routes: [] },
+      preGenerationContracts: { contracts: { dataMode: "none", integrations: [], envVars: [] }, unresolvedDecisions: [] },
+      buildSpec: { qualityTarget: "standard", contextPolicy: "normal" },
+    } as never);
+    vi.mocked(finalizeOrchestrationPrompts).mockResolvedValue({
+      engineSystemPrompt: "fixed prompt", variantId: null, variantTemplateReferenceAttachments: [],
+    } as never);
+    vi.mocked(buildGenerationInputPackage).mockImplementation(() => ({}) as never);
+    vi.mocked(createOwnEnginePipelineAndGenerationStream).mockImplementation(() => { throw stopAtBoundary; });
+    const input = params("freeform");
+    const parsedMeta = { ...input.parsedMeta, campaignFirstBuild: true as const, campaignDraftPhotos: photos };
+    await expect(runCodegenTurn({ ...input, parsedMeta })).rejects.toBe(stopAtBoundary);
+    const revision = "a".repeat(32);
+    const previousFiles = [{ path: "app/page.tsx", language: "tsx", content: "export default function Page(){return null}" }];
+    await expect(runCodegenTurn({
+      ...input, parsedMeta, hasFollowUpBase: true, previousVersionId: "base", previousFilesRevision: revision, previousFiles,
+      existingVersionsForChat: [{ id: "base", chat_id: input.chatId, message_id: "a", files_revision: revision,
+        files_json: JSON.stringify(previousFiles), version_number: 2 } as Version],
+    })).rejects.toBe(stopAtBoundary);
+    const [first, followUp] = vi.mocked(createOwnEnginePipelineAndGenerationStream).mock.calls.map(([args]) => args.generationInput);
+    expect(first).toMatchObject({ campaignFirstBuild: true, campaignDraftPhotos: photos });
+    expect(followUp).toBeDefined();
+    expect(followUp).not.toHaveProperty("campaignFirstBuild");
+    expect(followUp).not.toHaveProperty("campaignDraftPhotos");
+  });
   it("passes historical excerpts only to codegen and leaves the active base intact", async () => {
     const input = params("audit");
     const request = "Sätt tillbaka loggan och behåll de nya navigatorknapparna";

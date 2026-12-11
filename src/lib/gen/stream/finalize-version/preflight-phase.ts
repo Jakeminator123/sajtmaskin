@@ -38,6 +38,7 @@ import {
   resolveDossierEnvScopeForFinalize,
 } from "@/lib/gen/preview/project-env-file";
 import {
+  nonTextFilePaths,
   prepareGeneratedProjectCandidate,
   serializeProjectCandidateForVerifier,
   updateEmittedFilesAfterRepair,
@@ -197,6 +198,8 @@ export async function runPreflightPhase(params: {
    * booleans are latched so verifier and persistence cannot disagree.
    */
   importedRepoModeHint?: boolean | null;
+  /** FOTO: the campaign draft's photo files, added to a first build's merge (`mergeGeneratedProjectFiles`). */
+  campaignDraftPhotos?: CodeFile[];
 }): Promise<PreflightPhaseResult> {
   const {
     chatId,
@@ -220,6 +223,7 @@ export async function runPreflightPhase(params: {
     repairLedger,
     repairScopeId,
     importedRepoModeHint,
+    campaignDraftPhotos,
   } = params;
   const canonicalForm = params.formReplacement?.canonicalFile;
   let contentForVersion = canonicalForm
@@ -244,6 +248,7 @@ export async function runPreflightPhase(params: {
     preservedDossiers,
     removedDossiers,
     routePlan,
+    ...(campaignDraftPhotos?.length && { campaignDraftPhotos }),
   };
   const inputCandidateForVerification = serializeProjectCandidateForVerifier(parseCodeProject(contentForVersion).files);
   let mergeResult = prepareGeneratedProjectCandidate({ ...mergeParams, contentForVersion, emittedFiles });
@@ -262,8 +267,10 @@ export async function runPreflightPhase(params: {
       repairScopeId,
       ...(importedRepoMode ? { verbatimRepo: true } : {}),
     });
+    // Binary files reach the repair model as a line each: an echo is no edit.
+    const binaryPaths = nonTextFilePaths(tentativeFiles);
     const repairedFiles = parseCodeProject(repair.repairedContent ?? "").files.filter(
-      (file) => !isEnvArtifactPath(file.path),
+      (file) => !isEnvArtifactPath(file.path) && !binaryPaths.has(file.path),
     );
     const repairByPath = new Map(repairedFiles.map((file) => [file.path, file.content]));
     const previousByPath = new Map(previousFiles?.map((file) => [file.path, file.content]));
@@ -480,7 +487,9 @@ export async function runPreflightPhase(params: {
       const currentFiles = JSON.parse(filesJson) as CodeFile[];
       // The model sees requirement keys, never persisted values. Its env echo
       // is not an edit; preserve those bytes while applying only code repairs.
-      const repairedFiles = parseCodeProject(repairedContent).files.filter((file) => !isEnvArtifactPath(file.path));
+      const binaryPaths = nonTextFilePaths(currentFiles);
+      const repairedFiles = parseCodeProject(repairedContent).files
+        .filter((file) => !isEnvArtifactPath(file.path) && !binaryPaths.has(file.path));
       emittedFiles = updateEmittedFilesAfterRepair(
         emittedFiles,
         currentFiles,

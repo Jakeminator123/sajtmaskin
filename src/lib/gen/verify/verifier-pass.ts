@@ -7,6 +7,7 @@ import { generateObject } from "ai";
 import { workloadOpenAIServiceTierOption } from "@/lib/ai-models/workload-reasoning";
 import { emailLiterals, normalizeTelephone, phoneLiterals } from "@/lib/builder/customer-contact-order";
 import { parseCodeProject, type CodeFile } from "@/lib/gen/parser";
+import { isNonTextContentFile, nonTextFileView } from "@/lib/gen/context/file-context-builder";
 import { resolveHtmlInterfaceTag } from "@/lib/gen/autofix/rules/dom-builtin-jsx-fixer";
 import { buildAnthropicProviderOptions, type ReasoningEffort, type ReasoningMode } from "@/lib/gen/engine";
 import { getOpenAIModel, isAnthropicModel } from "@/lib/gen/models";
@@ -715,8 +716,10 @@ function buildVerifierPromptSnippetFromFiles(files: CodeFile[], charsPerFile: nu
   const parts: string[] = [];
   for (const f of files) {
     if (!f.path || f.content == null) continue;
-    const c =
-      f.content.length > charsPerFile
+    // FOTO F1: a binary file is one line, never its bytes, whoever called.
+    const c = isNonTextContentFile(f)
+      ? nonTextFileView(f)
+      : f.content.length > charsPerFile
         ? `${f.content.slice(0, charsPerFile)}\n…[truncated]`
         : f.content;
     parts.push(`--- FILE: ${f.path} ---\n${c}`);

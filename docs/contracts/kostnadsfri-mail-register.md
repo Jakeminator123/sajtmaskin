@@ -232,6 +232,57 @@ sektion (`CAMPAIGN_FIRST_BUILD_SURFACE_FILES`, `parsedMeta.campaignFirstBuild`
 som bara fasen sätter); alla andra byggen, uppföljningar och reparationer har
 dagens filyta.
 
+Skissens öppning leder första bygget (FOTO, ägarbeslut och samordnarbeslut
+2026-12-10). Har skissen foton (fotomallarna kafé, barber och vildmark) får
+första byggets version samma fotofiler som utkastets version
+(`public/bilder/foto-1.webp` i öppningen, `foto-2.webp` bredvid erbjudandet,
+samma byte). Servern gör dem ur det sparade utkastet (`quickDraftPhotos`,
+`parsedMeta.campaignDraftPhotos` som bara fasen sätter; en begäran kan inte
+ange filer eller innehåll), och underlaget ger kodgenereringen deras sökvägar,
+platser och alt-texter. Ordningen för bilder: kundens egna bilder först
+(designreferenser och valt öppningsfoto), sedan skissens foton; ingen
+AI-bild, ingen platshållare och inget stockfoto i deras ställe. Skissen anger
+ingen fotograf; bygget får samma rad om fotona som skissens sidfot («Fotografierna
+är genrebilder.», ingen rad för demobolaget) och ingen fotografrad. Enligt
+källkommentaren i `src/lib/kostnadsfri/quick-site.ts` kommer fotona från
+Unsplash (vanliga foto-id, inte Unsplash+), och Unsplash-licensen kräver ingen
+källhänvisning. Har skissen en ritad öppning ritas den om som i skissen. I båda
+fallen beställs ingen AI-bild för öppningen i kampanjens första bygge
+(`campaignFirstBuild`): prompten får ingen fotoplats, så förhandsbilden startar
+inte, och finaliseringens bildsteg får ingen AI-bild, begär inget motiv för
+öppningen och fyller inte en hero-platshållare på startsidan med ett stockfoto
+(FOTO F2; kundens eget öppningsfoto går fortfarande först, och platshållare
+längre ner fylls som förut). En binärfil (bild, typsnitt, annat som lagras
+base64) visas för modellen som en rad med sökväg, typ och storlek, aldrig med
+sitt innehåll (FOTO F1, samordnarbeslut 2026-12-11), i kodgenereringen,
+granskningen och alla reparationer (också eskaleringen vid syntaxfel i den
+sammanfogade versionen och återskapandet av startsidan,
+`keepFilesHiddenFromModel`) och i Alinas hela kod («läs koden»). Taket för
+Alinas hela kod räknar raden, inte filens innehåll, så fotona tränger inte
+undan koden (FOTO A2). Undantag tills vidare: Alinas verktyg `read_files` och
+`search_code` (`src/lib/openclaw/read-files.ts`) läser en begärd fil som text,
+så en binärfil kan ge Alina upp till 6 000 tecken base64 per fil och 160 per
+sökträff (FOTO N2, öppen). En modells eko eller text på raden är ingen ändring
+och filen behåller projektets egna byte, och skriver en modell en fil på en
+binärfils sökväg i en uppföljning behåller versionen basens byte.
+Snabbändringsvägen (`POST /api/engine/chats/[chatId]/quick-edit`, som Alinas
+`apply_quick_edit` använder och som med befogenheterna på körs utan klick)
+skriver aldrig text över en binärfil: Alinas förfilter ger inget kort, och
+servern (`applyQuickEdits`) nekar `replace_content` och `replace_text` på en
+binärfil för alla anropare med orsaken `binary_file` och ett svenskt besked
+(FOTO A1). I en
+uppföljning är fotona vanliga filer i basversionen; sidan kan peka på en annan
+bild (ändrad `src`, eller en uppladdad bild), och en bild kan tas bort med
+`delete_file`. Källa: `src/lib/kostnadsfri/quick-builder-files.ts`,
+`src/lib/kostnadsfri/campaign-first-build.ts`,
+`src/lib/gen/stream/finalize-merge.ts`,
+`src/lib/gen/stream/finalize-preflight/runner.ts`,
+`src/lib/openclaw/resolve-file-context.ts`,
+`src/lib/openclaw/quick-edit-action.ts`, `src/lib/gen/quick-edit/apply.ts`,
+`src/lib/gen/context/non-text-file.ts` (`isNonTextContentFile`,
+`nonTextFileView`) och `src/lib/gen/post-process/image-materializer.ts`
+(`draftOpening`).
+
 Utkastets utseende (arbetslistans rad 11, steg 1): ett tema-utkast har sex
 utseenden, tre layouter (ljus, mörk, bred) gånger temats två färgsättningar.
 Stilsidan visar dem under stilvalet, och när kunden tittar på utkastet står de

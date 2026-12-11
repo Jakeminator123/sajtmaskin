@@ -117,6 +117,46 @@ describe("finalize typed image policy bootstrap", () => {
   });
 });
 
+// FOTO: only the campaign's first build hands finalize its draft's opening and
+// photo files; a version with a base and an in-place repair stay as before.
+describe("the campaign's first build → finalize", () => {
+  const photos = [{ path: "public/bilder/foto-1.webp", language: "binary", content: "base64:UklGRmhlcm8=" }];
+  const page = "```tsx file=\"app/page.tsx\"\nexport default function Page(){return null}\n```";
+  async function fastPathArgs(input: GenerationFinalizeInput, extra: Record<string, unknown> = {}) {
+    const stop = new Error("mocked finalize boundary");
+    const prepare = vi.spyOn(fastPath, "runFinalizeFastPath").mockRejectedValue(stop);
+    try {
+      await expect(finalizeAndSaveVersion({ accumulatedContent: page, chatId: "campaign-photos", model: "gpt-5.4",
+        resolvedScaffold: null, urlMap: {}, startedAt: Date.now(), runAutofix: false, generationInput: input, ...extra,
+      })).rejects.toBe(stop);
+      return prepare.mock.calls[0]![0];
+    } finally { prepare.mockRestore(); }
+  }
+
+  it("hands the flag and the photo files on in a first build", async () => {
+    const args = await fastPathArgs(decidedInput({ campaignFirstBuild: true, campaignDraftPhotos: photos }));
+    expect(args.campaignFirstBuild).toBe(true);
+    expect(args.campaignDraftPhotos).toEqual(photos);
+    // A drawn draft: the flag without files.
+    const drawn = await fastPathArgs(decidedInput({ campaignFirstBuild: true }));
+    expect(drawn.campaignFirstBuild).toBe(true);
+    expect(drawn).not.toHaveProperty("campaignDraftPhotos");
+  });
+
+  it("hands neither on with a base version, in a repair of a version, or outside the campaign", async () => {
+    const campaign = decidedInput({ campaignFirstBuild: true, campaignDraftPhotos: photos });
+    const previousFiles = [{ path: "app/page.tsx", content: "export default function Page(){return null}", language: "tsx" }];
+    for (const args of [
+      await fastPathArgs(campaign, { previousFiles, previousVersionId: "base-version" }),
+      await fastPathArgs(campaign, { targetVersionId: "existing-version", repairPassIndex: 1 }),
+      await fastPathArgs(decidedInput({ campaignDraftPhotos: photos })),
+    ]) {
+      expect(args).not.toHaveProperty("campaignFirstBuild");
+      expect(args).not.toHaveProperty("campaignDraftPhotos");
+    }
+  });
+});
+
 // D2, F2 on #2163: the safe default's flag goes from the build session's meta
 // to the receipt the customer reads; without it the card stays away.
 describe("safe default → the customer's card", () => {

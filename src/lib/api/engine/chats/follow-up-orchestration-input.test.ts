@@ -287,6 +287,28 @@ describe("buildFollowUpOrchestrationInput — plan/codegen parity", () => {
     },
   );
 
+  // FOTO: the draft's photographs say only that they exist; their bytes stay out of orchestration.
+  it.each(["plan", "codegen"] as const)(
+    "forwards that the draft has photographs on %s mode only without a version base",
+    (mode) => {
+      const photo = { path: "public/bilder/foto-1.webp", language: "binary", content: "base64:AAAA" };
+      const parsedMeta = { ...followUpMeta(), campaignFirstBuild: true as const, campaignDraftPhotos: [photo] };
+      const first = buildFollowUpOrchestrationInput(
+        baseParams({ mode, parsedMeta, hasFollowUpBase: false, previousFilesCount: 0 }),
+      );
+      expect(first.campaignDraftPhotos).toBe(true);
+      expect(JSON.stringify(first)).not.toContain("base64:AAAA");
+
+      const followUp = buildFollowUpOrchestrationInput(baseParams({ mode, parsedMeta }));
+      expect(Object.prototype.hasOwnProperty.call(followUp, "campaignDraftPhotos")).toBe(false);
+
+      const drawn = buildFollowUpOrchestrationInput(baseParams({
+        mode, parsedMeta: { ...followUpMeta(), campaignFirstBuild: true as const }, hasFollowUpBase: false, previousFilesCount: 0,
+      }));
+      expect(Object.prototype.hasOwnProperty.call(drawn, "campaignDraftPhotos")).toBe(false);
+    },
+  );
+
   it("plan and codegen agree on dossier capability bridge fields", () => {
     const detection = detectedCapabilityFixture();
     const planInput = buildFollowUpOrchestrationInput(

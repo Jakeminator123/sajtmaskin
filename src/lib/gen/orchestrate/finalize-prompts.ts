@@ -517,7 +517,13 @@ export async function finalizeOrchestrationPrompts(
   // AIBILDSPILL: when the opening's AI image will start with the code, the
   // model is asked for its photo slot. The prefetch then reads this prompt.
   // No chat id: a first build writes this prompt before its chat exists.
-  const openingPhotoSlot = plansOpeningImagePrefetch({
+  // FOTO (samordnarbeslut 2026-12-10): in the campaign's first build the
+  // draft's opening leads, so the build orders no AI image for it. With
+  // photographs the plan names the draft's hero photograph; a drawn opening
+  // keeps the plan's graphic fallback, which the draft's text describes.
+  const campaignFirstBuild = input.campaignFirstBuild === true && !followingUp;
+  const draftOpeningPhoto = campaignFirstBuild && input.campaignDraftPhotos === true;
+  const openingPhotoSlot = !campaignFirstBuild && plansOpeningImagePrefetch({
     imageGenerations,
     buildSpec: base.buildSpec,
     originalPrompt: input.originalCustomerPrompt ?? input.rawPrompt ?? prompt,
@@ -529,6 +535,7 @@ export async function finalizeOrchestrationPrompts(
     inherit: followingUp && input.followUpIntent !== "clear-redesign",
     currentDecisions: base.customerIntent?.designDecisions ?? [],
     ...(openingPhotoSlot && { openingPhotoSlot }),
+    ...(draftOpeningPhoto && { draftOpeningPhoto }),
   });
   const dynamicContext = [originalOrderContext, customerOrderContext, contactOrderContext, versionDesignContext, dynamic.context]
     .filter(Boolean)

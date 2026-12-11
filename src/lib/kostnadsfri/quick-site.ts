@@ -230,6 +230,18 @@ function isPhotoQuickSite(value: unknown): value is PhotoQuickSite {
     });
 }
 
+/**
+ * The photo draft's only line about its photographs: they are genre pictures,
+ * not the company's premises. No photographer is named. The first build
+ * carries the same line with the same photos (`campaign-first-build.ts`).
+ */
+export const QUICK_PHOTO_NOTE = "Fotografierna är genrebilder.";
+
+/** The draft's line about its photographs; `null` for a draft without one (themed or demo). */
+export function quickSitePhotoNote(site: QuickSite): string | null {
+  return isPhotoQuickSite(site) && !site.isDemo ? QUICK_PHOTO_NOTE : null;
+}
+
 function imageTag(name: keyof typeof images, alt: string, className: string): string {
   return `<img class="${className}" src="data:image/webp;base64,${images[name]}" alt="${escapeHtml(alt)}">`;
 }
@@ -246,7 +258,7 @@ export function renderQuickSiteHtml(site: QuickSite): string {
   const heading = lines.length === 1 ? lines[0] : `${lines.slice(0, -1).join("<br>")}<br><em>${lines.at(-1)}</em>`;
   const offerings = site.offerings.map((item) => `<li><h3>${escapeHtml(item.title)}</h3><p>${escapeHtml(item.description)}</p></li>`).join("");
   const demo = site.isDemo ? '<span class="demo">Demobolag</span>' : "";
-  const footerText = site.isDemo ? "Fiktivt hotellkoncept i svensk vildmark." : `${theme.category} · Fotografierna är genrebilder.`;
+  const footerText = site.isDemo ? "Fiktivt hotellkoncept i svensk vildmark." : `${theme.category} · ${QUICK_PHOTO_NOTE}`;
   return `<!doctype html>
 <html lang="sv"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline'; form-action 'none'; base-uri 'none'">

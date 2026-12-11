@@ -67,7 +67,32 @@ vi.mock("@/lib/logging/dev-log", () => ({
 }));
 
 import { runFinalizePreflight } from "./finalize-preflight";
-import { serializeCodeProject } from "@/lib/gen/parser";
+import { parseCodeProject, serializeCodeProject, type CodeFile } from "@/lib/gen/parser";
+import { nonTextFileView } from "@/lib/gen/context/file-context-builder";
+import { quickDraftPhotos } from "@/lib/kostnadsfri/quick-builder-files";
+import { prepareQuickSite } from "@/lib/kostnadsfri/quick-site";
+
+/** The café photo draft's two photographs, as the campaign's first build carries them. */
+const CAFE_PHOTOS: CodeFile[] = quickDraftPhotos(prepareQuickSite({
+  companyName: "A&M Café AB", industry: "Restaurang/Café", businessDescription: "Kafé med kaffe och bakverk.",
+})!).map(({ file }) => file);
+
+/** Characters of the photos' base64 found in `text`, counted in blocks of 64. */
+function photoBase64CharsIn(text: string): number {
+  let found = 0;
+  for (const photo of CAFE_PHOTOS) {
+    const base64 = photo.content.slice("base64:".length);
+    for (let at = 0; at + 64 <= base64.length; at += 64) if (text.includes(base64.slice(at, at + 64))) found += 64;
+  }
+  return found;
+}
+
+/** A spelled repair: every file as the gate showed it, these paths answered with this text. */
+function answerOn(content: string, answers: Record<string, string>, added: CodeFile[] = []): string {
+  const files = parseCodeProject(content).files.map((file) =>
+    file.path in answers ? { ...file, content: answers[file.path]! } : file);
+  return serializeCodeProject([...files, ...added]);
+}
 
 /**
  * Plan 11 / open-question #5: the new home-route hard gate (>200 chars
@@ -943,6 +968,102 @@ describe("runFinalizePreflight", () => {
       result.preflightIssues.some((issue) => /Required home route is missing/i.test(issue.message)),
     ).toBe(false);
     expect(result.previewStart.canStartPreview).toBe(true);
+  });
+
+  // FOTO N1: the two whole-project repairs here used to get the photos' base64
+  // and to take the model's text on a photo's path as the photo.
+  describe("binary files in the whole-project repairs (FOTO N1)", () => {
+    const photoText = "export default function NotAPhoto() { return null; }";
+
+    it("merged syntax: the fixer sees one line per photo, and the photos keep their bytes", async () => {
+      buildPreviewHtml.mockReturnValue("<html><body>preview</body></html>");
+      const scene = "components/scene.tsx";
+      const brokenError = { file: scene, line: 3, column: 0, message: 'Unexpected "}"' };
+      validateGeneratedCode
+        .mockResolvedValueOnce({ valid: false, errors: [brokenError] })
+        .mockResolvedValueOnce({ valid: false, errors: [brokenError] })
+        .mockResolvedValueOnce({ valid: true, errors: [] });
+      runAutoFix.mockImplementationOnce(async (content: string) => ({
+        fixedContent: content, fixes: [], warnings: [], dependencies: [],
+      }));
+      let gateContent = "";
+      runLlmRepairGate.mockImplementationOnce(async ({ content }: { content: string }) => {
+        gateContent = content;
+        return {
+          result: {
+            success: true,
+            partial: false,
+            fixedContent: answerOn(content, {
+              [scene]: "export function Scene() {\n  return <div />;\n}\n",
+              [CAFE_PHOTOS[0]!.path]: photoText,
+            }),
+          },
+          fixerModel: "gpt-5.4",
+        };
+      });
+
+      const result = await runFinalizePreflight({
+        chatId: "foto-n1-merged-syntax",
+        model: "gpt-5.4",
+        filesJson: JSON.stringify([
+          { path: "app/page.tsx", content: RICH_PAGE_CONTENT, language: "tsx" },
+          { path: scene, content: "export function Scene() {\n  return <div />;\n}\n}", language: "tsx" },
+          ...CAFE_PHOTOS,
+        ]),
+      });
+
+      expect(runLlmRepairGate).toHaveBeenCalledTimes(1);
+      expect(photoBase64CharsIn(gateContent)).toBe(0);
+      expect(gateContent).not.toContain("base64:");
+      for (const photo of CAFE_PHOTOS) expect(gateContent).toContain(nonTextFileView(photo));
+      const persisted = JSON.parse(result.filesJson) as CodeFile[];
+      for (const photo of CAFE_PHOTOS) {
+        expect(persisted.filter((file) => file.path === photo.path)).toEqual([photo]);
+      }
+      expect(persisted.find((file) => file.path === scene)?.content).not.toMatch(/\}\s*\}\s*$/);
+    });
+
+    it("home route: the fixer sees one line per photo, and the photos keep their bytes", async () => {
+      buildPreviewHtml.mockReturnValue("<html><body>preview</body></html>");
+      let gateContent = "";
+      let gateErrors: string[] = [];
+      runLlmRepairGate.mockImplementationOnce(async ({ content, errors }: { content: string; errors: string[] }) => {
+        gateContent = content;
+        gateErrors = errors;
+        return {
+          result: {
+            success: true,
+            partial: false,
+            fixedContent: answerOn(content, { [CAFE_PHOTOS[1]!.path]: photoText }, [
+              { path: "app/page.tsx", content: RICH_PAGE_CONTENT, language: "tsx" },
+            ]),
+            fixedFiles: ["app/page.tsx", CAFE_PHOTOS[1]!.path],
+            missingFiles: [],
+            incompleteFiles: [],
+          },
+          fixerModel: "gpt-5.4",
+        };
+      });
+
+      const result = await runFinalizePreflight({
+        chatId: "foto-n1-home-route",
+        model: "gpt-5.4",
+        filesJson: JSON.stringify([
+          { path: "app/meny/page.tsx", content: "export default function Meny() { return <main>Meny</main>; }", language: "tsx" },
+          ...CAFE_PHOTOS,
+        ]),
+      });
+
+      expect(runLlmRepairGate).toHaveBeenCalledWith(expect.objectContaining({ requiredFiles: ["app/page.tsx"] }));
+      expect(photoBase64CharsIn(gateContent + gateErrors.join("\n"))).toBe(0);
+      expect(gateContent).not.toContain("base64:");
+      for (const photo of CAFE_PHOTOS) expect(gateContent).toContain(nonTextFileView(photo));
+      const persisted = JSON.parse(result.filesJson) as CodeFile[];
+      for (const photo of CAFE_PHOTOS) {
+        expect(persisted.filter((file) => file.path === photo.path)).toEqual([photo]);
+      }
+      expect(persisted.find((file) => file.path === "app/page.tsx")?.content).toContain("Welcome to Acme");
+    });
   });
 
   it("plan-11 bug 1: blocks persist when home route content is trivial (empty <main>)", async () => {

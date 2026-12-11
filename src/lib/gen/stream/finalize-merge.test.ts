@@ -19,8 +19,11 @@ import type { DossierEntry } from "@/lib/gen/dossiers";
 import type { RoutePlan } from "@/lib/gen/route-plan";
 import { parseCodeProject, serializeCodeProject } from "@/lib/gen/parser";
 import { devLogAppend } from "@/lib/logging/dev-log";
+import { nonTextFileView } from "@/lib/gen/context/file-context-builder";
 import {
+  keepFilesHiddenFromModel,
   mergeGeneratedProjectFiles,
+  nonTextFilePaths,
   prepareGeneratedProjectCandidate,
   serializeProjectCandidateForVerifier,
   updateEmittedFilesAfterRepair,
@@ -303,6 +306,127 @@ describe("shared project candidate preparation", () => {
     expect(parseCodeProject(serialized).files).toContainEqual(files[1]);
     expect(serializeProjectCandidateForVerifier(files)).not.toContain("fixture-secret");
     expect(files[0]?.content).toContain("fixture-secret-value");
+  });
+
+  // FOTO: the campaign draft's photo files join a first build's version, the
+  // draft version's own bytes, after every merge branch.
+  describe("the campaign draft's photos", () => {
+    const photos = [
+      { path: "public/bilder/foto-1.webp", language: "binary", content: "base64:UklGRmhlcm8=" },
+      { path: "public/bilder/foto-2.webp", language: "binary", content: "base64:UklGRm9mZmVy" },
+    ];
+    const page = { path: "app/page.tsx", language: "tsx", content: 'export default function Page(){ return <main><img src="/bilder/foto-1.webp" alt="Kaffe" /><img src="/bilder/foto-2.webp" alt="Bakverk" /></main>; }' };
+    const filesOf = (filesJson: string) => JSON.parse(filesJson) as Array<{ path: string; language: string; content: string }>;
+
+    it("carries them in a first build on a scaffold, and they win over a file the model wrote at their path", () => {
+      const forged = { path: "public/bilder/foto-1.webp", language: "binary", content: "base64:QU5OQU4=" };
+      const result = prepareGeneratedProjectCandidate({
+        chatId: "draft-photos", resolvedScaffold: makeScaffold(),
+        contentForVersion: serializeCodeProject([page, forged]), campaignDraftPhotos: photos,
+      });
+      const files = filesOf(result.filesJson);
+      for (const photo of photos) expect(files.filter((file) => file.path === photo.path)).toEqual([photo]);
+      expect(files.find((file) => file.path === "app/layout.tsx")).toBeDefined();
+      expect(result.missingEmittedEssentials).toEqual([]);
+    });
+
+    it("carries them without a scaffold, also where the merge would hand back the model's own files", () => {
+      const result = prepareGeneratedProjectCandidate({
+        chatId: "draft-photos-no-scaffold", resolvedScaffold: null,
+        contentForVersion: serializeCodeProject([page]), campaignDraftPhotos: photos,
+      });
+      expect(filesOf(result.filesJson)).toEqual([page, ...photos]);
+    });
+
+    it("leaves a follow-up on its base: the base already has its photos, and a swapped one stays swapped", () => {
+      const swapped = { path: "public/bilder/foto-1.webp", language: "binary", content: "base64:Q1VTVE9NRVI=" };
+      const result = prepareGeneratedProjectCandidate({
+        chatId: "draft-photos-follow-up", resolvedScaffold: makeScaffold(),
+        previousFiles: [page, swapped, photos[1]!],
+        contentForVersion: serializeCodeProject([page]), campaignDraftPhotos: photos,
+      });
+      const files = filesOf(result.filesJson);
+      expect(files.find((file) => file.path === swapped.path)).toEqual(swapped);
+      expect(files.filter((file) => file.path === swapped.path)).toHaveLength(1);
+    });
+
+    it("leaves every other build as before", () => {
+      const params = { chatId: "no-draft-photos", resolvedScaffold: makeScaffold(), contentForVersion: serializeCodeProject([page]) };
+      const before = prepareGeneratedProjectCandidate(params);
+      expect(prepareGeneratedProjectCandidate({ ...params, campaignDraftPhotos: [] }).filesJson).toBe(before.filesJson);
+      expect(filesOf(before.filesJson).some((file) => file.path.startsWith("public/bilder/"))).toBe(false);
+    });
+
+    it("shows a model their paths only, never their bytes", () => {
+      const view = serializeProjectCandidateForVerifier([page, ...photos]);
+      expect(view).not.toContain("UklGR");
+      expect(parseCodeProject(view).files).toEqual([page, ...photos.map((photo) => ({ ...photo, content: nonTextFileView(photo) }))]);
+      expect(nonTextFileView(photos[0]!)).toBe("[binary file public/bilder/foto-1.webp: webp, 8 bytes; left out here and kept as it is]");
+    });
+
+  // FOTO F1 (samordnarbeslut 2026-12-11): no model sees a binary file's bytes
+  // in any turn, so none rewrites one: the base's bytes stay in a follow-up.
+  describe("binary files in a follow-up", () => {
+    const font = { path: "public/fonts/brand.woff2", language: "binary", content: "base64:d09GMgABAAAA" };
+    const logo = { path: "public/logo.png", language: "png", content: "iVBORw0KGgo-raw" };
+
+    it("one line each in a model's view, whatever marks them binary: the language, the base64 prefix or the path", () => {
+      const view = serializeProjectCandidateForVerifier([page, font, logo]);
+      expect(view).not.toContain("d09GM");
+      expect(view).not.toContain("iVBORw0KGgo");
+      expect(view).toContain("[binary file public/fonts/brand.woff2: woff2, 9 bytes; left out here and kept as it is]");
+      expect(view).toContain("[binary file public/logo.png: png, 15 bytes; left out here and kept as it is]");
+      // A view of a view stays the same line.
+      expect(nonTextFileView({ path: font.path, content: nonTextFileView(font) })).toBe(nonTextFileView(font));
+      expect(nonTextFilePaths([page, font, logo])).toEqual(new Set([font.path, logo.path]));
+    });
+
+    it.each([
+      ["the campaign's photos", photos],
+      ["an imported site's font and logo", [font, logo]],
+    ])("keeps %s byte for byte where the model wrote text on their paths", (_name, binaries) => {
+      const written = binaries.map((binary) => ({ path: binary.path, language: "svg", content: "<svg>rewritten</svg>" }));
+      const result = prepareGeneratedProjectCandidate({
+        chatId: "binary-follow-up", resolvedScaffold: null,
+        previousFiles: [page, ...binaries],
+        contentForVersion: serializeCodeProject([{ ...page, content: page.content.replace("Kaffe", "Kaffe och bakverk") }, ...written]),
+      });
+      const files = filesOf(result.filesJson);
+      for (const binary of binaries) expect(files.filter((file) => file.path === binary.path)).toEqual([binary]);
+      expect(files.find((file) => file.path === page.path)?.content).toContain("Kaffe och bakverk");
+    });
+
+    it("leaves a follow-up without a rewrite as the merge made it", () => {
+      const params = {
+        chatId: "binary-follow-up-untouched", resolvedScaffold: null,
+        previousFiles: [page, font], contentForVersion: serializeCodeProject([{ ...page, content: page.content.replace("Kaffe", "Te") }]),
+      };
+      const result = prepareGeneratedProjectCandidate(params);
+      expect(filesOf(result.filesJson).find((file) => file.path === font.path)).toEqual(font);
+      expect(prepareGeneratedProjectCandidate({ ...params, previousFiles: [page] }).filesJson)
+        .toBe(JSON.stringify(filesOf(result.filesJson).filter((file) => file.path !== font.path)));
+    });
+
+    // FOTO N1: the write-back of a whole-project repair (merged syntax, the
+    // home route) that saw `serializeProjectCandidateForVerifier`.
+    it("keeps every file the model saw as a line or as keys, and takes its other answers", () => {
+      const env = { path: "config/.env.production", language: "env", content: "PRIVATE_TOKEN=fixture-secret-value" };
+      const project = [page, ...photos, font, logo, env];
+      const shown = serializeProjectCandidateForVerifier(project);
+      expect(shown).not.toContain("fixture-secret-value");
+      // The env file as its keys, whether or not the parser keeps its path.
+      const echoed = parseCodeProject(shown).files.filter((file) => file.path !== env.path);
+      const answered = [...echoed, { ...env, content: "PRIVATE_TOKEN=" }].map((file) =>
+        file.path === page.path ? { ...file, content: page.content.replace("Kaffe", "Kaffe och bakverk") }
+          : file.path === photos[0]!.path ? { ...file, content: "<svg>rewritten</svg>" }
+            : file);
+      const added = { path: "components/menu.tsx", language: "tsx", content: "export const Menu = () => null;" };
+      const kept = keepFilesHiddenFromModel(project, [...answered, added]);
+      for (const binary of [...photos, font, logo, env]) expect(kept.filter((file) => file.path === binary.path)).toEqual([binary]);
+      expect(kept.find((file) => file.path === page.path)?.content).toContain("Kaffe och bakverk");
+      expect(kept).toContainEqual(added);
+    });
+  });
   });
 
   it("preserves a scaffold-less imported base and unions dependencies without mutating inputs", () => {

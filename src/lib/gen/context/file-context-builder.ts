@@ -1,4 +1,5 @@
 import type { CodeFile } from "../parser";
+import { isNonTextContentFile } from "./non-text-file";
 import {
   buildFileStructuralInventory,
   renderStructuralInventoryForPrompt,
@@ -61,20 +62,7 @@ function countLines(content: string): number {
   return content.split("\n").length;
 }
 
-const BINARY_PATH_RE =
-  /(?:^|\/)(?:favicon\.ico|.+\.(?:ico|png|jpe?g|gif|webp|bmp|woff2?|ttf|eot|mp4|webm|pdf|zip|gz))$/i;
-
-/**
- * Files that must never consume a Current File Contents slot (binary /
- * base64 blobs / favicon). They may still appear in the file table summary.
- */
-export function isNonTextContentFile(file: Pick<CodeFile, "path" | "content" | "language">): boolean {
-  if (file.language === "binary") return true;
-  const content = file.content ?? "";
-  if (content.startsWith("base64:")) return true;
-  if (BINARY_PATH_RE.test(file.path.replace(/\\/g, "/"))) return true;
-  return false;
-}
+export { isNonTextContentFile, nonTextFileView } from "./non-text-file";
 
 /**
  * Imported repos (v0-templates / ZIP imports) often keep the app under `src/`.

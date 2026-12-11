@@ -17,6 +17,7 @@ import { runDeterministicImportRepair } from "@/lib/gen/autofix/deterministic-im
 import type { PreviewLifecycleStage } from "@/lib/gen/build-spec";
 import type { RecurringFailurePattern } from "@/lib/gen/autofix/fixer-prompt";
 import { parseCodeProject, serializeCodeProject } from "@/lib/gen/parser";
+import { isNonTextContentFile, nonTextFileView } from "@/lib/gen/context/file-context-builder";
 import {
   AUTOFIX_MAX_OUTPUT_TOKENS,
   FINAL_GATE_MIN_FLOOR_MS,
@@ -474,24 +475,29 @@ function buildTargetedRepairBundle(params: {
   fullContent: string;
   brokenFiles: string[];
   maxFiles: number;
+  whole?: boolean;
 }): TargetedRepairBundle | null {
   const parsed = parseCodeProject(params.fullContent).files;
   if (parsed.length === 0) return null;
+  // FOTO F3: the fixer sees a binary file as one line and never writes one.
+  // Without a targeted selection the bundle is the whole project then, so the
+  // fixer still gets the line and the merge-back keeps the file's bytes.
+  const binary = new Set(parsed.filter(isNonTextContentFile).map((file) => file.path));
 
   const byPath = new Map(parsed.map((file) => [file.path, file]));
   const knownFiles = new Set(byPath.keys());
   const seed = params.brokenFiles.filter((file) => byPath.has(file));
-  if (seed.length === 0) return null;
 
-  const withDependencies = collectImportDependencies(
+  const withDependencies = seed.length === 0 || params.whole ? [] : collectImportDependencies(
     seed,
     new Map(parsed.map((file) => [file.path, file.content])),
     knownFiles,
   );
   const selectedPaths = withDependencies.slice(0, Math.max(1, params.maxFiles));
-  if (selectedPaths.length === 0 || selectedPaths.length >= parsed.length) return null;
+  const whole = selectedPaths.length === 0 || selectedPaths.length >= parsed.length;
+  if (whole && binary.size === 0) return null;
 
-  const selectedFiles = selectedPaths
+  const selectedFiles = whole ? parsed : selectedPaths
     .map((pathName) => byPath.get(pathName))
     .filter((file): file is NonNullable<typeof file> => Boolean(file));
   if (selectedFiles.length === 0) return null;
@@ -500,14 +506,15 @@ function buildTargetedRepairBundle(params: {
   const fullFileMap = new Map(parsed.map((file) => [file.path, file]));
 
   return {
-    contentForFixer: serializeCodeProject(selectedFiles),
-    requiredFiles: selectedFiles.map((file) => file.path),
+    contentForFixer: serializeCodeProject(selectedFiles.map((file) =>
+      binary.has(file.path) ? { ...file, content: nonTextFileView(file) } : file)),
+    requiredFiles: whole ? params.brokenFiles : selectedFiles.map((file) => file.path),
     mergeBack: (fixerContent: string) => {
       const fixedFiles = parseCodeProject(fixerContent).files;
       if (fixedFiles.length === 0) return params.fullContent;
 
       const mergedMap = new Map(fullFileMap);
-      for (const fixed of fixedFiles) mergedMap.set(fixed.path, fixed);
+      for (const fixed of fixedFiles) if (!binary.has(fixed.path)) mergedMap.set(fixed.path, fixed);
 
       const merged = [
         ...fullFileOrder
@@ -925,14 +932,13 @@ export async function runRepairLoop<TPayload = unknown>(
       ]),
     ];
 
-    const targetedBundle =
-      params.enableTargetedRepair !== false
-        ? buildTargetedRepairBundle({
-            fullContent: content,
-            brokenFiles,
-            maxFiles: params.targetedRepairMaxFiles ?? 16,
-          })
-        : null;
+    // Without targeting the bundle is the whole project, and only when it has binary files.
+    const targetedBundle = buildTargetedRepairBundle({
+      fullContent: content,
+      brokenFiles,
+      maxFiles: params.targetedRepairMaxFiles ?? 16,
+      whole: params.enableTargetedRepair === false,
+    });
 
     const contentBeforePass = content;
     const originalMaxTokens = params.fixerMaxTokens ?? AUTOFIX_MAX_OUTPUT_TOKENS;
@@ -1083,6 +1089,7 @@ export async function runRepairLoop<TPayload = unknown>(
               params.targetedRepairMaxFiles ?? 16,
               Math.max(1, activeBundle.requiredFiles.length),
             ),
+            whole: params.enableTargetedRepair === false,
           });
         }
         result = await runFixerAttempt(

@@ -14,6 +14,7 @@ import { serializeProjectCandidateForVerifier } from "../finalize-merge";
 import * as projectSanity from "@/lib/gen/validation/project-sanity";
 import * as finalizePreflight from "../finalize-preflight";
 import * as imagePhase from "./image-phase";
+import * as preflightPhase from "./preflight-phase";
 
 const runVerifierPass = vi.hoisted(() => vi.fn());
 const runLlmRepairGate = vi.hoisted(() => vi.fn());
@@ -64,6 +65,8 @@ vi.mock("@/lib/logging/dev-log", () => ({ devLogAppend: vi.fn() }));
 vi.mock("@/lib/logging/error-log-rag", () => ({ appendErrorLogEvent: vi.fn() }));
 
 const file = (path: string, content: string, language = "tsx"): CodeFile => ({ path, content, language });
+/** How a model is shown a binary file (`nonTextFileView`). */
+const BINARY_LINE = "[binary file ";
 const page = file("app/page.tsx", `import { getTitle } from "@/lib/base";
 export default function Page(){ return <main><section><h1>{getTitle()}</h1><p>A complete, original candidate with useful explanatory content and a visible call to action for visitors.</p><a href="/contact">Contact our team for a conversation</a></section></main>; }`);
 const layout = file("app/layout.tsx", `export const metadata = { title: "Candidate fixture", description: "Offline candidate integration fixture" };
@@ -1416,6 +1419,142 @@ describe("complete candidate before semantic verification", () => {
     expect(runVerifierPass).toHaveBeenCalledTimes(2);
     expect(importedRepo).toHaveBeenCalledTimes(1);
     expect(outcome.verifierBlockingFindings).toEqual([]);
+  });
+
+  // FOTO: a campaign first build's version carries the draft's photo files,
+  // and the models in finalize see their paths only.
+  describe("the campaign draft's photos", () => {
+    const photos = [
+      { path: "public/bilder/foto-1.webp", language: "binary", content: "base64:UklGRmhlcm8=" },
+      { path: "public/bilder/foto-2.webp", language: "binary", content: "base64:UklGRm9mZmVy" },
+    ];
+
+    it("persists them in a first build, shows the verifier and its repair their paths only, and keeps them through the repair", async () => {
+      const images = vi.spyOn(imagePhase, "runDeepImageMaterialization");
+      const preflights = vi.spyOn(preflightPhase, "runPreflightPhase");
+      runVerifierPass.mockResolvedValueOnce({
+        blocking: [{ id: "semantic-fixture", detail: "lib/base.ts should say Repaired candidate." }], quality: [], llmAvailability: "completed",
+      });
+      runLlmRepairGate.mockImplementationOnce(async ({ content }) => {
+        expect(content).not.toContain("UklGR");
+        // The model echoes each photo's line with its repair: no edit of the photo.
+        return { result: { success: true, fixedContent: content.replace("A complete candidate", "Repaired candidate"), partial: false }, fixerModel: "offline" };
+      });
+      try {
+        const outcome = await runFinalizeFastPath({ ...params("init"), campaignFirstBuild: true, campaignDraftPhotos: photos });
+        const persisted = JSON.parse(outcome.filesJson) as CodeFile[];
+        for (const photo of photos) expect(persisted.filter((item) => item.path === photo.path)).toEqual([photo]);
+        expect(persisted.find((item) => item.path === "lib/base.ts")?.content).toContain("Repaired candidate");
+        expect(runVerifierPass).toHaveBeenCalledTimes(2);
+        for (const [content] of runVerifierPass.mock.calls) {
+          expect(String(content)).not.toContain("UklGR");
+          expect(String(content)).toContain('file="public/bilder/foto-1.webp"');
+        }
+        expect(images.mock.calls[0]?.[0]).toMatchObject({ campaignDraftOpening: true });
+        // The repair's echoed photo lines never become the candidate's photo files.
+        expect(preflights).toHaveBeenCalledTimes(2);
+        for (const [args] of preflights.mock.calls) expect(String(args.contentForVersion)).not.toContain(BINARY_LINE);
+      } finally {
+        images.mockRestore();
+        preflights.mockRestore();
+      }
+    });
+
+    it("shows the partial-file repair their paths only and keeps them through it", async () => {
+      const sanity = vi.spyOn(projectSanity, "runProjectSanityChecks").mockReturnValueOnce({
+        valid: false, unresolvedImportFallbackUsed: false,
+        issues: [{ file: page.path, severity: "error", category: "code_structure_failure", message: "File excerpt instead of a complete file." }],
+      });
+      runLlmRepairGate.mockImplementationOnce(async ({ content, phase }) => {
+        expect(phase).toBe("partial-file");
+        expect(content).not.toContain("UklGR");
+        // Its path, its type and its size («RIFFhero», 8 bytes).
+        expect(content).toContain(`${BINARY_LINE}public/bilder/foto-1.webp: webp, 8 bytes;`);
+        return { result: { success: true, fixedContent: content.replace("A complete, original candidate", "Complete repaired component"), partial: false }, fixerModel: "offline" };
+      });
+      try {
+        const outcome = await runFinalizeFastPath({ ...params("init"), campaignFirstBuild: true, campaignDraftPhotos: photos });
+        const persisted = JSON.parse(outcome.filesJson) as CodeFile[];
+        expect(runLlmRepairGate).toHaveBeenCalledTimes(1);
+        for (const photo of photos) expect(persisted.filter((item) => item.path === photo.path)).toEqual([photo]);
+        expect(persisted.find((item) => item.path === page.path)?.content).toContain("Complete repaired component");
+      } finally {
+        sanity.mockRestore();
+      }
+    });
+
+    // FOTO F1 (samordnarbeslut 2026-12-11): no model gets a binary file's
+    // bytes, in any turn and any kind of build, and no model rewrites one.
+    const imported = [
+      file("public/fonts/brand.woff2", `base64:${"d09GMgABAAAAA".repeat(400)}`, "binary"),
+      file("public/logo.png", `base64:${"iVBORw0KGgoAAAA".repeat(300)}`, "binary"),
+    ];
+    const rewriteBinaries = (content: string, binaries: readonly CodeFile[]) => serializeCodeProject(
+      parseCodeProject(content).files.map((item) =>
+        binaries.some(({ path }) => path === item.path) ? { ...item, content: "rewritten by the model" } : item));
+
+    it.each([
+      ["a follow-up on the campaign's site", "followup", photos],
+      ["a follow-up on an imported site", "imported", imported],
+    ] as const)("%s: the verifier and its repair get one line per binary file, and the files stay byte for byte", async (_name, mode, binaries) => {
+      if (mode === "imported") importedRepo.mockResolvedValue(true);
+      runVerifierPass.mockResolvedValueOnce({
+        blocking: [{ id: "semantic-fixture", detail: "lib/base.ts should say Repaired candidate." }], quality: [], llmAvailability: "completed",
+      });
+      runLlmRepairGate.mockImplementationOnce(async ({ content }) => {
+        expect(content).not.toContain("base64:");
+        // The model answers with every file, its text on the binary files' lines too.
+        return { result: { success: true, fixedContent: rewriteBinaries(content.replace("A complete candidate", "Repaired candidate"), binaries), partial: false }, fixerModel: "offline" };
+      });
+      const previousFiles = [...params(mode).previousFiles!, ...binaries];
+      // The code generation writes text on a binary file's path as well.
+      const outcome = await runFinalizeFastPath({
+        ...params(mode), previousFiles,
+        contentForVersion: serializeCodeProject([page, file(binaries[0]!.path, "<svg>a drawing</svg>", "svg")]),
+      });
+      const persisted = JSON.parse(outcome.filesJson) as CodeFile[];
+      for (const binary of binaries) expect(persisted.filter((item) => item.path === binary.path)).toEqual([binary]);
+      expect(persisted.find((item) => item.path === "lib/base.ts")?.content).toContain("Repaired candidate");
+      expect(runVerifierPass).toHaveBeenCalledTimes(2);
+      for (const [content] of runVerifierPass.mock.calls) {
+        expect(String(content)).not.toContain("base64:");
+        for (const binary of binaries) expect(String(content)).toContain(`${BINARY_LINE}${binary.path}: `);
+      }
+    });
+
+    it("shows the repair of incomplete files one line per binary file, and its echo is no edit", async () => {
+      runLlmRepairGate.mockImplementationOnce(async ({ content, phase }) => {
+        expect(phase).toBe("partial-file");
+        expect(content).not.toContain("base64:");
+        for (const photo of photos) expect(content).toContain(`${BINARY_LINE}${photo.path}: webp, `);
+        return {
+          result: { success: true, fixedContent: rewriteBinaries(content.replace('"A complete candidate";', '"Repaired candidate"; }'), photos), partial: false },
+          fixerModel: "offline",
+        };
+      });
+      const outcome = await runFinalizeFastPath({
+        ...params("followup"), previousFiles: [...params("followup").previousFiles!, ...photos],
+        contentForVersion: serializeCodeProject([file("lib/base.ts", 'export function getTitle(){ return "A complete candidate";', "ts")]),
+      });
+      expect(runLlmRepairGate).toHaveBeenCalledTimes(1);
+      const persisted = JSON.parse(outcome.filesJson) as CodeFile[];
+      for (const photo of photos) expect(persisted.filter((item) => item.path === photo.path)).toEqual([photo]);
+      // The turn changed the repaired file, not the photos.
+      const changed = parseCodeProject(outcome.contentForVersion).files.map(({ path }) => path);
+      expect(changed).toContain("lib/base.ts");
+      for (const photo of photos) expect(changed).not.toContain(photo.path);
+    });
+
+    it("leaves a follow-up as before: no photos added, no campaign opening", async () => {
+      const images = vi.spyOn(imagePhase, "runDeepImageMaterialization");
+      try {
+        const outcome = await runFinalizeFastPath({ ...params("followup"), campaignFirstBuild: true, campaignDraftPhotos: photos });
+        expect((JSON.parse(outcome.filesJson) as CodeFile[]).some((item) => item.path.startsWith("public/bilder/"))).toBe(false);
+        expect(images.mock.calls[0]?.[0]).not.toHaveProperty("campaignDraftOpening");
+      } finally {
+        images.mockRestore();
+      }
+    });
   });
 
   it.each(["worse", "unavailable", "new-build-blocker"] as const)(

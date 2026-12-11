@@ -10,7 +10,7 @@ import {
 import { withoutContacts } from "./contact-details";
 import { startPageFloor } from "./draft-floor";
 import { DRAFT_LAYOUTS, draftLookLayout, withDraftLook, type DraftLookId } from "./draft-look";
-import type { QuickSite } from "./quick-site";
+import { quickSitePhotoNote, type QuickSite } from "./quick-site";
 import { QUICK_THEMES } from "./quick-site-themes";
 import { quickDraftHasDrawnHero, quickDraftSections, type QuickDraftSection, type ThemedQuickSite } from "./quick-site-themed";
 import { grotesk, humanist, mono, poster, rounded, serif } from "./quick-themes/fonts";
@@ -51,14 +51,17 @@ export type CampaignFirstBuildInput = {
 
 const ACTIVITY_MAX = 600;
 /**
- * Above the longest context the blocks' own caps allow (measured worst case
- * 11 390 characters, industri with every part chosen, every input at its cap
- * and the start page's sections with their headings and instructions; 10 695
- * before SKISSGOLV2), so the cap is a backstop and never cuts a block.
- * The rules and the draft stand first all the same: whatever is cut is cut
- * from the end.
+ * At least 1 500 characters above the longest context the blocks' own caps
+ * allow (samordnarbeslut 2026-12-10), so the cap is a backstop and never cuts a
+ * block. Measured worst case 11 535 characters: industri on look 1 with both
+ * its own sections, «hitta» chosen for what visitors should do, every part
+ * chosen, one page and every field and input at its cap with no space in it;
+ * with the draft's photographs 10 546 (wilderness). The test «keeps 1 500
+ * characters under the cap» measures every theme, subtype, look, style and
+ * photo template. The rules and the draft stand first all the same: whatever
+ * is cut is cut from the end.
  */
-const CONTEXT_MAX = 12_000;
+export const CONTEXT_MAX = 13_100;
 
 const PALETTE_ROLES = ["background", "text", "muted text", "line", "deep surface", "accent", "light accent"] as const;
 
@@ -250,6 +253,33 @@ export const NEW_SECTIONS_MIN = 2;
 /** Sections on the start page at least, the hero included (SKISSGOLV2 T2). */
 export const START_PAGE_SECTIONS_MIN = 7;
 
+/** A photo draft's photograph as the build gets it: the address of its file in the project, and the draft's alt text. */
+export type CampaignDraftPhotoRef = { src: string; alt: string };
+
+/** Where the photo draft shows its photographs, in the draft's order (`quick-site.ts`). */
+const DRAFT_PHOTO_PLACES = ["Hero, as its large photograph", "Beside the offer's list"] as const;
+
+/** FOTO: how the build uses the draft's photographs, in one line (the context's cap, SKISSGOLV2 U1). */
+export const DRAFT_PHOTO_RULE =
+  "- Use them in these places whatever the style, as <img> or next/image with this src and alt: no placeholder, stock photo, AI image or drawing in their place, and leave the files as they are. A picture the company supplied for a place comes first.";
+
+/**
+ * FOTO (ägarbeslut 2026-12-10): the photo draft's photographs are files in the
+ * first build's project (`campaignDraftPhotos`), so the site uses them where
+ * the draft does. The company's own pictures come first. No photographer is
+ * named, as in the draft; the draft's line about its photographs goes along.
+ */
+function draftPhotoLines(site: QuickSite, photos: readonly CampaignDraftPhotoRef[]): string[] {
+  const note = quickSitePhotoNote(site);
+  return [
+    "### The draft's photographs (image files in this project)",
+    ...photos.map((photo, index) =>
+      `- ${DRAFT_PHOTO_PLACES[index] ?? "Elsewhere on the start page"}: src "${photo.src}", alt ${quoted(photo.alt, 160)}`),
+    DRAFT_PHOTO_RULE,
+    `- No photographer and no photo credit${note ? `; the footer keeps the draft's line ${quoted(note, 80)}` : ""}.`,
+  ];
+}
+
 /** «1. «Det här gör vi.» (the draft's offer; the part «Tjänster», id "tjanster"): …» */
 function floorLines(input: CampaignFirstBuildInput, site: QuickSite): string[] {
   const { sections, unchosen } = startPageFloor(site, input.answers, input.sections);
@@ -284,10 +314,15 @@ function floorLines(input: CampaignFirstBuildInput, site: QuickSite): string[] {
  *
  * `draftLeads` is the send path's own decision (the cube's style, or a style the
  * request carries, takes the lead from the draft); it defaults to the cube alone.
+ * `photos` are the draft's photographs that the build's project carries as
+ * files (`quickDraftPhotos`); without them the text names no files.
  */
 export function buildCampaignFirstBuildContext(
   input: CampaignFirstBuildInput,
-  { draftLeads = campaignDraftLeads(input) }: { draftLeads?: boolean } = {},
+  { draftLeads = campaignDraftLeads(input), photos = [] }: {
+    draftLeads?: boolean;
+    photos?: readonly CampaignDraftPhotoRef[];
+  } = {},
 ): string {
   const { facts } = input;
   // The reference shows the look the company chose; a photo template has only its own.
@@ -341,6 +376,8 @@ export function buildCampaignFirstBuildContext(
     // Right after the rules: the company's and the customer's text below can
     // never push it out under the cap, and it is the server's own description.
     ["### The draft the company saw (design reference, not code)", ...draftLines(site, lookChosen)].join("\n"),
+    // Right after the draft: the server's own text, which the cap never reaches.
+    photos.length > 0 ? draftPhotoLines(site, photos).join("\n") : null,
     ["### Company (public register)", ...company].join("\n"),
     answers.length > 0 ? ["### The company's answers", ...answers].join("\n") : null,
     [

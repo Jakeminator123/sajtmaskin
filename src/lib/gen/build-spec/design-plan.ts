@@ -473,6 +473,14 @@ export const OPENING_PHOTO_SLOT_INSTRUCTION = `The opening's requestedSubject ge
 const PENDING_OPENING_VISUAL_ROLE = "A photo may lead after the requested subject is matched and the source is available. Use a graphic opening with the same headline and action if no match is available.";
 /** The photo slot's composition role, in place of `PENDING_OPENING_VISUAL_ROLE`'s graphic opening. */
 const OPENING_PHOTO_SLOT_VISUAL_ROLE = "The requested subject's photo leads the opening from its photo slot, beside the same headline and action.";
+/**
+ * FOTO: the campaign's first build when the draft has photographs. The draft's
+ * hero photograph is a file in the project and the opening's bound source,
+ * so the plan names it in place of the graphic fallback.
+ */
+export const DRAFT_OPENING_PHOTO_INSTRUCTION = "The opening's photograph is the draft's hero photograph, an image file in this project: use the src and alt that the first build's context gives for the hero as the opening's bound source, beside or behind the homepage heading, in place of the opening's requestedSubject and its graphic or typographic fallback. Draw no illustration or SVG artwork in its place.";
+/** The draft photo's composition role, in place of `PENDING_OPENING_VISUAL_ROLE`'s graphic opening. */
+const DRAFT_OPENING_PHOTO_VISUAL_ROLE = "The draft's hero photograph leads the opening, beside or behind the same headline and action.";
 
 export function formatVersionDesignPlan(
   plan: DesignPlan | undefined,
@@ -481,6 +489,11 @@ export function formatVersionDesignPlan(
     currentDecisions: readonly CustomerDesignDecision[];
     /** The build's AI image fills the opening (`plansOpeningImagePrefetch`). Absent: the prompt as before. */
     openingPhotoSlot?: boolean;
+    /**
+     * The campaign draft's hero photograph fills the opening (FOTO). Wins over
+     * `openingPhotoSlot`, which the caller then leaves off. Absent: the prompt as before.
+     */
+    draftOpeningPhoto?: boolean;
   },
 ): string | undefined {
   if (!plan) return undefined;
@@ -490,10 +503,15 @@ export function formatVersionDesignPlan(
     const { searchQuery: _searchQuery, ...opening } = design.imagery.opening;
     design.imagery = { ...design.imagery, opening };
   }
-  const photoSlot = input.openingPhotoSlot === true && !!plan.imagery?.opening.requestedSubject;
+  // The company's own opening picture comes first: then the plan binds that one, as before.
+  const draftPhoto = input.draftOpeningPhoto === true && !input.inherit && !plan.imagery?.opening.selected;
+  const photoSlot = !draftPhoto && input.openingPhotoSlot === true && !!plan.imagery?.opening.requestedSubject;
   // The slot replaces the pending composition's graphic opening too, so the plan does not contradict it.
-  if (photoSlot && design.composition?.visualRole === PENDING_OPENING_VISUAL_ROLE) {
-    design.composition = { ...design.composition, visualRole: OPENING_PHOTO_SLOT_VISUAL_ROLE };
+  if ((photoSlot || draftPhoto) && design.composition?.visualRole === PENDING_OPENING_VISUAL_ROLE) {
+    design.composition = {
+      ...design.composition,
+      visualRole: draftPhoto ? DRAFT_OPENING_PHOTO_VISUAL_ROLE : OPENING_PHOTO_SLOT_VISUAL_ROLE,
+    };
   }
   // The saved evidence is the original quote. It can cover two roles even
   // after one was superseded. Only active instructions belong in codegen.
@@ -508,7 +526,8 @@ export function formatVersionDesignPlan(
       "Where the composition leaves treatment open, choose a focal motif, heading and body contrast, and background, text and accent roles suited to the first viewport and the visitor's task.",
       "Treat sectionNeeds as scoped design guidance. Use supplied content and available assets, size for text and touch, and support keyboard use and reduced motion. A local React component may use CSS, SVG illustrations, 2D Canvas or Web Audio when the task benefits. Keep browser APIs in a client component and start audio on user action. Follow existing component and dependency contracts.",
     ] : []),
-    ...(photoSlot ? [OPENING_PHOTO_SLOT_INSTRUCTION]
+    ...(draftPhoto ? [DRAFT_OPENING_PHOTO_INSTRUCTION]
+      : photoSlot ? [OPENING_PHOTO_SLOT_INSTRUCTION]
       : !input.inherit && plan.imagery ? [
         "An imagery requestedSubject is an asset need. Use selected as the bound source when present. If the opening has no selected source, use its graphic or typographic fallback.",
       ] : []),

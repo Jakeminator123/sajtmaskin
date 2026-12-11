@@ -80,7 +80,9 @@ export type QuickEditFailureReason =
   /** `delete_jsx_node` would break the component or the file's syntax. */
   | "jsx_delete_unsafe"
   /** A machine-authored op left a file less parseable than it was (syntax gate). */
-  | "parse_regression";
+  | "parse_regression"
+  /** `replace_content`/`replace_text` on a binary file: text never overwrites one (FOTO A1). */
+  | "binary_file";
 
 export type QuickEditApplyResult =
   | { ok: true; files: CodeFile[]; changedPaths: string[]; removedPaths: string[] }

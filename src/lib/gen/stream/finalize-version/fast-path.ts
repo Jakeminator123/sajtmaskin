@@ -26,7 +26,7 @@ import { parseCodeProject, serializeCodeProject, type CodeFile } from "@/lib/gen
 import { isEnvArtifactPath } from "@/lib/integrations/stub-env-filter";
 import { collectBuiltTier3SdkModules } from "@/lib/integrations/tier3-sdk-deny";
 import { mergeVersionFilesWithWarnings } from "@/lib/gen/version-file-merge";
-import { serializeProjectCandidateForVerifier, updateEmittedFilesAfterRepair } from "../finalize-merge";
+import { nonTextFilePaths, serializeProjectCandidateForVerifier, updateEmittedFilesAfterRepair } from "../finalize-merge";
 import type { CanonicalModelId } from "@/lib/models/catalog";
 import type { RoutePlan } from "@/lib/gen/route-plan";
 import type { DossierEntry } from "@/lib/gen/dossiers/types";
@@ -188,6 +188,16 @@ export async function runFinalizeFastPath(params: {
    * contact scan reads their phone and e-mail as a confirmed source.
    */
   businessFacts?: BusinessFactsPersisted | null;
+  /**
+   * FOTO: the campaign's first build (`runner.ts` passes it only without a
+   * base). The draft's opening leads, so the image phase orders no AI image.
+   */
+  campaignFirstBuild?: boolean;
+  /**
+   * FOTO: the campaign draft's photo files, made on the server from the
+   * stored draft. The version carries them; models see their paths only.
+   */
+  campaignDraftPhotos?: CodeFile[];
 }): Promise<FinalizeFastPathResult> {
   const {
     chatId,
@@ -220,7 +230,10 @@ export async function runFinalizeFastPath(params: {
     repairScopeId,
     importedRepoModeHint,
     businessFacts,
+    campaignDraftPhotos,
   } = params;
+  // A first build only: with a base, the photos are already the base's files.
+  const draftPhotos = previousFiles?.length ? [] : campaignDraftPhotos ?? [];
   let contentForVersion = params.contentForVersion;
   const stepTelemetry: FinalizeStepTelemetryMap = {};
   const repairLedger = new RepairLedger();
@@ -364,6 +377,7 @@ export async function runFinalizeFastPath(params: {
         content: contentForVersion, previousFiles, buildSpec, originalPrompt, maxReplacements,
         chatId, imageGenerations: params.imageGenerations === true,
         ...(params.openingAiImage && { openingAiImage: params.openingAiImage }),
+        ...(params.campaignFirstBuild && !previousFiles?.length && { campaignDraftOpening: true }),
       });
       const imageCounts = {
         replacedCount: imgResult.replacedCount,
@@ -439,6 +453,7 @@ export async function runFinalizeFastPath(params: {
     previousVersionId, previousSelectedDossierEnvKeys, onProgress,
     selectedDossiers, preservedDossiers, removedDossiers, repairLedger, repairScopeId,
     ...(importedRepoModeHint !== undefined ? { importedRepoModeHint } : {}),
+    ...(draftPhotos.length > 0 && { campaignDraftPhotos: draftPhotos }),
   };
   let preflightOutcome = await runPreflightPhase({ ...preflightParams, contentForVersion });
   let generationContentForVersion = preflightOutcome.contentForVersion;
@@ -503,8 +518,10 @@ export async function runFinalizeFastPath(params: {
         : repairedContent;
       const healedRepair = applyKnownImageReplacementsToContent(repairWithSavedPhotos, knownImageReplacements);
       const credited = applyMaterializedPhotoCredits(healedRepair.content, photoCredits);
+      // Binary files reach the model as a line each: an echo is no edit.
+      const binaryPaths = nonTextFilePaths(currentFiles);
       const repairedFiles = parseCodeProject(credited).files
-        .filter((file) => !isEnvArtifactPath(file.path));
+        .filter((file) => !isEnvArtifactPath(file.path) && !binaryPaths.has(file.path));
       const emittedFiles = updateEmittedFilesAfterRepair(
         preflightOutcome.emittedFiles, currentFiles, repairedFiles, source,
       );

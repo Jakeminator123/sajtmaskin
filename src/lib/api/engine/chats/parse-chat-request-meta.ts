@@ -12,6 +12,7 @@ import {
   extractToneKeywordsHintFromMeta,
   type RequestAttachment,
 } from "@/lib/gen/request-metadata";
+import type { CodeFile } from "@/lib/gen/parser";
 import type { SuggestedPage } from "@/lib/gen/route-plan/route-plan-types";
 import type { ScaffoldMode } from "@/lib/gen/scaffolds/types";
 import type { ThemeColors } from "@/lib/builder/theme-presets";
@@ -98,6 +99,13 @@ export interface ParsedChatRequestMeta {
    * own (`renderFileSurfaceBudgetBlock`, SKISSGOLV).
    */
   campaignFirstBuild?: true;
+  /**
+   * Set internally by the campaign's first-build phase when the draft has
+   * photographs, never parsed from the request: the draft's photo files, made
+   * on the server from the stored draft, which the first build's version
+   * carries (FOTO). A request can name neither a file nor its bytes.
+   */
+  campaignDraftPhotos?: CodeFile[];
   designThemePreset: string | null;
   promptAssistModel: string | null;
   promptAssistDeep: boolean | null;

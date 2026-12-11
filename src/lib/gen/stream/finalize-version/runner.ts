@@ -532,6 +532,10 @@ export async function finalizeAndSaveVersion(
     : previousFiles?.length ? (generationInput?.customerIntent?.structuralEdits ?? [])
       .flatMap((edit) => edit.contactLinks && originalPrompt ? readCustomerStructuralEditForPrompt(edit, originalPrompt) ?? [] : [edit]) : [];
   const focusedIllustration = previousFiles?.length && originalPrompt ? readFocusedIllustration(originalPrompt) : undefined;
+  // FOTO: the campaign's first build only, never a version with a base or an
+  // in-place repair: the draft's opening leads and its photo files go along.
+  const campaignFirstBuild = generationInput?.campaignFirstBuild === true && !previousFiles?.length && !targetVersionId;
+  const campaignDraftPhotos = campaignFirstBuild ? generationInput?.campaignDraftPhotos ?? [] : [];
 
   // 3–4. Fast path: validate syntax → materialize images → verifier →
   // parse/merge/preflight (with scaffold-retry + partial-file repair).
@@ -592,6 +596,8 @@ export async function finalizeAndSaveVersion(
     repairScopeId,
     importedRepoModeHint: importedRepoMode,
     ...(generationInput?.businessFacts && { businessFacts: generationInput.businessFacts }),
+    ...(campaignFirstBuild && { campaignFirstBuild }),
+    ...(campaignDraftPhotos.length > 0 && { campaignDraftPhotos }),
   });
   contentForVersion = fastPathContent;
   // Post-merge lane (`repairGeneratedFiles` in finalize-preflight) previously

@@ -1,4 +1,5 @@
 import type { CodeFile } from "@/lib/gen/parser";
+import { isNonTextContentFile } from "@/lib/gen/context/non-text-file";
 import { inferFileLanguage } from "@/lib/utils/infer-file-language";
 import {
   countParseErrors,
@@ -188,6 +189,13 @@ export function applyQuickEdits(
       next.set(path, { ...existing, content: deleted.content });
       changed.add(path);
       continue;
+    }
+
+    // FOTO A1: text never overwrites a binary file, whoever asks. A new image is
+    // a changed `src` or an upload; `delete_file` above still removes one.
+    const target = next.get(path) ?? { path, content: "", language: "" };
+    if (isNonTextContentFile(target)) {
+      return { ok: false, reason: "binary_file", message: `Refusing to write text over binary file: ${path}` };
     }
 
     if (op.kind === "replace_content") {

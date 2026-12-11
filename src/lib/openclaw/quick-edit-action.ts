@@ -8,7 +8,9 @@
  * Endast en DELMÄNGD av quick-edit-lanens ops tillåts härifrån:
  * `replace_content`, `replace_text` och `delete_file` — inte
  * `delete_jsx_node` (den är inspektorns AST-yta, inte något en LLM ska
- * peka ut via radnummer).
+ * peka ut via radnummer). `replace_*` på en binärfil (foto, typsnitt) nekas.
+ * Med Alinas befogenheter på körs ändringen utan klick
+ * (`agent-action-consent.ts`); annars godkänner kunden kortet.
  *
  * Valideringen här är ett KLIENT-FÖRFILTER med tydliga svenska fel —
  * servern har sina egna guards (unsafe_path, protected_path,
@@ -21,6 +23,7 @@ import {
   isStructuralQuickEditPath,
   normalizeQuickEditPath,
 } from "@/lib/gen/quick-edit/guards";
+import { isNonTextContentFile } from "@/lib/gen/context/non-text-file";
 
 const QUICK_EDIT_ACTION_TYPE = "apply_quick_edit";
 
@@ -131,6 +134,12 @@ function parseQuickEditOp(value: unknown, index: number): OpenClawQuickEditOp | 
   // rendera ett godkännandekort som UI-kontraktet påstår inte kan finnas.
   if (isBlockedQuickEditPath(rawPath) || isStructuralQuickEditPath(rawPath)) {
     return `${position} rör en skyddad fil ("${rawPath}") — struktur-/beroende-/secretsfiler får inte ändras via snabbändring. Använd en vanlig follow-up-prompt i stället.`;
+  }
+
+  // FOTO A1: med befogenheterna på körs snabbändringen utan klick, så kortet får
+  // aldrig erbjuda text över ett foto. Servern (`applyQuickEdits`) nekar också.
+  if (kind !== "delete_file" && isNonTextContentFile({ path: rawPath, content: "", language: "" })) {
+    return `${position} (${kind}): "${rawPath}" är en bild eller annan binärfil och kan inte skrivas över med text. Byt bild genom att ändra bildens src i koden eller ladda upp en ny bild; en bild som ska bort kan tas bort med delete_file.`;
   }
 
   if (kind === "replace_content") {

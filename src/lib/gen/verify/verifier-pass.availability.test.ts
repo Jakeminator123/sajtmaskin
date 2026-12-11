@@ -158,6 +158,19 @@ describe("runVerifierPass LLM availability receipt", () => {
     expect(result.blocking).toEqual([]);
   });
 
+  // FOTO F1: whoever calls, the verifier gets one line per binary file, never its bytes.
+  it("shows the verifier a binary file as one line", async () => {
+    generateObject.mockResolvedValueOnce({ object: { blocking: [], quality: [] }, usage: {} });
+    const project = `${CLEAN_PAGE}\n\n${serializeCodeProject([
+      { path: "public/bilder/foto-1.webp", language: "binary", content: `base64:${"UklGRmhlcm8".repeat(500)}` },
+    ])}`;
+    await runVerifierPass(project, { resolvedTier: "pro" });
+    const prompt = String(generateObject.mock.calls[0]?.[0].prompt);
+    expect(prompt).not.toContain("UklGR");
+    expect(prompt).toContain("[binary file public/bilder/foto-1.webp: webp, 4125 bytes; left out here and kept as it is]");
+    expect(prompt).toContain("<h1>Hej</h1>");
+  });
+
   it("sends Kajateljéns ordered phone and email to the verifier, while retaining real contact errors", async () => {
     const order = "Ersätt bara kontaktformuläret på startsidan med två klickbara kontaktuppgifter: telefon +1 202 555 0147 och mejl atelje@example.org. Behåll rubriken Kontakt. Behåll arkivfilmen, 3D-scenen, huvudrubriken ”Sommarkväll vid kajen” och hela sidan /kontakt precis som de är. Ändra inget annat.";
     const section = '<section id="kontakt"><h2>Kontakt</h2><p>Telefon: <a href="tel:+12025550147">+1 202 555 0147</a></p><p>Mejl: <a href="mailto:atelje@example.org">atelje@example.org</a></p></section>';

@@ -216,3 +216,58 @@ describe("AI image for the opening when the photo search misses", () => {
     expect(result.content).not.toContain(aiUrl);
   });
 });
+
+// FOTO F2: in the campaign's first build the draft's opening leads. A hero
+// placeholder the code wrote on the start page gets no stock photo and no AI
+// image; placeholders further down are filled as before.
+describe("the campaign draft's opening (FOTO F2)", () => {
+  const fence = (path: string, body: string) => `\`\`\`tsx file="${path}"\n${body}\n\`\`\``;
+  const hero = `<img src="/placeholder.svg?role=hero&width=1440&height=900&mobileWidth=375&mobileHeight=500&text=harbor%20boats" alt="" />`;
+  const lower = `<img src="/placeholder.svg?width=800&height=600&text=fresh%20pastries%20on%20a%20bakery%20counter" alt="" />`;
+  const lead = `<img src="/placeholder.svg?role=gallery-lead&width=800&height=600&text=boats%20in%20a%20harbor" alt="" />`;
+  const start = fence("app/page.tsx", `export default function Page(){ return <main><section>${hero}</section><section>${lower}</section><section>${lead}</section></main>; }`);
+  const about = fence("app/om-oss/page.tsx", `export default function About(){ return <main><section>${hero}</section></main>; }`);
+  const homepageFiles = new Set(["app/page.tsx"]);
+  const searchedFor = () => vi.mocked(fetch).mock.calls.map(([url]) => new URL(String(url)))
+    .filter((url) => url.hostname === "api.unsplash.com").map((url) => url.searchParams.get("query") ?? "");
+
+  it.each([
+    ["with the opening plan", { openingImage: opening(), homepageFiles }],
+    ["without it", {}],
+  ] as const)("keeps the start page's hero off Unsplash and fills the lower one, %s", async (_label, extra) => {
+    stubSearch([photo("garage", "harbor boats")]);
+    const aiOpeningImage = vi.fn<OpeningAiImage>(async () => ({ url: aiUrl, query: "x" }));
+    const result = await materializeImages(start, { ...extra, aiOpeningImage, draftOpening: true });
+    const [hero, rest, further] = result.content.split("</section>");
+    expect(hero).toContain(STOCK_PHOTO_FALLBACK);
+    expect(hero).not.toContain("images.unsplash.com");
+    expect(rest).toContain("images.unsplash.com/photo-garage");
+    expect(further).toContain("images.unsplash.com/photo-garage");
+    expect(aiOpeningImage).not.toHaveBeenCalled();
+    expect(searchedFor().some((query) => /^harbor boats/i.test(query))).toBe(false);
+    expect((result.priorityPhotos ?? []).map(({ role }) => role)).toEqual(["gallery-lead"]);
+  });
+
+  it("fills the same hero from Unsplash in every other build", async () => {
+    stubSearch([photo("garage", "harbor boats")]);
+    const result = await materializeImages(start, { homepageFiles });
+    expect(result.content.split("</section>")[0]).toContain("images.unsplash.com/photo-garage");
+  });
+
+  it("still puts the company's own photo in the opening", async () => {
+    stubSearch([photo("garage", "harbor boats")]);
+    const customer = "https://example.com/kundfoto.jpg";
+    const result = await materializeImages(start, { homepageFiles, draftOpening: true,
+      openingImage: { ...opening(), selected: { source: "customer-upload", url: customer,
+        desktop: { width: 1440, height: 900, position: "center" }, mobile: { width: 375, height: 500, position: "center" } } } });
+    expect(result.content.split("</section>")[0]).toContain(customer);
+  });
+
+  it("fills a hero on another page as before", async () => {
+    stubSearch([photo("garage", "harbor boats")]);
+    const result = await materializeImages(`${start}\n\n${about}`, { homepageFiles, draftOpening: true });
+    const [home, other] = result.content.split('file="app/om-oss/page.tsx"');
+    expect(home.split("</section>")[0]).toContain(STOCK_PHOTO_FALLBACK);
+    expect(other).toContain("images.unsplash.com/photo-garage");
+  });
+});

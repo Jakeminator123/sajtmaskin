@@ -38,13 +38,23 @@ export async function runDeepImageMaterialization(params: {
    * with the code generation. Absent: this step makes its own, as before.
    */
   openingAiImage?: OpeningAiImage;
+  /**
+   * FOTO (samordnarbeslut 2026-12-10): the campaign's first build, where the
+   * draft's opening leads. No AI image is ordered, no opening subject is
+   * requested and no stock photo fills the start page's hero (FOTO F2, also
+   * where the code itself wrote a placeholder there), so none replaces the
+   * draft's photograph or drawn opening. The company's own opening photo
+   * still comes first.
+   */
+  campaignDraftOpening?: boolean;
 }) {
-  const { content, buildSpec, previousFiles, originalPrompt, maxReplacements } = params;
-  const aiOpeningImage = (params.imageGenerations === true ? params.openingAiImage : undefined) ??
-    createOpeningAiImage({ chatId: params.chatId, imageGenerations: params.imageGenerations });
+  const { content, buildSpec, previousFiles, originalPrompt, maxReplacements, campaignDraftOpening } = params;
+  const aiOpeningImage = campaignDraftOpening ? undefined
+    : (params.imageGenerations === true ? params.openingAiImage : undefined) ??
+      createOpeningAiImage({ chatId: params.chatId, imageGenerations: params.imageGenerations });
   const openingImage = buildSpec?.designPlan?.imagery?.opening;
   const homepageFiles = homepagePhotoScope(content, previousFiles);
-  const requestOpening = openingSubjectSource(buildSpec, originalPrompt) !== null;
+  const requestOpening = !campaignDraftOpening && openingSubjectSource(buildSpec, originalPrompt) !== null;
   const activeOpening = openingImage && (requestOpening ? openingImage : { ...openingImage, requestedSubject: null });
   const customerPhotoUrls = new Set(buildSpec?.designPlan?.assets.flatMap(({ url }) => url ? [url] : []));
   const candidates = ensureRequestedOpeningPhoto(
@@ -59,6 +69,7 @@ export async function runDeepImageMaterialization(params: {
     ...(activeOpening && { openingImage: activeOpening }),
     ...(homepageFiles && openingImage && { homepageFiles }),
     ...(aiOpeningImage && { aiOpeningImage }),
+    ...(campaignDraftOpening && { draftOpening: true }),
   });
   return {
     ...image,
