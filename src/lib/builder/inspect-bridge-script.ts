@@ -186,6 +186,37 @@ export const INSPECT_BRIDGE_SCRIPT = String.raw`(function () {
       viewport: { w: window.innerWidth, h: window.innerHeight }
     };
   }
+  function classOf(el) {
+    var v = el && el.getAttribute ? el.getAttribute("class") : "";
+    return String(v || "").replace(/\s+/g, " ").trim();
+  }
+  function tagChainOf(el) {
+    var parts = [];
+    var cur = el.parentElement;
+    while (cur && cur !== document.documentElement) { parts.push(cur.tagName); cur = cur.parentElement; }
+    return parts.join(">");
+  }
+  /**
+   * Element som ritas från samma ställe i koden (en lista, en komponent som
+   * används flera gånger) har samma tagg, samma klasser och samma kedja av
+   * föräldrataggar. count = hur många sådana sidan har, index = det klickade
+   * i dokumentordning (från 1). Buildern nekar då ändringar som skulle gälla
+   * alla och berättar för Alina vilket i ordningen kunden menar.
+   */
+  function twinsOf(el) {
+    var cls = classOf(el);
+    var chain = tagChainOf(el);
+    var all = document.getElementsByTagName(el.tagName);
+    var count = 0, index = 0;
+    for (var i = 0; i < all.length && count < 10000; i++) {
+      var other = all[i];
+      if (other.id === BOX_ID || other.id === SEL_ID || (other.getAttribute && other.getAttribute(MARK_ATTR))) continue;
+      if (classOf(other) !== cls || tagChainOf(other) !== chain) continue;
+      count++;
+      if (other === el) index = count;
+    }
+    return index > 0 ? { count: count, index: index } : null;
+  }
   function rectOf(el) {
     var r = el.getBoundingClientRect();
     return { x: Math.round(r.left), y: Math.round(r.top), width: Math.round(r.width), height: Math.round(r.height) };
@@ -463,6 +494,8 @@ export const INSPECT_BRIDGE_SCRIPT = String.raw`(function () {
       d.click = { x: Math.round(e.clientX), y: Math.round(e.clientY) };
       var svgTarget = describeSvgTarget(el);
       if (svgTarget) d.svgTarget = svgTarget;
+      var twins = twinsOf(el);
+      if (twins) d.twins = twins;
     }
     tracked = el;
     post(T.pick, d);

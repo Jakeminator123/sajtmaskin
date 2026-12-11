@@ -236,6 +236,44 @@ describe("INSPECT_BRIDGE_SCRIPT parent allowlist", () => {
     harness.window.close();
   });
 
+  it("räknar likadana element vid klick (samma tagg, klass och föräldrakedja), inte vid hover", () => {
+    const harness = loadInspectScript({ scriptSrc: inspectScriptSrc(PROD_PARENTS) });
+    const { document } = harness.window;
+    const list = document.createElement("ol");
+    // Fem steg ur samma `.map` (klassen med olika blanksteg räknas lika), en
+    // strong med annan klass och en strong utanför listan.
+    list.innerHTML = [1, 2, 3, 4, 5]
+      .map((n) => `<li class="step"><p><strong class="${n === 2 ? " font-semibold text-foreground" : "font-semibold  text-foreground"}">Er del:</strong> steg ${n}</p></li>`)
+      .join("") + '<li class="step"><p><strong class="font-bold">Er del:</strong></p></li>';
+    document.body.appendChild(list);
+    const loose = document.createElement("p");
+    loose.innerHTML = '<strong class="font-semibold text-foreground">Er del:</strong>';
+    document.body.appendChild(loose);
+    const fourth = list.querySelectorAll("strong")[3];
+    document.elementsFromPoint = () => [fourth];
+    document.elementFromPoint = () => fourth;
+    harness.dispatch({ source: harness.parentWindow, origin: PROD_PARENTS[0],
+      data: { type: INSPECT_BRIDGE_MESSAGE.setMode, enabled: true } });
+    fourth.dispatchEvent(new harness.window.MouseEvent("mousemove", { bubbles: true, clientX: 5, clientY: 5 }));
+    fourth.dispatchEvent(new harness.window.MouseEvent("click", { bubbles: true, clientX: 5, clientY: 5 }));
+
+    const hover = harness.posts.find(({ data }) => data.type === INSPECT_BRIDGE_MESSAGE.hover)?.data.payload;
+    const pick = harness.posts.find(({ data }) => data.type === INSPECT_BRIDGE_MESSAGE.pick)?.data.payload;
+    expect(pick).toMatchObject({ tag: "strong", twins: { count: 5, index: 4 } });
+    if (hover) expect(hover).not.toHaveProperty("twins");
+
+    const lone = document.createElement("h2");
+    lone.className = "title";
+    lone.textContent = "Ensam";
+    document.body.appendChild(lone);
+    document.elementsFromPoint = () => [lone];
+    document.elementFromPoint = () => lone;
+    lone.dispatchEvent(new harness.window.MouseEvent("click", { bubbles: true, clientX: 5, clientY: 5 }));
+    const picks = harness.posts.filter(({ data }) => data.type === INSPECT_BRIDGE_MESSAGE.pick);
+    expect(picks.at(-1)?.data.payload).toMatchObject({ tag: "h2", twins: { count: 1, index: 1 } });
+    harness.window.close();
+  });
+
   it("bekräftar redo på nytt när den tillåtna föräldern har fått versionsuppgifterna", () => {
     const identity = { versionId: "ver_1", previewSessionId: "ps_1", lifecycleToken: "life_1" };
     const harness = loadInspectScript({ scriptSrc: inspectScriptSrc(PROD_PARENTS, identity) });

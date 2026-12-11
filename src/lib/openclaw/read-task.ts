@@ -78,6 +78,13 @@ const focusPointSchema = z.object({
       .transform((lines) => lines?.slice(0, 10) ?? null),
     // Bara de fyra begränsade fälten, som i byggmotorns prompt.
     svgTarget: z.unknown().optional().transform((value) => readInspectSvgTarget(value)),
+    // Elementet ritas flera gånger från samma ställe i koden. Ett ogiltigt
+    // värde tas bort; punkten står kvar.
+    repetition: z.object({
+      kind: z.enum(["list", "component", "page"]),
+      count: z.number().int().min(2).max(10_000).nullish().transform((value) => value ?? null),
+      index: z.number().int().positive().max(10_000).nullish().transform((value) => value ?? null),
+    }).nullish().catch(null).transform((value) => value ?? null),
   }).optional(),
   clip: z.object({ x: focusNumber, y: focusNumber, width: focusNumber, height: focusNumber }).optional(),
   source: z.enum(["worker", "local"]).optional(),

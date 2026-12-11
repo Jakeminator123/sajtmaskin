@@ -435,6 +435,14 @@ function compareImageValue(
 }
 
 /**
+ * Visar sidan SÄKERT en annan bild än källans fasta `src`? Samma regel som
+ * bildtvillingarna: omskrivningar och kortade värden är okända, inte olika.
+ */
+export function imageSourceDiffers(shown: string | null | undefined, source: string): boolean {
+  return compareImageValue("src", shown, source) === "different";
+}
+
+/**
  * Delad topp bland bilder: ta bort toppkandidater vars FASTA `alt` eller
  * `src` skiljer sig från sidans. Okända värden stannar. `confirmed` räknar
  * hur många fasta värden som stämmer.

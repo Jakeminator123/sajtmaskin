@@ -3,6 +3,18 @@ import type { InspectSvgTarget } from "./inspect-svg-target";
 export const INSPECT_CAPTURE_EVENT = "sajtmaskin:inspect-capture";
 const PLACEMENT_SELECT_EVENT = "sajtmaskin:placement-select";
 
+/**
+ * Elementet ritas flera gånger från samma ställe i koden: i en lista
+ * (`list`), i en komponent som används på flera ställen (`component`) eller i
+ * en sidmall under en dynamisk adress (`page`). `count` och `index` (från 1)
+ * kommer från sidan och finns bara när sidan såg fler än ett.
+ */
+export type InspectCapturedRepetition = {
+  kind: "list" | "component" | "page";
+  count: number | null;
+  index: number | null;
+};
+
 export type InspectCapturedElement = {
   tag: string;
   id: string | null;
@@ -26,6 +38,8 @@ export type InspectCapturedElement = {
    */
   sourceLineCandidates?: number[] | null;
   svgTarget?: InspectSvgTarget;
+  /** Elementet är ett av flera som ritas från samma ställe i koden. */
+  repetition?: InspectCapturedRepetition | null;
 };
 
 export type InspectCaptureEventDetail = {

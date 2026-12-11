@@ -10,8 +10,12 @@ import {
   validateInspectTextInput,
   type InspectedElement,
 } from "./inspect-element-actions";
+import type { RepetitionVerdict } from "./element-repetition";
 
 const FILE = "app/page.tsx";
+
+/** Elementet ritas en gång (prövas för sig i element-repetition.test.ts). */
+const ONE = (): RepetitionVerdict => ({ kind: "one" });
 
 function element(overrides: Partial<InspectedElement> = {}): InspectedElement {
   return {
@@ -49,11 +53,13 @@ describe("classifyInspectedElement — text", () => {
       element: element({ ownText: "Välkommen hem", text: "Välkommen hem" }),
       location: { filePath: FILE, lineNumber: 4 },
       fileContent: literalFile,
+      repetitionAt: ONE,
     });
     const fromVariable = classifyInspectedElement({
       element: element({ ownText: "Välkommen hem", text: "Välkommen hem" }),
       location: { filePath: FILE, lineNumber: 4 },
       fileContent: variableFile,
+      repetitionAt: ONE,
     });
 
     expect(literal.editText).toEqual({
@@ -88,6 +94,7 @@ describe("classifyInspectedElement — text", () => {
       element: element({ tag: "p", ownText: "Läs mer", text: "Läs mer" }),
       location: { filePath: FILE, lineNumber: 5 },
       fileContent: file,
+      repetitionAt: ONE,
     });
 
     expect(second.editText).toMatchObject({
@@ -102,6 +109,7 @@ describe("classifyInspectedElement — text", () => {
       element: element({ tag: "div", text: "Hej", ownText: null, childElementCount: 1 }),
       location: { filePath: FILE, lineNumber: 1 },
       fileContent: file,
+      repetitionAt: ONE,
     });
     expect(actions.editText).toMatchObject({
       available: false,
@@ -114,6 +122,7 @@ describe("classifyInspectedElement — text", () => {
       element: element({ ownText: "Hej" }),
       location: null,
       fileContent: "<h1>Hej</h1>",
+      repetitionAt: ONE,
     });
     expect(actions.editText.available).toBe(false);
     expect(actions.replaceImage.available).toBe(false);
@@ -130,6 +139,7 @@ describe("classifyInspectedElement — bild", () => {
       element: element({ tag: "img", src: "/hero.png" }),
       location: { filePath: FILE, lineNumber: 1 },
       fileContent: literalFile,
+      repetitionAt: ONE,
     });
     expect(actions.replaceImage).toMatchObject({
       available: true,
@@ -142,6 +152,7 @@ describe("classifyInspectedElement — bild", () => {
       element: element({ tag: "img", src: "/optimized/hero.png" }),
       location: { filePath: FILE, lineNumber: 1 },
       fileContent: expressionFile,
+      repetitionAt: ONE,
     });
     expect(actions.replaceImage).toMatchObject({
       available: false,
@@ -154,6 +165,7 @@ describe("classifyInspectedElement — bild", () => {
       element: element({ tag: "img", src: "/b.png" }),
       location: { filePath: FILE, lineNumber: 1 },
       fileContent: '<img data-src="/a.png" src="/b.png" />',
+      repetitionAt: ONE,
     });
     expect(actions.replaceImage).toMatchObject({
       available: true,
@@ -165,9 +177,10 @@ describe("classifyInspectedElement — bild", () => {
 describe("classifyInspectedElement — borttagning", () => {
   it("erbjuder borttagning i en JSX-fil och anger orsak i andra filer", () => {
     const inTsx = classifyInspectedElement({
-      element: element({ tag: "section" }),
+      element: element({ tag: "section", ownText: "x", text: "x" }),
       location: { filePath: "app/page.tsx", lineNumber: 3 },
       fileContent: "<div>\n  <section>\n    <section>x</section>\n  </section>\n</div>",
+      repetitionAt: ONE,
     });
     expect(inTsx.deleteElement).toEqual({
       available: true,
@@ -178,6 +191,7 @@ describe("classifyInspectedElement — borttagning", () => {
       element: element({ tag: "section" }),
       location: { filePath: "app/globals.css", lineNumber: 3 },
       fileContent: ".a { color: red }",
+      repetitionAt: ONE,
     });
     expect(inCss.deleteElement.available).toBe(false);
   });
@@ -200,6 +214,7 @@ describe("classifyInspectedElement — samma koppling som punkten till Alina", (
       element: element({ tag: "a", ownText: "Turneringar", text: "Turneringar" }),
       location: { filePath: "components/site-footer.tsx", lineNumber: 2 },
       fileContent: content,
+      repetitionAt: ONE,
     });
     expect(actions.editText).toMatchObject({ available: true, target: { find: "Turneringar", lineNumber: 2 } });
     expect(actions.replaceImage).toEqual({ available: false, reason: "Det här elementet är ingen bild." });
@@ -232,6 +247,7 @@ describe("classifyInspectedElement — samma koppling som punkten till Alina", (
       element: element({ tag: "button", ownText: "10:30", text: "10:30" }),
       location: { filePath: "components/booking-calendar.tsx", lineNumber: 2 },
       fileContent: content,
+      repetitionAt: ONE,
     });
     expect(button.editText).toEqual({ available: false, reason: "Texten hämtas från en annan del av koden." });
     expect(button.replaceImage).toEqual({ available: false, reason: "Det här elementet är ingen bild." });
@@ -241,6 +257,7 @@ describe("classifyInspectedElement — samma koppling som punkten till Alina", (
       element: element({ tag: "img", src: "/court-study.svg" }),
       location: { filePath: "components/booking-calendar.tsx", lineNumber: 13 },
       fileContent: content,
+      repetitionAt: ONE,
     });
     expect(image.replaceImage).toMatchObject({ available: true, target: { currentSrc: "/court-study.svg", lineNumber: 13 } });
     expect(image.deleteElement).toMatchObject({ available: true, target: { tagName: "Image" } });
@@ -251,6 +268,7 @@ describe("classifyInspectedElement — samma koppling som punkten till Alina", (
       element: element({ tag: "a", ownText: "Hem", text: "Hem" }),
       location: { filePath: FILE, lineNumber: 1 },
       fileContent: '<Linked href="/">Hem</Linked>\n<abbr>a</abbr>',
+      repetitionAt: ONE,
     });
     expect(actions.editText).toEqual(notFound);
     expect(actions.replaceImage).toEqual(notFound);
@@ -275,6 +293,7 @@ describe("classifyInspectedElement — gissar aldrig på en rad med flera taggar
       element: link("Om oss"),
       location: { filePath: FILE, lineNumber: 1 },
       fileContent: twoLinks,
+      repetitionAt: ONE,
     });
     expect(actions).toEqual({ editText: several, replaceImage: several, deleteElement: several });
   });
@@ -284,6 +303,7 @@ describe("classifyInspectedElement — gissar aldrig på en rad med flera taggar
       element: link("Om oss"),
       location: { filePath: FILE, lineNumber: 1, column: twoLinks.indexOf('<Link href="/om"') + 1 },
       fileContent: twoLinks,
+      repetitionAt: ONE,
     });
     expect(actions.editText).toMatchObject({ available: true, target: { find: "Om oss", occurrence: 1 } });
     // Servern tar den minsta `<Link>` på raden och kan inte ta en kolumn.
@@ -296,12 +316,14 @@ describe("classifyInspectedElement — gissar aldrig på en rad med flera taggar
       element: link("Ring"),
       location: { filePath: FILE, lineNumber: 1 },
       fileContent: content,
+      repetitionAt: ONE,
     });
     expect(guessed).toEqual({ editText: several, replaceImage: several, deleteElement: several });
     const exact = classifyInspectedElement({
       element: link("Ring"),
       location: { filePath: FILE, lineNumber: 1, column: content.indexOf("<a ") + 1 },
       fileContent: content,
+      repetitionAt: ONE,
     });
     expect(exact.editText).toMatchObject({ available: true, target: { find: "Ring" } });
     expect(exact.deleteElement).toEqual({ available: true, target: { filePath: FILE, lineNumber: 1, tagName: "a" } });
@@ -312,6 +334,7 @@ describe("classifyInspectedElement — gissar aldrig på en rad med flera taggar
       element: link("Hem"),
       location: { filePath: "app/layout.tsx", lineNumber: 1 },
       fileContent: '<head><link rel="icon" href="/favicon.svg" /></head>',
+      repetitionAt: ONE,
     });
     expect(head).toEqual({ editText: notFound, replaceImage: notFound, deleteElement: notFound });
 
@@ -322,6 +345,7 @@ describe("classifyInspectedElement — gissar aldrig på en rad med flera taggar
       element: link("Hem"),
       location: { filePath: "app/layout.tsx", lineNumber: 1 },
       fileContent: content,
+      repetitionAt: ONE,
     });
     expect(mixed.editText).toMatchObject({ available: true, target: { find: "Hem" } });
     expect(mixed.deleteElement).toEqual(several);
@@ -338,6 +362,7 @@ describe("classifyInspectedElement — gissar aldrig på en rad med flera taggar
       element: link("Om oss"),
       location: { filePath: FILE, lineNumber: 2, column: match?.item.column },
       fileContent: content,
+      repetitionAt: ONE,
     });
     expect(actions.editText).toMatchObject({ available: true, target: { find: "Om oss", lineNumber: 2 } });
   });
@@ -347,6 +372,7 @@ describe("classifyInspectedElement — gissar aldrig på en rad med flera taggar
       element: link("Hem"),
       location: { filePath: FILE, lineNumber: 1, column: 2 },
       fileContent: twoLinks,
+      repetitionAt: ONE,
     });
     expect(actions).toEqual({ editText: notFound, replaceImage: notFound, deleteElement: notFound });
   });
@@ -356,6 +382,7 @@ describe("classifyInspectedElement — gissar aldrig på en rad med flera taggar
       element: element({ tag: "section" }),
       location: { filePath: FILE, lineNumber: 1 },
       fileContent: null,
+      repetitionAt: ONE,
     });
     expect(actions.deleteElement).toEqual({ available: false, reason: "Sidans kod är inte inläst ännu." });
   });
@@ -376,6 +403,7 @@ describe("op-byggarna", () => {
       element: element({ ownText: "Välkommen hem", text: "Välkommen hem" }),
       location: { filePath: FILE, lineNumber: 4 },
       fileContent: file,
+      repetitionAt: ONE,
     });
     if (!actions.editText.available) throw new Error("förväntade en redigerbar text");
 

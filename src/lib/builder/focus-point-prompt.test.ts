@@ -207,3 +207,34 @@ describe("källfil utan säker rad", () => {
     expect(FOCUS_POINTS_SOURCE_RULE).toContain("aldrig ur tidigare svar i chatten");
   });
 });
+
+// LISTPEK (staging 2026-12-11): ett av flera likadana element ur samma mall.
+describe("upprepning", () => {
+  const withRepetition = (repetition: unknown) => ({
+    ...headerPoint,
+    element: { ...headerPoint.element!, repetition } as NonNullable<FocusPointPromptInput["element"]>,
+  });
+
+  it("säger byggmotorn och Alina att elementet är ett av flera, med antal och plats", () => {
+    const point = withRepetition({ kind: "list", count: 5, index: 4 });
+    const line = "  - Upprepning: elementet ritas från samma mall som flera andra i en lista i koden, så en ändring i mallen ändrar alla. Sidan har 5 likadana; det markerade är nummer 4 i sidans ordning.";
+    expect(buildInspectPointsPrompt([point])).toContain(`  - Källfil: components/header.tsx:12\n${line}\n`);
+    expect(buildInspectPointsDataBlock([point])).toContain(`${line}\n`);
+    expect(buildInspectPointsDataBlock([point])).toContain("Står det «Upprepning»");
+    expect(buildInspectPointsDataBlock([withRepetition({ kind: "component", count: null, index: null })]))
+      .toContain("  - Upprepning: elementet ligger i en komponent som används på flera ställen, så en ändring i komponenten ändrar alla ställen.\n");
+    expect(buildInspectPointsPrompt([withRepetition({ kind: "page" })]))
+      .toContain("  - Upprepning: elementet ligger i en sidmall som ritar flera sidor (dynamisk adress), så en ändring i mallen ändrar alla de sidorna.\n");
+  });
+
+  it("utan fältet, med okänd sort eller orimlig plats blir det ingen plats och ingen rad i onödan", () => {
+    expect(buildInspectPointsPrompt([headerPoint])).not.toContain("Upprepning");
+    expect(buildInspectPointsPrompt([withRepetition({ kind: "one" })])).not.toContain("Upprepning");
+    expect(buildInspectPointsPrompt([withRepetition("list")])).not.toContain("Upprepning");
+    for (const [count, index] of [[5, 6], [1, 1], [5, 0], [4.5, 2], [5, null]]) {
+      const prompt = buildInspectPointsPrompt([withRepetition({ kind: "list", count, index })]);
+      expect(prompt).toContain("  - Upprepning:");
+      expect(prompt).not.toContain("Sidan har");
+    }
+  });
+});

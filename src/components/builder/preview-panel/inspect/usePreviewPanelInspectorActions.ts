@@ -255,7 +255,7 @@ export function usePreviewPanelInspectorActions({
   const handleInspectSendPoint = useCallback(() => {
     const menu = inspectMenu;
     if (!menu) return;
-    dispatchBridgeInspectPoint(menu.pick, previewUrl);
+    dispatchBridgeInspectPoint(menu.pick, previewUrl, menu.actions.repetition);
     const match = menu.pick.match;
     const candidates = menu.pick.candidates;
     const where = match

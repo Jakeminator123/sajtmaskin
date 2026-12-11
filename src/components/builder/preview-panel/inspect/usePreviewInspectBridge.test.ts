@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { INSPECT_CAPTURE_EVENT, type InspectCaptureEventDetail } from "@/lib/builder/inspect-events";
+import { judgeElementRepetition } from "@/lib/builder/element-repetition";
 import { classifyInspectedElement } from "@/lib/builder/inspect-element-actions";
 import { buildJsxElementRegistry } from "@/lib/builder/jsx-element-registry";
 import {
@@ -59,6 +60,24 @@ describe("dispatchBridgeInspectPoint", () => {
     }
     expect(seen).toHaveLength(2);
   });
+
+  // LISTPEK: punkten till chatten fungerar som förut och bär «ett av flera».
+  it("bär upprepningen till chatten bara när elementet är ett av flera", () => {
+    window.addEventListener(INSPECT_CAPTURE_EVENT, listener);
+    dispatchBridgeInspectPoint(pick({}), "https://p.example/",
+      { kind: "several", reason: "list", count: 5, index: 4 });
+    dispatchBridgeInspectPoint(pick({}), "https://p.example/",
+      { kind: "several", reason: "component", count: null, index: null });
+    dispatchBridgeInspectPoint(pick({}), "https://p.example/", { kind: "one" });
+    dispatchBridgeInspectPoint(pick({}), "https://p.example/", { kind: "unknown", count: 3, index: 2 });
+    dispatchBridgeInspectPoint(pick({}), "https://p.example/");
+    expect(seen.map((point) => point.element?.repetition ?? null)).toEqual([
+      { kind: "list", count: 5, index: 4 },
+      { kind: "component", count: null, index: null },
+      null, null, null,
+    ]);
+    expect(seen[2]?.element).not.toHaveProperty("repetition");
+  });
 });
 
 // Granskningen av #2176 (M32): bryggan skickar bildens alt och src till registret.
@@ -94,12 +113,16 @@ describe("delad topp på samma rad: menyn gissar inte", () => {
   };
   const actionsFor = (line: string, hint: Parameters<typeof matchForElement>[1] & { tag: string }, element: { ownText?: string; src?: string } = {}) => {
     const content = ["export default function P() {", "  return (", `    ${line}`, "  );", "}"].join("\n");
-    const { match } = matchForElement(
-      buildJsxElementRegistry([{ name: "page.tsx", path: "app/page.tsx", type: "file", content }]), hint);
+    const files = [{ name: "page.tsx", path: "app/page.tsx", type: "file" as const, content }];
+    const registry = buildJsxElementRegistry(files);
+    const { match } = matchForElement(registry, hint);
     const location = bridgePickLocation({ match });
     return { location, actions: classifyInspectedElement({
       element: { tag: hint.tag, ownText: element.ownText ?? null, text: hint.text ?? null, src: element.src ?? null, childElementCount: 0 },
       location, fileContent: content,
+      repetitionAt: (index) => judgeElementRepetition({
+        files, registry, filePath: location?.filePath ?? "", index, element: { tag: hint.tag, className: hint.className },
+      }),
     }) };
   };
 

@@ -508,7 +508,9 @@ describe("markerat element i förhandsvisningen (ALINAPEK)", () => {
   const blockOf = (text: string) => text.slice(text.indexOf("[MARKERAT ELEMENT]"), text.indexOf("[/MARKERAT ELEMENT]") + "[/MARKERAT ELEMENT]".length);
   // Uppmätt med citattecken i alla fält (2026-12-10, efter rensningen av
   // styrtecken och utan adress- och sammanfattningsrader i blocket).
-  const WORST_CASE = 12_550;
+  // 2026-12-11 (LISTPEK): +202 för blockets mening om upprepning och +194
+  // per punkt för upprepningsraden med antal och plats.
+  const WORST_CASE = 13_334;
 
   it("ger Alina selektor, text, närmaste rubrik och källfil med rad i ett avgränsat block", async () => {
     const { response, payload } = await ask({ focusPoints: [point()] });
@@ -560,6 +562,24 @@ describe("markerat element i förhandsvisningen (ALINAPEK)", () => {
     create.mockClear();
     const decimals = await ask({ focusPoints: [point({ tag: "img", sourceLine: null, sourceLineCandidates: [2.5, 3] })] });
     expect(textOf(decimals.payload)).not.toContain("[MARKERAT ELEMENT]");
+  });
+
+  // LISTPEK: ett av flera ur samma mall. Ett trasigt fält släpps, punkten står kvar.
+  it("berättar att elementet är ett av flera, och släpper bara ett ogiltigt upprepningsfält", async () => {
+    const { payload } = await ask({ focusPoints: [point({ repetition: { kind: "list", count: 5, index: 4 } })] });
+    expect(blockOf(textOf(payload))).toContain(
+      "  - Upprepning: elementet ritas från samma mall som flera andra i en lista i koden, så en ändring i mallen ändrar alla. Sidan har 5 likadana; det markerade är nummer 4 i sidans ordning.\n");
+    for (const repetition of [{ kind: "list", count: 1, index: 1 }, { kind: "okänd" }, "list", { kind: "list", count: 2.5 }]) {
+      create.mockClear();
+      const broken = await ask({ focusPoints: [point({ repetition })] });
+      const block = blockOf(textOf(broken.payload));
+      expect(block).toContain("  - Källfil: app/page.tsx:14");
+      expect(block).not.toContain("  - Upprepning:");
+    }
+    create.mockClear();
+    const unplaced = await ask({ focusPoints: [point({ repetition: { kind: "component" } })] });
+    expect(blockOf(textOf(unplaced.payload))).toContain(
+      "  - Upprepning: elementet ligger i en komponent som används på flera ställen, så en ändring i komponenten ändrar alla ställen.\n");
   });
 
   // F5 (Jakob 2026-12-10): Alina läser inte markeringen dubbelt.
@@ -630,7 +650,9 @@ describe("markerat element i förhandsvisningen (ALINAPEK)", () => {
       const full = {
         ...point({ tag: long, id: long, className: `${long} b c`, text: long, ariaLabel: long, role: long, href: long,
           selector: long, nearestHeading: long, sourcePath: long, sourceLine: 1_000_000,
-          svgTarget: { selector: `s${filler.repeat(399)}`, name: long, text: long, sourcePath: `${"p/".repeat(117)}a.tsx` } }),
+          svgTarget: { selector: `s${filler.repeat(399)}`, name: long, text: long, sourcePath: `${"p/".repeat(117)}a.tsx` },
+          // Längsta upprepningsraden: lista med antal och plats (LISTPEK).
+          repetition: { kind: "list", count: 10_000, index: 10_000 } }),
         demoUrl: long, capturedUrl: `${long}x`, pointSummary: long, source: "worker",
         xPercent: -99_999.99, yPercent: -99_999.99, viewportWidth: -99_999.99, viewportHeight: -99_999.99,
         clip: { x: -99_999.99, y: -99_999.99, width: -99_999.99, height: -99_999.99 },

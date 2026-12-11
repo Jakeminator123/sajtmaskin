@@ -1,8 +1,9 @@
 "use client";
 
 import { INSPECT_BRIDGE_MESSAGE } from "@/lib/builder/inspect-bridge-feature";
+import type { RepetitionVerdict } from "@/lib/builder/element-repetition";
 import type { InspectCodeLocation } from "@/lib/builder/inspect-element-actions";
-import { dispatchInspectCaptureEvent } from "@/lib/builder/inspect-events";
+import { dispatchInspectCaptureEvent, type InspectCapturedRepetition } from "@/lib/builder/inspect-events";
 import { readInspectSvgTarget, type InspectSvgTarget } from "@/lib/builder/inspect-svg-target";
 import type { BridgeSectionCandidate } from "@/lib/builder/section-analyzer";
 import {
@@ -48,6 +49,12 @@ export type BridgeElement = {
   viewport?: { w: number; h: number };
   /** Faktisk klickpunkt i viewport-koordinater (B-fix #164/#197). */
   click?: { x?: number; y?: number };
+  /**
+   * Likadana element i sidan (samma tagg, klasser och föräldrataggar), bara
+   * vid klick: `{ count, index }`. Saknas i förhandsvisningar med äldre brygga.
+   * Läses med `readPageTwins`.
+   */
+  twins?: unknown;
 };
 
 /** Ett valt element med sin kodträff — allt menyn behöver för att öppna. */
@@ -150,11 +157,26 @@ export function matchForElement(
 }
 
 /**
+ * Upprepningen till Alina: bara när elementet SÄKERT ritas flera gånger
+ * (källan säger det). Antal och plats kommer från sidan och följer bara med
+ * när sidan såg fler än ett.
+ */
+export function focusPointRepetition(verdict: RepetitionVerdict | null | undefined): InspectCapturedRepetition | null {
+  if (verdict?.kind !== "several") return null;
+  return { kind: verdict.reason, count: verdict.count, index: verdict.index };
+}
+
+/**
  * Lägger en punkt i chatten för ett valt element — samma nyttolast som
  * inspektorn alltid har skickat. Ligger utanför hooken eftersom det numera är
  * ETT av menyvalen och inte längre det enda som händer vid ett klick.
+ * `repetition` är elementmenyns dom (se classifyInspectedElement).
  */
-export function dispatchBridgeInspectPoint(pick: BridgePick, previewUrl: string | null): void {
+export function dispatchBridgeInspectPoint(
+  pick: BridgePick,
+  previewUrl: string | null,
+  repetition?: RepetitionVerdict | null,
+): void {
   const { element, match, candidates = null, rect, click, viewport } = pick;
   const vw = viewport.w || rect?.width || 1;
   const vh = viewport.h || rect?.height || 1;
@@ -165,6 +187,7 @@ export function dispatchBridgeInspectPoint(pick: BridgePick, previewUrl: string 
     element.sourcePath || null,
   );
   const svgTarget = readInspectSvgTarget(element.svgTarget);
+  const repeated = focusPointRepetition(repetition);
   const matchHint = sourcePath
     ? ` → ${sourcePath}${sourceLine != null ? `:${sourceLine}` : ""}`
     : "";
@@ -191,6 +214,7 @@ export function dispatchBridgeInspectPoint(pick: BridgePick, previewUrl: string 
       sourceLine,
       ...(sourceLineCandidates && { sourceLineCandidates }),
       ...(svgTarget && { svgTarget }),
+      ...(repeated && { repetition: repeated }),
     },
     source: "local",
   });
