@@ -184,7 +184,16 @@ const tailwindClassFix: SuspenseRule = {
 
 const IMPORT_PREFIX = "import ";
 const FROM_KEYWORD = " from ";
+const CODE_FENCE_RE = /^(?:`{3,}|~{3,})/;
 
+/**
+ * Drops an import line that repeats one already seen in the same file. The
+ * stream carries every file in sequence, so a code fence (the file's
+ * opening or closing marker) starts a new set: identical imports in two
+ * files are both needed. A stream-wide set emptied the second file's lines
+ * that read like the first's (`import { toast } from "sonner";`), and
+ * autofix cannot restore all of them.
+ */
 function createDuplicateImportRule(): SuspenseRule {
   const seen = new Set<string>();
 
@@ -192,6 +201,10 @@ function createDuplicateImportRule(): SuspenseRule {
     name: "duplicate-import-fix",
     transform(line: string, _context: StreamContext): string {
       const trimmed = line.trim();
+      if (CODE_FENCE_RE.test(trimmed)) {
+        seen.clear();
+        return line;
+      }
       if (trimmed.startsWith(IMPORT_PREFIX) && trimmed.includes(FROM_KEYWORD)) {
         if (seen.has(trimmed)) return "";
         seen.add(trimmed);
@@ -337,7 +350,8 @@ export function createPreviewOnlyRules(): SuspenseRule[] {
 
 /**
  * Build a fresh rule set. Called per-stream so stateful rules
- * (like duplicate-import-fix) start with a clean slate.
+ * (like duplicate-import-fix) start with a clean slate; that rule also
+ * resets at every code fence, so its state never crosses a file.
  */
 export function createDefaultRules(scope: SuspenseRuleScope = "canonical"): SuspenseRule[] {
   const canonical: SuspenseRule[] = [

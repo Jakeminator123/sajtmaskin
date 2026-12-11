@@ -174,6 +174,12 @@ same-origin-shimbanan via `buildPreviewHtml`, båda genom
 på sparade filer med serverimporter; en bana som kör dem för tidigt sparar
 sönderklippt kod. Låst av `preview-only-files.test.ts`.
 
+Strömmen bär alla filer i följd. En regel med tillstånd gäller en fil i taget:
+`duplicate-import-fix` tömmer bara en importrad som upprepas i samma fil, och
+varje kodstaket nollställer den. Två filer får ha samma importrad; autofix kan
+inte lägga tillbaka alla rader som tappas (`toast`, `FormEvent`, en lokal
+komponent med samma namn som en shadcn-komponent). Låst av `default-rules.test.ts`.
+
 ### `server_repair`: ett pass får inte göra artefakten sämre
 
 Loopen jämför blockerande preflight-fynd före och efter varje pass:
