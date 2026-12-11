@@ -1332,4 +1332,241 @@ describe("usePreviewIframe — Tier-2 readiness", () => {
       expect(fetchPreviewStatus).toHaveBeenCalledTimes(1);
     },
   );
+
+  // POLLTAK (2026-12-11): självläkningens 12 s-fråga gick för evigt, också vid
+  // uteblivna svar och i dold flik, och tömde Redis-kvoten.
+  describe("självläkningens tak, glesning och paus (POLLTAK)", () => {
+    const BUDGET_MS = 20 * 60_000;
+    let visibility: DocumentVisibilityState = "visible";
+
+    beforeEach(() => {
+      visibility = "visible";
+      Object.defineProperty(document, "visibilityState", {
+        configurable: true,
+        get: () => visibility,
+      });
+    });
+
+    afterEach(() => {
+      delete (document as { visibilityState?: unknown }).visibilityState;
+    });
+
+    async function advance(ms: number) {
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(ms);
+      });
+    }
+
+    async function setVisibility(next: DocumentVisibilityState) {
+      visibility = next;
+      await act(async () => {
+        document.dispatchEvent(new Event("visibilitychange"));
+        await Promise.resolve();
+        await Promise.resolve();
+      });
+    }
+
+    /** Boot (98 s) + late recovery (30 s): self-heal is armed, first read in 12 s. */
+    async function renderInSelfHeal(overrides: Partial<Parameters<typeof usePreviewIframe>[0]> = {}) {
+      fetchPreviewStatus
+        .mockReturnValueOnce(new Promise(() => {}))
+        .mockResolvedValue(status("starting"));
+      const iframeRef = makeIframeRef();
+      const params = makeParams({ iframeRef, ...overrides });
+      const hook = renderHook((p: ReturnType<typeof makeParams>) => usePreviewIframe(p), {
+        initialProps: params,
+      });
+      act(() => hook.result.current.handleIframeLoad());
+      await advance(98_000);
+      await advance(30_000);
+      expect(fetchPreviewStatus).toHaveBeenCalledTimes(9);
+      expect(hook.result.current.iframeDiagnosticCode).toBe("preview_ready_timeout");
+      return { ...hook, params, iframeRef };
+    }
+
+    it("glesar ut vid uteblivna svar och slutar vid taket med ändligt många frågor", async () => {
+      const { result } = await renderInSelfHeal();
+      fetchPreviewStatus.mockResolvedValue(null);
+      const before = fetchPreviewStatus.mock.calls.length;
+
+      // 12 s, sedan 24 s och 48 s: väntan dubblas.
+      await advance(12_000);
+      expect(fetchPreviewStatus.mock.calls.length - before).toBe(1);
+      await advance(23_999);
+      expect(fetchPreviewStatus.mock.calls.length - before).toBe(1);
+      await advance(1);
+      expect(fetchPreviewStatus.mock.calls.length - before).toBe(2);
+      await advance(47_999);
+      expect(fetchPreviewStatus.mock.calls.length - before).toBe(2);
+      await advance(1);
+      expect(fetchPreviewStatus.mock.calls.length - before).toBe(3);
+      expect(result.current.tier2ReadyGaveUp).toBe(false);
+
+      // 12+24+48+96 = 180 s, sedan högst 120 s per varv till 20 min: 13 frågor.
+      await advance(BUDGET_MS);
+      expect(fetchPreviewStatus.mock.calls.length - before).toBe(13);
+      expect(result.current.tier2ReadyGaveUp).toBe(true);
+
+      await advance(24 * 60 * 60_000);
+      expect(fetchPreviewStatus.mock.calls.length - before).toBe(13);
+      expect(result.current.iframeError).toBe(false);
+    });
+
+    it("håller 12 s så länge svaret är starting och återställer efter ett uteblivet svar", async () => {
+      const { result } = await renderInSelfHeal();
+      const before = fetchPreviewStatus.mock.calls.length;
+
+      fetchPreviewStatus.mockResolvedValueOnce(null);
+      await advance(12_000);
+      expect(fetchPreviewStatus.mock.calls.length - before).toBe(1);
+      // Efter null: 24 s. Svaret där är starting → tillbaka till 12 s.
+      await advance(24_000);
+      expect(fetchPreviewStatus.mock.calls.length - before).toBe(2);
+      await advance(11_999);
+      expect(fetchPreviewStatus.mock.calls.length - before).toBe(2);
+      await advance(1);
+      expect(fetchPreviewStatus.mock.calls.length - before).toBe(3);
+      await advance(12_000);
+      expect(fetchPreviewStatus.mock.calls.length - before).toBe(4);
+
+      // Bara starting: 20 min / 12 s = 100 frågor totalt (en null räknas som 24 s).
+      await advance(BUDGET_MS + 60_000);
+      expect(fetchPreviewStatus.mock.calls.length - before).toBe(99);
+      expect(result.current.tier2ReadyGaveUp).toBe(true);
+    });
+
+    it("läker fortfarande när running kommer efter flera uteblivna svar", async () => {
+      const { result, iframeRef } = await renderInSelfHeal();
+      fetchPreviewStatus.mockResolvedValue(null);
+      await advance(12_000 + 24_000 + 48_000);
+      fetchPreviewStatus.mockResolvedValue(status("running"));
+      await advance(96_000);
+      expect(iframeRef.setSrc).toHaveBeenCalledTimes(1);
+      expect(result.current.iframeLoading).toBe(true);
+      act(() => result.current.handleIframeLoad());
+      expect(result.current.iframeLoading).toBe(false);
+      expect(result.current.iframeDiagnosticCode).toBeNull();
+      expect(result.current.tier2ReadyGaveUp).toBe(false);
+    });
+
+    it("stoppar på terminalt kvitto utan att ge upp-flaggan sätts", async () => {
+      const { result } = await renderInSelfHeal();
+      fetchPreviewStatus.mockResolvedValue(status("stopped"));
+      await advance(12_000);
+      const calls = fetchPreviewStatus.mock.calls.length;
+      await advance(BUDGET_MS);
+      expect(fetchPreviewStatus).toHaveBeenCalledTimes(calls);
+      expect(result.current.tier2ReadyGaveUp).toBe(false);
+    });
+
+    it("adopterar en roterad session som förut, också efter uteblivna svar", async () => {
+      const onPreviewSessionRotated = vi.fn();
+      await renderInSelfHeal({ onPreviewSessionRotated });
+      fetchPreviewStatus.mockResolvedValue(null);
+      await advance(12_000 + 24_000);
+      fetchPreviewStatus.mockResolvedValue(status("starting", "ps_2", "ver_1", TIER2_URL, "life_2"));
+      await advance(48_000);
+      expect(onPreviewSessionRotated).toHaveBeenCalledTimes(1);
+      expect(onPreviewSessionRotated).toHaveBeenCalledWith({
+        previewSessionId: "ps_2",
+        versionId: "ver_1",
+        lifecycleToken: "life_2",
+      });
+      const calls = fetchPreviewStatus.mock.calls.length;
+      await advance(BUDGET_MS);
+      expect(fetchPreviewStatus).toHaveBeenCalledTimes(calls);
+    });
+
+    it("frågar inte i dold flik och frågar genast när fliken syns igen", async () => {
+      const { result } = await renderInSelfHeal();
+      const before = fetchPreviewStatus.mock.calls.length;
+      await setVisibility("hidden");
+
+      // Dold flik i två timmar: inga frågor, och tiden äter inte taket.
+      await advance(2 * 60 * 60_000);
+      expect(fetchPreviewStatus.mock.calls.length - before).toBe(0);
+      expect(result.current.tier2ReadyGaveUp).toBe(false);
+
+      await setVisibility("visible");
+      expect(fetchPreviewStatus.mock.calls.length - before).toBe(1);
+
+      // Därefter vanlig 12 s-takt.
+      await advance(11_999);
+      expect(fetchPreviewStatus.mock.calls.length - before).toBe(1);
+      await advance(1);
+      expect(fetchPreviewStatus.mock.calls.length - before).toBe(2);
+
+      // Att visa fliken igen utan väntande fråga ger ingen extra fråga.
+      await setVisibility("hidden");
+      await setVisibility("visible");
+      expect(fetchPreviewStatus.mock.calls.length - before).toBe(2);
+    });
+
+    it("läker direkt vid återkomst om maskinen blev klar medan fliken var dold", async () => {
+      const { result, iframeRef } = await renderInSelfHeal();
+      await setVisibility("hidden");
+      await advance(10 * 60_000);
+      fetchPreviewStatus.mockResolvedValue(status("running"));
+      await setVisibility("visible");
+      expect(iframeRef.setSrc).toHaveBeenCalledTimes(1);
+      act(() => result.current.handleIframeLoad());
+      expect(result.current.iframeLoading).toBe(false);
+      expect(result.current.iframeDiagnosticCode).toBeNull();
+    });
+
+    it("failTier2Ready kan återuppta pollen i dold flik; den väntar tills fliken syns (SM-074)", async () => {
+      const { result, iframeRef } = await renderInSelfHeal();
+      fetchPreviewStatus.mockResolvedValue(status("running"));
+      await advance(12_000);
+      expect(iframeRef.setSrc).toHaveBeenCalledTimes(1);
+
+      // Reloadens onLoad missar 15 s-fönstret medan fliken är dold.
+      await setVisibility("hidden");
+      await advance(15_000);
+      expect(result.current.iframeDiagnosticCode).toBe("preview_ready_timeout");
+      const calls = fetchPreviewStatus.mock.calls.length;
+      await advance(60 * 60_000);
+      expect(fetchPreviewStatus).toHaveBeenCalledTimes(calls);
+
+      await setVisibility("visible");
+      expect(fetchPreviewStatus).toHaveBeenCalledTimes(calls + 1);
+      expect(iframeRef.setSrc).toHaveBeenCalledTimes(2);
+      act(() => result.current.handleIframeLoad());
+      expect(result.current.iframeLoading).toBe(false);
+      expect(result.current.iframeDiagnosticCode).toBeNull();
+    });
+
+    it("en återupptagen poll (SM-074) får inget nytt tak", async () => {
+      const { result, iframeRef } = await renderInSelfHeal();
+      // 19 min starting, sedan running → reload som missar fönstret.
+      await advance(19 * 60_000);
+      fetchPreviewStatus.mockResolvedValue(status("running"));
+      await advance(12_000);
+      expect(iframeRef.setSrc).toHaveBeenCalledTimes(1);
+      fetchPreviewStatus.mockResolvedValue(status("starting"));
+      await advance(15_000);
+      const calls = fetchPreviewStatus.mock.calls.length;
+      // Kvar av taket: 20 min − 19 min 12 s = 48 s → fyra frågor, sedan stopp.
+      await advance(10 * 60_000);
+      expect(fetchPreviewStatus.mock.calls.length - calls).toBe(4);
+      expect(result.current.tier2ReadyGaveUp).toBe(true);
+    });
+
+    it("ny identitet nollställer taket och ge upp-flaggan", async () => {
+      const { result, rerender, params } = await renderInSelfHeal();
+      fetchPreviewStatus.mockResolvedValue(null);
+      await advance(BUDGET_MS);
+      expect(result.current.tier2ReadyGaveUp).toBe(true);
+
+      // Efter taket väcker inte heller en synlig flik pollen.
+      const calls = fetchPreviewStatus.mock.calls.length;
+      await setVisibility("hidden");
+      await setVisibility("visible");
+      await advance(60 * 60_000);
+      expect(fetchPreviewStatus).toHaveBeenCalledTimes(calls);
+
+      rerender({ ...params, activePreviewSessionId: "ps_2", activePreviewLifecycleToken: "life_2" });
+      expect(result.current.tier2ReadyGaveUp).toBe(false);
+    });
+  });
 });

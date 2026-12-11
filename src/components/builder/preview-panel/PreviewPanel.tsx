@@ -280,6 +280,7 @@ export function PreviewPanel({
     setIframeErrorMessage,
     iframeDiagnosticCode,
     setIframeDiagnosticCode,
+    tier2ReadyGaveUp,
     clearPreviewReadyTimer,
     handleIframeLoad,
     reloadControlledPreview,
@@ -839,6 +840,7 @@ export function PreviewPanel({
         // Session- and version-bound report from the rendered site itself.
         siteDocumentObserved: observedPreviewRoute !== null,
         readyTimedOut: iframeDiagnosticCode === "preview_ready_timeout",
+        readyGaveUp: tier2ReadyGaveUp,
         hasBuildError: Boolean(previewBuildError && previewBuildError.severity !== "info"),
         hasVersionMismatch,
       }),
@@ -851,6 +853,7 @@ export function PreviewPanel({
       iframeError,
       observedPreviewRoute,
       iframeDiagnosticCode,
+      tier2ReadyGaveUp,
       previewBuildError,
       hasVersionMismatch,
     ],
@@ -877,6 +880,10 @@ export function PreviewPanel({
     `${chatId ?? ""}:${versionId ?? ""}:${restartRequests}`,
     PREVIEW_STARTING_RESTART_HINT_MS,
   );
+  // POLLTAK: när självläkningen gett upp står "startade inte" i stället för
+  // "startar"; samma omstartsknapp erbjuds då direkt.
+  const offerStalledRestart =
+    startingTooLong || (tier2ReadyGaveUp && versionIndicatorTone === "attention");
   const handleRestartStalledPreview = useCallback(() => {
     setRestartRequests((count) => count + 1);
     onForcePreviewResync?.();
@@ -1095,7 +1102,7 @@ export function PreviewPanel({
       previewDevice={studioDevice ?? previewDevice}
       onPreviewDeviceChange={studioDevice ? undefined : setPreviewDevice}
       onRestartStalledPreview={
-        startingTooLong && onForcePreviewResync ? handleRestartStalledPreview : undefined
+        offerStalledRestart && onForcePreviewResync ? handleRestartStalledPreview : undefined
       }
       iframeError={iframeError}
       iframeErrorMessage={iframeErrorMessage}

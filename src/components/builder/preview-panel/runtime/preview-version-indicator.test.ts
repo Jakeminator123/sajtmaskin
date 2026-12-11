@@ -41,6 +41,32 @@ describe("describePreviewVersionIndicator", () => {
     ).toEqual({ text: "Version 1 är sparad, förhandsvisningen startar", tone: "pending" });
   });
 
+  it("stops saying starting once the self-heal poll has given up (POLLTAK)", () => {
+    const base = {
+      hasVersion: true,
+      versionNumber: 1,
+      previewLifecycle: "live" as const,
+      iframeLoading: false,
+      iframeError: false,
+      readyTimedOut: true,
+      readyGaveUp: true,
+    };
+    expect(describePreviewVersionIndicator(base)).toEqual({
+      text: "Version 1 är sparad, förhandsvisningen startade inte",
+      tone: "attention",
+    });
+    // The site itself in the frame still wins: it is on screen.
+    expect(describePreviewVersionIndicator({ ...base, siteDocumentObserved: true })).toEqual({
+      text: "Visar version 1",
+      tone: "live",
+    });
+    // A restart the controller is running is a real start again.
+    expect(describePreviewVersionIndicator({ ...base, previewLifecycle: "recovering" })).toEqual({
+      text: "Version 1 är sparad, förhandsvisningen startar",
+      tone: "pending",
+    });
+  });
+
   it("names the version as soon as the site itself reports it is in the frame", () => {
     // Rig 2026-11-11: the site was visible 10,6 s before the receipt chain settled.
     expect(
