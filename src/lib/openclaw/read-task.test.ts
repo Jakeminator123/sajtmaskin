@@ -44,7 +44,7 @@ it("performs one requested web search in the per-user rate bucket and returns ve
   expect(await response.json()).toEqual({ answer: "Ett resultat.", sources: ["https://example.org/source"] });
   expect(recordLlmUsage).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ ok: true }));
   expect(withRateLimit).toHaveBeenCalledWith(request, "openclaw:read-task", expect.any(Function),
-    { userId: "owner", failClosedOnTimeout: true });
+    { userId: "owner", failClosedOnTimeout: true, rateLimitErrorCode: "read_task_limit" });
   expect(create).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
     tools: [{ type: "web_search_preview", search_context_size: "low" }],
     max_tool_calls: 1,
@@ -305,6 +305,9 @@ describe("Alina ber själv om en bild av en sida (ALINABILD)", () => {
     ownedSite();
     await answerOpenClawReadTask(request, { pageView }, "[Sidbild] Alina bad att få se /om-oss (mobil).", { context });
     expect(withRateLimit).toHaveBeenLastCalledWith(request, "openclaw:page-view", expect.any(Function), expect.objectContaining({ failClosedOnTimeout: true }));
+    // Alinas egna sidbilder är inte kundens gräns: deras 429 får inte säga
+    // «gränsen för frågor med markering …» (granskningen av #2176, M19).
+    expect(withRateLimit.mock.lastCall?.[3]?.rateLimitErrorCode).toBeUndefined();
     getMediaLibraryItemById.mockResolvedValue({ blob_url: "https://files.public.blob.vercel-storage.com/owner/media/a.png", mime_type: "image/png" });
     await answerOpenClawReadTask(request, { attachmentIds: [42], pageView }, "Vad är det här?", { context });
     expect(withRateLimit).toHaveBeenLastCalledWith(request, "openclaw:read-task", expect.any(Function), expect.objectContaining({ failClosedOnTimeout: true }));
@@ -505,7 +508,7 @@ describe("markerat element i förhandsvisningen (ALINAPEK)", () => {
   const blockOf = (text: string) => text.slice(text.indexOf("[MARKERAT ELEMENT]"), text.indexOf("[/MARKERAT ELEMENT]") + "[/MARKERAT ELEMENT]".length);
   // Uppmätt med citattecken i alla fält (2026-12-10, efter rensningen av
   // styrtecken och utan adress- och sammanfattningsrader i blocket).
-  const WORST_CASE = 12_300;
+  const WORST_CASE = 12_550;
 
   it("ger Alina selektor, text, närmaste rubrik och källfil med rad i ett avgränsat block", async () => {
     const { response, payload } = await ask({ focusPoints: [point()] });
@@ -520,6 +523,43 @@ describe("markerat element i förhandsvisningen (ALINAPEK)", () => {
     expect(block).toContain("  - Källfil: app/page.tsx:14");
     expect(payload.input.at(-1).content).toContainEqual({ type: "input_image", image_url: imageUrl, detail: "auto" });
     expect(payload.tools).toBeUndefined();
+  });
+
+  // Fel 13 (staging 2026-12-10): utan säker träff återgav Alina
+  // «app/page.tsx:179 enligt den tidigare identifieringen» ur chattens historik.
+  it("säger att en markering utan säker träff saknar fil och rad, och att tidigare svar inte gäller", async () => {
+    const { response, payload } = await ask({ focusPoints: [point({ tag: "span", className: null, text: "Turneringar",
+      sourcePath: null, sourceLine: null })] });
+    expect(response.status).toBe(200);
+    const block = blockOf(textOf(payload));
+    expect(block).toContain("  - Källfil: ingen säker träff i koden för det här elementet");
+    expect(block).toContain("ta dem inte ur tidigare svar i chatten");
+    expect(payload.instructions).toContain(
+      "Fil och rad för ett markerat element tar du bara från punktens Källfil i den här turen, aldrig ur tidigare svar i chatten");
+
+    create.mockClear();
+    const plain = await ask({});
+    expect(plain.payload.instructions).not.toContain("punktens Källfil");
+  });
+
+  it("ger filen och kandidatraderna, märkta som osäker rad, när toppen är delad i en fil", async () => {
+    const { payload } = await ask({ focusPoints: [point({ tag: "img", sourceLine: null,
+      sourceLineCandidates: [104, 72, 88, 72] })] });
+    const block = blockOf(textOf(payload));
+    expect(block).toContain("  - Källfil: app/page.tsx (osäker rad: en av raderna 72, 88, 104)");
+    expect(block).toContain("Står det «osäker rad» är filen säker men raden en av de uppräknade");
+    expect(block).not.toContain("ingen säker träff i koden");
+  });
+
+  it("servern kortar kandidatraderna till de tio första som skickats, och en punkt med decimalrader släpps", async () => {
+    // Bryggan skickar högst tio; servern tar de tio första innan prompten sorterar.
+    const { payload } = await ask({ focusPoints: [point({ tag: "img", sourceLine: null,
+      sourceLineCandidates: [20, 19, 18, 17, 16, 15, 14, 13, 12, 11, 1, 2] })] });
+    expect(blockOf(textOf(payload)))
+      .toContain("  - Källfil: app/page.tsx (osäker rad: en av raderna 11, 12, 13, 14, 15, 16, 17, 18, 19, 20)\n");
+    create.mockClear();
+    const decimals = await ask({ focusPoints: [point({ tag: "img", sourceLine: null, sourceLineCandidates: [2.5, 3] })] });
+    expect(textOf(decimals.payload)).not.toContain("[MARKERAT ELEMENT]");
   });
 
   // F5 (Jakob 2026-12-10): Alina läser inte markeringen dubbelt.
@@ -602,6 +642,17 @@ describe("markerat element i förhandsvisningen (ALINAPEK)", () => {
       // En vanlig markering är cirka 650 tecken.
       expect(added).toBeLessThanOrEqual(WORST_CASE);
       if (filler === "\"") expect(added).toBe(WORST_CASE);
+
+      // Osäker rad (tio sjusiffriga kandidatrader, fler kortas) i stället för
+      // SVG-träffens källfil håller sig under samma tak.
+      create.mockClear();
+      const uncertain = { ...full, element: { ...full.element, sourceLine: null, sourcePath: `${"p/".repeat(117)}a.tsx`,
+        sourceLineCandidates: Array.from({ length: 12 }, (_, index) => 999_989 + index),
+        svgTarget: { selector: `s${filler.repeat(399)}`, name: long, text: long, sourcePath: null } } };
+      const second = await ask({ focusPoints: [uncertain, uncertain, uncertain] });
+      const block = blockOf(textOf(second.payload));
+      expect(block).toContain(`(osäker rad: en av raderna ${Array.from({ length: 10 }, (_, index) => 999_989 + index).join(", ")})`);
+      expect(textOf(second.payload).length - "Vilket element är det här och i vilken fil finns det?".length).toBeLessThanOrEqual(WORST_CASE);
     });
 
   it("svarar med de tre första giltiga punkterna och hoppar över ogiltiga, i stället för att avvisa frågan", async () => {

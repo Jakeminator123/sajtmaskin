@@ -1321,6 +1321,8 @@ export function ChatInterface({
           } : {}),
         } : undefined,
         proposalReference,
+        // Rutan töms först när turen tas emot, så ett 429 kan säga att allt ligger kvar.
+        keepsDraftUntilAccepted: true,
         onDispatchAccepted: () => {
           settleAgentDispatch();
           if (activeComposerScopeRef.current === composerScope) {

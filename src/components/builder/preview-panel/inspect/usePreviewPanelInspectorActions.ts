@@ -257,9 +257,13 @@ export function usePreviewPanelInspectorActions({
     if (!menu) return;
     dispatchBridgeInspectPoint(menu.pick, previewUrl);
     const match = menu.pick.match;
-    toast.success(
-      `Punkt tillagd i chatten: <${menu.pick.element.tag}>${match ? ` i ${match.item.filePath}:${match.item.lineNumber}` : ""}`,
-    );
+    const candidates = menu.pick.candidates;
+    const where = match
+      ? ` i ${match.item.filePath}:${match.item.lineNumber}`
+      : candidates
+        ? ` i ${candidates.filePath} (osäker rad)`
+        : "";
+    toast.success(`Punkt tillagd i chatten: <${menu.pick.element.tag}>${where}`);
     setInspectMenu(null);
     setInspectMode(false);
   }, [inspectMenu, previewUrl, setInspectMode, setInspectMenu]);
@@ -281,6 +285,7 @@ export function usePreviewPanelInspectorActions({
         {
           element: entry.element,
           match: entry.match,
+          candidates: entry.candidates ?? null,
           rect,
           click: {
             x: (rect?.x ?? 0) + (rect?.width ?? 0) / 2,
