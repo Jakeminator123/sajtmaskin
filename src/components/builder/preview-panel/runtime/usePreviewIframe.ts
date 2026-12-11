@@ -41,6 +41,17 @@ const TIER2_LATE_RECOVERY_WINDOW_MS = 30_000;
 // 12s ≈ 5 req/min from this tab; together with the 4s boot/late polls
 // and other tabs this stays inside the shared 60 req/min bucket.
 const TIER2_SELF_HEAL_POLL_MS = 12_000;
+// POLLTAK (2026-12-11): den glesa pollen hade varken tak eller paus. En
+// bortglömd flik frågade var 12:e s för evigt, också när svaret uteblev (nät,
+// 429, 5xx efter Redis-taket) och i dold flik; varje fråga kostar 2–4
+// Redis-kommandon. Uteblivet svar dubblar nu väntan upp till 2 min, och ett
+// giltigt svar återställer 12 s.
+const TIER2_SELF_HEAL_MAX_POLL_MS = 120_000;
+// Total väntan per identitet innan pollen ger upp. En kall maskinstart tar upp
+// till cirka 10 min (`usePreviewHeartbeat.ts`), en normal 115–125 s
+// (`useStalledFlag.ts`); 20 min här plus 98 s boot och 30 s sen återhämtning
+// ger mer än dubbla värsta kallstarten. Väntan i dold flik räknas inte.
+const TIER2_SELF_HEAL_BUDGET_MS = 20 * 60_000;
 // SM-074: en self-heal-reload vars onLoad missar 15s-fönstret får inte döda
 // hela läkningen — första kompileringen efter en VM-omstart kan ta längre på
 // delad CPU. Taket håller det ändå ändligt: max så här många reload-försök
@@ -153,6 +164,9 @@ export function usePreviewIframe(params: {
   const [iframeError, setIframeError] = useState(false);
   const [iframeErrorMessage, setIframeErrorMessage] = useState<string | null>(null);
   const [iframeDiagnosticCode, setIframeDiagnosticCode] = useState<string | null>(null);
+  // POLLTAK: självläkningen har slutat fråga utan att se `running`. Gränssnittet
+  // får då inte längre säga att förhandsvisningen startar.
+  const [tier2ReadyGaveUp, setTier2ReadyGaveUp] = useState(false);
 
   const internalIframeRef = useRef<HTMLIFrameElement | null>(null);
   const iframeRef = externalIframeRef ?? internalIframeRef;
@@ -206,6 +220,11 @@ export function usePreviewIframe(params: {
     expectedPreviewUrl: string;
   } | null>(null);
   const tier2SelfHealReloadAttemptsRef = useRef(0);
+  // POLLTAK: förbrukad väntan för självläkningens identitet. Nollas bara när
+  // identiteten byts, så att en återupptagen poll (SM-074) inte får nytt tak.
+  const tier2SelfHealSpentMsRef = useRef(0);
+  // POLLTAK: frågan som skulle ha gått medan fliken var dold; körs vid återkomst.
+  const tier2SelfHealPausedPollRef = useRef<(() => void) | null>(null);
   const startTier2SelfHealPollingRef = useRef<
     (
       identity: string,
@@ -227,6 +246,7 @@ export function usePreviewIframe(params: {
   ) => {
     if (tier2SelfHealContextRef.current?.identity !== identity) {
       tier2SelfHealReloadAttemptsRef.current = 0;
+      tier2SelfHealSpentMsRef.current = 0;
     }
     tier2SelfHealContextRef.current = {
       identity,
@@ -250,6 +270,7 @@ export function usePreviewIframe(params: {
     tier2StatusAbortRef.current?.abort();
     tier2StatusAbortRef.current = null;
     tier2SelfHealIdentityRef.current = null;
+    tier2SelfHealPausedPollRef.current = null;
   }, []);
 
   const clearPreviewReadyTimer = useCallback(() => {
@@ -269,6 +290,8 @@ export function usePreviewIframe(params: {
     tier2SelfHealIdentityRef.current = null;
     tier2SelfHealContextRef.current = null;
     tier2SelfHealReloadAttemptsRef.current = 0;
+    tier2SelfHealSpentMsRef.current = 0;
+    setTier2ReadyGaveUp(false);
   }, [stopTier2StatusPolling]);
 
   const settleTier2Ready = useCallback(() => {
@@ -388,6 +411,38 @@ export function usePreviewIframe(params: {
         expectedPreviewUrl,
       );
 
+      // POLLTAK: väntan före nästa fråga. Uteblivet svar dubblar den (högst
+      // 2 min); ett giltigt svar återställer 12 s.
+      let delayMs = TIER2_SELF_HEAL_POLL_MS;
+
+      // En dold flik frågar inte: frågan sparas och körs genast när fliken
+      // syns igen (lyssnaren nedan). Hjärtslaget har sin egen regel.
+      const pollOrPause = () => {
+        if (tier2SelfHealIdentityRef.current !== identity) return;
+        if (typeof document !== "undefined" && document.visibilityState === "hidden") {
+          tier2SelfHealPausedPollRef.current = () => void pollStatus();
+          return;
+        }
+        void pollStatus();
+      };
+
+      const scheduleNextPoll = () => {
+        const remainingMs = TIER2_SELF_HEAL_BUDGET_MS - tier2SelfHealSpentMsRef.current;
+        if (remainingMs <= 0) {
+          // Taket nått utan `running`: sluta fråga och sluta lova att något
+          // startar. Knappen för omstart och identitetsbyte nollställer.
+          stopTier2StatusPolling();
+          setTier2ReadyGaveUp(true);
+          return;
+        }
+        const waitMs = Math.min(delayMs, remainingMs);
+        tier2SelfHealSpentMsRef.current += waitMs;
+        tier2StatusPollTimerRef.current = window.setTimeout(() => {
+          tier2StatusPollTimerRef.current = null;
+          pollOrPause();
+        }, waitMs);
+      };
+
       const pollStatus = async () => {
         if (tier2SelfHealIdentityRef.current !== identity) return;
         const abortController = new AbortController();
@@ -443,20 +498,30 @@ export function usePreviewIframe(params: {
         }
 
         // Starting, mismatch, or a dropped request: keep the banner and
-        // keep reading. Never notify the controller again from this path.
-        tier2StatusPollTimerRef.current = window.setTimeout(() => {
-          tier2StatusPollTimerRef.current = null;
-          void pollStatus();
-        }, TIER2_SELF_HEAL_POLL_MS);
+        // keep reading until the budget is spent. Never notify the controller
+        // again from this path.
+        delayMs = status
+          ? TIER2_SELF_HEAL_POLL_MS
+          : Math.min(delayMs * 2, TIER2_SELF_HEAL_MAX_POLL_MS);
+        scheduleNextPoll();
       };
 
-      tier2StatusPollTimerRef.current = window.setTimeout(() => {
-        tier2StatusPollTimerRef.current = null;
-        void pollStatus();
-      }, TIER2_SELF_HEAL_POLL_MS);
+      scheduleNextPoll();
     },
     [startTier2ReadyReload, stopTier2StatusPolling],
   );
+
+  useEffect(() => {
+    const resumePausedSelfHeal = () => {
+      if (document.visibilityState === "hidden") return;
+      const resume = tier2SelfHealPausedPollRef.current;
+      if (!resume) return;
+      tier2SelfHealPausedPollRef.current = null;
+      resume();
+    };
+    document.addEventListener("visibilitychange", resumePausedSelfHeal);
+    return () => document.removeEventListener("visibilitychange", resumePausedSelfHeal);
+  }, []);
   // Latest-ref över en äkta cykel: `failTier2Ready` måste kunna återuppta
   // pollen (SM-074), men `startTier2SelfHealPolling` beror på
   // `startTier2ReadyReload`. Refen deklareras därför före callbacken så
@@ -791,8 +856,8 @@ export function usePreviewIframe(params: {
 
   useEffect(() => {
     if (!previewUrl) return;
-    clearPreviewReadyTimer();
     /* eslint-disable react-hooks/set-state-in-effect -- loading state when URL or refresh token changes */
+    clearPreviewReadyTimer();
     setIframeLoading(true);
     setIframeError(false);
     setIframeErrorMessage(null);
@@ -1061,6 +1126,7 @@ export function usePreviewIframe(params: {
     setIframeErrorMessage,
     iframeDiagnosticCode,
     setIframeDiagnosticCode,
+    tier2ReadyGaveUp,
     clearPreviewReadyTimer,
     handleIframeLoad,
     reloadControlledPreview,

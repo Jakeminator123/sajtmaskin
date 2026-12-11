@@ -37,6 +37,12 @@ export function describePreviewVersionIndicator(input: {
    * frame may still show the host's start page — so this is "starting".
    */
   readyTimedOut?: boolean;
+  /**
+   * POLLTAK (2026-12-11): the self-heal poll has stopped after its budget
+   * without a running receipt. Nothing is reading any more, so "startar" would
+   * promise something that is not happening.
+   */
+  readyGaveUp?: boolean;
   /** A real failure (not an `info` notice about an unverifiable page). */
   hasBuildError?: boolean;
   hasVersionMismatch?: boolean;
@@ -60,10 +66,15 @@ export function describePreviewVersionIndicator(input: {
   if (
     input.previewPending ||
     input.iframeLoading ||
-    input.readyTimedOut ||
     input.previewLifecycle === "bootstrapping" ||
     input.previewLifecycle === "recovering"
   ) {
+    return { text: `${saved}, förhandsvisningen startar`, tone: "pending" };
+  }
+  if (input.readyGaveUp) {
+    return { text: `${saved}, förhandsvisningen startade inte`, tone: "attention" };
+  }
+  if (input.readyTimedOut) {
     return { text: `${saved}, förhandsvisningen startar`, tone: "pending" };
   }
   return { text: `Visar ${label}`, tone: "live" };
