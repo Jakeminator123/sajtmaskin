@@ -36,7 +36,10 @@ ger fortfarande 409.
   `DELETE` på samma adress tar bort den; länkarna svarar då med skärmbilden igen. Har
   sidan ingen skärmbild svarar länken 404, och ett redan skickat mejl visar en trasig
   bild: ersätt hellre GIF:en än ta bort den efter utskick. En ersatt eller borttagen GIF
-  kan visas i upp till en minut till. Svar: 401 fel nyckel, 404 okänd sida, 415 fel
+  kan visas i upp till en minut till. GIF:en hör till miljön den laddades upp i:
+  produktionen har ett eget namnrum i bildlagret, staging och lokalt delar ett (de
+  delar databas), så en uppladdning via staging eller lokalt visas aldrig i
+  produktionens länkar och tvärtom. Ladda upp mot samma miljö som skickar mejlet. Svar: 401 fel nyckel, 404 okänd sida, 415 fel
   `Content-Type`, 413 för stor, 422 ingen hel GIF, 503 bildlagret otillgängligt.
 - `quickPreviewImagePending: true` betyder att skärmbilden fortfarande förbereds på servern.
   Avsändaren kan vänta kort och göra ett omprov med samma mejl-id innan innehållet
