@@ -1,0 +1,428 @@
+```ts file="lib/visitor-options.ts"
+export const menuCategories = [
+  {
+    id: "kaffe",
+    title: "Kaffe",
+    linkLabel: "Visa kaffe",
+    menuText: "Här listas kaffeutbudet. Börja med den här fliken om det är något att dricka du letar efter.",
+    guideText:
+      "Börja med kaffefliken om du vill ta en kopp. Vill du också ha något till kaffet? Öppna fliken Bakverk för att se den kategorin för sig.",
+  },
+  {
+    id: "bakverk",
+    title: "Bakverk",
+    linkLabel: "Visa bakverk",
+    menuText: "Här listas bakverken. Använd den här fliken när du letar efter något bakat till fikat.",
+    guideText:
+      "Välj bakverk om du i första hand letar efter något bakat till fikat. Om en viss ingrediens spelar roll för ditt val, skriv ned den innan du frågar.",
+  },
+  {
+    id: "lattare-maltider",
+    title: "Lättare måltider",
+    linkLabel: "Visa lättare måltider",
+    menuText: "Här listas de lättare måltiderna, skilda från bakverk och kaffe så att de går att hitta snabbt.",
+    guideText:
+      "Titta här om du är ute efter mer än en kopp kaffe eller något bakat. Det är fliken att jämföra med när ni inte är lika hungriga.",
+  },
+] as const;
+
+export const menuCategoryEvent = "provbolaget:valj-menykategori";
+export const ingredientQuestionEvent = "provbolaget:fraga-om-utbud";
+```
+
+```tsx file="components/preview-fields.tsx"
+"use client";
+
+import { useSyncExternalStore } from "react";
+import { Info } from "lucide-react";
+
+const subscribe = () => () => {};
+
+export function usePreviewReady() {
+  return useSyncExternalStore(subscribe, () => true, () => false);
+}
+
+export function PreviewNotice() {
+  return (
+    <p className="inline-flex items-center gap-2 rounded-lg bg-muted px-3 py-2 text-sm font-medium text-foreground">
+      <Info aria-hidden="true" className="h-4 w-4 shrink-0 text-primary" />
+      Förhandsversion – inget skickas
+    </p>
+  );
+}
+
+export function FieldError({ id, error }: { id: string; error?: string }) {
+  if (!error) return null;
+  return <p id={`${id}-fel`} className="text-sm leading-snug text-destructive">{error}</p>;
+}
+```
+
+```tsx file="components/booking-form.tsx"
+"use client";
+import { Button } from "@/components/ui/button";
+import { useState } from "react";
+import type { FormEvent } from "react";
+import { ArrowRight, CheckCircle2 } from "lucide-react";
+import { toast } from "sonner";
+
+import { Card, CardContent } from "@/components/ui/card";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { NativeSelect } from "@/components/ui/native-select";
+import { FieldError, PreviewNotice, usePreviewReady } from "@/components/preview-fields";
+
+type BookingValues = { purpose: string; day: string; period: string };
+type BookingField = keyof BookingValues;
+type BookingErrors = Partial<Record<BookingField, string>>;
+
+const initialValues: BookingValues = { purpose: "", day: "", period: "" };
+const purposeOptions = ["Fika tillsammans", "Lättare måltid", "Annat"];
+const periodOptions = ["Förmiddag", "Eftermiddag", "Ingen preferens"];
+const fieldIds: Record<BookingField, string> = {
+  purpose: "bokning-arende",
+  day: "bokning-dag",
+  period: "bokning-tid",
+};
+const fieldOrder: BookingField[] = ["purpose", "day", "period"];
+
+function localDateKey(date: Date) {
+  const month = String(date.getMonth() + 1).padStart(2, "0");
+  const day = String(date.getDate()).padStart(2, "0");
+  return `${date.getFullYear()}-${month}-${day}`;
+}
+
+export function BookingForm() {
+  const ready = usePreviewReady();
+  const [values, setValues] = useState(initialValues);
+  const [errors, setErrors] = useState<BookingErrors>({});
+  const [summary, setSummary] = useState<BookingValues | null>(null);
+
+  function update(field: BookingField, value: string) {
+    setValues((previous) => ({ ...previous, [field]: value }));
+    setErrors((previous) => ({ ...previous, [field]: undefined }));
+    setSummary(null);
+  }
+
+  function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setSummary(null);
+
+    const nextErrors: BookingErrors = {};
+
+    if (!purposeOptions.includes(values.purpose)) nextErrors.purpose = "Välj vad du vill boka.";
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(values.day) || !Number.isFinite(Date.parse(values.day))) {
+      nextErrors.day = "Ange en önskad dag.";
+    } else if (values.day < localDateKey(new Date())) {
+      nextErrors.day = "Välj dagens datum eller en dag framåt.";
+    }
+    if (!periodOptions.includes(values.period)) nextErrors.period = "Välj en tid på dagen eller ingen preferens.";
+
+    setErrors(nextErrors);
+    const firstError = fieldOrder.find((field) => nextErrors[field]);
+    if (firstError) {
+      window.requestAnimationFrame(() => document.getElementById(fieldIds[firstError])?.focus());
+      return;
+    }
+
+    setSummary({ ...values });
+    toast.success("Formuläret är inte kopplat ännu, så meddelandet skickades inte.");
+  }
+
+  return (
+    <Card className="rounded-2xl bg-card py-0 shadow-none">
+      <CardContent className="p-5 sm:p-7 lg:p-8">
+        <PreviewNotice />
+        <h3 id="bokningsformular-rubrik" className="mt-4 text-2xl">Din bokningsförfrågan</h3>
+        <p className="mt-2 text-sm leading-relaxed text-muted-foreground">
+          Fyll i alla tre fält för att kontrollera dina önskemål.
+        </p>
+
+        <form
+          data-demo-only
+          noValidate
+          aria-labelledby="bokningsformular-rubrik"
+          onSubmit={submit}
+          className="mt-5 grid gap-4"
+        >
+          <div className="grid content-start gap-2">
+            <Label htmlFor={fieldIds.purpose}>Vad vill du boka?</Label>
+            <NativeSelect
+              id={fieldIds.purpose}
+              value={values.purpose}
+              onChange={(event) => update("purpose", event.target.value)}
+              required
+              aria-invalid={Boolean(errors.purpose)}
+              aria-describedby={errors.purpose ? `${fieldIds.purpose}-fel` : undefined}
+              className="preview-control"
+            >
+              <option value="" disabled>Välj ärende</option>
+              {purposeOptions.map((option) => <option key={option}>{option}</option>)}
+            </NativeSelect>
+            <FieldError id={fieldIds.purpose} error={errors.purpose} />
+          </div>
+
+          <div className="grid gap-4 sm:grid-cols-2">
+            <div className="grid min-w-0 content-start gap-2">
+              <Label htmlFor={fieldIds.day}>Önskad dag</Label>
+              <Input
+                id={fieldIds.day}
+                type="date"
+                value={values.day}
+                onChange={(event) => update("day", event.target.value)}
+                required
+                aria-invalid={Boolean(errors.day)}
+                aria-describedby={errors.day ? `${fieldIds.day}-fel` : undefined}
+                className="preview-control min-w-0"
+              />
+              <FieldError id={fieldIds.day} error={errors.day} />
+            </div>
+
+            <div className="grid min-w-0 content-start gap-2">
+              <Label htmlFor={fieldIds.period}>Önskad tid på dagen</Label>
+              <NativeSelect
+                id={fieldIds.period}
+                value={values.period}
+                onChange={(event) => update("period", event.target.value)}
+                required
+                aria-invalid={Boolean(errors.period)}
+                aria-describedby={errors.period ? `${fieldIds.period}-fel` : undefined}
+                className="preview-control"
+              >
+                <option value="" disabled>Välj önskemål</option>
+                {periodOptions.map((option) => <option key={option}>{option}</option>)}
+              </NativeSelect>
+              <FieldError id={fieldIds.period} error={errors.period} />
+            </div>
+          </div>
+
+          <Button
+            type="submit"
+            disabled={!ready}
+            className="mt-1 h-auto min-h-11 justify-self-start rounded-full px-5 py-2.5 text-start whitespace-normal"
+          >
+            Testa bokningsförfrågan <ArrowRight aria-hidden="true" className="h-4 w-4" />
+          </Button>
+        </form>
+
+        <div role="status" aria-live="polite" aria-atomic="true">
+          {summary && (
+            <div className="mt-5 rounded-xl border bg-muted p-4 text-sm leading-relaxed">
+              <p className="flex items-center gap-2 font-semibold">
+                <CheckCircle2 aria-hidden="true" className="h-4 w-4 text-primary" /> Dina önskemål
+              </p>
+              <dl className="mt-2 grid grid-cols-[auto_1fr] gap-x-4 gap-y-1">
+                <dt className="text-muted-foreground">Ärende</dt><dd>{summary.purpose}</dd>
+                <dt className="text-muted-foreground">Dag</dt>
+                <dd>
+                  <time dateTime={summary.day}>
+                    {new Intl.DateTimeFormat("sv-SE", { dateStyle: "long", timeZone: "UTC" }).format(
+                      new Date(`${summary.day}T12:00:00Z`),
+                    )}
+                  </time>
+                </dd>
+                <dt className="text-muted-foreground">Tid på dagen</dt><dd>{summary.period}</dd>
+              </dl>
+              <p className="mt-3 font-medium">Inget har skickats och ingen bokning har gjorts.</p>
+            </div>
+          )}
+        </div>
+      </CardContent>
+    </Card>
+  );
+}
+```
+
+```tsx file="components/contact-form.tsx"
+"use client";
+
+import { useEffect, useState } from "react";
+import type { FormEvent } from "react";
+import { ArrowRight, CheckCircle2 } from "lucide-react";
+import { toast } from "sonner";
+
+import { Button } from "@/components/ui/button";
+import { Card, CardContent } from "@/components/ui/card";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { NativeSelect } from "@/components/ui/native-select";
+import { FieldError, PreviewNotice, usePreviewReady } from "@/components/preview-fields";
+import { ingredientQuestionEvent } from "@/lib/visitor-options";
+import { Textarea } from "@/components/ui/textarea";
+
+
+
+type ContactValues = { subject: string; name: string; email: string; message: string };
+type ContactField = keyof ContactValues;
+type RequiredField = Exclude<ContactField, "name">;
+type ContactErrors = Partial<Record<RequiredField, string>>;
+
+const subjects = ["Utbud", "Bokningsfråga", "Annat"];
+const initialValues: ContactValues = { subject: "", name: "", email: "", message: "" };
+const fieldIds: Record<ContactField, string> = {
+  subject: "kontakt-amne",
+  name: "kontakt-namn",
+  email: "kontakt-epost",
+  message: "kontakt-meddelande",
+};
+const fieldOrder: RequiredField[] = ["subject", "email", "message"];
+
+export function ContactForm() {
+  const ready = usePreviewReady();
+  const [values, setValues] = useState(initialValues);
+  const [errors, setErrors] = useState<ContactErrors>({});
+  const [validated, setValidated] = useState(false);
+
+  useEffect(() => {
+    let frame: number | undefined;
+
+    function setIngredientSubject() {
+      setValues((previous) => ({ ...previous, subject: "Utbud" }));
+      setErrors((previous) => ({ ...previous, subject: undefined }));
+      setValidated(false);
+      if (frame !== undefined) window.cancelAnimationFrame(frame);
+      frame = window.requestAnimationFrame(() => {
+        document.getElementById(fieldIds.subject)?.focus({ preventScroll: true });
+      });
+    }
+
+    window.addEventListener(ingredientQuestionEvent, setIngredientSubject);
+    return () => {
+      window.removeEventListener(ingredientQuestionEvent, setIngredientSubject);
+      if (frame !== undefined) window.cancelAnimationFrame(frame);
+    };
+  }, []);
+
+  function update(field: ContactField, value: string) {
+    setValues((previous) => ({ ...previous, [field]: value }));
+    if (field !== "name") {
+      setErrors((previous) => ({ ...previous, [field]: undefined }));
+    }
+    setValidated(false);
+  }
+
+  function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setValidated(false);
+
+    const nextErrors: ContactErrors = {};
+    if (!subjects.includes(values.subject)) nextErrors.subject = "Välj vad din fråga gäller.";
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(values.email.trim())) {
+      nextErrors.email = "Ange en giltig e-postadress.";
+    }
+    if (!values.message.trim()) nextErrors.message = "Skriv din fråga eller beskriv ditt ärende.";
+
+    setErrors(nextErrors);
+    const firstError = fieldOrder.find((field) => nextErrors[field]);
+    if (firstError) {
+      window.requestAnimationFrame(() => document.getElementById(fieldIds[firstError])?.focus());
+      return;
+    }
+
+    setValidated(true);
+    toast.success("Formuläret är inte kopplat ännu, så meddelandet skickades inte.");
+  }
+
+  return (
+    <Card className="rounded-2xl bg-card py-0 shadow-none">
+      <CardContent className="p-5 sm:p-7 lg:p-8">
+        <form
+          id="kontaktformular"
+          aria-labelledby="kontaktformular-rubrik"
+          data-demo-only
+          noValidate
+          onSubmit={submit}
+        >
+          <PreviewNotice />
+          <h3 id="kontaktformular-rubrik" className="mt-4 text-2xl">Skriv din fråga</h3>
+          <p className="mt-2 text-sm leading-relaxed text-muted-foreground">
+            Välj ämne och fyll i e-post och meddelande. Namn är frivilligt.
+          </p>
+
+          <div className="mt-5 grid gap-4">
+            <div className="grid content-start gap-2">
+              <Label htmlFor={fieldIds.subject}>Ämne</Label>
+              <NativeSelect
+                id={fieldIds.subject}
+                value={values.subject}
+                onChange={(event) => update("subject", event.target.value)}
+                required
+                aria-invalid={Boolean(errors.subject)}
+                aria-describedby={errors.subject ? `${fieldIds.subject}-fel` : undefined}
+                className="preview-control"
+              >
+                <option value="" disabled>Välj ämne</option>
+                {subjects.map((subject) => <option key={subject}>{subject}</option>)}
+              </NativeSelect>
+              <FieldError id={fieldIds.subject} error={errors.subject} />
+            </div>
+
+            <div className="grid gap-4 sm:grid-cols-2">
+              <div className="grid min-w-0 content-start gap-2">
+                <Label htmlFor={fieldIds.name}>Namn <span className="font-normal text-muted-foreground">(frivilligt)</span></Label>
+                <Input
+                  id={fieldIds.name}
+                  autoComplete="name"
+                  value={values.name}
+                  onChange={(event) => update("name", event.target.value)}
+                  maxLength={100}
+                  className="preview-control"
+                />
+              </div>
+              <div className="grid min-w-0 content-start gap-2">
+                <Label htmlFor={fieldIds.email}>E-post</Label>
+                <Input
+                  id={fieldIds.email}
+                  type="email"
+                  autoComplete="email"
+                  value={values.email}
+                  onChange={(event) => update("email", event.target.value)}
+                  maxLength={254}
+                  required
+                  aria-invalid={Boolean(errors.email)}
+                  aria-describedby={errors.email ? `${fieldIds.email}-fel` : undefined}
+                  className="preview-control"
+                />
+                <FieldError id={fieldIds.email} error={errors.email} />
+              </div>
+            </div>
+
+            <div className="grid content-start gap-2">
+              <Label htmlFor={fieldIds.message}>Meddelande</Label>
+              <Textarea
+                id={fieldIds.message}
+                rows={4}
+                autoComplete="off"
+                value={values.message}
+                onChange={(event) => update("message", event.target.value)}
+                maxLength={2000}
+                required
+                aria-invalid={Boolean(errors.message)}
+                aria-describedby={errors.message ? `${fieldIds.message}-fel` : undefined}
+                className="preview-control min-h-28 resize-y"
+              />
+              <FieldError id={fieldIds.message} error={errors.message} />
+            </div>
+
+            <Button
+              type="submit"
+              disabled={!ready}
+              className="mt-1 h-auto min-h-11 justify-self-start rounded-full px-5 py-2.5 text-start whitespace-normal"
+            >
+              Testa kontaktformuläret <ArrowRight aria-hidden="true" className="h-4 w-4" />
+            </Button>
+          </div>
+        </form>
+
+        <div role="status" aria-live="polite" aria-atomic="true">
+          {validated && (
+            <p className="mt-5 flex items-start gap-2 rounded-xl border bg-muted p-4 text-sm font-medium leading-relaxed">
+              <CheckCircle2 aria-hidden="true" className="mt-0.5 h-4 w-4 shrink-0 text-primary" />
+              Formuläret är ifyllt. Ditt meddelande har inte skickats.
+            </p>
+          )}
+        </div>
+      </CardContent>
+    </Card>
+  );
+}
+```
