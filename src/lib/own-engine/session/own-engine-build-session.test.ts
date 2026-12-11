@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { PromptStrategyMeta } from "@/lib/builder/prompt-orchestration";
 import type { BuildSpec } from "@/lib/gen/build-spec";
 import type { OrchestrationBase } from "@/lib/gen/orchestrate";
+import { scopeBriefToPlannedPages } from "@/lib/gen/route-plan/page-suggestions";
 import {
   buildOwnEngineGenerationStreamMeta,
 } from "./own-engine-build-session";
@@ -334,6 +335,46 @@ describe("buildOwnEngineGenerationStreamMeta", () => {
       metaBrief,
     });
     expect(followUp.deepBriefAssumptions).toBeUndefined();
+  });
+
+  it("G1: the card and the admin log read the brief scoped to the pages the plan builds", () => {
+    const metaBrief = {
+      oneSentencePitch: "Kvarnlida Tennis håller lektioner.",
+      reasoningSummary: "Jag planerar startsidan.",
+      expansion: {
+        applied: true,
+        assumptions: [
+          { area: "pages", text: "Vi utgår från en startsida och tre undersidor: Lektioner, Turneringar och För klubbar." },
+          { area: "sections", text: "Vi lägger tre ingångar på startsidan." },
+        ],
+      },
+    };
+    const base = minimalOrchestrationBase();
+    const suggestedPages = [
+      { path: "/lektioner", name: "Lektioner", summary: "", anchor: "lektioner" },
+      { path: "/turneringar-och-lager", name: "Turneringar och läger", summary: "", anchor: "turneringar-och-lager" },
+      { path: "/for-klubbar", name: "För klubbar", summary: "", anchor: "for-klubbar" },
+    ];
+    const routePlan = {
+      ...base.routePlan,
+      routes: [{ path: "/", name: "Start", intent: "home", required: true }],
+      suggestedPages,
+    };
+    const meta = buildOwnEngineGenerationStreamMeta({
+      ...common,
+      routeVariant: "new-chat",
+      chatPrivacy: "private",
+      scaffoldLabel: null,
+      metaBriefApplied: true,
+      metaBrief,
+      // `resolve-base.ts` scopes the init brief with the same function.
+      orchestrationBase: { ...base, routePlan, effectiveBrief: scopeBriefToPlannedPages(metaBrief, routePlan) },
+    });
+    const planned =
+      "Vi bygger startsidan nu. Lektioner, Turneringar och läger samt För klubbar blir avsnitt på startsidan och kan bli egna sidor efteråt.";
+    expect(meta.deepBriefAssumptions).toEqual([planned, "Vi lägger tre ingångar på startsidan."]);
+    expect(meta.deepBriefReasoning).toContain(`• ${planned}`);
+    expect(meta.deepBriefReasoning).not.toContain("undersidor");
   });
 
   it("carries a non-empty source receipt and omits an empty one", () => {

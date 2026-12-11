@@ -512,6 +512,23 @@ describe("resolveDeepBriefVisibilityFields", () => {
       }).deepBriefAssumptions,
     ).toBeNull();
   });
+
+  it("G1: lets the client's own brief fill in the card only when the server left no pages out", () => {
+    const initBrief = {
+      expansion: {
+        applied: true,
+        assumptions: [{ area: "pages", text: "Vi utgår från en startsida och tre undersidor." }],
+      },
+    };
+    const suggestedPages = [{ path: "/tjanster", name: "Tjänster", summary: "", anchor: "tjanster" }];
+    // The server scoped its brief to the pages it builds: the client's copy still lists every page.
+    expect(
+      resolveDeepBriefVisibilityFields({ briefUsedThisTurn: true, meta: { suggestedPages }, initBrief }).deepBriefAssumptions,
+    ).toBeNull();
+    expect(
+      resolveDeepBriefVisibilityFields({ briefUsedThisTurn: true, meta: { suggestedPages: [] }, initBrief }).deepBriefAssumptions,
+    ).toEqual(["Vi utgår från en startsida och tre undersidor."]);
+  });
 });
 
 describe("buildModelInfoSteps — deferred integrations and contract rows", () => {
