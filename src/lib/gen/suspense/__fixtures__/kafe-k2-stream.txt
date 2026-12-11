@@ -1,0 +1,417 @@
+```tsx file="components/form-fields.tsx"
+"use client";
+
+import { ChevronDown, CircleCheck } from "lucide-react";
+import { Label } from "@/components/ui/label";
+
+export const fieldControl =
+  "w-full min-w-0 rounded-lg border border-input bg-background px-3 text-base text-foreground focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring/25 aria-invalid:border-destructive aria-invalid:ring-destructive/20";
+
+type ChoiceFieldProps = {
+  id: string;
+  label: string;
+  placeholder: string;
+  options: readonly string[];
+  value: string;
+  error?: string;
+  onValueChange: (value: string) => void;
+};
+
+export function ChoiceField({
+  id,
+  label,
+  placeholder,
+  options,
+  value,
+  error,
+  onValueChange,
+}: ChoiceFieldProps) {
+  return (
+    <div className="grid min-w-0 content-start gap-2">
+      <Label htmlFor={id}>{label}</Label>
+      <div className="relative">
+        <select
+          id={id}
+          required
+          value={value}
+          onChange={(event) => onValueChange(event.currentTarget.value)}
+          aria-invalid={error ? true : undefined}
+          aria-describedby={error ? `${id}-error` : undefined}
+          className={`${fieldControl} h-11 appearance-none pr-9 text-sm focus-visible:outline-none`}
+        >
+          <option value="" disabled>{placeholder}</option>
+          {options.map((option) => <option key={option} value={option}>{option}</option>)}
+        </select>
+        <ChevronDown aria-hidden="true" className="pointer-events-none absolute top-1/2 right-3 size-4 -translate-y-1/2 text-muted-foreground" />
+      </div>
+      <FieldError id={id} message={error} />
+    </div>
+  );
+}
+
+export function FieldError({ id, message }: { id: string; message?: string }) {
+  if (!message) return null;
+  return <p id={`${id}-error`} className="text-sm leading-snug text-destructive">{message}</p>;
+}
+
+export function FormConfirmation({ message }: { message: string | null }) {
+  return (
+    <div role="status" aria-live="polite" aria-atomic="true">
+      {message ? (
+        <p className="flex gap-2.5 rounded-xl border bg-secondary p-3 text-sm leading-relaxed">
+          <CircleCheck aria-hidden="true" className="mt-0.5 size-4 shrink-0 text-primary" />
+          {message}
+        </p>
+      ) : null}
+    </div>
+  );
+}
+
+export function focusField(id: string) {
+  window.requestAnimationFrame(() => document.getElementById(id)?.focus());
+}
+```
+
+```tsx file="components/booking-section.tsx"
+"use client";
+import { Button } from "@/components/ui/button";
+import { useState } from "react";
+import type { FormEvent } from "react";
+import { ArrowRight, CalendarDays } from "lucide-react";
+import { toast } from "sonner";
+import { ChoiceField, FieldError, FormConfirmation, fieldControl, focusField } from "@/components/form-fields";
+import { Label } from "@/components/ui/label";
+import { Card } from "@/components/ui/card";
+import { Input } from "@/components/ui/input";
+
+
+const purposes = ["Fika", "Lättare måltid", "Annat"];
+const periods = ["Förmiddag", "Mitt på dagen", "Eftermiddag", "Ingen särskild tid"];
+
+const fieldIds = {
+  purpose: "booking-purpose",
+  day: "booking-day",
+  period: "booking-period",
+} as const;
+
+type BookingField = keyof typeof fieldIds;
+type BookingErrors = Partial<Record<BookingField, string>>;
+
+function getDateError(value: string): string | undefined {
+  if (!value) return "Välj en dag.";
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return "Ange ett giltigt datum.";
+
+  const date = new Date(`${value}T00:00:00Z`);
+  if (!Number.isFinite(date.getTime()) || date.toISOString().slice(0, 10) !== value) {
+    return "Ange ett giltigt datum.";
+  }
+
+  const today = new Date();
+  const localDate = [
+    today.getFullYear(),
+    String(today.getMonth() + 1).padStart(2, "0"),
+    String(today.getDate()).padStart(2, "0"),
+  ].join("-");
+
+  if (value < localDate) return "Välj i dag eller ett senare datum.";
+  return undefined;
+}
+
+export function BookingSection() {
+  const [values, setValues] = useState({ purpose: "", day: "", period: "" });
+  const [errors, setErrors] = useState<BookingErrors>({});
+  const [complete, setComplete] = useState(false);
+
+  function update(field: BookingField, value: string) {
+    setValues((previous) => ({ ...previous, [field]: value }));
+    setErrors((previous) => ({ ...previous, [field]: undefined }));
+    setComplete(false);
+  }
+
+  function handleSubmit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const nextErrors: BookingErrors = {
+      purpose: purposes.includes(values.purpose) ? undefined : "Välj vad förfrågan gäller.",
+      day: getDateError(values.day),
+      period: periods.includes(values.period) ? undefined : "Välj en tid på dagen.",
+    };
+    setErrors(nextErrors);
+
+    const firstInvalid = (["purpose", "day", "period"] as const).find((key) => nextErrors[key]);
+    if (firstInvalid) {
+      setComplete(false);
+      focusField(fieldIds[firstInvalid]);
+      return;
+    }
+
+    setComplete(true);
+    toast.success("Formuläret är inte kopplat ännu, så meddelandet skickades inte.");
+  }
+
+  return (
+    <section id="bokning" aria-labelledby="booking-title" className="scroll-mt-28 border-y bg-secondary/70">
+      <div className="content-frame grid items-start gap-7 py-12 sm:py-16 lg:grid-cols-[0.78fr_1.22fr] lg:gap-14 lg:py-20">
+        <div>
+          <p className="section-label">Inför besöket</p>
+          <h2 id="booking-title" className="section-heading mt-3">Bokning</h2>
+          <p className="mt-4 max-w-[42ch] leading-relaxed text-muted-foreground">
+            Vill du planera en fika? Välj vad du vill fråga om, vilken dag som passar och ungefär när på dagen du vill komma. Valen beskriver dina önskemål, inte tider som kaféet har lediga.
+          </p>
+        </div>
+
+        <Card className="gap-5 rounded-[1.35rem] border bg-card p-5 shadow-sm sm:p-7">
+          <div className="flex items-center gap-3.5">
+            <span className="grid size-11 shrink-0 place-items-center rounded-xl bg-secondary text-primary">
+              <CalendarDays aria-hidden="true" className="size-5" />
+            </span>
+            <h3 className="text-2xl leading-tight">Dina önskemål</h3>
+          </div>
+          <form data-demo-only noValidate onSubmit={handleSubmit} className="flex flex-col gap-5">
+            <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
+              <ChoiceField
+                id={fieldIds.purpose}
+                label="Vad gäller det?"
+                placeholder="Välj ett alternativ"
+                options={purposes}
+                value={values.purpose}
+                error={errors.purpose}
+                onValueChange={(value) => update("purpose", value)}
+              />
+              <div className="grid min-w-0 content-start gap-2">
+                <Label htmlFor={fieldIds.day}>Önskad dag</Label>
+                <Input
+                  id={fieldIds.day}
+                  type="date"
+                  required
+                  value={values.day}
+                  onChange={(event) => update("day", event.currentTarget.value)}
+                  aria-invalid={errors.day ? true : undefined}
+                  aria-describedby={errors.day ? `${fieldIds.day}-error` : undefined}
+                  className={`${fieldControl} h-11 text-sm`}
+                />
+                <FieldError id={fieldIds.day} message={errors.day} />
+              </div>
+              <ChoiceField
+                id={fieldIds.period}
+                label="Tid på dagen"
+                placeholder="Välj tid på dagen"
+                options={periods}
+                value={values.period}
+                error={errors.period}
+                onValueChange={(value) => update("period", value)}
+              />
+            </div>
+
+            <div className="flex flex-col items-start gap-3 border-t pt-4">
+              <p className="max-w-[58ch] text-sm leading-relaxed text-muted-foreground">
+                Det här är ett test av formuläret. Ingen förfrågan skickas och inget besök bokas. Välj en dag för att prova hur formuläret fungerar.
+              </p>
+              <Button type="submit" className="h-auto min-h-11 max-w-full rounded-full px-4 py-2.5 whitespace-normal sm:px-5">
+                Testa bokningsförfrågan
+                <ArrowRight aria-hidden="true" className="size-4 shrink-0" />
+              </Button>
+            </div>
+            <FormConfirmation message={complete ? "Formuläret är ifyllt. Ingen förfrågan har skickats och ingen tid är bokad." : null} />
+          </form>
+        </Card>
+      </div>
+    </section>
+  );
+}
+```
+
+```tsx file="components/contact-topic.tsx"
+"use client";
+
+import type { ReactNode } from "react";
+import { createContext, useContext, useState } from "react";
+
+
+export const contactSubjects = ["Menyn", "Ingredienser", "Allergener", "Kostönskemål", "Bokning", "Annat"] as const;
+type Subject = (typeof contactSubjects)[number];
+
+type Selection = { subject: Subject | "" };
+
+export const ContactTopicContext = createContext<{
+  selection: Selection;
+  setSubject: (subject: Subject | "") => void;
+} | null>(null);
+
+export function ContactTopicProvider({ children }: { children: ReactNode }) {
+  const [selection, setSelection] = useState<Selection>({ subject: "" });
+
+  return (
+    <ContactTopicContext.Provider value={{ selection, setSubject: (subject) => setSelection({ subject }) }}>
+      {children}
+    </ContactTopicContext.Provider>
+  );
+}
+
+export function useContactTopic() {
+  const context = useContext(ContactTopicContext);
+  if (!context) throw new Error("Kontaktämnet måste användas inom kontaktflödet.");
+  return context;
+}
+```
+
+```tsx file="components/contact-section.tsx"
+"use client";
+import { Button } from "@/components/ui/button";
+import { Label } from "@/components/ui/label";
+import { useState } from "react";
+import { ArrowRight, Mail, MapPin, Phone } from "lucide-react";
+import type { FormEvent } from "react";
+import { contactSubjects, useContactTopic } from "@/components/contact-topic";
+import { toast } from "sonner";
+import { ChoiceField, FieldError, FormConfirmation, fieldControl, focusField } from "@/components/form-fields";
+import { Card } from "@/components/ui/card";
+import { Input } from "@/components/ui/input";
+
+import { Textarea } from "@/components/ui/textarea";
+
+const contactDetails = [
+  { label: "Telefon", icon: Phone },
+  { label: "E-post", icon: Mail },
+  { label: "Adress", icon: MapPin },
+];
+
+const fields = {
+  subject: "contact-subject",
+  email: "contact-email",
+  message: "contact-message",
+} as const;
+
+type ContactField = keyof typeof fields;
+type ContactErrors = Partial<Record<ContactField, string>>;
+
+export function ContactSection() {
+  const { selection, setSubject } = useContactTopic();
+  const [email, setEmail] = useState("");
+  const [message, setMessage] = useState("");
+  const [errors, setErrors] = useState<ContactErrors>({});
+  const [submittedSelection, setSubmittedSelection] = useState<typeof selection | null>(null);
+
+  function clearError(field: ContactField) {
+    setErrors((previous) => ({ ...previous, [field]: undefined }));
+    setSubmittedSelection(null);
+  }
+
+  function handleSubmit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const cleanEmail = email.trim();
+    const nextErrors: ContactErrors = {
+      subject: selection.subject ? undefined : "Välj ett ämne.",
+      email: !cleanEmail
+        ? "Ange en e-postadress."
+        : /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)
+          ? undefined
+          : "Ange en giltig e-postadress.",
+      message: message.trim() ? undefined : "Skriv ett meddelande.",
+    };
+    setErrors(nextErrors);
+
+    const firstInvalid = (["subject", "email", "message"] as const).find((key) => nextErrors[key]);
+    if (firstInvalid) {
+      setSubmittedSelection(null);
+      focusField(fields[firstInvalid]);
+      return;
+    }
+
+    setSubmittedSelection(selection);
+    toast.success("Formuläret är inte kopplat ännu, så meddelandet skickades inte.");
+  }
+
+  return (
+    <section id="kontakt" aria-labelledby="contact-title" className="scroll-mt-28 border-t bg-secondary/50">
+      <div className="content-frame grid items-start gap-8 py-12 sm:py-16 lg:grid-cols-[0.82fr_1.18fr] lg:gap-16 lg:py-20">
+        <div>
+          <p className="section-label">Frågor inför besöket</p>
+          <h2 id="contact-title" className="section-heading mt-3">Kontakt</h2>
+          <p className="mt-4 max-w-[46ch] leading-relaxed text-muted-foreground">
+            Vill du fråga om menyn, innehållet eller hur en bokningsförfrågan fungerar? Välj ett ämne och skriv vad du vill veta. Om frågan gäller en viss dag eller menypost kan du ta med det.
+          </p>
+
+          <dl className="mt-6 max-w-md divide-y rounded-xl border bg-card px-4 sm:mt-8 sm:px-5">
+            {contactDetails.map(({ label, icon: Icon }) => (
+              <div key={label} className="grid min-h-12 grid-cols-[auto_1fr] items-center gap-x-3 gap-y-1 py-3 text-sm sm:grid-cols-[8rem_1fr]">
+                <dt className="flex items-center gap-2.5 font-semibold">
+                  <Icon aria-hidden="true" className="size-4 shrink-0 text-primary" />
+                  {label}:
+                </dt>
+                <dd className="text-muted-foreground">fylls i av kaféet</dd>
+              </div>
+            ))}
+          </dl>
+        </div>
+
+        <Card className="gap-5 rounded-[1.35rem] border bg-card p-5 shadow-sm sm:p-7">
+          <h3 className="text-2xl leading-tight">Skriv din fråga</h3>
+          <form data-demo-only noValidate onSubmit={handleSubmit} className="flex flex-col gap-5">
+            <div className="grid gap-4 sm:grid-cols-2">
+              <ChoiceField
+                id={fields.subject}
+                label="Ämne"
+                placeholder="Välj ett ämne"
+                options={contactSubjects}
+                value={selection.subject}
+                error={selection.subject ? undefined : errors.subject}
+                onValueChange={(value) => {
+                  setSubject(contactSubjects.find((subject) => subject === value) ?? "");
+                  clearError("subject");
+                }}
+              />
+              <div className="grid min-w-0 content-start gap-2">
+                <Label htmlFor={fields.email}>E-post</Label>
+                <Input
+                  id={fields.email}
+                  type="email"
+                  autoComplete="email"
+                  required
+                  value={email}
+                  onChange={(event) => {
+                    setEmail(event.currentTarget.value);
+                    clearError("email");
+                  }}
+                  aria-invalid={errors.email ? true : undefined}
+                  aria-describedby={errors.email ? `${fields.email}-error` : undefined}
+                  className={`${fieldControl} h-11`}
+                />
+                <FieldError id={fields.email} message={errors.email} />
+              </div>
+            </div>
+
+            <div className="grid gap-2">
+              <Label htmlFor={fields.message}>Meddelande</Label>
+              <Textarea
+                id={fields.message}
+                required
+                rows={4}
+                value={message}
+                onChange={(event) => {
+                  setMessage(event.currentTarget.value);
+                  clearError("message");
+                }}
+                aria-invalid={errors.message ? true : undefined}
+                aria-describedby={errors.message ? `${fields.message}-error` : undefined}
+                className={`${fieldControl} min-h-28 resize-y`}
+              />
+              <FieldError id={fields.message} message={errors.message} />
+            </div>
+
+            <div className="flex flex-col items-start gap-3 border-t pt-4">
+              <p className="max-w-[58ch] text-sm leading-relaxed text-muted-foreground">
+                Det här är ett test. Använd exempeluppgifter när du fyller i formuläret. Inget meddelande skickas eller sparas.
+              </p>
+              <Button type="submit" className="h-auto min-h-11 max-w-full rounded-full px-4 py-2.5 whitespace-normal sm:px-5">
+                Testa kontaktformuläret
+                <ArrowRight aria-hidden="true" className="size-4 shrink-0" />
+              </Button>
+            </div>
+            <FormConfirmation message={submittedSelection === selection ? "Formuläret är ifyllt. Inget meddelande har skickats." : null} />
+          </form>
+        </Card>
+      </div>
+    </section>
+  );
+}
+```
