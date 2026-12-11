@@ -330,20 +330,27 @@ läses och fryses som listpriset. Admission kräver startkravet i `GENERATION_ST
 pris. Planläget och importen (`/api/engine/chats/init`) drar bara sitt fasta
 pris och kräver därför bara det (`fixedPriceOnly`).
 
-Förvald nivå för ett nytt bygge är Mellan (`DEFAULT_MODEL_ID`, ägarbeslutet
-2026-12-10 «Mellan + Fast», som ändrar förvalet Hög från H19). Hög går att välja
-per bygge. `resolveNewBuildDefaultTier` i
-[pricing.ts](../../src/lib/credits/pricing.ts) sänker förvalet till Låg när
-kunden inte kan starta på Mellan och inte har någon gratisversion kvar; byggaren
+Förvald nivå för ett nytt bygge är Hög (`DEFAULT_MODEL_ID`, ägarbeslutet
+2026-12-11, som tar tillbaka Hög från H19 efter Mellan 2026-12-10) för alla
+kundingångar: fri text, guiden, mall, import och kostnadsfri-länkarna.
+`resolveNewBuildDefaultTier` i [pricing.ts](../../src/lib/credits/pricing.ts)
+sänker förvalet till den högsta nivå saldot räcker till (Mellan, sedan Låg) när
+kunden inte kan starta på Hög och inte har någon gratisversion kvar; byggaren
 tillämpar den utan att ändra kundens eget val, och importen använder den för den
 importerade chattens nivå. En befintlig chatt eller version utan sparad nivå
 räknas och byggs på Mellan (`LEGACY_FALLBACK_MODEL_ID`). Grinden avgör alltid.
+Provbyggen som en agent eller ett skript startar väljer Mellan själva
+(arbetsregel); `npm run eval` kör Mellans modell och läser inte förvalet.
 
 Stegen mellan klick och sparad version går på OpenAI:s snabba nivå (Fast,
 `serviceTier: "priority"` i [manifestet](../../config/ai_models/manifest.json)):
 briefen och tolkningen av beställningen (`brief_structured`), kodskrivningen
 (`own_engine_codegen`), fixern (`autofix_llm`), reparationsslingan
 (`server_verify_repair_llm`) och verifieraren (`post_generation_verifier`).
+Manifestets nivå skickas bara på Vercels preview- och production-deployer
+(`VERCEL_ENV`); lokalt (`next dev`, skript, eval, en hämtad Development-miljöfil)
+går anropen på `default` (ägarbeslut 2026-12-11). `OPENAI_SERVICE_TIER` vinner
+alltid ([service-tier.ts](../../src/lib/openai/service-tier.ts)).
 Kundens avräkning räknar alltid på standardpriset; vår kostnad på serverad nivå
 står i `llm_usage.meta.tierCostMicroUsd`.
 

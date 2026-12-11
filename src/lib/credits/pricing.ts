@@ -388,25 +388,21 @@ export function isFreeGenerationModelTier(context: PricingContext = {}): boolean
   return FREE_GENERATION_MODEL_TIERS.includes(resolveModelTier(context));
 }
 
-/**
- * Nivåerna förvalet sänks till, i ordning, när kunden inte kan starta på
- * förvalet. Med Mellan som förval prövas Mellan två gånger, vilket inte ändrar
- * svaret.
- */
+/** Nivåerna förvalet sänks till, i ordning, när kunden inte kan starta på förvalet Hög. */
 const NEW_BUILD_FALLBACK_TIERS = ["max", "pro"] as const satisfies readonly ModelTier[];
 
 /**
- * Förvald nivå för ett nytt bygge (H19 D3; förvalet är Mellan sedan
- * ägarbeslutet 2026-12-10 «Mellan + Fast»).
+ * Förvald nivå för ett nytt bygge (H19 D3; förvalet är Hög igen sedan
+ * ägarbeslutet 2026-12-11).
  *
- * Förvalet ({@link DEFAULT_MODEL_ID}, Mellan) när kunden kan starta där:
- * saldot når startkravet, kontot har kostnadsfria versioner kvar (H25: upp
+ * Förvalet ({@link DEFAULT_MODEL_ID}, Hög) när kunden kan starta där:
+ * saldot når Högs startkrav, kontot har kostnadsfria versioner kvar (H25: upp
  * till {@link FREE_GENERATION_VERSIONS}, flaggan står kvar tills den sista är
- * avräknad) och de gäller förvalets nivå,
+ * avräknad) och de gäller Hög,
  * kampanjbygget ingår i inbjudan, kontot är ett testkonto eller saldot är
- * okänt. Annars den högsta lägre nivå saldot räcker till (Låg). Räcker
- * saldot inte till någon nivå blir det förvalet, och den vanliga saldospärren
- * visar vad som krävs. Hög väljer kunden själv.
+ * okänt. Annars den högsta nivå saldot räcker till (Mellan, sedan Låg). Räcker
+ * saldot inte till någon nivå blir det Hög, och den vanliga saldospärren
+ * visar vad som krävs.
  *
  * Bara ett förval: ett uttryckligt val och en befintlig chatts sparade nivå
  * ändras aldrig av regeln, och grinden (`evaluateCredits`) avgör alltid.

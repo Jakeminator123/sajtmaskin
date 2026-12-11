@@ -395,7 +395,7 @@
           "serviceTier": {
             "type": "string",
             "enum": ["default", "auto", "flex", "priority"],
-            "description": "OpenAI service tier for this workload's calls. Missing = `default` (standard price). `priority` is Fast (about 2x the price), `flex` is slower and cheaper, `auto` is the OpenAI project's own setting. `OPENAI_SERVICE_TIER` overrides it for every call. Only workloads whose code passes the tier honour it (`src/lib/ai-models/workload-reasoning.ts`)."
+            "description": "OpenAI service tier for this workload's calls. Missing = `default` (standard price). `priority` is Fast (about 2x the price), `flex` is slower and cheaper, `auto` is the OpenAI project's own setting. `OPENAI_SERVICE_TIER` overrides it for every call. The app sends it only on a Vercel preview or production deployment (`VERCEL_ENV`); locally the call goes on `default`. Only workloads whose code passes the tier honour it (`src/lib/ai-models/workload-reasoning.ts`)."
           },
           "envOverrides": { "type": "object", "additionalProperties": { "type": "string" } },
           "tokenBudget": {

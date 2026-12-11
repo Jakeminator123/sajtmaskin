@@ -27,7 +27,8 @@ export function resolveWorkloadReasoningEffort(
 
 /**
  * OpenAI service tier for a workload: a valid `OPENAI_SERVICE_TIER` overrides
- * everything, then the manifest's `serviceTier`, then `default`.
+ * everything, then the manifest's `serviceTier` on a Vercel preview or
+ * production deployment, then `default` (`resolveOpenAIServiceTier`).
  */
 export function resolveWorkloadServiceTier(
   workloadId: string,

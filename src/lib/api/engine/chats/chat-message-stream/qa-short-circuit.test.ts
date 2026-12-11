@@ -30,6 +30,7 @@ describe("generateQaShortCircuitText", () => {
 
   it("keeps the canonical model and original abort signal and records usage once", async () => {
     vi.stubEnv("OPENAI_SERVICE_TIER", "");
+    vi.stubEnv("VERCEL_ENV", "production");
     generateText.mockResolvedValue({ text: "  Kort svar.  ", usage: tokenUsage });
 
     await expect(
@@ -39,7 +40,7 @@ describe("generateQaShortCircuitText", () => {
 
     expect(createDirectModel).toHaveBeenCalledWith(modelId);
     expect(generateText).toHaveBeenCalledTimes(1);
-    // Fast (priority) per the manifest: owner decision 2026-12-10.
+    // Fast (priority) per the manifest on a Vercel deployment: owner decisions 2026-12-10 and 2026-12-11.
     expect(generateText.mock.calls[0][0]).toMatchObject({
       model: { modelId },
       abortSignal: signal,

@@ -29,7 +29,7 @@ const PROMPT = "Bygg vidare på utkastet för Jalles Taxi.";
 const STARTED: QuickStartConsumeResponse = {
   status: "started",
   prompt: PROMPT,
-  modelTier: "max",
+  modelTier: "premium",
   baseVersionId: "version_1",
 };
 
@@ -47,7 +47,7 @@ function baseProps(overrides: Partial<HookProps> = {}): HookProps {
     templateId: null,
     promptParam: null,
     isModelTierReady: () => true,
-    selectedModelTier: "max",
+    selectedModelTier: "premium",
     setSelectedModelTier: vi.fn(),
     sendMessage: vi.fn(async (): Promise<SendMessageOutcome> => ({ status: "started", via: "stream" })),
     ...overrides,
@@ -190,26 +190,26 @@ describe("useQuickStartFollowup", () => {
     expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 
-  it("builds the first build on the new-build default Mellan, not Hög (owner decision 2026-12-10)", async () => {
+  it("builds the first build on the new-build default Hög (owner decision 2026-12-11)", async () => {
     mockConsume(STARTED);
     const setSelectedModelTier = vi.fn();
     const sendMessage = vi.fn(async (): Promise<SendMessageOutcome> => ({ status: "started", via: "stream" }));
     // The marker chat is stored on the default (`openQuickBuilder`), so the start sends as it is.
     renderHook(useQuickStartFollowup, {
-      initialProps: baseProps({ selectedModelTier: "max", setSelectedModelTier, sendMessage }),
+      initialProps: baseProps({ selectedModelTier: "premium", setSelectedModelTier, sendMessage }),
     });
 
     await waitFor(() => expect(sendMessage).toHaveBeenCalledExactlyOnceWith(PROMPT));
     expect(setSelectedModelTier).not.toHaveBeenCalled();
   });
 
-  it("selects Mellan once the stored tier is applied and sends only in a later render", async () => {
+  it("selects Hög once the stored tier is applied and sends only in a later render", async () => {
     mockConsume(STARTED);
     let ready = false;
     const setSelectedModelTier = vi.fn();
     const sendMessage = vi.fn(async (): Promise<SendMessageOutcome> => ({ status: "started", via: "stream" }));
     const props = baseProps({
-      selectedModelTier: "premium",
+      selectedModelTier: "max",
       isModelTierReady: () => ready,
       setSelectedModelTier,
       sendMessage,
@@ -222,10 +222,10 @@ describe("useQuickStartFollowup", () => {
 
     ready = true;
     rerender({ ...props });
-    expect(setSelectedModelTier).toHaveBeenCalledWith("max");
+    expect(setSelectedModelTier).toHaveBeenCalledWith("premium");
     expect(sendMessage).not.toHaveBeenCalled();
 
-    rerender({ ...props, selectedModelTier: "max" });
+    rerender({ ...props, selectedModelTier: "premium" });
     await waitFor(() => expect(sendMessage).toHaveBeenCalledExactlyOnceWith(PROMPT));
   });
 
@@ -508,7 +508,7 @@ describe("useQuickStartFollowup", () => {
   it("hands the start back instead of building on another tier when the tier keeps changing back", async () => {
     const fetchMock = mockConsumeAndRelease();
     const setSelectedModelTier = vi.fn();
-    const props = baseProps({ selectedModelTier: "premium", setSelectedModelTier });
+    const props = baseProps({ selectedModelTier: "max", setSelectedModelTier });
     const { rerender } = renderHook(useQuickStartFollowup, { initialProps: props });
     await flush();
     for (let i = 0; i < 5; i += 1) rerender({ ...props });

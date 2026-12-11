@@ -217,7 +217,7 @@ describe("useBuilderAutoStartGeneration", () => {
     expect(setSelectedModelTier).not.toHaveBeenCalled();
   });
 
-  it("starts the campaign build on the Mellan tier (owner decision 2026-12-10)", () => {
+  it("starts the campaign build on the Hög tier (owner decision 2026-12-11)", () => {
     const setSelectedModelTier = vi.fn();
     const { rerender } = renderHook(
       (props: HookProps) => useBuilderAutoStartGeneration(props),
@@ -228,7 +228,7 @@ describe("useBuilderAutoStartGeneration", () => {
       baseProps({ resolvedPrompt: "Bygg en sajt", promptId: null, setSelectedModelTier }),
     );
 
-    expect(setSelectedModelTier).toHaveBeenCalledWith("max");
+    expect(setSelectedModelTier).toHaveBeenCalledWith("premium");
   });
 
   it("submits a guided click once after the matching server handoff hydrates", async () => {

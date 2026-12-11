@@ -110,8 +110,8 @@ sidladdning), så samma mejl kan ge flera rader.
 | `byggstart` | Byggaren hämtade den väntande starten för första gången. Skrivs i samma transaktion som starten förbrukas första gången, med korrelationen som sparades vid `bygge`. Raden betyder inte att bygget skickades eller lyckades: om sändningen inte kommer i gång lämnas starten tillbaka, och en ny förbrukning skriver ingen ny rad. |
 
 Det första byggmeddelandet sätts ihop på servern när starten förbrukas och blir
-kundens eget första meddelande i chatten, på förvalet Mellan (`DEFAULT_MODEL_ID`;
-ägarbeslut 2026-12-10, före det Hög). Det innehåller företagets
+kundens eget första meddelande i chatten, på förvalet Hög (`DEFAULT_MODEL_ID`;
+ägarbeslut 2026-12-11, Mellan 2026-12-10–11). Det innehåller företagets
 namn, bransch och ort och mottagarens svar (under en egen rubrik, citerade som
 data; överhoppade frågor utelämnas). Meddelandet ber om en första version med
 skissen som förlaga, inte om att bygga vidare på den.

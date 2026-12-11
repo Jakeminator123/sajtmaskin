@@ -193,7 +193,7 @@ export async function openQuickBuilder(input: Input) {
         description: site.introduction,
       });
     // Kampanjens uppföljningar ingår i inbjudan, så bygget startar på förvalet
-    // Mellan (ägarbeslut 2026-12-10, som ändrade förvalet Hög från H19).
+    // Hög (ägarbeslut 2026-12-11, som tog tillbaka Hög från H19 efter Mellan 2026-12-10).
     const model = resolveEngineModelId(DEFAULT_MODEL_ID);
     const chat = await chatRepo.createChat(projectId, model, undefined, undefined, {
       database: tx,

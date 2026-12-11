@@ -92,6 +92,34 @@ describe("resolveOpenAIServiceTier", () => {
   );
 });
 
+// Owner decision 2026-12-11: Fast for the build steps only on Vercel's
+// preview and production deployments; locally the standard tier.
+describe("resolveOpenAIServiceTier: the workload tier only on a Vercel deployment", () => {
+  it.each(["preview", "production", " Production "])("sends the workload tier on VERCEL_ENV=%s", (vercelEnv) => {
+    expect(resolveOpenAIServiceTier({ VERCEL_ENV: vercelEnv }, "priority")).toBe("priority");
+  });
+
+  it.each([
+    { name: "no VERCEL_ENV (next dev, scripts, eval)", env: {} },
+    { name: "VERCEL_ENV=development (a pulled Development env file)", env: { VERCEL_ENV: "development" } },
+    { name: "an empty VERCEL_ENV", env: { VERCEL_ENV: "" } },
+    { name: "an unknown VERCEL_ENV", env: { VERCEL_ENV: "staging" } },
+  ])("sends default locally: $name", ({ env }) => {
+    expect(resolveOpenAIServiceTier(env, "priority")).toBe("default");
+  });
+
+  it.each([
+    { where: "locally", env: {} },
+    { where: "in Development", env: { VERCEL_ENV: "development" } },
+    { where: "on preview", env: { VERCEL_ENV: "preview" } },
+    { where: "on production", env: { VERCEL_ENV: "production" } },
+  ])("lets a valid OPENAI_SERVICE_TIER win $where", ({ env }) => {
+    expect(resolveOpenAIServiceTier({ ...env, OPENAI_SERVICE_TIER: "default" }, "priority")).toBe("default");
+    expect(resolveOpenAIServiceTier({ ...env, OPENAI_SERVICE_TIER: "priority" })).toBe("priority");
+    expect(resolveOpenAIServiceTier({ ...env, OPENAI_SERVICE_TIER: "flex" }, "priority")).toBe("flex");
+  });
+});
+
 describe("withServiceTierInBody", () => {
   it("adds the tier and keeps a tier the caller set", () => {
     expect(JSON.parse(withServiceTierInBody('{"model":"m"}', "default") ?? "")).toEqual({

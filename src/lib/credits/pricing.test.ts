@@ -215,61 +215,62 @@ describe("kontots tre första versioner gratis (H25)", () => {
   });
 });
 
-describe("resolveNewBuildDefaultTier (H19 D3, Mellan som förval 2026-12-10)", () => {
+describe("resolveNewBuildDefaultTier (H19 D3, Hög som förval igen 2026-12-11)", () => {
   const highStart = getCreditStartRequirement("prompt.create", { modelId: "premium" });
   const midStart = getCreditStartRequirement("prompt.create", { modelId: "max" });
   const lowStart = getCreditStartRequirement("prompt.create", { modelId: "pro" });
 
-  it("förväljer Mellan, inte Hög, även när saldot når Högs startkrav", () => {
-    expect(DEFAULT_MODEL_ID).toBe("max");
-    expect(resolveNewBuildDefaultTier({ balance: highStart })).toBe("max");
-    expect(resolveNewBuildDefaultTier({ balance: highStart + 100 })).toBe("max");
-    expect(resolveNewBuildDefaultTier({ balance: midStart })).toBe("max");
+  it("förväljer Hög när saldot når Högs startkrav", () => {
+    expect(DEFAULT_MODEL_ID).toBe("premium");
+    expect(resolveNewBuildDefaultTier({ balance: highStart })).toBe("premium");
+    expect(resolveNewBuildDefaultTier({ balance: highStart + 100 })).toBe("premium");
   });
 
-  it("förväljer Mellan när den kostnadsfria genereringen finns kvar, oavsett saldo", () => {
-    expect(resolveNewBuildDefaultTier({ balance: 0, freeGenerationAvailable: true })).toBe("max");
+  it("förväljer Hög när den kostnadsfria genereringen finns kvar, oavsett saldo", () => {
+    expect(resolveNewBuildDefaultTier({ balance: 0, freeGenerationAvailable: true })).toBe("premium");
   });
 
-  it("förväljer Mellan för en ändring direkt efter gratisbygget på nollsaldo (H25)", () => {
+  it("förväljer Hög för en ändring direkt efter gratisbygget på nollsaldo (H25)", () => {
     expect(
       resolveNewBuildDefaultTier({ action: "prompt.refine", balance: 0, freeGenerationAvailable: true }),
-    ).toBe("max");
+    ).toBe("premium");
   });
 
-  it("förväljer Mellan för kampanjbygget och för testkonton", () => {
-    expect(resolveNewBuildDefaultTier({ balance: 0, campaign: true })).toBe("max");
-    expect(resolveNewBuildDefaultTier({ balance: 0, unlimited: true })).toBe("max");
+  it("förväljer Hög för kampanjbygget och för testkonton", () => {
+    expect(resolveNewBuildDefaultTier({ balance: 0, campaign: true })).toBe("premium");
+    expect(resolveNewBuildDefaultTier({ balance: 0, unlimited: true })).toBe("premium");
   });
 
-  it("sänker till Låg när saldot inte räcker till Mellan", () => {
+  it("sänker till den högsta nivå saldot räcker till: Mellan, sedan Låg", () => {
+    expect(resolveNewBuildDefaultTier({ balance: highStart - 1 })).toBe("max");
+    expect(resolveNewBuildDefaultTier({ balance: midStart })).toBe("max");
     expect(resolveNewBuildDefaultTier({ balance: midStart - 1 })).toBe("pro");
     expect(resolveNewBuildDefaultTier({ balance: lowStart })).toBe("pro");
   });
 
-  it("förväljer Mellan när saldot inte räcker till någon nivå, så saldospärren visar kravet", () => {
-    expect(resolveNewBuildDefaultTier({ balance: lowStart - 1 })).toBe("max");
-    expect(resolveNewBuildDefaultTier({ balance: -3 })).toBe("max");
+  it("förväljer Hög när saldot inte räcker till någon nivå, så saldospärren visar kravet", () => {
+    expect(resolveNewBuildDefaultTier({ balance: lowStart - 1 })).toBe("premium");
+    expect(resolveNewBuildDefaultTier({ balance: -3 })).toBe("premium");
   });
 
-  it("förväljer Mellan när saldot är okänt", () => {
-    expect(resolveNewBuildDefaultTier({})).toBe("max");
-    expect(resolveNewBuildDefaultTier({ balance: null })).toBe("max");
-    expect(resolveNewBuildDefaultTier({ balance: Number.NaN })).toBe("max");
+  it("förväljer Hög när saldot är okänt", () => {
+    expect(resolveNewBuildDefaultTier({})).toBe("premium");
+    expect(resolveNewBuildDefaultTier({ balance: null })).toBe("premium");
+    expect(resolveNewBuildDefaultTier({ balance: Number.NaN })).toBe("premium");
   });
 
   it("räknar med ändringens startkrav när första steget är en förfining", () => {
-    const midRefine = getCreditStartRequirement("prompt.refine", { modelId: "max" });
-    expect(resolveNewBuildDefaultTier({ action: "prompt.refine", balance: midRefine })).toBe("max");
-    expect(resolveNewBuildDefaultTier({ action: "prompt.refine", balance: midRefine - 1 })).toBe("pro");
+    const highRefine = getCreditStartRequirement("prompt.refine", { modelId: "premium" });
+    expect(resolveNewBuildDefaultTier({ action: "prompt.refine", balance: highRefine })).toBe("premium");
+    expect(resolveNewBuildDefaultTier({ action: "prompt.refine", balance: highRefine - 1 })).toBe("max");
   });
 
   it("följer operatörens prislista", () => {
-    const overrides: CreditPriceOverrides = { promptCreate: { max: highStart + 5 } };
-    expect(resolveNewBuildDefaultTier({ balance: highStart, overrides })).toBe("pro");
+    const overrides: CreditPriceOverrides = { promptCreate: { premium: highStart + 5 } };
+    expect(resolveNewBuildDefaultTier({ balance: highStart, overrides })).toBe("max");
   });
 
-  it("behåller gratisrätten för Hög och reservnivån för gamla chattar", () => {
+  it("behåller gratisrätten för Hög och reservnivån Mellan för gamla chattar", () => {
     expect(isFreeGenerationModelTier({ modelId: "premium" })).toBe(true);
     expect(LEGACY_FALLBACK_MODEL_ID).toBe("max");
   });

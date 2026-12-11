@@ -234,6 +234,7 @@ describe("OpenAI request payloads for the GPT-6 models", () => {
     const previous = process.env.SAJTMASKIN_PROMPT_REWRITE_MODEL;
     delete process.env.SAJTMASKIN_PROMPT_REWRITE_MODEL;
     vi.stubEnv("OPENAI_SERVICE_TIER", "");
+    vi.stubEnv("VERCEL_ENV", "preview");
     const captured = captureOpenAIRequests();
     try {
       const modelId = resolvePromptRewriteModel();
@@ -253,7 +254,7 @@ describe("OpenAI request payloads for the GPT-6 models", () => {
       expect(captured[0].body.model).toBe("gpt-6.2-sol");
       expect(captured[0].body.reasoning).toEqual({ effort: "low" });
       expect(captured[0].body.max_output_tokens).toBe(8192);
-      // Owner decision 2026-12-10: the pre-send rewrite runs on Fast.
+      // Owner decisions 2026-12-10 and 2026-12-11: the pre-send rewrite runs on Fast on a Vercel deployment.
       expect(captured[0].body.service_tier).toBe("priority");
       expect(captured[0].body).not.toHaveProperty("temperature");
       expect(captured[0].body).not.toHaveProperty("top_p");

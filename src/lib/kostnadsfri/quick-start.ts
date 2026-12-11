@@ -21,7 +21,7 @@ export type QuickStartConsumeResponse =
   | {
       status: "started";
       prompt: string;
-      /** The new-build default, Mellan (`DEFAULT_MODEL_ID`, owner decision 2026-12-10). */
+      /** The new-build default, Hög (`DEFAULT_MODEL_ID`, owner decision 2026-12-11). */
       modelTier: ModelTier;
       baseVersionId: string;
       /** Alina's advice while the build runs (`alina-build-guide.ts`). Shown, never sent anywhere. */
