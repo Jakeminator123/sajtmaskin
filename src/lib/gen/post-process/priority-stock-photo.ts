@@ -108,7 +108,7 @@ function rankPhoto(photo: UnsplashPhoto, intent: PriorityStockPhoto, exclusions:
     excluded.push("concert audience stage performance performing recital");
   }
   if (!photo.credit || !subject.length ||
-      photoMatchesExclusion(photo.description, excluded, photoIsDescribedAsEmpty(photo.description))) return 0;
+      photoMatchesExclusion(photo.description, excluded, photoIsDescribedAsEmpty(photo.description), intent.subject)) return 0;
   const matched = subject.filter((term) => metadata.has(term) || intent.arrayGallery && [...metadata].some((word) => {
     const a = visualStem(term);
     const b = visualStem(word);
@@ -182,7 +182,7 @@ export async function resolvePriorityStockPhoto(
   const exclusions = [intent.avoid, ...stockPhotoOrder(order).excluded, ...subject.excluded];
   if (intent.explicitId) {
     const photo = await lookupUnsplashPhoto(intent.explicitId, accessKey);
-    if (photo && photoMatchesExclusion(photo.description, exclusions, photoIsDescribedAsEmpty(photo.description))) return null;
+    if (photo && photoMatchesExclusion(photo.description, exclusions, photoIsDescribedAsEmpty(photo.description), subject.positive)) return null;
     return availableUnsplashPhoto(photo, intent, intent.explicitId, "customer-choice");
   }
   const selected = await findUnsplashPhoto({ ...intent, subject: subject.positive }, accessKey, exclusions);

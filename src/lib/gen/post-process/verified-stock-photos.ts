@@ -64,7 +64,7 @@ export function matchingVerifiedStockPhoto(
   return verifiedPhotos.find((photo) => {
     if (photo.incompatible.test(slot.positive) || photo.incompatibleSetting.test(requestedSetting) ||
         exclusions.some((excluded) => photo.setting.test(excluded)) ||
-        photoMatchesExclusion(`${photo.subject} ${photo.tags}`, exclusions)) return false;
+        photoMatchesExclusion(`${photo.subject} ${photo.tags}`, exclusions, false, slot.positive)) return false;
     if (!photo.concepts.every((concept) => concept.test(request.positive))) return false;
     if (!photo.concepts.some((concept) => concept.test(slot.positive))) return false;
     const ratios = photo.reviewedCrops.map(({ width, height }) => width / height);

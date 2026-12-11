@@ -38,12 +38,27 @@ export function photoTerms(value: string) {
     .map((word) => word.replace(/ies$/, "y").replace(/(?<=.{3})s$/, "")))];
 }
 
-export function photoMatchesExclusion(description: string, exclusions: readonly string[], peopleFree = false) {
+const LIST_SEPARATOR = /[,/]|\s+(?:or|and|nor|eller|och|samt)\s+/iu;
+
+// A word the slot's own subject also names only narrows an exclusion: "avoid=padel
+// badminton table tennis" on a tennis slot excludes padel, badminton and table,
+// not every tennis photo. Each listed item ("no cats or dogs") stands alone, and
+// an item made only of subject words still counts.
+function exclusionTerms(excluded: string, subjectTerms: ReadonlySet<string>) {
+  return excluded.split(LIST_SEPARATOR).flatMap((item) => {
+    const terms = photoTerms(item);
+    const own = terms.filter((term) => !subjectTerms.has(term));
+    return own.length ? own : terms;
+  });
+}
+
+export function photoMatchesExclusion(description: string, exclusions: readonly string[], peopleFree = false, subject = "") {
   const terms = new Set(photoTerms(description));
+  const subjectTerms = new Set(photoTerms(subject));
   return exclusions.some((excluded) =>
     (PEOPLE.test(excluded) && (!peopleFree || PEOPLE.test(description))) ||
     TRAITS.some((trait) => trait.test(excluded) && trait.test(description)) ||
-    photoTerms(excluded.replace(PEOPLE, "")).some((term) => terms.has(term)));
+    exclusionTerms(excluded.replace(PEOPLE, ""), subjectTerms).some((term) => terms.has(term)));
 }
 
 export function photoIsDescribedAsEmpty(description: string) {

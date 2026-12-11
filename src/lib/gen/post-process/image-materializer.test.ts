@@ -408,6 +408,31 @@ describe("materializeImages", () => {
     expect(markup).not.toContain("<img");
   });
 
+  // Build V1 2026-12-11: "table tennis" in avoid struck every tennis photo and the
+  // slot got the empty panel. The padel photo ranks first unless avoid strikes it.
+  it("keeps the tennis photo when a tennis slot avoids table tennis", async () => {
+    const v1Slot = "/placeholder.svg?role=gallery-lead&width=620&height=320&mobileWidth=390&mobileHeight=160&text=close-up%20of%20a%20tennis%20racket%20and%20tennis%20balls%20beside%20a%20white%20tennis%20court%20line%20in%20natural%20daylight&avoid=padel%20badminton%20table%20tennis";
+    vi.stubGlobal("fetch", vi.fn(async (input: string | URL) => new URL(input).hostname === "api.unsplash.com"
+      ? Response.json({ results: [
+        photo("padel", "close-up of a padel racket and tennis balls beside a white tennis court line in natural daylight"),
+        photo("tennis", "close-up of a tennis racket and tennis balls beside a white tennis court line in natural daylight"),
+      ]})
+      : new Response(Uint8Array.of(0xff, 0xd8, 0xff, ...Array(9).fill(0)), { headers: { "content-type": "image/jpeg" } })));
+    const result = await materializeImages(`<figure data-stock-photo-frame><Image src="${v1Slot}" alt="Tennisracket" /></figure>`);
+    expect(result).toMatchObject({ searchHitCount: 1, fallbackCount: 0 });
+    expect(result.content).toContain("photo-tennis");
+    expect(result.content).not.toContain("photo-padel");
+
+    const named = vi.fn(async (input: string | URL) => new URL(input).hostname === "api.unsplash.com"
+      ? Response.json(photo("chosen", "a tennis racket on a hard court"))
+      : new Response(Uint8Array.of(0xff, 0xd8, 0xff, ...Array(9).fill(0)), { headers: { "content-type": "image/jpeg" } }));
+    vi.stubGlobal("fetch", named);
+    const chosen = await materializeImages(`<figure data-stock-photo-frame><Image src="${v1Slot}&preferred=abcdef123" alt="Tennisracket" /></figure>`,
+      { originalPrompt: "Använd unsplash id abcdef123 i galleriet" });
+    expect(named.mock.calls.map(([url]) => new URL(url).pathname)).toContain("/photos/abcdef123");
+    expect(chosen.content).toContain("photo-chosen");
+  });
+
   it("uses the chosen customer image in the rendered picture on both screen sizes", async () => {
     const customer = "https://example.com/kundfoto.jpg";
     const opening = {
