@@ -1,9 +1,10 @@
-import { parseCodeProject, serializeCodeProject, type CodeFile } from "@/lib/gen/parser";
+import { parseCodeProject, type CodeFile } from "@/lib/gen/parser";
 import type { RoutePlan } from "@/lib/gen/route-plan";
 import { findAppRouterRootFiles } from "@/lib/gen/route-plan/path-utils";
 import { runLlmRepairGate, type RepairLedger } from "@/lib/gen/autofix/llm-repair-gate";
 import { partitionGeneratedFilesForProtectedPaths } from "@/lib/gen/scaffolds/protected-paths";
 import { devLogAppend } from "@/lib/logging/dev-log";
+import { keepFilesHiddenFromModel, serializeProjectCandidateForVerifier } from "../finalize-merge";
 import type { CanonicalModelId } from "@/lib/models/catalog";
 import type { BuildSpec } from "@/lib/gen/build-spec";
 import { normPath } from "./file-heuristics";
@@ -61,7 +62,9 @@ export async function tryRecoverMissingHomeRoute(params: {
     return { files: params.files, recovered: false, attempted: false };
   }
 
-  const content = serializeCodeProject(params.files);
+  // FOTO N1: the fixer sees each binary file as one line and an env file as
+  // its keys; its answer on one of those paths is no edit.
+  const content = serializeProjectCandidateForVerifier(params.files);
   const errors = [
     `${path}:1:1 CRITICAL: ${homeIssue.message}`,
     `Create or replace only ${path} with a complete Next.js App Router page. Use its existing file extension and the syntax that it supports. Do not emit a second entry for the home route or add TypeScript syntax to a JavaScript file.`,
@@ -98,9 +101,12 @@ export async function tryRecoverMissingHomeRoute(params: {
       };
     }
 
-    const recoveredProject = parseCodeProject(repairResult.fixedContent);
+    const recoveredProject = keepFilesHiddenFromModel(
+      params.files,
+      parseCodeProject(repairResult.fixedContent).files,
+    );
     const protectedPartition =
-      partitionGeneratedFilesForProtectedPaths(recoveredProject.files);
+      partitionGeneratedFilesForProtectedPaths(recoveredProject);
     const recoveredFiles = protectedPartition.kept;
     if (protectedPartition.dropped.length > 0) {
       const droppedPaths = protectedPartition.dropped.map((file) => file.path);

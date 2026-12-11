@@ -21,6 +21,7 @@ import { parseCodeProject, serializeCodeProject } from "@/lib/gen/parser";
 import { devLogAppend } from "@/lib/logging/dev-log";
 import { nonTextFileView } from "@/lib/gen/context/file-context-builder";
 import {
+  keepFilesHiddenFromModel,
   mergeGeneratedProjectFiles,
   nonTextFilePaths,
   prepareGeneratedProjectCandidate,
@@ -404,6 +405,26 @@ describe("shared project candidate preparation", () => {
       expect(filesOf(result.filesJson).find((file) => file.path === font.path)).toEqual(font);
       expect(prepareGeneratedProjectCandidate({ ...params, previousFiles: [page] }).filesJson)
         .toBe(JSON.stringify(filesOf(result.filesJson).filter((file) => file.path !== font.path)));
+    });
+
+    // FOTO N1: the write-back of a whole-project repair (merged syntax, the
+    // home route) that saw `serializeProjectCandidateForVerifier`.
+    it("keeps every file the model saw as a line or as keys, and takes its other answers", () => {
+      const env = { path: "config/.env.production", language: "env", content: "PRIVATE_TOKEN=fixture-secret-value" };
+      const project = [page, ...photos, font, logo, env];
+      const shown = serializeProjectCandidateForVerifier(project);
+      expect(shown).not.toContain("fixture-secret-value");
+      // The env file as its keys, whether or not the parser keeps its path.
+      const echoed = parseCodeProject(shown).files.filter((file) => file.path !== env.path);
+      const answered = [...echoed, { ...env, content: "PRIVATE_TOKEN=" }].map((file) =>
+        file.path === page.path ? { ...file, content: page.content.replace("Kaffe", "Kaffe och bakverk") }
+          : file.path === photos[0]!.path ? { ...file, content: "<svg>rewritten</svg>" }
+            : file);
+      const added = { path: "components/menu.tsx", language: "tsx", content: "export const Menu = () => null;" };
+      const kept = keepFilesHiddenFromModel(project, [...answered, added]);
+      for (const binary of [...photos, font, logo, env]) expect(kept.filter((file) => file.path === binary.path)).toEqual([binary]);
+      expect(kept.find((file) => file.path === page.path)?.content).toContain("Kaffe och bakverk");
+      expect(kept).toContainEqual(added);
     });
   });
   });

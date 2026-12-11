@@ -259,6 +259,19 @@ export function serializeProjectCandidateForVerifier(files: CodeFile[]): string 
   }));
 }
 
+/**
+ * The write-back of a repair that saw `serializeProjectCandidateForVerifier`
+ * (FOTO N1): a binary file was one line and an env file its keys, so the
+ * answer on one of their paths is no edit. The project's own file stays, byte
+ * for byte; every other answered file goes through.
+ */
+export function keepFilesHiddenFromModel(project: readonly CodeFile[], answered: readonly CodeFile[]): CodeFile[] {
+  const hidden = new Map(project
+    .filter((file) => isNonTextContentFile(file) || isEnvArtifactPath(file.path))
+    .map((file) => [file.path, file]));
+  return answered.map((file) => hidden.get(file.path) ?? file);
+}
+
 function normalizeDossierPath(path: string): string {
   return normalizeDossierProjectPath(path);
 }

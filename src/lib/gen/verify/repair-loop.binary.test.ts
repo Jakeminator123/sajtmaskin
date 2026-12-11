@@ -77,11 +77,15 @@ describe("runRepairLoop — binary files (FOTO F3)", () => {
   });
 
   it.each([
-    ["targeting is off", gateOnPage, false],
-    ["no file is named", gateWithoutFile, true],
-  ] as const)("shows the fixer one line per binary file and keeps their bytes when %s", async (_label, failure, targeted) => {
+    ["targeting is off", gateOnPage, false, [page.path]],
+    ["no file is named", gateWithoutFile, true, []],
+  ] as const)("shows the fixer one line per binary file and keeps their bytes when %s", async (_label, failure, targeted, required) => {
     const { result, llmCandidate, fixerInput } = await repair(failure, targeted);
     expect(result).toMatchObject({ promoted: true, method: "llm" });
+    // r2-20: in the whole-project bundle the fixer must return the broken files
+    // only, never every file it was shown (the binary lines included).
+    const options = runLlmFixer.mock.calls[0]?.[2] as { requiredFiles?: string[] } | undefined;
+    expect(options?.requiredFiles ?? []).toEqual(required);
     expect(fixerInput).not.toContain("base64:");
     for (const binary of binaries) expect(fixerInput).toContain(`[binary file ${binary.path}: `);
     expect(fixerInput).toContain("<h1>Acme</h1>");

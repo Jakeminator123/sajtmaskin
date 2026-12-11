@@ -2,6 +2,7 @@ import {
   getVersionFiles,
   getLatestVersionFiles,
 } from "@/lib/gen/version-manager";
+import { isNonTextContentFile, nonTextFileView } from "@/lib/gen/context/file-context-builder";
 
 type FileEntry = { name: string; content: string; language?: string };
 
@@ -155,8 +156,12 @@ export async function resolveFileContext(
 
     let fullText: string | null = null;
     if (includeFullText && totalChars <= maxFullTextChars) {
+      // FOTO N1: a binary file is one line (path, type, size), never its bytes.
       fullText = files
-        .map((f) => `--- ${f.name} ---\n${f.content}`)
+        .map((f) => {
+          const file = { path: f.name, content: f.content, language: f.language ?? "" };
+          return `--- ${f.name} ---\n${isNonTextContentFile(file) ? nonTextFileView(file) : f.content}`;
+        })
         .join("\n\n");
     }
 

@@ -26,6 +26,7 @@ import { runAutoFix } from "@/lib/gen/autofix/pipeline";
 import { RepairLedger, runLlmRepairGate } from "@/lib/gen/autofix/llm-repair-gate";
 import { partitionGeneratedFilesForProtectedPaths } from "@/lib/gen/scaffolds/protected-paths";
 import { devLogAppend } from "@/lib/logging/dev-log";
+import { keepFilesHiddenFromModel, serializeProjectCandidateForVerifier } from "../finalize-merge";
 import { buildPreviewStartContract } from "../preflight-contract";
 import {
   collectBaseIdenticalPaths,
@@ -331,9 +332,12 @@ export async function runFinalizePreflight({
               .filter((file): file is string => Boolean(file)),
           ),
         ];
+        // FOTO N1: the fixer sees each binary file as one line and an env
+        // file as its keys; its answer on one of those paths is no edit.
+        const gateFiles = parseCodeProject(mergedProjectContent).files;
         try {
           const repairGate = await runLlmRepairGate({
-            content: mergedProjectContent,
+            content: serializeProjectCandidateForVerifier(gateFiles),
             errors: mergedSyntax.errors.map(
               (error) => `${error.file}:${error.line}:${error.column} ${error.message}`,
             ),
@@ -351,12 +355,16 @@ export async function runFinalizePreflight({
             (repairResult.success || repairResult.partial) &&
             typeof repairResult.fixedContent === "string"
           ) {
-            const llmValidation = await validateGeneratedCode(repairResult.fixedContent);
+            const repairedFiles = keepFilesHiddenFromModel(
+              gateFiles,
+              parseCodeProject(repairResult.fixedContent).files,
+            );
+            const repairedContent = serializeCodeProject(repairedFiles);
+            const llmValidation = await validateGeneratedCode(repairedContent);
             errorsAfter = llmValidation.errors.length;
             if (llmValidation.valid || errorsAfter < errorsBefore) {
-              mergedProjectContent = repairResult.fixedContent;
+              mergedProjectContent = repairedContent;
               mergedSyntax = llmValidation;
-              const repairedProject = parseCodeProject(mergedProjectContent);
               // Block the post-merge LLM-escalation bypass of
               // SCAFFOLD_PROTECTED_PATHS: runLlmRepairGate is given the
               // merged project (which contains the canonical scaffold
@@ -367,7 +375,7 @@ export async function runFinalizePreflight({
               // re-injects the scaffold default for any path that's
               // missing afterwards.
               const partition =
-                partitionGeneratedFilesForProtectedPaths(repairedProject.files);
+                partitionGeneratedFilesForProtectedPaths(repairedFiles);
               finalFiles = partition.kept;
               if (partition.dropped.length > 0) {
                 const droppedPaths = partition.dropped.map((f) => f.path);
