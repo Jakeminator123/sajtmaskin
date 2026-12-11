@@ -32,6 +32,7 @@ import {
   DEFAULT_INIT_BUILD_CHOICES,
   MAX_PAGE_COUNT_CHOICE,
   STYLE_CHOICE_LABELS,
+  autoPageCountHelpText,
   getCurrentInitBuildChoices,
   isSiteTypeAllowedForTarget,
   setCurrentInitBuildChoices,
@@ -926,6 +927,11 @@ export function PreviewPanelInitControls({
                     );
                   })}
                 </div>
+                {choices.pageCount === 0 ? (
+                  <p className="text-muted-foreground mt-1 text-[11px] leading-snug">
+                    {autoPageCountHelpText()}
+                  </p>
+                ) : null}
               </div>
             </ChoiceSection>
 
