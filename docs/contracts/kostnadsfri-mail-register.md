@@ -254,14 +254,19 @@ inte, och finaliseringens bildsteg får ingen AI-bild, begär inget motiv för
 (FOTO F2; kundens eget öppningsfoto går fortfarande först, och platshållare
 längre ner fylls som förut). Ingen modell får en binärfils innehåll (bild,
 typsnitt, annat som lagras base64) i någon tur eller något byggslag (FOTO F1,
-samordnarbeslut 2026-12-11): granskningen och alla reparationer ser en rad per
-fil med sökväg, typ och storlek, en modells eko på raden är ingen ändring, och
-skriver en modell en fil på en binärfils sökväg i en uppföljning behåller
-versionen basens byte. I en uppföljning är fotona vanliga filer i basversionen;
+samordnarbeslut 2026-12-11): granskningen och alla reparationer (också
+eskaleringen vid syntaxfel i den sammanfogade versionen och återskapandet av
+startsidan, `keepFilesHiddenFromModel`) och Alinas hela kod («läs koden», liten
+sajt) ser en rad per fil med sökväg, typ och storlek, en modells eko eller text
+på raden är ingen ändring och filen behåller projektets egna byte, och skriver
+en modell en fil på en binärfils sökväg i en uppföljning behåller versionen
+basens byte. I en uppföljning är fotona vanliga filer i basversionen;
 sidan kan peka på en annan bild, men filen skrivs inte över av en modell.
 Källa: `src/lib/kostnadsfri/quick-builder-files.ts`,
 `src/lib/kostnadsfri/campaign-first-build.ts`,
 `src/lib/gen/stream/finalize-merge.ts`,
+`src/lib/gen/stream/finalize-preflight/runner.ts`,
+`src/lib/openclaw/resolve-file-context.ts`,
 `src/lib/gen/context/file-context-builder.ts` (`nonTextFileView`) och
 `src/lib/gen/post-process/image-materializer.ts` (`draftOpening`).
 
