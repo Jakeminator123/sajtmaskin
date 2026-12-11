@@ -259,7 +259,7 @@ export function PreviewPanelEmptyState({
                   : showOpeningChat
                     ? "Chatten och den senaste versionen hämtas."
                     : noSavedVersion
-                      ? "Ingen version har sparats, så det finns inget att visa eller reparera. Bygg igen startar ett nytt bygge från början."
+                      ? "Ingen version har sparats, så det finns inget att visa eller reparera. Bygg igen öppnar en ny byggare där du skriver din beskrivning på nytt."
                       : "Preview saknas för senaste versionen. Testa att generera igen eller reparera.");
   // P0 stream-abort recovery (2026-04-26). When the chat is versionless +
   // aborted, the only valid action is "restart generation" (which the

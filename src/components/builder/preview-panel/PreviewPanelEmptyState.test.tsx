@@ -147,7 +147,7 @@ describe("PreviewPanelEmptyState — chatt utan sparad version", () => {
     renderEmptyState({ versionId: null, chatHasNoVersion: true, onRestartGeneration });
     expect(screen.getByText("Ingen förhandsvisning ännu")).toBeTruthy();
     expect(screen.getByText(
-      "Ingen version har sparats, så det finns inget att visa eller reparera. Bygg igen startar ett nytt bygge från början.",
+      "Ingen version har sparats, så det finns inget att visa eller reparera. Bygg igen öppnar en ny byggare där du skriver din beskrivning på nytt.",
     )).toBeTruthy();
     expect(screen.queryByRole("button", { name: FIX_LABEL })).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: REBUILD_LABEL }));

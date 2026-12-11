@@ -1808,6 +1808,31 @@ describe("createOwnEngineGenerationStream (golden SSE)", () => {
       expect(logGenerationMock).not.toHaveBeenCalled();
     });
 
+    // Mergvakten F1 on #2192: this branch never wrote the receipt before, so
+    // a failed receipt write must not cost the fixed charge or `done`.
+    it("after tool calls: a failed receipt write still charges as before and sends done", async () => {
+      const commit = vi.fn(async (_options: unknown) => {});
+      const realCommitCredits = createCommitCreditsOnce(
+        { ok: true, user: { id: "user_1" }, isTest: false, commit } as never,
+        { fixedChargeKey: "order_1" },
+      );
+      const onConfirmedNoArtifact = vi.fn(async () => {
+        throw new Error("receipt update failed");
+      });
+      const events = await run("chat_b2_receipt_down", [toolStep(), interruptedStep()], {
+        commitCredits: realCommitCredits,
+        onConfirmedNoArtifact,
+      });
+      expect(onConfirmedNoArtifact).toHaveBeenCalledOnce();
+      expect(commit.mock.calls).toEqual([[{ rejectIfNegative: true, idempotencyKey: "order_1" }]]);
+      expect(errorsOf(events)).toEqual([{ message: STREAM_INCOMPLETE_SV, code: STREAM_INCOMPLETE_CODE }]);
+      // The order stays unconfirmed, as it was before this branch marked it.
+      expect(events.at(-1)?.event).toBe("done");
+      expect(events.at(-1)?.data).toMatchObject({ versionId: null, awaitingInput: false, reason: "done_empty_output" });
+      expect(events.at(-1)?.data).not.toHaveProperty("buildRequestOutcome");
+      expect(logGenerationMock).not.toHaveBeenCalled();
+    });
+
     it("without tool calls: the Swedish error replaces the generic text and the retry line", async () => {
       const events = await run("chat_b2_silent", [interruptedStep()]);
       expect(errorsOf(events)).toEqual([{ message: STREAM_INCOMPLETE_SV, code: STREAM_INCOMPLETE_CODE }]);

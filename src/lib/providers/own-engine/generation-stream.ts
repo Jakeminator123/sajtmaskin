@@ -298,6 +298,23 @@ export function createOwnEngineGenerationStream(
         await params.onConfirmedNoArtifact?.();
         return true;
       };
+      /**
+       * For a branch that never wrote the receipt before it marked an
+       * interrupted stream (#2192 F1): a failed receipt write must cost
+       * neither the charge nor `done`. The order then stays unconfirmed, as
+       * it did before.
+       */
+      const confirmNoArtifactKeepingCharge = async () => {
+        try {
+          return await confirmNoArtifact();
+        } catch (error) {
+          warnLog("engine", "Could not mark the build order failed; charging as before", {
+            chatId,
+            error: error instanceof Error ? error.message : String(error),
+          });
+          return false;
+        }
+      };
       const confirmCompletion = async (versionId?: string) => {
         try { await params.onCompleted?.(versionId); }
         catch { warnLog("engine", "Could not confirm build receipt completion", { chatId }); }
@@ -491,7 +508,14 @@ export function createOwnEngineGenerationStream(
 
       const finishWithoutVersion = async (
         reason: string,
-        options?: { userMessage?: string; awaitingInput?: boolean; awaitingInputPrompt?: string; confirmedFailure?: boolean },
+        options?: {
+          userMessage?: string;
+          awaitingInput?: boolean;
+          awaitingInputPrompt?: string;
+          confirmedFailure?: boolean;
+          /** A failed receipt write falls back to an unconfirmed order (`confirmNoArtifactKeepingCharge`). */
+          keepChargeIfReceiptFails?: boolean;
+        },
       ) => {
         didSendDone = true;
         const toolCalls = Array.from(toolCallNames);
@@ -515,7 +539,9 @@ export function createOwnEngineGenerationStream(
         if (options?.userMessage) {
           safeEnqueue(enc.encode(formatSSEEvent("content", options.userMessage)));
         }
-        const confirmedFailure = options?.confirmedFailure && !awaitingInput ? await confirmNoArtifact() : false;
+        const confirmedFailure = options?.confirmedFailure && !awaitingInput
+          ? await (options.keepChargeIfReceiptFails ? confirmNoArtifactKeepingCharge() : confirmNoArtifact())
+          : false;
 
         safeEnqueue(
           enc.encode(
@@ -749,11 +775,12 @@ export function createOwnEngineGenerationStream(
         if (toolCalls.length > 0) {
           // An interrupted stream after tool calls used to end here without
           // any error and with an open build order. A question to the
-          // customer stays exactly as before.
+          // customer stays exactly as before, and so do the charge and
+          // `done` when the receipt write fails.
           const interrupted = !sawBlockingToolCall && emitStreamIncompleteError();
           await finishWithoutVersion(reason, {
             awaitingInput: sawBlockingToolCall,
-            ...(interrupted ? { confirmedFailure: true } : {}),
+            ...(interrupted ? { confirmedFailure: true, keepChargeIfReceiptFails: true } : {}),
           });
           return;
         }
