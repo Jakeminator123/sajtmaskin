@@ -1,7 +1,12 @@
 import { describe, expect, it, vi } from "vitest";
-import { APICallError, streamText } from "ai";
-import { MockLanguageModelV3 } from "ai/test";
+import { createOpenAI } from "@ai-sdk/openai";
+import { APICallError, jsonSchema, stepCountIs, streamText, tool } from "ai";
+import { convertArrayToReadableStream, MockLanguageModelV3 } from "ai/test";
 
+import {
+  STREAM_INCOMPLETE_CODE,
+  STREAM_INCOMPLETE_SV,
+} from "@/lib/providers/own-engine/provider-error-messages";
 import { runWithGenerationWork } from "./generation-work";
 import { createPlanModeStream } from "./plan-mode-stream";
 import { parseSSEBuffer } from "./sse-parser";
@@ -23,6 +28,7 @@ type StreamPart = {
   inputText?: string;
   inputTextDelta?: string;
   finishReason?: string | null;
+  usage?: { inputTokens: number | undefined; outputTokens: number | undefined };
 };
 
 function createResult(parts: StreamPart[]) {
@@ -923,5 +929,134 @@ describe("createCodeGenSSEStream flags our network on an error event", () => {
     const errors = events.filter((event) => event.event === "error").map((event) => event.data as Record<string, unknown>);
     expect(errors.length).toBeGreaterThan(0);
     expect(errors.some((data) => "infrastructureFault" in data)).toBe(false);
+  });
+});
+
+// Bygge B2 on preview 2026-12-11: after tool calls the next request stopped
+// before OpenAI's final event. The AI SDK then reports finishReason "other"
+// with no token counts, and the run ended with no error and no code.
+describe("createCodeGenSSEStream recognizes a stream that stopped before the final event", () => {
+  const EMPTY_V3_USAGE = {
+    inputTokens: { total: undefined, noCache: undefined, cacheRead: undefined, cacheWrite: undefined },
+    outputTokens: { total: undefined, text: undefined, reasoning: undefined },
+  };
+  const v3Usage = (input: number, output: number) => ({
+    inputTokens: { total: input, noCache: input, cacheRead: 0, cacheWrite: undefined },
+    outputTokens: { total: output, text: output, reasoning: 0 },
+  });
+  const modelStep = (parts: unknown[]) => ({
+    stream: convertArrayToReadableStream([{ type: "stream-start", warnings: [] }, ...parts] as never[]),
+  });
+  const toolStep = () => modelStep([
+    { type: "tool-call", toolCallId: "call_1", toolName: "browseUiRecipes", input: "{}" },
+    { type: "finish", finishReason: { unified: "tool-calls", raw: "tool_calls" }, usage: v3Usage(900, 40) },
+  ]);
+  /** What the OpenAI provider's flush sends when `response.completed` never came. */
+  const interruptedStep = () => modelStep([
+    { type: "finish", finishReason: { unified: "other", raw: undefined }, usage: EMPTY_V3_USAGE },
+  ]);
+  const cleanEmptyStep = () => modelStep([
+    { type: "finish", finishReason: { unified: "stop", raw: undefined }, usage: v3Usage(500, 0) },
+  ]);
+  const runCodegen = (steps: Array<ReturnType<typeof modelStep>>) => {
+    const result = streamText({
+      model: new MockLanguageModelV3({ doStream: steps as never }),
+      prompt: "bygg en sida",
+      tools: {
+        browseUiRecipes: tool({
+          description: "recipes",
+          inputSchema: jsonSchema<Record<string, never>>({ type: "object", properties: {} }),
+          execute: async () => ({ recipes: [] }),
+        }),
+      },
+      stopWhen: stepCountIs(4),
+      onError: () => {},
+    });
+    return collectFromReadableStream(createCodeGenSSEStream(result, { meta: { chatId: "chat_b2" } }));
+  };
+  const errorsOf = (events: Array<{ event: string; data: unknown }>) =>
+    events.filter((event) => event.event === "error").map((event) => event.data as Record<string, unknown>);
+
+  it("sends its own code and the Swedish text after tool calls, and still ends with done", async () => {
+    const events = await runCodegen([toolStep(), interruptedStep()]);
+    expect(errorsOf(events)).toEqual([{ code: STREAM_INCOMPLETE_CODE, message: STREAM_INCOMPLETE_SV }]);
+    // No fault flag: the run is charged like a silent model.
+    expect(events.at(-1)?.event).toBe("done");
+  });
+
+  it("replaces the English silent-output text when no tool was called", async () => {
+    const events = await runCodegen([interruptedStep()]);
+    expect(errorsOf(events)).toEqual([{ code: STREAM_INCOMPLETE_CODE, message: STREAM_INCOMPLETE_SV }]);
+    expect(JSON.stringify(events)).not.toMatch(/Model produced no text events/);
+  });
+
+  it("keeps a clean empty ending with the final event as before", async () => {
+    expect(errorsOf(await runCodegen([toolStep(), cleanEmptyStep()]))).toEqual([]);
+    expect(errorsOf(await runCodegen([cleanEmptyStep()]))).toEqual([
+      { message: "Model produced no text events (silent output). No code was emitted for this run." },
+    ]);
+  });
+
+  // A question to the customer ends the stream in its own step by design.
+  it("leaves a last step that ended on a tool call alone", async () => {
+    const none = { inputTokens: undefined, outputTokens: undefined };
+    const events = await collectEvents([
+      { type: "start-step" },
+      { type: "tool-call", toolCallId: "q1", toolName: "askClarifyingQuestion", input: { question: "Vilken färg?" } },
+      { type: "finish-step", finishReason: "other", usage: none },
+      { type: "finish", finishReason: "other" },
+    ]);
+    expect(errorsOf(events)).toEqual([]);
+  });
+
+  // Plan mode skips its charge on any error event (`plan-mode-stream.ts`).
+  it("never reports it in plan mode", async () => {
+    const none = { inputTokens: undefined, outputTokens: undefined };
+    const events = await collectFromReadableStream(createCodeGenSSEStream(createResult([
+      { type: "start-step" },
+      { type: "finish-step", finishReason: "other", usage: none },
+      { type: "finish", finishReason: "other" },
+    ]), { usagePhase: "planner" }));
+    expect(errorsOf(events).some((data) => data.code === STREAM_INCOMPLETE_CODE)).toBe(false);
+  });
+
+  // The real OpenAI provider over a fake fetch: the stream either reaches
+  // `response.completed` or simply ends. Only the second is an interruption.
+  describe("with the real OpenAI Responses provider", () => {
+    const sse = (chunks: unknown[]) => chunks.map((chunk) => `data: ${JSON.stringify(chunk)}\n\n`).join("");
+    const created = { type: "response.created", response: { id: "resp_1", created_at: 1, model: "gpt-test" } };
+    const completed = {
+      type: "response.completed",
+      response: { incomplete_details: null, usage: { input_tokens: 500, output_tokens: 0 } },
+    };
+    const runOpenAI = (body: string) => {
+      const openai = createOpenAI({
+        apiKey: "sk-test",
+        fetch: async () => new Response(body, { status: 200, headers: { "content-type": "text/event-stream" } }),
+      });
+      const result = streamText({ model: openai.responses("gpt-test"), prompt: "bygg en sida", onError: () => {} });
+      return collectFromReadableStream(createCodeGenSSEStream(result, { meta: { chatId: "chat_openai" } }));
+    };
+
+    it("reports a body that ends before response.completed", async () => {
+      const codes = errorsOf(await runOpenAI(sse([created]))).map((data) => data.code);
+      expect(codes).toEqual([STREAM_INCOMPLETE_CODE]);
+    });
+
+    it("leaves a completed empty answer as before", async () => {
+      const codes = errorsOf(await runOpenAI(sse([created, completed]))).map((data) => data.code);
+      expect(codes).toEqual([undefined]);
+    });
+
+    // An unknown incomplete reason also maps to "other", but the final event
+    // came and carried the token counts.
+    it("leaves an answer that ended with its final event for an unknown reason as before", async () => {
+      const incomplete = {
+        type: "response.incomplete",
+        response: { incomplete_details: { reason: "unknown_reason" }, usage: { input_tokens: 500, output_tokens: 0 } },
+      };
+      const codes = errorsOf(await runOpenAI(sse([created, incomplete]))).map((data) => data.code);
+      expect(codes).toEqual([undefined]);
+    });
   });
 });

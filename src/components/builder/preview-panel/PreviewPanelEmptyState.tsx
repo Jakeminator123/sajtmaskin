@@ -85,11 +85,17 @@ interface PreviewPanelEmptyStateProps {
   /**
    * P0 stream-abort recovery (2026-04-26). True when the most recent
    * generation/repair stream for this chat died before any version was
-   * created. Forces the action area into "Starta om generation" mode
+   * created. Forces the action area into «Bygg igen» mode
    * and suppresses the "Försök reparera preview" button (there is
    * nothing to repair).
    */
   versionlessAborted?: boolean;
+  /**
+   * The server answered that the chat has no saved version. Nothing to
+   * repair, so the next step is «Bygg igen» (the same restart action) and
+   * never "Försök reparera preview" (bygge B2 on preview 2026-12-11).
+   */
+  chatHasNoVersion?: boolean;
   onRestartGeneration?: (() => void) | null;
   /**
    * Failed `POST /api/template` while `?templateId=` is still in the URL.
@@ -133,6 +139,7 @@ export function PreviewPanelEmptyState({
   onFixPreview,
   isGenerating = false,
   versionlessAborted = false,
+  chatHasNoVersion = false,
   onRestartGeneration,
   templateInitError = null,
   onRetryTemplateInit = null,
@@ -156,6 +163,7 @@ export function PreviewPanelEmptyState({
   const pendingTemplateInit = Boolean(searchParams?.get("templateId")) && !chatId;
   const templateInitFailed = pendingTemplateInit && Boolean(templateInitError);
   const isInitialEmpty = !chatId && !versionId && !externalLoading && !pendingTemplateInit;
+  const noSavedVersion = chatHasNoVersion && Boolean(chatId) && !versionId;
   const normalizedAwaitingQuestion =
     typeof awaitingInputQuestion === "string" && awaitingInputQuestion.trim()
       ? awaitingInputQuestion.trim()
@@ -250,7 +258,9 @@ export function PreviewPanelEmptyState({
                   ? "Skriv en prompt till vänster så genererar vi första preview."
                   : showOpeningChat
                     ? "Chatten och den senaste versionen hämtas."
-                    : "Preview saknas för senaste versionen. Testa att generera igen eller reparera.");
+                    : noSavedVersion
+                      ? "Ingen version har sparats, så det finns inget att visa eller reparera. Bygg igen startar ett nytt bygge från början."
+                      : "Preview saknas för senaste versionen. Testa att generera igen eller reparera.");
   // P0 stream-abort recovery (2026-04-26). When the chat is versionless +
   // aborted, the only valid action is "restart generation" (which the
   // parent maps to a fresh chat). The "repair preview" button is
@@ -259,21 +269,26 @@ export function PreviewPanelEmptyState({
   const showRetryTemplateInit = Boolean(
     templateInitFailed && onRetryTemplateInit && !externalLoading && !previewPending,
   );
+  // When the builder may offer its next step at all; the same gate for
+  // «Bygg igen» on a chat without a version and for the repair button.
+  const nextStepOpen =
+    !externalLoading &&
+    !repairBlocked &&
+    !isInitialEmpty &&
+    // No chat exists yet during a template init — nothing to repair.
+    !pendingTemplateInit &&
+    !awaitingInput &&
+    !showPlanApproval &&
+    !showOpeningChat &&
+    !previewPending;
   const showRestartAction = Boolean(
-    versionlessAborted && onRestartGeneration && !externalLoading && !previewPending,
+    onRestartGeneration &&
+      !externalLoading &&
+      !previewPending &&
+      (versionlessAborted || (noSavedVersion && nextStepOpen)),
   );
   const showFixAction = Boolean(
-    !versionlessAborted &&
-      onFixPreview &&
-      !externalLoading &&
-      !repairBlocked &&
-      !isInitialEmpty &&
-      // No chat exists yet during a template init — nothing to repair.
-      !pendingTemplateInit &&
-      !awaitingInput &&
-      !showPlanApproval &&
-      !showOpeningChat &&
-      !previewPending,
+    !versionlessAborted && !noSavedVersion && onFixPreview && nextStepOpen,
   );
   // Ikonen följer samma gren som rubriken. Alla arbetslägen ("Genererar kod",
   // "Verifierar version", "Startar VM-preview" …) får en lugn spinner — aldrig
@@ -447,7 +462,7 @@ export function PreviewPanelEmptyState({
       {showRestartAction ? (
         <Button className="mt-4" onClick={onRestartGeneration!} disabled={externalLoading}>
           <RotateCcw className="mr-2 h-4 w-4" />
-          Starta om generation
+          Bygg igen
         </Button>
       ) : null}
       {showFixAction ? (

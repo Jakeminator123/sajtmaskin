@@ -19,9 +19,12 @@ type StreamPart = {
   text?: string;
   finishReason?: string | null;
   error?: unknown;
-  usage?: { inputTokens: number; outputTokens: number };
+  usage?: { inputTokens: number | undefined; outputTokens: number | undefined };
   response?: { modelId: string };
   providerMetadata?: unknown;
+  toolName?: string;
+  toolCallId?: string;
+  input?: unknown;
 };
 
 type StreamResultLike = Parameters<typeof createCodeGenSSEStream>[0];
@@ -160,6 +163,48 @@ describe("codegen-strömmens tokenloggning", () => {
     expect(recordLlmUsage.mock.calls.map(([row]) => [row.usage, row.ok])).toEqual([
       [first, true], [null, false],
     ]);
+  });
+
+  // Bygge B2 på preview 2026-12-11: anropet efter verktygsanropen slutade utan
+  // OpenAI:s slutsignal. En ok-rad utan tokenräkning sparas inte, så anropet
+  // syntes inte alls i llm_usage.
+  describe("ett sista anrop som slutar utan slutsignal", () => {
+    const none = { inputTokens: undefined, outputTokens: undefined };
+    const first = { inputTokens: 9_000, outputTokens: 300 };
+    const rows = () => recordLlmUsage.mock.calls.map(([row]) => [row.usage, row.ok, row.errorCode]);
+
+    it("bokförs som en misslyckad rad med egen felkod", async () => {
+      await drain(createResult([
+        { type: "start-step" },
+        { type: "tool-call", toolName: "browseUiRecipes", toolCallId: "c1", input: {} },
+        { type: "finish-step", finishReason: "tool-calls", usage: first },
+        { type: "start-step" }, { type: "finish-step", finishReason: "other", usage: none },
+        { type: "finish", finishReason: "other" },
+      ], none));
+      expect(rows()).toEqual([[first, true, null], [none, false, "provider_stream_incomplete"]]);
+    });
+
+    it("lämnar ett rent tomt svar med slutsignal som förut", async () => {
+      const empty = { inputTokens: 500, outputTokens: 0 };
+      await drain(createResult([
+        { type: "start-step" }, { type: "finish-step", finishReason: "stop", usage: empty },
+        { type: "finish", finishReason: "stop" },
+      ], empty));
+      expect(rows()).toEqual([[empty, true, null]]);
+    });
+
+    it("rör inte plan-lägets rader", async () => {
+      const stream = createCodeGenSSEStream(createResult([
+        { type: "start-step" }, { type: "finish-step", finishReason: "other", usage: none },
+        { type: "finish", finishReason: "other" },
+      ], none), { usagePhase: "planner", usageModelId: "gpt-5.3-codex" });
+      const reader = stream.getReader();
+      for (;;) {
+        const { done } = await reader.read();
+        if (done) break;
+      }
+      expect(rows()).toEqual([[none, true, null]]);
+    });
   });
 
   it("skriver bara EN rad per API-anrop även när providern avbryter", async () => {

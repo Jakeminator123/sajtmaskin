@@ -31,7 +31,11 @@ import { devLogAppend, devLogFinalizeSite } from "@/lib/logging/dev-log";
 import { errorLog, warnLog } from "@/lib/utils/debug";
 import { emitOwnEngineToolCallSse } from "./generation-stream-tools";
 import { runOwnEngineStreamPostFinalize } from "./generation-stream-post-finalize";
-import { classifyProviderError, isOurFault } from "./provider-error-messages";
+import {
+  classifyProviderError,
+  isOurFault,
+  STREAM_INCOMPLETE_CODE,
+} from "./provider-error-messages";
 import { OUR_FAULT_LOG_PREFIX } from "@/lib/db/chat-repository/generation-logs";
 import type { BuildIntent } from "@/lib/builder/build-intent";
 import type { ScaffoldManifest } from "@/lib/gen/scaffolds";
@@ -314,6 +318,13 @@ export function createOwnEngineGenerationStream(
       // `toolCallNames`, so a round that only produced garbage tool-call
       // JSON still looked completely silent to `handleEmptyGeneration`.
       let malformedIntegrationToolCallCount = 0;
+      /**
+       * The model stream stopped before the provider's final event and wrote
+       * no code in its last step (`STREAM_INCOMPLETE_CODE`). Held until
+       * finalize shows there is no code at all: a run that still saved a
+       * version, or that ends with a question to the customer, reads as before.
+       */
+      let streamIncompleteError: { message: string; code: string } | null = null;
       const suspense = new SuspenseLineProcessor(undefined, { urlMap });
       const toolOnlyIntegrationTools = new Set(["suggestIntegration", "requestEnvVar"]);
 
@@ -351,6 +362,14 @@ export function createOwnEngineGenerationStream(
 
       const emitProgress = (event: string, data: Record<string, unknown>) => {
         safeEnqueue(enc.encode(formatSSEEvent("progress", { step: event, ...data })));
+      };
+
+      /** Sends the held interruption error once; true when there was one. */
+      const emitStreamIncompleteError = (): boolean => {
+        if (!streamIncompleteError) return false;
+        safeEnqueue(enc.encode(formatSSEEvent("error", streamIncompleteError)));
+        streamIncompleteError = null;
+        return true;
       };
 
       /**
@@ -728,13 +747,23 @@ export function createOwnEngineGenerationStream(
         }
 
         if (toolCalls.length > 0) {
-          await finishWithoutVersion(reason, { awaitingInput: sawBlockingToolCall });
+          // An interrupted stream after tool calls used to end here without
+          // any error and with an open build order. A question to the
+          // customer stays exactly as before.
+          const interrupted = !sawBlockingToolCall && emitStreamIncompleteError();
+          await finishWithoutVersion(reason, {
+            awaitingInput: sawBlockingToolCall,
+            ...(interrupted ? { confirmedFailure: true } : {}),
+          });
           return;
         }
 
+        const interrupted = emitStreamIncompleteError();
         await finishWithoutVersion(reason, {
           confirmedFailure: true,
-          userMessage: "Ingen kod genererades i första försöket. Försök igen med samma prompt.",
+          ...(interrupted
+            ? {}
+            : { userMessage: "Ingen kod genererades i första försöket. Försök igen med samma prompt." }),
         });
       };
 
@@ -1058,15 +1087,19 @@ export function createOwnEngineGenerationStream(
                   infrastructureFault: data?.infrastructureFault === true,
                 });
                 fallbackVerificationSummary = `Återställd ofullständig version efter streamfel: ${classified.userMessage}`;
-                safeEnqueue(
-                  enc.encode(
-                    formatSSEEvent("error", {
-                      message: classified.userMessage,
-                      ...(classified.code ? { code: classified.code } : {}),
-                      ...(classified.permanent ? { permanent: true } : {}),
-                    }),
-                  ),
-                );
+                if (classified.code === STREAM_INCOMPLETE_CODE) {
+                  streamIncompleteError = { message: classified.userMessage, code: classified.code };
+                } else {
+                  safeEnqueue(
+                    enc.encode(
+                      formatSSEEvent("error", {
+                        message: classified.userMessage,
+                        ...(classified.code ? { code: classified.code } : {}),
+                        ...(classified.permanent ? { permanent: true } : {}),
+                      }),
+                    ),
+                  );
+                }
                 devLogAppend("in-progress", {
                   type: "comm.error.create",
                   chatId,

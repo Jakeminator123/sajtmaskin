@@ -222,7 +222,7 @@ def _render_site_aborted(run_dirs: list[Path]) -> None:
     if versionless:
         st.warning(
             f"{len(versionless)} versionless-abort(er) — chatten saknar version och kan **inte** repairas. "
-            "UI ska visa 'Starta om generation', inte 'Försök reparera preview'. "
+            "UI ska visa 'Bygg igen', inte 'Försök reparera preview'. "
             "Server-409 blockar `followup_general` mot dessa chats."
         )
 

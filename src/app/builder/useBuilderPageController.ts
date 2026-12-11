@@ -163,7 +163,7 @@ export function useBuilderPageController(workspaceRouter?: ReturnType<typeof use
   // render, also on the server, until the first answer or error.
   const isOpeningChat = Boolean(chatHooksChatId) && (isChatLoading || isVersionsLoading || !isInitialized);
 
-  const { versionlessAborted } = useBuilderVersionNotices({ versions, chatStatus });
+  const { versionlessAborted, chatHasNoVersion } = useBuilderVersionNotices({ versions, chatStatus });
 
   // ── Derived / memoized state ─────────────────────────────────────────
   const derived = useBuilderDerivedState({
@@ -1132,6 +1132,7 @@ export function useBuilderPageController(workspaceRouter?: ReturnType<typeof use
     handleToggleVersionPanel: builderCallbacks.handleToggleVersionPanel,
     handleFilesSaved,
     versionlessAborted,
+    chatHasNoVersion,
     isOpeningChat,
 
   };
