@@ -114,7 +114,7 @@ export function startOpeningImagePrefetch(input: PrefetchPlanInput & {
     const intent = { role: "hero" as const, subject, avoid: "", mood: "", width: OPENING_WIDTH, height: OPENING_HEIGHT, ...OPENING_MOBILE };
     if (await resolvePriorityStockPhoto(intent, accessKey, order)) return null;
     if (opening.searchQuery && !input.signal.aborted &&
-      await resolvePriorityStockPhoto({ ...intent, subject: opening.searchQuery, avoid: request.avoid ?? "" }, accessKey, order)) {
+      await resolvePriorityStockPhoto({ ...intent, subject: opening.searchQuery, excluded }, accessKey, order)) {
       return null;
     }
     return input.signal.aborted ? null : request;

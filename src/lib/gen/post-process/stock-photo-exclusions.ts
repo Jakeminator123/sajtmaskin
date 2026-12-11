@@ -40,25 +40,35 @@ export function photoTerms(value: string) {
 
 const LIST_SEPARATOR = /[,/]|\s+(?:or|and|nor|eller|och|samt)\s+/iu;
 
-// A word the slot's own subject also names only narrows an exclusion: "avoid=padel
-// badminton table tennis" on a tennis slot excludes padel, badminton and table,
-// not every tennis photo. Each listed item ("no cats or dogs") stands alone, and
-// an item made only of subject words still counts.
-function exclusionTerms(excluded: string, subjectTerms: ReadonlySet<string>) {
-  return excluded.split(LIST_SEPARATOR).flatMap((item) => {
+// A word the slot's own subject also names only narrows the model's avoid:
+// "avoid=padel badminton table tennis" on a tennis slot excludes padel, badminton
+// and table, not every tennis photo. Each listed item ("cats or dogs") stands
+// alone, and an item made only of subject words still counts.
+function avoidTerms(avoid: string, subjectTerms: ReadonlySet<string>) {
+  return avoid.split(LIST_SEPARATOR).flatMap((item) => {
     const terms = photoTerms(item);
     const own = terms.filter((term) => !subjectTerms.has(term));
     return own.length ? own : terms;
   });
 }
 
-export function photoMatchesExclusion(description: string, exclusions: readonly string[], peopleFree = false, subject = "") {
+/** The `avoid` the model wrote for an image slot, and the slot's subject it is read against. */
+export type SlotAvoid = { avoid: string; subject: string };
+
+/**
+ * `exclusions` (the customer's order, the subject's own "no …") strike word for
+ * word. Only `slot.avoid` drops the words its subject also names.
+ */
+export function photoMatchesExclusion(description: string, exclusions: readonly string[], peopleFree = false, slot?: SlotAvoid) {
   const terms = new Set(photoTerms(description));
-  const subjectTerms = new Set(photoTerms(subject));
-  return exclusions.some((excluded) =>
+  const strikes = (excluded: string, words: (value: string) => string[]) =>
     (PEOPLE.test(excluded) && (!peopleFree || PEOPLE.test(description))) ||
     TRAITS.some((trait) => trait.test(excluded) && trait.test(description)) ||
-    exclusionTerms(excluded.replace(PEOPLE, ""), subjectTerms).some((term) => terms.has(term)));
+    words(excluded.replace(PEOPLE, "")).some((term) => terms.has(term));
+  if (exclusions.some((excluded) => strikes(excluded, photoTerms))) return true;
+  if (!slot) return false;
+  const subjectTerms = new Set(photoTerms(slot.subject));
+  return strikes(slot.avoid, (value) => avoidTerms(value, subjectTerms));
 }
 
 export function photoIsDescribedAsEmpty(description: string) {

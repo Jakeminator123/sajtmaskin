@@ -1080,6 +1080,18 @@ describe("the brief's English search for the opening", () => {
     expect(result.content).not.toContain("photo-people");
   });
 
+  // Mergvakten PR #2187, F1: the subject's own "no …" strikes word for word, also
+  // when the English query names the excluded word.
+  it("keeps the requested subject's exclusions word for word on a query that names them", async () => {
+    stub((query) => query.includes("boat") ? [
+      photo("boats", "boats in the harbor at dawn"),
+      photo("quiet", "quiet harbor at dawn"),
+    ] : []);
+    const result = await materializeImages(slot, { openingImage: opening("Harbor at dawn, no boats please", "harbor boats at dawn") });
+    expect(result.content).toContain("photo-quiet");
+    expect(result.content).not.toContain("photo-boats");
+  });
+
   it("never searches the query for the customer's own photo", async () => {
     const fetchMock = stub(() => [photo("coffee", "cup of coffee on a wooden table")]);
     const customer = "https://example.com/kundfoto.jpg";
@@ -1138,5 +1150,15 @@ describe("the brief's English search for the opening", () => {
     expect(result.content).toContain("upload.wikimedia.org");
     expect(result.content).not.toContain("photo-stock-choir");
     expect(searches(fetchMock)).toEqual(["under repetition"]);
+  });
+
+  it("keeps the requested subject's exclusions on the verified photo of the English query", async () => {
+    stub(() => []);
+    const result = await materializeImages(slot, {
+      originalPrompt: "Bygg en sajt för vår kör med ett foto från en repetition.",
+      openingImage: opening("Körsångare under en repetition, inga noter tack", "choir singing in church"),
+    });
+    expect(result.content).not.toContain("upload.wikimedia.org");
+    expect(result.content).toContain(STOCK_PHOTO_FALLBACK);
   });
 });

@@ -54,17 +54,19 @@ export function matchingVerifiedStockPhoto(
   avoid: string,
   order: string,
   boxes: readonly PhotoBox[],
+  /** Strike word for word like the order's own exclusions (`photoMatchesExclusion`). */
+  excluded: readonly string[] = [],
 ) {
   // A named provider in the order takes precedence over the open-photo set.
   if (!subject || !order || uWordRegex("unsplash").test(order)) return undefined;
   const request = stockPhotoOrder(order);
   const slot = stockPhotoOrder(subject);
-  const exclusions = [avoid, ...slot.excluded, ...request.excluded];
+  const exclusions = [...slot.excluded, ...request.excluded, ...excluded];
   const requestedSetting = slot.positive + " " + request.positive;
   return verifiedPhotos.find((photo) => {
     if (photo.incompatible.test(slot.positive) || photo.incompatibleSetting.test(requestedSetting) ||
-        exclusions.some((excluded) => photo.setting.test(excluded)) ||
-        photoMatchesExclusion(`${photo.subject} ${photo.tags}`, exclusions, false, slot.positive)) return false;
+        [avoid, ...exclusions].some((clause) => photo.setting.test(clause)) ||
+        photoMatchesExclusion(`${photo.subject} ${photo.tags}`, exclusions, false, { avoid, subject: slot.positive })) return false;
     if (!photo.concepts.every((concept) => concept.test(request.positive))) return false;
     if (!photo.concepts.some((concept) => concept.test(slot.positive))) return false;
     const ratios = photo.reviewedCrops.map(({ width, height }) => width / height);

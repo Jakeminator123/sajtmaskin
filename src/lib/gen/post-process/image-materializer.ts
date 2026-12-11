@@ -401,9 +401,10 @@ export async function materializeImages(
         const searchQuery = match.opening && options.openingImage?.requestedSubject && !customer && !priority.explicitId
           ? options.openingImage.searchQuery : undefined;
         if (!selected && search && searchQuery) {
-          const avoid = [priority.avoid, ...stockPhotoOrder(priority.subject).excluded].map((clause) => clause.trim())
-            .filter(Boolean).join(", ");
-          selected = await resolvePriorityStockPhoto({ ...priority, subject: searchQuery, avoid }, accessKey, order);
+          // The subject's own "no …" strikes word for word; the slot's avoid is read against the query.
+          selected = await resolvePriorityStockPhoto({
+            ...priority, subject: searchQuery, excluded: stockPhotoOrder(priority.subject).excluded,
+          }, accessKey, order);
         }
         // After the search found nothing. A preferred image that already failed
         // is not asked for twice.

@@ -132,6 +132,14 @@ it("starts no image when the search finds a photo, on the subject or on the brie
   expect(mocks.search.mock.calls[2][0]).toMatchObject({ subject: "car workshop tools" });
 });
 
+// Mergvakten PR #2187, F1: the subject's own "no …" goes word for word, not into
+// the avoid that is read against the English query.
+it("passes the subject's own exclusions word for word to the search on the brief's search words", async () => {
+  start({ subject: "Bilverkstad med verktygsvagn, inga bilar tack", searchQuery: "car workshop tools" });
+  await planned;
+  expect(mocks.search.mock.calls[1][0]).toMatchObject({ subject: "car workshop tools", avoid: "", excluded: [" bilar tack"] });
+});
+
 it("asks for the AI image at once, without a search, when the subject asks for one", async () => {
   start({ subject: "Tecknad trädgård med växthus" });
   await expect(planned).resolves.toMatchObject({ style: "illustrated", reason: "preferred" });
