@@ -290,10 +290,22 @@ describe("detectFollowUpCapabilities — booking", () => {
       "En riktig bokningskalender med lediga tider",
       "Kunderna ska kunna boka med kalenderbokning",
       "add online booking for a clinic",
+      "Vi har inte Cal.com än, men vill ha Cal.com-bokning",
+      "Vi använder Timma i dag men vill ha ett nytt bokningssystem",
     ]) {
       expect(ordersHostedBooking(prompt)).toBe(true);
     }
-    for (const prompt of ["Boka en tid", "Inte Cal.com, bara ett formulär", "tidsbokning", ""]) {
+    for (const prompt of [
+      "Boka en tid",
+      "Inte Cal.com, bara ett formulär",
+      "tidsbokning",
+      "",
+      // A negated provider decides alone, and a system the customer already has is no order.
+      "Inte Cal.com, men ett riktigt bokningssystem",
+      "Vi använder Timma som bokningssystem",
+      "Kunderna bokar i Bokadirekt, som är vårt bokningssystem",
+      "We use Timma as our booking system",
+    ]) {
       expect(ordersHostedBooking(prompt)).toBe(false);
     }
   });

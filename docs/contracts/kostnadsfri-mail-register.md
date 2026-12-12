@@ -279,8 +279,10 @@ påhittade tider (`alina-plan.ts`, delen `bokning`). I kampanjens första bygge
 väljer knappordet därför inte Cal.com-blocket; motorn räknar bokning som
 spekulativ tills kunden uttryckligen beställer leverantören (Cal.com, ett
 bokningssystem, en bokningskalender, kalender- eller livebokning) eller väljer
-blocket i katalogen (`ordersHostedBooking`, `resolve-base.ts`). En urkryssad
-bokningsdel når motorn som byggvalets bortval
+blocket i katalogen (`ordersHostedBooking`, `resolve-base.ts`); ett negerat
+Cal.com och ett system kunden redan har («… som bokningssystem») är ingen
+beställning. En bokningsdel som kuben förvalde och kunden kryssade ur når
+motorn som byggvalets bortval (en del som aldrig var förvald är inget bortval)
 (`initBuildChoices.excludedDossierIds`, `alinaPlanUntickedCapabilities`), så
 blocket installeras inte ens när meddelandet har bokningsord. Den vanliga
 byggaren utanför kampanjens första bygge är oförändrad.

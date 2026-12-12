@@ -97,16 +97,25 @@ const BOOKING_SYSTEM_NOUN_PATTERN =
 const BOOKING_LIVE_CALENDAR_PATTERN =
   /(?<![\p{L}\p{N}_])(?:kalender|live|realtids)[-\s]?bokning(?:en|ar)?(?![\p{L}\p{N}_])/iu;
 
+/** «… som bokningssystem», «as our booking system»: a system the customer names, not an order for ours. */
+const NAMED_OTHER_BOOKING_SYSTEM =
+  /(?<![\p{L}\p{N}_])(?:som|as)\s+(?:(?:är|is)\s+)?(?:(?:vårt|ert|sitt|deras|ett|our|their|a|the)\s+)?(?:bokningssystem(?:et)?|bokningskalender(?:n)?|booking[-\s]?(?:calendar|system))(?![\p{L}\p{N}_])/giu;
+
 /**
  * An explicit order for the hosted scheduler (`calcom-booking`): the provider's
  * name, a booking system or calendar, or calendar or live booking, not negated.
  * An appointment phrase alone («Boka ett möte», «Boka en tid») is a booking
  * request (dokument 05 §3B, F17); the campaign's first build reads it so
- * (`resolve-base.ts`).
+ * (`resolve-base.ts`). When the text names the provider, that mention decides
+ * alone, so «Inte Cal.com, men ett riktigt bokningssystem» orders nothing; and a
+ * system the customer already has («Vi använder Timma som bokningssystem») is
+ * no order.
  */
 export function ordersHostedBooking(text: string): boolean {
-  return [BOOKING_PROVIDER_PATTERN, BOOKING_SYSTEM_NOUN_PATTERN, BOOKING_LIVE_CALENDAR_PATTERN]
-    .some((pattern) => pattern.test(text) && !isTermFullyNegated(text, pattern));
+  if (BOOKING_PROVIDER_PATTERN.test(text)) return !isTermFullyNegated(text, BOOKING_PROVIDER_PATTERN);
+  const generic = text.replace(NAMED_OTHER_BOOKING_SYSTEM, " ");
+  return [BOOKING_SYSTEM_NOUN_PATTERN, BOOKING_LIVE_CALENDAR_PATTERN]
+    .some((pattern) => pattern.test(generic) && !isTermFullyNegated(generic, pattern));
 }
 
 const BOOKING_APPOINTMENT_NOUN_PATTERN =

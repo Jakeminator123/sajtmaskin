@@ -6,6 +6,7 @@ import { resolveOrchestrationBase } from "@/lib/gen/orchestrate/resolve-base";
 import { buildAlinaPlan, normalizeAlinaPlan } from "@/lib/kostnadsfri/alina-plan";
 import { buildAlinaQuestions } from "@/lib/kostnadsfri/alina-questions";
 import { composeAlinaStartPrompt, normalizeAlinaAnswers, type AlinaAnswerInput } from "@/lib/kostnadsfri/alina-start-prompt";
+import { alinaPlanSiteFor } from "@/lib/kostnadsfri/draft-floor";
 import { prepareQuickSite, type QuickSite } from "@/lib/kostnadsfri/quick-site";
 import { buildFollowUpOrchestrationInput } from "../follow-up-orchestration-input";
 import { parseChatRequestMeta } from "../parse-chat-request-meta";
@@ -46,11 +47,12 @@ const site = prepareQuickSite({
   city: "Uppsala",
 }) as QuickSite;
 const facts = { companyName: "Provbolaget IT AB", industryLabel: "IT-konsult", place: "Uppsala" };
-const planSite = { template: String(site.template), variant: "variant" in site ? site.variant : undefined };
+/** The plan as the cube showed it: the sketch's parts are preselected too. */
+const planSite = alinaPlanSiteFor(site);
 
 /** The kube's answers and plan as the server normalizes them, and the customer's first message. */
-function cube({ bokning, edge }: { bokning: boolean; edge?: string }) {
-  const raw: AlinaAnswerInput[] = [{ questionId: "action", choiceId: "boka" }];
+function cube({ bokning, edge, action = "boka" }: { bokning: boolean; edge?: string; action?: string }) {
+  const raw: AlinaAnswerInput[] = [{ questionId: "action", choiceId: action }];
   if (edge) raw.push({ questionId: "edge", text: edge });
   const answers = normalizeAlinaAnswers(site, raw);
   const chosen = buildAlinaPlan(planSite, answers)
@@ -180,6 +182,30 @@ describe("the kube's booking part in the campaign's first build (dokument 05 §3
     expect(base.dossierSelection?.byCapability.booking).toBeUndefined();
     // The brief is told as well (Byggval's own exclusion text).
     expect(briefMock.mock.calls[0][0].variantHints).toContain("calcom-booking");
+  });
+
+  describe("a booking part the cube never preselected (review F1 on #2219)", () => {
+    // The visitor wants visitors to send a question, so «Boka ett möte» stays unticked as offered.
+    it("is offered unticked in the IT theme", () => {
+      const answers = normalizeAlinaAnswers(site, [{ questionId: "action", choiceId: "fraga" }]);
+      expect(buildAlinaPlan(planSite, answers).find((section) => section.id === "bokning")?.selected).toBe(false);
+    });
+
+    it.each(Object.keys(INTENTS))("keeps the customer's own Cal.com order and is no deselection, from %s", async (name) => {
+      const untouched = cube({ bokning: false, action: "fraga", edge: "Boka ett möte via Cal.com" });
+      expect(untouched.stored.sections).not.toContain("bokning");
+      const { base, parsedMeta } = await build(untouched, { intent: INTENTS[name] });
+      expect(parsedMeta.initBuildChoices?.excludedDossierIds).toBeUndefined();
+      expect(base.dossierSelection?.byCapability.booking).toEqual(["calcom-booking"]);
+    });
+
+    it("adds neither a deselection nor the scheduler without booking words", async () => {
+      const { base, parsedMeta } = await build(cube({ bokning: false, action: "fraga" }), {
+        intent: INTENTS["an empty interpretation (vocabulary hit)"],
+      });
+      expect(parsedMeta.initBuildChoices?.excludedDossierIds).toBeUndefined();
+      expect(hostedBooking(base)).toEqual([]);
+    });
   });
 
   it("leaves the ordinary builder as today: the same message outside the campaign selects the scheduler", async () => {
