@@ -70,11 +70,22 @@ const quickStart = vi.hoisted(() => {
       await input.addTurn(turnTx);
       return "added";
     }),
+    // The register address the server gave Alina for this chat (B9 guard).
+    registerAddress: vi.fn(async (..._args: unknown[]): Promise<{ street: string; postalCode: string; city: string } | null> => null),
   };
 });
 vi.mock("@/lib/db/services/kostnadsfri-quick-start", () => ({
   admitQuickStartTurn: quickStart.admit,
   addFirstBuildTurn: quickStart.addTurn,
+  readCampaignRegisterAddress: quickStart.registerAddress,
+}));
+// Företagsuppgifter (`meta.business`) as the server reads them.
+const businessFacts = vi.hoisted(() => vi.fn(async (..._args: unknown[]): Promise<unknown> => null));
+// The guard's own read, which throws on a DB error (`readBusinessFactsForProject`).
+const confirmedRead = vi.hoisted(() => vi.fn(async (..._args: unknown[]): Promise<unknown> => null));
+vi.mock("@/lib/projects/business-facts-loader", () => ({
+  loadBusinessFactsForProject: businessFacts,
+  readBusinessFactsForProject: confirmedRead,
 }));
 const getChatByV0ChatIdForRequest = vi.hoisted(() => vi.fn());
 const resolveFollowUpPreviousFiles = vi.hoisted(() => vi.fn());
@@ -933,6 +944,124 @@ describe("POST /api/engine/chats/[chatId]/stream own-engine follow-up route (mig
     expect(response.status).toBe(404);
     expect(buildOrders.replay).not.toHaveBeenCalled();
     expect(buildOrders.accept).not.toHaveBeenCalled();
+  });
+
+  // B9 (dokument 06 §3), coordinator's decision 2026-12-12: the guard stops
+  // what ALINA brings in from the register (her build command, her repair),
+  // never the customer's own words. The register's street, which the same
+  // server gave her for this chat, reaches the generation from her only when
+  // the company confirmed that street in Företagsuppgifter.
+  describe("the register's street address in a turn", () => {
+    const REGISTER = { street: "Kafégatan 1", postalCode: "411 01", city: "Göteborg" };
+    const confirmed = (street: string) => ({ contact: { phone: null, email: null, orgNumber: null, address: { street, postalCode: "411 01", city: "Göteborg" } } });
+    const order = (originalCustomerPrompt: string) => ({ originalCustomerPrompt, agentCustomerTurnId: "turn_1", agentActionId: "action_1" });
+    const post = (body: Record<string, unknown>) => POST(new Request("https://example.com/api/engine/chats/chat_1/stream", {
+      method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body),
+    }), { params: Promise.resolve({ chatId: "chat_1" }) });
+    /** Alina's unedited composer fill: `start_build` or `fill_text_field` with `submit`. */
+    const alina = (message: string) => post({ message, promptSource: "openclaw-prepared", meta: { buildOrder: order("Lägg adressen i sidfoten") } });
+    const customer = (message: string) => post({ message });
+    const generated = async (response: Response) => {
+      expect(response.status).toBe(200);
+      await readSseEvents(response);
+      expect(createGenerationPipeline).toHaveBeenCalledTimes(1);
+    };
+
+    beforeEach(async () => {
+      const { sendMessageSchema } = await vi.importActual<typeof import("@/lib/validations/chat-schemas")>("@/lib/validations/chat-schemas");
+      sendMessageSchemaSafeParse.mockImplementation((body) => sendMessageSchema.safeParse(body));
+      quickStart.registerAddress.mockReset().mockResolvedValue(REGISTER);
+      confirmedRead.mockReset().mockResolvedValue(null);
+      createGenerationPipeline.mockImplementation(() => buildPipelineStream([{ event: "done", data: {} }]));
+    });
+    afterEach(() => {
+      quickStart.registerAddress.mockReset().mockResolvedValue(null);
+      confirmedRead.mockReset().mockResolvedValue(null);
+    });
+
+    it.each([
+      ["her build command", () => alina("Lägg besöksadressen Kafégatan 1, 411 01 Göteborg i sidfoten")],
+      ["her build command, other case and spacing", () => alina("Hitta hit: KAFÉGATAN  1 i Göteborg")],
+      ["her fill without a build order", () => post({ message: "Karta till Kafégatan1.", promptSource: "openclaw-prepared" })],
+      ["her request_repair", () => post({ message: "Laga sidfoten med Kafégatan 1", meta: { promptSourceKind: "autofix", buildOrder: order("Laga sidfoten") } })],
+      ["her repair after the build", () => post({ message: "Laga sidfoten med Kafégatan 1", meta: { promptSourceKind: "autofix", postBuildRepairExecution: { agentCustomerTurnId: "turn_1", agentActionId: "action_2", baseActionId: "action_1", attemptId: "action_2", trigger: "automatic" } } })],
+    ])("stops Alina's unconfirmed register street before lock, credits and generation (%s)", async (_label, send) => {
+      const response = await send();
+      expect(response.status).toBe(409);
+      const body = await response.json();
+      expect(body).toMatchObject({ error: "unconfirmed_register_address", reason: "unconfirmed_register_address" });
+      expect(body.message).toContain("Företagsuppgifter");
+      expect(body.message).toContain("skriv adressen själv");
+      expect(quickStart.registerAddress).toHaveBeenCalledWith({ projectId: "app_proj_1", chatId: "chat_1", userId: "user_1" });
+      expect(confirmedRead).toHaveBeenCalledWith("app_proj_1");
+      expect(prepareCredits).not.toHaveBeenCalled();
+      expect(addMessage).not.toHaveBeenCalled();
+      expect(createGenerationPipeline).not.toHaveBeenCalled();
+      expect(await acquireChatGenerationLock("chat_1")).toMatchObject({ status: "acquired" });
+    });
+
+    it("stops it also when the company confirmed another street", async () => {
+      confirmedRead.mockResolvedValue(confirmed("Storgatan 5"));
+      expect((await alina("Visa Kafégatan 1 på kartan")).status).toBe(409);
+      expect(createGenerationPipeline).not.toHaveBeenCalled();
+    });
+
+    it("lets Alina's street through once the company confirmed it in Företagsuppgifter", async () => {
+      confirmedRead.mockResolvedValue(confirmed("kafégatan 1"));
+      await generated(await alina("Lägg besöksadressen Kafégatan 1, 411 01 Göteborg i sidfoten"));
+    });
+
+    // Coordinator's decision: the customer's own written words are the customer's confirmation.
+    it("lets the customer's own words through, also the register's street, without a read", async () => {
+      await generated(await customer("Vår adress är Kafégatan 1, 411 01 Göteborg. Lägg den i sidfoten."));
+      expect(quickStart.registerAddress).not.toHaveBeenCalled();
+    });
+
+    it("lets Alina's order through when the customer wrote the street in it", async () => {
+      await generated(await post({
+        message: "Lägg besöksadressen Kafégatan 1 i sidfoten",
+        promptSource: "openclaw-prepared",
+        meta: { buildOrder: order("Vår adress är kafégatan 1, lägg den i sidfoten") },
+      }));
+      expect(confirmedRead).not.toHaveBeenCalled();
+    });
+
+    // Finding 2 on 0ab75dabb: the customer's free-text answer in the cube carries
+    // the street into the campaign's first build. It is the customer's turn.
+    it("starts the campaign's first build when the customer's free text has the register street", async () => {
+      getVersionsByChat.mockResolvedValueOnce([{ id: "ver_draft", edit_kind: "kostnadsfri_draft" }]);
+      resolveFollowUpPreviousFiles.mockResolvedValueOnce([]);
+      runCampaignFirstBuildPhase.mockResolvedValueOnce({ brief: null, context: "## First build", confirmedFacts: null });
+      await generated(await post({
+        message: "Gör en färdig första version. Kundens svar: «Hitta hit: Kafégatan 1, 411 01 Göteborg».",
+        meta: { quickStartId: "0b4f6c2e-1d3a-4c5b-8e9f-0a1b2c3d4e5f" },
+      }));
+      expect(runCampaignFirstBuildPhase).toHaveBeenCalledOnce();
+      expect(quickStart.registerAddress).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      "Vår adress är Storgatan 5, 411 02 Göteborg",
+      "Vi har flyttat till Kafégatan 12",
+    ])("leaves another address in Alina's command alone (%s)", async (message) => {
+      await generated(await alina(message));
+      expect(confirmedRead).not.toHaveBeenCalled();
+    });
+
+    // Finding 3: the guard reads with `readBusinessFactsForProject`, which throws
+    // on a DB error (the loader's own test), so a read error is told apart from
+    // «nothing saved» and lets the turn through.
+    it.each(["register", "facts"])("never fails the turn when a read throws (%s)", async (which) => {
+      if (which === "register") quickStart.registerAddress.mockRejectedValue(new Error("db down"));
+      else confirmedRead.mockRejectedValue(new Error("db down"));
+      const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+      try {
+        await generated(await alina("Lägg besöksadressen Kafégatan 1 i sidfoten"));
+        expect(warn).toHaveBeenCalledWith("[register-address-guard] Read failed; the turn goes through", expect.any(Error));
+      } finally {
+        warn.mockRestore();
+      }
+    });
   });
 
   describe("one build order while moving between the user's own projects", () => {
@@ -2540,6 +2669,26 @@ describe("POST /api/engine/chats/[chatId]/stream own-engine follow-up route (mig
       const userTurn = addMessage.mock.calls.find(([, role]) => role === "user");
       expect(userTurn?.[5]).toBe(quickStart.turnTx);
       expect(quickStart.admit).not.toHaveBeenCalled();
+    });
+
+    // B9, finding 3 on #2216: Företagsuppgifter are read once for the first
+    // build; the code generation's block gets the value the rule and brief got.
+    it.each([
+      { facts: { contact: { phone: "031-12 34 56", email: null, orgNumber: null, address: null } } },
+      { facts: null },
+    ])("hands the phase's Företagsuppgifter to the code generation without a second read (%j)", async ({ facts }) => {
+      getVersionsByChat.mockResolvedValueOnce([{ id: "ver_draft", edit_kind: "kostnadsfri_draft" }]);
+      resolveFollowUpPreviousFiles.mockResolvedValueOnce([]);
+      businessFacts.mockResolvedValue({ contact: { phone: "STALE", email: null, orgNumber: null, address: null } });
+      runCampaignFirstBuildPhase.mockResolvedValueOnce({ brief: null, context: "## First build", confirmedFacts: facts });
+      pipeline();
+      try {
+        expect((await post()).status).toBe(200);
+        expect(businessFacts).not.toHaveBeenCalled();
+        expect(resolveOrchestrationBase).toHaveBeenCalledWith(expect.objectContaining({ businessFacts: facts }));
+      } finally {
+        businessFacts.mockReset().mockResolvedValue(null);
+      }
     });
 
     it("reads the interpretation from the campaign brief instead of making a call of its own", async () => {

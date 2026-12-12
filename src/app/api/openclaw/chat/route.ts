@@ -30,7 +30,6 @@ import {
   type OpenClawFullCodeContext,
 } from "@/lib/openclaw/server-context";
 import { KOSTNADSFRI_DRAFT_EDIT_KIND } from "@/lib/kostnadsfri/draft-version";
-import { isUnclaimedCampaignAccount } from "@/lib/kostnadsfri/campaign-account";
 import { compactOpenClawReadHistory } from "@/lib/openclaw/read-files";
 import {
   alinaAskedBeforeLatestCustomerTurn,
@@ -507,12 +506,15 @@ export async function POST(req: NextRequest) {
         }, { status: 409 });
       }
       // Ägarbeslut 2026-12-12: registrets adress är underlag för Alinas analys
-      // i byggarens chatt för en kostnadsfri-inbjudan. Bara inbjudans osparade
-      // kampanjkonto läser den, så en vanlig tur gör ingen extra databasläsning.
-      // Servern läser den för den ägarverifierade chatten ovan, aldrig ur
-      // `body.context`. Inte på röstspåret: dess `user`-nyckel ger en beständig
-      // session på gatewayn.
-      const campaignProjectId = !labVoice && isUnclaimedCampaignAccount(requester)
+      // i byggarens chatt för en kostnadsfri-inbjudan. Servern läser den för
+      // den ägarverifierade chatten ovan, aldrig ur `body.context`, och bara
+      // för kontot som inbjudan är bunden till (`readCampaignRegisterAddress`).
+      // Dokument 06 §3 (kontinuitet när kampanjkontot tas över): bindningen
+      // flyttas med projekten när kunden sparar kontot, så samma läsning gäller
+      // det sparade kontot. Därför prövas varje inloggad ägares tur, med en
+      // indexerad fråga på projektets unika inbjudan. Inte på röstspåret: dess
+      // `user`-nyckel ger en beständig session på gatewayn.
+      const campaignProjectId = !labVoice && requester
         ? scopedVersion?.chat.project_id ?? null
         : null;
       const registerAddressRead = requester && scopedVersion && campaignProjectId
@@ -636,7 +638,7 @@ export async function POST(req: NextRequest) {
         pageViews: navigateOwned && !labVoice && !guest,
         // SKISSREF: the ownership-verified open version is the campaign draft.
         draftVersion: scopedVersion?.version.edit_kind === KOSTNADSFRI_DRAFT_EDIT_KIND,
-        registerAddress: registerAddressRead ? await registerAddressRead : null,
+        registerAddress: registerAddressRead ? (await registerAddressRead) ?? null : null,
         // H23: a small site goes whole to a signed-in owner, behind the same
         // ownership gate as «läs koden»; guests keep the manifest-free path.
         smallSiteFullCode: !guest,

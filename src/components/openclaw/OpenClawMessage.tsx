@@ -2627,6 +2627,7 @@ function OpenClawQuickEditCard({
       engineLatestKnownVersionId: current.versionId,
       ops: action.ops,
       summary: action.label,
+      origin: "agent",
     });
     let result = await sendEdit();
     const retryDeadline = Date.now() + QUICK_EDIT_MAX_RETRIES * QUICK_EDIT_RETRY_INTERVAL_MS;

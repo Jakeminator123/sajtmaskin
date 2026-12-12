@@ -59,8 +59,10 @@ export async function quickEditChatFiles(params: {
    * be savable. Machine-authored ops leave this on.
    */
   guardSyntax?: boolean;
+  /** Alinas `apply_quick_edit` (B9): servern prövar då registrets gata. */
+  origin?: "agent";
 }): Promise<QuickEditClientResult> {
-  const { chatId, baseVersionId, baseFilesRevision, engineLatestKnownVersionId, ops, summary, guardSyntax } =
+  const { chatId, baseVersionId, baseFilesRevision, engineLatestKnownVersionId, ops, summary, guardSyntax, origin } =
     params;
   try {
     const response = await fetch(`${engineChatBaseUrl(chatId)}/quick-edit`, {
@@ -72,6 +74,7 @@ export async function quickEditChatFiles(params: {
         ...(engineLatestKnownVersionId ? { engineLatestKnownVersionId } : {}),
         ...(summary ? { summary } : {}),
         ...(guardSyntax === false ? { guardSyntax: false } : {}),
+        ...(origin ? { origin } : {}),
         ops,
       }),
     });
