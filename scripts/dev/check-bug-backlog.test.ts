@@ -188,13 +188,26 @@ describe("check-bug-backlog", () => {
     expect(failures[0]).toContain("needs real master evidence");
   });
 
-  it("requires each canonical section exactly once", () => {
-    const missing = backlog([OK_ROW]).replace("## Väntar på ägarbeslut", "## Beslut & policy");
-    const failures = validateBacklog(missing);
+  it("requires the Aktiv kö section exactly once", () => {
+    const failures = validateBacklog(`${backlog([OK_ROW])}\n## Aktiv kö\n`);
     expect(failures).toHaveLength(1);
-    expect(failures[0]).toContain(
-      'expected exactly one "## Väntar på ägarbeslut" section, found 0',
-    );
+    expect(failures[0]).toContain('expected exactly one "## Aktiv kö" section, found 2');
+  });
+
+  it("accepts a backlog whose only section is Aktiv kö (owner decision 2026-12-12)", () => {
+    const onlyActive = [
+      "# Bug-backlog (konsoliderad)",
+      "",
+      "Nästa lediga ID är `SM-002`.",
+      "",
+      "## Aktiv kö",
+      "",
+      "| Klar | Status | Prio | Fynd | Bevis på `master` | Nästa steg |",
+      "| --- | --- | --- | --- | --- | --- |",
+      OK_ROW,
+      "",
+    ].join("\n");
+    expect(validateBacklog(onlyActive)).toEqual([]);
   });
 
   it("still catches stale raw-backlog markers", () => {

@@ -3,17 +3,10 @@ import { fileURLToPath } from "node:url";
 
 const FILE = "BUG-SWARM-BACKLOG.md";
 
-/** Sektioner som maste finnas exakt en gang. "Aktiv ko" ar dessutom den enda
- *  sektion canvas-generatorn och den har checken laser som oppen risk. */
-const REQUIRED_SECTIONS = Object.freeze([
-  { label: "Aktiv kö", pattern: /^##\s+Aktiv\s+k/iu },
-  { label: "Behöver repro", pattern: /^##\s+Beh(ö|o)ver\s+repro\b/iu },
-  { label: "Väntar på ägarbeslut", pattern: /^##\s+V(ä|a)ntar\s+p(å|a)\s+(ä|a)garbeslut\b/iu },
-  {
-    label: "Säkerhet, infra och teknisk skuld",
-    pattern: /^##\s+S(ä|a)kerhet,\s+infra\s+och\s+teknisk\s+skuld\b/iu,
-  },
-]);
+/** Sektioner som maste finnas exakt en gang. Sedan agarbeslutet 2026-12-12
+ *  bar listan bara visade fel, och "Aktiv ko" ar den enda sektionen. Den ar
+ *  ocksa den sektion canvas-generatorn och den har checken laser som oppen risk. */
+const REQUIRED_SECTIONS = Object.freeze([{ label: "Aktiv kö", pattern: /^##\s+Aktiv\s+k/iu }]);
 
 /** Stale raw-backlog-markorer fran tidigare ohanterade ralistor. */
 const STALE_MARKERS = Object.freeze([
@@ -38,11 +31,12 @@ const MASTER_EVIDENCE_RE =
 const ISSUE_ID_RE = /\bSM-(\d{3})\b/gu;
 const NEXT_ID_RE = /N(ä|a)sta lediga ID (ä|a)r\s+`(SM-\d{3})`/iu;
 
-// Monotont, committat tombstone-ledger. Backloggen haller bara ett tunt arkiv,
-// men ett borttrimmat ID blir aldrig ledigt igen. Nar en kanonisk arkivrad
-// senare trimmas maste dess ID flyttas hit i samma granskade andring. Golvet ar
-// avsiktligt kod, inte redigerbar backloggprosa, sa aterbruk kraver en synlig
-// forsvagning av sjalva grinden.
+// Monotont, committat tombstone-ledger. Backloggen har inget arkiv: nar en rad
+// tas bort (rattad, eller inte langre ett visat fel) flyttas dess ID hit i samma
+// granskade andring och blir aldrig ledigt igen. Nya ID laggs sist. Golvet ar
+// avsiktligt kod, inte redigerbar backloggprosa, och listan ar hashlast i
+// scripts/workflow/check-contract.mjs (retiredBugIdsSha256), sa aterbruk kraver
+// en synlig forsvagning av sjalva grinden.
 const RETIRED_ID_LEDGER = Object.freeze([
   "SM-002",
   "SM-004",
@@ -93,12 +87,120 @@ const RETIRED_ID_LEDGER = Object.freeze([
   "SM-067",
   "SM-068",
   "SM-069",
+  // Pensionerade 2026-12-12: bugglistan bantades till fel som ar visade i koden
+  // (agarbeslut 2026-12-12). Raderna finns i git.
+  "SM-001",
+  "SM-003",
+  "SM-007",
+  "SM-013",
+  "SM-014",
+  "SM-015",
+  "SM-018",
+  "SM-025",
+  "SM-030",
+  "SM-032",
+  "SM-033",
+  "SM-035",
+  "SM-037",
+  "SM-038",
+  "SM-040",
+  "SM-045",
+  "SM-046",
+  "SM-047",
+  "SM-054",
+  "SM-056",
+  "SM-070",
+  "SM-071",
+  "SM-072",
+  "SM-073",
+  "SM-074",
+  "SM-075",
+  "SM-076",
+  "SM-077",
+  "SM-078",
+  "SM-079",
+  "SM-080",
+  "SM-081",
+  "SM-082",
+  "SM-083",
+  "SM-084",
+  "SM-085",
+  "SM-086",
+  "SM-087",
+  "SM-088",
+  "SM-089",
+  "SM-090",
+  "SM-091",
+  "SM-092",
+  "SM-093",
+  "SM-094",
+  "SM-095",
+  "SM-096",
+  "SM-097",
+  "SM-098",
+  "SM-099",
+  "SM-100",
+  "SM-101",
+  "SM-102",
+  "SM-103",
+  "SM-104",
+  "SM-105",
+  "SM-106",
+  "SM-107",
+  "SM-108",
+  "SM-109",
+  "SM-110",
+  "SM-111",
+  "SM-112",
+  "SM-113",
+  "SM-114",
+  "SM-115",
+  "SM-116",
+  "SM-117",
+  "SM-118",
+  "SM-119",
+  "SM-120",
+  "SM-121",
+  "SM-122",
+  "SM-123",
+  "SM-124",
+  "SM-125",
+  "SM-126",
+  "SM-127",
+  "SM-128",
+  "SM-129",
+  "SM-130",
+  "SM-131",
+  "SM-132",
+  "SM-133",
+  "SM-134",
+  "SM-135",
+  "SM-137",
+  "SM-138",
+  "SM-139",
+  "SM-140",
+  "SM-143",
+  "SM-146",
+  "SM-147",
+  "SM-148",
+  "SM-150",
+  "SM-157",
+  "SM-158",
+  "SM-159",
+  "SM-160",
+  "SM-161",
+  "SM-162",
+  "SM-163",
+  "SM-164",
 ]);
 
 /**
  * Kolumnen som DEFINIERAR ett stabilt ID i respektive kanonisk tabell.
  * Avsiktligt ingar inte "Pagaende PR-spar" eller forklarande brodtext: dar
  * forekommer endast referenser till rader som ags av nagon av tabellerna nedan.
+ * Bara "Aktiv ko" finns sedan 2026-12-12. De ovriga stannar kvar sa att en
+ * aterinford sektion fortfarande raknas vid kontrollen av dubbletter och
+ * pensionerade ID.
  */
 const CANONICAL_ID_SECTIONS = Object.freeze([
   { label: "Aktiv kö", pattern: /^##\s+Aktiv\s+k/iu, column: 3 },

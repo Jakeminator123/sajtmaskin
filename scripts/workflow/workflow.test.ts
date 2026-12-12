@@ -1697,6 +1697,10 @@ describe("agent workflow repository contract", () => {
     expect(evaluateRetiredBugIdFloor(source.replace('  "SM-002",\n', ""))).toEqual([
       expect.stringContaining("historical SM ids must never become reusable"),
     ]);
+    // An id retired when the backlog was cut to proven bugs (2026-12-12).
+    expect(evaluateRetiredBugIdFloor(source.replace('  "SM-080",\n', ""))).toEqual([
+      expect.stringContaining("historical SM ids must never become reusable"),
+    ]);
   });
 });
 
