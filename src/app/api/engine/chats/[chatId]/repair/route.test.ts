@@ -958,8 +958,12 @@ describe("POST repair — lease before snapshot (Codex P2)", () => {
       expect(acquireVersionLease).toHaveBeenCalledOnce();
     });
 
-    it("never blocks a test account", async () => {
-      prepareCredits.mockResolvedValue({ ok: true, user: { id: "user-1" }, isTest: true });
+    // As at the build start (`prepareGenerationCredits`).
+    it.each([
+      ["a test account", { isTest: true }],
+      ["a campaign benefit", { isTest: false, campaignBenefit: { entitlementId: "ent-1", phase: "continuation" } }],
+    ])("never blocks %s", async (_label, credits) => {
+      prepareCredits.mockResolvedValue({ ok: true, user: { id: "user-1" }, ...credits });
       expect((await post()).status).toBe(404);
       expect(getQualityGateBuildBlock).not.toHaveBeenCalled();
     });
@@ -2296,6 +2300,37 @@ describe("POST repair — F07 verdicts come from the route's own checks", () => 
     expect(failVersionVerification).toHaveBeenCalledWith(
       "ver-1", "Repair attempted but no actionable error context available.", "run-1");
     expect(settleFailedOrder).not.toHaveBeenCalled();
+  });
+
+  // Point D (fynd D1 on #2230): a tooling or configuration failure is not the
+  // customer's code, so it never counts toward the build block; the chain and
+  // `/quality-gate` call it our fault, and the route gives no verdict.
+  it.each([
+    ["only a tooling failure", [{ check: "build", passed: false, repairable: false, exitCode: 1, output: "ENOSPC" }]],
+    ["a tooling failure and an advisory finding", [
+      { check: "build", passed: false, repairable: false, exitCode: 1, output: "ENOSPC" },
+      { check: "lint", passed: false, advisory: true, exitCode: 0, output: "warning" },
+    ]],
+  ])("the gate saw %s: the version fails but there is no verdict", async (_label, results) => {
+    shouldPromoteAfterRepair.mockResolvedValue({ promote: false, results });
+
+    const res = await post({});
+
+    expect(res.status).toBe(200);
+    expect(failVersionVerification).toHaveBeenCalledWith(
+      "ver-1", "Repair attempted but no actionable error context available.", "run-1");
+    expect(settleFailedOrder).not.toHaveBeenCalled();
+  });
+
+  it("the gate saw a code failure next to a tooling failure: rejected", async () => {
+    shouldPromoteAfterRepair.mockResolvedValue({ promote: false, results: [
+      { check: "build", passed: false, repairable: false, exitCode: 1, output: "ENOSPC" },
+      { check: "typecheck", passed: false, repairable: true, exitCode: 2, output: "TS2322" },
+    ] });
+
+    await post({});
+
+    expect(settleFailedOrder).toHaveBeenCalledExactlyOnceWith(rejected);
   });
 
   it("no context when the gate passed but the save failed: no verdict", async () => {

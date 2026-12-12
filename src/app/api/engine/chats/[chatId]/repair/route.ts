@@ -664,8 +664,13 @@ async function handlePOST(req: Request, ctx: { params: Promise<{ chatId: string 
         verifyDeadlineEpochMs,
       });
       // N1: a refusal is a check the gate ran and saw fail (`results` is null
-      // when the gate could not run, which is no refusal).
-      if (!decision.promote && decision.results?.some((result) => !result.passed)) routeGateRefused = true;
+      // when the gate could not run, which is no refusal). Point D (fynd D1 on
+      // #2230): only a failure of the code refuses it. A tooling or
+      // configuration failure (`repairable: false`, which the chain and
+      // `/quality-gate` count as our fault) and an advisory finding give no
+      // verdict here, so they never count toward the customer's build block.
+      if (!decision.promote && decision.results?.some((result) =>
+        !result.passed && result.advisory !== true && result.repairable !== false)) routeGateRefused = true;
       const visualQA = maybeAnalyzeVisualQAForPassedExportable({
         exportable,
         results: decision.results,
