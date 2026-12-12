@@ -2,9 +2,20 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const prepareCredits = vi.hoisted(() => vi.fn());
 const getRedis = vi.hoisted(() => vi.fn());
+const getQualityGateBuildBlock = vi.hoisted(() => vi.fn());
+const settlePendingQualityGateStops = vi.hoisted(() => vi.fn());
 vi.mock("./server", () => ({ prepareCredits }));
 vi.mock("@/lib/data/redis", () => ({ getRedis }));
 vi.mock("@/lib/config", () => ({ REDIS_KEY_PREFIX: "test:" }));
+vi.mock("@/lib/db/client", () => ({ dbConfigured: true, db: {} }));
+// The block's Swedish text is tested with the billing service; here only that
+// admission passes it on.
+vi.mock("@/lib/db/services/generation-billing", () => ({
+  getQualityGateBuildBlock,
+  QUALITY_GATE_BUILD_BLOCK_CODE: "quality_gate_build_block",
+  qualityGateBuildBlockMessage: (reopensAt: Date) => `Nya byggen kan startas igen ${reopensAt.toISOString()}.`,
+  settlePendingQualityGateStops,
+}));
 
 import { prepareGenerationCredits } from "./generation-admission";
 import {
@@ -25,6 +36,8 @@ beforeEach(() => {
   vi.clearAllMocks();
   getRedis.mockReturnValue(null);
   prepareCredits.mockResolvedValue(eligible());
+  getQualityGateBuildBlock.mockResolvedValue({ blocked: false });
+  settlePendingQualityGateStops.mockResolvedValue(0);
   resetChatGenerationLocksForTests();
 });
 afterEach(() => {
@@ -112,5 +125,99 @@ describe("account generation admission", () => {
     });
     const second = await admit(request(), "prompt.refine");
     expect(!second.ok && second.response.status).toBe(402);
+  });
+});
+
+// D04, point B (Jakobs preciseringar 2026-12-12): after three final quality
+// rejections in 24 hours a new build start stops before any model call.
+describe("quality-gate build block at admission", () => {
+  const reopensAt = new Date("2026-12-13T09:30:00.000Z");
+  const startBuild = (req = request()) =>
+    prepareGenerationCredits(req, "prompt.create", {}, { allowFreeGeneration: true }, { qualityGateBuildBlock: true });
+
+  it("refuses a new build order under the lease with the explanation, and lets the lease go", async () => {
+    getQualityGateBuildBlock.mockResolvedValue({ blocked: true, rejections: 3, reopensAt });
+    const result = await startBuild();
+    expect(result.ok).toBe(false);
+    if (result.ok) return;
+    expect(result.response.status).toBe(403);
+    const body = await result.response.json();
+    expect(body).toMatchObject({ success: false, code: "quality_gate_build_block", limitReached: true,
+      reopensAt: reopensAt.toISOString(), error: "Nya byggen kan startas igen 2026-12-13T09:30:00.000Z." });
+    expect(getQualityGateBuildBlock).toHaveBeenCalledExactlyOnceWith("user-1");
+    // Read after the fresh eligibility read under the lease, never before it.
+    expect(prepareCredits.mock.invocationCallOrder[1]).toBeLessThan(getQualityGateBuildBlock.mock.invocationCallOrder[0]!);
+    expect(await acquireUserGenerationLock("user-1")).toMatchObject({ status: "acquired" });
+  });
+
+  it("admits when the block does not hold", async () => {
+    const result = await startBuild();
+    expect(result.ok).toBe(true);
+    if (result.ok) await releaseChatGenerationLock(result.generationLock);
+  });
+
+  it("never reads the block for a run the caller did not mark as a new build order (repair, plan)", async () => {
+    getQualityGateBuildBlock.mockResolvedValue({ blocked: true, rejections: 5, reopensAt });
+    const result = await admit();
+    expect(result.ok).toBe(true);
+    if (result.ok) await releaseChatGenerationLock(result.generationLock);
+    expect(getQualityGateBuildBlock).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["a test account", { isTest: true }],
+    ["a campaign benefit", { campaignBenefit: { entitlementId: "e1", phase: "initial" } }],
+  ])("never blocks %s", async (_label, overrides) => {
+    getQualityGateBuildBlock.mockResolvedValue({ blocked: true, rejections: 3, reopensAt });
+    prepareCredits.mockResolvedValue({ ...eligible(), ...overrides });
+    const result = await startBuild();
+    expect(result.ok).toBe(true);
+    if (result.ok) await releaseChatGenerationLock(result.generationLock);
+    expect(getQualityGateBuildBlock).not.toHaveBeenCalled();
+  });
+
+  it("admits when the block cannot be read (fail-open)", async () => {
+    getQualityGateBuildBlock.mockRejectedValue(new Error("db blink"));
+    const errors = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const result = await startBuild();
+    expect(result.ok).toBe(true);
+    if (result.ok) await releaseChatGenerationLock(result.generationLock);
+    expect(errors).toHaveBeenCalled();
+    errors.mockRestore();
+  });
+});
+
+// D04, point D (fynd F5a on #2210): a refund whose settlement never finished
+// is made when the account next starts a build, before its balance is read.
+describe("catch-up of unsettled quality-gate stops at admission", () => {
+  it("settles the account's stops under the lease, before the fresh balance read, for every start", async () => {
+    for (const run of [admit, () => prepareGenerationCredits(request(), "prompt.create", {}, {}, { qualityGateBuildBlock: true })]) {
+      vi.clearAllMocks();
+      prepareCredits.mockResolvedValue(eligible());
+      getQualityGateBuildBlock.mockResolvedValue({ blocked: false });
+      const result = await run();
+      expect(result.ok).toBe(true);
+      if (result.ok) await releaseChatGenerationLock(result.generationLock);
+      expect(settlePendingQualityGateStops).toHaveBeenCalledExactlyOnceWith("user-1");
+      const settledAt = settlePendingQualityGateStops.mock.invocationCallOrder[0]!;
+      expect(prepareCredits.mock.invocationCallOrder[0]).toBeLessThan(settledAt);
+      expect(settledAt).toBeLessThan(prepareCredits.mock.invocationCallOrder[1]!);
+    }
+  });
+
+  it("never blocks the start when the catch-up fails, and never runs for a test account", async () => {
+    settlePendingQualityGateStops.mockRejectedValue(new Error("db blink"));
+    const errors = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const result = await admit();
+    expect(result.ok).toBe(true);
+    if (result.ok) await releaseChatGenerationLock(result.generationLock);
+    expect(errors).toHaveBeenCalled();
+    errors.mockRestore();
+
+    settlePendingQualityGateStops.mockClear();
+    prepareCredits.mockResolvedValue({ ...eligible(), isTest: true });
+    const test = await admit();
+    if (test.ok) await releaseChatGenerationLock(test.generationLock);
+    expect(settlePendingQualityGateStops).not.toHaveBeenCalled();
   });
 });

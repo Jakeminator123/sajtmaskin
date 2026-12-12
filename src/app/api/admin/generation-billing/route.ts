@@ -3,6 +3,7 @@ import { requireAdminAccess } from "@/lib/auth/admin";
 import {
   getGenerationBillingAdminData,
   reconcilePendingGenerationBillings,
+  reopenQualityGateBuildBlock,
   updateGenerationBillingSettings,
 } from "@/lib/db/services/generation-billing";
 import { fetchOpenAiOrganizationCosts } from "@/lib/openai/organization-costs";
@@ -77,6 +78,31 @@ export async function PATCH(req: NextRequest) {
 export async function POST(req: NextRequest) {
   const admin = await requireAdminAccess(req);
   if (!admin.ok) return admin.response;
+
+  // D04, point B: an admin reopens an account's build block. Every counted
+  // stop keeps its verdict and refund; the marker records when and by whom.
+  const body = (await req.json().catch(() => null)) as Record<string, unknown> | null;
+  if (body?.action === "reopen_quality_gate_block") {
+    const userId = typeof body.userId === "string" ? body.userId.trim() : "";
+    if (!userId) {
+      return NextResponse.json({ success: false, error: "userId saknas." }, { status: 400 });
+    }
+    try {
+      const reopened = await reopenQualityGateBuildBlock({ userId, actorId: admin.user.id });
+      console.info("[API/admin/generation-billing] Quality-gate build block reopened", {
+        userId,
+        actorId: admin.user.id,
+        released: reopened.released,
+      });
+      return NextResponse.json({ success: true, reopened });
+    } catch (error) {
+      console.error("[API/admin/generation-billing] POST reopen failed:", error);
+      return NextResponse.json(
+        { success: false, error: "Kunde inte öppna byggspärren." },
+        { status: 500 },
+      );
+    }
+  }
 
   try {
     const result = await reconcilePendingGenerationBillings();

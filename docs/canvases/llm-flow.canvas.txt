@@ -63,7 +63,7 @@ type CanvasData = {
 const DATA: CanvasData = {
   "meta": {
     "repo": "Jakeminator123/sajtmaskin",
-    "commit": "3212af87d",
+    "commit": "170135145",
     "commitDate": "2026-12-12",
     "sinceDays": 14
   },
@@ -71,7 +71,7 @@ const DATA: CanvasData = {
     "processes": 8,
     "openP0": 0,
     "openP1": 0,
-    "openP2": 6,
+    "openP2": 5,
     "openP3": 26,
     "blocked": 3,
     "shaky": 3,
@@ -185,11 +185,11 @@ const DATA: CanvasData = {
       "status": "blocked",
       "statusLabel": "Blockerat",
       "tone": "danger",
-      "openBugs": 32,
+      "openBugs": 31,
       "openByPrio": {
         "P0": 0,
         "P1": 0,
-        "P2": 6,
+        "P2": 5,
         "P3": 26,
         "other": 0
       },
@@ -277,12 +277,6 @@ const DATA: CanvasData = {
       "blocker": false,
       "kind": "open",
       "fynd": "`SM-170` Misslyckade anrop (`ok: false`) hoppas över i prisberäkningen även när de har tokens. Ett avkortat s…"
-    },
-    {
-      "prio": "P2",
-      "blocker": false,
-      "kind": "open",
-      "fynd": "`SM-177` På ett vanligt konto läser avdragsbeslutet inte kvalitetsgrindens utfall, så en underkänd version ta…"
     },
     {
       "prio": "P2",
