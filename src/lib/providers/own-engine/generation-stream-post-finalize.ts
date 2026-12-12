@@ -132,9 +132,10 @@ export async function runOwnEngineStreamPostFinalize(params: {
   /** Stream ended without a normal `done` event; prefer parsing raw accumulated SSE text for preview files. */
   recoveredAfterStreamAbort?: boolean;
   /**
-   * Only with `recoveredAfterStreamAbort`: our provider or infrastructure cut
-   * the stream, not the customer. The version is then not charged
-   * (ägarbeslut 2026-12-12).
+   * Our provider or infrastructure cut the stream, not the customer: a
+   * recovered version (`recoveredAfterStreamAbort`), or a version finalize
+   * saved after the provider's stream stopped before its final event. The
+   * stream decides; the version is then not charged (ägarbeslut 2026-12-12).
    */
   interruptedByOurFault?: boolean;
   /** 0 = first generation, 1+ = quality-gate-triggered repair pass. */
@@ -163,10 +164,31 @@ export async function runOwnEngineStreamPostFinalize(params: {
   const previewBlockedState = resolvePostFinalizePreviewBlockedState({ finalized });
   // Saldobeskedet (H03, E3) åker med i `done` när bygget gick under noll.
   const settlement: { notice: CreditSettlementNotice | null } = { notice: null };
+  // Ägarbeslut 2026-12-12: the waiver does not check whether the saved
+  // version is complete. This line tells the two waived kinds apart per
+  // version, so their share and later verification can be measured:
+  // `recovered_partial` is a partial recovered after the stream broke,
+  // `saved_after_incomplete_stream` is what finalize saved from the earlier
+  // steps after the provider's last step stopped before its final event.
+  // Written only when this charge wrote the waiver: a repair in place of a
+  // version with a marker and a campaign marker get none.
+  const logWaiver = (written: boolean) => {
+    if (!written) return;
+    warnLog("engine", "Version waived after our fault", {
+      chatId,
+      versionId: finalized.version.id,
+      waiver: recoveredAfterStreamAbort ? "recovered_partial" : "saved_after_incomplete_stream",
+      previewBlocked: previewBlockedState.previewBlocked,
+      repairOfExistingVersion: repairPassIndex > 0,
+    });
+  };
   await commitCredits({ chatId, versionId: finalized.version.id,
     campaignGenerationEligible: !recoveredAfterStreamAbort && !previewBlockedState.previewBlocked,
-    ...(recoveredAfterStreamAbort && interruptedByOurFault && { interruptedByOurFault: true }) },
-  { onSettlementNotice: (notice) => { settlement.notice = notice; } });
+    ...(interruptedByOurFault && { interruptedByOurFault: true }) },
+  {
+    onSettlementNotice: (notice) => { settlement.notice = notice; },
+    ...(interruptedByOurFault && { onStreamInterruptionWaiver: logWaiver }),
+  });
   const creditNotice = settlement.notice;
 
   const requestedCapabilities = normalizeRequestedCapabilities(

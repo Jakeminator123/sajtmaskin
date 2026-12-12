@@ -2,7 +2,7 @@ import { and, eq, gte, inArray, sql } from "drizzle-orm";
 import { isFreeGenerationModelTier } from "@/lib/credits/pricing";
 import type { db } from "@/lib/db/client";
 import { engineGenerationLogs, engineMessages, generationBillings, kostnadsfriPages } from "@/lib/db/schema";
-import { QUICK_BUILDER_CAMPAIGN_PHASES } from "@/lib/kostnadsfri/quick-builder-campaign";
+import { QUICK_BUILDER_CAMPAIGN_PHASES, QUICK_BUILDER_OUR_FAULT_FIELD } from "@/lib/kostnadsfri/quick-builder-campaign";
 import { OUR_FAULT_LOG_PREFIX } from "@/lib/db/chat-repository/generation-logs";
 
 /**
@@ -29,12 +29,16 @@ import { OUR_FAULT_LOG_PREFIX } from "@/lib/db/chat-repository/generation-logs";
  * integration question write their row before the gate and count too.
  *
  * Except a turn that failed because of us (Jakobs beslut 2026-12-10): a
- * provider fault (our account, quota, capacity, timeout) or an infrastructure
+ * provider fault (our account, quota, capacity, timeout, and since ägarbeslut
+ * 2026-12-12 a provider stream that stopped before its final event) or an infrastructure
  * error (database, network; `isInfrastructureError`, where the code decides). Database data
  * errors and finalize refusing the model's answer are the customer's turn. The
  * stream marks such a turn with one failed generation row carrying
  * `OUR_FAULT_LOG_PREFIX` (`generation-stream.ts`, `isOurFault`), and both
- * counters subtract those rows. The customer's own failures count as before.
+ * counters subtract those rows. A version saved after our provider's stream
+ * stopped has no such row; the failed attempts leave it out by its marker
+ * instead (see `countFailedQuickFreeAttempts`), while the day counts it as the
+ * delivered build it was. The customer's own failures count as before.
  *
  * The classic campaign path (password, guide, login, and the quick proposal the
  * password leads to) carries no origin and is never counted or capped; only the
@@ -160,7 +164,13 @@ export async function countQuickFreeBuildsToday(tx: GuardTransaction, now: Date 
  * Conservative on purpose: a turn that never asked for a build (an answer to an
  * integration question, a plan-mode turn paid with credits) or a paid run also
  * counts as failed. All of them cost a turn; at most they end the free changes
- * early, never a paid run. A turn that failed because of us does not count.
+ * early, never a paid run. A turn that failed because of us does not count:
+ * one with our failed generation row, and a version saved after our provider's
+ * stream stopped whose slot verification later released. That version writes
+ * no row of ours; its marker keeps `QUICK_BUILDER_OUR_FAULT_FIELD` instead
+ * (granskarbeslut 2026-12-12 på Jakobs uttryckliga delegation: vårt fel ska
+ * inte förbruka kundens kampanjförsök). While it holds its slot it already
+ * counts as kept.
  */
 export async function countFailedQuickFreeAttempts(tx: GuardTransaction, chatId: string): Promise<number> {
   const turns = toCount(await tx
@@ -179,5 +189,13 @@ export async function countFailedQuickFreeAttempts(tx: GuardTransaction, chatId:
     .select({ count: sql<number | string>`count(*)` })
     .from(engineGenerationLogs)
     .where(and(eq(engineGenerationLogs.chatId, chatId), ourFaultTurn())));
-  return Math.max(0, turns - kept - ours);
+  const releasedAfterOurFault = toCount(await tx
+    .select({ count: sql<number | string>`count(*)` })
+    .from(generationBillings)
+    .where(and(
+      eq(generationBillings.chat_id, chatId),
+      sql`${generationBillings.campaign_entitlement_id} is null`,
+      sql`${generationBillings.price_breakdown} ->> ${sql.raw(`'${QUICK_BUILDER_OUR_FAULT_FIELD}'`)} is not null`,
+    )));
+  return Math.max(0, turns - kept - ours - releasedAfterOurFault);
 }

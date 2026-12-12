@@ -8,8 +8,10 @@ import {
   pendingBuildRequest,
   followReplayedBuildRequest,
   announceBuildBusy,
+  announcePaidRepairOffer,
   announceStalledBuild,
   dismissBuildRetry,
+  REPAIR_CAP_REACHED_REASON,
   resolveStalledBuildRequest,
   requestBuildStop,
   restorePendingBuildChoices,
@@ -467,6 +469,10 @@ export function useSendMessage(
           promptMeta.promptSourceTechnical = options.promptSourceMeta.isTechnical;
           promptMeta.promptSourcePreservePayload = options.promptSourceMeta.preservePayload;
         }
+        // Only the customer's click on the paid-repair offer sets this.
+        if (options.acceptPaidRepair && options.promptSourceMeta?.sourceKind === "autofix") {
+          promptMeta.acceptPaidRepair = true;
+        }
         if (promptAssistModel) promptMeta.promptAssistModel = promptAssistModel;
         // Defense-in-depth: never re-send the init brief on follow-ups.
         // The server uses persisted scaffold, orchestration snapshot, and
@@ -806,6 +812,21 @@ export function useSendMessage(
           }
           if (handleStaleBaseVersion(response.status, errorData)) {
             return { status: "rejected", reason: "stale_base_version", turnRecorded: false };
+          }
+          // Ägarbeslut 2026-12-12: a repair past the two free ones on a
+          // version waived after our fault. Nothing ran; the offer says what
+          // it costs and only the customer's click resends it as paid.
+          if (response.status === 409 && errorData?.reason === REPAIR_CAP_REACHED_REASON) {
+            const message = typeof errorData.error === "string" && errorData.error.trim()
+              ? errorData.error
+              : "De två kostnadsfria reparationerna av den här versionen är använda.";
+            settleRejectedTurn(announcePaidRepairOffer(message, {
+              chatId,
+              run: () => retryBuildRef?.current?.({
+                chatId, message: messageText, options: { ...options, acceptPaidRepair: true },
+              }),
+            }));
+            return { status: "rejected", reason: "repair_cap_reached", turnRecorded: false };
           }
           if (response.status === 409 && errorData?.code === "hero_correction_unavailable") {
             const message = "Öppna versionsdiagnostiken igen för att kontrollera det aktuella herovalet.";

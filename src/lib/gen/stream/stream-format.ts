@@ -948,9 +948,10 @@ export function createCodeGenSSEStream(
           }
         } else if (streamIncomplete) {
           // Also after tool calls in earlier steps: that path used to end
-          // without any error, so the chat had nothing true to say. No
-          // `providerFault` flag: the run is charged as before
-          // (`provider-error-messages.ts`, STREAM_INCOMPLETE_CODE row).
+          // without any error, so the chat had nothing true to say. The
+          // catalog row owns the fault verdict (ägarbeslut 2026-12-12: a
+          // provider fault), so the payload carries `providerFault` like
+          // `providerErrorPayload`, and `done` still follows.
           eventCounts.set("stream_incomplete", 1);
           enqueue(
             createBuilderStreamEvent("progress", {
@@ -962,6 +963,9 @@ export function createCodeGenSSEStream(
             createBuilderStreamEvent("error", {
               code: STREAM_INCOMPLETE_CODE,
               message: STREAM_INCOMPLETE_SV,
+              ...(classifyProviderError({ code: STREAM_INCOMPLETE_CODE }).providerFault
+                ? { providerFault: true }
+                : {}),
             }),
           );
         } else if (!sawContentEvent && toolCallCounts.size === 0) {
