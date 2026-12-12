@@ -643,6 +643,31 @@ debiteras på sin egen usage. En version som tog en gratisplats vid finalize
 bokar sina reparationer på samma räknare, också i stunden mellan utslaget och
 avräkningen.
 
+**En betald reparation är en egen order (F07 steg 2, R2).** Kan versionens
+beställning inte längre få ett utslag (den är godkänd, ändrad, återställd eller
+redan stoppad) och grinden slutligt fäller resultatet av en betald reparation,
+stoppas reparationsbegäran själv (`recordQualityGateRepairStop` i
+[generation-billing.ts](../../src/lib/db/services/generation-billing.ts):
+`price_breakdown.qualityGateRepairStops`, en post per begäran med nyckel,
+utslag och tid, under markörens radlås). Avräkningen lämnar sedan begärans
+usage (`llm_usage.meta.claimKey`) utanför kundens debitering, exakt en gång;
+leverantörskostnaden står kvar på markören. Betald är en betald bokning efter
+de två gratis på en version med undantag, en vanlig betald reparation i
+reparationsrutten (`ordinaryPaid`: ruttens kreditgrind släppte in den och
+nyckeln står på markören) och en vanlig autofix på plats som strömmen noterat
+på markören innan arbetet började (`noteOrdinaryRepairRequest` via
+`bookWaivedVersionRepair` i
+[waived-version-repair.ts](../../src/lib/api/engine/chats/waived-version-repair.ts):
+`price_breakdown.qualityGateRepairRequests`). Kan noteringen inte skrivas nekas
+autofixen innan något körs. En gratis reparation, en markör som tog en
+gratisplats och kampanjens markörer stoppas aldrig så. Begäran namnges av
+reparationsrutten, av debiteringen vid finalize och av efterkontrollkedjan
+(begäran som kedjan körs i). Ett `rejected` räknas i spärren som en
+beställning, `our_fault` gör det inte, och en admins öppning släpper också dem
+(`qualityGateRepairStopsReleasedAt`). En ofullbordad avräkning tas av
+ikappkörningen. En autofix som kunden själv avbröt får inget utslag vid
+finalize (en återställd version prövas inte där) och debiteras som förut.
+
 **Spärr för nya byggstarter (punkt B).** Tre `rejected` per konto under ett
 rullande dygn (`QUALITY_GATE_BUILD_BLOCK_REJECTIONS`, räknat på
 `qualityGateStoppedAt`) stoppar nya byggbeställningar före modellanrop.
@@ -650,7 +675,11 @@ rullande dygn (`QUALITY_GATE_BUILD_BLOCK_REJECTIONS`, räknat på
 [generation-admission.ts](../../src/lib/credits/generation-admission.ts) läser
 spärren under kontots lease och svarar 403 med
 `code: "quality_gate_build_block"`, `limitReached`, `reopensAt` och en svensk
-förklaring som byggaren visar där startfel redan visas. Spärren gäller nya
+förklaring som byggaren visar där startfel redan visas. Deep Brief
+(`/api/ai/brief`) prövas mot samma spärr före sitt modellanrop och svarar
+samma 403 (`readBriefQualityGateBuildBlock` i
+[brief-build-block.ts](../../src/lib/credits/brief-build-block.ts), F07 steg 2);
+där undantas testkonton och projekt med en kampanjinbjudan. Spärren gäller nya
 byggen och ändringar (create-chat och meddelandeströmmen), aldrig planläge,
 reparationsrutten, återbetalningen eller en reparation som servern verifierat:
 en bokning på en version med undantag, eller en efterbyggesreparation vars
@@ -678,20 +707,22 @@ underkännanden på ett dygn startar inga nya byggen förrän fönstret glidit
 eller en admin öppnat. För att starta ett bygge gäller startkravet som förut:
 utan saldo och utan gratisversion startar inget bygge.
 
+**Schemalagd körning (F07 steg 2).** En körning som schemat startar
+(`trigger: "schedule"` i
+[verify-run.ts](../../src/lib/gen/verify/server-verify/verify-run.ts)) är
+arbete som kunden aldrig beställt. Den körs med `customerBillable: false` i
+usage-sammanhanget
+([llm-usage.ts](../../src/lib/observability/llm-usage.ts)), så dess
+modellanrop (verifiering, reparation, bilder) skrivs utan version och nyckel,
+når aldrig versionens avräkning och är vår kostnad. Schemat är avstängt; det
+här är villkoret för att slå på det.
+
 Kända begränsningar:
 
-- En betald autofix på plats på en godkänd version, eller en tredje, betald
-  reparation på en stoppad version, som grinden slutligt fäller debiteras ändå
-  (granskningens R2 på #2210): den godkända beställningen får inget utslag
-  (`recordQualityGateStop` i
-  [generation-billing.ts](../../src/lib/db/services/generation-billing.ts)), och
-  en betald reparation på en stoppad version avräknas på sin egen usage. Det
-  fanns före D04 och tas i F07:s andra steg.
-- Deep Brief (`/api/ai/brief`) går förbi spärren för nya byggstarter, och en
-  reparation som den schemalagda återupptagningen startar
-  (`settleExistingGenerationBillingIfPresent` i
-  [verify-run.ts](../../src/lib/gen/verify/server-verify/verify-run.ts))
-  avräknas mot kunden. Schemat är avstängt. Båda tas i F07:s andra steg.
+- Reparationsrutten prövas inte mot spärren, så upprepade betalda
+  reparationer som grinden fäller kostar kunden 0 och oss leverantörskostnaden
+  utan tak. Spärren stoppar bara nya byggen och de autofixar som prövas mot
+  den. Om rutten ska spärras är en ägarfråga.
 - Misslyckas alla tre försöken att skriva utslaget (databasen nere i mer än
   någon sekund direkt efter att raden fälldes) loggas det och versionen
   debiteras som förut (fynd F5b, `SM-192` i bugglistan). Ikappkörningen kan

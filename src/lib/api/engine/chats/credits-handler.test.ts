@@ -82,8 +82,10 @@ describe("createCommitCreditsOnce", () => {
     attachVersionToPendingUsageAsync.mockRejectedValue(new Error("usage store unavailable"));
     await createCommitCreditsOnce(creditCheck() as never)({ chatId: "chat_1", versionId: "version_1",
       qualityGateVerdict: "rejected" });
+    // F07 step 2 (R2): the request is named, so a paid autofix booking on a
+    // version whose order is already stopped is stopped on its own.
     expect(recordQualityGateStopWithRetries).toHaveBeenCalledExactlyOnceWith({ chatId: "chat_1", versionId: "version_1",
-      verdict: "rejected" });
+      verdict: "rejected", repairRequest: { claimKey: "claim_1" } });
     expect(establishGenerationBilling.mock.invocationCallOrder[0]).toBeLessThan(recordQualityGateStopWithRetries.mock.invocationCallOrder[0]!);
     expect(recordQualityGateStopWithRetries.mock.invocationCallOrder[0]).toBeLessThan(attachVersionToPendingUsageAsync.mock.invocationCallOrder[0]!);
     expect(settleGenerationBilling).not.toHaveBeenCalled();

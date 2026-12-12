@@ -84,6 +84,11 @@ describe.skipIf(!target.url)("generationsdebitering mot riktig Postgres", () => 
   const thirdUsageId = `usage_gbtest_3_${runTag}`;
   const fourthUsageId = `usage_gbtest_4_${runTag}`;
   const lateUsageId = `usage_gbtest_late_${runTag}`;
+  // F07 step 2 (R2): the usage of two paid repair requests.
+  const ordinaryRepairUsageId = `usage_gbtest_r2_ordinary_${runTag}`;
+  const waivedRepairUsageId = `usage_gbtest_r2_waived_${runTag}`;
+  const autofixRepairUsageId = `usage_gbtest_r2_autofix_${runTag}`;
+  const repairUsageIds = [ordinaryRepairUsageId, waivedRepairUsageId, autofixRepairUsageId];
   const historicalUserId = `usr_gbtest_historical_${runTag}`;
   const historicalProjectId = `prj_gbtest_historical_${runTag}`;
   const historicalChatId = `chat_gbtest_historical_${runTag}`;
@@ -357,7 +362,7 @@ describe.skipIf(!target.url)("generationsdebitering mot riktig Postgres", () => 
       [userId, historicalUserId, zeroUserId],
     ]);
     await pool.query("delete from llm_usage where id = any($1::text[])", [
-      [lateUsageId, historicalNewUsageId],
+      [lateUsageId, historicalNewUsageId, ...repairUsageIds],
     ]);
     await pool.query(
       `update users
@@ -400,6 +405,7 @@ describe.skipIf(!target.url)("generationsdebitering mot riktig Postgres", () => 
           zeroSecondUsageId,
           zeroThirdUsageId,
           zeroFourthUsageId,
+          ...repairUsageIds,
         ],
       ])
       .catch(() => null);
@@ -1520,6 +1526,204 @@ describe.skipIf(!target.url)("generationsdebitering mot riktig Postgres", () => 
       await pool.query(
         "update engine_versions set verification_state = 'pending', release_state = 'draft' where id = $1",
         [versionId],
+      );
+    }
+  }, 60_000);
+
+  // F07 step 2 (R2): a paid repair the gate finally fails is its own order:
+  // the repair route's ordinary paid repair, an autofix in place the stream
+  // noted, and a paid booking on a waived version. Its usage leaves the
+  // charge exactly once, also when several verdicts on it arrive at the same
+  // moment, and it counts toward the build block next to an order's stop
+  // until an admin reopens the block.
+  it("F07 R2: en betald reparation som fälls kostar 0 en gång, och spärren räknar den i riktig Postgres", async () => {
+    const settings = await billing.getGenerationBillingSettings();
+    const charge = (providerCostMicroUsd: number) => calculateCustomerCharge({
+      providerCostMicroUsd,
+      usdToSekOre: settings.usdToSekOre,
+      markupBasisPoints: settings.markupBasisPoints,
+      sekPerCreditOre: settings.sekPerCreditOre,
+    }).credits;
+    const expectedCharge = charge(frozenCostMicroUsd);
+    const withRepairCharge = charge(2 * frozenCostMicroUsd);
+    const stoppedOrder = firstVersionId;
+    const approvedOrder = thirdVersionId;
+    const autofixOrder = secondVersionId;
+    const waivedVersion = fourthVersionId;
+    const all = [stoppedOrder, approvedOrder, autofixOrder, waivedVersion];
+    const ordinaryRepairKey = `claim-r2-ordinary-repair-${runTag}`;
+    const autofixKey = `claim-r2-autofix-${runTag}`;
+    const waivedRepairKey = `claim-r2-waived-repair-${runTag}`;
+    const insertRepairUsage = (usageId: string, versionId: string, claimKey: string) => pool.query(
+      `insert into llm_usage (
+         id, chat_id, version_id, user_id, phase, provider, model,
+         input_tokens, cached_input_tokens, cache_write_tokens, output_tokens,
+         reasoning_tokens, cost_microusd, pricing_version, cost_breakdown, meta, ok
+       ) values ($1, $2, $3, $4, 'repair', 'openai', $5, $6, 0, 0, $7, 0, $8, 'gbtest-v1', $9, $10, true)`,
+      [
+        usageId, chatId, versionId, userId, model, inputTokens, outputTokens, frozenCostMicroUsd,
+        JSON.stringify({
+          ...(calculateModelCost(model, {
+            inputTokens, cachedInputTokens: 0, cacheWriteTokens: 0, outputTokens, reasoningTokens: 0,
+          }) ?? {}),
+          priceVersion: "gbtest-v1",
+        }),
+        JSON.stringify({ claimKey }),
+      ],
+    );
+    await pool.query("update users set free_generation_available = false where id = $1", [userId]);
+    try {
+      // An order the gate stops (point A), next to the two repairs.
+      await billing.establishGenerationBilling({ chatId, versionId: stoppedOrder, userId, claimKey: `claim-r2-${stoppedOrder}` });
+      await billing.settleGenerationBilling({ chatId, versionId: stoppedOrder, userId });
+
+      // Two delivered (approved) orders.
+      for (const versionId of [approvedOrder, autofixOrder]) {
+        await billing.establishGenerationBilling({ chatId, versionId, userId, claimKey: `claim-r2-${versionId}` });
+      }
+      await pool.query(
+        `update generation_billings
+            set price_breakdown = price_breakdown || '{"qualityGateOrder":"approved"}'::jsonb
+          where version_id = any($1::text[])`,
+        [[approvedOrder, autofixOrder]],
+      );
+      // The repair route's ordinary paid repair on the first.
+      await billing.appendGenerationBillingClaimKey({ versionId: approvedOrder, claimKey: ordinaryRepairKey });
+      await insertRepairUsage(ordinaryRepairUsageId, approvedOrder, ordinaryRepairKey);
+      await expect(billing.settleGenerationBilling({ chatId, versionId: approvedOrder, userId })).resolves.toMatchObject({
+        creditsCharged: withRepairCharge,
+      });
+      // An autofix the stream noted before it overwrote the second in place;
+      // finalize's conflict adds the request's key.
+      await expect(
+        billing.noteOrdinaryRepairRequest({ versionId: autofixOrder, chatId, claimKey: autofixKey }),
+      ).resolves.toBe(true);
+      await billing.establishGenerationBilling({ chatId, versionId: autofixOrder, userId, claimKey: autofixKey });
+      await insertRepairUsage(autofixRepairUsageId, autofixOrder, autofixKey);
+      await expect(billing.settleGenerationBilling({ chatId, versionId: autofixOrder, userId })).resolves.toMatchObject({
+        creditsCharged: withRepairCharge,
+      });
+
+      // A paid booking past the two free repairs of a version our fault cut short.
+      await expect(
+        billing.establishGenerationBilling({
+          chatId, versionId: waivedVersion, userId, claimKey: `claim-r2-${waivedVersion}`, interruptedByOurFault: true,
+        }),
+      ).resolves.toEqual({ streamInterruptionWaived: true });
+      for (const [claimKey, booking] of [
+        [`claim-r2-free-1-${runTag}`, "free"],
+        [`claim-r2-free-2-${runTag}`, "free"],
+        [waivedRepairKey, "paid"],
+      ] as const) {
+        await expect(
+          billing.bookStreamInterruptionRepair({ versionId: waivedVersion, chatId, claimKey, acceptPaid: true }),
+        ).resolves.toBe(booking);
+      }
+      await insertRepairUsage(waivedRepairUsageId, waivedVersion, waivedRepairKey);
+      await expect(billing.settleGenerationBilling({ chatId, versionId: waivedVersion, userId })).resolves.toMatchObject({
+        creditsCharged: expectedCharge,
+      });
+
+      await pool.query(
+        "update engine_versions set verification_state = 'failed', release_state = 'draft' where id = any($1::text[])",
+        [all],
+      );
+      // Several verdicts on each at the same moment: one stop and one refund each.
+      await Promise.all([
+        billing.settleGenerationBilling({ chatId, versionId: stoppedOrder, userId, qualityGateVerdict: "rejected" }),
+        ...[0, 1, 2].map(() => billing.settleFailedOrder({
+          chatId, versionId: approvedOrder, verdict: "rejected", source: "repair_route",
+          repairRequest: { claimKey: ordinaryRepairKey, ordinaryPaid: true },
+        })),
+        // The chain's verdict names the request it runs in, nothing more.
+        ...[0, 1].map(() => billing.settleExistingGenerationBillingIfPresent({
+          chatId, versionId: autofixOrder, userId, qualityGateVerdict: "rejected",
+          repairRequest: { claimKey: autofixKey },
+        })),
+        ...[0, 1, 2].map(() => billing.settleFailedOrder({
+          chatId, versionId: waivedVersion, verdict: "rejected", source: "watchdog",
+          repairRequest: { claimKey: waivedRepairKey },
+        })),
+      ]);
+      // A later settlement without a verdict refunds nothing more.
+      await billing.settleGenerationBilling({ chatId, versionId: approvedOrder, userId });
+      await billing.settleGenerationBilling({ chatId, versionId: autofixOrder, userId });
+
+      const { rows } = await pool.query<{
+        version_id: string;
+        credits_charged: number;
+        order_state: string | null;
+        stop: string | null;
+        repair_requests: string[] | null;
+        repair_stops: Array<{ claimKey: string; verdict: string; stoppedAt: string }> | null;
+      }>(
+        `select version_id, credits_charged,
+                price_breakdown ->> 'qualityGateOrder' as order_state,
+                price_breakdown ->> 'qualityGateStop' as stop,
+                price_breakdown -> 'qualityGateRepairRequests' as repair_requests,
+                price_breakdown -> 'qualityGateRepairStops' as repair_stops
+           from generation_billings
+          where version_id = any($1::text[])`,
+        [all],
+      );
+      const byVersion = Object.fromEntries(rows.map((row) => [row.version_id, row]));
+      expect(byVersion[stoppedOrder]).toMatchObject({ credits_charged: 0, order_state: "stopped", stop: "rejected", repair_stops: null });
+      expect(byVersion[approvedOrder]).toMatchObject({
+        credits_charged: expectedCharge,
+        order_state: "approved",
+        stop: null,
+        repair_requests: null,
+        repair_stops: [{ claimKey: ordinaryRepairKey, verdict: "rejected", stoppedAt: expect.any(String) }],
+      });
+      expect(byVersion[autofixOrder]).toMatchObject({
+        credits_charged: expectedCharge,
+        order_state: "approved",
+        stop: null,
+        repair_requests: [autofixKey],
+        repair_stops: [{ claimKey: autofixKey, verdict: "rejected", stoppedAt: expect.any(String) }],
+      });
+      expect(byVersion[waivedVersion]).toMatchObject({
+        credits_charged: 0,
+        stop: null,
+        repair_stops: [{ claimKey: waivedRepairKey, verdict: "rejected", stoppedAt: expect.any(String) }],
+      });
+
+      const { rows: refundRows } = await pool.query<{ amount: number }>(
+        "select amount from transactions where user_id = $1 and type = 'generation_usage_refund' order by amount",
+        [userId],
+      );
+      expect(refundRows.map((row) => row.amount)).toEqual(
+        [expectedCharge, withRepairCharge - expectedCharge, withRepairCharge - expectedCharge, expectedCharge]
+          .sort((a, b) => a - b),
+      );
+      const { rows: userRows } = await pool.query<{ diamonds: number }>("select diamonds from users where id = $1", [userId]);
+      expect(userRows[0]?.diamonds).toBe(initialBalance - 2 * expectedCharge);
+
+      // One stopped order and three stopped repairs count toward the block (point B).
+      await expect(billing.getQualityGateBuildBlock(userId)).resolves.toMatchObject({ blocked: true, rejections: 4 });
+      await expect(
+        billing.getQualityGateBuildBlock(userId, new Date(Date.now() + 25 * 60 * 60 * 1000)),
+      ).resolves.toEqual({ blocked: false });
+      await expect(
+        billing.reopenQualityGateBuildBlock({ userId, actorId: `admin_gbtest_r2_${runTag}` }),
+      ).resolves.toEqual({ released: 4 });
+      await expect(billing.getQualityGateBuildBlock(userId)).resolves.toEqual({ blocked: false });
+      const { rows: releasedRows } = await pool.query<{ released_at: string | null }>(
+        `select price_breakdown ->> 'qualityGateRepairStopsReleasedAt' as released_at
+           from generation_billings
+          where version_id = any($1::text[])`,
+        [[approvedOrder, autofixOrder, waivedVersion]],
+      );
+      expect(releasedRows).toEqual([
+        { released_at: expect.any(String) },
+        { released_at: expect.any(String) },
+        { released_at: expect.any(String) },
+      ]);
+    } finally {
+      await pool.query("delete from llm_usage where id = any($1::text[])", [repairUsageIds]);
+      await pool.query(
+        "update engine_versions set verification_state = 'pending', release_state = 'draft' where id = any($1::text[])",
+        [all],
       );
     }
   }, 60_000);

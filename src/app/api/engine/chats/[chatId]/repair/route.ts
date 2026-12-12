@@ -262,9 +262,20 @@ async function handlePOST(req: Request, ctx: { params: Promise<{ chatId: string 
   let routeGateRefused = false;
   const routeVerdict = (syntaxErrorsRemain = false): QualityGateStopVerdict | null =>
     routeGateRefused || missingProtectedGate.block || syntaxErrorsRemain ? "rejected" : null;
+  // F07 step 2 (R2): this request's key when it runs as a paid repair (the
+  // credit gate let it in). A paid repair is its own order (point C): when
+  // the verdict can no longer stop the version's order, it stops this
+  // request, which then costs 0 (point A). A free repair has nothing to give back.
+  let paidRepairClaimKey: string | null = null;
   const settleFailedVersion = async (versionId: string, verdict: QualityGateStopVerdict | null) => {
     if (!resolvedChatId || !verdict) return;
-    await settleFailedOrder({ chatId: resolvedChatId, versionId, verdict, source: "repair_route" });
+    await settleFailedOrder({
+      chatId: resolvedChatId,
+      versionId,
+      verdict,
+      source: "repair_route",
+      ...(paidRepairClaimKey && { repairRequest: { claimKey: paidRepairClaimKey, ordinaryPaid: true } }),
+    });
   };
   const failAfterRepair = async (
     versionId: string,
@@ -416,6 +427,7 @@ async function handlePOST(req: Request, ctx: { params: Promise<{ chatId: string 
           // A paid booking already carries the request key.
           await appendGenerationBillingClaimKey({ versionId: internalVersionId, claimKey });
         }
+        paidRepairClaimKey = claimKey ?? null;
       } else if (repairBooking === null) {
         // The original generation remains free even when a failed version is
         // repaired, but persist its request key so late usage is recoverable.

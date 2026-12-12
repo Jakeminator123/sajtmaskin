@@ -60,6 +60,14 @@ export type LlmUsageContext = {
    * varandras brief-/embedding-rader.
    */
   claimKey?: string | null;
+  /**
+   * `false`: every call in the scope is Sajtmaskin's own cost, as if each
+   * record said `customerBillable: false` (no `version_id`, no
+   * `meta.claimKey`). Set for work the customer never ordered: a repair the
+   * schedule starts (F07 step 2, `runVersionPostchecks` with `trigger:
+   * "schedule"`). Nested scopes inherit it.
+   */
+  customerBillable?: false;
 };
 
 const storage = new AsyncLocalStorage<LlmUsageContext>();
@@ -113,11 +121,11 @@ export function finalizeUsageRunId(repairPassIndex: number): string | undefined 
 }
 
 function pruneUndefined(context: LlmUsageContext): LlmUsageContext {
-  const out: LlmUsageContext = {};
+  const out: Record<string, unknown> = {};
   for (const [key, value] of Object.entries(context)) {
-    if (value !== undefined) out[key as keyof LlmUsageContext] = value as string | null;
+    if (value !== undefined) out[key] = value;
   }
-  return out;
+  return out as LlmUsageContext;
 }
 
 // --------------------------------------------------------------------------- //
@@ -376,13 +384,14 @@ function dbEnvPresent(): boolean {
 export function buildLlmUsageRecord(input: RecordLlmUsageInput): CreateLlmUsageRecord | null {
   const usage = normalizeUsage(input.usage);
   const failed = input.ok === false;
-  const ownCost = input.customerBillable === false;
+  const context = getLlmUsageContext();
+  // The record's own flag, or the scope's (a scheduled repair, F07 step 2).
+  const ownCost = input.customerBillable === false || context.customerBillable === false;
   // Failures explain missing usage. Successful calls without counts only need a
   // row when the caller uses it to record another measurement. Our own cost is
   // one row per call, so a call without counts is still written (as unknown).
   if (usageIsEmpty(usage) && !failed && !input.retainWithoutTokens && !ownCost) return null;
 
-  const context = getLlmUsageContext();
   const { provider, model } = splitModelId(input.model);
   const tierPricing = servedTierPricing(input, model, usage);
   const meta = buildUsageMeta(

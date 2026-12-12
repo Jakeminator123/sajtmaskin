@@ -43,6 +43,7 @@ import { briefBusinessFactsCacheExtras } from "@/lib/builder/brief-business-fact
 import { loadBusinessFactsForProject } from "@/lib/projects/business-facts-loader";
 import type { BusinessFactsPersisted } from "@/lib/projects/business-facts-schema";
 import { getCurrentUser } from "@/lib/auth/auth";
+import { qualityGateBuildBlockResponse, readBriefQualityGateBuildBlock } from "@/lib/credits/brief-build-block";
 import { checkProjectCapForFirstChat } from "@/lib/projects/project-cap";
 import {
   isPaidProjectTier,
@@ -124,6 +125,18 @@ async function loadOwnedBusinessFacts(project: OwnedProjectLookup): Promise<Busi
   }
 }
 
+type BriefUser = Awaited<ReturnType<typeof getCurrentUser>>;
+
+/** The signed-in account for the brief's checks; a failed read lets the brief run. */
+async function readBriefUser(req: Request): Promise<BriefUser> {
+  try {
+    return await getCurrentUser(req);
+  } catch (error) {
+    console.warn("[API/ai/brief] Could not read the account for the brief's checks", error);
+    return null;
+  }
+}
+
 /**
  * SM-156: the client's Deep Brief is the first step of a chat's first build.
  * When the project cap would refuse that build, refuse here, before any paid
@@ -133,12 +146,11 @@ async function loadOwnedBusinessFacts(project: OwnedProjectLookup): Promise<Busi
  * lookup lets the brief run; the build start checks again under lock.
  */
 async function briefProjectCapDenial(
-  req: Request,
+  user: BriefUser,
   project: OwnedProjectLookup,
 ): Promise<ProjectLimitDenial | null> {
   if (project === "failed") return null;
   try {
-    const user = await getCurrentUser(req);
     if (!user) return null;
     const check = await checkProjectCapForFirstChat(project?.id ?? null, {
       userId: user.id,
@@ -150,6 +162,18 @@ async function briefProjectCapDenial(
     console.warn("[API/ai/brief] Could not check the project cap", error);
     return null;
   }
+}
+
+/**
+ * F07 step 2 (D04, point B): the Deep Brief is a build's first model call, so
+ * the account's quality-gate build block refuses it here like the build
+ * start does (`prepareGenerationCredits`), with the same 403
+ * (`readBriefQualityGateBuildBlock` has the exceptions). A failed account
+ * read or project lookup lets the brief run, like the project cap above.
+ */
+async function briefQualityGateBuildBlock(user: BriefUser, project: OwnedProjectLookup) {
+  if (!user || project === "failed") return null;
+  return readBriefQualityGateBuildBlock({ user, projectId: project?.id ?? null });
 }
 
 export async function POST(req: Request) {
@@ -190,10 +214,13 @@ export async function POST(req: Request) {
       }
 
       const project = await findOwnedProject(req, parsed.data.projectId);
-      const projectCapDenial = await briefProjectCapDenial(req, project);
+      const briefUser = await readBriefUser(req);
+      const projectCapDenial = await briefProjectCapDenial(briefUser, project);
       if (projectCapDenial) {
         return NextResponse.json(projectLimitResponseBody(projectCapDenial), { status: 403 });
       }
+      const buildBlock = await briefQualityGateBuildBlock(briefUser, project);
+      if (buildBlock) return qualityGateBuildBlockResponse(buildBlock);
 
       const {
         prompt: submittedPrompt,
