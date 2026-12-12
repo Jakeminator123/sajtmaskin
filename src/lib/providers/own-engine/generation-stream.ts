@@ -1309,11 +1309,15 @@ export function createOwnEngineGenerationStream(
                 }
                 if (!failedVersion) {
                   try {
+                    // F07 (N2 on #2230): a stop that was not our fault is
+                    // charged as before, and its order is closed at the source.
                     await commitCredits({
                       chatId,
                       versionId: fallbackFinalized.version.id,
                       campaignGenerationEligible: false,
-                      ...(interruptedByOurFault() && { interruptedByOurFault: true }),
+                      ...(interruptedByOurFault()
+                        ? { interruptedByOurFault: true }
+                        : { recoveredAfterStreamAbort: true }),
                     });
                   } catch (markerError) {
                     postFinalizeError = markerError;

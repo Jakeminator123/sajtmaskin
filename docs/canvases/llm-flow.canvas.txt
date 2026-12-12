@@ -63,7 +63,7 @@ type CanvasData = {
 const DATA: CanvasData = {
   "meta": {
     "repo": "Jakeminator123/sajtmaskin",
-    "commit": "925434c42",
+    "commit": "7647e9b95",
     "commitDate": "2026-12-12",
     "sinceDays": 14
   },
@@ -72,28 +72,28 @@ const DATA: CanvasData = {
     "openP0": 0,
     "openP1": 0,
     "openP2": 5,
-    "openP3": 28,
+    "openP3": 30,
     "blocked": 3,
-    "shaky": 3,
+    "shaky": 4,
     "evalExactHitPct": null
   },
   "processes": [
     {
       "name": "LLM-faser & runtime-sanning",
-      "status": "ongoing",
-      "statusLabel": "Pagar",
-      "tone": "info",
-      "openBugs": 0,
+      "status": "shaky",
+      "statusLabel": "Skakigt",
+      "tone": "warning",
+      "openBugs": 1,
       "openByPrio": {
         "P0": 0,
         "P1": 0,
         "P2": 0,
-        "P3": 0,
+        "P3": 1,
         "other": 0
       },
       "churn": 50,
       "summary": "Överblick: manifestets buildProfiles + phaseRouting, resolverade fixer/verifier per tier, inläst DEFAULT_MODEL_ID från catalog.ts, fas-readme under logs/llm-segmentts-and-index/rea",
-      "note": "Aktiv: 50 commits / 14d"
+      "note": "1 oppna backlog-rader (P0:0 P1:0 P2:0 P3:1)"
     },
     {
       "name": "Codegen core",
@@ -142,7 +142,7 @@ const DATA: CanvasData = {
         "P3": 0,
         "other": 0
       },
-      "churn": 54,
+      "churn": 55,
       "summary": "Modellregister och LLM-kedja: byggprofiler, prompt assist, brief/defaults, phase-routing för planner/fixer/verifier, repair-passgränser, tokenbudgetar, route-timeouts och placehold",
       "note": "1 oppna backlog-rader (P0:0 P1:0 P2:1 P3:0)"
     },
@@ -185,15 +185,15 @@ const DATA: CanvasData = {
       "status": "blocked",
       "statusLabel": "Blockerat",
       "tone": "danger",
-      "openBugs": 33,
+      "openBugs": 35,
       "openByPrio": {
         "P0": 0,
         "P1": 0,
         "P2": 5,
-        "P3": 28,
+        "P3": 30,
         "other": 0
       },
-      "churn": 36,
+      "churn": 37,
       "summary": "Tier-2 VM-preview, F2/F3-livscykel (`engine_versions.lifecycle_stage`), repair/promotion, prompt-dumps och logg/telemetri för buildern. `done` kan bära `previewPending` och `previe",
       "note": "BLOCKER: `SM-189` Sajtagentens prompt säger att motorn bygger in en lösning per funktionstyp «åt g…"
     },

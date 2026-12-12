@@ -499,9 +499,11 @@ describe("ONE generation/cron postchecks core", () => {
       expect.anything());
     expect(repo.markVersionVerifying).not.toHaveBeenCalled();
   });
-  it("QG branch: the chain outcome is the gate's stop decision plus the gate response the cron route serializes", async () => {
+  it("QG branch: the chain outcome is the gate's stop decision plus the gate's HTTP projection, unread", async () => {
     policy.postChecks.willRunQualityGate = true;
-    // Byte-level lock: GET /api/engine/postchecks returns this object as `results[].outcome`.
+    // Byte-level lock on the outcome's shape. `GET /api/engine/postchecks` no
+    // longer serializes it (bounded status, F24); the lock stays until the
+    // projection's removal is decided.
     expect(JSON.stringify(await runVersionPostchecks(input))).toBe(JSON.stringify({
       body: { error: "Quality gate not configured (missing preview-host verify lane).", code: "quality_gate_disabled",
         hint: gate.QUALITY_GATE_SETUP_HINT },
@@ -578,6 +580,12 @@ describe("ONE generation/cron postchecks core", () => {
       chatId: "c", versionId: "v", userId: "u", qualityGateVerdict: "our_fault" });
     expect(vi.mocked(billing.settleExistingGenerationBillingIfPresent).mock.invocationCallOrder[0]).toBeLessThan(
       vi.mocked(lease.releaseVerifyLease).mock.invocationCallOrder[0]!);
+  });
+  it("F07: any crash of ours in the chain (postchecks_unavailable) settles with our fault, never without a verdict", async () => {
+    vi.mocked(preview.ensureVersionPreview).mockRejectedValue(new Error("preview host client blew up"));
+    expect(await runVersionPostchecks(input)).toMatchObject({ kind: "stop", reason: "postchecks_unavailable" });
+    expect(billing.settleExistingGenerationBillingIfPresent).toHaveBeenCalledExactlyOnceWith({
+      chatId: "c", versionId: "v", userId: "u", qualityGateVerdict: "our_fault" });
   });
   it("a repair loop that settled with the version failed is a rejection; a crash of ours in it is our fault", async () => {
     vi.mocked(preview.ensureVersionPreview).mockResolvedValue({ ok: false, reason: "start_failed", error: { stage: "preview-start", message: "compile failed" } });

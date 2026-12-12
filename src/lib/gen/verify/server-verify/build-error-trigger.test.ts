@@ -28,6 +28,9 @@ const evaluateServerOwnedF3Readiness = vi.hoisted(() => vi.fn());
 const persistF3ReadinessHold = vi.hoisted(() => vi.fn());
 const holdVersionForIntegrationMigration = vi.hoisted(() => vi.fn());
 const readServerRepairBudget = vi.hoisted(() => vi.fn());
+const settleFailedOrder = vi.hoisted(() => vi.fn());
+// F07: this entry (a deploy repair) records the verdict itself; loaded on use.
+vi.mock("@/lib/db/services/generation-billing", () => ({ settleFailedOrder }));
 vi.mock("@/lib/db/services/server-repair-budget", () => ({ readServerRepairBudget }));
 
 vi.mock("@/lib/db/chat-repository-pg", () => ({
@@ -123,6 +126,7 @@ beforeEach(() => {
   });
   persistF3ReadinessHold.mockResolvedValue(undefined);
   holdVersionForIntegrationMigration.mockResolvedValue("applied");
+  settleFailedOrder.mockResolvedValue(undefined);
 });
 
 describe("triggerBuildErrorRepair — terminalt tillstånd efter krasch", () => {
@@ -139,6 +143,22 @@ describe("triggerBuildErrorRepair — terminalt tillstånd efter krasch", () => 
       expect(failVersionVerificationIfUnleased).toHaveBeenCalledWith(versionId, expect.any(String), {
         verificationState: "repairing", filesRevision: "rev-a",
       });
+      // The fallback matched no row (null): nothing is recorded.
+      expect(settleFailedOrder).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each(["lease_lost", "time_budget_exceeded"] as const)(
+    "F07: %s whose fallback fails the row stops the open order as our fault",
+    async (reason) => {
+      resetVersionVerificationToPending.mockResolvedValue(null);
+      failVersionVerificationIfUnleased.mockResolvedValue({ applied: true });
+      tryServerRepairLoop.mockResolvedValue({ stop: { reason, retryable: true }, reverifyCurrent: false });
+      await repairBuildErrorUnderLease({ chatId, versionId, holderRunId: "existing-holder",
+        snapshot: snapshot(BASE_FILES_JSON) as never, force: true,
+        buildError: { stage: "next-build", message: "boom" } });
+      expect(settleFailedOrder).toHaveBeenCalledWith({ chatId, versionId, verdict: "our_fault",
+        source: "build_error_repair_interrupted" });
     },
   );
 
@@ -216,6 +236,9 @@ describe("triggerBuildErrorRepair — terminalt tillstånd efter krasch", () => 
     // Ingen redigering skedde, så ingen re-verify av B ska schemaläggas.
     expect(triggerServerVerification).not.toHaveBeenCalled();
     expect(releaseVerifyLease).toHaveBeenCalledWith(versionId, "run-1");
+    // F07: vår egen krasch; en öppen beställning stoppas som vårt fel.
+    expect(settleFailedOrder).toHaveBeenCalledExactlyOnceWith({ chatId, versionId, verdict: "our_fault",
+      source: "build_error_repair" });
   });
 
   it("returns typed supersession instead of re-entering after release when files advance", async () => {
@@ -432,6 +455,9 @@ describe("triggerBuildErrorRepair — hung repairing without fresh lease (C1/C2)
     );
     expect(acquireVerifyLease).toHaveBeenCalledOnce();
     expect(tryServerRepairLoop).toHaveBeenCalledOnce();
+    // F07: en tidigare reparation av oss dog; en öppen beställning stoppas som vårt fel.
+    expect(settleFailedOrder).toHaveBeenCalledWith({ chatId, versionId, verdict: "our_fault",
+      source: "build_error_repair_aborted" });
   });
 
   it("does not start a silent auto-repair loop after failing the hung row", async () => {
@@ -452,5 +478,7 @@ describe("triggerBuildErrorRepair — hung repairing without fresh lease (C1/C2)
     expect(acquireVerifyLease).not.toHaveBeenCalled();
     expect(tryServerRepairLoop).not.toHaveBeenCalled();
     expect(outcome.started).toBe(false);
+    // The fail matched no row (null): nothing is recorded.
+    expect(settleFailedOrder).not.toHaveBeenCalled();
   });
 });

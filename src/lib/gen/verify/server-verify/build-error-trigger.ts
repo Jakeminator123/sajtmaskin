@@ -6,6 +6,7 @@ import {
   getVersionById,
 } from "@/lib/db/chat-repository-pg";
 import type { RepairProvenance } from "@/lib/db/repair-files-payload";
+import type { QualityGateStopVerdict } from "@/lib/db/services/generation-billing";
 import { holdVersionForIntegrationMigration } from "@/lib/db/chat-repository/version-lifecycle";
 import { REPAIR_ABORTED_SUMMARY } from "@/lib/gen/verify/repair-abort-copy";
 import {
@@ -191,10 +192,12 @@ export async function triggerBuildErrorRepair(params: BuildErrorRepairInput): Pr
       return { started: false, repairAvailable: false, skippedReason: "lease_unavailable" };
     }
     if (!runningLease || !isFreshVersionLease(runningLease)) {
-      await failVersionVerificationIfUnleased(versionId, REPAIR_ABORTED_SUMMARY, {
+      const aborted = await failVersionVerificationIfUnleased(versionId, REPAIR_ABORTED_SUMMARY, {
         verificationState: "repairing",
         filesRevision: hung.files_revision ?? null,
       }).catch(() => null);
+      // F07: an earlier repair of ours died; an open order is stopped as our fault.
+      if (aborted?.applied) await settleOrderFailedOutsideChain(chatId, versionId, "our_fault", "build_error_repair_aborted");
       if (!force) {
         inflight.delete(versionId);
         return { started: false, repairAvailable: false };
@@ -216,23 +219,48 @@ export async function triggerBuildErrorRepair(params: BuildErrorRepairInput): Pr
     const snapshot = await getVersionFilesSnapshot(versionId).catch(() => null);
     if (!snapshot?.files.length) return { started: false, repairAvailable: false, skippedReason: "no_files" };
     const held = await repairBuildErrorUnderLease({ ...params, holderRunId: lease.runId, snapshot });
+    // F07: this entry (a deploy repair) is outside the postchecks chain, which
+    // records the verdict itself; a version this run failed for good gets it here.
+    const { verification } = held;
+    if (verification.kind === "stop" && !verification.retryable && verification.gateVerdict) {
+      await settleOrderFailedOutsideChain(chatId, versionId, verification.gateVerdict, "build_error_repair");
+    }
     return { started: held.started, repairAvailable: held.repairAvailable,
-      skippedReason: held.skippedReason, verification: held.verification };
+      skippedReason: held.skippedReason, verification };
   } finally {
     await releaseVerifyLease(versionId, lease.runId);
     inflight.delete(versionId);
   }
 }
 
+/** F07: never throws (`settleFailedOrder`); loaded on use, as the quality-gate route does. */
+async function settleOrderFailedOutsideChain(
+  chatId: string,
+  versionId: string,
+  verdict: QualityGateStopVerdict,
+  source: string,
+): Promise<void> {
+  const { settleFailedOrder } = await import("@/lib/db/services/generation-billing");
+  await settleFailedOrder({ chatId, versionId, verdict, source });
+}
+
 const REPAIR_INTERRUPTED_SUMMARY = "Server repair stopped before it could finish. Retry shortly.";
 
-async function releaseRepairingRow(versionId: string, runId: string, filesRevision: string | null): Promise<void> {
+async function releaseRepairingRow(
+  chatId: string,
+  versionId: string,
+  runId: string,
+  filesRevision: string | null,
+): Promise<void> {
   const pending = await resetVersionVerificationToPending(versionId, REPAIR_INTERRUPTED_SUMMARY, runId).catch(() => null);
   if (pending) return;
-  await failVersionVerificationIfUnleased(versionId, REPAIR_INTERRUPTED_SUMMARY, {
+  const failed = await failVersionVerificationIfUnleased(versionId, REPAIR_INTERRUPTED_SUMMARY, {
     verificationState: "repairing",
     filesRevision,
   }).catch(() => null);
+  // F07: our repair ran out of time or lost its lease and the row could not go
+  // back to pending; an open order is stopped as our fault.
+  if (failed?.applied) await settleOrderFailedOutsideChain(chatId, versionId, "our_fault", "build_error_repair_interrupted");
 }
 
 /** Preview/build-error path under an existing lease; no fresh paid scope or re-entry. */
@@ -422,7 +450,7 @@ export async function repairBuildErrorUnderLease(
     if (repairOutcome.stop) {
       verification = { kind: "stop", ...repairOutcome.stop };
       if (repairOutcome.stop.reason === "lease_lost" || repairOutcome.stop.reason === "time_budget_exceeded") {
-        await releaseRepairingRow(versionId, runId, params.snapshot.filesRevision);
+        await releaseRepairingRow(chatId, versionId, runId, params.snapshot.filesRevision);
       }
       return { started, repairAvailable, skippedReason };
     }

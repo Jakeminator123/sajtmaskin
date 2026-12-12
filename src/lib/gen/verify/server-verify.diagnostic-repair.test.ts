@@ -35,6 +35,12 @@ const emitBusEvent = vi.hoisted(() => vi.fn());
 const checkTier3ReadinessForVersion = vi.hoisted(() => vi.fn());
 
 vi.mock("@/lib/db/client", () => ({ dbConfigured: true, db: {}, pool: null }));
+// F07: the re-verification records its own verdict on the order.
+const settleFailedOrder = vi.hoisted(() => vi.fn(async () => undefined));
+vi.mock("@/lib/db/services/generation-billing", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/db/services/generation-billing")>()),
+  settleFailedOrder,
+}));
 vi.mock("@/lib/db/chat-repository-pg", () => ({
   promoteVersion,
   failVersionVerification,
@@ -243,6 +249,10 @@ describe("triggerServerVerification diagnosticOnly + repairable gate (SM-024)", 
     // summary must say so once deterministic fixes were persisted afterwards.
     const failSummary = failVersionVerification.mock.calls[0]?.[1] as string;
     expect(failSummary).toMatch(/pre-repair content/);
+    // F07: outside the postchecks chain, the run's verdict on the version it
+    // failed for good is recorded here (only an open order is stopped).
+    expect(settleFailedOrder).toHaveBeenCalledExactlyOnceWith({ chatId, versionId, verdict: "rejected",
+      source: "server_reverification" });
 
     const diagnosticLogs = createEngineVersionErrorLogs.mock.calls
       .flatMap((call) => call[0] as Array<{ category?: string; message?: string; meta?: Record<string, unknown> }>)
