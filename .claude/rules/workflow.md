@@ -2,7 +2,7 @@
 
 # Workflow
 
-Ny chatt: `npm run handoff:list`. Finns handoff, följ
+Ny chatt: `npm run handoff:list`, `npm run access`. Finns handoff, följ
 `docs/runbooks/agent-handoff.md` före läsning; annars fortsätt.
 
 1. Sök referenser före flytt/radering; 0 sökträffar i ett kallt index är inte bevis.

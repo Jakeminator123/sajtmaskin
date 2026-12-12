@@ -11,7 +11,8 @@ ingen tvingad worktree, inget branchprefix och ingen roll om inte Jakob nämner 
 
 ## 1. Starta
 
-Vid ny chatt: `npm run handoff:list`. Tom lista kräver inget mer. Finns handoff,
+Vid ny chatt: `npm run handoff:list` och `npm run access` (läser bara). Tom
+lista kräver inget mer. Finns handoff,
 följ [val/läsning/kvittens](../../../docs/runbooks/agent-handoff.md); läs inte
 innehåll före Jakobs val. Samma runbook äger temporär agentcache och avslut.
 

@@ -16,7 +16,7 @@ Verktyg: [Cursor](.cursor/README.md), [Codex](.codex/README.md), [Claude](.claud
 
 ## Arbetsregel
 
-- Ny chatt kör `npm run handoff:list`. Följ [runbooken](docs/runbooks/agent-handoff.md) vid träff.
+- Ny chatt: `npm run handoff:list`, `npm run access`. Träff: [runbook](docs/runbooks/agent-handoff.md).
 - `npm run inbox` rensar/skriver. Read-only: läs inkorgen.
 - `npm run hooks:install` vid ny clone/hookändring; främmande hookkonflikt stoppar.
 - Jobba i den öppna checkouten och bevara andras arbete. Git-mandat, förbud och
