@@ -538,7 +538,7 @@ export function useBuilderPageController(workspaceRouter?: ReturnType<typeof use
     setScaffoldId: state.setScaffoldId,
   });
   // H19 D3: ett nytt bygge förväljer Hög när kunden kan starta på Hög.
-  const { setCustomerModelTier, resetNewBuildTier, isNewBuildTierReady } = useNewBuildDefaultTier({
+  const { setCustomerModelTier, resetNewBuildTier, isNewBuildTierReady, customerModelTier } = useNewBuildDefaultTier({
     chatId,
     templateId,
     buildMethod,
@@ -565,6 +565,7 @@ export function useBuilderPageController(workspaceRouter?: ReturnType<typeof use
       appProjectId: state.appProjectId,
       linkedProjectId: state.externalProjectId,
       selectedModelTier: state.selectedModelTier,
+      customerModelTier,
       isModelTierReady,
       enableImageGenerations: effectiveImageGenerations,
       imageGenerationPreference: state.enableImageGenerations,
@@ -648,6 +649,7 @@ export function useBuilderPageController(workspaceRouter?: ReturnType<typeof use
     promptAssistModel: state.promptAssistModel,
     themeColors: state.themeColors,
     selectedModelTier: state.selectedModelTier,
+    customerModelTier,
     enableImageGenerations: effectiveImageGenerations,
     imageGenerationPreference: state.enableImageGenerations,
     enableImageMaterialization: derived.mediaEnabled,
@@ -1037,6 +1039,8 @@ export function useBuilderPageController(workspaceRouter?: ReturnType<typeof use
     // Setters the shell needs for onChange handlers. The tier slider is the
     // customer's own choice, which the new-build default never overrides (H19).
     setSelectedModelTier: setCustomerModelTier,
+    /** SM-144: the composer's draft keeps the level only when the customer chose it. */
+    customerModelTier,
     setPromptAssistDeep: state.setPromptAssistDeep,
     setCustomInstructions: state.setCustomInstructions,
     setApplyInstructionsOnce: state.setApplyInstructionsOnce,
