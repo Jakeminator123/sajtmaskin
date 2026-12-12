@@ -410,6 +410,8 @@ export function buildInitBuildChoicesInstructions(choices: InitBuildChoices): st
 
 let currentInitBuildChoices: InitBuildChoices = DEFAULT_INIT_BUILD_CHOICES;
 let customerChangedInitBuildChoices = false;
+/** Set when the customer's own saved draft restored the choices on this page (SM-144). */
+let draftRestoredInitBuildChoices = false;
 
 export const storedInitBuildChoicesSchema = z.object({
   buildTarget: z.enum(["auto", "website", "app"]),
@@ -448,6 +450,19 @@ export function setCurrentInitBuildChoices(choices: InitBuildChoices, options?: 
 export function resetInitBuildChoices(): void {
   setCurrentInitBuildChoices(DEFAULT_INIT_BUILD_CHOICES, { source: "hydration" });
   customerChangedInitBuildChoices = false;
+  draftRestoredInitBuildChoices = false;
+}
+
+/**
+ * The mail link's guided order hydrates its saved choices, unless the
+ * customer's own draft already restored theirs after a reload or login
+ * (SM-144): those started from the guided ones and add what the customer
+ * changed. Returns whether the guided choices were applied.
+ */
+export function hydrateGuidedInitBuildChoices(choices: InitBuildChoices): boolean {
+  if (draftRestoredInitBuildChoices) return false;
+  setCurrentInitBuildChoices(choices, { source: "hydration" });
+  return true;
 }
 
 /**
@@ -472,5 +487,6 @@ export function restoreSubmittedInitBuildChoices(
   const parsed = storedInitBuildChoicesSchema.safeParse(value);
   if (!parsed.success) return false;
   setCurrentInitBuildChoices(parsed.data, options?.asCustomerChoice ? undefined : { source: "hydration" });
+  if (options?.asCustomerChoice) draftRestoredInitBuildChoices = true;
   return true;
 }

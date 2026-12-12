@@ -181,6 +181,59 @@ describe("ChatInterface draft retention", () => {
       });
     });
 
+    // Review of #2213, finding 3: the sent text is still in the box until the
+    // chat id arrives, and a draft of it would be ready to send a second time.
+    it("leaves no sendable draft when the page is reloaded while the first order is being sent", async () => {
+      window.history.replaceState({}, "", "/builder?project=proj_1");
+      setCurrentInitBuildChoices(CHOSEN);
+      const onCreateChat = vi.fn(() => new Promise<boolean>(() => {}));
+      render(<ChatInterface chatId={null} customerModelTier="pro" onCreateChat={onCreateChat} />);
+      fireEvent.change(screen.getByLabelText("Beskriv vad du vill bygga"), { target: { value: "Bygg en frisörsajt" } });
+      fireEvent.click(screen.getByRole("button", { name: "Skicka" }));
+      await waitFor(() => expect(onCreateChat).toHaveBeenCalledTimes(1));
+      act(() => { window.dispatchEvent(new Event("pagehide")); });
+      expect(readPendingBuilderDraft()).toBeNull();
+    });
+
+    it("leaves no sendable draft while the first order's brief is being prepared", () => {
+      window.history.replaceState({}, "", "/builder?project=proj_1");
+      render(<ChatInterface chatId={null} isPreparingPrompt />);
+      fireEvent.change(screen.getByLabelText("Beskriv vad du vill bygga"), { target: { value: "Bygg en frisörsajt" } });
+      act(() => { window.dispatchEvent(new Event("pagehide")); });
+      expect(readPendingBuilderDraft()).toBeNull();
+    });
+
+    // Finding 6: the login or credits gate saved the order as sent, Figma link included.
+    it("keeps the gate's draft with its Figma link when the page then leaves for Google", () => {
+      window.history.replaceState({}, "", "/builder?project=proj_1");
+      render(<ChatInterface chatId={null} customerModelTier="pro" />);
+      fireEvent.change(screen.getByLabelText("Beskriv vad du vill bygga"), { target: { value: "Bygg en frisörsajt" } });
+      const sent = "Bygg en frisörsajt\n\nFigma: https://www.figma.com/design/abc";
+      savePendingBuilderDraft({ text: sent, returnTo: "/builder?project=proj_1", attachmentUrls: ["https://cdn.example.org/logo.png"] });
+      setCurrentInitBuildChoices(CHOSEN);
+      act(() => { window.dispatchEvent(new Event("pagehide")); });
+      expect(readPendingBuilderDraft()).toMatchObject({
+        text: sent, attachmentUrls: ["https://cdn.example.org/logo.png"],
+        initBuildChoices: { pageCount: 3 }, modelTier: "pro",
+      });
+    });
+
+    // Finding 5: an emptied box must not bring back the page's own older draft.
+    it("withdraws this page's own draft when the box is emptied, and leaves other drafts alone", () => {
+      window.history.replaceState({}, "", "/builder?project=proj_1");
+      const first = render(<ChatInterface chatId={null} />);
+      savePendingBuilderDraft({ text: "Bygg en frisörsajt", returnTo: "/builder?project=proj_1" });
+      act(() => { window.dispatchEvent(new Event("pagehide")); });
+      expect(readPendingBuilderDraft()).toBeNull();
+      first.unmount();
+
+      // A draft for another page, saved before this one loaded, is not ours to drop.
+      savePendingBuilderDraft({ text: "Bygg en bageri-sajt", returnTo: "/builder?project=proj_2", now: Date.now() - 60_000 });
+      render(<ChatInterface chatId={null} />);
+      act(() => { window.dispatchEvent(new Event("pagehide")); });
+      expect(readPendingBuilderDraft()).toMatchObject({ text: "Bygg en bageri-sajt" });
+    });
+
     it("saves nothing on leaving an existing chat or an empty composer", () => {
       window.history.replaceState({}, "", "/builder?project=proj_1&chatId=chat_1");
       const existing = render(<ChatInterface chatId="chat_1" />);

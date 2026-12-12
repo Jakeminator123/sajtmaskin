@@ -115,9 +115,11 @@ import {
   type InspectCaptureEventDetail,
 } from "@/lib/builder/inspect-events";
 import {
+  clearPendingBuilderDraft,
   consumeMatchingPendingBuilderDraft,
   currentBuilderReturnTo,
   pendingInitDraftChoices,
+  readPendingBuilderDraft,
   savePendingBuilderDraft,
   serializeAttachmentUrls,
 } from "@/lib/builder/pending-builder-draft";
@@ -585,8 +587,11 @@ export function ChatInterface({
   }, [chatId, initialPrompt, input, auditHandoff]);
 
   // SM-144: the newest values for the restore below and the save on leaving.
-  const draftContextRef = useRef({ chatId, files, customerModelTier, onSelectedModelTierChange });
-  draftContextRef.current = { chatId, files, customerModelTier, onSelectedModelTierChange };
+  // `sendInFlight`: from the click until the order is accepted or turned away;
+  // the box still holds the sent text, which must not come back as a draft.
+  const sendInFlight = isSending || Boolean(isPreparingPrompt);
+  const draftContextRef = useRef({ chatId, files, customerModelTier, onSelectedModelTierChange, sendInFlight });
+  draftContextRef.current = { chatId, files, customerModelTier, onSelectedModelTierChange, sendInFlight };
 
   useEffect(() => {
     if (restoredOauthDraftRef.current) return;
@@ -623,11 +628,34 @@ export function ChatInterface({
   // only refills the composer and never sends anything by itself.
   useEffect(() => {
     if (typeof window === "undefined") return;
+    const pageLoadedAt = Date.now();
     const saveOnLeave = () => {
-      const { chatId: currentChatId, files: currentFiles, customerModelTier: tier } = draftContextRef.current;
-      if (currentChatId || !latestInput.current.trim()) return;
+      const { chatId: currentChatId, files: currentFiles, customerModelTier: tier, sendInFlight } =
+        draftContextRef.current;
+      // A sent order is not a draft: its receipt (`build-request.ts`) owns the
+      // reconnect, and its text in the box would be ready to send twice.
+      if (currentChatId || sendInFlight) return;
+      const text = latestInput.current.trim();
+      // A draft this page wrote at the login or credits gate: the order as
+      // sent, with its Figma link and blocks. Keep it, with today's choices.
+      const existing = readPendingBuilderDraft();
+      const gateDraft = existing && existing.savedAt >= pageLoadedAt ? existing : null;
+      if (!text) {
+        // An emptied box withdraws this page's own draft.
+        if (gateDraft) clearPendingBuilderDraft();
+        return;
+      }
+      if (gateDraft?.text.includes(text)) {
+        savePendingBuilderDraft({
+          text: gateDraft.text,
+          returnTo: gateDraft.returnTo,
+          attachmentUrls: gateDraft.attachmentUrls,
+          ...pendingInitDraftChoices(tier),
+        });
+        return;
+      }
       savePendingBuilderDraft({
-        text: latestInput.current,
+        text,
         attachmentUrls: serializeAttachmentUrls(currentFiles.filter((file) => file.status === "success")),
         ...pendingInitDraftChoices(tier),
       });
