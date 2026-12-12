@@ -108,31 +108,37 @@ export function syncNavItemsFromRoutePlan(params: {
 
 /**
  * Technical pages are reached through a form, a footer notice, a login flow
- * or the shop, never as a main menu item (F14). Matched on word parts of the
- * last segment, so `/allmanna-villkor`, `/dataskyddspolicy` and
- * `/orderbekraftelse` count as well as `/villkor`.
+ * or the shop, never as a main menu item (F14). Two lists:
+ *
+ *  - parts that may sit inside a compound, so `/allmanna-villkor`,
+ *    `/dataskyddspolicy` and `/orderbekraftelse` count as well as `/villkor`;
+ *  - words that must be whole hyphen-separated words of the slug, because
+ *    they also start ordinary words: `/mitt-konto` is technical, but
+ *    `/kontor`, `/om-kontoret`, `/administration`, `/kassasystem`,
+ *    `/profilklader`, `/registervard` and `/research` are not.
  */
-const TECHNICAL_ROUTE_PARTS: readonly string[] = [
-  "tack", "thanks", "thank-you", "bekraftelse", "bekräftelse", "confirmation",
-  "404", "not-found", "500", "error",
-  "villkor", "terms", "policy", "integritet", "privacy", "dataskydd",
-  "personuppgift", "cookie", "gdpr", "legal",
-  "logga-in", "logga-ut", "login", "logout", "signin", "sign-in", "signout",
-  "sign-out", "signup", "sign-up", "registrera", "register", "losenord",
-  "lösenord", "password", "unsubscribe", "avregistrera", "avsluta-prenumeration",
-  "konto", "account", "min-sida", "mina-sidor", "profil", "profile", "admin",
-  "dashboard", "settings", "installningar", "inställningar", "cart", "varukorg",
-  "kassa", "checkout", "sok", "sök", "search",
+const TECHNICAL_COMPOUND_PARTS: readonly string[] = [
+  "bekraftelse", "bekräftelse", "confirmation",
+  "villkor", "policy", "integritet", "privacy", "dataskydd", "personuppgift",
+  "logga-in", "logga-ut", "losenord", "lösenord", "password",
+  "unsubscribe", "avregistrera", "avsluta-prenumeration",
+  "varukorg", "checkout", "installningar", "inställningar",
+];
+const TECHNICAL_WHOLE_WORDS: readonly string[] = [
+  "tack", "thanks", "thank-you", "404", "not-found", "500", "error",
+  "terms", "cookie", "cookies", "gdpr", "legal",
+  "login", "logout", "signin", "sign-in", "signout", "sign-out", "signup", "sign-up",
+  "registrera", "register", "konto", "account", "min-sida", "mina-sidor",
+  "profil", "profile", "admin", "dashboard", "settings",
+  "cart", "kassa", "sok", "sök", "search",
 ];
 
 function isTechnicalSegment(segment: string): boolean {
   const lower = segment.toLowerCase();
-  return TECHNICAL_ROUTE_PARTS.some((part) =>
-    // Short parts must be whole words of the slug (`/sok`, not `/sokrates`);
-    // longer ones may sit inside a compound (`dataskyddspolicy`).
-    part.length <= 4
-      ? lower.split("-").includes(part) || lower === part
-      : lower.includes(part),
+  const padded = `-${lower}-`;
+  return (
+    TECHNICAL_COMPOUND_PARTS.some((part) => lower.includes(part)) ||
+    TECHNICAL_WHOLE_WORDS.some((word) => padded.includes(`-${word}-`))
   );
 }
 
@@ -203,8 +209,13 @@ function linkUnlinkedPlannedPages(
     const index = files.findIndex((file) => isNavSurfacePath(file.path, [surface]));
     if (index === -1) continue;
     const target = files[index]!;
-    if (!isImportedByAnotherFile(target.path, files)) continue;
-    const next = appendMenuItems(target.content, additions);
+    const importers = filesImporting(target.path, files);
+    if (importers.length === 0) continue;
+    const next = appendMenuItems(
+      target.content,
+      additions,
+      importers.map((file) => file.content ?? ""),
+    );
     if (!next) continue;
     const nextFiles = files.slice();
     nextFiles[index] = { ...target, content: next };
@@ -216,16 +227,20 @@ function linkUnlinkedPlannedPages(
   return { files, changedPaths };
 }
 
-/** True when some other file imports `path` (alias, relative or bare module path). */
-function isImportedByAnotherFile(path: string, files: readonly CodeFile[]): boolean {
+/**
+ * The other files that import `path` (alias, relative or bare module path).
+ * Matched on the file name only (a known limit: two files with the same
+ * name in different folders are not told apart).
+ */
+function filesImporting(path: string, files: readonly CodeFile[]): CodeFile[] {
   const normalized = path.replace(/\\/g, "/");
   const moduleBase = normalized.replace(/\.(?:[cm]?[jt]sx?)$/, "").split("/").pop();
-  if (!moduleBase) return false;
+  if (!moduleBase) return [];
   const escaped = moduleBase.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
   const importRe = new RegExp(
     `(?:\\bfrom\\s*|\\bimport\\s*\\(\\s*|\\bimport\\s+)["'][^"']*\\/${escaped}(?:\\.(?:[cm]?[jt]sx?))?["']`,
   );
-  return files.some(
+  return files.filter(
     (file) => file.path.replace(/\\/g, "/") !== normalized && importRe.test(file.content ?? ""),
   );
 }
@@ -282,20 +297,69 @@ function splitObjectItems(body: string): string[] | null {
   return items;
 }
 
+const NOT_A_MENU_NAME_RE = /social|share|follow|lang|locale/i;
+
+function isInternalMenuHref(href: string): boolean {
+  const trimmed = href.trim();
+  return trimmed.startsWith("#") || (trimmed.startsWith("/") && !trimmed.startsWith("//"));
+}
+
+/**
+ * True when some `typeof <name>` use could require every href (or text) of
+ * the array: anything but `(typeof <name>)[number]["<field>"]` written
+ * directly as a property or parameter annotation (`current: (typeof
+ * links)[number]["href"]`), whose union only widens. A type alias, a
+ * `Record<…>`, `keyof` or a mapped type counts as unsafe.
+ */
+function hasUnsafeTypeofUse(name: string, contents: readonly string[]): boolean {
+  const escaped = name.replace(/\$/g, "\\$");
+  const anyUse = new RegExp(`\\btypeof\\s+${escaped}\\b`, "g");
+  const safeUse = new RegExp(
+    `:\\s*\\(\\s*typeof\\s+${escaped}\\s*\\)\\s*\\[\\s*number\\s*\\]\\s*\\[\\s*["'](?:href|label|name|title)["']\\s*\\]\\s*[;,})]`,
+    "y",
+  );
+  for (const text of contents) {
+    anyUse.lastIndex = 0;
+    let use: RegExpExecArray | null;
+    while ((use = anyUse.exec(text)) !== null) {
+      // Back up over `(` and spaces to the `:` that should start the annotation.
+      const before = text.slice(0, use.index);
+      const colon = before.search(/:\s*\(\s*$/);
+      if (colon === -1) return true;
+      safeUse.lastIndex = colon;
+      if (!safeUse.test(text)) return true;
+    }
+  }
+  return false;
+}
+
 /**
  * F14: appends menu items to the one array the header renders as its menu.
  * Known forms: any array name used as `<name>.map(` in the file, items of
  * exactly `{ label|name|title, href }` with string literals, optionally
- * followed by `as const` or `satisfies …`, or a type annotation. The text of
- * a route that already has an item with the same text (an anchor such as
- * `Om oss → /#om`) is not added again. Any other form returns null and
- * leaves the file as it is.
+ * followed by `as const` or `satisfies …`, or a type annotation. The array
+ * must hold at least one internal link (`/…` or `#…`) and not be named like
+ * a social or language list; an `as const` array whose hrefs a type must
+ * cover is left alone (`hasUnsafeTypeofUse`). The text of a route that
+ * already has an item with the same text (an anchor such as `Om oss → /#om`)
+ * is not added again. Any other form returns null and leaves the file as it
+ * is.
  */
 function appendMenuItems(
   content: string,
   additions: Array<{ path: string; label: string }>,
+  /** Contents of the other files that import this one (their `typeof` uses count too). */
+  importerContents: readonly string[] = [],
 ): string | null {
-  type Candidate = { open: number; end: number; indent: string; items: MenuItem[]; rawItems: string[] };
+  type Candidate = {
+    name: string;
+    open: number;
+    end: number;
+    indent: string;
+    items: MenuItem[];
+    rawItems: string[];
+    asConst: boolean;
+  };
   const candidates: Candidate[] = [];
   const head = new RegExp(MENU_ARRAY_HEAD_RE.source, "g");
   let match: RegExpExecArray | null;
@@ -306,24 +370,34 @@ function appendMenuItems(
     const extracted = extractArrayBody(content, open);
     if (!extracted) continue;
     const rawItems = splitObjectItems(extracted.body);
-    if (!rawItems) continue;
-    if (rawItems.length === 0) {
-      // An emptied scaffold `navItems` (the plan filter above) keeps its form.
-      if (name !== "navItems") continue;
-      candidates.push({ open, end: extracted.end, indent: match[1] ?? "", items: [], rawItems });
-      continue;
-    }
+    if (!rawItems || rawItems.length === 0) continue;
     const items = rawItems.map(parseMenuItem);
     if (items.some((item) => item === null)) continue;
     const parsed = items as MenuItem[];
     const first = parsed[0]!;
     if (parsed.some((item) => item.textKey !== first.textKey || item.textFirst !== first.textFirst)) continue;
-    candidates.push({ open, end: extracted.end, indent: match[1] ?? "", items: parsed, rawItems });
+    candidates.push({
+      name,
+      open,
+      end: extracted.end,
+      indent: match[1] ?? "",
+      items: parsed,
+      rawItems,
+      asConst: /^\s*as\s+const\b/.test(content.slice(extracted.end + 1)),
+    });
   }
   // Exactly one menu array, or nothing: two candidates means we cannot tell
   // the menu from, say, a social-links list.
   if (candidates.length !== 1) return null;
   const menu = candidates[0]!;
+  // A list of social links or languages is not the site menu, even when it
+  // is the only array: it has no internal link, or its name says so.
+  if (NOT_A_MENU_NAME_RE.test(menu.name)) return null;
+  if (!menu.items.some((item) => isInternalMenuHref(item.href))) return null;
+  // `as const` makes the hrefs a type. A table that must cover every href
+  // (`Record<(typeof links)[number]["href"], …>`) breaks on a new one, so
+  // only a plain prop or parameter annotation of that union is accepted.
+  if (menu.asConst && hasUnsafeTypeofUse(menu.name, [content, ...importerContents])) return null;
   const existingTexts = new Set(menu.items.map((item) => normalizeMenuText(item.text)));
   const toAdd = additions.filter((route) => {
     const key = normalizeMenuText(route.label);

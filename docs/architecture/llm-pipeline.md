@@ -177,7 +177,12 @@ menylänk för varje planerad sida på första nivån som har sin sidfil men sak
 länk i header, sidfot eller meny. Länken skrivs i scaffoldens `navSurface`-fil,
 och bara om en annan fil importerar den. Menyn ska vara en enda array som
 renderas med `.map(`, med poster av exakt `{ label|name|title, href }` som
-strängar, i valfri ordning och med eller utan `as const`/`satisfies`. Finns en
+strängar, i valfri ordning och med eller utan `as const`/`satisfies`. Menyn
+måste ha minst en intern länk och får inte heta som en lista med sociala
+länkar eller språk. En `as const`-meny vars sökvägar en typ måste täcka
+(`Record<(typeof links)[number]["href"], …>`, ett typalias eller `keyof`)
+lämnas, eftersom en ny sökväg skulle ge typfel. Unionen som prop godtas,
+eftersom den bara vidgas. Finns en
 post med samma text redan (till exempel ankaret `Om oss → /#om`) läggs ingen
 ny till. Menytexten är svensk: planens namn, vanliga engelska namn översatta,
 annars slugen som text. Dynamiska sidor, undersidor och tekniska sidor (tack,

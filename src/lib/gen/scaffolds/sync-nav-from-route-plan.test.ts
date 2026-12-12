@@ -454,6 +454,25 @@ describe("syncNavItemsFromRoutePlan — beställda sidor länkas (F14)", () => {
     }
   });
 
+  it("matches konto, admin, kassa, profil, register, search and cookies only as whole words", () => {
+    for (const path of [
+      "/kontor",
+      "/om-kontoret",
+      "/kontorsstadning",
+      "/administration",
+      "/ekonomiadministration",
+      "/kassasystem",
+      "/profilklader",
+      "/registervard",
+      "/research",
+    ]) {
+      expect(isPublicInformationRoute(path), path).toBe(true);
+    }
+    for (const path of ["/konto", "/mitt-konto", "/admin", "/kassa", "/profil", "/register", "/search", "/sok", "/cookies"]) {
+      expect(isPublicInformationRoute(path), path).toBe(false);
+    }
+  });
+
   it("writes Swedish menu text: plan name translated, else a readable slug", () => {
     expect(menuLabelForRoute("/contact", "Contact")).toBe("Kontakt");
     expect(menuLabelForRoute("/pricing", "Pricing")).toBe("Priser");
@@ -614,6 +633,64 @@ describe("syncNavItemsFromRoutePlan — beställda sidor länkas (F14)", () => {
       expect(result.changedPaths, header).toEqual([]);
       expect(result.files[0]!.content).toBe(header);
     }
+  });
+
+  it("leaves a list of social links or languages alone, even as the only array", () => {
+    const social = `import Link from "next/link";\nconst socialLinks = [\n  { label: "Instagram", href: "https://instagram.com/x" },\n];\nexport function SiteHeader() { return <header><nav><Link href="/">Hem</Link></nav>{socialLinks.map((s) => <a key={s.href} href={s.href}>{s.label}</a>)}</header>; }`;
+    const languages = `const languages = [\n  { label: "EN", href: "/en" },\n  { label: "SV", href: "/" },\n];\nexport function SiteHeader() { return <header><a href="/">Hem</a>{languages.map((l) => <a key={l.href} href={l.href}>{l.label}</a>)}</header>; }`;
+    // No name hint, but not a single internal link either.
+    const external = `const items = [\n  { label: "Facebook", href: "https://facebook.com/x" },\n];\nexport function SiteHeader() { return <header>{items.map((s) => <a key={s.href} href={s.href}>{s.label}</a>)}</header>; }`;
+    for (const header of [social, languages, external]) {
+      const result = syncNavItemsFromRoutePlan({
+        files: [file("components/site-header.tsx", header), LAYOUT, page("/"), page("/om-oss")],
+        routePlan: planOf([["/", "Hem"], ["/om-oss", "Om oss"]]),
+        scaffold: HEADER_SURFACE,
+      });
+      expect(result.changedPaths, header).toEqual([]);
+      expect(result.files[0]!.content).toBe(header);
+    }
+  });
+
+  it("leaves an `as const` menu alone when a type must cover every href", () => {
+    const plan = planOf([["/", "Hem"], ["/besok", "Besök"], ["/om-oss", "Om oss"]]);
+    const pages = [page("/"), page("/besok"), page("/om-oss")];
+    const menu = `const links = [\n  { label: "Hem", href: "/" },\n  { label: "Besök", href: "/besok" },\n] as const;\n`;
+    const render = `export function SiteHeader() { return <nav>{links.map((l) => <a key={l.href} href={l.href}>{l.label}</a>)}</nav>; }\n`;
+    const unsafe = [
+      // Reviewer's case: an exhaustive table keyed on the hrefs (TS2741 on a new one).
+      `${menu}type Href = (typeof links)[number]["href"];\nconst icons: Record<Href, string> = { "/": "home", "/besok": "pin" };\n${render}`,
+      `${menu}const icons: Record<(typeof links)[number]["href"], string> = { "/": "home", "/besok": "pin" };\n${render}`,
+      `${menu}type Keys = keyof typeof links;\n${render}`,
+    ];
+    for (const header of unsafe) {
+      const result = syncNavItemsFromRoutePlan({
+        files: [file("components/site-header.tsx", header), LAYOUT, ...pages],
+        routePlan: plan,
+        scaffold: HEADER_SURFACE,
+      });
+      expect(result.changedPaths, header).toEqual([]);
+    }
+    // A `typeof` table in a file that imports the header counts too.
+    const exported = `export ${menu}${render}`;
+    const importer = file(
+      "app/page.tsx",
+      `import { links, SiteHeader } from "@/components/site-header";\nconst icons: Record<(typeof links)[number]["href"], string> = { "/": "h", "/besok": "b" };\nexport default function Page() { return <SiteHeader />; }`,
+    );
+    const viaImporter = syncNavItemsFromRoutePlan({
+      files: [file("components/site-header.tsx", exported), importer, page("/besok"), page("/om-oss")],
+      routePlan: plan,
+      scaffold: HEADER_SURFACE,
+    });
+    expect(viaImporter.changedPaths).toEqual([]);
+    // The union as a prop annotation only widens (Linje's `current`): allowed.
+    const prop = `${menu}export function SiteHeader({ current }: { current: (typeof links)[number]["href"] }) { return <nav>{links.map((l) => <a key={l.href} href={l.href} aria-current={current === l.href ? "page" : undefined}>{l.label}</a>)}</nav>; }\n`;
+    const allowed = syncNavItemsFromRoutePlan({
+      files: [file("components/site-header.tsx", prop), LAYOUT, ...pages],
+      routePlan: plan,
+      scaffold: HEADER_SURFACE,
+    });
+    expect(allowed.changedPaths).toEqual(["components/site-header.tsx"]);
+    expect(allowed.files[0]!.content).toContain(`{ label: "Om oss", href: "/om-oss" },\n] as const;`);
   });
 
   /**
