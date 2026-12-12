@@ -13,6 +13,7 @@ const mocks = vi.hoisted(() => ({
   lookupProject: vi.fn(),
   latestVersion: vi.fn(),
   buildContext: vi.fn(),
+  registerAddress: vi.fn(),
   validateMessages: vi.fn(),
   routingIntent: vi.fn(() => "general"),
   modelRoute: vi.fn((): { lane: string; model: string; agentId?: string; reason?: string } => ({ lane: "primary", model: "test" })),
@@ -108,6 +109,7 @@ vi.mock("@/lib/openclaw/debug/owner-token", () => ({
   matchesOpenClawDebugToken: () => false,
 }));
 vi.mock("@/lib/db/services/debug-findings", () => ({ queryDebugFindings: vi.fn() }));
+vi.mock("@/lib/db/services/kostnadsfri-quick-start", () => ({ readCampaignRegisterAddress: mocks.registerAddress }));
 vi.mock("@/lib/tenant", () => ({
   getAppProjectByIdForRequest: mocks.lookupProject,
   getEngineChatByIdForRequest: mocks.lookupChat,
@@ -1110,6 +1112,62 @@ describe("Alinas kostnadsskydd (H04, ägarbeslut 2026-12-06)", () => {
       context: { chatId: "my-chat", page: "builder", draftVersion: false },
     })));
     expect(mocks.buildContext).toHaveBeenLastCalledWith(expect.objectContaining({ draftVersion: true }));
+  });
+
+  describe("registrets adress (ägarbeslut 2026-12-12)", () => {
+    const registered = { street: "Kistagången 12", postalCode: "164 40", city: "Kista" };
+    const campaignAccount = { id: "campaign-1", provider: "kostnadsfri" } as Awaited<ReturnType<typeof getCurrentUser>>;
+    const campaignVersion = { chat: { id: "my-chat", project_id: "proj-c" }, version: { id: "v1", files_revision: "a".repeat(32) } };
+    const turn = (extra: Record<string, unknown> = {}) => {
+      const messages = [{ role: "user", content: "Var ligger vi bäst till?" }];
+      mocks.validateMessages.mockReturnValueOnce({ ok: true, messages });
+      return POST(request(JSON.stringify({ messages, context: { chatId: "my-chat", page: "builder" }, ...extra })));
+    };
+
+    it("reads it on the server for the campaign account's owner-verified chat and hands it to the context", async () => {
+      vi.mocked(getCurrentUser).mockResolvedValueOnce(campaignAccount);
+      mocks.latestVersion.mockResolvedValueOnce(campaignVersion);
+      mocks.registerAddress.mockResolvedValueOnce(registered);
+      await turn();
+      expect(mocks.registerAddress).toHaveBeenCalledWith({ projectId: "proj-c", chatId: "my-chat", userId: "campaign-1" });
+      expect(mocks.buildContext).toHaveBeenLastCalledWith(expect.objectContaining({ registerAddress: registered }));
+    });
+
+    it("makes no read for an ordinary account, an unowned chat or the voice track, and never takes the client's address", async () => {
+      // An ordinary signed-in account: no extra query on its turns.
+      mocks.latestVersion.mockResolvedValueOnce(campaignVersion);
+      await turn({ context: { chatId: "my-chat", page: "builder", registerAddress: registered, streetAddress: "Kistagången 12" } });
+      expect(mocks.buildContext).toHaveBeenLastCalledWith(expect.objectContaining({ registerAddress: null }));
+
+      // The campaign account names a chat it does not own: the tenant check fails first.
+      vi.mocked(getCurrentUser).mockResolvedValueOnce(campaignAccount);
+      mocks.latestVersion.mockResolvedValueOnce(null);
+      await turn();
+      expect(mocks.buildContext).toHaveBeenLastCalledWith(expect.objectContaining({ registerAddress: null }));
+
+      // The voice track keeps a lasting session on the gateway.
+      mocks.studio.mockReturnValue(true);
+      mocks.admin.mockResolvedValue({ ok: true, user: campaignAccount });
+      mocks.lookupChat.mockResolvedValueOnce({ id: "my-chat", project_id: "proj-c" });
+      mocks.lookupProject.mockResolvedValueOnce({ name: "Kunduppdrag" });
+      vi.mocked(getCurrentUser).mockResolvedValueOnce(campaignAccount);
+      mocks.latestVersion.mockResolvedValueOnce(campaignVersion);
+      const calls = mocks.buildContext.mock.calls.length;
+      expect((await turn({ alinaVoice: true })).status).toBe(200);
+      expect(mocks.buildContext).toHaveBeenCalledTimes(calls + 1);
+      expect(mocks.buildContext).toHaveBeenLastCalledWith(expect.objectContaining({ registerAddress: null }));
+
+      expect(mocks.registerAddress).not.toHaveBeenCalled();
+    });
+
+    it("answers without the address when the read fails", async () => {
+      vi.mocked(getCurrentUser).mockResolvedValueOnce(campaignAccount);
+      mocks.latestVersion.mockResolvedValueOnce(campaignVersion);
+      mocks.registerAddress.mockRejectedValueOnce(new Error("db down"));
+      const response = await turn();
+      expect(response.status).toBe(200);
+      expect(mocks.buildContext).toHaveBeenLastCalledWith(expect.objectContaining({ registerAddress: null }));
+    });
   });
 
   it("H23: offers the whole small site only to a signed-in owner", async () => {
