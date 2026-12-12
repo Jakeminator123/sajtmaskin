@@ -21,7 +21,11 @@ import {
   savePendingBuilderDraft,
   serializeAttachmentUrls,
 } from "@/lib/builder/pending-builder-draft";
-import { BriefUsageReceiptError, isBuilderAuthRequiredError } from "@/lib/hooks/chat/helpers-errors";
+import {
+  BriefUsageReceiptError,
+  isBuilderAuthRequiredError,
+  ProjectLimitRefusalError,
+} from "@/lib/hooks/chat/helpers-errors";
 import { debugLog } from "@/lib/utils/debug";
 import { pendingInitialBuild } from "@/lib/hooks/chat/build-request";
 import { isImageRequestAttachment, isVideoRequestAttachment } from "@/lib/gen/request-metadata";
@@ -232,7 +236,7 @@ export function useBuilderPromptActions({
         pendingInstructionsOnceRef.current = false;
         return combined || null;
       } catch (error) {
-        if (error instanceof BriefUsageReceiptError) {
+        if (error instanceof BriefUsageReceiptError || error instanceof ProjectLimitRefusalError) {
           pendingBriefRef.current = null;
           throw error;
         }
@@ -348,7 +352,10 @@ export function useBuilderPromptActions({
         created = await createNewChat(message, options, systemOverride);
         return created;
       } catch (error) {
-        if (error instanceof BriefUsageReceiptError) {
+        // SM-156: projekttaket nekade starten före briefen. Samma besked som
+        // byggstartens 403; `false` låter rutan behålla texten och byggvalen
+        // ligger kvar, eftersom inget bygge startade.
+        if (error instanceof BriefUsageReceiptError || error instanceof ProjectLimitRefusalError) {
           toast.error(error.message);
           return false;
         }

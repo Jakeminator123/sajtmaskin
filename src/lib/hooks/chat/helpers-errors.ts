@@ -83,6 +83,25 @@ export function isBuilderAuthRequiredError(error: unknown): error is BuilderAuth
 /** A paid preparation without a saved cost receipt must not silently trigger another paid fallback. */
 export class BriefUsageReceiptError extends Error {}
 
+/**
+ * Projekttakets avslag (`projectLimitResponseBody`): 403 med `limitReached`.
+ * Samma kropp från byggstarten, `/api/projects` och briefen (SM-156).
+ */
+export function isProjectLimitRefusal(
+  status: number,
+  errorData: Record<string, unknown> | null | undefined,
+): boolean {
+  return status === 403 && errorData?.limitReached === true;
+}
+
+/**
+ * SM-156: briefen nekades av projekttaket innan något modellanrop gjordes.
+ * Bygget startar inte; meddelandet är serverns besked, samma som byggstartens.
+ */
+export class ProjectLimitRefusalError extends Error {
+  override name = "ProjectLimitRefusalError";
+}
+
 const BRIEF_ROUTE_SESSION_ERROR = "unauthorized";
 
 function isErrorRecord(

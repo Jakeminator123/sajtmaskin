@@ -1,7 +1,7 @@
 import { act, renderHook, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { toast } from "sonner";
-import { BriefUsageReceiptError, BuilderAuthRequiredError } from "@/lib/hooks/chat/helpers-errors";
+import { BriefUsageReceiptError, BuilderAuthRequiredError, ProjectLimitRefusalError } from "@/lib/hooks/chat/helpers-errors";
 import { revokeOpenClawBuildConsent } from "@/lib/openclaw/openclaw-store";
 import { readPendingBuilderDraft } from "@/lib/builder/pending-builder-draft";
 import { useBuilderPromptActions } from "./useBuilderPromptActions";
@@ -115,6 +115,25 @@ describe("useBuilderPromptActions", () => {
     expect(args.generateDynamicInstructions).toHaveBeenCalledTimes(1);
     expect(args.createNewChat).not.toHaveBeenCalled();
     expect(args.pendingBriefRef.current).toBeNull();
+  });
+  it("SM-156: a project cap refusal before the brief shows the server's message, starts no build and keeps the text and Byggval", async () => {
+    const reason = "Du har nått maxgränsen för gratiskonton (8 projekt). Ta bort ett projekt eller uppgradera för att bygga fler.";
+    const original = getCurrentInitBuildChoices();
+    const args = makeArgs({
+      appProjectId: crypto.randomUUID(), isAuthReady: true, isAuthenticated: true,
+      generateDynamicInstructions: vi.fn(async () => { throw new ProjectLimitRefusalError(reason); }),
+    });
+    try {
+      setCurrentInitBuildChoices({ ...original, pageCount: 5 });
+      const { result } = renderHook(() => useBuilderPromptActions(args));
+      await act(async () => {
+        await expect(result.current.requestCreateChat("En sajt för Eriks Bygg")).resolves.toBe(false);
+      });
+      expect(toast.error).toHaveBeenCalledWith(reason);
+      expect(args.createNewChat).not.toHaveBeenCalled();
+      expect(args.pendingBriefRef.current).toBeNull();
+      expect(getCurrentInitBuildChoices().pageCount).toBe(5);
+    } finally { setCurrentInitBuildChoices(original); }
   });
 
   afterEach(() => {
