@@ -33,9 +33,11 @@ export interface StreamMeta {
  *
  * `infrastructureFault` marks our own network or database failing inside the
  * model call (undici's `fetch failed` on every attempt, a socket dropped in
- * the middle of the stream). It is not a provider fault and does not change
- * the charge; the engine stream reads it only to keep the turn out of the
- * campaign guard (granskningsfynd P1 på #2120).
+ * the middle of the stream). It is not a provider fault: a turn that saves no
+ * version is charged as before. The engine stream reads it to keep the turn
+ * out of the campaign guard (granskningsfynd P1 på #2120), and a version
+ * recovered after it is not charged and takes no free slot
+ * (`interruptedByOurFault`, ägarbeslut 2026-12-12).
  */
 function providerErrorPayload(
   err: unknown,

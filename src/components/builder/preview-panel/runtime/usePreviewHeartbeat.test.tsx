@@ -73,7 +73,8 @@ describe("usePreviewHeartbeat hibernation", () => {
           versionId: props.versionId ?? "v1",
           previewUrl: "https://preview.example.fly.dev/chat_1",
           activePreviewSessionId: "ps_shared",
-          activePreviewLifecycleToken: props.token ?? "life-old",
+          // An explicit `token: undefined` is session meta that is not hydrated.
+          activePreviewLifecycleToken: "token" in props ? props.token : "life-old",
           previewLifecycle: "live",
           isGenerating: props.isGenerating,
         }),
@@ -276,6 +277,55 @@ describe("usePreviewHeartbeat hibernation", () => {
       await vi.advanceTimersByTimeAsync(BEAT_MS * 2);
     });
     expect(postPreviewHeartbeat).toHaveBeenCalledTimes(5); // back to every 25 s
+  });
+
+  it("never stays parked in a visible tab, even when the session meta was briefly missing", async () => {
+    const { rerender } = renderPreview();
+    await flush();
+
+    await act(async () => {
+      setVisibility("hidden");
+      await vi.advanceTimersByTimeAsync(HIDDEN_DELAY_MS);
+    });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(HOUR_MS);
+    });
+    expect(postPreviewHibernate).toHaveBeenCalledOnce();
+
+    // The meta is undefined while the tab becomes visible, then comes back
+    // with the same chat, version, session and token.
+    rerender({ token: undefined });
+    await act(async () => {
+      setVisibility("visible");
+    });
+    rerender({ token: "life-old" });
+    await flush();
+    const beatsAfterReturn = postPreviewHeartbeat.mock.calls.length;
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(BEAT_MS * 2);
+    });
+    expect(postPreviewHeartbeat).toHaveBeenCalledTimes(beatsAfterReturn + 2);
+  });
+
+  it("gives a new preview identity its first beat after 25 s even after a 503/429 streak", async () => {
+    postPreviewHeartbeat
+      .mockResolvedValueOnce({ status: 503, data: { ok: false, reason: "session_store_unavailable" } })
+      .mockResolvedValueOnce({ status: 429, data: null });
+    const { rerender } = renderPreview();
+    await flush();
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(BEAT_MS * 3);
+    });
+    expect(postPreviewHeartbeat).toHaveBeenCalledTimes(2); // 503 at 25 s, 429 at 75 s
+
+    rerender({ versionId: "v2", token: "life-new" });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(BEAT_MS);
+    });
+    expect(postPreviewHeartbeat).toHaveBeenCalledTimes(3);
+    expect(postPreviewHeartbeat).toHaveBeenLastCalledWith(expect.objectContaining({ versionId: "v2" }));
   });
 
   it("clears every timer on unmount", async () => {

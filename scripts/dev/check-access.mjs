@@ -26,6 +26,7 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parse } from "dotenv";
 import { checkDbEnvTarget, loadDbTargets, resolveConfiguredDbUrl } from "../db/check-db-env-target.mjs";
+import { CONNECTION_KEYS } from "../db/db-target-guard.mjs";
 
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
 const IS_WINDOWS = process.platform === "win32";
@@ -37,8 +38,12 @@ const MIGRATION_CHECK = "scripts/db/check-migrations-applied.mjs";
 /**
  * Kör ett kommando utan att visa dess utdata; svarar med exitkod och stdout.
  * `missing` betyder att programmet inte finns, `timedOut` att tidsgränsen gick ut.
+ * Utan `env` ärver barnet processens miljö.
+ * @param {string} command
+ * @param {string[]} args
+ * @param {{ cwd?: string, shell?: boolean, timeoutMs?: number, env?: NodeJS.ProcessEnv }} [options]
  */
-export function run(command, args, { cwd = REPO_ROOT, shell = false, timeoutMs = TIMEOUT_MS } = {}) {
+export function run(command, args, { cwd = REPO_ROOT, shell = false, timeoutMs = TIMEOUT_MS, env } = {}) {
   return new Promise((done) => {
     let stdout = "";
     let settled = false;
@@ -51,7 +56,7 @@ export function run(command, args, { cwd = REPO_ROOT, shell = false, timeoutMs =
     };
     let child;
     try {
-      const options = { cwd, shell, windowsHide: true, stdio: ["ignore", "pipe", "ignore"] };
+      const options = { cwd, shell, env, windowsHide: true, stdio: ["ignore", "pipe", "ignore"] };
       // Med skal skickas en färdig rad: argumentlista ihop med skal ger en Node-varning.
       // Raderna här är konstanter, aldrig indata.
       child = shell ? spawn([command, ...args].join(" "), options) : spawn(command, args, options);
@@ -115,6 +120,18 @@ export function envFileTarget(filePath, expect, targets = loadDbTargets()) {
   return checkDbEnvTarget({ expect, urlValue: url.value, targets }).ok ? "ok" : "wrong";
 }
 
+/**
+ * Miljön för databaskollen, utan databasadresser. `--env` skriver bara över
+ * nycklar som finns i filen: har filen bara `POSTGRES_URL_NON_POOLING` och
+ * skalet en egen `POSTGRES_URL` skulle barnet annars ansluta till skalets
+ * adress, fast filen godkändes. Windows skiljer inte på stora och små bokstäver
+ * i nyckelnamn, så jämförelsen gör det inte heller.
+ */
+export function envWithoutDbUrls(env = process.env) {
+  const keys = new Set(CONNECTION_KEYS);
+  return Object.fromEntries(Object.entries(env).filter(([key]) => !keys.has(key.toUpperCase())));
+}
+
 /** Databas: tolkar JSON-raden från `check-migrations-applied.mjs --json`. */
 export function dbResult(name, result, fix) {
   if (result.timedOut) return { name, ok: false, note: "inget svar inom tidsgränsen", fix };
@@ -170,10 +187,11 @@ async function dbRow(name, envFile, expect, fix, { root, exec, targets, worktree
       fix: `npm run db:check-target -- --expect=${expect}`,
     };
   }
-  // `--env` gör att filen vinner över en adress som råkar ligga i skalet.
+  // `--env` läser filen, och barnet får ingen adress ur skalet: bara filen som
+  // kontrollerades ovan kan avgöra vilken databas som öppnas.
   const args = [MIGRATION_CHECK, `--env=${envFile}`, "--json"];
   if (expect === "prod") args.push("--allow-insecure-ssl");
-  return dbResult(name, await exec(process.execPath, args, { cwd: root }), fix);
+  return dbResult(name, await exec(process.execPath, args, { cwd: root, env: envWithoutDbUrls() }), fix);
 }
 
 export async function collect({ root = REPO_ROOT, exec = run, targets = loadDbTargets() } = {}) {

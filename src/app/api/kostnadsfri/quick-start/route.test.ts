@@ -52,6 +52,15 @@ describe("POST /api/kostnadsfri/quick-start", () => {
     expect(api.consume).toHaveBeenCalledWith(expect.objectContaining({ ...body, user, userAgent: "vitest" }));
   });
 
+  it("trades the start for real on a plain request: checkOnly is false, never missing", async () => {
+    api.consume.mockResolvedValue({ status: "started", prompt: "Bygg vidare", modelTier: "premium", baseVersionId: "v1", httpStatus: 200 });
+    await send();
+    expect(api.consume).toHaveBeenCalledTimes(1);
+    const [args] = api.consume.mock.calls[0] as [Record<string, unknown>];
+    expect(args).toHaveProperty("checkOnly", false);
+    expect(args).toEqual({ ...body, checkOnly: false, user, sessionId: undefined, userAgent: "vitest" });
+  });
+
   it.each([
     [{ status: "capped", reason: "daily_cap", message: "Senare" }, 200],
     [{ status: "unavailable", reason: "not_found", message: "Saknas" }, 404],

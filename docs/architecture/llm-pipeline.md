@@ -390,10 +390,12 @@ import, kampanjprojekt och Extra hög tar ingen plats, och ett bygge utan
 färdig version förbrukar inget. En gratisversion förblir gratis vid
 idempotent/sen usage. En version som återställts efter att vår leverantör
 eller infrastruktur bröt strömmen (`interruptedByOurFault`, ägarbeslut
-2026-12-12) tar ingen plats och avräknas till 0 credits med status
-`stream_interrupted_unbilled`, även vid sen usage; leverantörskostnaden står
-kvar på raden. Avbryt, en klient som lämnar, ett avklippt svar och ett okänt
-fel debiterar den återställda versionen som förut. Ett 402-svar i byggaren öppnar modalen med «Köp credits»
+2026-12-12) tar ingen plats och avräknas till 0 credits, även vid sen usage,
+med status `stream_interrupted_unbilled` när priset är komplett;
+leverantörskostnaden står kvar på raden. Avbryt, en klient som lämnar ett
+bygge som inte körs klart, ett avklippt svar och ett okänt fel debiterar den
+återställda versionen som förut. Ett bygge som fortsätter utan klienten och
+där vårt fel sedan bryter strömmen omfattas av undantaget. Ett 402-svar i byggaren öppnar modalen med «Köp credits»
 och sparar kundens text. Testkonton får kostnadsspår utan credit-drag. Saknat usage/pris innebär
 avstämningsbehov utan reservdrag, oberoende av gratisrättigheten. Informations-
 API:t (`/api/credits/check`) svarar med grindens beslut (`evaluateCredits`) och

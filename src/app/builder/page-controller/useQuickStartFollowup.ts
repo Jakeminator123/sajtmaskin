@@ -355,6 +355,9 @@ export function useQuickStartFollowup({
 
     sentRef.current = true;
     if (prompt === null) {
+      // Same gate as the first consume, and as silent: a template or a prompt
+      // is another start the customer chose, and a signed-out visitor cannot
+      // trade the id. Nothing was consumed, so a reload still finds the start.
       if (isAuthenticated && !templateId && !promptParam?.trim()) void consumeRef.current(request);
       return;
     }

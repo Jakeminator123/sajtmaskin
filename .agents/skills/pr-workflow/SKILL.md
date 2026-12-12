@@ -184,6 +184,8 @@ sidor (`--dry-run` visar bara vad som skulle skickas).
 Mandat enligt `pr-merge.mdc` punkt 4 (stående för vanlig PR till `preview`
 efter gröna checks och MERGE från bug-koll eller oberoende review; annars
 uttryckligt): `gh pr merge --squash --match-head-commit <granskad head>`.
+Tidigast 3 min efter att PR:n skapades, och efter att Grokbottens fynd lästs
+och prövats (`pr-merge.mdc` punkt 6).
 
 Efter merge: kör först `npm run tidy` och kräv att ytan rapporteras som `FRI`.
 Först då: `npm run worktree:remove -- <sökväg>`. Lämna huvudcheckouten på

@@ -188,8 +188,10 @@ av utan att ta någon av kontots kostnadsfria versioner.
 en version som återställts efter att vår leverantör eller infrastruktur bröt
 strömmen (ägarbeslut 2026-12-12). Flaggan skrivs bara när markören skapas,
 aldrig för en kampanjmarkör, tillsammans med `free_generation_eligible = false`.
-Varje settlement bevarar den och avräknar versionen till 0 credits med status
-`stream_interrupted_unbilled`; `provider_cost_*` och `billable_ore` står kvar.
+Varje settlement bevarar den och avräknar versionen till 0 credits. Status blir
+`stream_interrupted_unbilled` när priset är komplett; annars står den
+diagnostiska statusen kvar, fortfarande på 0 credits, så avstämningen körs.
+`provider_cost_*` och `billable_ore` står kvar.
 
 `generation_billings.usage_started_at` är en nullable, inklusiv nedre gräns
 för markerens debiterbara `llm_usage`. Normal finalize lämnar den `NULL` och

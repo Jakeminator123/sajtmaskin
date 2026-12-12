@@ -566,6 +566,24 @@ describe("useQuickStartFollowup", () => {
     expect(new URLSearchParams(window.location.search).get("quickStart")).toBe(QUICK_START_ID);
   });
 
+  it("hands a traded start back and offers a retry if the tier keeps changing back before the send", async () => {
+    const fetchMock = mockConsumeAndRelease();
+    const setSelectedModelTier = vi.fn();
+    const props = baseProps({ setSelectedModelTier });
+    const { rerender } = renderHook(useQuickStartFollowup, { initialProps: props });
+    // The consume left on Hög; the tier changed while it was in flight and keeps changing back.
+    const changed = { ...props, selectedModelTier: "max" as const };
+    rerender(changed);
+    await flush();
+    for (let i = 0; i < 5; i += 1) rerender({ ...changed });
+    await flush();
+
+    expect(setSelectedModelTier).toHaveBeenCalledTimes(3);
+    expect(props.sendMessage).not.toHaveBeenCalled();
+    await waitFor(() => expect(bodies(fetchMock).map((body) => body.action ?? "consume")).toEqual(["consume", "release"]));
+    await waitFor(() => expect(retryToast()?.label).toBe(QUICK_START_RETRY_LABEL));
+  });
+
   it("hands the start back quietly when the customer opened another chat first", async () => {
     const fetchMock = mockConsumeAndRelease();
     let ready = true;

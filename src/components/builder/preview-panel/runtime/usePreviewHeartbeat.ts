@@ -154,6 +154,24 @@ export function usePreviewHeartbeat(params: {
     sendHeartbeatRef.current = sendHeartbeat;
   }, [sendHeartbeat]);
 
+  // En flik som syns vilar aldrig. Lyssnaren hänger inte på sessionens meta:
+  // hibernationseffekten nedan saknar lyssnare medan metan inte är hydrerad,
+  // och en identitet som kommer tillbaka oförändrad skulle annars stå parkerad.
+  useEffect(() => {
+    const unparkWhenVisible = () => {
+      if (document.visibilityState !== "hidden") setParkedIdentity(null);
+    };
+    document.addEventListener("visibilitychange", unparkWhenVisible);
+    return () => document.removeEventListener("visibilitychange", unparkWhenVisible);
+  }, []);
+
+  // En ny identitet börjar med 25 s, inte med föregående sessions väntan
+  // efter 429/503.
+  useEffect(() => {
+    backoffStepRef.current = 0;
+    nextBeatAtRef.current = 0;
+  }, [identityKey]);
+
   const heartbeatRunning = parkedIdentity !== identityKey || isGenerating;
 
   useEffect(() => {
@@ -211,8 +229,8 @@ export function usePreviewHeartbeat(params: {
       if (document.visibilityState === "hidden") {
         armHiddenHibernateTimer();
       } else {
+        // Effekten ovan tar bort parkeringen.
         clearHiddenHibernateTimer();
-        setParkedIdentity(null);
         void sendHeartbeatRef.current();
       }
     };
