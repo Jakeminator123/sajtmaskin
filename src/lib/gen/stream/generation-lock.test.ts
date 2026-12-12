@@ -18,6 +18,7 @@ import {
   CHAT_GENERATION_LOCK_RENEW_MS,
   CHAT_GENERATION_LOCK_TTL_SECONDS,
   CHAT_WRITE_LOCK_TTL_SECONDS,
+  isChatGenerationLockHeld,
   USER_GENERATION_LOCK_TTL_SECONDS,
   bindChatGenerationLockToResponse,
   chatGenerationLockFailureResponse,
@@ -194,6 +195,22 @@ describe("chat generation lock", () => {
     expect(await withChatWriteLock("chat-redis-down", async () => "saved")).toEqual({
       status: "written", value: "saved",
     });
+  });
+
+  it("läser om chattens lås hålls utan att ta det; ett Redis-fel läses som hållet", async () => {
+    expect(await isChatGenerationLockHeld("chat-read")).toBe(false);
+    const holder = expectAcquired(await acquireChatGenerationLock("chat-read"));
+    expect(await isChatGenerationLockHeld("chat-read")).toBe(true);
+    expect(await isChatGenerationLockHeld("chat-other")).toBe(false);
+    await releaseChatGenerationLock(holder);
+    expect(await isChatGenerationLockHeld("chat-read")).toBe(false);
+
+    const exists = vi.fn().mockResolvedValueOnce(1).mockResolvedValueOnce(0).mockRejectedValueOnce(new Error("redis down"));
+    getRedis.mockReturnValue({ exists });
+    expect(await isChatGenerationLockHeld("chat-redis")).toBe(true);
+    expect(await isChatGenerationLockHeld("chat-redis")).toBe(false);
+    expect(await isChatGenerationLockHeld("chat-redis")).toBe(true);
+    expect(exists).toHaveBeenCalledWith("test:generation-lock:chat-redis");
   });
 
   it("mappar held till 409 och unavailable till 503", async () => {

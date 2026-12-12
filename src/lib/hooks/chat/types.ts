@@ -76,6 +76,14 @@ export type MessageOptions = {
    * called for a refusal the server did not write down (`turnRecorded: false`).
    */
   onTurnAccepted?: () => void;
+  /**
+   * Alina's one-time start (`useQuickStartFollowup`), forwarded as
+   * `meta.quickStartId`. The build route admits one turn per start and answers
+   * any other with 409 `quick_start_taken`. Such a send is never rebuilt on a
+   * newer base and offers no «Försök igen» of its own: on a 409
+   * `generation_in_progress` the start's hook asks the server again.
+   */
+  quickStartId?: string;
 };
 
 export type CreateChatLock = {
@@ -442,6 +450,9 @@ export type ChatMessagingParams = {
  *   direct 412 and by the nested finalize round's `missing_env` verdict.
  * - `f3_build_required` — the nested finalize round found that the F3 spec needs
  *   a normal integration build, which the user starts from the preview panel.
+ * - `quick_start_taken` — a turn of Alina's start already reached the build
+ *   route, or the chat moved on (409, `options.quickStartId` only). Told once;
+ *   nothing to retry.
  */
 export type SendMessageRejectionReason =
   | "empty_message"
@@ -453,7 +464,8 @@ export type SendMessageRejectionReason =
   | "generation_in_progress"
   | "generation_lock_unavailable"
   | "tier3_env_not_ready"
-  | "f3_build_required";
+  | "f3_build_required"
+  | "quick_start_taken";
 
 /**
  * Outcome contract for `sendMessage` (BB#shadcn-lane1). The hook handles every

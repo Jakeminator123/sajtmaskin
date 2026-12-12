@@ -4,6 +4,7 @@ import type { MutableRefObject } from "react";
 import { PROMPT_SOURCE_UI_PART_TYPE, type ChatMessage } from "@/lib/builder/types";
 import { DEFAULT_MODEL_TIER } from "@/lib/builder/defaults";
 import { engineChatBaseUrl } from "@/lib/api/engine-chats-path";
+import { QUICK_START_TAKEN_MESSAGE } from "@/lib/kostnadsfri/quick-start";
 import { CREATE_CHAT_CONNECTION_BROKEN_MESSAGE, GENERATION_IN_PROGRESS_MESSAGE } from "./helpers-errors";
 import type {
   ChatMessagingParams,
@@ -1287,6 +1288,61 @@ describe("useSendMessage outcome contract", () => {
     expect(handleSseStream).not.toHaveBeenCalled();
     expect(mutateVersions).not.toHaveBeenCalled();
     expect(toast.error.mock.calls[0]?.[0]).toBe(GENERATION_IN_PROGRESS_MESSAGE);
+  });
+
+  // Fynd 1: Alina's start is decided by the server; the client never resends or rebuilds it.
+  describe("Alina's start (options.quickStartId)", () => {
+    const START_ID = "6f1c2a8e-3b4d-4e5f-8a9b-0c1d2e3f4a5b";
+    const harness = () => createHarness({ activeVersionId: "ver_old", latestKnownVersionId: "ver_old" });
+
+    it("sends the start's id in meta", async () => {
+      fetchMock.mockImplementation(async (_url: string, init?: RequestInit) => {
+        capturedBody = JSON.parse(String(init?.body));
+        return new Response(null, { status: 200 });
+      });
+      handleSseStream.mockResolvedValue(undefined);
+      await send(harness().result, "Bygg", { quickStartId: START_ID });
+      expect(capturedBody).toMatchObject({ meta: { quickStartId: START_ID } });
+    });
+
+    it("leaves a 409 generation_in_progress to the start's hook: no toast, no retry, no ghost rows", async () => {
+      fetchMock.mockResolvedValue(jsonResponse(409, { error: "generation_in_progress", reason: "generation_in_progress" }));
+      const { result, messagesBox } = harness();
+      expect(await send(result, "Bygg", { quickStartId: START_ID })).toEqual({
+        status: "rejected", reason: "generation_in_progress", turnRecorded: false,
+      });
+      expect(posts()).toHaveLength(1);
+      expect(toast).not.toHaveBeenCalled();
+      expect(toast.error).not.toHaveBeenCalled();
+      expect(messagesBox.current).toEqual([]);
+    });
+
+    it("never rebuilds the start on a newer base after a 409 stale_base_version", async () => {
+      fetchMock.mockResolvedValue(jsonResponse(409, { error: "stale_base_version", reason: "stale_base_version", latestVersionId: "ver_new" }));
+      expect(await send(harness().result, "Bygg", { quickStartId: START_ID })).toEqual({
+        status: "rejected", reason: "stale_base_version", turnRecorded: false,
+      });
+      expect(posts()).toHaveLength(1);
+      expect(handleSseStream).not.toHaveBeenCalled();
+      expect(toast.message).not.toHaveBeenCalled();
+    });
+
+    it("tells a 409 quick_start_taken once, as a refusal with nothing to retry", async () => {
+      fetchMock.mockResolvedValue(jsonResponse(409, {
+        error: "quick_start_taken", reason: "quick_start_taken", message: QUICK_START_TAKEN_MESSAGE,
+      }));
+      const { result, messagesBox } = harness();
+      expect(await send(result, "Bygg", { quickStartId: START_ID })).toEqual({
+        status: "rejected", reason: "quick_start_taken", turnRecorded: false,
+      });
+      expect(posts()).toHaveLength(1);
+      expect(toast).toHaveBeenCalledExactlyOnceWith(QUICK_START_TAKEN_MESSAGE);
+      expect(toast.error).not.toHaveBeenCalled();
+      expect(messagesBox.current.filter((m) => m.role === "user")).toEqual([]);
+      expect(messagesBox.current.find((m) => m.role === "assistant")).toMatchObject({
+        content: QUICK_START_TAKEN_MESSAGE, isStreaming: false,
+      });
+    });
   });
 
   it("reports rejected/generation_lock_unavailable on a 503 from the lock", async () => {

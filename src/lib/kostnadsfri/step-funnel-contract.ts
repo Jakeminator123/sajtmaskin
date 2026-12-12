@@ -12,7 +12,7 @@ export const KOSTNADSFRI_FUNNEL_STEPS = [
   "opened",          // distinct cohort mail ids with an `alina` row (can be inflated by link scanners that run JS)
   "answered",        // distinct cohort mail ids with at least one `fragaN-besvarad` row (answers are written together with `bygge`, so this is a subset of pressedBuild)
   "pressedBuild",    // distinct cohort mail ids with a `bygge` row
-  "buildStarted",    // distinct cohort mail ids with a `byggstart` row (the start was consumed once by the builder)
+  "buildStarted",    // distinct cohort mail ids with a `byggstart` row (the first build reached the build route; before 2026-12-12: the builder took the start)
   "firstBuildDone",  // cohort mails with a `byggstart` row whose invitation has quickBuilder.completedEdits >= 1 and is attributed to that mail
   "changedAgain",    // the same, with completedEdits >= 2
   "accountSaved",    // the same `byggstart` row and attribution, and the campaign account was saved (users.provider = 'kostnadsfri_claimed')
