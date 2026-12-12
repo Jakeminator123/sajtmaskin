@@ -1087,6 +1087,13 @@ export function ChatInterface({
         hasAttachments: Boolean(payload.finalAttachments?.length),
         attachmentPrompt: payload.attachmentPrompt,
       });
+      // B9: the composer still holds exactly Alina's fill, so the text is hers
+      // even when pictures, an inspect point or a Figma link drop the
+      // fast-lane tag above. The register-address guard reads this; a
+      // customer edit to the text drops it.
+      const fillValue = openClawState.preparedFill?.target === OPENCLAW_BUILDER_CHAT_TARGET
+        ? openClawState.preparedFill.value.trim() : "";
+      const agentAuthored = Boolean(fillValue) && baseMessage.trim() === fillValue;
       const msgOpts: MessageOptions = {
         attachments: payload.finalAttachments,
         attachmentPrompt: payload.attachmentPrompt,
@@ -1094,6 +1101,7 @@ export function ChatInterface({
         promptSourceMeta: options.promptSourceMeta,
         promptSource: chatId ? preparedSource ?? undefined : undefined,
         ...(preparedSource && payload.buildOrder && { buildOrder: payload.buildOrder }),
+        ...(agentAuthored && { agentAuthored: true }),
       };
       const queued = chatId && options.mayQueue && !preparedSource &&
         queueUserBuild?.(chatId, payload.finalMessage, msgOpts);

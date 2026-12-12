@@ -5,6 +5,7 @@ import { acceptedRegistryReferenceSchema, registryReferenceCustomerOrder } from 
 import type { CarriedSourceImage } from "@/lib/openclaw/source-page";
 import type { MessageOptions, SendMessageOutcome } from "@/lib/hooks/chat/types";
 import { describeRejectedOutcome, sendViaBuilderBridge } from "./builder-send";
+import { UNCONFIRMED_REGISTER_ADDRESS_MESSAGE } from "@/lib/kostnadsfri/register-address-guard";
 
 const logo: CarriedSourceImage = {
   url: "https://store.public.blob.vercel-storage.com/kallbild.jpg",
@@ -90,7 +91,7 @@ describe("sendViaBuilderBridge — a picture saved from a read page", () => {
     const sendMessage = builder(true);
     await sendViaBuilderBridge(order);
 
-    expect(sendMessage.mock.calls[0][1]).toBeUndefined();
+    expect(sendMessage.mock.calls[0][1]).toEqual({ agentAuthored: true });
     expect(useOpenClawStore.getState().carriedSourceImages).toEqual([logo]);
   });
 
@@ -135,7 +136,7 @@ describe("sendViaBuilderBridge — a picture saved from a read page", () => {
     const sendMessage = builder(true);
     await sendViaBuilderBridge("Installera prisdelen med bilder.", { carrySourceImages: false, sourceImageUrls: [logo.url] });
 
-    expect(sendMessage.mock.calls[0][1]).toBeUndefined();
+    expect(sendMessage.mock.calls[0][1]).toEqual({ agentAuthored: true });
     expect(useOpenClawStore.getState().carriedSourceImages).toEqual([logo]);
   });
 
@@ -167,7 +168,27 @@ describe("sendViaBuilderBridge — a picture saved from a read page", () => {
     const sendMessage = builder(true);
     await sendViaBuilderBridge("Gör rubriken större.");
 
-    expect(sendMessage.mock.calls[0][1]).toBeUndefined();
+    expect(sendMessage.mock.calls[0][1]).toEqual({ agentAuthored: true });
+  });
+});
+
+describe("sendViaBuilderBridge — Alina's mark for the register-address guard (B9)", () => {
+  it("marks start_build with pictures when no order resolved", async () => {
+    const sendMessage = builder(true);
+    await sendViaBuilderBridge("Byt logga i sidhuvudet till den sparade bilden.", { buildOrder: null, sourceImageUrls: [logo.url] });
+    const sent = sendMessage.mock.calls[0][1];
+    expect(sent?.attachments).toHaveLength(1);
+    expect(sent?.promptSource).toBeUndefined();
+    expect(sent?.buildOrder).toBeUndefined();
+    expect(sent?.agentAuthored).toBe(true);
+  });
+});
+
+describe("describeRejectedOutcome — B9", () => {
+  it("shows the same plain words as the toast, not the code", () => {
+    const text = describeRejectedOutcome({ status: "rejected", reason: "unconfirmed_register_address", turnRecorded: false });
+    expect(text).toBe(UNCONFIRMED_REGISTER_ADDRESS_MESSAGE);
+    expect(text).not.toContain("unconfirmed_register_address");
   });
 });
 

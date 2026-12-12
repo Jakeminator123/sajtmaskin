@@ -201,6 +201,10 @@ Registrets gata från Alina (samordnarens beslut 2026-12-12 på ägarens
 delegation): spärren gäller det Alina för in, inte det kunden skriver. Den
 prövar Alinas byggkommando (oredigerad ifyllning, `promptSource:
 "openclaw-prepared"`, eller hennes byggorder `meta.buildOrder`), hennes
+oredigerade text när bilder, en inspect-punkt eller en Figma-länk följer med
+och de två kännetecknen faller bort (`meta.agentAuthored`: komposern sätter det
+när rutan har exakt Alinas ifyllning kvar, bryggan för hennes kort och förslag
+alltid, också `start_build` utan byggorder), hennes
 `request_repair` och reparation efter bygget (följdflödet) och hennes
 snabbändring `apply_quick_edit` (`origin: "agent"` till `/quick-edit`).
 Ursprunget kommer från klientens meta; det räcker, eftersom den enda som kan
@@ -213,13 +217,18 @@ och har bolaget inte bekräftat samma gata i Företagsuppgifter, stoppas turen
 med 409 `unconfirmed_register_address` före lås, krediter och generering
 (snabbändringen före sparandet). Klienten avslutar beställningen utan spökrad
 och visar beskedet: bekräfta adressen under Företagsuppgifter i projektet,
-eller skriv adressen själv i chatten. Kundens egna turer, också första
-bygget med kubens fritextsvar, går igenom. Vid ett läsfel (registret eller
+eller skriv adressen själv i chatten. Alinas byggkort visar samma klartext,
+från samma källa (`UNCONFIRMED_REGISTER_ADDRESS_MESSAGE`). Kundens egna turer,
+också en ifyllning kunden har ändrat och första bygget med kubens
+fritextsvar, går igenom. Utan byggorder följer kundens ord i Alinas chatt inte
+med, så hennes text med gatan stoppas då även om kunden nämnt den för henne. Vid ett läsfel (registret eller
 Företagsuppgifter, `readBusinessFactsForProject` kastar) går turen igenom,
 med en loggrad. En omskriven gata (en förkortning, ett annat nummer) känns
 inte igen. Källa: `src/lib/kostnadsfri/register-address-guard.ts`,
-`src/lib/api/engine/chats/chat-message-stream/handler.ts` och
-`src/app/api/engine/chats/[chatId]/quick-edit/route.ts`.
+`src/lib/api/engine/chats/chat-message-stream/handler.ts`,
+`src/app/api/engine/chats/[chatId]/quick-edit/route.ts`,
+`src/components/builder/chat/ChatInterface.tsx` och
+`src/components/openclaw/builder-send.ts`.
 H09 (`checkUnconfirmedContactFacts`) rapporterar telefon och e-post i första
 byggets filer som varken står i beställningen eller i Företagsuppgifter; den
 är rådgivande och känner inte igen gatuadresser. Uppgifterna ligger på
