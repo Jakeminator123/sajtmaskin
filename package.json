@@ -57,6 +57,7 @@
     "inbox": "node scripts/dev/agent-inbox.mjs",
     "handoff": "node scripts/dev/agent-handoff.mjs",
     "handoff:list": "node scripts/dev/agent-handoff.mjs list",
+    "access": "node scripts/dev/check-access.mjs",
     "doctor": "node scripts/dev/doctor.mjs",
     "doctor:soft": "node scripts/dev/doctor.mjs --quiet || echo [doctor] skipped",
     "dev:unlock": "node scripts/dev/unlock-dev.mjs",
