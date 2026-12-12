@@ -5,6 +5,7 @@ import { DESIGN_LOOK_IDS } from "@/lib/builder/design-looks";
 import { getVariantsForScaffold } from "@/lib/gen/scaffold-variants";
 import { getAllScaffolds } from "@/lib/gen/scaffolds/registry";
 import { getStaticCoreFromWorkspace } from "@/lib/gen/static-core-loader";
+import { resolveTemplateForGeneration } from "@/lib/gen/orchestrate/finalize-prompts";
 import type { BuildSpec } from "@/lib/gen/build-spec";
 import { buildCapabilityHints, inferCapabilities } from "@/lib/gen/capability-inference";
 import { inferPreGenerationContracts } from "@/lib/gen/contract/pre-generation-contracts";
@@ -100,9 +101,27 @@ describe("prompt atlas", () => {
   });
 
   // Review fix 2026-12-10: production sends the variant's template (finalize-prompts resolveTemplateForGeneration).
+  // Since #2194 a photo subject alone («frisörsalong interiör») picks no template; a design word does.
   it("sends the variant template inspiration like production does", () => {
-    const withTemplate = preview("landing-page", "editorial-lux", NO_LOOK, "frisor");
-    expect(withTemplate.blocks.find(({ entry }) => entry?.id === "variant-template")?.kept).toBe(true);
+    const variant = getVariantsForScaffold("landing-page").find(({ id }) => id === "editorial-lux")!;
+    const production = (exampleId: string) => {
+      const example = PROMPT_ATLAS_EXAMPLES.find(({ id }) => id === exampleId)!;
+      return resolveTemplateForGeneration(
+        { resolvedMode: "init", scaffoldId: "landing-page", searchCatalog: true },
+        variant,
+        { prompt: example.prompt, brief: example.brief as Brief },
+      ).inspiration;
+    };
+    const templateBlock = (exampleId: string) =>
+      preview("landing-page", "editorial-lux", NO_LOOK, exampleId).blocks.find(({ entry }) => entry?.id === "variant-template");
+
+    const chosen = production("frisor");
+    expect(chosen).not.toBeNull();
+    expect(templateBlock("frisor")?.kept).toBe(true);
+    expect(templateBlock("frisor")?.text).toContain(`\`${chosen!.templateId}\``);
+
+    expect(production("konsult")).toBeNull();
+    expect(templateBlock("konsult")).toBeUndefined();
   });
 
   // Follow-up to the #2123 review: production passes the design-stage capability
