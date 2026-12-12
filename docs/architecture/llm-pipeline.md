@@ -388,7 +388,12 @@ så samtidiga byggen aldrig ger fler än tre, och `free_generation_available`
 står kvar tills den tredje är avräknad. Planläge, manuell reparation, mall,
 import, kampanjprojekt och Extra hög tar ingen plats, och ett bygge utan
 färdig version förbrukar inget. En gratisversion förblir gratis vid
-idempotent/sen usage. Ett 402-svar i byggaren öppnar modalen med «Köp credits»
+idempotent/sen usage. En version som återställts efter att vår leverantör
+eller infrastruktur bröt strömmen (`interruptedByOurFault`, ägarbeslut
+2026-12-12) tar ingen plats och avräknas till 0 credits med status
+`stream_interrupted_unbilled`, även vid sen usage; leverantörskostnaden står
+kvar på raden. Avbryt, en klient som lämnar, ett avklippt svar och ett okänt
+fel debiterar den återställda versionen som förut. Ett 402-svar i byggaren öppnar modalen med «Köp credits»
 och sparar kundens text. Testkonton får kostnadsspår utan credit-drag. Saknat usage/pris innebär
 avstämningsbehov utan reservdrag, oberoende av gratisrättigheten. Informations-
 API:t (`/api/credits/check`) svarar med grindens beslut (`evaluateCredits`) och

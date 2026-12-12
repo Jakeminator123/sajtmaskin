@@ -219,10 +219,13 @@ describe("runOwnEngineStreamPostFinalize (stream recovery)", () => {
   });
 
   it.each([
-    { label: "ordinary generation", blocked: false, recovered: false, eligible: true },
-    { label: "preview blocker", blocked: true, recovered: false, eligible: false },
-    { label: "stream recovery", blocked: false, recovered: true, eligible: false },
-  ])("establishes durable billing before emitting done for $label", async ({ blocked, recovered, eligible }) => {
+    { label: "ordinary generation", blocked: false, recovered: false, ourFault: false, eligible: true, waived: false },
+    { label: "preview blocker", blocked: true, recovered: false, ourFault: false, eligible: false, waived: false },
+    { label: "stream recovery", blocked: false, recovered: true, ourFault: false, eligible: false, waived: false },
+    // Ägarbeslut 2026-12-12: only a recovered version carries the waiver.
+    { label: "stream recovery after our fault", blocked: false, recovered: true, ourFault: true, eligible: false, waived: true },
+    { label: "a normal done with a stray fault flag", blocked: false, recovered: false, ourFault: true, eligible: true, waived: false },
+  ])("establishes durable billing before emitting done for $label", async ({ blocked, recovered, ourFault, eligible, waived }) => {
     const onDoneEmitted = vi.fn();
     const commitCredits = vi.fn(async () => {
       expect(formatSSEEventMock.mock.calls.some(([event]) => event === "done")).toBe(false);
@@ -241,10 +244,16 @@ describe("runOwnEngineStreamPostFinalize (stream recovery)", () => {
       buildSpec: billingOrderBuildSpec,
       onDoneEmitted,
       recoveredAfterStreamAbort: recovered,
+      interruptedByOurFault: ourFault,
     });
 
     expect(commitCredits).toHaveBeenCalledWith(
-      { chatId: "chat_1", versionId: "ver_1", campaignGenerationEligible: eligible },
+      {
+        chatId: "chat_1",
+        versionId: "ver_1",
+        campaignGenerationEligible: eligible,
+        ...(waived && { interruptedByOurFault: true }),
+      },
       { onSettlementNotice: expect.any(Function) },
     );
     expect(formatSSEEventMock.mock.calls.some(([event]) => event === "done")).toBe(true);

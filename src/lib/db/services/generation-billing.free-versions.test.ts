@@ -469,3 +469,121 @@ describe("H25: kontots tre första färdiga versioner är gratis", () => {
     expect(state.transactions).toEqual([]);
   });
 });
+
+// Ägarbeslut 2026-12-12: en version som återställts efter att vår leverantör
+// eller vår infrastruktur bröt strömmen är ingen färdig version. Den tar ingen
+// gratisplats och kunden debiteras inget; leverantörskostnaden står kvar.
+describe("en återställd version efter vårt fel", () => {
+  /** Markören som `establishGenerationBilling` skriver (generation-billing.recovery.test.ts). */
+  const seedRecovered = (versionId: string) =>
+    seedVersion(versionId, {
+      free_generation_eligible: false,
+      price_breakdown: { streamInterruptionWaived: true },
+    });
+  const providerCost = calculateCustomerCharge({ providerCostMicroUsd: COST_MICRO_USD, ...PRICING });
+
+  it("tar ingen plats och debiterar inget på nollsaldo, och nästa färdiga version får den tredje platsen", async () => {
+    seedUser({ diamonds: 0 });
+    for (const id of ["v1", "v2"]) seedVersion(id);
+    seedRecovered("recovered");
+    seedVersion("v3");
+    await settle("v1");
+    await settle("v2");
+
+    expect(await settle("recovered")).toMatchObject({
+      status: billing.STREAM_INTERRUPTED_UNBILLED_STATUS,
+      creditsCharged: 0,
+      creditsAddedThisRun: 0,
+      creditsWrittenOff: 0,
+      balanceAfter: 0,
+      providerCostMicroUsd: COST_MICRO_USD,
+      freeGenerationApplied: false,
+    });
+    expect(user()).toMatchObject({
+      diamonds: 0,
+      free_generation_available: true,
+      free_generation_claimed_version_id: "v2",
+    });
+    expect(await remaining()).toBe(1);
+
+    expect(await settle("v3")).toMatchObject({ status: "free_generation", freeGenerationApplied: true });
+    expect(user()).toMatchObject({ diamonds: 0, free_generation_available: false, free_generation_claimed_version_id: "v3" });
+    expect(freeRows().map((row) => row.version_id).sort()).toEqual(["v1", "v2", "v3"]);
+    expect(state.transactions).toEqual([]);
+  });
+
+  it("debiterar inget och lämnar saldot orört när kontot saknar gratisplatser, men vår kostnad syns", async () => {
+    seedUser({ diamonds: 50, free_generation_available: false });
+    seedRecovered("recovered");
+
+    expect(await settle("recovered")).toMatchObject({
+      status: billing.STREAM_INTERRUPTED_UNBILLED_STATUS,
+      creditsCharged: 0,
+      creditsAddedThisRun: 0,
+      balanceAfter: 50,
+    });
+    expect(user()).toMatchObject({ diamonds: 50 });
+    expect(state.transactions).toEqual([]);
+    expect(state.billings.get("recovered")).toMatchObject({
+      credits_charged: 0,
+      provider_cost_microusd: COST_MICRO_USD,
+      provider_cost_ore: providerCost.providerCostOre,
+      billable_ore: providerCost.billableOre,
+      free_generation_applied: false,
+      price_breakdown: expect.objectContaining({ streamInterruptionWaived: true }),
+    });
+    expect(providerCost.providerCostOre).toBeGreaterThan(0);
+  });
+
+  it("förblir obetald när versionen avräknas igen och när sen usage kommer", async () => {
+    seedUser({ diamonds: 0 });
+    seedRecovered("recovered");
+    await settle("recovered");
+
+    // Sen usage på samma version (verifiering, efterkontroller, reparation).
+    state.usage.push({
+      ...state.usage.find((row) => row.version_id === "recovered")!,
+      id: "usage_recovered_late",
+      phase: "verify",
+      created_at: new Date("2026-12-07T10:05:00.000Z"),
+    });
+    for (const result of [
+      await billing.settleExistingGenerationBillingIfPresent({ chatId: CHAT, versionId: "recovered", userId: USER }),
+      await settle("recovered"),
+    ]) {
+      expect(result).toMatchObject({
+        status: billing.STREAM_INTERRUPTED_UNBILLED_STATUS,
+        creditsCharged: 0,
+        creditsAddedThisRun: 0,
+        balanceAfter: 0,
+        providerCostMicroUsd: 2 * COST_MICRO_USD,
+        freeGenerationApplied: false,
+      });
+    }
+    expect(state.billings.get("recovered")).toMatchObject({
+      llm_calls: 2,
+      price_breakdown: expect.objectContaining({ streamInterruptionWaived: true }),
+    });
+    expect(user()).toMatchObject({ diamonds: 0, free_generation_available: true, free_generation_claimed_version_id: null });
+    expect(await remaining()).toBe(3);
+    expect(state.transactions).toEqual([]);
+  });
+
+  it("lämnar vanliga versioner som förut, även en icke berättigad på nollsaldo", async () => {
+    seedUser({ diamonds: 100, free_generation_available: false });
+    seedVersion("ordinary");
+    expect(await settle("ordinary")).toMatchObject({ status: "charged", creditsCharged: EXPECTED_CHARGE });
+    expect(state.billings.get("ordinary")?.price_breakdown).not.toHaveProperty("streamInterruptionWaived");
+
+    // Utan undantaget räcker inte `free_generation_eligible = false`: kunden
+    // debiteras och hamnar under noll.
+    resetState();
+    seedUser({ diamonds: 0 });
+    seedVersion("ineligible", { free_generation_eligible: false });
+    expect(await settle("ineligible")).toMatchObject({
+      status: "written_off",
+      creditsAddedThisRun: GENERATION_OVERDRAFT_CREDITS,
+      balanceAfter: -GENERATION_OVERDRAFT_CREDITS,
+    });
+  });
+});

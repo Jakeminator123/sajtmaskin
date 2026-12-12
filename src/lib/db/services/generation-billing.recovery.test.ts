@@ -181,6 +181,47 @@ describe("generation billing recovery", () => {
     expect(conflictSet).not.toHaveProperty("usage_started_at");
   });
 
+  // Ägarbeslut 2026-12-12: a version recovered after our fault.
+  it("writes the stream-interruption waiver on a fresh marker and never through a conflict", async () => {
+    await establishGenerationBilling({
+      chatId: "chat-1",
+      versionId: "version-recovered",
+      userId: "user-1",
+      claimKey: "claim-a",
+      interruptedByOurFault: true,
+    });
+
+    expect(insertedValues[1]).toMatchObject({
+      version_id: "version-recovered",
+      free_generation_eligible: false,
+      price_breakdown: { streamInterruptionWaived: true },
+    });
+    // A retry or an in-place repair keeps what the existing marker holds: a
+    // paid marker never gains the waiver, a waived one never loses it.
+    const conflictSet = conflictConfigs[0]?.set as Record<string, unknown>;
+    expect(conflictSet).not.toHaveProperty("price_breakdown");
+    expect(conflictSet).not.toHaveProperty("free_generation_eligible");
+  });
+
+  it("keeps campaign and ordinary markers without the waiver", async () => {
+    await establishGenerationBilling({
+      chatId: "chat-1",
+      versionId: "version-campaign",
+      userId: "user-1",
+      campaignEntitlementId: "campaign-1",
+      campaignPhase: "initial",
+      interruptedByOurFault: true,
+    });
+    await establishGenerationBilling({ chatId: "chat-1", versionId: "version-ordinary", userId: "user-1" });
+
+    const markers = insertedValues.filter((values) => "version_id" in values);
+    expect(markers.map((values) => values.version_id)).toEqual(["version-campaign", "version-ordinary"]);
+    for (const values of markers) {
+      expect(values).not.toHaveProperty("price_breakdown");
+      expect(values).toMatchObject({ free_generation_eligible: true });
+    }
+  });
+
   it("appends to an existing marker without a creation or pricing-reset path", async () => {
     await appendGenerationBillingClaimKey({
       versionId: "version-historical",

@@ -169,6 +169,13 @@ export type GenerationBillingTarget = {
   /** Only the version's authoritative verification owner may signal an exhausted retry path. */
   quickVerificationTerminal?: boolean;
   quickVerificationRevision?: string | null;
+  /**
+   * The stream saved this version as a recovered partial after OUR provider
+   * account or infrastructure interrupted it, not the customer (ägarbeslut
+   * 2026-12-12). A fresh non-campaign marker then takes no free version and
+   * charges no credits. A conflict on an existing marker never adds it.
+   */
+  interruptedByOurFault?: boolean;
 };
 
 export function normalizeGenerationBillingClaimKeys(value: unknown): string[] {
@@ -181,6 +188,25 @@ export function normalizeGenerationBillingClaimKeys(value: unknown): string[] {
         .filter(Boolean),
     ),
   ];
+}
+
+/**
+ * Status for a version recovered after a stream that our provider account or
+ * infrastructure interrupted (ägarbeslut 2026-12-12). It is not a finished
+ * version: it takes no free version and the customer is charged nothing,
+ * while the provider cost stays on the row and in `llm_usage`.
+ */
+export const STREAM_INTERRUPTED_UNBILLED_STATUS = "stream_interrupted_unbilled";
+
+/** `price_breakdown` key that carries the waiver through every later settlement. */
+const STREAM_INTERRUPTION_WAIVED_FIELD = "streamInterruptionWaived";
+
+/** True when the marker was written for a version recovered after our fault. */
+export function readStreamInterruptionWaived(priceBreakdown: unknown): boolean {
+  if (!priceBreakdown || typeof priceBreakdown !== "object" || Array.isArray(priceBreakdown)) {
+    return false;
+  }
+  return (priceBreakdown as Record<string, unknown>)[STREAM_INTERRUPTION_WAIVED_FIELD] === true;
 }
 
 /**
@@ -207,6 +233,10 @@ export async function establishGenerationBilling(input: GenerationBillingTarget)
     throw new Error("Campaign billing phase missing");
   }
   const quickCampaignPhase = isQuickBuilderCampaignPhase(campaignPhase) ? campaignPhase : null;
+  // Ägarbeslut 2026-12-12: campaign markers keep their own rules unchanged.
+  // The waiver is written only by the insert, so a later conflict (repair,
+  // autofix, retry) can neither add it to a paid marker nor remove it.
+  const streamInterruptionWaived = input.interruptedByOurFault === true && !campaignEntitlementId;
   const now = new Date();
 
   const writeMarker = (writer: Pick<typeof db, "insert">) => writer
@@ -217,7 +247,8 @@ export async function establishGenerationBilling(input: GenerationBillingTarget)
       chat_id: input.chatId,
       user_id: input.userId ?? null,
       status: "pending",
-      free_generation_eligible: quickCampaignPhase ? false : (input.freeGenerationEligible ?? true),
+      free_generation_eligible:
+        quickCampaignPhase || streamInterruptionWaived ? false : (input.freeGenerationEligible ?? true),
       campaign_entitlement_id: campaignEntitlementId,
       campaign_phase: campaignPhase,
       claim_keys: claimKeys,
@@ -226,6 +257,9 @@ export async function establishGenerationBilling(input: GenerationBillingTarget)
       usd_to_sek_ore: settings.usd_to_sek_ore,
       sek_per_credit_ore: effectiveSekPerCreditOre(settings.sek_per_credit_ore),
       pricing_version: MODEL_PRICE_VERSION,
+      ...(streamInterruptionWaived && {
+        price_breakdown: { [STREAM_INTERRUPTION_WAIVED_FIELD]: true },
+      }),
     })
     .onConflictDoUpdate({
       target: generationBillings.version_id,
@@ -467,6 +501,8 @@ export function resolveGenerationChargeDecision(input: {
   freeGenerationsUsed: number;
   existingCampaignFreeApplied?: boolean;
   campaignFreeEligible?: boolean;
+  /** The marker carries the waiver for a stream we interrupted (2026-12-12). */
+  streamInterruptionWaived?: boolean;
 }): GenerationChargeDecision {
   let desiredCredits = input.hasCompletePrice ? input.calculatedCredits : input.lockedCredits;
   let status = input.hasCompletePrice
@@ -494,6 +530,7 @@ export function resolveGenerationChargeDecision(input: {
     input.hasOwner &&
     !input.ownerIsTest &&
     !campaignFreeApplied &&
+    input.streamInterruptionWaived !== true &&
     input.freeGenerationEligible &&
     !input.existingFreeGenerationApplied &&
     input.lockedCredits === 0 &&
@@ -519,6 +556,13 @@ export function resolveGenerationChargeDecision(input: {
     // snapshot is complete enough to label `free_generation`.
     desiredCredits = 0;
     if (input.hasCompletePrice) status = "free_generation";
+  } else if (input.streamInterruptionWaived) {
+    // Ägarbeslut 2026-12-12: we carry the cost of a version our provider or
+    // infrastructure cut short. Late and automated usage on the same version
+    // stays waived; an incomplete snapshot keeps its diagnostic status so
+    // reconciliation still runs.
+    desiredCredits = 0;
+    if (input.hasCompletePrice) status = STREAM_INTERRUPTED_UNBILLED_STATUS;
   } else if (input.hasCompletePrice && desiredCredits === 0) {
     status = "zero_cost";
   }
@@ -699,6 +743,7 @@ export async function settleGenerationBilling(
       quote.llmCalls > 0 &&
       quote.unpricedModels.length === 0 &&
       quote.incompleteUsageIds.length === 0;
+    const streamInterruptionWaived = readStreamInterruptionWaived(locked.price_breakdown);
 
     let lockedUser: {
       diamonds: number;
@@ -793,6 +838,7 @@ export async function settleGenerationBilling(
       freeGenerationsUsed,
       existingCampaignFreeApplied: locked.campaign_free_applied,
       campaignFreeEligible,
+      streamInterruptionWaived,
     });
     const { desiredCredits, freeGenerationApplied, campaignFreeApplied } = decision;
     if (decision.shouldClaimCampaignFree && campaignEntitlement) {
@@ -917,6 +963,7 @@ export async function settleGenerationBilling(
           ...(writtenOffCredits > 0 && { writtenOffCredits }),
           ...(quickEntitlementId && { quickBuilderEntitlementId: quickEntitlementId }),
           ...(quick?.revision && { quickBuilderVerifiedRevision: quick.revision }),
+          ...(streamInterruptionWaived && { [STREAM_INTERRUPTION_WAIVED_FIELD]: true }),
         },
         transaction_ids: transactionIds,
         first_usage_at: quote.firstUsageAt,
@@ -950,13 +997,16 @@ export type GenerationBillingMarkerPolicy = {
   campaignEntitlementId: string | null;
   campaignPhase: KostnadsfriCampaignPhase | null;
   quickVerificationAttempt?: boolean;
+  streamInterruptionWaived?: boolean;
 };
 
 /**
  * Repair preflight treats the original generation as already paid when either
  * the account's free slot or the campaign slot was reserved on this version.
  * Campaign reservation lives on the completion marker before settlement sets
- * `campaign_free_applied`, so entitlement/phase must also count as free.
+ * `campaign_free_applied`, so entitlement/phase must also count as free. A
+ * version recovered after our fault (2026-12-12) settles every later call
+ * on it at zero credits, so its repair is free in the same way.
  */
 export function isGenerationBillingMarkerFreeForRepair(
   marker: GenerationBillingMarkerPolicy,
@@ -965,6 +1015,7 @@ export function isGenerationBillingMarkerFreeForRepair(
     marker.freeGenerationApplied ||
     marker.campaignFreeApplied ||
     marker.quickVerificationAttempt === true ||
+    marker.streamInterruptionWaived === true ||
     Boolean(marker.campaignEntitlementId && marker.campaignPhase)
   );
 }
@@ -992,7 +1043,12 @@ export async function getGenerationBillingMarkerPolicy(
   if (!rows[0]) return null;
   const { priceBreakdown, ...marker } = rows[0];
   const quickVerificationAttempt = Boolean(readQuickBuilderBillingEntitlementId({ ...marker, priceBreakdown }));
-  return { ...marker, ...(quickVerificationAttempt && { quickVerificationAttempt }) };
+  const streamInterruptionWaived = readStreamInterruptionWaived(priceBreakdown);
+  return {
+    ...marker,
+    ...(quickVerificationAttempt && { quickVerificationAttempt }),
+    ...(streamInterruptionWaived && { streamInterruptionWaived }),
+  };
 }
 
 /**

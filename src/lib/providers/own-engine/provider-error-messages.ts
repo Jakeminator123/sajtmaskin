@@ -10,8 +10,9 @@
  * account are Sajtmaskin's (there is no bring-your-own-key path), so a
  * provider fault gets one of two neutral texts: the fault is ours, and whether
  * trying again soon can help. They promise nothing about credits: the same
- * text reaches a run that still saves a partial version after the error, and
- * that version is charged as usual (`generation-stream.ts`). The
+ * text reaches a run that still saves a partial version after the error.
+ * That version is not charged and takes no free version (ägarbeslut
+ * 2026-12-12) unless the customer stopped the run (`generation-stream.ts`). The
  * operator's detail is the `code` (`insufficient_quota`, …), which the server
  * keeps in its logs and in the failed generation row (`generation-stream.ts`).
  *

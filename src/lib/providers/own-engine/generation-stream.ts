@@ -37,6 +37,7 @@ import {
   STREAM_INCOMPLETE_CODE,
 } from "./provider-error-messages";
 import { OUR_FAULT_LOG_PREFIX } from "@/lib/db/chat-repository/generation-logs";
+import type { GenerationChargeTarget } from "@/lib/api/engine/chats/credits-handler";
 import type { BuildIntent } from "@/lib/builder/build-intent";
 import type { ScaffoldManifest } from "@/lib/gen/scaffolds";
 import type { CodeFile } from "@/lib/gen/parser";
@@ -170,7 +171,7 @@ export interface GenerationStreamParams {
   orchestrationContract?: OrchestrationContract | null;
   resolvedScaffold: ScaffoldManifest | null;
   urlMap: UrlMap;
-  commitCredits: (target?: { chatId: string; versionId: string; campaignGenerationEligible?: boolean }) => Promise<void>;
+  commitCredits: (target?: GenerationChargeTarget) => Promise<void>;
   /** Durable receipt update, owned by execution rather than by delivery of SSE frames. */
   onConfirmedNoArtifact?: () => Promise<void>;
   onCompleted?: (versionId?: string) => Promise<void>;
@@ -258,6 +259,8 @@ export function createOwnEngineGenerationStream(
   const pipelineReader = pipelineStream.getReader();
   const pipelineDecoder = new TextDecoder();
   let engineControllerClosed = false;
+  /** The consumer cancelled this body: a customer stop or a client that left. */
+  let cancelledByConsumer = false;
   let enginePingTimer: ReturnType<typeof setInterval> | null = null;
   const stopEnginePing = () => {
     if (!enginePingTimer) return;
@@ -267,6 +270,7 @@ export function createOwnEngineGenerationStream(
 
   return new ReadableStream({
     cancel() {
+      cancelledByConsumer = true;
       engineControllerClosed = true;
       stopEnginePing();
       pipelineReader.cancel().catch(() => {});
@@ -392,9 +396,9 @@ export function createOwnEngineGenerationStream(
       /**
        * Set when the run failed because OUR account or the provider failed —
        * a revoked key, a spent quota, a capacity response — as opposed to the
-       * model answering nothing. Only the no-version charge paths below read
-       * it; a run that still delivered a recovered version charges normally
-       * through post-finalize.
+       * model answering nothing. The no-version charge paths below read it,
+       * and so does the fallback flush: a recovered version saved after our
+       * fault is not charged (`interruptedByOurFault`, ägarbeslut 2026-12-12).
        *
        * Prod 2026-07-28: a revoked `OPENAI_API_KEY` failed every generation
        * for ~10 hours. Each attempt charged the user for zero output and left
@@ -458,6 +462,17 @@ export function createOwnEngineGenerationStream(
             });
           });
       };
+      /**
+       * Ägarbeslut 2026-12-12: a version recovered after a stream that WE
+       * interrupted is not charged. A customer Avbryt, or a client that left,
+       * aborts `abortSignal` (`generation-work.ts`) or cancels this body, and
+       * the AI SDK then reports that as an `abort` part with no fault. Such a
+       * turn, a truncated answer and an unclassified error keep the charge.
+       * Read when the charge is written, so a stop at any point before it
+       * keeps the charge too.
+       */
+      const interruptedByOurFault = () =>
+        Boolean(providerFault ?? internalFault) && abortSignal?.aborted !== true && !cancelledByConsumer;
 
       /**
        * `endedAsDesigned` marks the terminal states the run CHOSE rather than
@@ -923,7 +938,7 @@ export function createOwnEngineGenerationStream(
 
       const emitDoneWithVersion = async (
         finalized: FinalizeResult,
-        options?: { recoveredAfterStreamAbort?: boolean },
+        options?: { recoveredAfterStreamAbort?: boolean; interruptedByOurFault?: boolean },
       ) => {
         let doneEmitted = false;
         try {
@@ -957,6 +972,7 @@ export function createOwnEngineGenerationStream(
               await confirmCompletion(finalized.version.id);
             },
             recoveredAfterStreamAbort: options?.recoveredAfterStreamAbort === true,
+            interruptedByOurFault: options?.interruptedByOurFault === true,
             repairPassIndex: targetVersionId ? 1 : 0,
           });
         } catch (error) {
@@ -1265,6 +1281,7 @@ export function createOwnEngineGenerationStream(
                       chatId,
                       versionId: fallbackFinalized.version.id,
                       campaignGenerationEligible: false,
+                      ...(interruptedByOurFault() && { interruptedByOurFault: true }),
                     });
                   } catch (markerError) {
                     postFinalizeError = markerError;
@@ -1279,7 +1296,7 @@ export function createOwnEngineGenerationStream(
                 }
                 await emitDoneWithVersion(
                   { ...fallbackFinalized, version: failedVersion },
-                  { recoveredAfterStreamAbort: true },
+                  { recoveredAfterStreamAbort: true, interruptedByOurFault: interruptedByOurFault() },
                 );
               }
             } catch (fallbackError) {

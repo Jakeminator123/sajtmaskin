@@ -2105,6 +2105,12 @@ describe("createOwnEngineGenerationStream (golden SSE)", () => {
     expect(runOwnEngineStreamPostFinalize).toHaveBeenCalledWith(
       expect.objectContaining({ recoveredAfterStreamAbort: true }),
     );
+    // The SDK's `abort` part follows our own abort signal (a customer stop or
+    // a client that left), so the recovered version is charged as before.
+    expect(commitCredits).toHaveBeenCalledWith(
+      { chatId: "chat_provider_abort", versionId: "ver_golden_1", campaignGenerationEligible: false },
+      { onSettlementNotice: expect.any(Function) },
+    );
 
     const doneEvents = events.filter((event) => event.event === "done");
     expect(doneEvents).toHaveLength(1);
@@ -2136,6 +2142,122 @@ describe("createOwnEngineGenerationStream (golden SSE)", () => {
       })),
     );
     expect(meta).toMatchObject({ status: "aborted", versionId: "ver_golden_1" });
+  });
+
+  // Ägarbeslut 2026-12-12: a version recovered after a stream that our
+  // provider or infrastructure cut short is not a finished version and is not
+  // charged. A customer stop, a client that left and a truncated answer keep
+  // the charge exactly as before.
+  describe("a recovered version after our fault", () => {
+    const partialCode = formatSSEEvent("content", {
+      text: '```tsx file="app/page.tsx"\nexport default function Page(){return <main>Hel</main>}\n```',
+    });
+    const providerFaultEvent = formatSSEEvent("error", {
+      message: "Något gick tillfälligt fel hos Sajtmaskin, inte hos dig.",
+      code: "server_error",
+      providerFault: true,
+    });
+    const recoveredTarget = (chatId: string, waived: boolean) => ({
+      chatId,
+      versionId: "ver_golden_1",
+      campaignGenerationEligible: false,
+      ...(waived && { interruptedByOurFault: true }),
+    });
+
+    it.each([
+      ["a provider fault", providerFaultEvent, true],
+      ["our network or database", formatSSEEvent("error", { message: "Anslutningen bröts", infrastructureFault: true }), true],
+      ["a truncated answer", formatSSEEvent("error", { code: "output_truncated", finishReason: "length", message: "Svaret blev för långt." }), false],
+      ["an unclassified stream error", formatSSEEvent("error", { message: "Connection ended" }), false],
+    ])("after %s marks the billing target accordingly", async (_label, errorEvent, waived) => {
+      const chatId = "chat_recovered_fault";
+      const events = await collectSseEvents(createOwnEngineGenerationStream({
+        ...providerFaultParams(chatId, {}),
+        pipelineStream: pipelineStreamFromSsePayload(partialCode + errorEvent),
+      }));
+
+      expect(events.find((event) => event.event === "done")?.data).toMatchObject({
+        versionId: "ver_golden_1",
+        verificationState: "failed",
+      });
+      expect(commitCredits).toHaveBeenCalledOnce();
+      expect(commitCredits).toHaveBeenCalledWith(recoveredTarget(chatId, waived), {
+        onSettlementNotice: expect.any(Function),
+      });
+    });
+
+    it.each([
+      ["keeps", false],
+      ["drops", true],
+    ])("%s the waiver when the customer's abort signal fired after the fault", async (_label, customerStopped) => {
+      const chatId = "chat_recovered_stop";
+      const stop = new AbortController();
+      let pulls = 0;
+      await collectSseEvents(createOwnEngineGenerationStream({
+        ...providerFaultParams(chatId, {}),
+        abortSignal: stop.signal,
+        pipelineStream: new ReadableStream({
+          pull(controller) {
+            if (pulls++ === 0) {
+              controller.enqueue(new TextEncoder().encode(partialCode + providerFaultEvent));
+              return;
+            }
+            if (customerStopped) stop.abort();
+            controller.close();
+          },
+        }),
+      }));
+
+      expect(commitCredits).toHaveBeenCalledOnce();
+      expect(commitCredits).toHaveBeenCalledWith(recoveredTarget(chatId, !customerStopped), {
+        onSettlementNotice: expect.any(Function),
+      });
+    });
+
+    it("drops the waiver when the client cancelled the stream", async () => {
+      const chatId = "chat_recovered_cancel";
+      await runWithGenerationWork(async (completion) => {
+        const stream = createOwnEngineGenerationStream({
+          ...providerFaultParams(chatId, {}),
+          // Stays open: only the consumer's cancel ends the read loop.
+          pipelineStream: new ReadableStream<Uint8Array>({
+            start(controller) {
+              controller.enqueue(new TextEncoder().encode(partialCode + providerFaultEvent));
+            },
+          }),
+        });
+        const execution = completion();
+        const reader = stream.getReader();
+        const decoder = new TextDecoder();
+        let seen = "";
+        while (!seen.includes("event: error")) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          seen += decoder.decode(value, { stream: true });
+        }
+        await reader.cancel("client left");
+        await execution;
+      });
+
+      expect(commitCredits).toHaveBeenCalledOnce();
+      expect(commitCredits).toHaveBeenCalledWith(recoveredTarget(chatId, false), {
+        onSettlementNotice: expect.any(Function),
+      });
+    });
+
+    it("carries the waiver on the direct marker write when the verification mark is unconfirmed", async () => {
+      failVersionVerificationMock.mockResolvedValueOnce(null);
+      const chatId = "chat_recovered_unconfirmed";
+      const result = await collectSseEventsUntilError(createOwnEngineGenerationStream({
+        ...providerFaultParams(chatId, {}),
+        pipelineStream: pipelineStreamFromSsePayload(partialCode + providerFaultEvent),
+      }));
+
+      expect((result.error as Error).message).toContain("not confirmed");
+      expect(commitCredits).toHaveBeenCalledOnce();
+      expect(commitCredits).toHaveBeenCalledWith(recoveredTarget(chatId, true));
+      expect(runOwnEngineStreamPostFinalize).not.toHaveBeenCalled();
+    });
   });
 
   it.each(["null", "throws"] as const)(

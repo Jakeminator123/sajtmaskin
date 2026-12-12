@@ -25,6 +25,7 @@ import { previewUrlField } from "@/lib/api/preview-url-contract";
 import type {
   CreditSettlementNotice,
   GenerationChargeHooks,
+  GenerationChargeTarget,
 } from "@/lib/api/engine/chats/credits-handler";
 import { formatSSEEvent } from "@/lib/streaming";
 import { warnLog } from "@/lib/utils/debug";
@@ -124,15 +125,18 @@ export async function runOwnEngineStreamPostFinalize(params: {
   engineStartedAt: number;
   /** Original request deadline; servercore consumes it, never a fresh finalize budget. */
   requestDeadlineEpochMs: number;
-  commitCredits: (
-    target?: { chatId: string; versionId: string; campaignGenerationEligible?: boolean },
-    hooks?: GenerationChargeHooks,
-  ) => Promise<void>;
+  commitCredits: (target?: GenerationChargeTarget, hooks?: GenerationChargeHooks) => Promise<void>;
   buildSpec: BuildSpec;
   /** Called immediately after the persisted-version `done` SSE is enqueued. */
   onDoneEmitted?: () => void | Promise<void>;
   /** Stream ended without a normal `done` event; prefer parsing raw accumulated SSE text for preview files. */
   recoveredAfterStreamAbort?: boolean;
+  /**
+   * Only with `recoveredAfterStreamAbort`: our provider or infrastructure cut
+   * the stream, not the customer. The version is then not charged
+   * (ägarbeslut 2026-12-12).
+   */
+  interruptedByOurFault?: boolean;
   /** 0 = first generation, 1+ = quality-gate-triggered repair pass. */
   repairPassIndex?: number;
 }): Promise<void> {
@@ -147,6 +151,7 @@ export async function runOwnEngineStreamPostFinalize(params: {
     buildSpec,
     onDoneEmitted,
     recoveredAfterStreamAbort = false,
+    interruptedByOurFault = false,
     repairPassIndex = 0,
   } = params;
   const safeEnqueue = (data: Uint8Array) => { try { deliverSse(data); } catch { /* closed SSE never owns server progress */ } };
@@ -159,7 +164,8 @@ export async function runOwnEngineStreamPostFinalize(params: {
   // Saldobeskedet (H03, E3) åker med i `done` när bygget gick under noll.
   const settlement: { notice: CreditSettlementNotice | null } = { notice: null };
   await commitCredits({ chatId, versionId: finalized.version.id,
-    campaignGenerationEligible: !recoveredAfterStreamAbort && !previewBlockedState.previewBlocked },
+    campaignGenerationEligible: !recoveredAfterStreamAbort && !previewBlockedState.previewBlocked,
+    ...(recoveredAfterStreamAbort && interruptedByOurFault && { interruptedByOurFault: true }) },
   { onSettlementNotice: (notice) => { settlement.notice = notice; } });
   const creditNotice = settlement.notice;
 
