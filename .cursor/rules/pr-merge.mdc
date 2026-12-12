@@ -47,7 +47,7 @@ oberoende granskare kan utföra den. Ett produktnamn är inget eget krav.
    promote-PR:n mot `master`; den som mergar flera PR i följd kontrollerar att
    push-CI på `preview` är grön.
 6. Ingen agent mergar förrän 3 min efter att PR:n skapades (ägarbeslut
-   2026-12-12). Läs sedan Grokbottens fynd: `[SAJTMASKIN]`-kommentar på PR:n
+   2026-12-12). Läs sedan Grokbottens fynd: `[SAJTMASKIN]`-inlägg på PR:n
    och `PR-<nr>.txt` (`docs/buggranskning.md`). Ett fynd är en misstanke: pröva
    det mot koden, rätta eller avfärda med bevis. `review:status` vägrar grönt
    på en yngre PR.

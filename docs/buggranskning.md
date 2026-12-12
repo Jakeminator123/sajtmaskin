@@ -46,7 +46,7 @@ npm run review:status -- --help
 `success` kräver `--sha`; `--dry-run` visar anropet utan att skriva. Token tas
 från `GITHUB_TOKEN`/`GH_TOKEN`, annars `gh auth token`. Med `--pr` vägrar
 skriptet `success` på en PR som är yngre än 3 minuter och listar PR:ens
-`[SAJTMASKIN]`-kommentarer (se [Tre minuter och Grokbotten](#tre-minuter-och-grokbotten)).
+`[SAJTMASKIN]`-inlägg (se [Tre minuter och Grokbotten](#tre-minuter-och-grokbotten)).
 
 Ren `gh api`-variant (full SHA, samma fält):
 
@@ -110,10 +110,13 @@ oftast inom ett par minuter, och träffar ofta rätt när den flaggar en bugg.
 
 Efter de 3 minuterna läser den som mergar botens två ställen:
 
-- PR-kommentar som börjar med `[SAJTMASKIN]`: fynd över spärren
-  (Bugg-% × Impact minst 240), med fil, rad och förslag på rättning.
+- `[SAJTMASKIN]`-inlägg på PR:n: fynd över spärren (Bugg-% × Impact minst
+  240), med fil, rad och förslag på rättning. Boten skriver ibland en vanlig
+  PR-kommentar, ibland en review med kommentarer på kodrader.
 - `C:\Users\jakem\dev\grok-buggranskning\PR-<nr>.txt` på Jakobs dator: skrivs
-  alltid, också när inget nådde spärren («inga fynd över spärren»).
+  alltid när boten är klar, också när inget nådde spärren («inga fynd över
+  spärren»). Saknas filen är boten inte klar än: enligt botens egna siffror tar
+  en granskning 1,6 minuter i median, men var tionde närmare 7 minuter.
 
 Ett fynd från boten är en misstanke, inte en dom. Pröva det mot koden. Stämmer
 det: rätta, och ny head kräver ny granskning (avsnitt 4). Stämmer det inte:
@@ -124,7 +127,9 @@ varje PR högst två gånger och hoppar över rena synk-PR:er mellan `master` oc
 `preview`. Dependabots native auto-merge är ingen agentmerge och omfattas inte.
 
 `review:status` med `--pr` håller tidsgränsen mekaniskt: `success` vägras på en
-PR som är yngre än 3 minuter, och PR:ens `[SAJTMASKIN]`-kommentarer listas.
+PR som är yngre än 3 minuter. Skriptet listar också PR:ens `[SAJTMASKIN]`-inlägg
+ur kommentarer, reviews och kodradskommentarer. En tom lista är inget
+klartecken (boten kan vara på väg), och skriptet läser inte `PR-<nr>.txt`.
 Skriptet bedömer inga fynd; det gör den som granskar.
 
 ## Ruleset

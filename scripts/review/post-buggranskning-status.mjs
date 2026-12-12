@@ -52,8 +52,9 @@ Flaggor:
   -h, --help         visar denna hjälp
 
 Med --pr vägras success på en PR som är yngre än 3 min, och PR:ens
-${GROKBOT_COMMENT_MARKER}-kommentarer (Grokbottens fynd) listas. Varje fynd ska vara
-prövat mot koden före merge: rättat, eller avfärdat med bevis.
+${GROKBOT_COMMENT_MARKER}-inlägg (Grokbottens fynd: kommentar, review eller kodrad) listas.
+Varje fynd ska vara prövat mot koden före merge: rättat, eller avfärdat med
+bevis. Att listan är tom är inget klartecken; läs också botens PR-<nr>.txt.
 
 Token: GITHUB_TOKEN eller GH_TOKEN, annars \`gh auth token\`.`;
 
@@ -379,25 +380,57 @@ export function assertPrOldEnough(pr, nowMs) {
   }
 }
 
+const LIST_PAGE_SIZE = 100;
+const LIST_MAX_PAGES = 10;
+
 /**
- * Länkar till PR:ens kommentarer med Grokbottens märke (de 100 senaste
- * kommentarerna). Skriptet listar bara; den som granskar bedömer fynden.
+ * Läser en GitHub-lista sida för sida. Listorna nedan går inte att sortera med
+ * nyast först, så alla sidor läses, upp till LIST_MAX_PAGES.
+ *
+ * @param {(method: "GET", path: string) => Promise<any>} request
+ * @param {string} path
+ * @returns {Promise<{ items: any[], truncated: boolean }>}
+ */
+async function listAllPages(request, path) {
+  const items = [];
+  for (let page = 1; page <= LIST_MAX_PAGES; page += 1) {
+    const batch = await request("GET", `${path}?per_page=${LIST_PAGE_SIZE}&page=${page}`);
+    if (!Array.isArray(batch)) throw new Error(`GitHub returnerade ingen lista för ${path}`);
+    items.push(...batch);
+    if (batch.length < LIST_PAGE_SIZE) return { items, truncated: false };
+  }
+  return { items, truncated: true };
+}
+
+/**
+ * Länkar till PR:ens inlägg med Grokbottens märke. Boten skriver ibland en
+ * vanlig PR-kommentar, ibland en review med kommentarer på kodrader, så alla
+ * tre ställena läses. Skriptet listar bara; den som granskar bedömer fynden.
  *
  * @param {{ pr: number, repository: string }} options
  * @param {(method: "GET", path: string) => Promise<any>} request
- * @returns {Promise<string[]>}
+ * @returns {Promise<{ urls: string[], truncated: boolean }>}
  */
-export async function listGrokbotComments(options, request) {
-  const comments = await request(
-    "GET",
-    `/repos/${options.repository}/issues/${options.pr}/comments?per_page=100&sort=created&direction=desc`,
-  );
-  if (!Array.isArray(comments)) {
-    throw new Error(`PR #${options.pr}: GitHub returnerade ingen kommentarslista`);
+export async function listGrokbotFindings(options, request) {
+  const base = `/repos/${options.repository}`;
+  const sources = [
+    `${base}/issues/${options.pr}/comments`,
+    `${base}/pulls/${options.pr}/reviews`,
+    `${base}/pulls/${options.pr}/comments`,
+  ];
+  /** @type {string[]} */
+  const urls = [];
+  let truncated = false;
+  for (const path of sources) {
+    const result = await listAllPages(request, path);
+    truncated = truncated || result.truncated;
+    for (const item of result.items) {
+      if (String(item?.body ?? "").includes(GROKBOT_COMMENT_MARKER)) {
+        urls.push(String(item?.html_url ?? ""));
+      }
+    }
   }
-  return comments
-    .filter((comment) => String(comment?.body ?? "").includes(GROKBOT_COMMENT_MARKER))
-    .map((comment) => String(comment?.html_url ?? ""));
+  return { urls, truncated };
 }
 
 /**
@@ -443,27 +476,36 @@ export async function run(argv, deps = {}) {
     log(`PR #${target.pr.number} mot ${target.pr.baseRef || "?"}: head ${target.sha}`);
     if (options.state === "success") {
       assertPrOldEnough(target.pr, now());
-      /** @type {string[] | null} */
-      let grokbotComments = null;
+      const reportFile = `grok-buggranskning\\PR-${target.pr.number}.txt`;
+      /** @type {{ urls: string[], truncated: boolean } | null} */
+      let findings = null;
       try {
-        grokbotComments = await listGrokbotComments(
+        findings = await listGrokbotFindings(
           { pr: target.pr.number, repository: options.repository },
           request,
         );
       } catch (error) {
         log(
-          `Kunde inte läsa PR-kommentarerna (${error instanceof Error ? error.message : String(error)}). ` +
-            `Läs själv efter ${GROKBOT_COMMENT_MARKER} på PR:n före merge.`,
+          `Kunde inte läsa PR:ens kommentarer och reviews (${error instanceof Error ? error.message : String(error)}). ` +
+            `Läs själv efter ${GROKBOT_COMMENT_MARKER} på PR:n och i ${reportFile} före merge.`,
         );
       }
-      if (grokbotComments && grokbotComments.length > 0) {
+      if (findings && findings.urls.length > 0) {
         log(
-          `${grokbotComments.length} ${GROKBOT_COMMENT_MARKER}-kommentar(er) från Grokbotten. Varje fynd är en misstanke ` +
-            "som ska vara prövad mot koden före merge: rättad, eller avfärdad med bevis i PR:en.",
+          `${findings.urls.length} ${GROKBOT_COMMENT_MARKER}-inlägg från Grokbotten (kommentar, review eller kodrad). ` +
+            "Varje fynd är en misstanke som ska vara prövad mot koden före merge: rättad, eller avfärdad med bevis i PR:en.",
         );
-        for (const url of grokbotComments) log(`  ${url}`);
-      } else if (grokbotComments) {
-        log(`Inga ${GROKBOT_COMMENT_MARKER}-kommentarer från Grokbotten på PR:n.`);
+        for (const url of findings.urls) log(`  ${url}`);
+      } else if (findings) {
+        log(
+          `Inga ${GROKBOT_COMMENT_MARKER}-inlägg hittade på PR:n än. Det är inget klartecken: ` +
+            `boten kan vara på väg. Läs också ${reportFile} före merge.`,
+        );
+      }
+      if (findings?.truncated) {
+        log(
+          `PR:n har fler än ${LIST_PAGE_SIZE * LIST_MAX_PAGES} inlägg i någon lista; de senare är inte lästa. Läs dem för hand.`,
+        );
       }
     }
   } else if (options.state === "success") {

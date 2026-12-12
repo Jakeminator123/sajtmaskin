@@ -58,22 +58,45 @@ function openPull(head = HEAD, state = "open", createdAt = CREATED_AT) {
   };
 }
 
+type Post = { body: string; html_url: string };
+
+/** Ger rätt sida ur en lista, som GitHub gör med per_page=100. */
+function pageOf(items: Post[], href: string) {
+  const page = Number(new URL(href).searchParams.get("page") ?? "1");
+  return items.slice((page - 1) * 100, page * 100);
+}
+
 /**
- * Mockad fetch som besvarar PR-uppslag, kommentarslista och statusskrivning;
+ * Mockad fetch som besvarar PR-uppslag, de tre listorna där Grokbotten kan
+ * ha skrivit (kommentarer, reviews, kodradskommentarer) och statusskrivning;
  * inget riktigt nätverk.
  */
 function fakeGitHub({
   pull = openPull(),
   statusCode = 201,
   statusBody = { id: 1 } as unknown,
-  comments = [] as unknown,
-  commentsCode = 200,
+  comments = [] as Post[],
+  reviews = [] as Post[],
+  lineComments = [] as Post[],
+  listCode = 200,
 } = {}) {
   return vi.fn(async (url: string | URL | Request, init?: RequestInit) => {
     const href = String(url);
-    if (init?.method === "GET" && href.includes("/pulls/")) return jsonResponse(200, pull);
-    if (init?.method === "GET" && href.includes("/issues/") && href.includes("/comments")) {
-      return jsonResponse(commentsCode, comments);
+    const path = new URL(href).pathname;
+    if (init?.method === "GET") {
+      const list = path.endsWith("/issues/7/comments")
+        ? comments
+        : path.endsWith("/pulls/7/reviews")
+          ? reviews
+          : path.endsWith("/pulls/7/comments")
+            ? lineComments
+            : null;
+      if (list) {
+        return listCode === 200
+          ? jsonResponse(200, pageOf(list, href))
+          : jsonResponse(listCode, { message: "boom" });
+      }
+      if (/\/pulls\/\d+$/u.test(path)) return jsonResponse(200, pull);
     }
     if (init?.method === "POST" && href.includes("/statuses/")) {
       return jsonResponse(statusCode, statusBody);
@@ -223,9 +246,9 @@ describe("run", () => {
       { env: { GH_TOKEN: "t" }, fetchImpl, log: quiet },
     );
     expect(result).toMatchObject({ posted: true, sha: HEAD });
-    // PR-uppslag, kommentarslista (Grokbottens fynd) och statusskrivning.
-    expect(fetchImpl).toHaveBeenCalledTimes(3);
-    const [url, init] = fetchImpl.mock.calls[2]!;
+    // PR-uppslag, tre listor (Grokbottens fynd) och statusskrivning.
+    expect(fetchImpl).toHaveBeenCalledTimes(5);
+    const [url, init] = fetchImpl.mock.calls[4]!;
     expect(String(url)).toBe(
       `https://api.github.com/repos/Jakeminator123/sajtmaskin/statuses/${HEAD}`,
     );
@@ -313,52 +336,72 @@ describe("run", () => {
     ).rejects.toThrow(/Vänta 180 s till/u);
   });
 
-  it("lists the Grok bot's comments and still posts the status", async () => {
-    const fetchImpl = fakeGitHub({
-      comments: [
-        { body: "Vanlig kommentar", html_url: "https://github.com/x/y/pull/7#issuecomment-1" },
-        {
-          body: "[SAJTMASKIN] Bugg 80 % × impact 4: src/a.ts:12",
-          html_url: "https://github.com/x/y/pull/7#issuecomment-2",
-        },
-      ],
-    });
+  const finding = (id: string): Post => ({
+    body: "[SAJTMASKIN] Bugg 80 % × impact 4: src/a.ts:12",
+    html_url: `https://github.com/x/y/pull/7#${id}`,
+  });
+  const noise = (id: string): Post => ({
+    body: "Vanlig kommentar",
+    html_url: `https://github.com/x/y/pull/7#${id}`,
+  });
+
+  async function runSuccess(fetchImpl: ReturnType<typeof fakeGitHub>) {
     const lines: string[] = [];
     const result = await run(SUCCESS_ARGS, {
       env: { GH_TOKEN: "t" },
       fetchImpl,
       log: (line) => lines.push(line),
     });
+    return { result, output: lines.join("\n") };
+  }
+
+  it("lists the Grok bot's finding in an ordinary PR comment and still posts", async () => {
+    const fetchImpl = fakeGitHub({ comments: [noise("issuecomment-1"), finding("issuecomment-2")] });
+    const { result, output } = await runSuccess(fetchImpl);
     expect(result).toMatchObject({ posted: true });
-    const output = lines.join("\n");
-    expect(output).toContain(`1 ${GROKBOT_COMMENT_MARKER}-kommentar(er) från Grokbotten`);
+    expect(output).toContain(`1 ${GROKBOT_COMMENT_MARKER}-inlägg från Grokbotten`);
     expect(output).toContain("issuecomment-2");
     expect(output).not.toContain("issuecomment-1");
-    expect(String(fetchImpl.mock.calls[1]![0])).toContain("/issues/7/comments?per_page=100");
   });
 
-  it("says so when the Grok bot left no comment", async () => {
-    const lines: string[] = [];
-    await run(SUCCESS_ARGS, {
-      env: { GH_TOKEN: "t" },
-      fetchImpl: fakeGitHub(),
-      log: (line) => lines.push(line),
-    });
-    expect(lines.join("\n")).toContain(`Inga ${GROKBOT_COMMENT_MARKER}-kommentarer`);
+  it.each([
+    ["a review body", { reviews: [finding("pullrequestreview-3")] }, "pullrequestreview-3"],
+    ["a line comment", { lineComments: [finding("discussion_r4")] }, "discussion_r4"],
+  ])("finds the Grok bot's finding in %s", async (_where, lists, anchor) => {
+    const { output } = await runSuccess(fakeGitHub(lists));
+    expect(output).toContain(`1 ${GROKBOT_COMMENT_MARKER}-inlägg från Grokbotten`);
+    expect(output).toContain(anchor);
+    expect(output).not.toContain("inget klartecken");
   });
 
-  it("tells the reviewer to read the comments by hand when they cannot be listed", async () => {
-    const fetchImpl = fakeGitHub({ commentsCode: 500, comments: { message: "boom" } });
-    const lines: string[] = [];
-    const result = await run(SUCCESS_ARGS, {
-      env: { GH_TOKEN: "t" },
-      fetchImpl,
-      log: (line) => lines.push(line),
-    });
+  it("reads past the first hundred comments", async () => {
+    const comments = Array.from({ length: 130 }, (_, index) => noise(`issuecomment-${index}`));
+    comments[125] = finding("issuecomment-sent");
+    const fetchImpl = fakeGitHub({ comments });
+    const { output } = await runSuccess(fetchImpl);
+    expect(output).toContain("issuecomment-sent");
+    const commentPages = fetchImpl.mock.calls
+      .map(([url]) => String(url))
+      .filter((href) => href.includes("/issues/7/comments"));
+    expect(commentPages).toEqual([
+      expect.stringContaining("per_page=100&page=1"),
+      expect.stringContaining("per_page=100&page=2"),
+    ]);
+  });
+
+  it("does not present an empty list as a green light", async () => {
+    const { output } = await runSuccess(fakeGitHub());
+    expect(output).toContain(`Inga ${GROKBOT_COMMENT_MARKER}-inlägg hittade på PR:n än`);
+    expect(output).toContain("inget klartecken");
+    expect(output).toContain("grok-buggranskning\\PR-7.txt");
+  });
+
+  it("tells the reviewer to read by hand when the lists cannot be read", async () => {
+    const { result, output } = await runSuccess(fakeGitHub({ listCode: 500 }));
     expect(result).toMatchObject({ posted: true });
-    const output = lines.join("\n");
-    expect(output).toContain("Kunde inte läsa PR-kommentarerna");
-    expect(output).not.toContain("Inga [SAJTMASKIN]-kommentarer");
+    expect(output).toContain("Kunde inte läsa PR:ens kommentarer och reviews");
+    expect(output).toContain("grok-buggranskning\\PR-7.txt");
+    expect(output).not.toContain("Inga [SAJTMASKIN]-inlägg");
   });
 
   it("refuses closed PRs", async () => {
