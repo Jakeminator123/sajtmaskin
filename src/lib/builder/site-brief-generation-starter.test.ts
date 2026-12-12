@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 const generateObjectMock = vi.hoisted(() => vi.fn());
+const recordLlmUsageMock = vi.hoisted(() => vi.fn());
 
 async function loadModule() {
   vi.resetModules();
@@ -10,7 +11,8 @@ async function loadModule() {
     createDirectModel: () => ({ provider: "mock-model" }),
     getTemperatureConfig: () => ({}),
   }));
-  vi.doMock("@/lib/observability/llm-usage", () => ({ recordLlmUsage: vi.fn() }));
+  recordLlmUsageMock.mockReset();
+  vi.doMock("@/lib/observability/llm-usage", () => ({ recordLlmUsage: recordLlmUsageMock }));
   vi.doMock("@/lib/utils/debug", () => ({ debugLog: () => undefined, errorLog: () => undefined }));
   vi.doMock("@/lib/logging/dev-log", () => ({ devLogAppend: () => undefined }));
   return import("./site-brief-generation");
@@ -110,6 +112,38 @@ describe("brief starter (tolkningsplanen PR-7)", () => {
     const result = await generateSiteBriefObject({ ...INPUT, requestStarter: true });
 
     expect(result.brief.starter).toBeUndefined();
+    expect(result.brief.projectTitle).toBe("Ateljé");
+  });
+
+  it("journals the separate starter call once as our own cost, unknown when it reports no usage (F30)", async () => {
+    setStarterModes("shadow", "shadow");
+    const { generateSiteBriefObject } = await loadModule();
+    vi.spyOn(console, "info").mockImplementation(() => undefined);
+    answer(MINIMAL_BRIEF);
+
+    await generateSiteBriefObject({ ...INPUT, requestStarter: true });
+
+    const shadowRows = recordLlmUsageMock.mock.calls.map(([row]) => row).filter((row) => row.phase === "shadow");
+    // `usage: {}`: no token counts, which the journal stores as unknown cost (llm-usage.ts).
+    expect(shadowRows).toEqual([expect.objectContaining({
+      workload: "brief_starter_shadow", model: "openai/gpt-6.2-sol", usage: {}, customerBillable: false,
+    })]);
+    expect(shadowRows[0]).not.toHaveProperty("ok");
+  });
+
+  it("keeps the starter and the brief when the starter's journal write throws (F30)", async () => {
+    setStarterModes("shadow", "shadow");
+    const { generateSiteBriefObject } = await loadModule();
+    vi.spyOn(console, "info").mockImplementation(() => undefined);
+    recordLlmUsageMock.mockImplementation((row: { phase: string }) => {
+      if (row.phase === "shadow") throw new Error("journal down");
+    });
+    answer(MINIMAL_BRIEF);
+
+    const result = await generateSiteBriefObject({ ...INPUT, requestStarter: true });
+
+    expect(recordLlmUsageMock).toHaveBeenCalledWith(expect.objectContaining({ phase: "shadow" }));
+    expect(result.brief.starter).toEqual(STARTER);
     expect(result.brief.projectTitle).toBe("Ateljé");
   });
 

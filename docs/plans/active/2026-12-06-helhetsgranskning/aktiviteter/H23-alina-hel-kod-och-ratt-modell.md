@@ -80,4 +80,6 @@ anrop och synas med kostnad i användningsdatan.
   därifrån kan köras med knappen. Åt andra hållet lyfts enstaka meningar som
   inte gäller sajten («Min chef ska vara med på mötet»); det kostar en stark
   tur, inget annat.
-- Admin-demots Alina-route (`/api/demo/alina/*`) loggas inte i `llm_usage`.
+- Admin-demots Alina-route (`/api/demo/alina/chat` och `advice`) skriver sedan
+  F30 varje gatewayanrop i `llm_usage` som egenkostnad (fas `openclaw`,
+  `openclaw_demo_chat`/`openclaw_demo_advice`), utan `version_id`.

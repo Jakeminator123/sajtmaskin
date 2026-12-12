@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { detectFollowUpCapabilities } from "./follow-up-capability-detection";
+import { ordersHostedBooking } from "./follow-up-capability-vocabulary";
 
 describe("detectFollowUpCapabilities — empty / unrelated", () => {
   it("returns no capabilities for an empty message", () => {
@@ -261,11 +262,12 @@ describe("detectFollowUpCapabilities — booking", () => {
     }
   });
 
-  // The kube's own «Boka»-buttons (`kostnadsfri/alina-questions.ts`), judged
-  // against `config/capability-policy.json` → `booking`. Staging 2026-12-10:
-  // «Boka en tid» hit the keyword path, «Boka ett möte» did not ("ett" was
-  // missing from the determiners).
-  it("detects the kube's appointment buttons with the neuter article", () => {
+  // The kube's own «Boka»-buttons (`kostnadsfri/alina-questions.ts`) are
+  // appointment phrases, also with the neuter article (2026-12-10, #2177). The
+  // hit no longer decides the provider in the campaign's first build: there the
+  // button is a booking request and the hosted scheduler needs an explicit
+  // order (dokument 05 §3B, `campaign-first-build-booking.test.ts`).
+  it("reads the kube's appointment buttons as appointment phrases, with the neuter article", () => {
     for (const prompt of [
       "Boka ett möte",
       "Anmäla sig eller boka ett möte",
@@ -277,6 +279,34 @@ describe("detectFollowUpCapabilities — booking", () => {
       expect(
         detectFollowUpCapabilities(prompt, { mode: "init" }).capabilityIds,
       ).toContain("booking");
+      expect(ordersHostedBooking(prompt)).toBe(false);
+    }
+  });
+
+  it("tells an explicit order for the hosted scheduler from a bare appointment phrase", () => {
+    for (const prompt of [
+      "Boka ett möte via Cal.com",
+      "Vi vill ha ett bokningssystem",
+      "En riktig bokningskalender med lediga tider",
+      "Kunderna ska kunna boka med kalenderbokning",
+      "add online booking for a clinic",
+      "Vi har inte Cal.com än, men vill ha Cal.com-bokning",
+      "Vi använder Timma i dag men vill ha ett nytt bokningssystem",
+    ]) {
+      expect(ordersHostedBooking(prompt)).toBe(true);
+    }
+    for (const prompt of [
+      "Boka en tid",
+      "Inte Cal.com, bara ett formulär",
+      "tidsbokning",
+      "",
+      // A negated provider decides alone, and a system the customer already has is no order.
+      "Inte Cal.com, men ett riktigt bokningssystem",
+      "Vi använder Timma som bokningssystem",
+      "Kunderna bokar i Bokadirekt, som är vårt bokningssystem",
+      "We use Timma as our booking system",
+    ]) {
+      expect(ordersHostedBooking(prompt)).toBe(false);
     }
   });
 
