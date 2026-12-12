@@ -87,9 +87,13 @@ export function bindPendingBuildChat(scope: string, id: string, chatId: string) 
   if (order?.id === id) write({ ...order, chatId });
 }
 
+/** The server's refusal of a repair past the free ones on a waived version (2026-12-12). */
+export const REPAIR_CAP_REACHED_REASON = "repair_cap_reached";
+
 export function isDefiniteBuildRejection(status: number, data: Record<string, unknown> | null) {
   if ([400, 401, 403, 404, 412].includes(status)) return true;
-  return status === 409 && ["stale_base_version", "build_request_failed", "draft_needs_first_build"].includes(String(data?.reason));
+  return status === 409 && ["stale_base_version", "build_request_failed", "draft_needs_first_build",
+    REPAIR_CAP_REACHED_REASON].includes(String(data?.reason));
 }
 
 export function finishBuildRequest(scope: string, id: string) {
@@ -274,12 +278,27 @@ export const STALLED_BUILD_MESSAGES = {
 export type BuildRetry = { chatId: string | null; run: () => void };
 const BUILD_RETRY_TOAST_ID = "sajtmaskin-build-retry";
 let retryOfferedInChat: string | null | undefined;
-function retryToast(retry: BuildRetry) {
+function retryToast(retry: BuildRetry, label = "Försök igen") {
   retryOfferedInChat = retry.chatId;
   return {
     id: BUILD_RETRY_TOAST_ID, duration: Infinity, closeButton: true,
-    action: { label: "Försök igen", onClick: () => { retryOfferedInChat = undefined; retry.run(); } },
+    action: { label, onClick: () => { retryOfferedInChat = undefined; retry.run(); } },
   };
+}
+
+/** The button that starts the paid repair; nothing else starts it. */
+export const PAID_REPAIR_ACTION_LABEL = "Reparera för credits";
+
+/**
+ * Ägarbeslut 2026-12-12 («ja 2»): the server refused a repair past the two
+ * free ones on a version waived after our fault, before anything ran. The
+ * customer reads why and what it costs, and only their click starts the paid
+ * repair (`retry` resends with `acceptPaidRepair`). Like «Försök igen» it is
+ * one toast at a time, removed by a new send or by leaving the chat.
+ */
+export function announcePaidRepairOffer(message: string, retry: BuildRetry): string {
+  toast.message(message, retryToast(retry, PAID_REPAIR_ACTION_LABEL));
+  return message;
 }
 
 /**

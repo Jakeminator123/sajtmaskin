@@ -8,6 +8,7 @@ import { CREATE_CHAT_CONNECTION_BROKEN_MESSAGE, GENERATION_IN_PROGRESS_MESSAGE }
 import type {
   ChatMessagingParams,
   MessageOptions,
+  RetryBuildRef,
   SendMessageOutcome,
 } from "./types";
 
@@ -71,7 +72,7 @@ const posts = () => fetchMock.mock.calls.filter(([, init]) => (init as RequestIn
 
 function createHarness(
   overrides?: Partial<ChatMessagingParams>,
-  depsOverrides?: { createNewChat?: () => Promise<boolean> },
+  depsOverrides?: { createNewChat?: () => Promise<boolean>; retryBuildRef?: RetryBuildRef },
 ) {
   const messagesBox = { current: [] as ChatMessage[] };
   const setMessages = vi.fn((next: ChatMessage[] | ((prev: ChatMessage[]) => ChatMessage[])) => {
@@ -107,6 +108,7 @@ function createHarness(
     startStreamSafetyTimer: vi.fn(),
     touchStreamSafetyTimer: vi.fn(),
     clearStreamSafetyTimer: vi.fn(),
+    retryBuildRef: depsOverrides?.retryBuildRef,
   };
 
   const { result } = renderHook(() => useSendMessage(params, deps));
@@ -1287,6 +1289,67 @@ describe("useSendMessage outcome contract", () => {
     expect(handleSseStream).not.toHaveBeenCalled();
     expect(mutateVersions).not.toHaveBeenCalled();
     expect(toast.error.mock.calls[0]?.[0]).toBe(GENERATION_IN_PROGRESS_MESSAGE);
+  });
+
+  // Ägarbeslut 2026-12-12 («ja 2»): past the two free repairs of a waived
+  // version the server refuses before anything runs; only the customer's
+  // click on the offer resends the repair as paid.
+  it("offers the paid repair on a 409 repair_cap_reached and resends only on the click", async () => {
+    const offer = "De två kostnadsfria reparationerna av den här versionen är använda. En ny reparation kostar credits som vanligt och startar först när du väljer det.";
+    const bodies: Array<Record<string, unknown>> = [];
+    fetchMock.mockImplementation(async (_url: string, init?: RequestInit) => {
+      bodies.push(JSON.parse(String(init?.body)));
+      return jsonResponse(409, { error: offer, code: "repair_cap_reached", reason: "repair_cap_reached", paidRepairOffer: true });
+    });
+    const retry = vi.fn();
+    const { result, messagesBox } = createHarness(
+      { activeVersionId: "ver_waived", latestKnownVersionId: "ver_waived" },
+      { retryBuildRef: { current: retry } },
+    );
+    const options: MessageOptions = {
+      promptSourceMeta: { sourceKind: "autofix", isTechnical: true, preservePayload: true },
+    };
+
+    expect(await send(result, "Fixa förhandsvisningen", options)).toEqual({
+      status: "rejected",
+      reason: "repair_cap_reached",
+      turnRecorded: false,
+    });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(handleSseStream).not.toHaveBeenCalled();
+    expect(bodies[0]?.meta).not.toHaveProperty("acceptPaidRepair");
+    expect(toast.message).toHaveBeenCalledWith(offer, expect.objectContaining({
+      action: expect.objectContaining({ label: "Reparera för credits" }),
+    }));
+    expect(retry).not.toHaveBeenCalled();
+    expect(messagesBox.current.some((message) => message.isStreaming)).toBe(false);
+
+    const toastOptions = toast.message.mock.calls[0]?.[1] as { action: { onClick: () => void } };
+    toastOptions.action.onClick();
+    expect(retry).toHaveBeenCalledTimes(1);
+    expect(retry).toHaveBeenCalledWith({
+      chatId: "chat_1",
+      message: "Fixa förhandsvisningen",
+      options: { ...options, acceptPaidRepair: true },
+    });
+  });
+
+  it.each([
+    ["autofix", true],
+    ["inline", false],
+  ] as const)("sends meta.acceptPaidRepair only on an accepted %s send", async (sourceKind, expected) => {
+    fetchMock.mockImplementation(async (_url: string, init?: RequestInit) => {
+      capturedBody = JSON.parse(String(init?.body));
+      return new Response(null, { status: 200 });
+    });
+    handleSseStream.mockResolvedValue(undefined);
+    const { result } = createHarness({ activeVersionId: "ver_waived", latestKnownVersionId: "ver_waived" });
+    await send(result, "Fixa förhandsvisningen", {
+      promptSourceMeta: { sourceKind, isTechnical: true, preservePayload: true },
+      acceptPaidRepair: true,
+    });
+    if (expected) expect(capturedBody?.meta).toMatchObject({ acceptPaidRepair: true });
+    else expect(capturedBody?.meta).not.toHaveProperty("acceptPaidRepair");
   });
 
   it("reports rejected/generation_lock_unavailable on a 503 from the lock", async () => {

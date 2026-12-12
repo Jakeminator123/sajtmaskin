@@ -53,6 +53,12 @@ export type MessageOptions = {
   engineBaseVersionIdOverride?: string | null;
   /** Explicit request to reapply the hero order stored for this exact base. */
   heroCorrectionFilesRevision?: string;
+  /**
+   * The customer clicked to pay for a repair past the two free ones on a
+   * version waived after our fault (ägarbeslut 2026-12-12). Set only by the
+   * offer `useSendMessage` shows after the server's `repair_cap_reached`.
+   */
+  acceptPaidRepair?: boolean;
   /** Exact failed revision for an agent repair of its last result. */
   postBuildRepairFilesRevision?: string;
   postBuildRepairExecution?: import("@/lib/openclaw/post-build-repair").PostBuildRepairExecution;
@@ -442,6 +448,9 @@ export type ChatMessagingParams = {
  *   direct 412 and by the nested finalize round's `missing_env` verdict.
  * - `f3_build_required` — the nested finalize round found that the F3 spec needs
  *   a normal integration build, which the user starts from the preview panel.
+ * - `repair_cap_reached` — the repair targets a version waived after our fault
+ *   whose two free repairs are used (409, ägarbeslut 2026-12-12). Nothing ran;
+ *   the toast offers the paid repair, which only the customer's click starts.
  */
 export type SendMessageRejectionReason =
   | "empty_message"
@@ -453,7 +462,8 @@ export type SendMessageRejectionReason =
   | "generation_in_progress"
   | "generation_lock_unavailable"
   | "tier3_env_not_ready"
-  | "f3_build_required";
+  | "f3_build_required"
+  | "repair_cap_reached";
 
 /**
  * Outcome contract for `sendMessage` (BB#shadcn-lane1). The hook handles every

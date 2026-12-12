@@ -7,6 +7,7 @@ import type { BuildSpec } from "@/lib/gen/build-spec";
 import type { VersionPostchecksInput } from "@/lib/gen/verify/server-verify/verify-run";
 import type { VersionPreviewReceipt } from "@/lib/gen/preview/ensure-version-preview";
 import { buildTurnSummaryReceipt, composePersistedAssistantContent } from "@/lib/gen/stream/turn-summary";
+import { warnLog } from "@/lib/utils/debug";
 const emitBusEvent = vi.hoisted(() => vi.fn());
 vi.mock("@/lib/logging/event-bus", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/lib/logging/event-bus")>();
@@ -229,6 +230,7 @@ describe("runOwnEngineStreamPostFinalize (stream recovery)", () => {
     { label: "a done after an interrupted provider stream", blocked: false, recovered: false, ourFault: true, eligible: true, waived: true },
     { label: "a blocked done after an interrupted provider stream", blocked: true, recovered: false, ourFault: true, eligible: false, waived: true },
   ])("establishes durable billing before emitting done for $label", async ({ blocked, recovered, ourFault, eligible, waived }) => {
+    vi.mocked(warnLog).mockClear();
     const onDoneEmitted = vi.fn();
     const commitCredits = vi.fn(async () => {
       expect(formatSSEEventMock.mock.calls.some(([event]) => event === "done")).toBe(false);
@@ -261,6 +263,18 @@ describe("runOwnEngineStreamPostFinalize (stream recovery)", () => {
     );
     expect(formatSSEEventMock.mock.calls.some(([event]) => event === "done")).toBe(true);
     expect(onDoneEmitted).toHaveBeenCalledTimes(1);
+    // The waiver does not check completeness; one line per waived version
+    // tells its kind, so the share of each can be measured.
+    const waiverLines = vi.mocked(warnLog).mock.calls.filter(([, message]) => message === "Version waived after our fault");
+    expect(waiverLines).toEqual(waived
+      ? [["engine", "Version waived after our fault", {
+          chatId: "chat_1",
+          versionId: "ver_1",
+          waiver: recovered ? "recovered_partial" : "saved_after_incomplete_stream",
+          previewBlocked: blocked,
+          repairOfExistingVersion: false,
+        }]]
+      : []);
   });
 
   it("H03: carries the settlement's balance notice on done, and omits it when there is none", async () => {

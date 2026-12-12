@@ -495,6 +495,14 @@ vi.mock("@/lib/api/engine/chats/credits-handler", () => ({
   createCommitCreditsOnce,
 }));
 
+// Ägarbeslut 2026-12-12: the autofix's booking on a waived version. Every
+// other test sees an ordinary version (`none`).
+const bookWaivedVersionRepair = vi.hoisted(() => vi.fn(async (..._args: unknown[]): Promise<unknown> => ({ kind: "none" })));
+vi.mock("@/lib/api/engine/chats/waived-version-repair", async (importOriginal) => ({
+  ...await importOriginal<typeof import("@/lib/api/engine/chats/waived-version-repair")>(),
+  bookWaivedVersionRepair,
+}));
+
 vi.mock("@/lib/gen/stream/shared-own-engine-helpers", () => ({
   appendPreview: vi.fn(),
   extractToolNames: vi.fn(),
@@ -508,6 +516,7 @@ import { buildFollowUpBriefFromSnapshot } from "@/lib/gen/orchestration-snapshot
 import { devLogAppend } from "@/lib/logging/dev-log";
 import { buildF3AwaitingInputUiPart } from "@/lib/gen/stream/f3-continuation";
 import { createOwnEnginePipelineAndGenerationStream } from "@/lib/own-engine/session/own-engine-pipeline-generation";
+import { STREAM_INTERRUPTION_REPAIR_CAP_SV } from "@/lib/db/services/generation-billing";
 
 import { acquireChatGenerationLock, acquireUserGenerationLock, resetChatGenerationLocksForTests } from "@/lib/gen/stream/generation-lock";
 import { GENERATION_STOP_POLL_MS, GenerationStoppedError, trackGenerationWork } from "@/lib/gen/stream/generation-work";
@@ -3298,6 +3307,113 @@ describe("POST /api/engine/chats/[chatId]/stream own-engine follow-up route (mig
   // chats that still have a pending `followUpClarification` marker must be
   // able to answer it: turn 2 (the quick-reply option) rebuilds the
   // generation prompt from BOTH the original request and the chosen option.
+  // Ägarbeslut 2026-12-12 («ja 2»): the Fixa button, Alina's request_repair
+  // and the automatic autofix all send this autofix, which overwrites its base
+  // version. On a version waived after our fault it is booked before the
+  // credit gate and counts against the same cap as the manual repair route.
+  describe("autofix on a version waived after our fault", () => {
+    const post = () => POST(
+      new Request("https://example.com/api/engine/chats/chat_1/stream", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ message: "Laga byggfelet i den här versionen." }),
+      }),
+      { params: Promise.resolve({ chatId: "chat_1" }) },
+    );
+    const autofix = (meta: Record<string, unknown> = {}) => {
+      getVersionsByChat.mockResolvedValueOnce([{ id: "ver_built", edit_kind: null }]);
+      sendMessageSchemaSafeParse.mockImplementationOnce((body: Record<string, unknown>) => ({
+        success: true,
+        data: {
+          message: typeof body.message === "string" ? body.message : "",
+          attachments: [],
+          modelId: "test-model-id",
+          thinking: true,
+          imageGenerations: true,
+          system: "",
+          designSystemId: null,
+          meta: { appProjectId: "app_proj_1", promptSourceKind: "autofix", engineBaseVersionId: "ver_built", ...meta },
+        },
+      }));
+    };
+    const booked = (paid: boolean) => {
+      const repair = {
+        versionId: "ver_built",
+        paid,
+        wrapCommit: vi.fn((commit: unknown) => commit),
+        finish: vi.fn(async () => {}),
+      };
+      bookWaivedVersionRepair.mockResolvedValueOnce({ kind: "booked", repair });
+      return repair;
+    };
+    const pipeline = () => createGenerationPipeline.mockReturnValue(
+      buildPipelineStream([
+        { event: "content", data: { text: "<main>Repaired</main>" } },
+        { event: "done", data: { promptTokens: 5, completionTokens: 9 } },
+      ]),
+    );
+
+    it("refuses a repair past the free ones before the credit gate and before any work", async () => {
+      const { streamInterruptionRepairCapResponse } = await import("@/lib/api/engine/chats/waived-version-repair");
+      autofix();
+      bookWaivedVersionRepair.mockResolvedValueOnce({ kind: "refused", response: streamInterruptionRepairCapResponse() });
+
+      const response = await post();
+
+      expect(response.status).toBe(409);
+      expect(await response.json()).toMatchObject({ reason: "repair_cap_reached", paidRepairOffer: true });
+      expect(bookWaivedVersionRepair).toHaveBeenCalledWith({
+        chatId: "chat_1", versionId: "ver_built", claimKey: expect.any(String), acceptPaid: false,
+      });
+      expect(prepareCredits).not.toHaveBeenCalled();
+      expect(addMessage).not.toHaveBeenCalled();
+      expect(createGenerationPipeline).not.toHaveBeenCalled();
+    });
+
+    it("runs a booked repair with its charge watched, and settles the booking after the build's work", async () => {
+      autofix({ acceptPaidRepair: true });
+      const repair = booked(true);
+      pipeline();
+
+      const response = await post();
+      await response.text();
+
+      expect(response.status).toBe(200);
+      expect(bookWaivedVersionRepair).toHaveBeenCalledWith(expect.objectContaining({ acceptPaid: true }));
+      expect(bookWaivedVersionRepair.mock.invocationCallOrder[0]).toBeLessThan(prepareCredits.mock.invocationCallOrder[0]);
+      expect(repair.wrapCommit).toHaveBeenCalledWith(createCommitCreditsOnce.mock.results[0]?.value);
+      await vi.waitFor(() => expect(repair.finish).toHaveBeenCalledOnce());
+    });
+
+    it("says why a paid repair lacks credits, and gives the booking back without starting", async () => {
+      autofix({ acceptPaidRepair: true });
+      const repair = booked(true);
+      prepareCredits.mockResolvedValueOnce({
+        ok: false,
+        response: Response.json({ error: "Du har för få credits.", insufficientCredits: true }, { status: 402 }),
+      });
+
+      const response = await post();
+
+      expect(response.status).toBe(402);
+      expect(await response.json()).toMatchObject({
+        error: `${STREAM_INTERRUPTION_REPAIR_CAP_SV} Du har för få credits.`,
+        notice: STREAM_INTERRUPTION_REPAIR_CAP_SV,
+        insufficientCredits: true,
+      });
+      expect(repair.finish).toHaveBeenCalledOnce();
+      expect(createGenerationPipeline).not.toHaveBeenCalled();
+    });
+
+    it("books nothing for a turn that is not an autofix", async () => {
+      getVersionsByChat.mockResolvedValueOnce([{ id: "ver_built", edit_kind: null }]);
+      pipeline();
+
+      expect((await post()).status).toBe(200);
+      expect(bookWaivedVersionRepair).not.toHaveBeenCalled();
+    });
+  });
+
   describe("legacy follow-up scope clarification answer (prod chat e8bd3ba6)", () => {
     const originalDetailedPrompt =
       "Bygg bort felet där sidan laddas om två gånger vid start på vår sajt. " +

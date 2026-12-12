@@ -74,6 +74,12 @@ const promptMetaSchema = z
     promptSourceKind: z.string().max(MAX_PROMPT_META_LABEL_CHARS).optional(),
     promptSourceTechnical: z.boolean().optional(),
     promptSourcePreservePayload: z.boolean().optional(),
+    /**
+     * Ägarbeslut 2026-12-12: the customer clicked to pay for a repair past
+     * the two free ones on a version waived after our fault. Only an autofix
+     * reads it; without it such a repair is refused before any work.
+     */
+    acceptPaidRepair: z.boolean().optional(),
     /** Byggval (init controls): structured page-count hint for the route plan. */
     pageCountHint: z.number().int().min(1).max(20).optional(),
     /** Byggval (init controls): structured style keywords for variant matching. */

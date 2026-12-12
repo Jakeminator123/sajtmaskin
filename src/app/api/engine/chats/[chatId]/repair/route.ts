@@ -15,9 +15,13 @@ import {
   establishGenerationBilling,
   getGenerationBillingMarkerPolicy,
   isGenerationBillingMarkerFreeForRepair,
-  releaseStreamInterruptionFreeRepair,
+  releaseStreamInterruptionRepair,
   STREAM_INTERRUPTION_REPAIR_CAP_SV,
 } from "@/lib/db/services/generation-billing";
+import {
+  streamInterruptionRepairCapResponse,
+  withStreamInterruptionRepairCapNotice,
+} from "@/lib/api/engine/chats/waived-version-repair";
 import { dbConfigured } from "@/lib/db/client";
 import { prepareCredits } from "@/lib/credits/server";
 import { FREE_GENERATION_ACCOUNT_PROMISE } from "@/lib/credits/pricing";
@@ -141,19 +145,12 @@ const repairContextSchema = z.object({
 const requestSchema = z.object({
   versionId: z.string().min(1).max(200),
   repairContext: repairContextSchema,
+  /**
+   * Ägarbeslut 2026-12-12: the caller agreed to pay for a repair past the
+   * free ones on a waived version. Without it such a repair is refused first.
+   */
+  acceptPaidRepair: z.boolean().optional(),
 });
-
-/** The credit gate's refusal, opened with why this repair is not free (2026-12-12). */
-async function withRepairCapNotice(response: Response): Promise<Response> {
-  const body = (await response.clone().json().catch(() => null)) as Record<string, unknown> | null;
-  const error = typeof body?.error === "string" && body.error.trim()
-    ? `${STREAM_INTERRUPTION_REPAIR_CAP_SV} ${body.error}`
-    : STREAM_INTERRUPTION_REPAIR_CAP_SV;
-  return NextResponse.json(
-    { ...body, error, notice: STREAM_INTERRUPTION_REPAIR_CAP_SV },
-    { status: response.status },
-  );
-}
 
 function filesToCodeProject(files: CodeFile[]): string {
   return files
@@ -215,20 +212,28 @@ async function handlePOST(req: Request, ctx: { params: Promise<{ chatId: string 
   // `baseFilesJson`). Never from the pre-lease tenant read — an edit in that
   // window advances `files_revision` and would CAS-miss or bind the wrong rev.
   let repairCasExpected: WatchdogCasExpected | null = null;
-  // Ägarbeslut 2026-12-12: a free repair booked on a waived version, given
-  // back if another job holds the version, and the notice for a repair past
-  // the free ones, which runs and is charged as an ordinary repair.
-  let bookedFreeRepairClaimKey: string | null = null;
+  // Ägarbeslut 2026-12-12: a repair booked on a waived version, and the
+  // notice for a paid repair past the free ones, which runs and is charged as
+  // an ordinary repair. A free booking goes back when the repair delivered
+  // nothing: it never started (another job holds the version, the lease could
+  // not be read, the version has no files), there was nothing to repair
+  // (no context), or it ended in our own failure (verify lane unreachable,
+  // crash). A paid booking goes back only when the credit gate refused it;
+  // otherwise it is charged like any ordinary repair.
+  let bookedRepair: { claimKey: string; paid: boolean } | null = null;
   let repairCapNotice: string | null = null;
   const repairResult = (body: Record<string, unknown>) =>
     NextResponse.json(repairCapNotice ? { ...body, notice: repairCapNotice } : body);
-  const releaseBookedFreeRepair = async () => {
-    if (!bookedFreeRepairClaimKey || !internalVersionId) return;
-    await releaseStreamInterruptionFreeRepair({
+  const releaseBookedRepair = async (options: { includePaid?: boolean } = {}) => {
+    const booked = bookedRepair;
+    if (!booked || !internalVersionId || (booked.paid && !options.includePaid)) return;
+    bookedRepair = null;
+    await releaseStreamInterruptionRepair({
       versionId: internalVersionId,
-      claimKey: bookedFreeRepairClaimKey,
+      claimKey: booked.claimKey,
+      ...(booked.paid && { includePaid: true }),
     }).catch((err) => {
-      console.warn("[repair] Could not give back the free repair:", err);
+      console.warn("[repair] Could not give back the repair booking:", err);
     });
   };
   // Fail a version after an unsuccessful repair, recovering from lease loss.
@@ -268,7 +273,7 @@ async function handlePOST(req: Request, ctx: { params: Promise<{ chatId: string 
       );
     }
 
-    const { versionId, repairContext } = validation.data;
+    const { versionId, repairContext, acceptPaidRepair } = validation.data;
     const usageOwnerId = await safeUsageOwnerId(() => getRequestUserId(req));
     setLlmUsageContext({
       chatId,
@@ -329,17 +334,26 @@ async function handlePOST(req: Request, ctx: { params: Promise<{ chatId: string 
       }
       const claimKey = getLlmUsageContext().claimKey;
       // Ägarbeslut 2026-12-12 («ja 2»): a version waived after our fault
-      // gets two free repairs, booked under the marker's lock. Any other
-      // free marker stays free as before.
-      const repairBooking =
+      // gets two free repairs, counted with the autofix stream's repairs of
+      // the same version. One booking under the marker's lock answers free
+      // or paid, and that answer is used. Any other free marker stays free.
+      const booked =
         billingMarker?.streamInterruptionWaived === true &&
         !isGenerationBillingMarkerFreeForRepair({ ...billingMarker, streamInterruptionWaived: false })
-          ? await bookStreamInterruptionRepair({ versionId: internalVersionId, claimKey })
+          ? await bookStreamInterruptionRepair({
+              versionId: internalVersionId,
+              chatId,
+              claimKey,
+              acceptPaid: acceptPaidRepair === true,
+            })
           : null;
-      if (repairBooking === "free") bookedFreeRepairClaimKey = claimKey ?? null;
+      // Past the free ones without the caller's yes: refused before any work.
+      if (booked === "cap_reached") return streamInterruptionRepairCapResponse();
+      const repairBooking = booked === "free" || booked === "paid" ? booked : null;
+      if (repairBooking && claimKey) bookedRepair = { claimKey, paid: repairBooking === "paid" };
+      if (repairBooking === "paid") repairCapNotice = STREAM_INTERRUPTION_REPAIR_CAP_SV;
       const freeRepair = repairBooking === null ? markerIsFree : repairBooking === "free";
       if (!billingMarker || !freeRepair) {
-        if (repairBooking === "cap_reached") repairCapNotice = STREAM_INTERRUPTION_REPAIR_CAP_SV;
         const creditCheck = await prepareCredits(
           req,
           "prompt.refine",
@@ -348,7 +362,11 @@ async function handlePOST(req: Request, ctx: { params: Promise<{ chatId: string 
           { allowFreeGeneration: false },
         );
         if (!creditCheck.ok) {
-          return repairCapNotice ? await withRepairCapNotice(creditCheck.response) : creditCheck.response;
+          // The paid repair never runs: its booking goes back.
+          await releaseBookedRepair({ includePaid: true });
+          return repairCapNotice
+            ? await withStreamInterruptionRepairCapNotice(creditCheck.response)
+            : creditCheck.response;
         }
         if (!billingMarker) {
           await establishGenerationBilling({
@@ -360,10 +378,8 @@ async function handlePOST(req: Request, ctx: { params: Promise<{ chatId: string 
             freeGenerationEligible: false,
             usageStartsAtNow: true,
           });
-        } else if (repairBooking === "cap_reached") {
-          // An ordinary repair: settlement charges this request's usage.
-          await bookStreamInterruptionRepair({ versionId: internalVersionId, claimKey, paid: true });
-        } else {
+        } else if (repairBooking !== "paid") {
+          // A paid booking already carries the request key.
           await appendGenerationBillingClaimKey({ versionId: internalVersionId, claimKey });
         }
       } else if (repairBooking === null) {
@@ -372,6 +388,7 @@ async function handlePOST(req: Request, ctx: { params: Promise<{ chatId: string 
         await appendGenerationBillingClaimKey({ versionId: internalVersionId, claimKey });
       }
     } catch (error) {
+      await releaseBookedRepair({ includePaid: true });
       console.error("[repair] Billing preflight unavailable; refusing untracked LLM work:", error);
       return NextResponse.json(
         {
@@ -393,7 +410,7 @@ async function handlePOST(req: Request, ctx: { params: Promise<{ chatId: string 
       try {
         const lease = await acquireVersionLease(internalVersionId, "manual_repair");
         if (!lease) {
-          await releaseBookedFreeRepair();
+          await releaseBookedRepair();
           return NextResponse.json(
             {
               error:
@@ -406,7 +423,7 @@ async function handlePOST(req: Request, ctx: { params: Promise<{ chatId: string 
         leaseRunId = lease.runId;
       } catch (err) {
         console.warn("[repair] Lease acquire failed; failing closed (retryable):", err);
-        await releaseBookedFreeRepair();
+        await releaseBookedRepair();
         return NextResponse.json(
           {
             success: false,
@@ -421,6 +438,7 @@ async function handlePOST(req: Request, ctx: { params: Promise<{ chatId: string 
 
     const snapshot = await getVersionFilesSnapshot(internalVersionId);
     if (!snapshot || snapshot.files.length === 0) {
+      await releaseBookedRepair();
       return NextResponse.json({ error: "No files found for version" }, { status: 404 });
     }
     const codeFiles = snapshot.files;
@@ -824,6 +842,8 @@ async function handlePOST(req: Request, ctx: { params: Promise<{ chatId: string 
     const newVersionId = loopResult.payload?.newVersionId ?? null;
 
     if (loopResult.noContext) {
+      // Nothing to repair: no fixer ran, so a free booking goes back.
+      await releaseBookedRepair();
       logRepair(
         chatId,
         currentVersionId,
@@ -962,6 +982,9 @@ async function handlePOST(req: Request, ctx: { params: Promise<{ chatId: string 
     });
   } catch (err) {
     console.error("[repair] Error:", err);
+    // Our own failure (unreachable verify lane below, or a crash): a free
+    // booking goes back; a paid one is charged like any ordinary repair.
+    await releaseBookedRepair();
     // #260 Codex P2 (no fail of B from a stale repair): a crash must NOT finalize
     // the user's newer edit B as failed from the abandoned stale repair(A).
     // staleBaseNoOp may not be set yet if the throw preceded the promotion

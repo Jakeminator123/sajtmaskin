@@ -195,12 +195,21 @@ versionen till 0 credits. Status blir `stream_interrupted_unbilled` när priset
 credits, så avstämningen körs. `provider_cost_*` och `billable_ore` står kvar.
 
 `generation_billings.price_breakdown.streamInterruptionRepairs = { free, paid }`
-finns bara på en markör med flaggan ovan och listar de manuella reparationernas
-requestnycklar (`llm_usage.meta.claimKey`). Reparationsrutten bokar varje
-begäran under markörens radlås (`bookStreamInterruptionRepair`), samma lås som
-settlement tar: högst två i `free` (ägarbeslut 2026-12-12, «ja 2»), sedan
-`paid` efter startkravet. Settlement debiterar bara usage vars `claimKey` står
-i `paid` och bevarar listorna; resten av versionen står kvar på 0 credits.
+finns bara på en markör med flaggan ovan och listar reparationernas
+requestnycklar (`llm_usage.meta.claimKey`), vem som än startade dem: den
+manuella reparationsrutten och autofix-strömmen (Fixa-knappen, Alinas
+`request_repair`, automatisk autofix) bokar på samma lista.
+`bookStreamInterruptionRepair` tar markörens radlås, samma lås som settlement
+tar, och svarar i ett anrop `free`, `paid`, `cap_reached` eller `not_waived`:
+högst två i `free` (ägarbeslut 2026-12-12, «ja 2»); därefter `paid` bara när
+begäran bär kundens val (`acceptPaidRepair`), annars `cap_reached` utan
+skrivning. `not_waived` gäller utan markör, för en annan chatts markör, utan
+flaggan och för en markör som är gratis av annat skäl; den bokar inget.
+`releaseStreamInterruptionRepair` tar bort nyckeln ur `free`, och ur `paid`
+bara med `includePaid`; requestnyckeln står kvar i `claim_keys`. Settlement
+debiterar bara usage vars `claimKey` står i `paid` och bevarar listorna;
+resten av versionen står kvar på 0 credits. När bokningar lämnas tillbaka:
+[LLM-pipelinen](../architecture/llm-pipeline.md#fel-avbrott-och-debitering-per-händelse).
 
 `generation_billings.usage_started_at` är en nullable, inklusiv nedre gräns
 för markerens debiterbara `llm_usage`. Normal finalize lämnar den `NULL` och

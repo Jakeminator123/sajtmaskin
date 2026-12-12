@@ -19,6 +19,7 @@ const {
   STREAM_INTERRUPTED_UNBILLED_STATUS,
   STREAM_INTERRUPTION_FREE_REPAIRS,
   STREAM_INTERRUPTION_REPAIR_CAP_SV,
+  STREAM_INTERRUPTION_REPAIR_OFFER_SV,
   summarizeGenerationBillingRows,
   updateGenerationBillingSettings,
 } = await import("./generation-billing");
@@ -646,6 +647,12 @@ describe("free repairs on a waived version (ägarbeslut 2026-12-12, «ja 2»)", 
     expect(STREAM_INTERRUPTION_REPAIR_CAP_SV).toMatch(/två kostnadsfria reparationerna/);
     expect(STREAM_INTERRUPTION_REPAIR_CAP_SV).toMatch(/credits som vanligt/);
     expect(STREAM_INTERRUPTION_REPAIR_CAP_SV).not.toMatch(/waiver|claim|marker|stream/i);
+    // The refusal before a paid repair says what it costs and that nothing
+    // starts without the customer's choice.
+    expect(STREAM_INTERRUPTION_REPAIR_OFFER_SV).toMatch(/två kostnadsfria reparationerna/);
+    expect(STREAM_INTERRUPTION_REPAIR_OFFER_SV).toMatch(/credits som vanligt/);
+    expect(STREAM_INTERRUPTION_REPAIR_OFFER_SV).toMatch(/startar först när du väljer det/);
+    expect(STREAM_INTERRUPTION_REPAIR_OFFER_SV).not.toMatch(/waiver|claim|marker|stream/i);
   });
 
   it("reads the booked repairs by request key and ignores malformed values", () => {

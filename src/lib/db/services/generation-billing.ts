@@ -174,7 +174,7 @@ export type GenerationBillingTarget = {
    * infrastructure interrupted it, not the customer (ägarbeslut 2026-12-12),
    * also when the provider's stream stopped before its final event. A fresh
    * non-campaign marker then takes no free version and charges no credits,
-   * except the manual repairs past {@link STREAM_INTERRUPTION_FREE_REPAIRS}.
+   * except the paid repairs past {@link STREAM_INTERRUPTION_FREE_REPAIRS}.
    * A conflict on an existing marker never adds it.
    */
   interruptedByOurFault?: boolean;
@@ -213,22 +213,35 @@ export function readStreamInterruptionWaived(priceBreakdown: unknown): boolean {
 
 /**
  * Ägarbeslut 2026-12-12 («Ska gratis reparationer på en version med undantag
- * ha ett tak?» «ja 2»): a waived version gets this many free manual repairs.
- * Each later one is an ordinary repair: the usual start requirement, and its
- * own usage is charged.
+ * ha ett tak?» «ja 2»): a waived version gets this many free repairs. Each
+ * later one is an ordinary repair: the usual start requirement, and its own
+ * usage is charged. The cap counts every repair of the version, whatever
+ * started it: the Fixa button, Alina's `request_repair`, the automatic
+ * autofix and the manual repair route (samordnarens beslut, implemented by
+ * the agent; `bookStreamInterruptionRepair`).
  */
 export const STREAM_INTERRUPTION_FREE_REPAIRS = 2;
 
-/** The customer's answer when a repair on a waived version is past the free ones. */
+/** The customer's notice that a repair on a waived version is past the free ones. */
 export const STREAM_INTERRUPTION_REPAIR_CAP_SV =
   "De två kostnadsfria reparationerna av den här versionen är använda. Den här reparationen kostar credits som vanligt.";
 
-/** `price_breakdown` key: the manual repair requests (claim keys) booked on a waived version. */
+/**
+ * The refusal a repair past the free ones gets until the customer agrees to
+ * pay for it. Nothing has run and nothing is charged when it is shown.
+ */
+export const STREAM_INTERRUPTION_REPAIR_OFFER_SV =
+  "De två kostnadsfria reparationerna av den här versionen är använda. En ny reparation kostar credits som vanligt och startar först när du väljer det.";
+
+/** `code` and `reason` of that refusal (HTTP 409). */
+export const STREAM_INTERRUPTION_REPAIR_CAP_CODE = "repair_cap_reached";
+
+/** `price_breakdown` key: the repair requests (claim keys) booked on a waived version. */
 const STREAM_INTERRUPTION_REPAIRS_FIELD = "streamInterruptionRepairs";
 
 export type StreamInterruptionRepairs = { free: string[]; paid: string[] };
 
-/** The manual repairs booked on a waived marker, by request claim key. */
+/** The repairs booked on a waived marker, by request claim key. */
 export function readStreamInterruptionRepairs(priceBreakdown: unknown): StreamInterruptionRepairs {
   const value =
     priceBreakdown && typeof priceBreakdown === "object" && !Array.isArray(priceBreakdown)
@@ -367,8 +380,14 @@ function lockMarkerForRepairBooking(tx: Pick<typeof db, "select">, versionId: st
   return tx
     .select({
       id: generationBillings.id,
+      chatId: generationBillings.chat_id,
       claimKeys: generationBillings.claim_keys,
       priceBreakdown: generationBillings.price_breakdown,
+      freeGenerationEligible: generationBillings.free_generation_eligible,
+      freeGenerationApplied: generationBillings.free_generation_applied,
+      campaignFreeApplied: generationBillings.campaign_free_applied,
+      campaignEntitlementId: generationBillings.campaign_entitlement_id,
+      campaignPhase: generationBillings.campaign_phase,
     })
     .from(generationBillings)
     .where(eq(generationBillings.version_id, versionId))
@@ -376,36 +395,52 @@ function lockMarkerForRepairBooking(tx: Pick<typeof db, "select">, versionId: st
 }
 
 /**
- * Books a manual repair request on a version waived after our fault
- * (ägarbeslut 2026-12-12). It holds the marker's row lock, the lock
- * settlement takes, so two concurrent requests can never both take the last
- * free repair. Without `paid` it books one of the
- * {@link STREAM_INTERRUPTION_FREE_REPAIRS} free repairs, or answers
- * `cap_reached` and writes nothing. With `paid`, called only after the credit
- * gate passed, it books an ordinary repair whose own usage settlement charges.
+ * Books a repair request on a version waived after our fault (ägarbeslut
+ * 2026-12-12), whatever started the repair. One call under the marker's row
+ * lock, the lock settlement takes, decides and writes, so two concurrent
+ * requests can never both take the last free repair, and the answer is the
+ * booking the caller must use:
+ *
+ * - `free`: one of the {@link STREAM_INTERRUPTION_FREE_REPAIRS} free repairs.
+ * - `paid`: the free ones are used and the customer agreed to pay
+ *   (`acceptPaid`); an ordinary repair whose own usage settlement charges.
+ *   The caller still runs the credit gate and gives the booking back if the
+ *   gate refuses.
+ * - `cap_reached`: the free ones are used and the customer has not agreed.
+ *   Nothing is written; the caller must not start the repair.
+ * - `not_waived`: no marker, a marker of another chat, no waiver, or a
+ *   marker free for another reason (the account's free versions, the
+ *   campaign). Those keep their rules and have no cap.
+ *
  * A request already booked keeps its booking. Like
  * {@link appendGenerationBillingClaimKey}, it adds the request key and never
  * creates a marker.
  */
 export async function bookStreamInterruptionRepair(input: {
   versionId: string;
+  /** The chat the request is scoped to; a marker of another chat is never booked. */
+  chatId?: string | null;
   claimKey?: string | null;
-  paid?: boolean;
+  /** The customer agreed to pay for a repair past the free ones. */
+  acceptPaid?: boolean;
 }): Promise<StreamInterruptionRepairBooking> {
   assertDbConfigured();
   const claimKey = input.claimKey?.trim();
   if (!claimKey) throw new Error("Repair claim key missing");
   return db.transaction(async (tx) => {
     const marker = (await lockMarkerForRepairBooking(tx, input.versionId))[0];
-    if (!marker) throw new Error("Generation billing completion marker missing");
+    if (!marker) return "not_waived";
+    if (input.chatId && marker.chatId !== input.chatId) return "not_waived";
     if (!readStreamInterruptionWaived(marker.priceBreakdown)) return "not_waived";
+    const quickVerificationAttempt = Boolean(readQuickBuilderBillingEntitlementId(marker));
+    if (isGenerationBillingMarkerFreeForRepair({ ...marker, quickVerificationAttempt })) return "not_waived";
     const repairs = readStreamInterruptionRepairs(marker.priceBreakdown);
     if (repairs.free.includes(claimKey)) return "free";
     if (repairs.paid.includes(claimKey)) return "paid";
-    const booking = input.paid
-      ? "paid"
-      : repairs.free.length < STREAM_INTERRUPTION_FREE_REPAIRS
-        ? "free"
+    const booking = repairs.free.length < STREAM_INTERRUPTION_FREE_REPAIRS
+      ? "free"
+      : input.acceptPaid
+        ? "paid"
         : "cap_reached";
     if (booking === "cap_reached") return booking;
     await tx
@@ -428,12 +463,19 @@ export async function bookStreamInterruptionRepair(input: {
 }
 
 /**
- * Gives a free repair back when its request never ran because another job
- * held the version. The request key stays on the marker; it has no usage.
+ * Gives a booked repair back when it delivered nothing: it never started, or
+ * it ended without a result because of us or because there was nothing to
+ * repair (the callers list when). A free booking always goes back, so the
+ * slot is free again. A paid booking goes back only with `includePaid`: when
+ * the credit gate refused it, or when an autofix wrote nothing or was cut
+ * short by us, so its usage stays under the waiver and is never charged on
+ * top of what the stream already charged. The request key stays on the
+ * marker; usage it may have is then waived like other late usage.
  */
-export async function releaseStreamInterruptionFreeRepair(input: {
+export async function releaseStreamInterruptionRepair(input: {
   versionId: string;
   claimKey?: string | null;
+  includePaid?: boolean;
 }): Promise<void> {
   assertDbConfigured();
   const claimKey = input.claimKey?.trim();
@@ -442,15 +484,16 @@ export async function releaseStreamInterruptionFreeRepair(input: {
     const marker = (await lockMarkerForRepairBooking(tx, input.versionId))[0];
     if (!marker) return;
     const repairs = readStreamInterruptionRepairs(marker.priceBreakdown);
-    if (!repairs.free.includes(claimKey)) return;
+    const releasePaid = input.includePaid === true && repairs.paid.includes(claimKey);
+    if (!repairs.free.includes(claimKey) && !releasePaid) return;
     await tx
       .update(generationBillings)
       .set({
         price_breakdown: {
           ...(marker.priceBreakdown as Record<string, unknown>),
           [STREAM_INTERRUPTION_REPAIRS_FIELD]: {
-            ...repairs,
             free: repairs.free.filter((key) => key !== claimKey),
+            paid: releasePaid ? repairs.paid.filter((key) => key !== claimKey) : repairs.paid,
           },
         },
         updated_at: new Date(),
@@ -641,7 +684,7 @@ export function resolveGenerationChargeDecision(input: {
   /** The marker carries the waiver for a stream we interrupted (2026-12-12). */
   streamInterruptionWaived?: boolean;
   /**
-   * With the waiver: the usage of the manual repairs booked past the free
+   * With the waiver: the usage of the paid repairs booked past the free
    * ones (`bookStreamInterruptionRepair`), priced on its own.
    */
   streamInterruptionPaidRepairs?: {
@@ -705,8 +748,8 @@ export function resolveGenerationChargeDecision(input: {
   } else if (input.streamInterruptionWaived) {
     // Ägarbeslut 2026-12-12: we carry the cost of a version our provider or
     // infrastructure cut short. Late and automated usage on the same version
-    // stays waived, and so do the first free manual repairs; a repair past
-    // them is charged on its own usage. An incomplete snapshot keeps its
+    // stays waived, and so do the free repairs; a paid repair past them is
+    // charged on its own usage. An incomplete snapshot keeps its
     // diagnostic status so reconciliation still runs.
     const paid = input.streamInterruptionPaidRepairs;
     desiredCredits = !paid ? 0 : paid.hasCompletePrice ? paid.calculatedCredits : input.lockedCredits;
@@ -896,7 +939,7 @@ export async function settleGenerationBilling(
       quote.unpricedModels.length === 0 &&
       quote.incompleteUsageIds.length === 0;
     const streamInterruptionWaived = readStreamInterruptionWaived(locked.price_breakdown);
-    // Ägarbeslut 2026-12-12: on a waived version only the manual repairs
+    // Ägarbeslut 2026-12-12: on a waived version only the paid repairs
     // booked past the free ones are charged, each on its own request's usage.
     const streamInterruptionRepairs = streamInterruptionWaived
       ? readStreamInterruptionRepairs(locked.price_breakdown)
@@ -1185,8 +1228,9 @@ export type GenerationBillingMarkerPolicy = {
  * `campaign_free_applied`, so entitlement/phase must also count as free. A
  * version waived after our fault (2026-12-12) settles every later call on it
  * at zero credits, so its repair is free in the same way, but only the first
- * {@link STREAM_INTERRUPTION_FREE_REPAIRS}: the repair route books each one
- * (`bookStreamInterruptionRepair`) and charges the rest as ordinary repairs.
+ * {@link STREAM_INTERRUPTION_FREE_REPAIRS}: the repair route and the autofix
+ * stream book each one (`bookStreamInterruptionRepair`) and run the rest only
+ * as ordinary repairs the customer agreed to pay for.
  */
 export function isGenerationBillingMarkerFreeForRepair(
   marker: GenerationBillingMarkerPolicy,

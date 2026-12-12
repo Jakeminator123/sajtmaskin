@@ -75,6 +75,7 @@ import {
 import { classifyFollowUpIntentWithStrategy } from "@/lib/providers/own-engine/follow-up-intent-router";
 import { withRateLimit } from "@/lib/rate-limit";
 import {
+  getLlmUsageContext,
   runWithLlmUsageContext,
   safeUsageOwnerId,
   setLlmUsageContext,
@@ -87,6 +88,11 @@ import {
 import { debugLog } from "@/lib/utils/debug";
 import { sendMessageSchema } from "@/lib/validations/chat-schemas";
 import { createCommitCreditsOnce } from "../credits-handler";
+import {
+  bookWaivedVersionRepair,
+  withStreamInterruptionRepairCapNotice,
+  type WaivedVersionRepair,
+} from "../waived-version-repair";
 import { buildFollowUpFileContextDecision } from "../follow-up-file-context";
 import { parseChatRequestMeta } from "../parse-chat-request-meta";
 import { buildStreamErrorResponse } from "../stream-error-response";
@@ -131,6 +137,21 @@ export async function handleMessageStreamRequest(
     let acquiredUserGenerationLock: ChatGenerationLock | null = null;
     let acceptedBuildRequest: BuildRequest | null = null;
     let generationStarted = false;
+    // Ägarbeslut 2026-12-12 («ja 2»): an autofix on a version waived after
+    // our fault is one of its two free repairs, or a paid one the customer
+    // agreed to (`waived-version-repair.ts`).
+    let waivedRepair: WaivedVersionRepair | null = null;
+    // The booking is kept only when this repair wrote the version. A refusal,
+    // an early answer or a stream that saved nothing gives it back, after the
+    // build's own work (finalize and charge) when it started.
+    const finishWaivedRepair = async () => {
+      const repair = waivedRepair;
+      waivedRepair = null;
+      if (!repair) return;
+      const work = generationStarted ? generationComplete() : undefined;
+      if (work) keepGenerationCleanupAlive(work.then(() => repair.finish()));
+      else await repair.finish();
+    };
     try {
       const response = await runWithLlmUsageContext({ sessionId }, async () => {
         const promptStartedAt = Date.now();
@@ -677,6 +698,20 @@ export async function handleMessageStreamRequest(
         if (f3GateResult instanceof Response) {
           return f3GateResult;
         }
+        // The autofix overwrites its base version. On a version waived after
+        // our fault, book the repair before the credit gate: past the two
+        // free ones it is refused here, before any work, until the customer
+        // agrees to pay (`acceptPaidRepair`); then it is an ordinary repair.
+        if (!metaPlanMode && metaPromptSourceKind === "autofix" && metaEngineBaseVersionId) {
+          const booking = await bookWaivedVersionRepair({
+            chatId,
+            versionId: metaEngineBaseVersionId,
+            claimKey: getLlmUsageContext().claimKey,
+            acceptPaid: meta?.acceptPaidRepair === true,
+          });
+          if (booking.kind === "refused") return attachSessionCookie(booking.response);
+          if (booking.kind === "booked") waivedRepair = booking.repair;
+        }
         const creditContext = {
           modelId: resolvedModelId,
           thinking: resolvedThinking,
@@ -718,6 +753,11 @@ export async function handleMessageStreamRequest(
               cost: creditCheck.cost,
               promptChars: message.length,
             });
+          }
+          // A paid repair the customer agreed to: say why it is not free.
+          // Its booking goes back below, since nothing started.
+          if (waivedRepair?.paid) {
+            return attachSessionCookie(await withStreamInterruptionRepairCapNotice(creditCheck.response));
           }
           return attachSessionCookie(creditCheck.response);
         }
@@ -996,11 +1036,12 @@ export async function handleMessageStreamRequest(
           requestAttachments,
           promptOrchestration,
         });
-        const commitCreditsOnce = createCommitCreditsOnce(creditCheck, {
+        const chargeOnce = createCommitCreditsOnce(creditCheck, {
           rejectIfNegativeFixedCommit: Boolean(metaPlanMode),
           // A charge without a version is found again by its order (H20).
           ...(buildRequest && { fixedChargeKey: buildRequest.id }),
         });
+        const commitCreditsOnce = waivedRepair ? waivedRepair.wrapCommit(chargeOnce) : chargeOnce;
 
         const persistedScaffoldId = engineChat.scaffold_id;
         const ignorePersistedScaffoldForMatch = shouldIgnorePersistedScaffoldForMatch({
@@ -1233,6 +1274,7 @@ export async function handleMessageStreamRequest(
       }
     });
       if (!response.ok && !generationStarted) await failBuildRequest(acceptedBuildRequest).catch(() => {});
+      await finishWaivedRepair();
       if (acceptedBuildRequest) {
         const work = generationComplete();
         // Settle after the build's own cleanup, even when the client has left.
@@ -1248,6 +1290,7 @@ export async function handleMessageStreamRequest(
         generationComplete(),
       ));
     } catch (err) {
+      await finishWaivedRepair();
       if (acquiredGenerationLock) {
         await releaseChatGenerationLock(acquiredGenerationLock).catch(() => {});
       }
