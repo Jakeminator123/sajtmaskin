@@ -327,8 +327,9 @@ try {
   totals.ledgerRows = costBasis.ledgerRows;
   totals.rowsWithoutLedger = costBasis.rowsWithoutLedger;
   totals.unledgeredBillableRows = costBasis.unledgeredBillableRows;
-  // Served tier (meta). Totalen ovan är standardpris; det här visar vad den
-  // blir med rätt nivå och hur mycket som är osäkert.
+  // Served tier (meta). Totalen ovan är ledgern: serverad nivå för rader sedan
+  // 2026-12-11, standardpris för äldre. Det här visar vad den blir med rätt nivå
+  // för alla rader och hur mycket som är osäkert.
   const serviceTiers = source === "usage" ? summarizeServiceTiers(byModelRaw) : null;
   if (serviceTiers) totals.serviceTiers = serviceTiers;
 

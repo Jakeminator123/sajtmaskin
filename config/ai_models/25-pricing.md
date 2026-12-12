@@ -65,7 +65,7 @@ Opus 5.5 och Fable 5.2 lades in 2026-12-07 från Claude-API-referensen, inte ver
 | ------------------------------------------------------------------------------- | -------------------------------------- | ---------- |
 | `buildProfiles.defaults.pro` / `.max` / `.codex`                   | `gpt-6.2-sol`                          | medel      |
 | `buildProfiles.defaults.premium` / `.ultra`                                      | `gpt-6.2-astra`                          | hög        |
-| Extra hög · Astra fast pris / startkrav (skapa / förfina)                       | 40 / 25 resp. 75 / 40 krediter         | grind      |
+| Extra hög · Astra fast pris / startkrav (skapa / förfina)                       | 40 / 25 resp. 160 / 90 krediter (startkravet räknat på Fast-pris sedan 2026-12-11) | grind      |
 | `buildProfiles.defaults.ultra-opus` + `phaseRouting.ultra-opus` (`selected_build_model`, xhigh) | `claude-opus-5.5`       | hög        |
 | Extra hög · Opus fast pris / startkrav (skapa / förfina)                        | 20 / 15 resp. 35 / 15 krediter         | grind      |
 | `buildProfiles.defaults.super` + `phaseRouting.super` (`selected_build_model`, high) | `claude-fable-5.2`                 | hög        |

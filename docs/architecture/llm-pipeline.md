@@ -351,8 +351,14 @@ Manifestets nivå skickas bara på Vercels preview- och production-deployer
 (`VERCEL_ENV`); lokalt (`next dev`, skript, eval, en hämtad Development-miljöfil)
 går anropen på `default` (ägarbeslut 2026-12-11). `OPENAI_SERVICE_TIER` vinner
 alltid ([service-tier.ts](../../src/lib/openai/service-tier.ts)).
-Kundens avräkning räknar alltid på standardpriset; vår kostnad på serverad nivå
-står i `llm_usage.meta.tierCostMicroUsd`.
+Kundens avräkning tar påslaget gånger det OpenAI tar betalt för anropet, på den
+nivå svaret säger att anropet kördes på (ägarbeslut 2026-12-11).
+`createLlmUsageRecord` fryser `llm_usage.cost_microusd` på serverad nivå när
+raden skrivs (`pricing_version` slutar på `:served-tier`, nivån står i
+`cost_breakdown.priceTier`); en okänd eller oprisad nivå och Anthropic fryses på
+standardpris. Rader som skrevs före ändringen står kvar på standardpris och räknas
+aldrig om. Prissidans typiska kostnad och startkraven räknas på Fast-pris
+([typical-generation-cost.ts](../../src/lib/credits/typical-generation-cost.ts)).
 
 Finalize etablerar billing-marker och append-only claim-nycklar före best-effort
 usage-attachning. Settlement låser billing-/användarraden och uppdaterar saldo,

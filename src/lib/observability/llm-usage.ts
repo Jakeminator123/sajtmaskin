@@ -22,7 +22,7 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import { randomUUID } from "node:crypto";
 import { after } from "next/server";
-import { priceServiceTier } from "@/lib/billing/model-cost";
+import { priceServiceTier, type ServiceTierPricing } from "@/lib/billing/model-cost";
 import { resolveConfiguredDbEnv } from "@/lib/db/env";
 import type { CreateLlmUsageRecord } from "@/lib/db/services/llm-usage";
 
@@ -287,24 +287,31 @@ export function serviceTierFromProviderMetadata(providerMetadata: unknown): stri
 }
 
 /**
- * Our cost at the tier OpenAI served the call on, as `meta` fields.
+ * Our cost at the tier OpenAI served the call on.
  *
- * `cost_microusd` and `cost_breakdown` stay at the standard price: customer
- * billing (`buildGenerationQuote`) reads them. The served tier goes in `meta`,
- * which billing does not read. A row whose response gave no tier, or whose tier
- * has no price, is counted at the standard price and says so.
+ * OpenAI's response carries `service_tier`, the tier it actually served the
+ * request on (`priority` for Fast). When that tier has a price, the record
+ * carries it as `priceTier` and `createLlmUsageRecord` freezes `cost_microusd`
+ * and `cost_breakdown` at it, so customer billing (`buildGenerationQuote`)
+ * charges the markup on what OpenAI charges us (ägarbeslut 2026-12-11). A
+ * response without a tier, or with a tier we have no price for, is frozen at
+ * the standard price and says so in `meta`.
  */
-function serviceTierMeta(
+function servedTierPricing(
   input: RecordLlmUsageInput,
   model: string,
   usage: NormalizedUsage,
-): Record<string, unknown> | null {
+): ServiceTierPricing | null {
   // Embeddings have no service tier. A cost the caller already knows is not ours to reprice.
   if (input.phase === "embeddings" || input.costMicroUsd != null || usageIsEmpty(usage)) {
     return null;
   }
   const rawTier = input.serviceTier ?? serviceTierFromProviderMetadata(input.providerMetadata);
-  const pricing = priceServiceTier(input.priceModel || model, usage, rawTier);
+  return priceServiceTier(input.priceModel || model, usage, rawTier);
+}
+
+/** The served tier as `meta` fields: what the response said, the price tier and its status. */
+function serviceTierMeta(pricing: ServiceTierPricing | null): Record<string, unknown> | null {
   if (!pricing) return null;
   return {
     ...(pricing.serviceTier ? { serviceTier: pricing.serviceTier } : {}),
@@ -346,11 +353,13 @@ export function buildLlmUsageRecord(input: RecordLlmUsageInput): CreateLlmUsageR
 
   const context = getLlmUsageContext();
   const { provider, model } = splitModelId(input.model);
+  const tierPricing = servedTierPricing(input, model, usage);
   return {
     phase: String(input.phase),
     model,
     provider,
     ...(input.priceModel ? { priceModel: input.priceModel } : {}),
+    ...(tierPricing?.status === "priced" ? { priceTier: tierPricing.priceTier } : {}),
     ...(input.costMicroUsd != null ? { costMicroUsd: input.costMicroUsd } : {}),
     workload: input.workload ?? null,
     runId: input.runId ?? context.runId ?? context.claimKey ?? null,
@@ -367,12 +376,7 @@ export function buildLlmUsageRecord(input: RecordLlmUsageInput): CreateLlmUsageR
     durationMs: input.durationMs ?? null,
     ok: !failed,
     errorCode: input.errorCode ?? null,
-    meta: buildUsageMeta(
-      input.meta,
-      input.errorMessage,
-      context.claimKey,
-      serviceTierMeta(input, model, usage),
-    ),
+    meta: buildUsageMeta(input.meta, input.errorMessage, context.claimKey, serviceTierMeta(tierPricing)),
   };
 }
 

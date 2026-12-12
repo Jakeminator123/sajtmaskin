@@ -23,6 +23,13 @@ type PriceModel = {
 const models = priceTable.models as Record<string, PriceModel>;
 
 export const MODEL_PRICE_VERSION = `${priceTable.schemaVersion}:${priceTable.verifiedAt}`;
+/**
+ * Price version of an `llm_usage` row whose cost is frozen at the tier OpenAI
+ * served the call on (ägarbeslut 2026-12-11: the markup applies to what OpenAI
+ * actually charges). A row frozen before that, or without a known tier, keeps
+ * {@link MODEL_PRICE_VERSION} and the standard price, and is never repriced.
+ */
+export const SERVED_TIER_PRICE_VERSION = `${MODEL_PRICE_VERSION}:served-tier`;
 export const DEFAULT_USD_TO_SEK_ORE = Math.round(priceTable.fx.usdToSek * 100);
 export const DEFAULT_MARKUP_BASIS_POINTS = 20_000;
 /**
@@ -97,8 +104,9 @@ export function calculateModelCost(
   const resolved = resolvePriceModel(rawModel);
   if (!resolved) return null;
 
-  // Standard unless a caller asks for another tier. Customer billing never
-  // passes a tier, so its prices stay where they were.
+  // Standard unless a caller asks for another tier. `createLlmUsageRecord`
+  // passes the tier OpenAI served the call on, so the frozen cost that
+  // customer billing reads follows it.
   const base = resolved.value.tiers[options?.tier ?? "standard"];
   if (!base) return null;
   if (base.input === null && base.output === null) return null;
@@ -197,8 +205,10 @@ export type ServiceTierPricing = {
  * Our own cost of one OpenAI call at the tier it was served on.
  *
  * Returns null for models without a price and for other providers, where the
- * tier does not exist. Never changes `calculateModelCost` without a tier, which
- * is what customer billing uses.
+ * tier does not exist. `priced` is the only status whose tier
+ * `createLlmUsageRecord` freezes the row's cost at; the others stay at the
+ * standard price. The typical build cost (`typical-generation-cost.ts`) prices
+ * the manifest's tiers with this same function.
  */
 export function priceServiceTier(
   rawModel: string,

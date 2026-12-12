@@ -320,7 +320,7 @@ describe("POST /api/engine/chats/init", () => {
     // H03: importens fasta drag får aldrig ge minussaldo.
     expect(commitCredits).toHaveBeenCalledWith({ rejectIfNegative: true });
     // H19 D4: importen drar bara det fasta priset (Låg 7) och avräknas aldrig
-    // mot tokens, så grinden kräver det fasta priset, inte startkravet 10.
+    // mot tokens, så grinden kräver det fasta priset, inte startkravet 20.
     expect(prepareCredits).toHaveBeenCalledWith(
       expect.any(Request),
       "prompt.create",
@@ -332,11 +332,14 @@ describe("POST /api/engine/chats/init", () => {
 
   // H19 D3 med förvalet Hög (ägarbeslut 2026-12-11): importens chatt får Hög
   // när kunden kan göra sin första ändring på Hög, annars den högsta nivå som
-  // saldot efter importen räcker till (Mellan, sedan Låg).
+  // saldot efter importen räcker till (Mellan, sedan Låg). Sedan startkraven
+  // räknas på Fast-pris (2026-12-11) har en ändring på Låg och Mellan samma
+  // startkrav, 15, så en import landar på Mellan där den förut kunde bli Låg.
   it.each([
-    { diamonds: 20, free: false, expected: "max" },
-    { diamonds: 14, free: false, expected: "pro" },
-    { diamonds: 40, free: false, expected: "premium" },
+    { diamonds: 22, free: false, expected: "max" },
+    { diamonds: 21, free: false, expected: "premium" },
+    { diamonds: 77, free: false, expected: "premium" },
+    { diamonds: 76, free: false, expected: "max" },
     { diamonds: 7, free: false, expected: "premium" },
     { diamonds: 7, free: true, expected: "premium" },
   ])(
@@ -374,12 +377,12 @@ describe("POST /api/engine/chats/init", () => {
   );
 
   it("räknar den importerade chattens nivå med prislistan grinden läste (H19)", async () => {
-    // 40 credits minus importen (7) är 33: nog för en ändring på Hög med
-    // standardpriset (30), men inte när admin höjt Högs ändringspris till 35.
+    // 77 credits minus importen (7) är 70: nog för en ändring på Hög med
+    // startkravet (70), men inte när admin höjt Högs ändringspris till 75.
     getCurrentUser.mockResolvedValue({
       id: "user_import",
       email: "importer@example.com",
-      diamonds: 40,
+      diamonds: 77,
       free_generation_available: false,
       github_token: null,
     });
@@ -388,7 +391,7 @@ describe("POST /api/engine/chats/init", () => {
       commit: commitCredits,
       cost: 7,
       isTest: false,
-      creditActionPrices: { promptRefine: { premium: 35 } },
+      creditActionPrices: { promptRefine: { premium: 75 } },
     });
     const zip = new JSZip();
     zip.file("repo-root/src/app/page.tsx", "export default function Page() { return null; }");

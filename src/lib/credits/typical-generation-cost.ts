@@ -3,14 +3,18 @@
  *
  * Tokenprofilerna är antaganden, inte uppmätt produktionsdata. De är
  * kalibrerade mot granskningens uppskattning att ett Mellan-bygge kostar
- * 0,50-1,02 USD. "build" är planerare och generator på nivåns byggmodell;
- * "support" är brief, verifierare och fixare. Ett test räknar om dem med
- * `calculateModelCost` och `calculateCustomerCharge` och kräver att
- * `TYPICAL_GENERATION_CREDITS` stämmer och att startkravet plus
+ * 0,50-1,02 USD. "build" är generatorn på nivåns byggmodell; "support" är
+ * brief, verifierare och fixare. Varje del prissätts på den OpenAI-nivå dess
+ * arbetslaster går på i preview och produktion (manifestets `serviceTier`),
+ * eftersom avräkningen sedan ägarbeslutet 2026-12-11 tar betalt för den nivå
+ * OpenAI serverade anropet på. Ett test räknar om profilerna med samma
+ * prisfunktion som avräkningen (`priceServiceTier`) och `calculateCustomerCharge`
+ * och kräver att `TYPICAL_GENERATION_CREDITS` stämmer och att startkravet plus
  * övertrasseringen täcker det övre värdet, för Super även helt utan
  * cacheträffar (ägarbeslut 2026-12-08). Ersätt profilerna med uppmätt
  * 90:e percentil från `/admin/genereringar` när det finns data vid 1 kr per credit.
  */
+import { getWorkloadServiceTierFromManifest } from "@/lib/ai-models/load-manifest";
 import {
   calculateCustomerCharge,
   calculateModelCost,
@@ -18,6 +22,7 @@ import {
   DEFAULT_MARKUP_BASIS_POINTS,
   DEFAULT_SEK_PER_CREDIT_ORE,
   DEFAULT_USD_TO_SEK_ORE,
+  priceServiceTier,
 } from "@/lib/billing/model-cost";
 import type { ModelTier, TypicalCreditRange } from "./pricing";
 
@@ -115,8 +120,48 @@ export const DEFAULT_GENERATION_CHARGE_SETTINGS: GenerationChargeSettings = {
   sekPerCreditOre: DEFAULT_SEK_PER_CREDIT_ORE,
 };
 
-function bucketCostMicroUsd(model: string, tokens: TokenBucket): number {
-  const cost = calculateModelCost(model, { ...tokens, cacheWriteTokens: 0 });
+/**
+ * Manifestets arbetslaster bakom varje del av profilen. På Vercels preview- och
+ * production-deployer skickas arbetslastens `serviceTier` (`resolveOpenAIServiceTier`),
+ * och det är där kunderna bygger. Ett satt `OPENAI_SERVICE_TIER` överstyr den
+ * och räknas inte in här.
+ */
+export const TYPICAL_BUCKET_WORKLOADS = {
+  build: ["own_engine_codegen"],
+  support: ["brief_structured", "post_generation_verifier", "autofix_llm"],
+} as const satisfies Record<keyof BuildUsage, readonly string[]>;
+
+/**
+ * OpenAI-nivån en del av profilen går på i preview och produktion. Delens
+ * arbetslaster måste dela nivå; annars måste profilen delas upp först.
+ */
+export function typicalBucketServiceTier(bucket: keyof BuildUsage): string {
+  const tiers = new Set<string>(
+    TYPICAL_BUCKET_WORKLOADS[bucket].map(
+      (workload) => getWorkloadServiceTierFromManifest(workload) ?? "default",
+    ),
+  );
+  if (tiers.size !== 1) {
+    throw new Error(`Arbetslasterna i ${bucket} går på olika nivåer (${[...tiers].join(", ")})`);
+  }
+  return [...tiers][0];
+}
+
+/**
+ * Vår kostnad för en del av profilen, med samma prisfunktion som fryser
+ * kostnaden när ett anrop loggas (`priceServiceTier`). Andra leverantörer än
+ * OpenAI har ingen nivå och räknas på standardpris.
+ */
+function bucketCostMicroUsd(model: string, tokens: TokenBucket, serviceTier: string): number {
+  const usage = { ...tokens, cacheWriteTokens: 0 };
+  const served = priceServiceTier(model, usage, serviceTier);
+  if (served) {
+    if (served.status !== "priced") {
+      throw new Error(`Modellen ${model} saknar pris för nivån ${serviceTier} i config/ai_models/pricing.json`);
+    }
+    return served.costMicroUsd;
+  }
+  const cost = calculateModelCost(model, usage);
   if (!cost) throw new Error(`Modellen ${model} saknar pris i config/ai_models/pricing.json`);
   return costUsdToMicroUsd(cost.costUsd);
 }
@@ -129,7 +174,8 @@ export function estimateGenerationCredits(
 ): number {
   const models = TYPICAL_TIER_MODELS[tier];
   const providerCostMicroUsd =
-    bucketCostMicroUsd(models.build, usage.build) + bucketCostMicroUsd(models.support, usage.support);
+    bucketCostMicroUsd(models.build, usage.build, typicalBucketServiceTier("build")) +
+    bucketCostMicroUsd(models.support, usage.support, typicalBucketServiceTier("support"));
   return calculateCustomerCharge({ providerCostMicroUsd, ...settings }).credits;
 }
 

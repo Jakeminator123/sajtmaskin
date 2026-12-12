@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { PgDialect } from "drizzle-orm/pg-core";
 import { CREDIT_PACKAGE_SEK_PER_CREDIT_ORE } from "@/lib/billing/credit-packages";
+import { calculateCustomerCharge } from "@/lib/billing/model-cost";
 
 const execute = vi.hoisted(() => vi.fn());
 
@@ -40,6 +41,7 @@ const {
   billedOreTowardAdminRevenue,
   buildGenerationQuote,
   getGenerationBillingAdminData,
+  resolveSettlementBalanceChange,
 } = await import("./generation-billing");
 
 function renderSql(value: unknown): string {
@@ -55,7 +57,7 @@ function billedQueries() {
   const rendered = execute.mock.calls.map((call) => renderSql(call[0]));
   return {
     summary: rendered.find(
-      (sql) => sql.includes("count(*)") && sql.includes("from generation_billings") && !sql.includes("join"),
+      (sql) => sql.includes("count(*)") && sql.includes("as \"writtenoffcredits\"") && !sql.includes("group by"),
     ),
     users: rendered.find((sql) => sql.includes("group by gb.user_id")),
   };
@@ -191,6 +193,22 @@ describe("getGenerationBillingAdminData user totals", () => {
     expect(text).toContain("where lu.meta->>'pricetierstatus' = 'priced'");
   });
 
+  it("builds Självkostnad and Marginal on our cost at the served tier, in the summary and the user totals (ägarbeslut 2026-12-11)", async () => {
+    await getGenerationBillingAdminData(30, 50, new Date("2026-12-11T00:00:00.000Z"));
+    const { summary, users } = billedQueries();
+    // Same rule as readServedTierCost: the snapshot plus the served-tier difference
+    // when a call priced it, else the snapshot. Rows frozen at the served tier add 0.
+    const servedCost =
+      "sum(case when served.priced_calls > 0 then round(greatest(0, gb.provider_cost_microusd + served.delta_microusd) * gb.usd_to_sek_ore / 1000000.0) else gb.provider_cost_ore end)";
+    for (const sql of [summary, users]) {
+      const text = sql!.replace(/\s+/g, " ");
+      expect(text).toContain("from llm_usage lu where lu.version_id = gb.version_id and (gb.usage_started_at is null or lu.created_at >= gb.usage_started_at) and lu.ok is not false");
+      expect(text).toContain(`coalesce(${servedCost}, 0)::integer as "providercostore"`);
+      expect(text).not.toMatch(/sum\((?:gb\.)?provider_cost_ore\)/);
+    }
+    expect(users!.replace(/\s+/g, " ")).toContain(`order by coalesce(${servedCost}, 0) desc`);
+  });
+
   it("maps a free generation's credit-value totals to negative margin", async () => {
     const data = await getGenerationBillingAdminData(
       30,
@@ -255,7 +273,10 @@ describe("getGenerationBillingAdminData served tier per build", () => {
   });
 });
 
-describe("the customer's price ignores the served tier", () => {
+// Ägarbeslut 2026-12-11: new rows are frozen at the served tier when they are
+// written. A row frozen before that is billed at its frozen standard cost, even
+// though its meta now says what Fast would have cost: nothing is repriced.
+describe("a row frozen before the served tier was billed keeps its frozen cost", () => {
   function usageRow(meta: Record<string, unknown> | null) {
     return {
       id: "usage_1", run_id: null, chat_id: "chat_1", version_id: "ver_1", user_id: "user_1", session_id: null,
@@ -265,14 +286,32 @@ describe("the customer's price ignores the served tier", () => {
       error_code: null, meta, created_at: new Date("2026-12-10T15:34:15.000Z"),
     };
   }
+  const fastMeta = { serviceTier: "priority", priceTier: "priority", priceTierStatus: "priced", tierCostMicroUsd: 8_000 };
 
-  it("prices a Fast row and a row without tier meta the same", () => {
+  it("prices an old Fast row and a row without tier meta the same", () => {
     const standard = buildGenerationQuote([usageRow(null)] as never);
-    const fast = buildGenerationQuote([
-      usageRow({ serviceTier: "priority", priceTier: "priority", priceTierStatus: "priced", tierCostMicroUsd: 8_000 }),
-    ] as never);
+    const fast = buildGenerationQuote([usageRow(fastMeta)] as never);
     expect(fast.providerCostMicroUsd).toBe(4_000);
     expect(fast.providerCostMicroUsd).toBe(standard.providerCostMicroUsd);
     expect(fast.breakdown.map(({ costUsd }) => costUsd)).toEqual(standard.breakdown.map(({ costUsd }) => costUsd));
+  });
+
+  it("neither charges nor refunds an already charged version when it is settled again", () => {
+    // An old charged Fast build: 40 rows of 1,20 USD each frozen at standard,
+    // charged 1 008 credits (48 USD × 10,50 kr × X2). Fast would be twice that.
+    const rows = Array.from({ length: 40 }, (_, index) => ({
+      ...usageRow({ ...fastMeta, tierCostMicroUsd: 2_400_000 }),
+      id: `usage_${index}`,
+      cost_microusd: 1_200_000,
+    }));
+    const quote = buildGenerationQuote(rows as never);
+    expect(quote.providerCostMicroUsd).toBe(48_000_000);
+    const charge = calculateCustomerCharge({
+      providerCostMicroUsd: quote.providerCostMicroUsd, usdToSekOre: 1_050, markupBasisPoints: 20_000, sekPerCreditOre: 100,
+    });
+    expect(charge.credits).toBe(1_008);
+    expect(
+      resolveSettlementBalanceChange({ desiredCredits: charge.credits, chargedCredits: 1_008, writtenOffCredits: 0, balance: 500 }),
+    ).toEqual({ creditsToAdd: 0, creditsToRefund: 0, writtenOffCredits: 0, writtenOffThisRun: 0 });
   });
 });
