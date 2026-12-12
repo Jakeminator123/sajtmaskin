@@ -74,6 +74,19 @@ describe("useNewBuildDefaultTier (H19 D3, Hög som förval igen 2026-12-11)", ()
     expect(low.result.current.selectedModelTier).toBe("pro");
   });
 
+  it("SM-144: kundens nivå syns för utkastet, förvalet gör det inte, och en återställd nivå skrivs inte över", () => {
+    const initialProps: Props = { chatId: null, user: null, isAuthInitialized: false };
+    const { result, rerender } = renderHook((props: Props) => useHarness(props), { initialProps });
+    expect(result.current.customerModelTier).toBeNull();
+    // Utkastets nivå återställs innan kontot är känt (Google-returen).
+    act(() => result.current.setCustomerModelTier("pro"));
+    rerender({ chatId: null, user: paidOnly(500), isAuthInitialized: true });
+    expect(result.current.selectedModelTier).toBe("pro");
+    expect(result.current.customerModelTier).toBe("pro");
+    rerender({ chatId: "chat_1", user: paidOnly(500), isAuthInitialized: true });
+    expect(result.current.customerModelTier).toBeNull();
+  });
+
   it("förväljer Hög när den kostnadsfria genereringen finns kvar", () => {
     const { result } = renderHook(() =>
       useHarness({ chatId: null, user: { diamonds: 0, freeGenerationAvailable: true } }),

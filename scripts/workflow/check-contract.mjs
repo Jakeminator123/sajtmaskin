@@ -64,8 +64,9 @@ export function evaluateHotfixDeliveryContract(hookSource, packageScripts) {
 export const POLICY_FLOORS = Object.freeze({
   // 2026-12-12: 103 ID pensionerades när bugglistan bantades till visade fel
   // (102 rader ur den gamla listan och SM-172). Samma dag SM-171, SM-173 och
-  // SM-174, rättade av #2202, och SM-156 (projekttaket före briefen).
-  retiredBugIdsSha256: "eb9235cd1cbf05c5cbb935836c58ebe986ca41cfe8fe6f5e3da11ef9a0981497",
+  // SM-174, rättade av #2202, SM-156 (projekttaket före briefen) och SM-144
+  // (byggvalen över inloggning).
+  retiredBugIdsSha256: "5560f3bf8cc34df0bf0022507cfb580e9d5fd1d163b951c648bea548b08aa537",
   // Canonical required PR-head checks and the workflow that may publish them.
   // GitHubs live ruleset is mergeägare; denna karta hindrar namnspoofing.
   requiredCheckOwners: REQUIRED_CHECK_OWNERS,

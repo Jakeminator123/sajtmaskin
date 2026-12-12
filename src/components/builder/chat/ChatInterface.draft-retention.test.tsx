@@ -13,7 +13,17 @@
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { SendMessageOutcome } from "@/lib/hooks/chat/types";
-import { savePendingBuilderDraft } from "@/lib/builder/pending-builder-draft";
+import {
+  pendingInitDraftChoices,
+  readPendingBuilderDraft,
+  savePendingBuilderDraft,
+} from "@/lib/builder/pending-builder-draft";
+import {
+  DEFAULT_INIT_BUILD_CHOICES,
+  getCurrentInitBuildChoices,
+  resetInitBuildChoices,
+  setCurrentInitBuildChoices,
+} from "@/lib/builder/init-build-choices";
 
 vi.mock("sonner", () => ({
   toast: { success: vi.fn(), error: vi.fn(), warning: vi.fn() },
@@ -130,6 +140,111 @@ describe("ChatInterface draft retention", () => {
     render(<ChatInterface chatId={null} />);
     const textarea = await screen.findByLabelText("Beskriv vad du vill bygga");
     await waitFor(() => expect((textarea as HTMLTextAreaElement).value).toBe("Bygg en pizzeria i Malmö"));
+  });
+
+  describe("SM-144: Byggval and level over login, reload and return", () => {
+    const CHOSEN = { ...DEFAULT_INIT_BUILD_CHOICES, pageCount: 3, siteType: "landing" as const, tone: "warm" as const };
+    afterEach(() => resetInitBuildChoices());
+
+    it("restores the customer's choices and level with the text after the Google return, once", async () => {
+      window.history.replaceState({}, "", "/builder?project=proj_1");
+      setCurrentInitBuildChoices(CHOSEN);
+      savePendingBuilderDraft({ text: "Bygg en frisörsajt", returnTo: "/builder?project=proj_1", ...pendingInitDraftChoices("pro") });
+      resetInitBuildChoices(); // the page reloads: the module starts over
+      const onSelectedModelTierChange = vi.fn();
+      const first = render(<ChatInterface chatId={null} selectedModelTier="max" onSelectedModelTierChange={onSelectedModelTierChange} />);
+      const textarea = await screen.findByLabelText("Beskriv vad du vill bygga");
+      await waitFor(() => expect((textarea as HTMLTextAreaElement).value).toBe("Bygg en frisörsajt"));
+      expect(getCurrentInitBuildChoices()).toMatchObject({ pageCount: 3, siteType: "landing", tone: "warm" });
+      expect(onSelectedModelTierChange).toHaveBeenCalledExactlyOnceWith("pro");
+      // Restored choices stay the customer's: a new draft keeps them.
+      expect(pendingInitDraftChoices(null).initBuildChoices).toMatchObject({ pageCount: 3 });
+
+      // A replayed return (back button, second mount) restores nothing again.
+      first.unmount();
+      resetInitBuildChoices();
+      onSelectedModelTierChange.mockClear();
+      render(<ChatInterface chatId={null} selectedModelTier="max" onSelectedModelTierChange={onSelectedModelTierChange} />);
+      expect(getCurrentInitBuildChoices()).toEqual(DEFAULT_INIT_BUILD_CHOICES);
+      expect(onSelectedModelTierChange).not.toHaveBeenCalled();
+    });
+
+    it("keeps an unsent first order, its choices and the chosen level when the page is reloaded", () => {
+      window.history.replaceState({}, "", "/builder?project=proj_1");
+      setCurrentInitBuildChoices(CHOSEN);
+      render(<ChatInterface chatId={null} customerModelTier="pro" />);
+      fireEvent.change(screen.getByLabelText("Beskriv vad du vill bygga"), { target: { value: "Bygg en frisörsajt" } });
+      act(() => { window.dispatchEvent(new Event("pagehide")); });
+      expect(readPendingBuilderDraft()).toMatchObject({
+        text: "Bygg en frisörsajt", returnTo: "/builder?project=proj_1",
+        initBuildChoices: { pageCount: 3, siteType: "landing" }, modelTier: "pro",
+      });
+    });
+
+    // Review of #2213, finding 3: the sent text is still in the box until the
+    // chat id arrives, and a draft of it would be ready to send a second time.
+    it("leaves no sendable draft when the page is reloaded while the first order is being sent", async () => {
+      window.history.replaceState({}, "", "/builder?project=proj_1");
+      setCurrentInitBuildChoices(CHOSEN);
+      const onCreateChat = vi.fn(() => new Promise<boolean>(() => {}));
+      render(<ChatInterface chatId={null} customerModelTier="pro" onCreateChat={onCreateChat} />);
+      fireEvent.change(screen.getByLabelText("Beskriv vad du vill bygga"), { target: { value: "Bygg en frisörsajt" } });
+      fireEvent.click(screen.getByRole("button", { name: "Skicka" }));
+      await waitFor(() => expect(onCreateChat).toHaveBeenCalledTimes(1));
+      act(() => { window.dispatchEvent(new Event("pagehide")); });
+      expect(readPendingBuilderDraft()).toBeNull();
+    });
+
+    it("leaves no sendable draft while the first order's brief is being prepared", () => {
+      window.history.replaceState({}, "", "/builder?project=proj_1");
+      render(<ChatInterface chatId={null} isPreparingPrompt />);
+      fireEvent.change(screen.getByLabelText("Beskriv vad du vill bygga"), { target: { value: "Bygg en frisörsajt" } });
+      act(() => { window.dispatchEvent(new Event("pagehide")); });
+      expect(readPendingBuilderDraft()).toBeNull();
+    });
+
+    // Finding 6: the login or credits gate saved the order as sent, Figma link included.
+    it("keeps the gate's draft with its Figma link when the page then leaves for Google", () => {
+      window.history.replaceState({}, "", "/builder?project=proj_1");
+      render(<ChatInterface chatId={null} customerModelTier="pro" />);
+      fireEvent.change(screen.getByLabelText("Beskriv vad du vill bygga"), { target: { value: "Bygg en frisörsajt" } });
+      const sent = "Bygg en frisörsajt\n\nFigma: https://www.figma.com/design/abc";
+      savePendingBuilderDraft({ text: sent, returnTo: "/builder?project=proj_1", attachmentUrls: ["https://cdn.example.org/logo.png"] });
+      setCurrentInitBuildChoices(CHOSEN);
+      act(() => { window.dispatchEvent(new Event("pagehide")); });
+      expect(readPendingBuilderDraft()).toMatchObject({
+        text: sent, attachmentUrls: ["https://cdn.example.org/logo.png"],
+        initBuildChoices: { pageCount: 3 }, modelTier: "pro",
+      });
+    });
+
+    // Finding 5: an emptied box must not bring back the page's own older draft.
+    it("withdraws this page's own draft when the box is emptied, and leaves other drafts alone", () => {
+      window.history.replaceState({}, "", "/builder?project=proj_1");
+      const first = render(<ChatInterface chatId={null} />);
+      savePendingBuilderDraft({ text: "Bygg en frisörsajt", returnTo: "/builder?project=proj_1" });
+      act(() => { window.dispatchEvent(new Event("pagehide")); });
+      expect(readPendingBuilderDraft()).toBeNull();
+      first.unmount();
+
+      // A draft for another page, saved before this one loaded, is not ours to drop.
+      savePendingBuilderDraft({ text: "Bygg en bageri-sajt", returnTo: "/builder?project=proj_2", now: Date.now() - 60_000 });
+      render(<ChatInterface chatId={null} />);
+      act(() => { window.dispatchEvent(new Event("pagehide")); });
+      expect(readPendingBuilderDraft()).toMatchObject({ text: "Bygg en bageri-sajt" });
+    });
+
+    it("saves nothing on leaving an existing chat or an empty composer", () => {
+      window.history.replaceState({}, "", "/builder?project=proj_1&chatId=chat_1");
+      const existing = render(<ChatInterface chatId="chat_1" />);
+      fireEvent.change(screen.getByLabelText("Skriv en uppdatering"), { target: { value: DRAFT } });
+      act(() => { window.dispatchEvent(new Event("pagehide")); });
+      expect(readPendingBuilderDraft()).toBeNull();
+      existing.unmount();
+      render(<ChatInterface chatId={null} />);
+      act(() => { window.dispatchEvent(new Event("pagehide")); });
+      expect(readPendingBuilderDraft()).toBeNull();
+    });
   });
 
   it("clears the draft when the turn settled as an F3 ReleaseGate round", async () => {

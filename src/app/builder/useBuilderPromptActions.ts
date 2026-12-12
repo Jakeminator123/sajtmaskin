@@ -18,6 +18,7 @@ import type { CreateChatOptions } from "./types";
 import type { ModelTier } from "@/lib/validations/chat-schemas";
 import type { AuditComposerToken } from "@/lib/builder/audit-handoff";
 import {
+  pendingInitDraftChoices,
   savePendingBuilderDraft,
   serializeAttachmentUrls,
 } from "@/lib/builder/pending-builder-draft";
@@ -45,6 +46,8 @@ type Args = {
   promptAssistModel: string;
   themeColors: ThemeColors | null;
   selectedModelTier: ModelTier;
+  /** SM-144: the level the customer chose for this new build; `null` for the default. */
+  customerModelTier?: ModelTier | null;
   enableImageGenerations?: boolean;
   enableImageMaterialization?: boolean;
   blobMediaPreference?: boolean;
@@ -98,6 +101,7 @@ export function useBuilderPromptActions({
   promptAssistModel,
   themeColors,
   selectedModelTier,
+  customerModelTier = null,
   enableImageGenerations,
   enableImageMaterialization,
   blobMediaPreference,
@@ -280,6 +284,7 @@ export function useBuilderPromptActions({
         savePendingBuilderDraft({
           text: message,
           attachmentUrls: serializeAttachmentUrls(options?.attachments),
+          ...pendingInitDraftChoices(customerModelTier),
         });
         onAuthRequired?.("generation");
         return false;
@@ -363,6 +368,7 @@ export function useBuilderPromptActions({
           savePendingBuilderDraft({
             text: message,
             attachmentUrls: serializeAttachmentUrls(options?.attachments),
+            ...pendingInitDraftChoices(customerModelTier),
           });
           onAuthRequired?.("generation");
           return false;
@@ -396,6 +402,7 @@ export function useBuilderPromptActions({
       setEntryIntentActive,
       appProjectId,
       selectedModelTier,
+      customerModelTier,
       designTheme,
       themeColors,
       scaffoldMode,
