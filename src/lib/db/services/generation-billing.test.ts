@@ -12,8 +12,12 @@ const {
   isGenerationBillingMarkerFreeForRepair,
   isRepairBookedOnWaivedVersion,
   mapGenerationBillingUserSummary,
+  QUALITY_GATE_BUILD_BLOCK_CODE,
+  QUALITY_GATE_BUILD_BLOCK_REJECTIONS,
+  QUALITY_GATE_BUILD_BLOCK_WINDOW_MS,
   QUALITY_GATE_REJECTED_UNBILLED_STATUS,
-  readQualityGateRejected,
+  qualityGateBuildBlockMessage,
+  readQualityGateStop,
   readStreamInterruptionRepairs,
   readStreamInterruptionWaived,
   readWrittenOffCredits,
@@ -26,6 +30,7 @@ const {
   STREAM_INTERRUPTION_REPAIR_OFFER_SV,
   summarizeGenerationBillingRows,
   updateGenerationBillingSettings,
+  VERIFICATION_FAILED_UNBILLED_STATUS,
 } = await import("./generation-billing");
 
 describe("H03: avräkning över saldot (ägarbeslut E3)", () => {
@@ -634,10 +639,10 @@ describe("resolveGenerationChargeDecision", () => {
     });
   });
 
-  // D04: a version the mandatory quality gate finally rejected costs 0 and
-  // consumes none of the account's free versions.
-  describe("with a final quality-gate rejection", () => {
-    const rejected = { ...complete, qualityGateRejected: true };
+  // D04 (point A): a version the mandatory quality gate finally stopped costs 0
+  // and consumes none of the account's free versions.
+  describe("with a final quality-gate stop", () => {
+    const rejected = { ...complete, qualityGateStop: "rejected" as const };
 
     it.each([
       ["has a free version left", {}],
@@ -684,6 +689,27 @@ describe("resolveGenerationChargeDecision", () => {
         resolveGenerationChargeDecision({ ...rejected, campaignFreeEligible: true }),
       ).toMatchObject({ status: "campaign_free_generation", shouldClaimCampaignFree: true });
     });
+
+    // Point D: our own fault is told apart from a rejection of the code, but
+    // costs the customer exactly as little.
+    it("gives our own fault its own status, at the same zero cost", () => {
+      expect(
+        resolveGenerationChargeDecision({ ...complete, qualityGateStop: "our_fault", existingFreeGenerationApplied: true }),
+      ).toEqual({
+        desiredCredits: 0,
+        status: VERIFICATION_FAILED_UNBILLED_STATUS,
+        freeGenerationApplied: false,
+        shouldClaimFreeGeneration: false,
+        freeGenerationExhausted: false,
+        campaignFreeApplied: false,
+        shouldClaimCampaignFree: false,
+      });
+    });
+
+    it("charges an ordinary marker without a stop exactly as before", () => {
+      expect(resolveGenerationChargeDecision({ ...complete, freeGenerationAvailable: false, qualityGateStop: null }))
+        .toMatchObject({ desiredCredits: 7, status: "charged" });
+    });
   });
 });
 
@@ -705,12 +731,33 @@ describe("resolveVersionGateState (D04)", () => {
   });
 });
 
-describe("readQualityGateRejected", () => {
-  it("reads only an explicit true flag on the marker's price breakdown", () => {
-    expect(readQualityGateRejected({ qualityGateRejected: true, calls: [] })).toBe(true);
-    expect(readQualityGateRejected({ qualityGateRejected: "true" })).toBe(false);
-    expect(readQualityGateRejected({ streamInterruptionWaived: true })).toBe(false);
-    expect(readQualityGateRejected(null)).toBe(false);
+describe("readQualityGateStop (D04)", () => {
+  it("reads only a known verdict on the marker's price breakdown", () => {
+    expect(readQualityGateStop({ qualityGateStop: "rejected", calls: [] })).toBe("rejected");
+    expect(readQualityGateStop({ qualityGateStop: "our_fault" })).toBe("our_fault");
+    expect(readQualityGateStop({ qualityGateStop: "approved" })).toBeNull();
+    expect(readQualityGateStop({ qualityGateStop: true })).toBeNull();
+    expect(readQualityGateStop({ streamInterruptionWaived: true })).toBeNull();
+    expect(readQualityGateStop(null)).toBeNull();
+    expect(readQualityGateStop([{ qualityGateStop: "rejected" }])).toBeNull();
+  });
+});
+
+describe("quality-gate build block (D04, point B)", () => {
+  it("stops after three rejections in a rolling day", () => {
+    expect(QUALITY_GATE_BUILD_BLOCK_REJECTIONS).toBe(3);
+    expect(QUALITY_GATE_BUILD_BLOCK_WINDOW_MS).toBe(24 * 60 * 60 * 1000);
+    expect(QUALITY_GATE_BUILD_BLOCK_CODE).toBe("quality_gate_build_block");
+  });
+
+  it("explains in short Swedish why, that it cost nothing, when it lifts and that repairs still work", () => {
+    const text = qualityGateBuildBlockMessage(new Date("2026-12-13T09:30:00Z"));
+    expect(text).toMatch(/kvalitetskontrollen/);
+    expect(text).toMatch(/kostade inga credits/);
+    expect(text).toContain("2026-12-13 10:30");
+    expect(text).toMatch(/kontakta oss/);
+    expect(text).toMatch(/Reparationer av befintliga versioner fungerar som vanligt/);
+    expect(text).not.toMatch(/waiver|marker|verdict|gate/i);
   });
 });
 
@@ -804,8 +851,8 @@ describe("isGenerationBillingMarkerFreeForRepair", () => {
     ).toBe(true);
   });
 
-  it("treats a version the quality gate finally rejected as free, like the stream waiver (D04)", () => {
-    expect(isGenerationBillingMarkerFreeForRepair({ ...paid, qualityGateRejected: true })).toBe(true);
+  it("treats a version the quality gate finally stopped as free, like the stream waiver (D04)", () => {
+    expect(isGenerationBillingMarkerFreeForRepair({ ...paid, qualityGateStopped: true })).toBe(true);
   });
 });
 
@@ -820,15 +867,22 @@ describe("isRepairBookedOnWaivedVersion (D04)", () => {
 
   it("books repairs on a waived version, whichever waiver it has", () => {
     expect(isRepairBookedOnWaivedVersion({ ...paid, streamInterruptionWaived: true })).toBe(true);
-    expect(isRepairBookedOnWaivedVersion({ ...paid, qualityGateRejected: true })).toBe(true);
+    expect(isRepairBookedOnWaivedVersion({ ...paid, qualityGateStopped: true })).toBe(true);
+  });
+
+  // The stop gives the free version back at settlement: until that settlement
+  // ran, the slot must not make the repair free outside the shared two.
+  it("books on a stopped version whose free version settlement has not given back yet", () => {
+    expect(isRepairBookedOnWaivedVersion({ ...paid, qualityGateStopped: true, freeGenerationApplied: true })).toBe(true);
+    // The stream waiver keeps its own rule.
+    expect(isRepairBookedOnWaivedVersion({ ...paid, streamInterruptionWaived: true, freeGenerationApplied: true })).toBe(false);
   });
 
   it("books nothing on an ordinary marker or one free for another reason", () => {
     expect(isRepairBookedOnWaivedVersion(paid)).toBe(false);
-    expect(isRepairBookedOnWaivedVersion({ ...paid, qualityGateRejected: true, freeGenerationApplied: true })).toBe(false);
-    expect(isRepairBookedOnWaivedVersion({ ...paid, qualityGateRejected: true, quickVerificationAttempt: true })).toBe(false);
+    expect(isRepairBookedOnWaivedVersion({ ...paid, qualityGateStopped: true, quickVerificationAttempt: true })).toBe(false);
     expect(
-      isRepairBookedOnWaivedVersion({ ...paid, qualityGateRejected: true, campaignEntitlementId: "c", campaignPhase: "initial" }),
+      isRepairBookedOnWaivedVersion({ ...paid, qualityGateStopped: true, campaignEntitlementId: "c", campaignPhase: "initial" }),
     ).toBe(false);
   });
 });

@@ -5,12 +5,14 @@ const requireAdminAccess = vi.hoisted(() => vi.fn());
 const getGenerationBillingAdminData = vi.hoisted(() => vi.fn());
 const updateGenerationBillingSettings = vi.hoisted(() => vi.fn());
 const reconcilePendingGenerationBillings = vi.hoisted(() => vi.fn());
+const reopenQualityGateBuildBlock = vi.hoisted(() => vi.fn());
 const fetchOpenAiOrganizationCosts = vi.hoisted(() => vi.fn());
 
 vi.mock("@/lib/auth/admin", () => ({ requireAdminAccess }));
 vi.mock("@/lib/db/services/generation-billing", () => ({
   getGenerationBillingAdminData,
   reconcilePendingGenerationBillings,
+  reopenQualityGateBuildBlock,
   updateGenerationBillingSettings,
 }));
 vi.mock("@/lib/openai/organization-costs", () => ({ fetchOpenAiOrganizationCosts }));
@@ -126,5 +128,37 @@ describe("admin generation billing route", () => {
     await expect(response.json()).resolves.toMatchObject({
       reconciliation: { attempted: 2, settled: 2, failed: 0 },
     });
+  });
+
+  // D04, point B: the admin reopening of an account's build block.
+  const reopen = (body: unknown) =>
+    POST(
+      new NextRequest("http://localhost/api/admin/generation-billing", {
+        method: "POST",
+        body: JSON.stringify(body),
+        headers: { "content-type": "application/json" },
+      }),
+    );
+
+  it("reopens an account's quality-gate build block with the admin as actor, and reconciles nothing", async () => {
+    reopenQualityGateBuildBlock.mockResolvedValue({ released: 3 });
+    const response = await reopen({ action: "reopen_quality_gate_block", userId: " user_1 " });
+    expect(response.status).toBe(200);
+    expect(reopenQualityGateBuildBlock).toHaveBeenCalledExactlyOnceWith({ userId: "user_1", actorId: "admin_1" });
+    expect(reconcilePendingGenerationBillings).not.toHaveBeenCalled();
+    await expect(response.json()).resolves.toMatchObject({ success: true, reopened: { released: 3 } });
+  });
+
+  it("refuses a reopening without an account", async () => {
+    const response = await reopen({ action: "reopen_quality_gate_block" });
+    expect(response.status).toBe(400);
+    expect(reopenQualityGateBuildBlock).not.toHaveBeenCalled();
+  });
+
+  it("never reopens for a caller who is not admin", async () => {
+    requireAdminAccess.mockResolvedValue({ ok: false, response: new Response(null, { status: 403 }) });
+    const response = await reopen({ action: "reopen_quality_gate_block", userId: "user_1" });
+    expect(response.status).toBe(403);
+    expect(reopenQualityGateBuildBlock).not.toHaveBeenCalled();
   });
 });

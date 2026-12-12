@@ -7,7 +7,6 @@ import {
   hasActiveVersionLease,
 } from "@/lib/db/chat-repository-pg";
 import { createEngineVersionErrorLogs } from "@/lib/db/services/version-errors";
-import { settleGenerationBillingAfterVerification } from "@/lib/db/services/generation-billing";
 import { previewUrlField } from "@/lib/api/preview-url-contract";
 import {
   chatGenerationLockFailureResponse,
@@ -134,22 +133,6 @@ export async function POST(
         },
       },
     ]).catch(() => null);
-
-    // D04: the accepted repair approves the version, so a waiver for a final
-    // rejection lapses and the version is charged as any approved version.
-    // Best effort: any later settlement of the version does the same.
-    try {
-      await settleGenerationBillingAfterVerification({
-        chatId: scoped.chat.id,
-        versionId: accepted.id,
-        ordinaryOnly: true,
-      });
-    } catch (error) {
-      console.warn(
-        "[accept-repair] Billing settlement deferred:",
-        error instanceof Error ? error.message : String(error),
-      );
-    }
 
     return NextResponse.json({
       success: true,

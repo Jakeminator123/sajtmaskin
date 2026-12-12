@@ -521,6 +521,13 @@ vi.mock("@/lib/api/engine/chats/waived-version-repair", async (importOriginal) =
   ...await importOriginal<typeof import("@/lib/api/engine/chats/waived-version-repair")>(),
   bookWaivedVersionRepair,
 }));
+// Real admission, watched for the options each caller passes (D04, point B).
+const prepareGenerationCredits = vi.hoisted(() => vi.fn());
+vi.mock("@/lib/credits/generation-admission", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/lib/credits/generation-admission")>();
+  prepareGenerationCredits.mockImplementation(actual.prepareGenerationCredits);
+  return { ...actual, prepareGenerationCredits };
+});
 // The answer-only path's model call (`qa-or-score`). Real unless a test answers it.
 const qaShortCircuitText = vi.hoisted(() => vi.fn(async (..._args: unknown[]): Promise<string> => ""));
 vi.mock("@/lib/api/engine/chats/chat-message-stream/qa-short-circuit", async (importOriginal) => {
@@ -3616,6 +3623,21 @@ describe("POST /api/engine/chats/[chatId]/stream own-engine follow-up route (mig
 
       expect((await post()).status).toBe(200);
       expect(bookWaivedVersionRepair).not.toHaveBeenCalled();
+    });
+
+    // D04, point B: the quality-gate build block holds back a new build
+    // order, never a repair.
+    it("applies the quality-gate build block to an ordinary turn and never to an autofix", async () => {
+      getVersionsByChat.mockResolvedValueOnce([{ id: "ver_built", edit_kind: null }]);
+      pipeline();
+      await (await post()).text();
+      expect(prepareGenerationCredits.mock.calls.at(-1)?.[4]).toEqual({ qualityGateBuildBlock: true });
+      resetChatGenerationLocksForTests();
+
+      autofix();
+      pipeline();
+      await (await post()).text();
+      expect(prepareGenerationCredits.mock.calls.at(-1)?.[4]).toEqual({ qualityGateBuildBlock: false });
     });
 
     // The gate itself (a 0-credit account passes only with the waiver) is

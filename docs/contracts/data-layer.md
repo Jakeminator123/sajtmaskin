@@ -195,19 +195,25 @@ versionen till 0 credits. Status blir `stream_interrupted_unbilled` när priset
 är komplett; annars står den diagnostiska statusen kvar, fortfarande på 0
 credits, så avstämningen körs. `provider_cost_*` och `billable_ore` står kvar.
 
-`generation_billings.price_breakdown.qualityGateRejected = true` markerar en
-vanlig version som den obligatoriska kvalitetsgrinden slutligt underkänt (D04):
-verifieringens ägare gav ett slutligt stopp (`qualityGateFinalStop`) och
-`engine_versions.verification_state` var `failed` när settlement läste raden.
-Settlement avräknar den till 0 credits under markörens radlås, sätter
+`generation_billings.price_breakdown.qualityGateStop` är verifieringens ägares
+utslag när den obligatoriska kvalitetsgrinden slutligt stoppat en vanlig
+version (D04): `rejected` (koden underkänd) eller `our_fault` (vår kontroll
+föll). `recordQualityGateStop` skriver det en gång under markörens radlås,
+tillsammans med `qualityGateStoppedAt` (ISO 8601, UTC) och status `pending`,
+bara när `engine_versions.verification_state` är `failed`, versionen saknar en
+`deployments`-rad med `status = 'ready'` och markören inte är en kampanj-,
+snabbstarts- eller efterbearbetningsmarkör (`usage_started_at`) eller redan har
+`streamInterruptionWaived`. Utslaget tas aldrig bort, och varje settlement
+bevarar nycklarna. Settlement avräknar markören till 0 credits, sätter
 `free_generation_applied = false` och status `quality_gate_rejected_unbilled`
-när priset är komplett; `provider_cost_*` står kvar. Flaggan faller när en
-senare settlement ser raden `promoted` eller `passed`, och då skrivs
-`qualityGateApproved = true`, som spärrar ett senare undantag på samma markör.
-Bokningslistan nedan står kvar, och usage för nycklarna i `free` räknas då inte
-med i debiteringen.
-Högst tre markörer per konto med flaggan skapade det senaste dygnet; gränserna
-står i [LLM-pipelinen](../architecture/llm-pipeline.md#fel-avbrott-och-debitering-per-händelse).
+respektive `verification_failed_unbilled` när priset är komplett;
+`provider_cost_*` står kvar. Ett senare godkännande ändrar inget (Jakobs
+preciseringar 2026-12-12, punkt C): bara betalda reparationer i bokningslistan
+nedan debiteras. `qualityGateBlockReleasedAt` och `qualityGateBlockReleasedBy`
+(admin-id) skrivs när en admin öppnar kontots spärr för nya byggstarter;
+spärren räknar bara `rejected` med `qualityGateStoppedAt` inom det senaste
+dygnet och utan släppmarkering. Regler och gränser står i
+[LLM-pipelinen](../architecture/llm-pipeline.md#fel-avbrott-och-debitering-per-händelse).
 
 `generation_billings.price_breakdown.streamInterruptionRepairs = { free, paid }`
 finns bara på en markör med någon av flaggorna ovan och listar reparationernas

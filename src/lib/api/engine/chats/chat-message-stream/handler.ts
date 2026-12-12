@@ -761,7 +761,9 @@ export async function handleMessageStreamRequest(
           // as on the manual repair route. Only that booking: a paid one, an
           // unbooked autofix and every other run keep the start requirement.
           ...(waivedRepair && !waivedRepair.paid && { startRequirementWaived: true }),
-        });
+          // D04, point B: a follow-up build waits out the account's quality-gate
+          // build block; a repair (autofix) and the plan dialog never do.
+        }, { qualityGateBuildBlock: !metaPlanMode && metaPromptSourceKind !== "autofix" });
         if (!creditCheck.ok) {
           // Grinden ligger före prompt-loggen och före user-raden, så ett avslag
           // i plan-läget lämnade tidigare inget durabelt spår alls — en av de

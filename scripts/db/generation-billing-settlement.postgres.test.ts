@@ -1102,4 +1102,94 @@ describe.skipIf(!target.url)("generationsdebitering mot riktig Postgres", () => 
       free_generation_claimed_version_id: null,
     });
   }, 60_000);
+
+  // D04 (Jakobs preciseringar 2026-12-12, punkt A, B och D): utslaget skrivs en
+  // gång under markörens radlås och återbetalningen sker exakt en gång, också
+  // när utslagen kommer samtidigt. Spärrens räkning jämför ISO-tiderna i
+  // `price_breakdown` som text och en behörig återöppning släpper den spårbart.
+  it("D04: ett slutligt stopp kostar 0 exakt en gång, och spärren räknar och släpps i riktig Postgres", async () => {
+    const settings = await billing.getGenerationBillingSettings();
+    const expectedCharge = calculateCustomerCharge({
+      providerCostMicroUsd: frozenCostMicroUsd,
+      usdToSekOre: settings.usdToSekOre,
+      markupBasisPoints: settings.markupBasisPoints,
+      sekPerCreditOre: settings.sekPerCreditOre,
+    });
+    await pool.query("update users set free_generation_available = false where id = $1", [userId]);
+    await pool.query(
+      "update engine_versions set verification_state = 'failed', release_state = 'draft' where id = any($1::text[])",
+      [versionIds],
+    );
+    try {
+      for (const versionId of versionIds) {
+        await billing.establishGenerationBilling({ chatId, versionId, userId, claimKey: `claim-d04-${versionId}` });
+        await expect(billing.settleGenerationBilling({ chatId, versionId, userId })).resolves.toMatchObject({
+          status: "charged",
+          creditsCharged: expectedCharge.credits,
+        });
+      }
+
+      // Two verdicts per version, all at once: one stop each, one refund each.
+      const stops = await Promise.all(
+        versionIds.flatMap((versionId) =>
+          [0, 1].map(() => billing.settleGenerationBilling({ chatId, versionId, userId, qualityGateVerdict: "rejected" })),
+        ),
+      );
+      for (const stop of stops) {
+        expect(stop).toMatchObject({ status: billing.QUALITY_GATE_REJECTED_UNBILLED_STATUS, creditsCharged: 0 });
+      }
+      // A later settlement without the verdict (late usage, reconciliation) refunds nothing more.
+      await billing.settleGenerationBilling({ chatId, versionId: firstVersionId, userId });
+
+      const { rows: refundRows } = await pool.query<{ amount: number }>(
+        "select amount from transactions where user_id = $1 and type = 'generation_usage_refund'",
+        [userId],
+      );
+      expect(refundRows).toEqual(versionIds.map(() => ({ amount: expectedCharge.credits })));
+      const { rows: userRows } = await pool.query<{ diamonds: number }>(
+        "select diamonds from users where id = $1",
+        [userId],
+      );
+      expect(userRows[0]?.diamonds).toBe(initialBalance);
+
+      // Four rejections in the window block new build starts; the block lifts
+      // when the window has slid past them, and an admin reopens it.
+      await expect(billing.getQualityGateBuildBlock(userId)).resolves.toMatchObject({ blocked: true, rejections: 4 });
+      await expect(
+        billing.getQualityGateBuildBlock(userId, new Date(Date.now() + 25 * 60 * 60 * 1000)),
+      ).resolves.toEqual({ blocked: false });
+      await expect(
+        billing.reopenQualityGateBuildBlock({ userId, actorId: `admin_gbtest_${runTag}` }),
+      ).resolves.toEqual({ released: 4 });
+      await expect(billing.getQualityGateBuildBlock(userId)).resolves.toEqual({ blocked: false });
+
+      const { rows: markerRows } = await pool.query<{
+        status: string;
+        credits_charged: number;
+        stop: string | null;
+        released_by: string | null;
+      }>(
+        `select status, credits_charged,
+                price_breakdown ->> 'qualityGateStop' as stop,
+                price_breakdown ->> 'qualityGateBlockReleasedBy' as released_by
+           from generation_billings
+          where version_id = any($1::text[])`,
+        [versionIds],
+      );
+      expect(markerRows).toHaveLength(4);
+      for (const row of markerRows) {
+        expect(row).toEqual({
+          status: billing.QUALITY_GATE_REJECTED_UNBILLED_STATUS,
+          credits_charged: 0,
+          stop: "rejected",
+          released_by: `admin_gbtest_${runTag}`,
+        });
+      }
+    } finally {
+      await pool.query(
+        "update engine_versions set verification_state = 'pending', release_state = 'draft' where id = any($1::text[])",
+        [versionIds],
+      );
+    }
+  }, 60_000);
 });

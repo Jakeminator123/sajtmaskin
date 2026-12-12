@@ -1,4 +1,4 @@
-import { and, eq, gt, gte, ne, sql } from "drizzle-orm";
+import { and, eq, gte, ne, sql } from "drizzle-orm";
 import { nanoid } from "nanoid";
 import {
   CREDIT_PACKAGE_SEK_PER_CREDIT_ORE,
@@ -23,6 +23,7 @@ import { resolveChatDisplayTitle } from "@/lib/db/chat-display-title";
 import { db } from "@/lib/db/client";
 import {
   appProjects,
+  deployments,
   engineChats,
   engineVersions,
   generationBillings,
@@ -186,13 +187,13 @@ export type GenerationBillingTarget = {
    */
   interruptedByOurFault?: boolean;
   /**
-   * Set only by a verification owner whose run on the version ended in a
-   * final, non-retryable stop: the post-finalize chain under its lease
+   * Set only by a verification owner whose run failed the version for good,
+   * with the reason: the post-finalize chain under its lease
    * (`runVersionPostchecks`) and the quality-gate route under its lease. The
-   * settlement then waives a version whose row is `failed` (D04, see
-   * {@link QUALITY_GATE_REJECTED_UNBILLED_STATUS}). Everyone else leaves it out.
+   * settlement first records it on the marker ({@link recordQualityGateStop})
+   * and then waives the version (D04). Everyone else leaves it out.
    */
-  qualityGateFinalStop?: boolean;
+  qualityGateVerdict?: QualityGateStopVerdict;
 };
 
 export function normalizeGenerationBillingClaimKeys(value: unknown): string[] {
@@ -255,59 +256,109 @@ export const STREAM_INTERRUPTION_REPAIR_CAP_CODE = "repair_cap_reached";
 const STREAM_INTERRUPTION_REPAIRS_FIELD = "streamInterruptionRepairs";
 
 /**
- * D04 (beslutsdokument 05, 2026-12-12; granskarens beslut på Jakobs
- * uttryckliga delegation, antaget av Jakob samma dag): a version that the
- * mandatory technical quality gate finally rejects costs 0 credits and takes
- * none of the account's free versions. Its provider cost stays in `llm_usage`
- * and on the marker as our own cost.
+ * D04 (beslutsdokument 05, 2026-12-12, preciserat i Jakobs meddelande till
+ * samordnaren samma dag, punkterna A–D): an order that the mandatory technical
+ * quality gate finally stops costs 0 credits and takes none of the account's
+ * free versions. Its provider cost stays in `llm_usage` and on the marker as
+ * our own cost.
  *
- * Finally rejected: a verification owner ended its run in a final,
- * non-retryable stop (`qualityGateFinalStop`) and the version row is
- * `verification_state = 'failed'`. A gate switched off, unavailable or not
- * configured leaves the row `pending`; an advisory warning promotes it; a newer
- * version supersedes it; a retryable stop leaves it open. None of those is a
- * rejection. The agent's implementation adds three bounds, so a customer
- * cannot get unbounded free model work by asking for versions the gate
- * rejects: only an ordinary account's marker (no campaign, no test account,
- * no stream waiver) that is at most {@link QUALITY_GATE_REJECTION_WINDOW_MS}
- * old and was never seen approved, and at most
- * {@link QUALITY_GATE_REJECTION_WAIVERS_PER_DAY} such waivers per account in
- * that window. The waiver lapses when the version is later approved (a repair
- * that passes): it is then charged as any approved version.
+ * Finally stopped: the version's verification owner failed the version row
+ * (`verification_state = 'failed'`) and said why (`qualityGateVerdict`):
+ *
+ * - `rejected`: the gate measured the code and it failed (a failed check the
+ *   repair could not fix, or blocking verifier findings).
+ * - `our_fault`: our own verification broke (a crash after the lane started,
+ *   or only tooling/configuration checks failed). Our outage is our cost
+ *   (05 §3D), so it is waived the same way, but it never counts toward the
+ *   account's build block ({@link getQualityGateBuildBlock}).
+ *
+ * A gate switched off, unavailable or not configured leaves the row
+ * `pending`; an advisory warning promotes it; a newer version supersedes it;
+ * a retryable stop leaves it open. None of those is a stop. The verdict is
+ * recorded once on the marker ({@link recordQualityGateStop}) and the waiver
+ * never lapses: a later approval, automatic or manual acceptance of a free
+ * repair, charges nothing back and takes back no free version (point C).
+ * There is no cap on waivers and no age limit on the marker (point B); the
+ * protection against repeated cost is the build block instead.
  */
 export const QUALITY_GATE_REJECTED_UNBILLED_STATUS = "quality_gate_rejected_unbilled";
 
-/** `price_breakdown` key: the version is finally rejected and waived (D04). */
-const QUALITY_GATE_REJECTED_FIELD = "qualityGateRejected";
+/** Status of a version our own verification fault finally stopped (D04, `our_fault`). */
+export const VERIFICATION_FAILED_UNBILLED_STATUS = "verification_failed_unbilled";
 
-/** `price_breakdown` key: a settlement saw the version approved; it is never waived after that. */
-const QUALITY_GATE_APPROVED_FIELD = "qualityGateApproved";
+/** Why the quality gate finally stopped a version (D04). */
+export type QualityGateStopVerdict = "rejected" | "our_fault";
 
-/** At most this many rejection waivers per account within {@link QUALITY_GATE_REJECTION_WINDOW_MS}. */
-export const QUALITY_GATE_REJECTION_WAIVERS_PER_DAY = 3;
+/** `price_breakdown` key: the recorded verdict, written once. */
+const QUALITY_GATE_STOP_FIELD = "qualityGateStop";
+/** `price_breakdown` key: when the verdict was recorded (ISO 8601, UTC). */
+const QUALITY_GATE_STOPPED_AT_FIELD = "qualityGateStoppedAt";
+/** `price_breakdown` keys: an admin reopened the build block; the stop no longer counts toward it. */
+const QUALITY_GATE_BLOCK_RELEASED_AT_FIELD = "qualityGateBlockReleasedAt";
+const QUALITY_GATE_BLOCK_RELEASED_BY_FIELD = "qualityGateBlockReleasedBy";
+const QUALITY_GATE_STOP_FIELDS = [
+  QUALITY_GATE_STOP_FIELD,
+  QUALITY_GATE_STOPPED_AT_FIELD,
+  QUALITY_GATE_BLOCK_RELEASED_AT_FIELD,
+  QUALITY_GATE_BLOCK_RELEASED_BY_FIELD,
+] as const;
 
-/** A rejection is waived only on a marker at most this old (24 h), and the cap counts this window. */
-export const QUALITY_GATE_REJECTION_WINDOW_MS = 24 * 60 * 60 * 1000;
+/**
+ * Point B: after this many `rejected` stops per account within
+ * {@link QUALITY_GATE_BUILD_BLOCK_WINDOW_MS}, new build starts stop before any
+ * model call. Repairs and the refunds themselves are never blocked.
+ */
+export const QUALITY_GATE_BUILD_BLOCK_REJECTIONS = 3;
 
-function readPriceBreakdownFlag(priceBreakdown: unknown, field: string): boolean {
-  if (!priceBreakdown || typeof priceBreakdown !== "object" || Array.isArray(priceBreakdown)) {
-    return false;
-  }
-  return (priceBreakdown as Record<string, unknown>)[field] === true;
+/** The block's rolling window: 24 hours. */
+export const QUALITY_GATE_BUILD_BLOCK_WINDOW_MS = 24 * 60 * 60 * 1000;
+
+/** `code` of the refusal a blocked build start gets. */
+export const QUALITY_GATE_BUILD_BLOCK_CODE = "quality_gate_build_block";
+
+/** The customer's explanation of the block, with the time it lifts. */
+export function qualityGateBuildBlockMessage(reopensAt: Date): string {
+  const time = new Intl.DateTimeFormat("sv-SE", {
+    dateStyle: "short",
+    timeStyle: "short",
+    timeZone: "Europe/Stockholm",
+  }).format(reopensAt);
+  return (
+    "Tre av dina beställningar har stoppats av den tekniska kvalitetskontrollen det senaste dygnet. " +
+    `De kostade inga credits. Nya byggen kan startas igen ${time}; kontakta oss om du behöver bygga tidigare. ` +
+    "Reparationer av befintliga versioner fungerar som vanligt."
+  );
 }
 
-/** True when the marker carries the D04 waiver for a finally rejected version. */
-export function readQualityGateRejected(priceBreakdown: unknown): boolean {
-  return readPriceBreakdownFlag(priceBreakdown, QUALITY_GATE_REJECTED_FIELD);
+function readPriceBreakdownRecord(priceBreakdown: unknown): Record<string, unknown> | null {
+  return priceBreakdown && typeof priceBreakdown === "object" && !Array.isArray(priceBreakdown)
+    ? (priceBreakdown as Record<string, unknown>)
+    : null;
+}
+
+/** The verdict recorded on the marker, or null when the version was never finally stopped. */
+export function readQualityGateStop(priceBreakdown: unknown): QualityGateStopVerdict | null {
+  const value = readPriceBreakdownRecord(priceBreakdown)?.[QUALITY_GATE_STOP_FIELD];
+  return value === "rejected" || value === "our_fault" ? value : null;
+}
+
+/** The recorded stop's keys, carried through every settlement's rewrite of `price_breakdown`. */
+function carryQualityGateStopFields(priceBreakdown: unknown): Record<string, unknown> {
+  const record = readPriceBreakdownRecord(priceBreakdown);
+  if (!record || !readQualityGateStop(record)) return {};
+  return Object.fromEntries(
+    QUALITY_GATE_STOP_FIELDS.filter((field) => record[field] !== undefined).map((field) => [field, record[field]]),
+  );
 }
 
 /**
- * A version the customer is not charged for: cut short by our fault or finally
- * rejected by the quality gate. Both get the same two free repairs
- * ({@link bookStreamInterruptionRepair}).
+ * A version the customer is not charged for: cut short by our fault or
+ * finally stopped by the quality gate. Both share the same two free repairs
+ * ({@link bookStreamInterruptionRepair}); a new verdict on the same version
+ * never opens new ones.
  */
 function isWaivedVersionMarker(priceBreakdown: unknown): boolean {
-  return readStreamInterruptionWaived(priceBreakdown) || readQualityGateRejected(priceBreakdown);
+  return readStreamInterruptionWaived(priceBreakdown) || readQualityGateStop(priceBreakdown) !== null;
 }
 
 /** The repair bookings of a waived version, whichever waiver it has. */
@@ -484,6 +535,7 @@ function lockMarkerForRepairBooking(tx: Pick<typeof db, "select">, versionId: st
       campaignFreeApplied: generationBillings.campaign_free_applied,
       campaignEntitlementId: generationBillings.campaign_entitlement_id,
       campaignPhase: generationBillings.campaign_phase,
+      usageStartedAt: generationBillings.usage_started_at,
     })
     .from(generationBillings)
     .where(eq(generationBillings.version_id, versionId))
@@ -492,9 +544,8 @@ function lockMarkerForRepairBooking(tx: Pick<typeof db, "select">, versionId: st
 
 /**
  * Books a repair request on a version waived after our fault (ägarbeslut
- * 2026-12-12), or finally rejected by the quality gate (D04; the agent's
- * implementation gives it the same two free repairs, so repairs of a rejected
- * version stay bounded), whatever started the repair. One call under the marker's row
+ * 2026-12-12), or finally stopped by the quality gate (D04: the same two
+ * shared free repairs per version, 05 §3D), whatever started the repair. One call under the marker's row
  * lock, the lock settlement takes, decides and writes, so two concurrent
  * requests can never both take the last free repair, and the answer is the
  * booking the caller must use:
@@ -507,8 +558,9 @@ function lockMarkerForRepairBooking(tx: Pick<typeof db, "select">, versionId: st
  * - `cap_reached`: the free ones are used and the customer has not agreed.
  *   Nothing is written; the caller must not start the repair.
  * - `not_waived`: no marker, a marker of another chat, no waiver, or a
- *   marker free for another reason (the account's free versions, the
- *   campaign). Those keep their rules and have no cap.
+ *   marker free for another reason (the campaign, or the account's free
+ *   versions on a version the gate did not stop: a stop gives that slot
+ *   back). Those keep their rules and have no cap.
  *
  * A request already booked keeps its booking. Like
  * {@link appendGenerationBillingClaimKey}, it adds the request key and never
@@ -531,7 +583,8 @@ export async function bookStreamInterruptionRepair(input: {
     if (input.chatId && marker.chatId !== input.chatId) return "not_waived";
     if (!isWaivedVersionMarker(marker.priceBreakdown)) return "not_waived";
     const quickVerificationAttempt = Boolean(readQuickBuilderBillingEntitlementId(marker));
-    if (isGenerationBillingMarkerFreeForRepair({ ...marker, quickVerificationAttempt })) return "not_waived";
+    const qualityGateStopped = readQualityGateStop(marker.priceBreakdown) !== null;
+    if (isFreeForRepairBesidesWaiver({ ...marker, quickVerificationAttempt, qualityGateStopped })) return "not_waived";
     const repairs = readStreamInterruptionRepairs(marker.priceBreakdown);
     if (repairs.free.includes(claimKey)) return "free";
     if (repairs.paid.includes(claimKey)) return "paid";
@@ -568,7 +621,9 @@ export async function bookStreamInterruptionRepair(input: {
  * the credit gate refused it, or when an autofix wrote nothing or was cut
  * short by us, so its usage stays under the waiver and is never charged on
  * top of what the stream already charged. The request key stays on the
- * marker; usage it may have is then waived like other late usage.
+ * marker; usage it may have is then waived like other late usage, for good:
+ * the waiver never lapses (D04, point C), so a free booking given back after
+ * a crash stays free.
  */
 export async function releaseStreamInterruptionRepair(input: {
   versionId: string;
@@ -597,6 +652,149 @@ export async function releaseStreamInterruptionRepair(input: {
         updated_at: new Date(),
       })
       .where(eq(generationBillings.id, marker.id));
+  });
+}
+
+/** A version with a ready deployment is published: the gate did not stop its delivery. */
+async function isVersionPublished(executor: Pick<typeof db, "select">, versionId: string): Promise<boolean> {
+  const rows = await executor
+    .select({ id: deployments.id })
+    .from(deployments)
+    .where(and(eq(deployments.versionId, versionId), eq(deployments.status, "ready")))
+    .limit(1);
+  return rows.length > 0;
+}
+
+/**
+ * D04: records the verification owner's verdict on the version's marker,
+ * under the marker's row lock, before any settlement runs. The verdict is
+ * then durable: the marker is `pending`, so if the settlement that follows
+ * fails, the next settlement of the version (late usage, a repair, the
+ * admin reconciliation) gives the refund, exactly once, since every
+ * settlement recomputes the charge from the marker under the same lock.
+ *
+ * Written once per version and never removed. Refused (false) when the
+ * marker already has a verdict, belongs to another chat, carries the stream
+ * waiver (that version is already free and its repairs already counted), is
+ * a campaign or quick-builder slot (their own rules), or was created for
+ * post-processing of a version without a marker (`usage_started_at`: no
+ * build order). Refused also unless the version row is `failed` now and the
+ * version was never published: a published version's delivery was not
+ * stopped (the agent's choice, granskningsfynd 6 on #2210).
+ */
+export async function recordQualityGateStop(input: {
+  chatId: string;
+  versionId: string;
+  verdict: QualityGateStopVerdict;
+}): Promise<boolean> {
+  assertDbConfigured();
+  return db.transaction(async (tx) => {
+    const marker = (await lockMarkerForRepairBooking(tx, input.versionId))[0];
+    if (!marker || marker.chatId !== input.chatId) return false;
+    if (readQualityGateStop(marker.priceBreakdown) || readStreamInterruptionWaived(marker.priceBreakdown)) return false;
+    if (marker.campaignEntitlementId || marker.campaignPhase || readQuickBuilderBillingEntitlementId(marker)) return false;
+    if (marker.usageStartedAt) return false;
+    if ((await readVersionGateState(tx, input)) !== "failed") return false;
+    if (await isVersionPublished(tx, input.versionId)) return false;
+    const now = new Date();
+    await tx
+      .update(generationBillings)
+      .set({
+        status: "pending",
+        price_breakdown: {
+          ...readPriceBreakdownRecord(marker.priceBreakdown),
+          [QUALITY_GATE_STOP_FIELD]: input.verdict,
+          [QUALITY_GATE_STOPPED_AT_FIELD]: now.toISOString(),
+        },
+        updated_at: now,
+      })
+      .where(eq(generationBillings.id, marker.id));
+    return true;
+  });
+}
+
+const priceBreakdownText = (field: string) =>
+  sql`${generationBillings.price_breakdown} ->> ${sql.raw(`'${field}'`)}`;
+
+/**
+ * The stops that count toward the account's build block: `rejected`,
+ * recorded after `since` (ISO 8601 strings compare in time order) and not
+ * reopened by an admin. Our own faults never count (point B).
+ */
+function countedQualityGateStops(userId: string, since: string) {
+  return and(
+    eq(generationBillings.user_id, userId),
+    sql`${priceBreakdownText(QUALITY_GATE_STOP_FIELD)} = 'rejected'`,
+    sql`${priceBreakdownText(QUALITY_GATE_STOPPED_AT_FIELD)} > ${since}`,
+    sql`${priceBreakdownText(QUALITY_GATE_BLOCK_RELEASED_AT_FIELD)} IS NULL`,
+  );
+}
+
+export type QualityGateBuildBlock =
+  | { blocked: false }
+  | { blocked: true; rejections: number; reopensAt: Date };
+
+/**
+ * Point B: with {@link QUALITY_GATE_BUILD_BLOCK_REJECTIONS} or more counted
+ * stops in the last {@link QUALITY_GATE_BUILD_BLOCK_WINDOW_MS}, a new build
+ * start is refused before any model call (`prepareGenerationCredits`). The
+ * block lifts when enough of them leave the window (`reopensAt`) or when an
+ * admin reopens it ({@link reopenQualityGateBuildBlock}). It never touches a
+ * refund: every stopped version stays free, however many there are.
+ */
+export async function getQualityGateBuildBlock(userId: string, now = new Date()): Promise<QualityGateBuildBlock> {
+  assertDbConfigured();
+  const since = new Date(now.getTime() - QUALITY_GATE_BUILD_BLOCK_WINDOW_MS).toISOString();
+  const rows = await db
+    .select({ stoppedAt: priceBreakdownText(QUALITY_GATE_STOPPED_AT_FIELD) })
+    .from(generationBillings)
+    .where(countedQualityGateStops(userId, since));
+  const stops = rows
+    .map((row) => Date.parse(String(row.stoppedAt)))
+    .filter((time) => Number.isFinite(time))
+    .sort((a, b) => a - b);
+  if (stops.length < QUALITY_GATE_BUILD_BLOCK_REJECTIONS) return { blocked: false };
+  // The block lifts once fewer than the limit remain inside the window.
+  const reopensAt = new Date(stops[stops.length - QUALITY_GATE_BUILD_BLOCK_REJECTIONS]! + QUALITY_GATE_BUILD_BLOCK_WINDOW_MS);
+  return { blocked: true, rejections: stops.length, reopensAt };
+}
+
+/**
+ * Point B, manual reopening: an admin marks the account's counted stops as
+ * reopened (when and by whom, on each marker), so they no longer count. The
+ * verdicts and the refunds stay as they are; new stops count again.
+ */
+export async function reopenQualityGateBuildBlock(input: {
+  userId: string;
+  actorId: string;
+}): Promise<{ released: number }> {
+  assertDbConfigured();
+  const now = new Date();
+  const since = new Date(now.getTime() - QUALITY_GATE_BUILD_BLOCK_WINDOW_MS).toISOString();
+  return db.transaction(async (tx) => {
+    const rows = await tx
+      .select({
+        id: generationBillings.id,
+        priceBreakdown: generationBillings.price_breakdown,
+        stoppedAt: priceBreakdownText(QUALITY_GATE_STOPPED_AT_FIELD),
+      })
+      .from(generationBillings)
+      .where(countedQualityGateStops(input.userId, since))
+      .for("update");
+    for (const row of rows) {
+      await tx
+        .update(generationBillings)
+        .set({
+          price_breakdown: {
+            ...readPriceBreakdownRecord(row.priceBreakdown),
+            [QUALITY_GATE_BLOCK_RELEASED_AT_FIELD]: now.toISOString(),
+            [QUALITY_GATE_BLOCK_RELEASED_BY_FIELD]: input.actorId,
+          },
+          updated_at: now,
+        })
+        .where(eq(generationBillings.id, row.id));
+    }
+    return { released: rows.length };
   });
 }
 
@@ -782,10 +980,11 @@ export function resolveGenerationChargeDecision(input: {
   /** The marker carries the waiver for a stream we interrupted (2026-12-12). */
   streamInterruptionWaived?: boolean;
   /**
-   * D04: the version is finally rejected by the quality gate and waived. It
-   * takes no free version, and one it already took is given back.
+   * D04: the verdict recorded when the quality gate finally stopped the
+   * version. It is waived for good: it takes no free version, and one it
+   * already took is given back.
    */
-  qualityGateRejected?: boolean;
+  qualityGateStop?: QualityGateStopVerdict | null;
   /**
    * With either waiver: the usage of the paid repairs booked past the free
    * ones (`bookStreamInterruptionRepair`), priced on its own.
@@ -818,8 +1017,8 @@ export function resolveGenerationChargeDecision(input: {
     input.existingCampaignFreeApplied !== true &&
     input.lockedCredits === 0;
   const campaignFreeApplied = input.existingCampaignFreeApplied === true || shouldClaimCampaignFree;
-  const qualityGateRejected = input.qualityGateRejected === true;
-  const waived = input.streamInterruptionWaived === true || qualityGateRejected;
+  const qualityGateStopped = input.qualityGateStop === "rejected" || input.qualityGateStop === "our_fault";
+  const waived = input.streamInterruptionWaived === true || qualityGateStopped;
   const shouldClaimFreeGeneration =
     input.hasOwner &&
     !input.ownerIsTest &&
@@ -832,10 +1031,10 @@ export function resolveGenerationChargeDecision(input: {
     input.freeGenerationsUsed < FREE_GENERATION_VERSIONS;
   const freeGenerationExhausted =
     shouldClaimFreeGeneration && input.freeGenerationsUsed + 1 >= FREE_GENERATION_VERSIONS;
-  // D04: a finally rejected version consumes no free version, so one it took
+  // D04: a finally stopped version consumes no free version, so one it took
   // at finalize (while the check was still running) is given back.
   const freeGenerationApplied =
-    !qualityGateRejected && (input.existingFreeGenerationApplied || shouldClaimFreeGeneration);
+    !qualityGateStopped && (input.existingFreeGenerationApplied || shouldClaimFreeGeneration);
 
   if (!input.hasOwner) {
     desiredCredits = 0;
@@ -856,7 +1055,7 @@ export function resolveGenerationChargeDecision(input: {
   } else if (waived) {
     // Ägarbeslut 2026-12-12: we carry the cost of a version our provider or
     // infrastructure cut short. D04: the same for a version the quality gate
-    // finally rejected. Late and automated usage on the same version
+    // finally stopped, for good. Late and automated usage on the same version
     // stays waived, and so do the free repairs; a paid repair past them is
     // charged on its own usage. An incomplete snapshot keeps its
     // diagnostic status so reconciliation still runs.
@@ -867,7 +1066,9 @@ export function resolveGenerationChargeDecision(input: {
         ? paid?.hasEstimatedPrice ? "charged_estimated" : "charged"
         : input.streamInterruptionWaived
           ? STREAM_INTERRUPTED_UNBILLED_STATUS
-          : QUALITY_GATE_REJECTED_UNBILLED_STATUS;
+          : input.qualityGateStop === "our_fault"
+            ? VERIFICATION_FAILED_UNBILLED_STATUS
+            : QUALITY_GATE_REJECTED_UNBILLED_STATUS;
     }
   } else if (input.hasCompletePrice && desiredCredits === 0) {
     status = "zero_cost";
@@ -910,7 +1111,7 @@ async function countFreeGenerationVersions(
 }
 
 /**
- * The quality gate's state on the version row, as settlement reads it (D04):
+ * The quality gate's state on the version row, as {@link recordQualityGateStop} reads it (D04):
  * `approved` when promoted or passed (an advisory warning promotes too),
  * `failed` when the verification ended red, and `open` for everything else
  * (pending, including a gate that was switched off, unavailable or not
@@ -939,37 +1140,6 @@ async function readVersionGateState(
     .from(engineVersions)
     .where(and(eq(engineVersions.id, target.versionId), eq(engineVersions.chatId, target.chatId)));
   return rows[0] ? resolveVersionGateState(rows[0]) : null;
-}
-
-/**
- * The account's other markers created since `since` that carry the rejection
- * waiver (D04). Called under the user's row lock, like
- * {@link countFreeGenerationVersions}, so two concurrent settlements can never
- * give more than {@link QUALITY_GATE_REJECTION_WAIVERS_PER_DAY}.
- */
-async function countQualityGateRejectionWaivers(
-  executor: Pick<typeof db, "select">,
-  userId: string,
-  excludeVersionId: string,
-  since: Date,
-): Promise<number> {
-  const rows = await executor
-    .select({ waived: sql<number>`count(*)::int` })
-    .from(generationBillings)
-    .where(
-      and(
-        eq(generationBillings.user_id, userId),
-        ne(generationBillings.version_id, excludeVersionId),
-        gt(generationBillings.created_at, since),
-        sql`${generationBillings.price_breakdown} ->> ${sql.raw(`'${QUALITY_GATE_REJECTED_FIELD}'`)} = 'true'`,
-      ),
-    );
-  return Number(rows[0]?.waived ?? 0);
-}
-
-function markerCreatedAtMs(value: unknown): number {
-  if (value instanceof Date) return value.getTime();
-  return typeof value === "string" ? Date.parse(value) : Number.NaN;
 }
 
 /**
@@ -1047,12 +1217,44 @@ export function resolveSettlementBalanceChange(input: {
   };
 }
 
+/** Attempts to record and settle a verification owner's stop when the database blinks (D04). */
+const QUALITY_GATE_STOP_ATTEMPTS = 3;
+const QUALITY_GATE_STOP_RETRY_MS = 250;
+
+async function withQualityGateStopRetries<T>(run: () => Promise<T>): Promise<T> {
+  for (let attempt = 1; ; attempt += 1) {
+    try {
+      return await run();
+    } catch (error) {
+      if (attempt >= QUALITY_GATE_STOP_ATTEMPTS) throw error;
+      await new Promise((resolve) => setTimeout(resolve, QUALITY_GATE_STOP_RETRY_MS * attempt));
+    }
+  }
+}
+
 /**
  * Räknar om versionens marker-avgränsade usage och debiterar endast positiv differens.
  * Versionsraden låses i samma DB-transaktion som användarsaldot, vilket gör
  * återförsök och parallella verifier-/repair-anrop idempotenta.
+ *
+ * D04: with `qualityGateVerdict` the verdict is first recorded on the marker
+ * in its own transaction ({@link recordQualityGateStop}), so a settlement
+ * that then fails leaves a `pending` marker that already carries the waiver.
+ * Both steps are retried a few times; each is idempotent.
  */
 export async function settleGenerationBilling(
+  input: GenerationBillingTarget,
+): Promise<SettlementResult> {
+  assertDbConfigured();
+  const verdict = input.qualityGateVerdict;
+  if (!verdict) return settleGenerationBillingOnce(input);
+  await withQualityGateStopRetries(() =>
+    recordQualityGateStop({ chatId: input.chatId, versionId: input.versionId, verdict }),
+  );
+  return withQualityGateStopRetries(() => settleGenerationBillingOnce(input));
+}
+
+async function settleGenerationBillingOnce(
   input: GenerationBillingTarget,
 ): Promise<SettlementResult> {
   assertDbConfigured();
@@ -1160,20 +1362,12 @@ export async function settleGenerationBilling(
             (!campaignEntitlement!.followup_version_id ||
               campaignEntitlement!.followup_version_id === input.versionId));
     }
-    // D04: only an ordinary account's marker can be waived for a final
-    // rejection; campaign markers, test accounts and the stream waiver keep
-    // their own rules. The row is read without a lock: the verification owner
-    // settles while it still holds the version's lease, so no other verdict
-    // can be written meanwhile, and every later settlement reads again.
-    const gateEligible = Boolean(owner) && !ownerIsTest && !quick && !quickEntitlementId &&
-      !locked.campaign_entitlement_id && !locked.campaign_phase && !streamInterruptionWaived;
-    const gateState = gateEligible ? await readVersionGateState(tx, input) : null;
-    const qualityGateApproved =
-      readPriceBreakdownFlag(locked.price_breakdown, QUALITY_GATE_APPROVED_FIELD) || gateState === "approved";
-    // A waiver stays until the version is approved (it then lapses and the
-    // version is charged as any approved version).
-    let qualityGateRejected =
-      gateEligible && readQualityGateRejected(locked.price_breakdown) && gateState !== "approved";
+    // D04: the verdict `recordQualityGateStop` wrote on this marker. It never
+    // lapses: a later approval of the version (an accepted repair, automatic
+    // or manual) charges nothing back and takes back no free version
+    // (Jakobs preciseringar 2026-12-12, point C). Campaign and quick markers
+    // never get one.
+    const qualityGateStop = quick || quickEntitlementId ? null : readQualityGateStop(locked.price_breakdown);
 
     if (owner && !ownerIsTest && (!quick || locked.credits_charged > 0)) {
       const lockedUsers = await tx
@@ -1187,50 +1381,21 @@ export async function settleGenerationBilling(
       if (!lockedUsers[0]) throw new Error("Billing user not found");
       lockedUser = lockedUsers[0];
     }
-    // D04: a new waiver needs the owner's final stop and a `failed` row, on a
-    // marker never seen approved and at most a day old; the cap is counted
-    // after the user's row lock, like the free versions.
-    const rejectionWindowStart = new Date(now.getTime() - QUALITY_GATE_REJECTION_WINDOW_MS);
-    if (
-      owner &&
-      lockedUser &&
-      gateEligible &&
-      !qualityGateRejected &&
-      !qualityGateApproved &&
-      input.qualityGateFinalStop === true &&
-      gateState === "failed" &&
-      markerCreatedAtMs(locked.created_at) > rejectionWindowStart.getTime()
-    ) {
-      qualityGateRejected =
-        (await countQualityGateRejectionWaivers(tx, owner.id, input.versionId, rejectionWindowStart)) <
-        QUALITY_GATE_REJECTION_WAIVERS_PER_DAY;
-    }
     // Ägarbeslut 2026-12-12 and D04: on a waived version only the paid
-    // repairs booked past the free ones are charged, each on its own request's usage.
-    const waived = streamInterruptionWaived || qualityGateRejected;
+    // repairs booked past the free ones are charged, each on its own request's
+    // usage. Every other request on it, also a free booking given back after a
+    // crash, stays free.
+    const waived = streamInterruptionWaived || qualityGateStop !== null;
     const repairLedger = readStreamInterruptionRepairs(locked.price_breakdown);
     const paidRepairKeys = new Set(waived ? repairLedger.paid : []);
     const paidRepairQuote = paidRepairKeys.size > 0
       ? buildGenerationQuote(usageRows.filter((row) => paidRepairKeys.has(readUsageClaimKey(row.meta) ?? "")))
       : null;
-    // D04: a free repair costs 0 also when the rejected version it repaired is
-    // later approved and charged; its usage stays out of the charge.
-    const freeRepairKeys = new Set(waived ? [] : repairLedger.free);
-    const calculatedCredits = freeRepairKeys.size > 0
-      ? calculateCustomerCharge({
-          providerCostMicroUsd: buildGenerationQuote(
-            usageRows.filter((row) => !freeRepairKeys.has(readUsageClaimKey(row.meta) ?? "")),
-          ).providerCostMicroUsd,
-          usdToSekOre: locked.usd_to_sek_ore,
-          markupBasisPoints: locked.markup_basis_points,
-          sekPerCreditOre: locked.sek_per_credit_ore,
-        }).credits
-      : customerCharge.credits;
     // H25: räknas efter användarens radlås, bara när versionen kan ta en plats.
     const freeGenerationsUsed =
       owner &&
       !quick &&
-      !qualityGateRejected &&
+      qualityGateStop === null &&
       lockedUser?.freeGenerationAvailable &&
       locked.free_generation_eligible &&
       !locked.free_generation_applied
@@ -1252,7 +1417,7 @@ export async function settleGenerationBilling(
       hasEstimatedPrice: quote.estimatedModels.length > 0,
       llmCalls: quote.llmCalls,
       hasIncompleteUsage: quote.incompleteUsageIds.length > 0,
-      calculatedCredits,
+      calculatedCredits: customerCharge.credits,
       // Avskrivna credits räknas som redan avräknade: ofullständig usage ska
       // varken ta ut dem igen eller låta versionen bli gratis i efterhand.
       lockedCredits: locked.credits_charged + priorWrittenOffCredits,
@@ -1263,7 +1428,7 @@ export async function settleGenerationBilling(
       existingCampaignFreeApplied: locked.campaign_free_applied,
       campaignFreeEligible,
       streamInterruptionWaived,
-      qualityGateRejected,
+      qualityGateStop,
       ...(paidRepairQuote && {
         streamInterruptionPaidRepairs: {
           hasCompletePrice:
@@ -1312,8 +1477,8 @@ export async function settleGenerationBilling(
         })
         .where(eq(users.id, owner.id));
     }
-    // D04: a finally rejected version gives back the free version it took at
-    // finalize. A closed flag on an account whose version held a free one was
+    // D04: a finally stopped version gives back the free version it took at
+    // finalize, once (the marker no longer holds it afterwards). A closed flag on an account whose version held a free one was
     // closed by the last claim (accounts created closed never claim), so it
     // reopens while the account's other free versions are fewer than the limit.
     if (
@@ -1420,9 +1585,7 @@ export async function settleGenerationBilling(
           ...(quick?.revision && { quickBuilderVerifiedRevision: quick.revision }),
           ...(readQuickBuilderInterruptedByOurFault(locked.price_breakdown) && { [QUICK_BUILDER_OUR_FAULT_FIELD]: true }),
           ...(streamInterruptionWaived && { [STREAM_INTERRUPTION_WAIVED_FIELD]: true }),
-          ...(qualityGateRejected && { [QUALITY_GATE_REJECTED_FIELD]: true }),
-          ...(qualityGateApproved && { [QUALITY_GATE_APPROVED_FIELD]: true }),
-          // Kept after a rejection's waiver lapses, so its free repairs stay free.
+          ...carryQualityGateStopFields(locked.price_breakdown),
           ...((repairLedger.free.length > 0 || repairLedger.paid.length > 0) && {
             [STREAM_INTERRUPTION_REPAIRS_FIELD]: repairLedger,
           }),
@@ -1460,8 +1623,8 @@ export type GenerationBillingMarkerPolicy = {
   campaignPhase: KostnadsfriCampaignPhase | null;
   quickVerificationAttempt?: boolean;
   streamInterruptionWaived?: boolean;
-  /** Finally rejected by the quality gate and settled at zero (D04). */
-  qualityGateRejected?: boolean;
+  /** Finally stopped by the quality gate (either verdict) and waived for good (D04). */
+  qualityGateStopped?: boolean;
 };
 
 /**
@@ -1469,7 +1632,7 @@ export type GenerationBillingMarkerPolicy = {
  * the account's free slot or the campaign slot was reserved on this version.
  * Campaign reservation lives on the completion marker before settlement sets
  * `campaign_free_applied`, so entitlement/phase must also count as free. A
- * version waived after our fault (2026-12-12), or finally rejected by the
+ * version waived after our fault (2026-12-12), or finally stopped by the
  * quality gate (D04), settles every later call on it at zero credits, so its
  * repair is free in the same way, but only the first
  * {@link STREAM_INTERRUPTION_FREE_REPAIRS}: the repair route and the autofix
@@ -1484,7 +1647,7 @@ export function isGenerationBillingMarkerFreeForRepair(
     marker.campaignFreeApplied ||
     marker.quickVerificationAttempt === true ||
     marker.streamInterruptionWaived === true ||
-    marker.qualityGateRejected === true ||
+    marker.qualityGateStopped === true ||
     Boolean(marker.campaignEntitlementId && marker.campaignPhase)
   );
 }
@@ -1492,17 +1655,29 @@ export function isGenerationBillingMarkerFreeForRepair(
 /**
  * A repair on this version must be booked (`bookStreamInterruptionRepair`):
  * it is free only through a waiver (our fault, or a final quality-gate
- * rejection), not through the account's free versions or the campaign.
+ * stop), not through the account's free versions or the campaign.
  */
 export function isRepairBookedOnWaivedVersion(marker: GenerationBillingMarkerPolicy): boolean {
   return (
-    (marker.streamInterruptionWaived === true || marker.qualityGateRejected === true) &&
-    !isGenerationBillingMarkerFreeForRepair({
-      ...marker,
-      streamInterruptionWaived: false,
-      qualityGateRejected: false,
-    })
+    (marker.streamInterruptionWaived === true || marker.qualityGateStopped === true) &&
+    !isFreeForRepairBesidesWaiver(marker)
   );
+}
+
+/**
+ * Whether a repair on the version is free for a reason other than a waiver.
+ * A final quality-gate stop gives the account's free version back at
+ * settlement (D04), so on a stopped marker that slot is no such reason, also
+ * in the moment between the recorded verdict and its settlement: the repair
+ * is booked against the shared two free repairs either way.
+ */
+function isFreeForRepairBesidesWaiver(marker: GenerationBillingMarkerPolicy): boolean {
+  return isGenerationBillingMarkerFreeForRepair({
+    ...marker,
+    freeGenerationApplied: marker.qualityGateStopped === true ? false : marker.freeGenerationApplied,
+    streamInterruptionWaived: false,
+    qualityGateStopped: false,
+  });
 }
 
 /**
@@ -1529,12 +1704,12 @@ export async function getGenerationBillingMarkerPolicy(
   const { priceBreakdown, ...marker } = rows[0];
   const quickVerificationAttempt = Boolean(readQuickBuilderBillingEntitlementId({ ...marker, priceBreakdown }));
   const streamInterruptionWaived = readStreamInterruptionWaived(priceBreakdown);
-  const qualityGateRejected = readQualityGateRejected(priceBreakdown);
+  const qualityGateStopped = readQualityGateStop(priceBreakdown) !== null;
   return {
     ...marker,
     ...(quickVerificationAttempt && { quickVerificationAttempt }),
     ...(streamInterruptionWaived && { streamInterruptionWaived }),
-    ...(qualityGateRejected && { qualityGateRejected }),
+    ...(qualityGateStopped && { qualityGateStopped }),
   };
 }
 
@@ -1557,17 +1732,19 @@ export async function settleExistingGenerationBillingIfPresent(
 }
 
 /**
- * Settles a version after a verification run outside the post-finalize chain:
- * the direct quality-gate route (also retries after a quick reservation was
- * released) and an accepted repair. A quick-builder marker settles its
- * campaign slot, an ordinary marker settles so a final rejection is waived and
- * an approval lifts the waiver (D04). A classic campaign marker keeps its own
- * settlement. `ordinaryOnly` leaves quick markers alone (an accepted repair).
+ * Settles a version after the direct quality-gate route's run, under its
+ * lease (also retries after a quick reservation was released). A
+ * quick-builder marker settles its campaign slot as before D04. An ordinary
+ * marker settles only when the gate finally stopped the version
+ * (`qualityGateVerdict`), so the stop is recorded and waived (D04); nothing
+ * else about it changes after a gate run. A classic campaign marker keeps its
+ * own settlement. `ordinaryOnly` leaves quick markers alone (the route's
+ * crash path, which has no campaign verdict to give).
  */
 export async function settleGenerationBillingAfterVerification(
   input: GenerationBillingTarget & { ordinaryOnly?: boolean },
 ): Promise<void> {
-  const { ordinaryOnly, ...target } = input;
+  const { ordinaryOnly, qualityGateVerdict, ...target } = input;
   const marker = await getGenerationBillingMarkerPolicy(target.versionId);
   if (!marker) return;
   if (marker.quickVerificationAttempt) {
@@ -1575,7 +1752,7 @@ export async function settleGenerationBillingAfterVerification(
     return;
   }
   if (marker.campaignEntitlementId || marker.campaignPhase) return;
-  await settleGenerationBilling(target);
+  if (qualityGateVerdict) await settleGenerationBilling({ ...target, qualityGateVerdict });
 }
 
 export type GenerationBillingReconciliationResult = {

@@ -539,9 +539,9 @@ describe("ONE generation/cron postchecks core", () => {
     expect(vi.mocked(lease.releaseVerifyLease).mock.invocationCallOrder[0]).toBeLessThan(
       vi.mocked(billing.settleExistingGenerationBillingIfPresent).mock.invocationCallOrder[0]!);
   });
-  // D04: an ordinary version's settlement, still under the lease, learns of the
-  // final stop; whether the version is waived is read from its row there.
-  it.each([true, false])("tells an ordinary version's settlement of a final gate stop, under the lease (pass=%s)", async passed => {
+  // D04: an ordinary version's settlement, still under the lease, gets the
+  // gate's own verdict: a rejection of the code, or our own fault.
+  it.each([true, false])("tells an ordinary version's settlement the gate's verdict, under the lease (pass=%s)", async passed => {
     policy.postChecks.willRunQualityGate = true;
     const check = { check: "build", passed, exitCode: passed ? 0 : 1, output: "", durationMs: 1 };
     vi.mocked(gate.runQualityGateOnExportable).mockResolvedValue({ results: [check], verifyLaneDurationMs: 1,
@@ -551,11 +551,54 @@ describe("ONE generation/cron postchecks core", () => {
     const outcome = await runVersionPostchecks(input);
     expect(outcome).toMatchObject(passed ? { kind: "continue", promoted: true }
       : { kind: "stop", reason: "quality_gate_failed", retryable: false });
+    // The cron route serializes the outcome: the verdict never rides on it.
+    expect(outcome).not.toHaveProperty("gateVerdict");
     expect(billing.settleExistingGenerationBillingIfPresent).toHaveBeenCalledExactlyOnceWith({
-      chatId: "c", versionId: "v", userId: "u", ...(!passed && { qualityGateFinalStop: true }),
+      chatId: "c", versionId: "v", userId: "u", ...(!passed && { qualityGateVerdict: "rejected" }),
     });
     expect(vi.mocked(billing.settleExistingGenerationBillingIfPresent).mock.invocationCallOrder[0]).toBeLessThan(
       vi.mocked(lease.releaseVerifyLease).mock.invocationCallOrder[0]!);
+  });
+  it("a gate failure where only our tooling failed is our fault, not a rejection", async () => {
+    policy.postChecks.willRunQualityGate = true;
+    const check = { check: "build", passed: false, exitCode: 1, output: "npm ERR! registry", durationMs: 1,
+      repairable: false, failureKind: "tooling" as const };
+    vi.mocked(gate.runQualityGateOnExportable).mockResolvedValue({ results: [check], verifyLaneDurationMs: 1,
+      firstFailureCheck: "build", jobStartedAt: null, jobFinishedAt: null });
+    await runVersionPostchecks(input);
+    expect(billing.settleExistingGenerationBillingIfPresent).toHaveBeenCalledExactlyOnceWith({
+      chatId: "c", versionId: "v", userId: "u", qualityGateVerdict: "our_fault" });
+  });
+  it("a crash of our code after the gate's lane started is our fault, settled before the lease goes", async () => {
+    policy.postChecks.willRunQualityGate = true;
+    vi.mocked(gate.runQualityGateOnExportable).mockRejectedValue(new Error("lane parser blew up"));
+    expect(await runVersionPostchecks(input)).toMatchObject({ kind: "stop", reason: "postchecks_unavailable" });
+    expect(repo.failVersionVerification).toHaveBeenCalledWith("v", "Automatic verification could not complete.", "holder");
+    expect(billing.settleExistingGenerationBillingIfPresent).toHaveBeenCalledExactlyOnceWith({
+      chatId: "c", versionId: "v", userId: "u", qualityGateVerdict: "our_fault" });
+    expect(vi.mocked(billing.settleExistingGenerationBillingIfPresent).mock.invocationCallOrder[0]).toBeLessThan(
+      vi.mocked(lease.releaseVerifyLease).mock.invocationCallOrder[0]!);
+  });
+  it("a repair loop that settled with the version failed is a rejection; a crash of ours in it is our fault", async () => {
+    vi.mocked(preview.ensureVersionPreview).mockResolvedValue({ ok: false, reason: "start_failed", error: { stage: "preview-start", message: "compile failed" } });
+    vi.mocked(buildRepair.repairBuildErrorUnderLease).mockResolvedValueOnce({ started: true, repairAvailable: false,
+      verification: { kind: "stop", reason: "repair_settled", retryable: false, gateVerdict: "rejected" } });
+    await runVersionPostchecks(input);
+    expect(billing.settleExistingGenerationBillingIfPresent).toHaveBeenLastCalledWith({
+      chatId: "c", versionId: "v", userId: "u", qualityGateVerdict: "rejected" });
+    vi.mocked(buildRepair.repairBuildErrorUnderLease).mockResolvedValueOnce({ started: true, repairAvailable: false,
+      verification: { kind: "stop", reason: "repair_settled", retryable: false, gateVerdict: "our_fault" } });
+    await runVersionPostchecks(input);
+    expect(billing.settleExistingGenerationBillingIfPresent).toHaveBeenLastCalledWith({
+      chatId: "c", versionId: "v", userId: "u", qualityGateVerdict: "our_fault" });
+  });
+  it("a final stop without the run's own verdict gives none, however final it is (finding 2 on #2210)", async () => {
+    vi.mocked(preview.ensureVersionPreview).mockResolvedValue({ ok: false, reason: "start_failed", error: { stage: "preview-start", message: "compile failed" } });
+    vi.mocked(buildRepair.repairBuildErrorUnderLease).mockResolvedValueOnce({ started: false, repairAvailable: false,
+      verification: { kind: "stop", reason: "auto_repair_disabled", retryable: false } });
+    expect(await runVersionPostchecks(input)).toMatchObject({ kind: "stop", retryable: false });
+    expect(billing.settleExistingGenerationBillingIfPresent).toHaveBeenCalledExactlyOnceWith({
+      chatId: "c", versionId: "v", userId: "u" });
   });
   it("a retryable stop is no final stop for the settlement", async () => {
     vi.mocked(preview.persistVersionPreviewOutcome).mockResolvedValueOnce(false);

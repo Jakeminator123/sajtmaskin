@@ -14,7 +14,7 @@ import {
 import { completeServerPostchecks, isTerminalServerResumeFailureForRevision, readServerRepairBudget, readServerResumeControl, recordServerResumeHold,
   reserveServerResumeAttempt, settleServerResumeAttempt, type ServerResumeControlSnapshot, type ServerResumeHold,
   type ServerRepairBudgetSnapshot } from "@/lib/db/services/server-repair-budget";
-import { settleExistingGenerationBillingIfPresent } from "@/lib/db/services/generation-billing";
+import { settleExistingGenerationBillingIfPresent, type QualityGateStopVerdict } from "@/lib/db/services/generation-billing";
 import { flushPendingUsageWrites, runWithLlmUsageContext } from "@/lib/observability/llm-usage";
 import { prepareVersionImages } from "../version-image-validation";
 import { ensureVersionPreview, persistVersionPreviewOutcome, type VersionPreviewReceipt } from "@/lib/gen/preview/ensure-version-preview";
@@ -87,9 +87,9 @@ import {
   type VersionFilesSnapshot,
 } from "./gate-steps";
 import { qualityGateHttpResponse } from "./quality-gate-http";
-import { verificationOutcomeFromQualityGate } from "./quality-gate-outcome";
+import { qualityGateStopVerdict, verificationOutcomeFromQualityGate } from "./quality-gate-outcome";
 import { runBackgroundDesignTypecheck } from "./background-typecheck";
-import { runVersionQualityGateUnderLease } from "./quality-gate-run";
+import { QualityGateRunCrashedError, runVersionQualityGateUnderLease } from "./quality-gate-run";
 
 const REVERIFY_CURRENT_CONTEXT = Symbol("reverify-current-context");
 
@@ -187,7 +187,12 @@ export type ServerVerificationInput = {
 
 export type VersionVerificationOutcome =
   | { kind: "continue"; filesRevision: string; vmGatePassed: boolean; promoted: boolean; advisory: boolean }
-  | { kind: "stop"; reason: string; retryable: boolean; vmGatePassed?: boolean; promoted?: false }
+  /**
+   * `gateVerdict` (D04): set only where this run failed the version row for
+   * good, saying whether the gate rejected the code or our own verification
+   * broke. The postcheck chain hands it to settlement.
+   */
+  | { kind: "stop"; reason: string; retryable: boolean; vmGatePassed?: boolean; promoted?: false; gateVerdict?: QualityGateStopVerdict }
   | { kind: "superseded"; cause: "files" | "context" | "newer_version"; forceBuildCheck: boolean; contextRetryUsed: boolean };
 
 export type HeldVersionVerificationInput = ServerVerificationInput & {
@@ -241,6 +246,8 @@ export async function runVersionPostchecks(input: VersionPostchecksInput): Promi
   let attemptId: number | undefined;
   let quickBillingOwner: string | undefined;
   const quickVerification: { terminalRevision?: string } = {};
+  // D04: the verdict of a run that failed the version for good, for the ordinary settlement.
+  const billingStop: { verdict?: QualityGateStopVerdict } = {};
   let failedProductClaim: Parameters<typeof reopenFailedProductPostcheckRun>[0] | null = null;
   const backgroundTypecheck: { pending: { snapshot: VersionFilesSnapshot; imported: boolean } | null } = { pending: null };
   let revision: string | null = null;
@@ -366,7 +373,10 @@ export async function runVersionPostchecks(input: VersionPostchecksInput): Promi
         let forceBuildCheck = false;
         let contextRetryUsed = false;
         let outcome: VersionVerificationOutcome = stop("postchecks_stopped");
+        // The F2 lane's verdict rides beside its outcome, whose shape the cron route serializes.
+        let laneVerdict: QualityGateStopVerdict | undefined;
         for (let restart = 0; restart < 2; restart++) {
+          laneVerdict = undefined;
           if (!(await current())) { outcome = stop("lease_or_context_lost"); break; }
           if (failedProductClaim) {
             const reopened = await reopenFailedProductPostcheckRun(failedProductClaim).catch(() => false);
@@ -474,7 +484,11 @@ export async function runVersionPostchecks(input: VersionPostchecksInput): Promi
               outcome = stop("diagnostic_only_policy", false);
             } else if (policy.postChecks.willRunQualityGate || policy.postChecks.qualityGatePlanned) {
               const gate = await runVersionQualityGateUnderLease({ chatId: input.chatId, versionId: input.versionId,
-                holderRunId: runId, snapshot, verifyDeadlineEpochMs: input.deadlineEpochMs });
+                holderRunId: runId, snapshot, verifyDeadlineEpochMs: input.deadlineEpochMs }).catch((error: unknown) => {
+                // D04: the lane started and our code crashed; the version is failed as our fault.
+                if (error instanceof QualityGateRunCrashedError) billingStop.verdict = "our_fault";
+                throw error;
+              });
               // Gate switched off: the version's one typecheck runs after the
               // lease is released (see the outer `finally`).
               backgroundTypecheck.pending = gate.kind === "disabled_by_env" ? { snapshot, imported: target.imported === true } : null;
@@ -482,6 +496,7 @@ export async function runVersionPostchecks(input: VersionPostchecksInput): Promi
               // serializes this object into `results[].outcome` and that shape is
               // kept as is until its removal is decided (postchecks.test.ts).
               outcome = { ...qualityGateHttpResponse(gate), ...verificationOutcomeFromQualityGate(gate) };
+              laneVerdict = qualityGateStopVerdict(gate);
             } else outcome = { kind: "continue", filesRevision: revision!, vmGatePassed: false, promoted: false, advisory: false };
             }
             }
@@ -492,6 +507,8 @@ export async function runVersionPostchecks(input: VersionPostchecksInput): Promi
           snapshot = refreshed; revision = refreshed.filesRevision;
           forceBuildCheck = outcome.forceBuildCheck; contextRetryUsed = outcome.contextRetryUsed;
         }
+        // D04: only the run's own verdict on a version it failed for good, never `!retryable` alone.
+        if (outcome.kind === "stop" && !outcome.retryable) billingStop.verdict = outcome.gateVerdict ?? laneVerdict;
         if (attemptId !== undefined) {
           const result = await settleServerResumeAttempt(budgetTarget(), attemptId,
             outcome.kind === "superseded" ? "superseded" : outcome.kind === "continue" ? "completed" : outcome.retryable ? "retryable_failure" : "terminal");
@@ -509,10 +526,11 @@ export async function runVersionPostchecks(input: VersionPostchecksInput): Promi
         return outcome;
       } finally {
         await flushPendingUsageWrites();
-        // D04: a final stop lets settlement waive a version whose row ended `failed`.
+        // D04: the verdict is recorded on the marker before settling, so a
+        // failed settlement still leaves the waiver for the next one.
         if (target.hasBilling && !target.quickCampaign) await settleExistingGenerationBillingIfPresent({ chatId: input.chatId, versionId: input.versionId, userId: target.userId,
-          ...(quickVerification.terminalRevision !== undefined && { qualityGateFinalStop: true }) }).catch(error => {
-          warnLog("engine", "Postchecks billing settlement deferred", { error: String(error) });
+          ...(billingStop.verdict && { qualityGateVerdict: billingStop.verdict }) }).catch(error => {
+          warnLog("engine", "Postchecks billing settlement deferred", { error: String(error), qualityGateVerdict: billingStop.verdict });
         });
       }
     });
@@ -850,7 +868,8 @@ export async function verifyVersionUnderLease(params: HeldVersionVerificationInp
     }
 
     if (passed && diagnosticOnly) {
-      outcome = { kind: "stop", reason: "diagnostic_only", retryable: false, vmGatePassed: true, promoted: false };
+      // D04: the verifier's blocking findings reject the code.
+      outcome = { kind: "stop", reason: "diagnostic_only", retryable: false, vmGatePassed: true, promoted: false, gateVerdict: "rejected" };
       // Diagnostics-only mode: even a passing gate must NOT publish a green
       // outcome before promotion, because verifier blockers still disallow
       // promotion regardless of build/typecheck status.
@@ -1034,6 +1053,8 @@ export async function verifyVersionUnderLease(params: HeldVersionVerificationInp
         })),
       ).catch(() => null);
       if (failedOutputs.length === 0) {
+        // D04: only our tooling or configuration failed, never the code: our fault.
+        outcome = { kind: "stop", reason: "verification_stopped", retryable: false, gateVerdict: "our_fault" };
         await failVersionVerification(
           versionId,
           `ReleaseGate tooling/configuration failure (${nonRepairableFailures
@@ -1185,6 +1206,7 @@ export async function verifyVersionUnderLease(params: HeldVersionVerificationInp
       // the gate here is out of scope for the diagnostics lane (promotion is
       // forbidden by verifier blockers regardless), so the summary says which
       // content the findings refer to instead of implying they were re-checked.
+      outcome = { kind: "stop", reason: "verification_stopped", retryable: false, gateVerdict: "rejected" };
       await failVersionVerification(
         versionId,
         `Verifier-LLM blockers + server-verify gate failed (${failedOutputs
@@ -1246,7 +1268,8 @@ export async function verifyVersionUnderLease(params: HeldVersionVerificationInp
       }
       return;
     }
-    outcome = { kind: "stop", reason: "repair_settled", retryable: false };
+    // D04: the repair loop ended; when it left the row `failed`, the code was rejected.
+    outcome = { kind: "stop", reason: "repair_settled", retryable: false, gateVerdict: "rejected" };
     reverifyCurrent = repairOutcome.reverifyCurrent;
     reverifyFromContextCasMiss = repairOutcome.contextCasMiss === true;
     reverifyForceBuildCheck = repairOutcome.buildOriginated;
@@ -1281,6 +1304,8 @@ export async function verifyVersionUnderLease(params: HeldVersionVerificationInp
         reverifyCurrent = true;
         reverifyForceBuildCheck = true;
       } else {
+        // D04: our own verification crashed; the code was never judged.
+        outcome = { kind: "stop", reason: "verification_stopped", retryable: false, gateVerdict: "our_fault" };
         await failVersionVerification(
           versionId,
           "Server verification could not complete.",

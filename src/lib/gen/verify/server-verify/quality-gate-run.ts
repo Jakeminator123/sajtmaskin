@@ -764,5 +764,18 @@ async function classifyGateError(run: GateRun, err: unknown, verifyLaneStarted: 
   ).catch((updateErr) => {
     console.warn("[quality-gate] Failed to mark version failed after error:", updateErr);
   });
-  throw err;
+  throw new QualityGateRunCrashedError(err);
+}
+
+/**
+ * Thrown after the lane started and our own code then threw: the version was
+ * failed with "Automatic verification could not complete.". D04 counts that
+ * as our fault, not the gate's verdict on the code, so the route and the
+ * postcheck chain settle it as `our_fault`. Keeps the cause's message.
+ */
+export class QualityGateRunCrashedError extends Error {
+  constructor(cause: unknown) {
+    super(cause instanceof Error ? cause.message : String(cause), { cause });
+    this.name = "QualityGateRunCrashedError";
+  }
 }

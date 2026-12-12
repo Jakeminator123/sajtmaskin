@@ -223,6 +223,9 @@ const RETIRED_ID_LEDGER = Object.freeze([
   "SM-174",
   // Samma dag: briefrutten provar projekttaket fore modellanropet.
   "SM-156",
+  // Samma dag: en version som kvalitetsgrinden slutligt stoppar kostar 0 och
+  // tar ingen gratisversion (D04 med Jakobs preciseringar A-D, #2210).
+  "SM-177",
 ]);
 
 /**

@@ -6,8 +6,10 @@ import { runWithLlmUsageContext, safeUsageOwnerId, setLlmUsageContext } from "@/
 import { getEngineVersionForChatByIdForRequest, getRequestUserId } from "@/lib/tenant";
 import { acquireVersionLease, releaseVersionLease } from "@/lib/db/chat-repository-pg";
 import { getVersionFilesSnapshot } from "@/lib/gen/version-manager";
+import type { settleGenerationBillingAfterVerification } from "@/lib/db/services/generation-billing";
 import { qualityGateHttpResponse } from "@/lib/gen/verify/server-verify/quality-gate-http";
-import { runVersionQualityGateUnderLease } from "@/lib/gen/verify/server-verify/quality-gate-run";
+import { qualityGateStopVerdict, type QualityGateOutcome } from "@/lib/gen/verify/server-verify/quality-gate-outcome";
+import { QualityGateRunCrashedError, runVersionQualityGateUnderLease } from "@/lib/gen/verify/server-verify/quality-gate-run";
 import { DESIGN_PREVIEW_QUALITY_GATE_CHECKS, QUALITY_GATE_CHECK_VALUES } from "@/lib/gen/verify/quality-gate-checks";
 
 export const runtime = "nodejs";
@@ -96,18 +98,30 @@ async function handlePOST(req: Request, ctx: { params: Promise<{ chatId: string 
     try {
       const snapshot = await getVersionFilesSnapshot(internalVersionId);
       if (!snapshot?.files.length) return NextResponse.json({ error: "No files found for version" }, { status: 404 });
-      const outcome = await runVersionQualityGateUnderLease({ chatId, versionId: internalVersionId,
-        holderRunId: lease.runId, snapshot, gate });
+      const settle = async (target: Omit<Parameters<typeof settleGenerationBillingAfterVerification>[0], "chatId" | "versionId" | "userId">) => {
+        try {
+          const { settleGenerationBillingAfterVerification } = await import("@/lib/db/services/generation-billing");
+          await settleGenerationBillingAfterVerification({ chatId, versionId: internalVersionId, userId: usageOwnerId, ...target });
+        } catch (error) {
+          console.warn("[quality-gate] Billing settlement deferred:", error instanceof Error ? error.message : String(error));
+        }
+      };
+      let outcome: QualityGateOutcome;
       try {
-        const { settleGenerationBillingAfterVerification } = await import("@/lib/db/services/generation-billing");
-        await settleGenerationBillingAfterVerification({ chatId, versionId: internalVersionId, userId: usageOwnerId,
-          quickVerificationTerminal: ["failed", "promotion_blocked", "superseded"].includes(outcome.kind),
-          quickVerificationRevision: snapshot.filesRevision,
-          // D04: the gate's final verdict, settled while this route still holds the lease.
-          ...(["failed", "promotion_blocked"].includes(outcome.kind) && { qualityGateFinalStop: true }) });
+        outcome = await runVersionQualityGateUnderLease({ chatId, versionId: internalVersionId,
+          holderRunId: lease.runId, snapshot, gate });
       } catch (error) {
-        console.warn("[quality-gate] Billing settlement deferred:", error instanceof Error ? error.message : String(error));
+        // D04: the lane started and our code crashed; the version is failed as our fault.
+        if (error instanceof QualityGateRunCrashedError) await settle({ qualityGateVerdict: "our_fault", ordinaryOnly: true });
+        throw error;
       }
+      // D04: the gate's verdict on a version it failed for good, settled while this route still holds the lease.
+      const qualityGateVerdict = qualityGateStopVerdict(outcome);
+      await settle({
+        quickVerificationTerminal: ["failed", "promotion_blocked", "superseded"].includes(outcome.kind),
+        quickVerificationRevision: snapshot.filesRevision,
+        ...(qualityGateVerdict && { qualityGateVerdict }),
+      });
       const http = qualityGateHttpResponse(outcome);
       return NextResponse.json(http.body, { status: http.status });
     } catch {

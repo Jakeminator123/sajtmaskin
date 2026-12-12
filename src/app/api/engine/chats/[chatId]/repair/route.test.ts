@@ -846,10 +846,10 @@ describe("POST repair — lease before snapshot (Codex P2)", () => {
     });
   });
 
-  // D04: a version the quality gate finally rejected costs 0 and books its
+  // D04: a version the quality gate finally stopped costs 0 and books its
   // repairs like a version waived after our fault: two free, then paid ones.
-  describe("on a version the quality gate finally rejected", () => {
-    const REJECTED_MARKER = { ...WAIVED_MARKER, streamInterruptionWaived: undefined, qualityGateRejected: true };
+  describe("on a version the quality gate finally stopped", () => {
+    const REJECTED_MARKER = { ...WAIVED_MARKER, streamInterruptionWaived: undefined, qualityGateStopped: true };
     const post = (body: Record<string, unknown> = {}) =>
       POST(req({ versionId: "ver-1", repairContext: {}, ...body }), { params: Promise.resolve({ chatId: "chat-1" }) });
 
@@ -877,7 +877,7 @@ describe("POST repair — lease before snapshot (Codex P2)", () => {
       expect(acquireVersionLease).not.toHaveBeenCalled();
     });
 
-    it("runs the repair as an ordinary paid one when the booking finds the waiver lifted", async () => {
+    it("runs the repair as an ordinary paid one when the booking finds no waiver under the marker's lock", async () => {
       bookStreamInterruptionRepair.mockResolvedValueOnce("not_waived");
 
       expect((await post()).status).toBe(404);
@@ -886,7 +886,7 @@ describe("POST repair — lease before snapshot (Codex P2)", () => {
       expect(appendGenerationBillingClaimKey).toHaveBeenCalledOnce();
     });
 
-    it("leaves a rejected marker that is free for another reason without a booking", async () => {
+    it("leaves a stopped marker that is free for another reason without a booking", async () => {
       getGenerationBillingMarkerPolicy.mockResolvedValue({ ...REJECTED_MARKER, campaignFreeApplied: true });
 
       await post();
