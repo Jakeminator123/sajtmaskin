@@ -1,7 +1,14 @@
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 
+import { MAX_AGENT_CAPABILITIES } from "./agent-build-order";
 import { buildAgentActionConsentPrompt, buildOpenClawEditSystemPrompt } from "./edit-system-prompt";
 import { resolveOpenClawPowersFromRequest } from "./powers";
+
+/** F04: any wording of a one-heavy-change-per-build cap (the rule that was removed). */
+const ONE_HEAVY_CHANGE_CAP =
+  /\b(?:högst|max(?:imalt)?|bara|endast|enbart)\s+(?:en|ett)\s+(?:sådan\s+|sådant\s+)?(?:tung|tungt|nytt?)\s+(?:ändring|npm-paket|paket|funktion)/i;
 
 /** What the route does with a raw request body, in one line. */
 function promptFor(editEnabled: boolean, requested: unknown): string | null {
@@ -33,6 +40,47 @@ describe("OpenClaw edit system prompt — server gate", () => {
   it("carries the heavy-change guidance in the armed section only", () => {
     expect(promptFor(true, ["armed_autonomy"])).toContain("Tyngre ändringar");
     expect(promptFor(true, ["quick_edit"])).not.toContain("Tyngre ändringar");
+  });
+
+  // F04 (ägarbeslut 2026-12-12): no general cap of one heavy change per build.
+  // Compatible confirmed features go together, wired in dependency order; the
+  // tool-call/token limits and the honest wait note stay.
+  it("allows several confirmed features in one build, within the engine's limits (F04)", () => {
+    const prompt = promptFor(true, ["armed_autonomy"]) ?? "";
+    expect(prompt).not.toMatch(ONE_HEAVY_CHANGE_CAP);
+    expect(prompt).toContain("Har användaren bekräftat flera funktioner tar du med dem i samma bygge");
+    // The cap in the text is the parser's cap, so the two cannot drift apart.
+    expect(prompt).toContain(`högst ${MAX_AGENT_CAPABILITIES} id ur [KAPABILITETSKATALOG] per bygge`);
+    expect(prompt).toContain("en lösning per funktionstyp åt gången");
+    expect(prompt).toContain("bara en kan byggas in åt gången och fråga vilken");
+    // The agent cannot read a feature's requirements, so the prompt asks for none.
+    expect(prompt).not.toContain("vad var och en kräver");
+    expect(prompt).toContain("Gränserna för verktygsanrop och tokenbudget gäller som vanligt");
+    expect(prompt).toContain("tolka inte väntetiden som ett fel");
+  });
+
+  it("the gateway workspace TOOLS.md carries the same F04 rule", () => {
+    const tools = readFileSync(
+      join(process.cwd(), "infra/openclaw/config/workspace/TOOLS.md"),
+      "utf8",
+    );
+    expect(tools).not.toMatch(ONE_HEAVY_CHANGE_CAP);
+    expect(tools).toContain(`högst ${MAX_AGENT_CAPABILITIES} id ur [KAPABILITETSKATALOG] per bygge`);
+    expect(tools).toContain("en lösning per funktionstyp åt gången");
+    expect(tools).toContain("bara en kan byggas in åt gången och fråga vilken");
+    expect(tools).not.toContain("vad var och en kräver");
+  });
+
+  it("the cap pattern catches the old rule's variants", () => {
+    for (const old of [
+      "gör högst EN sådan tung ändring per bygge",
+      "Högst EN tung ändring per follow-up",
+      "max en tung ändring",
+      "bara EN tung ändring",
+      "högst ETT nytt npm-paket",
+    ]) {
+      expect(old).toMatch(ONE_HEAVY_CHANGE_CAP);
+    }
   });
 
   it("describes only quick edits when only that is granted", () => {
