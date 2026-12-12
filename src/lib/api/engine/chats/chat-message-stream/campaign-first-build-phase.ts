@@ -41,6 +41,7 @@ import { MAX_QUICK_EMAIL_IMAGE_BYTES } from "@/lib/kostnadsfri/quick-email-image
 import type { QuickSite } from "@/lib/kostnadsfri/quick-site";
 import type { CanonicalModelId } from "@/lib/models/catalog";
 import { loadBusinessFactsForProject } from "@/lib/projects/business-facts-loader";
+import type { BusinessFactsPersisted } from "@/lib/projects/business-facts-schema";
 import {
   isInfrastructureError,
   OUR_FAULT_PERMANENT_SV,
@@ -76,6 +77,12 @@ export interface CampaignFirstBuildPhaseResult {
    * first build, instead of a second interpretation call of its own.
    */
   interpretationCandidate?: unknown;
+  /**
+   * B9: Företagsuppgifter as this phase read them, `null` when nothing is
+   * confirmed or the read failed. The code generation's block uses this same
+   * value (`codegen-turn.ts`), so the rule, the brief and the block agree.
+   */
+  confirmedFacts: BusinessFactsPersisted | null;
 }
 
 /**
@@ -216,9 +223,9 @@ export async function runCampaignFirstBuildPhase(params: {
   const draftLeads = campaignDraftLeads(input) && !parsedMeta.styleChoiceHint;
   // B9 (dokument 06 §3): the contact details the company confirmed itself in
   // Företagsuppgifter, read here for the project the caller owns, never from the
-  // request. They reach the brief and the context; the code generation reads the
-  // same store for its own block (`codegen-turn.ts`). A failed read is `null`:
-  // the build then keeps its placeholders and shows nothing unconfirmed.
+  // request. One read: the brief, the context and the code generation's own
+  // block (`codegen-turn.ts`, through the result) get the same value. A failed
+  // read is `null`: the build then shows no unconfirmed detail.
   const confirmedFacts = await loadBusinessFactsForProject(params.projectId);
   let context: string;
   let photos: QuickDraftPhoto[];
@@ -278,6 +285,7 @@ export async function runCampaignFirstBuildPhase(params: {
     brief: generated?.brief ?? null,
     briefOutcome,
     context,
+    confirmedFacts,
     ...(generated?.interpretationCandidate !== undefined && { interpretationCandidate: generated.interpretationCandidate }),
   };
 }

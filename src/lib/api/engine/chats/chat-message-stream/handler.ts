@@ -32,7 +32,9 @@ import { completeBuildRequest, settleBuildRequest, acceptBuildRequest, failBuild
 import * as chatRepo from "@/lib/db/chat-repository-pg";
 import { getGuidedChoicesForFirstChat } from "@/lib/db/services/guided-chat-order";
 import { kostnadsfriQuickTierLocked } from "@/lib/db/services/kostnadsfri-campaign";
-import { addFirstBuildTurn, admitQuickStartTurn } from "@/lib/db/services/kostnadsfri-quick-start";
+import { addFirstBuildTurn, admitQuickStartTurn, readCampaignRegisterAddress } from "@/lib/db/services/kostnadsfri-quick-start";
+import { collectTurnText, turnHasUnconfirmedRegisterStreet, UNCONFIRMED_REGISTER_ADDRESS_MESSAGE } from "@/lib/kostnadsfri/register-address-guard";
+import { loadBusinessFactsForProject } from "@/lib/projects/business-facts-loader";
 import { getConfirmedHeroSource } from "@/lib/db/services/version-hero-orders";
 import type { ConfirmedHeroOrder } from "@/lib/builder/init-build-choices";
 import { restoreGuidedInit } from "../restore-guided-init";
@@ -252,6 +254,23 @@ export async function handleMessageStreamRequest(
         if (!buildRequest) followClientAfterAll();
         const replay = await replayBuildRequest(buildRequest);
         if (replay) return attachSessionCookie(replay);
+        // B9 (dokument 06 §3): registrets gatuadress är Alinas analysunderlag,
+        // ingen besöksadress. Hennes byggkommandon blir en tur här, så turens
+        // text jämförs med exakt den gata samma server gav henne för chatten.
+        // Obekräftad i Företagsuppgifter stoppas turen före lås och krediter;
+        // spärren släpper igenom vid fel.
+        const registerProjectId = engineChat.project_id;
+        if (registerProjectId && await turnHasUnconfirmedRegisterStreet({
+          text: collectTurnText([message, system, meta]).join("\n"),
+          readRegisterStreet: async () => (await readCampaignRegisterAddress({
+            projectId: registerProjectId, chatId: engineChat.id, userId: usageOwnerId,
+          }))?.street ?? null,
+          readConfirmed: async () => (await loadBusinessFactsForProject(registerProjectId))?.contact.address ?? null,
+        })) {
+          return attachSessionCookie(NextResponse.json({
+            error: "unconfirmed_register_address", message: UNCONFIRMED_REGISTER_ADDRESS_MESSAGE,
+          }, { status: 409 }));
+        }
         const generationLockResult = await acquireChatGenerationLock(engineChat.id);
         if (generationLockResult.status !== "acquired") {
           return attachSessionCookie(
@@ -1266,6 +1285,7 @@ export async function handleMessageStreamRequest(
           metaEngineBaseVersionId,
           parsedMeta,
           metaBrief,
+          ...(campaignFirstBuild && { confirmedBusinessFacts: campaignFirstBuild.confirmedFacts }),
           deltaBriefSkipReason: deltaBriefPhase.skipReason,
           hasPersistedBrief,
           resolvedModelId,

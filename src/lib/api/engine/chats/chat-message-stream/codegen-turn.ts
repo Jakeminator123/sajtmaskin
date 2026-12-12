@@ -9,6 +9,7 @@ import type { FollowUpCapabilityDetection } from "@/lib/builder/follow-up-capabi
 import { getAiModelsManifest } from "@/lib/ai-models/load-manifest";
 import { ENGINE_ROUTE_MAX_DURATION_SECONDS } from "@/lib/gen/defaults";
 import { loadBusinessFactsForProject } from "@/lib/projects/business-facts-loader";
+import type { BusinessFactsPersisted } from "@/lib/projects/business-facts-schema";
 import type { orchestratePromptMessage } from "@/lib/builder/prompt-orchestration";
 import type { ChatWithMessages } from "@/lib/db/chat-repository-pg";
 import * as chatRepo from "@/lib/db/chat-repository-pg";
@@ -91,6 +92,12 @@ export async function runCodegenTurn(params: {
   metaEngineBaseVersionId: string | null;
   parsedMeta: ParsedChatRequestMeta;
   metaBrief: Record<string, unknown> | null;
+  /**
+   * Företagsuppgifter already read for this turn (the campaign's first build,
+   * B9), so the block shows the same value as the brief and the context. Unset:
+   * the turn reads them here.
+   */
+  confirmedBusinessFacts?: BusinessFactsPersisted | null;
   /**
    * `"structured_prompt"` when the clear-redesign delta-brief LLM pass was
    * skipped by the OpenClaw prepared-prompt fast lane (see
@@ -308,7 +315,9 @@ export async function runCodegenTurn(params: {
   const configuredEnvKeys = await resolveConfiguredEnvKeys(engineChat.project_id);
   // Företagsuppgifter from the portal: the follow-up must keep the owner's
   // hours/contact and the `lib/business-facts.ts` import contract.
-  const businessFacts = await loadBusinessFactsForProject(engineChat.project_id);
+  const businessFacts = params.confirmedBusinessFacts !== undefined
+    ? params.confirmedBusinessFacts
+    : await loadBusinessFactsForProject(engineChat.project_id);
   // P32 Fas B next step: external-fetch needs web-search integration
   // before it can short-circuit safely; keep it on normal codegen for now.
   const designSource = hasFollowUpBase && previousVersionId

@@ -70,7 +70,8 @@ export const OPENCLAW_DRAFT_VERSION_LINE =
  * aldrig ur kontextobjektet. Bolaget har inte bekräftat den, den är ingen
  * besöksadress och den är ofta också en styrelseledamots egen adress, så
  * raden säger att den kan vara ägarens bostad och inte går till sajten av sig
- * själv.
+ * själv. Raden är ingen spärr: följdflödet stoppar en tur med gatan tills
+ * kunden bekräftat den i Företagsuppgifter (`kostnadsfri/register-address-guard.ts`).
  */
 export function openClawRegisterAddressLine(address: KostnadsfriRegisterAddress): string {
   const text = `${address.street}, ${address.postalCode} ${address.city}`;
@@ -79,7 +80,8 @@ export function openClawRegisterAddressLine(address: KostnadsfriRegisterAddress)
     "Det är registrets adress och inte en besöksadress, och bolaget kan ta emot kunder någon annanstans. " +
     "Den kan vara ägarens bostad, så hantera den varsamt. " +
     "Lägg den inte på sajten eller som kartmål, i ett byggkommando eller i ett förslag, " +
-    "och säg inte att den är besöksadressen, om inte kunden själv ber om det eller bekräftar att den ska visas.";
+    "och säg inte att den är besöksadressen. Vill kunden visa den: be kunden bekräfta besöksadressen under Företagsuppgifter först. " +
+    "Innan dess stoppar servern ett byggkommando som innehåller gatan.";
 }
 
 type BuildContextBlockOptions = {

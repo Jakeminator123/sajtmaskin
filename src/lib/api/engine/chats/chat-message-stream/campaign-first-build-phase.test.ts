@@ -105,7 +105,9 @@ describe("runCampaignFirstBuildPhase", () => {
     };
     factsMock.mockResolvedValue(facts);
     const { result } = await run(parseChatRequestMeta({ buildIntent: "website", businessFacts: { contact: { phone: "08-999 99 99" } } }));
-    expect(factsMock).toHaveBeenCalledWith("project_1");
+    expect(factsMock).toHaveBeenCalledExactlyOnceWith("project_1");
+    // The same value goes on to the code generation's block (finding 3 on #2216).
+    expect(result).toMatchObject({ confirmedFacts: facts });
     expect(briefMock).toHaveBeenCalledWith(expect.objectContaining({ businessFacts: facts }));
     expect(result?.context).toContain("- CONFIRMED CONTACT DETAILS: the company confirmed its phone, e-mail, opening hours in Företagsuppgifter");
     expect(result?.context).toContain("no street address and no map pin, since the company has confirmed no address");
@@ -117,6 +119,7 @@ describe("runCampaignFirstBuildPhase", () => {
   it("keeps the placeholders when the company has confirmed nothing", async () => {
     const { result } = await run();
     expect(briefMock).toHaveBeenCalledWith(expect.objectContaining({ businessFacts: null }));
+    expect(result).toMatchObject({ confirmedFacts: null });
     expect(result?.context).not.toContain("CONFIRMED CONTACT DETAILS");
     expect(result?.context).toContain("Where the company must fill something in, show a clearly marked placeholder.");
   });

@@ -19,6 +19,8 @@ import {
   PHOTO_LOOK,
   SECTION_STRUCTURE_RULE,
 } from "./campaign-first-build";
+import { formatBusinessFactsForBrief } from "@/lib/builder/brief-business-facts";
+import { renderBusinessFactsBlock } from "@/lib/gen/system-prompt/sections/business-facts";
 import { themedSiteStyles } from "./quick-site-themed-styles";
 import {
   DRAFT_LAYOUTS,
@@ -119,6 +121,16 @@ describe("buildCampaignFirstBuildContext", () => {
       expect(text).toContain("the company confirmed its phone in Företagsuppgifter");
       expect(text).toContain("also where a part below asks for a placeholder for them");
       expect(text).not.toContain("070-123 45 67");
+    });
+
+    // Finding 2 on #2216: the same order as the code generation's block and the
+    // brief, so a partly confirmed company gets one instruction, not two.
+    it("leaves out what is not confirmed, with no placeholder, like the block and the brief", () => {
+      const rule = confirmedFactsRule(PHONE_ONLY)!;
+      expect(rule).toContain("A contact detail or opening hours not confirmed there is unknown: leave it out, with no placeholder");
+      expect(rule).not.toContain("stays a clearly marked placeholder");
+      expect(renderBusinessFactsBlock(PHONE_ONLY).join("\n")).toContain("Anything not listed here is unknown and must not be shown.");
+      expect(formatBusinessFactsForBrief(PHONE_ONLY)).toContain("Any detail not listed here is unknown: leave it out");
     });
 
     it("never makes the register's address a confirmed one: no address and no map pin until the company confirms one", () => {

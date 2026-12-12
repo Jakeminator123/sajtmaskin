@@ -59,10 +59,10 @@ const ACTIVITY_MAX = 600;
 /**
  * At least 1 500 characters above the longest context the blocks' own caps
  * allow (samordnarbeslut 2026-12-10), so the cap is a backstop and never cuts a
- * block. Measured worst case 11 624 characters (2026-12-12): industri on look
+ * block. Measured worst case 11 672 characters (2026-12-12): industri on look
  * 1 with both its own sections, «hitta» chosen for what visitors should do,
  * every part chosen, one page, every field and input at its cap with no space
- * in it, and `confirmedFactsRule` at its longest (434 characters: every field
+ * in it, and `confirmedFactsRule` at its longest (482 characters: every field
  * confirmed but the address, B9), which took the cap from 13 100 to 13 200.
  * The test «keeps 1 500 characters under the cap» measures every theme,
  * subtype, look, style and photo template with that rule. The rules and the
@@ -286,11 +286,14 @@ const CONFIRMED_FIELDS = [
  * (`loadBusinessFactsForProject`), never the client's text and never the
  * register. Only the names of the confirmed fields stand here; the values reach
  * the brief (`formatBusinessFactsForBrief`) and the code generation's own block
- * (`renderBusinessFactsBlock`), which hands it the module publish rewrites. The
- * rule takes precedence over a part's line that asks for a placeholder for the
- * same field, and keeps everything else a placeholder: the register's address is
- * never a visiting address or a map pin. `null` when nothing is confirmed: the
- * rule against invented facts and the parts' placeholders then stand alone.
+ * (`renderBusinessFactsBlock`), which hands it the module publish rewrites; the
+ * phase reads them once and the block gets the same value (`codegen-turn.ts`).
+ * The rule takes precedence over a part's line that asks for a placeholder for
+ * the same field. Like the block and the brief, it leaves out every contact
+ * detail and the opening hours that are not confirmed (no placeholder for
+ * them): the register's address is never a visiting address or a map pin.
+ * `null` when nothing is confirmed: the rule against invented facts and the
+ * parts' placeholders then stand alone.
  */
 export function confirmedFactsRule(facts: BusinessFactsPersisted | null | undefined): string | null {
   if (!facts || !hasBusinessFacts(facts)) return null;
@@ -298,7 +301,7 @@ export function confirmedFactsRule(facts: BusinessFactsPersisted | null | undefi
   const addressLine = facts.contact.address
     ? "a map or map link points to that address only"
     : "no street address and no map pin, since the company has confirmed no address";
-  return `- CONFIRMED CONTACT DETAILS: the company confirmed its ${confirmed.join(", ")} in Företagsuppgifter; the values stand under «${BUSINESS_FACTS_BLOCK_TITLE}». Show exactly those, imported from \`${BUSINESS_FACTS_IMPORT_SPECIFIER}\`, also where a part below asks for a placeholder for them. Everything else stays a clearly marked placeholder; ${addressLine}.`;
+  return `- CONFIRMED CONTACT DETAILS: the company confirmed its ${confirmed.join(", ")} in Företagsuppgifter; the values stand under «${BUSINESS_FACTS_BLOCK_TITLE}». Show exactly those, imported from \`${BUSINESS_FACTS_IMPORT_SPECIFIER}\`, also where a part below asks for a placeholder for them. A contact detail or opening hours not confirmed there is unknown: leave it out, with no placeholder; ${addressLine}.`;
 }
 
 /** A photo draft's photograph as the build gets it: the address of its file in the project, and the draft's alt text. */
