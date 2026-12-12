@@ -389,7 +389,9 @@ export const PROMPT_ATLAS_EXAMPLES: readonly PromptAtlasExample[] = [
       targetAudience: "Vuxna i Malmö som vill ha en lugn salong",
       primaryCallToAction: "Kontakta oss",
       toneAndVoice: ["varm", "personlig"],
-      visualDirection: { styleKeywords: ["ljus", "naturlig"] },
+      // «ljust trä» is a design motif, so production picks a template for
+      // this example. Photo subjects below never do (#2194).
+      visualDirection: { styleKeywords: ["ljus", "naturlig", "ljust trä"] },
       pages: [{
         name: "Start", path: "/", purpose: "Presentera salongen",
         sections: [
