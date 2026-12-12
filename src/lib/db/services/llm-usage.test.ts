@@ -279,6 +279,64 @@ describe("the cost journal for Alina's turns and the opening image (K2, K6)", ()
   });
 });
 
+describe("the shadow calls as our own cost (F30, K2)", () => {
+  // gpt-6.2-sol: standard $2 in / $10 out per million; 100k in + 10k out = $0.30.
+  const usage = { inputTokens: 100_000, outputTokens: 10_000 };
+  const shadowCall = {
+    phase: "shadow",
+    workload: "customer_interpretation_shadow",
+    model: "openai/gpt-6.2-sol",
+    usage,
+    customerBillable: false,
+  } satisfies RecordLlmUsageInput;
+  // The run's context once finalize has created the version: every row it writes gets the version.
+  const runContext = { chatId: "chat_1", versionId: "ver_1", userId: "user_1", sessionId: "sess_1", claimKey: "req_1" };
+
+  it("is written with its run, chat, session and owner, but without a version or a claim key", async () => {
+    const row = await runWithLlmUsageContext(runContext, () => recordedRow(shadowCall));
+    expect(row).toMatchObject({
+      phase: "shadow",
+      run_id: "req_1",
+      chat_id: "chat_1",
+      user_id: "user_1",
+      session_id: "sess_1",
+      version_id: null,
+      cost_microusd: 300_000,
+      meta: expect.objectContaining({ customerBillable: false }),
+    });
+    expect(row.meta).not.toHaveProperty("claimKey");
+    expect(row.meta).not.toHaveProperty("costStatus");
+  });
+
+  it("never enters the version's settlement, which reads the rows with the version's id", async () => {
+    const [build, shadow] = await runWithLlmUsageContext(runContext, async () => [
+      await recordedRow({ phase: "codegen", model: "openai/gpt-6.2-sol", usage }),
+      await recordedRow(shadowCall),
+    ]);
+    // generation-billing.ts settles `llm_usage` WHERE version_id = the version.
+    const versionRows = [build, shadow].filter((row) => row.version_id === "ver_1");
+    expect(versionRows).toEqual([build]);
+    expect(customerCharge(versionRows)).toEqual(customerCharge([build]));
+  });
+
+  it.each([
+    ["no token counts", { usage: undefined }],
+    ["a failed call without usage", { usage: undefined, ok: false, errorCode: "TimeoutError" }],
+    ["a model without a price", { model: "openai/no-such-model" }],
+  ])("marks %s as unknown cost instead of zero", async (_name, patch) => {
+    const row = await recordedRow({ ...shadowCall, ...patch });
+    expect(row.cost_microusd).toBeNull();
+    expect(row.meta).toMatchObject({ customerBillable: false, costStatus: "unknown" });
+  });
+
+  it("leaves the customer's rows as they were", async () => {
+    const row = await runWithLlmUsageContext(runContext, () =>
+      recordedRow({ phase: "codegen", model: "openai/gpt-6.2-sol", usage }));
+    expect(row).toMatchObject({ version_id: "ver_1", meta: expect.objectContaining({ claimKey: "req_1" }) });
+    expect(row.meta).not.toHaveProperty("customerBillable");
+  });
+});
+
 function renderWhere(): { sql: string; params: unknown[] } {
   const query = new PgDialect().sqlToQuery(updateWhere.value as never);
   return { sql: query.sql.toLowerCase(), params: query.params };
@@ -318,12 +376,14 @@ describe("attachVersionToUnassignedLlmUsage", () => {
     expect(sql).not.toContain("->> 'claimkey'");
   });
 
-  // K2 (SM-171): Alina's rows carry their chat but must never enter a version's billing.
-  it.each([undefined, "request-claim-1"])("never stamps a version on Alina's turns (claim key %s)", async (claimKey) => {
+  // K2 (SM-171) and F30: Alina's turns and the shadow calls carry their chat
+  // but must never enter a version's billing.
+  it.each([undefined, "request-claim-1"])("never stamps a version on Alina's turns or shadow calls (claim key %s)", async (claimKey) => {
     await attachVersionToUnassignedLlmUsage("chat-1", "version-1", { claimKey });
     const { sql, params } = renderWhere();
-    expect(sql).toContain(`"llm_usage"."phase" <> 'openclaw'`);
+    expect(sql).toContain(`"llm_usage"."phase" not in ('openclaw', 'shadow')`);
     expect(params).not.toContain("openclaw");
+    expect(params).not.toContain("shadow");
   });
 
   it("keeps parallel exact runs isolated by claim key", async () => {
@@ -339,10 +399,10 @@ describe("attachVersionToUnassignedLlmUsage", () => {
 });
 
 describe("attachChatToUnassignedLlmUsage", () => {
-  it("leaves Alina's turns to the chat the route verified (K2, SM-171)", async () => {
+  it("leaves Alina's turns to the chat the route verified (K2, SM-171), and the shadow rows as written (F30)", async () => {
     await attachChatToUnassignedLlmUsage("sess-1", "chat-1");
     const { sql } = renderWhere();
-    expect(sql).toContain(`"llm_usage"."phase" <> 'openclaw'`);
+    expect(sql).toContain(`"llm_usage"."phase" not in ('openclaw', 'shadow')`);
   });
 });
 
