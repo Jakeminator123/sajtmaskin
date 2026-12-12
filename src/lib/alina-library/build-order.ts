@@ -37,9 +37,10 @@ const START_BUILD_LIMITS = { components: 2, capabilities: 6, promptChars: 6_000 
 /**
  * A capability id written out in a free step: `capability: booking`,
  * `capability id = booking` or `(capability booking)`. Prose such as
- * "this capability lets visitors book" names no id.
+ * "this capability lets visitors book" names no id. The keyword may start a
+ * sentence (`Capability: booking`); the id itself is always lower case.
  */
-const CAPABILITY_IN_TEXT = /(?:\bcapability(?: id)?\s*[:=]\s*["'«]?|\(capability\s+)([a-z0-9][a-z0-9-]{1,63})\b/;
+const CAPABILITY_IN_TEXT = /(?:\b[Cc]apability(?: [Ii][Dd])?\s*[:=]\s*["'«]?|\([Cc]apability\s+)([a-z0-9][a-z0-9-]{1,63})\b/;
 
 function unique(values: string[]): string[] {
   return [...new Set(values.filter(Boolean))];

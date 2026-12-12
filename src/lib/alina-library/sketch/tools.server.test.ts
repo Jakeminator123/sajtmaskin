@@ -239,6 +239,25 @@ describe("sketch_apply", () => {
     ]);
   });
 
+  it("does not read a connection's code for effects, when it is added or gets a new item", async () => {
+    const readSource = vi.fn(async (ref: LibraryItemRef) => source(ref, CODE[ref.name] ?? ""));
+    const tools = provider(buildSketch(BASE_OPS), readSource);
+    const added = await run(tools, "sketch_apply", {
+      ops: [{
+        op: "add_part", kind: "capability", title: "Betalning", capabilityId: "payments", hard: true,
+        source: { registry: "@magicui", name: "marquee" },
+      }],
+    });
+    expect(added.ok).toBe(true);
+    expect(sketchPart((added.events[0] as { sketch: LibrarySketch }).sketch, "p5")!.effects).toEqual([]);
+
+    const changed = await run(tools, "sketch_apply", { ops: [{ op: "update_part", id: "p5", source: { registry: "@magicui", name: "fade" } }] });
+    expect(changed.ok).toBe(true);
+    const part = sketchPart((changed.events[0] as { sketch: LibrarySketch }).sketch, "p5")!;
+    expect(part.source).toEqual({ registry: "@magicui", name: "fade" });
+    expect(part.effects).toEqual([]);
+  });
+
   it("still applies when the library cannot be read", async () => {
     const tools = provider(buildSketch(BASE_OPS), async () => { throw new Error("offline"); });
     const result = await run(tools, "sketch_apply", {

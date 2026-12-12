@@ -147,7 +147,7 @@ function withFoundEffects(sketch: LibrarySketch, partId: string, found: SketchEf
   return {
     ...sketch,
     parts: sketch.parts.map((part) => {
-      if (part.id !== partId) return part;
+      if (part.id !== partId || part.hard) return part;
       const merged = found.map((effect) => {
         const own = part.effects.find((entry) => entry.id === effect.id);
         return own ? { ...own, origin: "source" as const } : effect;
@@ -232,7 +232,9 @@ export function createSketchToolProvider(
         const suggested = suggestPartKind(source);
         if (suggested !== op.kind) suggestions.push({ index, kind: op.kind, suggested });
       }
-      return mergeEffects(op, source ? detectSourceEffects(source) : []);
+      // A connection is built later in its own step and carries no effects, so its code is not read for them.
+      const connection = op.kind === "capability" && op.hard === true;
+      return mergeEffects(op, source && !connection ? detectSourceEffects(source) : []);
     });
 
     // One operation at a time, so a new source's effects are marked before the next operation switches one.

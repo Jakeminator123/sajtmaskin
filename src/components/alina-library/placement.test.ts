@@ -324,6 +324,42 @@ describe("placement", () => {
     expect(applySketchOps(sketch, recoloured, "customer").failed).toBeNull();
   });
 
+  it("compares the drafts with the part as it was when they were taken, so Alina's later changes are not written back", () => {
+    const base = applySketchOp(
+      createEmptySketch("Salong"),
+      { op: "add_part", kind: "section", title: "Hero", route: "/", effects: [{ id: "marquee", enabled: true, origin: "added" }] },
+      "customer",
+    );
+    if (!base.ok) throw new Error(base.reason);
+    const opened = { part: base.sketch.parts[0], site: base.sketch.tokens };
+    const drafts = {
+      title: opened.part.title,
+      note: opened.part.note ?? "",
+      tokens: { primary: opened.site.primary, accent: opened.site.accent, radius: opened.site.radius },
+      effects: opened.part.effects,
+    };
+    // While the overlay stood open, Alina renamed the part, switched its effect off and recoloured the site.
+    const later = applySketchOps(
+      base.sketch,
+      [
+        { op: "update_part", id: opened.part.id, title: "Välkommen" },
+        { op: "set_effect", partId: opened.part.id, effect: "marquee", enabled: false },
+        { op: "set_tokens", tokens: { primary: "#0f766e" } },
+      ],
+      "alina",
+    );
+    expect(later.failed).toBeNull();
+
+    expect(partEditOps({ ...opened, ...drafts })).toEqual([]);
+
+    const noted = partEditOps({ ...opened, ...drafts, note: "Lugn ton" });
+    expect(noted).toEqual([{ op: "update_part", id: opened.part.id, note: "Lugn ton" }]);
+    const saved = applySketchOps(later.sketch, noted, "customer");
+    expect(saved.failed).toBeNull();
+    expect(saved.sketch.parts[0]).toMatchObject({ title: "Välkommen", note: "Lugn ton", tokens: {} });
+    expect(saved.sketch.parts[0].effects[0].enabled).toBe(false);
+  });
+
   it("makes page paths from Swedish titles", () => {
     expect(slugifyRoute("Om oss")).toBe("/om-oss");
     expect(slugifyRoute("Våra tjänster & priser")).toBe("/vara-tjanster-priser");

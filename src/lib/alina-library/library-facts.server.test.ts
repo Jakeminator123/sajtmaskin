@@ -237,10 +237,8 @@ describe("Sajtmaskins egna block får sina grundkomponenter ur biblioteket", () 
     warnings: [NOTE],
   });
 
-  it("frågar bara efter rena namn och @shadcn, lägger till filerna och tar bort katalogens notis", async () => {
-    mocks.catalogueSource.mockResolvedValue(
-      ownSource(["accordion", "@shadcn/Badge", "accordion", "@shadcnblocks/logo", "https://example.com/r/x.json"]),
-    );
+  it("lägger till grundkomponenternas filer och tar bort katalogens notis när alla kom med", async () => {
+    mocks.catalogueSource.mockResolvedValue(ownSource(["accordion", "@shadcn/Utils", "accordion"]));
     libraryAnswers();
     const { source, definitive } = await readLibraryItemSourceWithStatus({ registry: "@sajtmaskin", name: "faq-accordion" }, signal);
     expect(definitive).toBe(true);
@@ -250,7 +248,7 @@ describe("Sajtmaskins egna block får sina grundkomponenter ur biblioteket", () 
       {
         items: [
           { registry: "@shadcn", name: "accordion", style: "new-york-v4" },
-          { registry: "@shadcn", name: "badge", style: "new-york-v4" },
+          { registry: "@shadcn", name: "utils", style: "new-york-v4" },
         ],
       },
       signal,
@@ -262,6 +260,39 @@ describe("Sajtmaskins egna block får sina grundkomponenter ur biblioteket", () 
     ]);
     expect(source.npm).toEqual(["clsx", "lucide-react", "radix-ui", "tailwind-merge"]);
     expect(source.warnings).toEqual([]);
+  });
+
+  it("frågar bara efter rena namn och @shadcn, och låter notisen stå när något beroende inte kom med", async () => {
+    mocks.catalogueSource.mockResolvedValue(
+      ownSource(["accordion", "@shadcn/Badge", "@shadcnblocks/logo", "https://example.com/r/x.json"]),
+    );
+    libraryAnswers();
+    const { source } = await readLibraryItemSourceWithStatus({ registry: "@sajtmaskin", name: "faq-accordion" }, signal);
+    expect(mocks.call).toHaveBeenCalledWith(
+      "resolve_dependencies",
+      {
+        items: [
+          { registry: "@shadcn", name: "accordion", style: "new-york-v4" },
+          { registry: "@shadcn", name: "badge", style: "new-york-v4" },
+        ],
+      },
+      signal,
+    );
+    expect(source.dependencyFiles).toHaveLength(2);
+    expect(source.warnings).toEqual([NOTE]);
+
+    mocks.catalogueSource.mockResolvedValue(ownSource(["accordion", "badge"]));
+    const missingOne = await readLibraryItemSourceWithStatus({ registry: "@sajtmaskin", name: "faq-accordion" }, signal);
+    expect(missingOne.source.dependencyFiles).toHaveLength(2);
+    expect(missingOne.source.warnings).toEqual([NOTE]);
+  });
+
+  it("hämtar inga grundkomponenter när skissverktygen bara läser blockets egen kod", async () => {
+    const plain = ownSource(["accordion"]);
+    mocks.catalogueSource.mockResolvedValue(plain);
+    libraryAnswers();
+    expect(await readExistingLibraryItemSource({ registry: "@sajtmaskin", name: "faq-accordion" }, signal)).toEqual(plain);
+    expect(mocks.call).not.toHaveBeenCalled();
   });
 
   it("lämnar källan orörd när biblioteket inte svarar, och frågar inte för en källa utan filer", async () => {

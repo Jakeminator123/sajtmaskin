@@ -105,8 +105,9 @@ describe("directiveToBuildOrder from a free directive", () => {
       freeStep({ target: { route: "/", placement: "Sist", action: "capability" }, instruction: "This capability lets visitors book a table. Capability Booking is what the customer calls it." }),
       freeStep({ target: { route: "/", placement: "Sist", action: "capability" }, instruction: "Add the search box (capability site-search)." }),
       freeStep({ target: { route: "/", placement: "Sist", action: "capability" }, instruction: "Add it. capability id = contact-form" }),
+      freeStep({ target: { route: "/", placement: "Sist", action: "capability" }, instruction: "Capability: newsletter. Add it last." }),
     ]));
-    expect(order.references.capabilities).toEqual(["site-search", "contact-form"]);
+    expect(order.references.capabilities).toEqual(["site-search", "contact-form", "newsletter"]);
     expect(order.notes).toEqual(["Steg 1 lägger till en funktion som Sajtmaskin inte känner igen. Den följer bara med i ordertexten."]);
   });
 

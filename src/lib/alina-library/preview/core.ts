@@ -752,6 +752,8 @@ export function createPreviewCore() {
     related: string[];
     /** Scanned lazily, only when a type name is not declared in the entry. */
     relatedScans: SampleScan[];
+    /** Props the component gives a default itself (`{ items = DEFAULTS }`): left to the component. */
+    defaulted: string[];
   }
 
   interface SampleRead {
@@ -1148,11 +1150,32 @@ export function createPreviewCore() {
     return { node: { k: "obj", members }, next: close + 1 };
   }
 
+  /** Names with a default value in the destructuring pattern `{ a, b = 1, c: d = 2 }` that opens at token `open`. */
+  function sampleDefaulted(scan: SampleScan, run: SampleRun, open: number): string[] {
+    const names: string[] = [];
+    const close = scan.match[open];
+    let p = open + 1;
+    while (p < close) {
+      sampleTick(run);
+      const name = scan.kinds[p] === 0 ? scan.vals[p] : null;
+      let hasDefault = false;
+      while (p < close && !sampleIsPunct(scan, p, ",")) {
+        sampleTick(run);
+        if (sampleIsPunct(scan, p, "=")) hasDefault = true;
+        p = sampleSkipOne(scan, p);
+      }
+      if (name && hasDefault) names.push(name);
+      p += 1;
+    }
+    return names;
+  }
+
   /** Props type of `(first, ...)` at the `(` token, when the first parameter is annotated. */
   function sampleParamsAt(scan: SampleScan, run: SampleRun, open: number): SampleNode | null {
     let q = open + 1;
     if (sampleIsPunct(scan, q, "{") || sampleIsPunct(scan, q, "[")) {
       if (scan.match[q] < q) return null;
+      run.defaulted = sampleIsPunct(scan, q, "{") ? sampleDefaulted(scan, run, q) : [];
       q = scan.match[q] + 1;
     } else if (scan.kinds[q] === 0) q += 1;
     else return null;
@@ -1402,7 +1425,8 @@ export function createPreviewCore() {
    * Sample props for the component exported as `exportName` (`default` for a
    * default export), read from its props type in `source`. Required members
    * get Swedish sample values, arrays three items, callbacks a no-op; members
-   * of unknown (e.g. imported) types are left out, arrays of them stay empty.
+   * of unknown (e.g. imported) types are left out, arrays of them stay empty,
+   * and a prop the component gives a default itself is left to the component.
    * `related` are other files of the item searched for referenced type names.
    * Returns null when nothing useful is found. Never throws.
    */
@@ -1413,11 +1437,13 @@ export function createPreviewCore() {
         .filter((text) => typeof text === "string" && text !== source && text.length <= SAMPLE_MAX_SOURCE)
         .slice(0, SAMPLE_MAX_RELATED);
       const entry = sampleScan(source);
-      const run: SampleRun = { steps: 0, values: 0, entry, related: others, relatedScans: [] };
+      const run: SampleRun = { steps: 0, values: 0, entry, related: others, relatedScans: [], defaulted: [] };
       const propsType = sampleSignature(entry, run, String(exportName || "default"));
       if (!propsType) return null;
       const value = sampleValue(propsType, "", 0, 0, run);
-      return sampleIsPlainObject(value) && Object.keys(value).length ? value : null;
+      if (!sampleIsPlainObject(value)) return null;
+      for (const name of run.defaulted) delete value[name];
+      return Object.keys(value).length ? value : null;
     } catch {
       return null;
     }

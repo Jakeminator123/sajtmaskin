@@ -258,17 +258,20 @@ const MAX_CATALOGUE_PRIMITIVES = 24;
  * (`@/components/ui/card`) that the build engine installs. The library holds
  * the same primitives, so a preview gets their files from it. Only plain names
  * and `@shadcn/<name>` are asked for; when the library cannot answer, the
- * source is returned as it was, with the catalogue's own note.
+ * source is returned as it was. The catalogue's note that the dependencies are
+ * not included goes away only when every one of them came back with files.
  */
 async function withCataloguePrimitives(source: LibraryItemSource, signal: AbortSignal): Promise<LibraryItemSource> {
   if (!source.files.length) return source;
-  const names = [
+  const entries = source.facts.registryDependencies;
+  const plain = [
     ...new Set(
-      source.facts.registryDependencies
+      entries
         .map((entry) => entry.trim().toLowerCase().replace(/^@shadcn\//, ""))
         .filter((name) => PRIMITIVE_NAME.test(name)),
     ),
-  ].slice(0, MAX_CATALOGUE_PRIMITIVES);
+  ];
+  const names = plain.slice(0, MAX_CATALOGUE_PRIMITIVES);
   if (!names.length) return source;
   const style = LIBRARY_DEFAULT_STYLES["@shadcn"];
   let result: LibraryCallResult;
@@ -285,20 +288,37 @@ async function withCataloguePrimitives(source: LibraryItemSource, signal: AbortS
   if (!result.ok || !isRecord(result.value)) return source;
   const dependencyFiles = graphFiles(result.value, null);
   if (!dependencyFiles.length) return source;
+  const withFiles = new Set(dependencyFiles.map((file) => file.item));
+  const complete =
+    result.value.complete !== false &&
+    names.length === plain.length &&
+    entries.every((entry) => withFiles.has(`@shadcn/${entry.trim().toLowerCase().replace(/^@shadcn\//, "")}`));
   return {
     ...source,
     dependencyFiles,
     npm: [...new Set([...source.npm, ...strings(result.value.dependencies)])].sort(),
-    warnings: source.warnings.filter((warning) => warning !== CATALOGUE_DEPENDENCY_NOTE),
+    warnings: complete ? source.warnings.filter((warning) => warning !== CATALOGUE_DEPENDENCY_NOTE) : source.warnings,
   };
+}
+
+interface ItemSourceOptions {
+  /**
+   * False when only the item's own code is read (the sketch tools look for
+   * effects in it): a catalogue block's primitives are then not fetched.
+   */
+  primitives?: boolean;
 }
 
 /**
  * The item's real source plus its registry dependencies' files and the npm
  * union, for a preview. Throws only when `signal` aborts.
  */
-export async function readLibraryItemSource(ref: LibraryItemRef, signal: AbortSignal): Promise<LibraryItemSource> {
-  return (await readLibraryItemSourceWithStatus(ref, signal)).source;
+export async function readLibraryItemSource(
+  ref: LibraryItemRef,
+  signal: AbortSignal,
+  options: ItemSourceOptions = {},
+): Promise<LibraryItemSource> {
+  return (await readLibraryItemSourceWithStatus(ref, signal, options)).source;
 }
 
 /**
@@ -308,11 +328,15 @@ export async function readLibraryItemSource(ref: LibraryItemRef, signal: AbortSi
 export async function readLibraryItemSourceWithStatus(
   ref: LibraryItemRef,
   signal: AbortSignal,
+  options: ItemSourceOptions = {},
 ): Promise<{ source: LibraryItemSource; definitive: boolean }> {
   const normalized = normalizeLibraryRef(ref);
   if (isCatalogueRegistry(normalized.registry)) {
     const source = await readCatalogueItemSource(normalized, { signal });
-    return { source: await withCataloguePrimitives(source, signal), definitive: true };
+    return {
+      source: options.primitives === false ? source : await withCataloguePrimitives(source, signal),
+      definitive: true,
+    };
   }
   const args = itemArgs(normalized);
   const results = await Promise.allSettled([
@@ -369,6 +393,6 @@ export async function readExistingLibraryItemSource(
   ref: LibraryItemRef,
   signal: AbortSignal,
 ): Promise<LibraryItemSource | null> {
-  const source = await readLibraryItemSource(ref, signal);
+  const source = await readLibraryItemSource(ref, signal, { primitives: false });
   return source.facts.exists ? source : null;
 }

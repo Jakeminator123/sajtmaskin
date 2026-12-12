@@ -415,6 +415,29 @@ describe("sampleProps", () => {
     expect(props.onClose).toBeUndefined();
   });
 
+  it("leaves a prop to the component when the component gives it a default itself", () => {
+    const source = [
+      'import type { LucideIcon } from "lucide-react";',
+      "type Feature = { icon: LucideIcon; title: string };",
+      "const DEFAULTS: Feature[] = [];",
+      "export function Features({",
+      "  heading,",
+      "  features = DEFAULTS,",
+      "  columns: cols = 3,",
+      "  layout = { gap: 4, dense: [1, 2] },",
+      "  onPick = () => undefined,",
+      "  footer,",
+      "}: { heading: string; features: Feature[]; columns: number; layout: { gap: number }; onPick: () => void; footer: string }) {",
+      "  return null;",
+      "}",
+    ].join("\n");
+    const props = core.sampleProps(source, "Features") as Props;
+    expect(Object.keys(props).sort()).toEqual(["footer", "heading"]);
+
+    const allDefaulted = 'export function Card({ title = "Hej" }: { title: string }) { return null }';
+    expect(core.sampleProps(allDefaulted, "Card")).toBeNull();
+  });
+
   it("leaves out required members of unknown or imported types; arrays of them stay empty", () => {
     const source = [
       'import type { Product } from "./types"',

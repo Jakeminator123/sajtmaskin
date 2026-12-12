@@ -64,7 +64,9 @@ export function mayStandOutsideSections(kind: SketchPartKind): boolean {
 /**
  * Where the sequence rules accept a new part: on a page (in a section), on
  * the whole site, or both. An effect follows its effects: one that works on a
- * section needs a section, one for the whole site goes on the whole site.
+ * section needs a section, one for the whole site goes on the whole site. An
+ * effect part that mixes the two is refused by the rules in either place; both
+ * are offered so the refusal can say why, and another kind can be chosen.
  */
 export function placementRoutes(
   kind: SketchPartKind,
@@ -234,6 +236,9 @@ export function effectToggleOps(
  * the fields that really changed, then the effect switches that changed. An
  * `update_part` without changes is refused, and since a step is all or
  * nothing it would take the switches with it. Empty when nothing changed.
+ * `part` and `site` are the part and the site's tokens as they were when the
+ * drafts were taken: a field nobody touched in the overlay is then left to
+ * whoever changed it on the sketch meanwhile.
  */
 export function partEditOps(input: {
   part: SketchPart;

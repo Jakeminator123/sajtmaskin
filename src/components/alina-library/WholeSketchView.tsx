@@ -182,11 +182,16 @@ export function WholeSketchView({
   const [queue, dispatch] = useReducer(reducer, EMPTY_MOUNT_QUEUE);
   const [shownRoute, setShownRoute] = useState(route);
   const [wasOpen, setWasOpen] = useState(open);
-  // The parent opens the dialog through `open`: start on the board's page each time, and start the line anew on close.
+  const [opening, setOpening] = useState(0);
+  // The parent opens the dialog through `open`: start on the board's page each time and start the line anew.
+  // Each opening gets its own frames, so one reopened while the dialog was still closing asks for its turn again.
   if (open !== wasOpen) {
     setWasOpen(open);
-    if (open) setShownRoute(route);
-    else dispatch({ type: "reset" });
+    if (open) {
+      setShownRoute(route);
+      setOpening((count) => count + 1);
+    }
+    dispatch({ type: "reset" });
   }
   const page = sketch.routes.some((r) => r.path === shownRoute) ? shownRoute : "/";
   const [queuedPage, setQueuedPage] = useState(page);
@@ -263,7 +268,7 @@ export function WholeSketchView({
           <div className="mx-auto max-w-[1200px] space-y-8">
             {sections.map((part, index) => (
               <SectionPreview
-                key={part.id}
+                key={`${opening}:${part.id}`}
                 part={part}
                 index={index}
                 sketch={sketch}

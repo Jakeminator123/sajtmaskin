@@ -60,6 +60,11 @@ describe("parseSketch", () => {
     ["the same plan part twice on one page", () => broken((sketch) => { sketch.parts.find((part) => part.id === "p3")!.slot = "start"; })],
     ["a connection that is not a function", () => broken((sketch) => { sketch.parts[0].hard = true; })],
     ["a function id on a section", () => broken((sketch) => { sketch.parts[0].capabilityId = "booking"; })],
+    ["a connection that carries an effect", () => broken((sketch) => {
+      const connection = sketch.parts.find((part) => part.kind === "capability")!;
+      connection.hard = true;
+      connection.effects = [{ id: "hover-motion", enabled: true, level: null, origin: "added" }];
+    })],
   ])("returns null for %s", (_name, input) => {
     expect(parseSketch(input())).toBeNull();
   });

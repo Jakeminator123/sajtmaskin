@@ -180,6 +180,7 @@ function sketchIsSound(sketch: LibrarySketch): boolean {
     if (!known.has(part.route)) return false;
     if (new Set(part.effects.map((effect) => effect.id)).size !== part.effects.length) return false;
     if (part.kind === "capability" ? !part.capabilityId : part.capabilityId !== null || part.hard) return false;
+    if (part.hard && part.effects.length > 0) return false;
     if (part.kind === "section" && (part.parentId !== null || part.route === SKETCH_SITE_ROUTE)) return false;
     if (NEEDS_SECTION.has(part.kind) && part.parentId === null) return false;
     if (part.kind === "effect") {

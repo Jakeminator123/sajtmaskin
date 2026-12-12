@@ -279,6 +279,9 @@ function OverlayBody(props: PartOverlayProps & { subject: OverlaySubject; part: 
 
   const [titleDraft, setTitleDraft] = useState(part?.title ?? "");
   const [noteDraft, setNoteDraft] = useState(part?.note ?? "");
+  // What the drafts started from. Saving compares against this, so what Alina
+  // changed on the part while the overlay stood open is not written back.
+  const [opened] = useState(() => ({ part, site: sketch.tokens }));
 
   const frameTokens = useMemo(
     () => sketchPreviewTokens(sketch.tokens, { primary, accent, radius }).tokens,
@@ -304,14 +307,14 @@ function OverlayBody(props: PartOverlayProps & { subject: OverlaySubject; part: 
       if (result.ok) props.onAdded(result.addedId, choice.route === SKETCH_SITE_ROUTE ? baseRoute : choice.route);
       return;
     }
-    if (!part) return;
+    if (!part || !opened.part) return;
     const ops = partEditOps({
-      part,
-      site: sketch.tokens,
+      part: opened.part,
+      site: opened.site,
       title: titleDraft,
       note: noteDraft,
       tokens: chosen,
-      effects: effects ?? part.effects,
+      effects: effects ?? opened.part.effects,
     });
     if (ops.length === 0) {
       props.onClose();
