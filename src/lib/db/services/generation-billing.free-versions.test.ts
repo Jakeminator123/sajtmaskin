@@ -2302,6 +2302,47 @@ describe("D04: en version som kvalitetsgrinden slutligt stoppar", () => {
       expect(refunds()).toEqual([]);
     });
 
+    // Fynd N1 on #2231: the repair route gives a markerless version a marker
+    // (no order, the request's key, usage from now), so all of its usage is
+    // the stopped request's. Nothing is left to charge, and the refund is
+    // exactly what the marker charged, once.
+    const routeMarker = (versionId: string) => {
+      seedVersion(versionId, { free_generation_eligible: false, claim_keys: ["rep"] });
+      const row = state.usage.find((usage) => usage.version_id === versionId)!;
+      row.meta = { claimKey: "rep" };
+      row.phase = "repair";
+    };
+
+    it("N1: ger tillbaka en fälld reparation när all usage på markören är dess egen", async () => {
+      seedUser({ diamonds: 100, free_generation_available: false });
+      routeMarker("m");
+      await settle("m");
+      expect(state.billings.get("m")).toMatchObject({ status: "charged", credits_charged: EXPECTED_CHARGE });
+      gateRow("m", "failed");
+
+      await repairFailed("m", "rep", { ordinaryPaid: true });
+      await repairFailed("m", "rep", { ordinaryPaid: true });
+      await settle("m");
+
+      expect(state.billings.get("m")).toMatchObject({ credits_charged: 0, provider_cost_microusd: COST_MICRO_USD });
+      expect(state.billings.get("m")?.status).not.toBe("needs_reconciliation");
+      expect(refunds()).toEqual([expect.objectContaining({ amount: EXPECTED_CHARGE })]);
+      expect(user()).toMatchObject({ diamonds: 100 });
+    });
+
+    it("N1: debiterar ingenting när utslaget kommer före markörens första avräkning", async () => {
+      seedUser({ diamonds: 100, free_generation_available: false });
+      routeMarker("m");
+      gateRow("m", "failed");
+
+      await repairFailed("m", "rep", { ordinaryPaid: true });
+      await settle("m");
+
+      expect(state.billings.get("m")).toMatchObject({ credits_charged: 0, free_generation_applied: false });
+      expect(refunds()).toEqual([]);
+      expect(user()).toMatchObject({ diamonds: 100 });
+    });
+
     // SM-180: an autofix in place that our fault cut short is our cost.
     it("SM-180: debiterar inte en noterad autofix som vårt fel bröt, och räknar den inte i spärren", async () => {
       seedUser({ diamonds: 100 });

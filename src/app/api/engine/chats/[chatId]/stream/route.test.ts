@@ -2253,6 +2253,25 @@ describe("POST /api/engine/chats/[chatId]/stream own-engine follow-up route (mig
       );
     });
 
+    // Fynd N5 on #2231 (mutant D9): a paid booking the customer accepted is a
+    // new order, so matched evidence does not lift the build block from it.
+    it("applies the build block to a verified post-build repair booked as paid", async () => {
+      bookWaivedVersionRepair.mockResolvedValueOnce({
+        kind: "booked",
+        repair: {
+          versionId: "v3",
+          paid: true,
+          wrapCommit: (commit: unknown) => commit,
+          noteOurFault: () => {},
+          finish: async () => {},
+        },
+      });
+      const response = await post();
+      await response.text();
+      expect(bookWaivedVersionRepair).toHaveBeenCalledOnce();
+      expect(prepareGenerationCredits.mock.calls.at(-1)?.[4]).toEqual({ qualityGateBuildBlock: true });
+    });
+
     it("deduplicates concurrent and reloaded automatic attempts and permits one new explicit attempt ID", async () => {
       let finish!: () => void;
       const activePipeline = new ReadableStream<Uint8Array>({

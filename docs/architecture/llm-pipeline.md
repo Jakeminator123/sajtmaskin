@@ -655,7 +655,10 @@ usage (`llm_usage.meta.claimKey`) utanför kundens debitering, exakt en gång;
 leverantörskostnaden står kvar på markören. Om debiteringen är komplett räknas
 på det som debiteras, så en av begärans egna usage-rader som ännu saknar pris
 håller aldrig tillbaka återbetalningen (fynd F3 på #2231); markörens
-`incompleteUsageIds` visar ändå hela underlaget. Betald är en betald bokning efter
+`incompleteUsageIds` visar ändå hela underlaget. Är all usage på markören
+begärans egen (en markörlös version som reparationsrutten gav markör) är
+debiteringen 0 och det som dragits går tillbaka, aldrig mer än markören
+debiterat (fynd N1 på #2231). Betald är en betald bokning efter
 de två gratis på en version med undantag, en vanlig betald reparation i
 reparationsrutten (`ordinaryPaid`: ruttens kreditgrind släppte in den och
 nyckeln står på markören) och en vanlig autofix på plats som strömmen noterat
@@ -685,7 +688,9 @@ namnger den inte. En återupptagen efterkontrollkedja kör under en ny nyckel,
 och vakthunden, `/quality-gate` och deployreparationen namnger ingen begäran,
 så en betald reparation som fälls där debiteras ändå (skattning 5–10 % av
 fällda betalda reparationer). Att rätta det kräver en öppen reparationsnyckel
-på markören med egen livscykel.
+på markören med egen livscykel. `SM-200`: en vanlig reparation eller autofix
+av en version med stängd beställning som fälls kostar 0 och räknas aldrig, så
+bara genomströmningsskydden begränsar hur ofta den kan köras om.
 
 **Autofix som vårt fel bröt (`SM-180`, F07 steg 2).** Bryter leverantören,
 vår databas eller vårt nätverk en autofix på plats av en version som redan har

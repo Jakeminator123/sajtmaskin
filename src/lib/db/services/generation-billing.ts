@@ -1797,15 +1797,17 @@ async function settleGenerationBillingOnce(
     // and its completeness with it: a stopped request costs 0 whether or not
     // its own usage is priced yet (fynd F3 on #2231), so an incomplete row of
     // it never holds back the refund. Their provider cost stays on the marker
-    // as our own cost, and the whole quote stays its diagnostic record.
+    // as our own cost, and the whole quote stays its diagnostic record. When
+    // all of the marker's usage is stopped requests' (a markerless version
+    // the repair route gave a marker), nothing is left to charge: the charge
+    // is 0, not incomplete (fynd N1 on #2231). A refund never exceeds what
+    // the marker charged (`resolveSettlementBalanceChange`).
     const chargedQuote = !waived && stoppedRepairKeys.size > 0
       ? buildGenerationQuote(usageRows.filter((row) => !isStoppedRepairUsage(row)))
       : null;
     const billedQuote = chargedQuote ?? quote;
     const billedCompletePrice = chargedQuote
-      ? chargedQuote.llmCalls > 0 &&
-        chargedQuote.unpricedModels.length === 0 &&
-        chargedQuote.incompleteUsageIds.length === 0
+      ? chargedQuote.unpricedModels.length === 0 && chargedQuote.incompleteUsageIds.length === 0
       : hasCompletePrice;
     // H25: räknas efter användarens radlås, bara när versionen kan ta en plats.
     const freeGenerationsUsed =

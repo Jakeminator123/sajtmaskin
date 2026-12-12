@@ -63,16 +63,16 @@ type CanvasData = {
 const DATA: CanvasData = {
   "meta": {
     "repo": "Jakeminator123/sajtmaskin",
-    "commit": "8150a1b90",
-    "commitDate": "2026-12-12",
+    "commit": "763f9eec4",
+    "commitDate": "2026-12-13",
     "sinceDays": 14
   },
   "totals": {
     "processes": 8,
     "openP0": 0,
     "openP1": 0,
-    "openP2": 5,
-    "openP3": 35,
+    "openP2": 6,
+    "openP3": 36,
     "blocked": 3,
     "shaky": 4,
     "evalExactHitPct": null
@@ -100,12 +100,12 @@ const DATA: CanvasData = {
       "status": "blocked",
       "statusLabel": "Blockerat",
       "tone": "danger",
-      "openBugs": 5,
+      "openBugs": 7,
       "openByPrio": {
         "P0": 0,
         "P1": 0,
-        "P2": 0,
-        "P3": 5,
+        "P2": 1,
+        "P3": 6,
         "other": 0
       },
       "churn": 19,
@@ -142,7 +142,7 @@ const DATA: CanvasData = {
         "P3": 2,
         "other": 0
       },
-      "churn": 59,
+      "churn": 60,
       "summary": "Modellregister och LLM-kedja: byggprofiler, prompt assist, brief/defaults, phase-routing för planner/fixer/verifier, repair-passgränser, tokenbudgetar, route-timeouts och placehold",
       "note": "3 oppna backlog-rader (P0:0 P1:0 P2:1 P3:2)"
     },
@@ -185,15 +185,15 @@ const DATA: CanvasData = {
       "status": "blocked",
       "statusLabel": "Blockerat",
       "tone": "danger",
-      "openBugs": 40,
+      "openBugs": 42,
       "openByPrio": {
         "P0": 0,
         "P1": 0,
-        "P2": 5,
-        "P3": 35,
+        "P2": 6,
+        "P3": 36,
         "other": 0
       },
-      "churn": 41,
+      "churn": 42,
       "summary": "Tier-2 VM-preview, F2/F3-livscykel (`engine_versions.lifecycle_stage`), repair/promotion, prompt-dumps och logg/telemetri för buildern. `done` kan bära `previewPending` och `previe",
       "note": "BLOCKER: `SM-189` Sajtagentens prompt säger att motorn bygger in en lösning per funktionstyp «åt g…"
     },
@@ -283,6 +283,12 @@ const DATA: CanvasData = {
       "blocker": false,
       "kind": "open",
       "fynd": "`SM-178` Med kvalitetsgrinden avstängd blir mejllänkens versioner aldrig godkända och räknas som misslyckade …"
+    },
+    {
+      "prio": "P2",
+      "blocker": false,
+      "kind": "open",
+      "fynd": "`SM-200` En version vars beställning är stängd (godkänd, ändrad, återställd eller redan stoppad) kan reparera…"
     }
   ],
   "topOpenRisksOmitted": 0,
