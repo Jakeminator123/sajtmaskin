@@ -60,6 +60,7 @@ function matches(record: QuickStartRecord | null, input: { id: string; projectId
  * stands on its seeded first version. A capped day consumes nothing.
  */
 export async function consumeQuickStart(input: {
+  checkOnly?: boolean;
   id: string;
   projectId: string;
   chatId: string;
@@ -136,6 +137,9 @@ export async function consumeQuickStart(input: {
       .where(and(eq(engineVersions.chatId, input.chatId), gt(engineVersions.versionNumber, 1)))
       .limit(1);
     if (!seeded || later) return unavailable("moved_on");
+    // Validate before the builder switches tier. This is not a reservation:
+    // the eventual consume repeats every guard under the same row lock.
+    if (input.checkOnly) return { status: "ready", baseVersionId: marker.initialVersionId, httpStatus: 200 };
 
     const now = Date.now();
     const consumed: QuickStartRecord = { ...current, consumedAt: now, firstConsumedAt: current.firstConsumedAt ?? now };

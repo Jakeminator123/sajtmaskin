@@ -54,7 +54,7 @@ type Params = {
 
 type StartRequest = Omit<QuickStartConsumeRequest, "action">;
 /** `baseVersionId`: the seeded version the server's `started` answer builds on. */
-type PendingSend = { prompt: string; request: StartRequest; baseVersionId: string; guide: AlinaBuildGuide | null };
+type PendingSend = { prompt: string | null; request: StartRequest; baseVersionId: string; guide: AlinaBuildGuide | null };
 
 function stripQuickStartParam() {
   if (typeof window === "undefined") return;
@@ -68,6 +68,7 @@ function stripQuickStartParam() {
 function isConsumeResponse(value: unknown): value is QuickStartConsumeResponse {
   if (!value || typeof value !== "object") return false;
   const status = (value as { status?: unknown }).status;
+  if (status === "ready") return typeof (value as { baseVersionId?: unknown }).baseVersionId === "string";
   if (status === "started") {
     return (
       typeof (value as { prompt?: unknown }).prompt === "string" &&
@@ -103,7 +104,8 @@ function isFinalRefusal(httpStatus: number): boolean {
  * Starts the first follow-up of a kostnadsfri quick proposal (Alina start).
  *
  * The proposal page sends the customer to `/builder?project&chatId&quickStart=<id>`
- * on the seeded marker chat. On the first hydration this hook trades the id for
+ * on the seeded marker chat. If a tier change is needed, a read-only check
+ * validates the start before switching. The hook then trades the id for
  * the server-composed prompt (`POST /api/kostnadsfri/quick-start`, once per
  * mount; the server releases it once in total) and sends it as an ordinary
  * follow-up on that chat at the default tier (Hög). The server picks the free quick slot itself, and
@@ -178,6 +180,7 @@ export function useQuickStartFollowup({
 
   // Both live in refs so the retry toast, created in an earlier render, calls the current versions.
   const consumeRef = useRef<(request: StartRequest) => Promise<void>>(async () => {});
+  const retryRef = useRef<(request: StartRequest) => void>(() => {});
   const handBackRef = useRef<(request: StartRequest, notify: boolean) => Promise<void>>(
     async () => {},
   );
@@ -204,6 +207,7 @@ export function useQuickStartFollowup({
       });
     };
 
+    retryRef.current = offerRetry;
     handBackRef.current = async (request, notify) => {
       const result = await postQuickStart({ ...request, action: "release" });
       const payload = result?.payload;
@@ -217,7 +221,8 @@ export function useQuickStartFollowup({
     };
 
     consumeRef.current = async (request) => {
-      const result = await postQuickStart(request);
+      const checkOnly = selectedModelTier !== QUICK_START_MODEL_TIER || !isModelTierReady();
+      const result = await postQuickStart(checkOnly ? { ...request, action: "check" } : request);
       const payload = result?.payload;
 
       if (!result || !isConsumeResponse(payload)) {
@@ -226,8 +231,8 @@ export function useQuickStartFollowup({
           stripQuickStartParam();
           return;
         }
-        // Network error, 429 or 503: nothing was consumed. The id stays in the
-        // address and the visitor can try again.
+        // A missing response does not prove whether the server consumed the id.
+        // Keep it for a retry, never send a prompt from an earlier response.
         offerRetry(request);
         return;
       }
@@ -236,6 +241,18 @@ export function useQuickStartFollowup({
         // Nothing was consumed; the id stays so a later visit can start it. The
         // message says what to do later, so it stays until the visitor closes it.
         toast.info(payload.message, { duration: Infinity, closeButton: true });
+        return;
+      }
+
+      if (payload.status === "ready") {
+        if (!checkOnly || !mountedRef.current || chatIdRef.current !== request.chatId) return;
+        if (payload.baseVersionId !== latestVersionIdRef.current) {
+          offerRetry(request);
+          return;
+        }
+        sentRef.current = false;
+        tierRequestsRef.current = 0;
+        setPendingSend({ request, prompt: null, baseVersionId: payload.baseVersionId, guide: null });
         return;
       }
 
@@ -269,9 +286,11 @@ export function useQuickStartFollowup({
     };
   });
 
-  // Phase 1: consume the pending start once.
+  // The trade is single-use. A reload during settings hydration must still
+  // have the id and an unconsumed start, not just an in-memory pendingSend.
+  // Readiness lives in a ref, so check it after every commit until ready.
   useEffect(() => {
-    if (consumeStartedRef.current) return;
+    if (consumeStartedRef.current || !isModelTierReady()) return;
     const quickStartId = hydrationQuickStartIdRef.current;
     const hydrationChatId = hydrationChatIdRef.current;
     if (
@@ -291,31 +310,22 @@ export function useQuickStartFollowup({
     }
     consumeStartedRef.current = true;
     void consumeRef.current({ id: quickStartId!, projectId: appProjectId!, chatId: chatId! });
-  }, [
-    isAuthenticated,
-    chatId,
-    appProjectId,
-    latestVersionId,
-    isStreaming,
-    templateId,
-    promptParam,
-  ]);
+  });
 
   // Phase 2: select the start's tier, then send in a later render. `sendMessage`
   // reads the tier from its own closure, so it must be the one built with it.
   // `isModelTierReady` is a ref-backed function whose changes do not show up
   // in any dependency, so this effect checks on every render while a send waits.
   // `sentRef` ends the wait for good: the stale `pendingSend` stays in state but
-  // is never sent. Only a retry the server answers with `started` clears
-  // `sentRef`, and it sets a new `pendingSend` in the same synchronous step.
+  // is never sent. A check has no prompt and cannot send or release a start.
   useEffect(() => {
     if (!pendingSend || sentRef.current) return;
     const { prompt, request, baseVersionId, guide } = pendingSend;
-    if (request.chatId !== chatId) {
+    if (request.chatId !== chatId || request.projectId !== appProjectId) {
       // The customer opened another chat before the send: hand the start back
       // quietly so a later visit to this chat can run it.
       sentRef.current = true;
-      void handBackRef.current(request, false);
+      if (prompt !== null) void handBackRef.current(request, false);
       return;
     }
     if (isStreaming) return;
@@ -326,7 +336,7 @@ export function useQuickStartFollowup({
       // server's `moved_on`. Nothing is sent and nothing is said; the server
       // refuses the release once that version is saved, so the start stays used.
       sentRef.current = true;
-      void handBackRef.current(request, false);
+      if (prompt !== null) void handBackRef.current(request, false);
       return;
     }
     if (!isModelTierReady()) return;
@@ -334,7 +344,8 @@ export function useQuickStartFollowup({
       if (tierRequestsRef.current >= MAX_TIER_REQUESTS) {
         // Something keeps changing the tier back: do not build on another tier.
         sentRef.current = true;
-        void handBackRef.current(request, true);
+        if (prompt === null) retryRef.current(request);
+        else void handBackRef.current(request, true);
         return;
       }
       tierRequestsRef.current += 1;
@@ -343,6 +354,10 @@ export function useQuickStartFollowup({
     }
 
     sentRef.current = true;
+    if (prompt === null) {
+      if (isAuthenticated && !templateId && !promptParam?.trim()) void consumeRef.current(request);
+      return;
+    }
     if (guide) showAlinaBuildGuide({ chatId: request.chatId, baseVersionId, guide });
     void sendMessage(prompt)
       .then((outcome) => {
