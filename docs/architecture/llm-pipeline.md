@@ -612,6 +612,13 @@ Kända begränsningar:
   omverifieringen som reparationsrutten startar, deploy-reparationen och
   `postchecks_unavailable` sätter inte heller något utslag. En sådan version
   debiteras som förut.
+- En betald autofix på plats på en godkänd version, eller en tredje, betald
+  reparation på en stoppad version, som grinden slutligt fäller debiteras ändå
+  (granskningens R2 på #2210): den godkända beställningen får inget utslag
+  (`recordQualityGateStop` i
+  [generation-billing.ts](../../src/lib/db/services/generation-billing.ts)), och
+  en betald reparation på en stoppad version avräknas på sin egen usage. Det
+  fanns före den här ändringen och tas i F07.
 - Misslyckas alla tre försöken att skriva utslaget (databasen nere i mer än
   någon sekund direkt efter att raden fälldes) loggas det och versionen
   debiteras som förut (fynd F5b). Ikappkörningen kan inte härleda utslaget ur
