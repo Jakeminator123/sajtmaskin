@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import type { KostnadsfriFunnelFact } from "@/lib/db/services/kostnadsfri-funnel-events";
+import type { KostnadsfriBuildVersion, KostnadsfriFunnelFact } from "@/lib/db/services/kostnadsfri-funnel-events";
 import {
   buildKostnadsfriFunnelDetail,
   funnelIndustryKey,
@@ -8,6 +8,7 @@ import {
   type FunnelDetailCohortMail,
 } from "./funnel-detail";
 import { quickThemeForIndustry } from "./quick-site-themes";
+import { kostnadsfriDetailPreviousStage } from "./step-funnel-contract";
 
 const A = "a".repeat(32);
 const B = "b".repeat(32);
@@ -65,14 +66,14 @@ describe("buildKostnadsfriFunnelDetail", () => {
       buildLogs: new Map([["chat-b", [{ at: at(10), success: true, durationMs: 1 }, { at: at(31), success: false, durationMs: 5 }]]]),
       pages: new Map(),
     });
-    expect(detail.stoppedAt).toMatchObject({ loaded: 1, buildStarted: 1, buildDone: 0 });
+    expect(detail.stoppedAt).toMatchObject({ loaded: 1, buildStarted: 1, versionSaved: 0, pageUsable: 0 });
     expect(detail.questions[0]).toMatchObject({ shown: 1, answered: 0, skipped: 0, leftHere: 1, medianMs: null });
     // B's success before its byggstart belongs to an earlier build and does not count.
     expect(detail.engagement).toMatchObject({
       visited: 2, revisited: 1, buildFailed: 1, medianBuildMs: null, medianToBuildClickMs: 15_000,
     });
     // B byggde utan att svara: frågesteget räknas bara när en fråga besvarades eller hoppades över.
-    expect(detail.overall.reached).toMatchObject({ accepted: 2, clicked: 2, loaded: 2, answered: 0, buildDone: 0 });
+    expect(detail.overall.reached).toMatchObject({ accepted: 2, clicked: 2, loaded: 2, answered: 0, versionSaved: 0, pageUsable: 0 });
     expect(detail.outsideCohortRows).toBe(1);
     expect(detail.byCampaign).toEqual([
       expect.objectContaining({ key: "flode:jocke-first-mail-v1:2026-12-01", label: "Flöde jocke-first-mail-v1:2026-12-01" }),
@@ -81,7 +82,7 @@ describe("buildKostnadsfriFunnelDetail", () => {
 
   // Kuben (2026-12-09): bygget kräver inga svar, och registreringsrutan öppnas
   // också efter ett misslyckat första bygge. De stegen räknas bara när de nåddes.
-  it("räknar frågorna och första bygget klart bara för den som själv nådde dem", () => {
+  it("räknar frågorna, sparad version och användbar sida bara för den som själv nådde dem", () => {
     const detail = buildKostnadsfriFunnelDetail({
       cohort: [mail(A, "bolag"), mail(B, "bolag2")],
       stepFirstAt: (id, step) => (id === A && (step === "bygge" || step === "byggstart") ? at(10) : undefined),
@@ -99,9 +100,71 @@ describe("buildKostnadsfriFunnelDetail", () => {
       pages: new Map(),
     });
     expect(detail.overall.reached).toMatchObject({
-      accepted: 2, loaded: 2, answered: 1, pressedBuild: 1, buildStarted: 1, buildDone: 0, registerOpened: 1, accountSaved: 0,
+      accepted: 2, loaded: 2, answered: 1, pressedBuild: 1, buildStarted: 1, versionSaved: 0, pageUsable: 0, registerOpened: 1, accountSaved: 0,
     });
-    expect(detail.stoppedAt).toMatchObject({ answered: 1, registerOpened: 1, buildDone: 0 });
+    expect(detail.stoppedAt).toMatchObject({ answered: 1, registerOpened: 1, versionSaved: 0, pageUsable: 0 });
+  });
+
+  // Kriterium B3 (2026-12-12): version sparad och sida användbar är skilda händelser,
+  // och importerad HTML (skissen, ett importerat repo, en återställd kopia) är inget AI-bygge.
+  describe("sparad version och användbar sida", () => {
+    const run = (versions: KostnadsfriBuildVersion[], firstBuildDone = false) => buildKostnadsfriFunnelDetail({
+      cohort: [mail(A, "bolag")],
+      stepFirstAt: (id, step) => (id === A && (step === "bygge" || step === "byggstart") ? at(10) : undefined),
+      facts: [fact(A, "bolag", "sidvisning", 1)],
+      available: true,
+      complete: true,
+      outcomes: new Map([[A, { startedAttributed: true, firstBuildDone, registerOpened: false, accountSaved: false, chatId: "chat-a" }]]),
+      buildLogs: new Map(),
+      buildVersions: new Map([["chat-a", versions]]),
+      pages: new Map(),
+    });
+    // Skissen är chattens första version och befordrad redan före byggstarten.
+    const draft: KostnadsfriBuildVersion = { at: at(5), editKind: "kostnadsfri_draft", messageId: "m-skiss", usable: true };
+
+    it("ger sparad men inte användbar när AI-versionen inte klarat granskningen", () => {
+      const detail = run([draft, { at: at(14), editKind: null, messageId: "m-1", usable: false }]);
+      expect(detail.overall.reached).toMatchObject({ buildStarted: 1, versionSaved: 1, pageUsable: 0 });
+      expect(detail.stoppedAt).toMatchObject({ versionSaved: 1, pageUsable: 0 });
+      expect(detail.engagement.buildVersionsAvailable).toBe(true);
+    });
+
+    it("ger både sparad och användbar när AI-versionen befordrats", () => {
+      const detail = run([draft, { at: at(14), editKind: null, messageId: "m-1", usable: true }]);
+      expect(detail.overall.reached).toMatchObject({ versionSaved: 1, pageUsable: 1 });
+      expect(detail.stoppedAt).toMatchObject({ versionSaved: 0, pageUsable: 1 });
+      expect(kostnadsfriDetailPreviousStage("pageUsable")).toBe("versionSaved");
+      expect(kostnadsfriDetailPreviousStage("versionSaved")).toBe("buildStarted");
+    });
+
+    it("räknar inte importerad HTML eller en filkopia utan meddelande som ett AI-bygge, inte ens befordrad efter starten", () => {
+      const detail = run([
+        draft,
+        { at: at(14), editKind: "restore", messageId: "m-2", usable: true },
+        { at: at(15), editKind: "imported_repo", messageId: "m-3", usable: true },
+        { at: at(16), editKind: "quick_edit", messageId: null, usable: true },
+        // Integrationsbyggets rena filkopia (finalize-design): ingen edit_kind, men inget meddelande, alltså ingen AI.
+        { at: at(17), editKind: null, messageId: null, usable: true },
+      ]);
+      expect(detail.overall.reached).toMatchObject({ buildStarted: 1, versionSaved: 0, pageUsable: 0 });
+      expect(detail.stoppedAt).toMatchObject({ buildStarted: 1 });
+    });
+
+    it("räknar en godkänd gratisändring som användbar sida också när versionerna inte kunde läsas", () => {
+      const detail = buildKostnadsfriFunnelDetail({
+        cohort: [mail(A, "bolag")],
+        stepFirstAt: (id, step) => (id === A && step === "byggstart" ? at(10) : undefined),
+        facts: [],
+        available: true,
+        complete: true,
+        outcomes: new Map([[A, { startedAttributed: true, firstBuildDone: true, registerOpened: false, accountSaved: false, chatId: "chat-a" }]]),
+        buildLogs: null,
+        buildVersions: null,
+        pages: new Map(),
+      });
+      expect(detail.overall.reached).toMatchObject({ versionSaved: 1, pageUsable: 1 });
+      expect(detail.engagement.buildVersionsAvailable).toBe(false);
+    });
   });
 
   // Kuben (2026-12-09): bygget får startas med frågor obesvarade, då väljer Alina.

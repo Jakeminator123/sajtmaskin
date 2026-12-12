@@ -189,8 +189,8 @@ describe("KostnadsfriFunnelDetailSection", () => {
     return {
       available: true,
       complete: true,
-      overall: { key: "all", label: "Alla", reached: stages([40, 30, 20, 15, 10, 8, 5, 3, 1]) },
-      stoppedAt: stages([10, 10, 5, 5, 2, 3, 2, 2, 1]),
+      overall: { key: "all", label: "Alla", reached: stages([40, 30, 20, 15, 10, 8, 5, 4, 3, 1]) },
+      stoppedAt: stages([10, 10, 5, 5, 2, 3, 1, 1, 2, 1]),
       questions: [
         { position: 1, shown: 18, answered: 12, skipped: 2, leftHere: 4, medianMs: 7_400 },
         { position: 2, shown: 14, answered: 9, skipped: 3, leftHere: 2, medianMs: 95_000 },
@@ -199,13 +199,13 @@ describe("KostnadsfriFunnelDetailSection", () => {
       engagement: {
         visited: 20, revisited: 6, medianPageMs: 125_000, medianToBuildClickMs: 61_000, voicePlayed: 11, voiceOff: 2,
         voiceFailed: 1, peeked: 3, buildClickFailed: 0, builderVisited: 8, medianBuilderMs: 3_600_000,
-        buildFailed: 1, medianBuildMs: 42_000, buildLogAvailable: true,
+        buildFailed: 1, medianBuildMs: 42_000, buildLogAvailable: true, buildVersionsAvailable: true,
       },
       ctas: Object.fromEntries(KOSTNADSFRI_DETAIL_CTAS.map((cta) => [cta, cta === "cta-titta-forst" ? 2 : 0])) as
         KostnadsfriFunnelDetail["ctas"],
       byCampaign: [
-        { key: "kampanj:Direktlänken", label: "Direktlänken", reached: stages([30, 24, 16, 12, 8, 6, 4, 2, 1]) },
-        { key: "flode:x", label: "Flöde x", reached: stages([10, 6, 4, 3, 2, 2, 1, 1, 0]) },
+        { key: "kampanj:Direktlänken", label: "Direktlänken", reached: stages([30, 24, 16, 12, 8, 6, 4, 3, 2, 1]) },
+        { key: "flode:x", label: "Flöde x", reached: stages([10, 6, 4, 3, 2, 2, 1, 1, 1, 0]) },
       ],
       byIndustry: [{ key: "okand", label: "Okänd bransch", reached: stages([40]) }],
       byDay: [{ key: "2026-12-07", label: "2026-12-07", reached: stages([40]) }],
@@ -221,10 +221,14 @@ describe("KostnadsfriFunnelDetailSection", () => {
     expect(cells(table, "Accepterade första mejl")).toEqual(["Accepterade första mejl", "40", "—", "—", "10"]);
     expect(cells(table, "Klickade på länken")).toEqual(["Klickade på länken", "30", "75 %", "75 %", "10"]);
     expect(cells(table, "Förslaget laddades")).toEqual(["Förslaget laddades", "20", "67 %", "50 %", "5"]);
-    // Frågan och första bygget klart krävs inte för nästa steg: stegen efter jämförs med närmaste steg som krävs.
+    // Frågan, sparad version och användbar sida krävs inte för nästa steg: stegen efter jämförs med närmaste steg som krävs.
     expect(cells(table, "Svarade på eller hoppade över en fråga"))
       .toEqual(["Svarade på eller hoppade över en fråga", "15", "75 %", "38 %", "5"]);
     expect(cells(table, "Tryckte på Bygg vår sajt")).toEqual(["Tryckte på Bygg vår sajt", "10", "50 %", "25 %", "2"]);
+    // Kriterium B3: sparad version och användbar sida är två steg; den användbara jämförs med den sparade.
+    expect(cells(table, "Bygget sparade en version")).toEqual(["Bygget sparade en version", "5", "63 %", "13 %", "1"]);
+    expect(cells(table, "Sidan går att använda (godkänd)"))
+      .toEqual(["Sidan går att använda (godkänd)", "4", "80 %", "10 %", "1"]);
     expect(cells(table, "Tryckte på Ladda ner, GitHub eller Publicera"))
       .toEqual(["Tryckte på Ladda ner, GitHub eller Publicera", "3", "38 %", "8 %", "2"]);
     expect(cells(table, "Registrerade sig (kontot sparat)"))
@@ -256,7 +260,7 @@ describe("KostnadsfriFunnelDetailSection", () => {
     expect(cells(screen.getByRole("table", { name: "Knapptryck" }), "Titta på utkastet först")[1]).toBe("2");
     const campaigns = screen.getByRole("table", { name: "Per kampanj" });
     expect(cells(campaigns, "Flöde x")).toEqual(["Flöde x", "10", "6 (60 %)", "4 (40 %)", "3 (30 %)", "2 (20 %)",
-      "2 (20 %)", "1 (10 %)", "1 (10 %)", "0 (0 %)"]);
+      "2 (20 %)", "1 (10 %)", "1 (10 %)", "1 (10 %)", "0 (0 %)"]);
     expect(screen.getByRole("table", { name: "Per bransch" })).toBeTruthy();
     expect(screen.getByText(/produktion 31, preview 2, utveckling 0/)).toBeTruthy();
   });
