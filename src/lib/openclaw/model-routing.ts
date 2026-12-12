@@ -89,8 +89,8 @@ const FAST_BALANCED_REASONS: ReadonlySet<string> = new Set(["manifest_context"])
  * #2109 F1). Allowed on the light lane and on a balanced turn that only
  * carries the file manifest, which is every short question in a chat with a
  * version. Never on the strong lane (build, change with powers, repair,
- * review, bug hunt, debug, pasted code, «read the code»), on Alina's own
- * profile, while routing is off, when code rides along (the page's excerpt on
+ * review, bug hunt, debug, pasted code, «read the code»), on the voice track
+ * (the chat route never sends a voice turn on Fast), while routing is off, when code rides along (the page's excerpt on
  * `light_context`, or the whole code: a small site's code is attached
  * automatically), on a round with a lookup (files, web, register, domain,
  * block source) or on a turn with an attachment, with or without powers
@@ -103,6 +103,42 @@ export function openClawRouteAllowsFast(
 ): boolean {
   if (turn.fullCode || turn.lookup || turn.attachment) return false;
   return route.lane === "fast" || (route.lane === "balanced" && FAST_BALANCED_REASONS.has(route.reason));
+}
+
+const LANE_RANK: Readonly<Record<OpenClawModelLane, number>> = { fast: 0, balanced: 1, strong: 2 };
+
+/**
+ * Röstspåret i byggaren (`alinaVoice`). Ägarbeslut 2026-12-12: frågor om
+ * problem och kod får den dyra modellen, vardagligt tal ska gå snabbt.
+ * `chatRoute` är textchattens spår för samma tur och är golvet: rösten hamnar
+ * aldrig lägre, utom småprat. I den ordningen:
+ *
+ * 1. textchattens starka spår, eller ett problem (problemord eller öppna fynd,
+ *    `turn.problem`): Alinas egen profil `alina-init`, som har
+ *    byggvägledningen och samtalsminnet;
+ * 2. småprat (hälsning, tack, medhåll, beröm, `turn.smallTalk`) utan kod,
+ *    uppslag eller bilaga (`openClawRouteAllowsFast`): snabbspåret;
+ * 3. allt annat: textchattens spår, men minst mellanspåret, så en fråga som
+ *    inte är småprat aldrig går snabbt.
+ *
+ * Klassningen (`turn.problem`, `turn.smallTalk`) görs i
+ * `resolveAlinaVoiceChatRoute`. Personan och talformatet kommer från appens
+ * systemprompt i varje tur, så Alina låter likadant på alla spår.
+ */
+export function resolveAlinaVoiceRoute(
+  chatRoute: OpenClawModelRoute,
+  turn: { fullCode: boolean; lookup: boolean; attachment: boolean; problem: boolean; smallTalk: boolean },
+): OpenClawModelRoute {
+  if (chatRoute.lane === "strong") return { ...ALINA_INIT_ROUTE, reason: chatRoute.reason };
+  if (turn.problem) return { ...ALINA_INIT_ROUTE, reason: "voice_problem" };
+  if (turn.smallTalk && openClawRouteAllowsFast(chatRoute, turn)) return route("fast", "voice_small_talk");
+  if (LANE_RANK[chatRoute.lane] < LANE_RANK.balanced) return route("balanced", "voice_not_small_talk");
+  return chatRoute;
+}
+
+/** Spårens ordning, lägst först (för röstspårets golv och dess test). */
+export function openClawLaneRank(lane: OpenClawModelLane): number {
+  return LANE_RANK[lane];
 }
 
 let warnedUnknownRoutingFlag = false;

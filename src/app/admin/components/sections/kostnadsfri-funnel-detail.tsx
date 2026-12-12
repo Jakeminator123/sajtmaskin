@@ -37,7 +37,8 @@ const STAGE_LABEL: Record<KostnadsfriDetailStage, string> = {
   answered: "Svarade på eller hoppade över en fråga",
   pressedBuild: "Tryckte på Bygg vår sajt",
   buildStarted: "Bygget startade",
-  buildDone: "Första bygget klart",
+  versionSaved: "Bygget sparade en version",
+  pageUsable: "Sidan går att använda (godkänd)",
   registerOpened: "Tryckte på Ladda ner, GitHub eller Publicera",
   accountSaved: "Registrerade sig (kontot sparat)",
 };
@@ -50,7 +51,8 @@ const STAGE_SHORT: Record<KostnadsfriDetailStage, string> = {
   answered: "Fråga",
   pressedBuild: "Bygg",
   buildStarted: "Start",
-  buildDone: "Klart",
+  versionSaved: "Sparad",
+  pageUsable: "Användbar",
   registerOpened: "Åtgärd",
   accountSaved: "Konto",
 };
@@ -334,10 +336,18 @@ export function KostnadsfriFunnelDetailSection({ detail }: { detail: Kostnadsfri
       <div className="text-muted-foreground space-y-1 text-sm">
         <p>
           Ett steg räknas som nått när mottagaren nått det eller ett senare steg. Undantagen är
-          frågan och första bygget klart: bygget kräver inga svar, och knapparna Ladda ner, GitHub
-          och Publicera finns också efter ett misslyckat bygge. De räknas bara när mottagaren nådde
-          dem, och «av steget före» jämförs då med närmaste steg som krävs. Stannade här är det sista
-          steget mottagaren nådde. Procenten i uppdelningarna räknas mot radens egna mejl.
+          frågan, sparad version och användbar sida: bygget kräver inga svar, och knapparna Ladda
+          ner, GitHub och Publicera finns också efter ett misslyckat bygge. De räknas bara när
+          mottagaren nådde dem, och «av steget före» jämförs då med närmaste steg som krävs (för
+          användbar sida: sparad version). Stannade här är det sista steget mottagaren nådde.
+          Procenten i uppdelningarna räknas mot radens egna mejl.
+        </p>
+        <p>
+          Sparad version är en version som AI-bygget gjorde efter byggstarten; sidan går att använda
+          när en sådan version klarade granskningen och befordrades. Skissen och annan importerad
+          HTML räknas aldrig.
+          {!engagement.buildVersionsAvailable &&
+            " Byggarens versioner kunde inte läsas: de två stegen bygger nu bara på genereringsloggen och godkända ändringar och är en undre gräns."}
         </p>
         <p>
           Klickade på länken räknar även länkskannrar. Förslaget laddades kräver att sidan körde i en

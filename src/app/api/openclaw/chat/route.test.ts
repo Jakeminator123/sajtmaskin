@@ -692,6 +692,7 @@ describe("POST /api/openclaw/chat dispatch receipt", () => {
   it.each([true, false])("adds hosted voice only for a lab administrator (admin=%s)", async ok => {
     mocks.studio.mockReturnValueOnce({ origin: "https://studio.example" });
     mocks.admin.mockResolvedValueOnce(ok ? { ok, user: { id: "owner-1", name: "Eva" } } : { ok, response: new Response(null, { status: 403 }) });
+    mocks.modelRoute.mockReturnValueOnce({ lane: "strong", agentId: "sajtagenten", model: "openclaw:sajtagenten", reason: "review" });
     const response = await POST(request(JSON.stringify({ messages: [{ role: "user", content: "hej" }], alinaVoice: true })));
     expect(response.headers.has("x-alina-lane")).toBe(ok);
     if (ok) {
@@ -727,6 +728,8 @@ describe("POST /api/openclaw/chat dispatch receipt", () => {
     mocks.studio.mockReturnValue(true);
     mocks.admin.mockResolvedValue({ ok: true, user: { id: "owner-1", name: "Eva", email: "private@example.test" } });
     mocks.routingIntent.mockReturnValueOnce("greeting");
+    // The conversation key goes with `alina-init`, the voice track's strong lane.
+    mocks.modelRoute.mockReturnValueOnce({ lane: "strong", agentId: "sajtagenten", model: "openclaw:sajtagenten", reason: "review" });
     mocks.lookupChat.mockResolvedValueOnce({ id: "chat-1", project_id: "p1", orchestration_snapshot: { briefSummary: { brandName: "Ateljén" } } });
     mocks.lookupProject.mockResolvedValueOnce({ name: "Kunduppdrag" });
     const response = await POST(request(JSON.stringify({ messages: [{ role: "user", content: "Hej" }], alinaVoice: true, context: { chatId: "chat-1" } })));
@@ -866,6 +869,8 @@ it("visar deklarerade tabellfält från Alinas ägarverifierade byggarversion", 
   mocks.lookupChat.mockResolvedValue({ id: "chat", project_id: "project" });
   mocks.lookupProject.mockResolvedValueOnce({ name: "Ateljén" });
   mocks.routingIntent.mockReturnValueOnce("question");
+  // The version-bound conversation key goes with `alina-init` (the voice track's strong lane).
+  mocks.modelRoute.mockReturnValueOnce({ lane: "strong", agentId: "sajtagenten", model: "openclaw:sajtagenten", reason: "full_context" });
   mocks.validateMessages.mockReturnValueOnce({ ok: true, messages });
   mocks.latestVersion.mockResolvedValueOnce({
     chat: { id: "chat", project_id: "project" },
@@ -1248,5 +1253,182 @@ describe("Alinas kostnadsskydd (H04, ägarbeslut 2026-12-06)", () => {
       usage: undefined,
       meta: expect.objectContaining({ lane: "fast", usageReported: false, streamEnd: "closed" }),
     }));
+  });
+});
+
+// Ägarbeslut 2026-12-12: röstspåret väljer spår per tur. Tunga frågor om
+// problem och kod på `alina-init`, vardagligt tal på de lätta spåren.
+describe("voice track lane per turn (2026-12-12)", () => {
+  const FAST = { lane: "fast", agentId: "sajtagenten-fast", model: "openclaw:sajtagenten-fast", reason: "greeting" };
+  const BALANCED = { lane: "balanced", agentId: "sajtagenten-balanced", model: "openclaw:sajtagenten-balanced", reason: "manifest_context" };
+  const STRONG = { lane: "strong", agentId: "sajtagenten", model: "openclaw:sajtagenten", reason: "review" };
+
+  beforeEach(() => {
+    mocks.studio.mockReturnValue(true);
+    mocks.admin.mockResolvedValue({ ok: true, user: { id: "owner-1", name: "Eva" } });
+    mocks.lookupChat.mockResolvedValue({ id: "chat-1", project_id: "p1" });
+    mocks.lookupProject.mockResolvedValue({ name: "Kunduppdrag" });
+    mocks.config.modelRoutingEnabled = true;
+    // The gateway answers on the route it was given.
+    mocks.gateway.mockImplementation(async (params: { route: unknown }) => ({
+      response: new Response('data: {"choices":[{"delta":{"content":"Hej"}}]}\n\n'),
+      route: params.route,
+    }));
+  });
+  afterEach(() => {
+    mocks.config.modelRoutingEnabled = false;
+    mocks.studio.mockReset();
+    mocks.admin.mockReset();
+    mocks.gateway.mockReset();
+    // A queued route from a red test must not leak into the next one.
+    mocks.modelRoute.mockReset();
+    mocks.modelRoute.mockImplementation(() => ({ lane: "primary", model: "test" }));
+  });
+
+  async function voiceTurn(content: string, extra: Record<string, unknown> = {}) {
+    mocks.validateMessages.mockReturnValueOnce({ ok: true, messages: [{ role: "user", content }] });
+    const response = await POST(request(JSON.stringify({
+      messages: [{ role: "user", content }], alinaVoice: true, context: { chatId: "chat-1" }, ...extra,
+    })));
+    await response.text();
+    expect(mocks.gateway).toHaveBeenCalledOnce();
+    return { response, sent: mocks.gateway.mock.calls[0][0], meta: vi.mocked(recordLlmUsage).mock.calls[0]?.[0]?.meta };
+  }
+
+  it("answers a greeting on the fast lane without the conversation key", async () => {
+    mocks.modelRoute.mockReturnValueOnce(FAST);
+    const { response, sent, meta } = await voiceTurn("Hej Alina!");
+    expect(sent.route).toMatchObject({ lane: "fast", agentId: "sajtagenten-fast" });
+    expect(sent.body).not.toHaveProperty("user");
+    expect(sent.fastMode).toBe(false);
+    expect(response.headers.get("x-alina-lane")).toBe("fast");
+    expect(JSON.stringify(sent.body.messages)).toContain("[ALINA-TAL]");
+    expect(meta).toMatchObject({ voice: true, lane: "fast", agentId: "sajtagenten-fast", routeReason: "voice_small_talk" });
+    expect(meta).not.toHaveProperty("conversationId");
+  });
+
+  it("sends a debugging or code question to alina-init with the conversation key", async () => {
+    mocks.modelRoute.mockReturnValueOnce(STRONG);
+    const { response, sent, meta } = await voiceTurn("Sidan kraschar, felsök koden");
+    expect(sent.route).toMatchObject({ lane: "strong", agentId: "alina-init", model: "openclaw:alina-init", reason: "review" });
+    expect(sent.body.user).toMatch(/^alina-[a-f0-9]{64}$/);
+    expect(response.headers.get("x-alina-lane")).toBe("strong");
+    expect(meta).toMatchObject({ voice: true, lane: "strong", agentId: "alina-init", conversationId: sent.body.user });
+  });
+
+  it("moves small talk with only the file list to the fast lane, and keeps the whole code on balanced", async () => {
+    mocks.modelRoute.mockReturnValueOnce(BALANCED);
+    mocks.buildContext.mockResolvedValueOnce({ content: "Byggarkontext", codeContextMode: "manifest" });
+    const short = await voiceTurn("Tack, vad bra!");
+    expect(short.sent.route).toMatchObject({ lane: "fast", agentId: "sajtagenten-fast", reason: "voice_small_talk" });
+
+    mocks.gateway.mockClear();
+    vi.mocked(recordLlmUsage).mockClear();
+    mocks.modelRoute.mockReturnValueOnce(BALANCED);
+    mocks.buildContext.mockResolvedValueOnce({ content: "Byggarkontext", codeContextMode: "manifest", fullCode: "small_site" });
+    const withCode = await voiceTurn("Vad står det i sidfoten?");
+    expect(withCode.sent.route).toMatchObject({ lane: "balanced", agentId: "sajtagenten-balanced" });
+  });
+
+  it("keeps a question about the version's declared tables off the fast lane", async () => {
+    mocks.modelRoute.mockReturnValueOnce(BALANCED);
+    mocks.buildContext.mockResolvedValueOnce({ content: "Byggarkontext", codeContextMode: "manifest" });
+    mocks.latestVersion.mockResolvedValueOnce({
+      chat: { id: "chat-1", project_id: "p1" },
+      version: { id: "v1", files_revision: "rev-1", chat_id: "chat-1", version_number: 1, files_json: "[]" },
+    });
+    const { sent } = await voiceTurn("Vilka databastabeller finns?");
+    expect(sent.route).toMatchObject({ lane: "balanced", agentId: "sajtagenten-balanced" });
+  });
+
+  it("falls back to alina-init with the conversation key when the gateway lacks the light lane", async () => {
+    mocks.modelRoute.mockReturnValueOnce(FAST);
+    mocks.gateway.mockImplementationOnce(async (params: { fallback: { route: unknown } }) => ({
+      response: new Response('data: {"choices":[{"delta":{"content":"Hej"}}]}\n\n'),
+      route: params.fallback.route,
+    }));
+    const { response, sent, meta } = await voiceTurn("Hej!");
+    expect(sent.fallback.route).toMatchObject({ agentId: "alina-init" });
+    // The header names the lane that answers, so the client shows its wait cue.
+    expect(response.headers.get("x-alina-lane")).toBe("strong");
+    expect(sent.fallback.body.user).toMatch(/^alina-[a-f0-9]{64}$/);
+    expect(meta).toMatchObject({ voice: true, lane: "strong", agentId: "alina-init", conversationId: sent.fallback.body.user });
+  });
+
+  // Granskningen av #2220: en fråga om ett problem går till alina-init även
+  // när textchatten ger mellanspåret, och öppna fynd gör detsamma.
+  it.each(["Varför är sidan tom?", "Knappen gör ingenting", "Varför får jag 404?"])(
+    "sends the problem question «%s» to alina-init",
+    async (content) => {
+      mocks.modelRoute.mockReturnValueOnce(BALANCED);
+      const { sent, response } = await voiceTurn(content);
+      expect(sent.route).toMatchObject({ agentId: "alina-init", reason: "voice_problem" });
+      expect(sent.body.user).toMatch(/^alina-[a-f0-9]{64}$/);
+      expect(response.headers.get("x-alina-lane")).toBe("strong");
+    },
+  );
+
+  it("sends an ordinary question to alina-init while the version has open findings, but not small talk", async () => {
+    vi.mocked(buildOpenClawReviewContext).mockResolvedValue({ findings: "[BUGGFYND] build failed" } as never);
+    mocks.latestVersion.mockResolvedValue({
+      chat: { id: "chat-1", project_id: "p1" },
+      version: { id: "v1", files_revision: "rev-1", chat_id: "chat-1", version_number: 1, files_json: "[]" },
+    });
+    try {
+      mocks.modelRoute.mockReturnValueOnce(BALANCED);
+      const question = await voiceTurn("Vad tycker du om färgerna?");
+      expect(question.sent.route).toMatchObject({ agentId: "alina-init", reason: "voice_problem" });
+
+      mocks.gateway.mockClear();
+      vi.mocked(recordLlmUsage).mockClear();
+      mocks.modelRoute.mockReturnValueOnce(BALANCED);
+      const thanks = await voiceTurn("Tack!");
+      expect(thanks.sent.route).toMatchObject({ agentId: "sajtagenten-fast", reason: "voice_small_talk" });
+    } finally {
+      vi.mocked(buildOpenClawReviewContext).mockReset();
+      mocks.latestVersion.mockResolvedValue(null);
+    }
+  });
+
+  it("reads Alina's question from the history: a yes after it is not small talk", async () => {
+    const history = [
+      { role: "user", content: "Kan rubriken vara större?" },
+      { role: "assistant", content: "Det går. Ska jag lägga upp det som ett förslag?" },
+      { role: "user", content: "Japp" },
+    ];
+    mocks.modelRoute.mockReturnValueOnce(BALANCED);
+    mocks.validateMessages.mockReturnValueOnce({ ok: true, messages: history });
+    const answered = await POST(request(JSON.stringify({ messages: history, alinaVoice: true, context: { chatId: "chat-1" } })));
+    await answered.text();
+    expect(mocks.gateway.mock.calls[0][0].route).toMatchObject({ lane: "balanced", agentId: "sajtagenten-balanced" });
+
+    mocks.gateway.mockClear();
+    mocks.modelRoute.mockReturnValueOnce(BALANCED);
+    const { sent } = await voiceTurn("Japp");
+    expect(sent.route).toMatchObject({ lane: "fast", reason: "voice_small_talk" });
+  });
+
+  it("keeps every voice turn on alina-init while routing is off", async () => {
+    mocks.config.modelRoutingEnabled = false;
+    const { sent } = await voiceTurn("Hej!");
+    expect(sent.route).toMatchObject({ agentId: "alina-init", reason: "routing_disabled" });
+  });
+
+  it("never sends a voice turn on paid Fast", async () => {
+    mocks.modelRoute.mockReturnValueOnce(FAST);
+    const { sent } = await voiceTurn("Hej!", { fastMode: true });
+    expect(sent.route.agentId).toBe("sajtagenten-fast");
+    expect(sent.fastMode).toBe(false);
+  });
+
+  it("leaves the text chat on its own route, without a voice fallback or voice mark", async () => {
+    mocks.modelRoute.mockReturnValueOnce(STRONG);
+    const response = await POST(request(JSON.stringify({ messages: [{ role: "user", content: "Felsök koden" }], context: { chatId: "chat-1" } })));
+    await response.text();
+    const sent = mocks.gateway.mock.calls[0][0];
+    expect(sent.route).toMatchObject({ agentId: "sajtagenten", reason: "review" });
+    expect(sent).not.toHaveProperty("fallback");
+    expect(sent.body).not.toHaveProperty("user");
+    expect(vi.mocked(recordLlmUsage).mock.calls[0][0].meta).not.toHaveProperty("voice");
   });
 });

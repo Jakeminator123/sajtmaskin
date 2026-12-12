@@ -740,7 +740,8 @@ distinkta mejl-id i kohorten som nått steget. Verifierade mejl-id utanför
 kohorten och inbjudningar med rader utan mejlkoppling (räknade per inbjudan,
 inte per rad som i `unlinked`) redovisas separat. Första bygget klart och
 Ändrade igen läses från `quickBuilder.completedEdits` (minst 1 respektive 2) för
-den inbjudan vars byggprojekt är kopplat till just det mejlet. Sparade kontot
+den inbjudan vars byggprojekt är kopplat till just det mejlet; det är en
+godkänd, befordrad AI-version, så skissen räknas aldrig. Sparade kontot
 räknas med samma koppling och `users.provider = kostnadsfri_claimed`. Saknas
 bygguppgifter för ett mejl är byggstegen och Sparade kontot en undre gräns.
 Byggstegen och Sparade kontot kräver dessutom mejlets `byggstart`-rad, så
@@ -818,20 +819,39 @@ stegen: accepterat mejl, samma slug, rad skriven efter `smtp_accepted_at`.
 Adminens stegtratt (`GET /api/admin/kostnadsfri`, `stepFunnel.detail`) visar för
 samma kohort:
 
-- steg till steg: accepterat, klick, laddat, fråga, Bygg vår sajt, byggstart, första bygget klart, tryckte på Ladda ner, GitHub eller Publicera (registreringsrutans `visad`) och sparat konto, med andel av steget före och av accepterade;
+- steg till steg: accepterat, klick, laddat, fråga, Bygg vår sajt, byggstart, bygget sparade en version, sidan går att använda, tryckte på Ladda ner, GitHub eller Publicera (registreringsrutans `visad`) och sparat konto, med andel av steget före och av accepterade;
 - var mottagarna stannade (sista nådda steget);
 - frågorna: visad, besvarad, hoppad över, lämnade här och median tid till svar. I kuben räknas en fråga som visad när dess sida är i bild: alla frågor på en gång från 640 px (brytpunkten avgör, inte nätets mätta bredd), den sida som bläddrats fram på mobil. Tiden till svar räknas därifrån, så den andra och tredje frågans tid på en bred skärm innehåller tiden för frågorna före. Ett ändrat svar skriver inget nytt utfall, och den som tryckte på byggknappen med en fråga obesvarad räknas inte som att den lämnade frågan;
 - engagemang: synlig tid, återbesök (minst 30 minuter efter första besöket), röst, byggaren, misslyckade byggen och byggtid;
 - knapptryck och samma tratt per kampanj, bransch och dag.
 
 Ett steg räknas som nått när mottagaren nått det eller ett senare steg. Undantagen
-är fråga och första bygget klart (`KOSTNADSFRI_DETAIL_DIRECT_STAGES`): sedan kuben
-kräver bygget inga svar, och registreringsrutan öppnas också efter ett misslyckat
-bygge, så de räknas bara när mottagaren nådde dem och jämförs med närmaste steg
-som krävs. Första bygget klart räknas när genereringsloggen (`engine_generation_logs`) har en
-lyckad körning efter mejlets `byggstart` för byggarchatten, eller när
-`completedEdits` är minst 1. Kunde trattloggen inte läsas är
-`detail.available=false` och stegtratten visas som förut.
+är fråga, sparad version och användbar sida (`KOSTNADSFRI_DETAIL_DIRECT_STAGES`):
+sedan kuben kräver bygget inga svar, och registreringsrutan öppnas också efter ett
+misslyckat bygge, så de räknas bara när mottagaren nådde dem och jämförs med
+närmaste steg som krävs; användbar sida jämförs med sparad version.
+
+Livscykelns händelser är skilda (kriterium B3, 2026-12-12): skiss skapad
+(förslaget från `quickPreview`; i byggaren sparas den som grundversion vid
+`bygge`), frågor besvarade (`fragaN-*`), init startat (`byggstart`), version
+sparad och sida användbar. Förut var de två sista ett
+steg, «första bygget klart» (`buildDone`), som blandade dem. Bara en version utan
+`edit_kind` och med `message_id` i byggarchatten räknas som AI-bygge
+(`isAiGeneratedVersion` i `src/lib/kostnadsfri/draft-version.ts`, samma regel
+som `add-generation-billing.sql`); skissen (`kostnadsfri_draft`), ett
+importerat repo (`imported_repo`), en snabbändring (`quick_edit`), en
+återställd kopia (`restore`) och integrationsbyggets rena filkopia (utan
+meddelande, `finalize-design`) räknas aldrig.
+
+| Steg (`detail.overall.reached`) | Räknas när |
+|---|---|
+| `versionSaved` | Byggarchatten har en AI-version skapad när eller efter mejlets `byggstart`, eller genereringsloggen (`engine_generation_logs`) har en lyckad körning efter starten (den skrivs först när versionen är sparad), eller sidan är användbar. |
+| `pageUsable` | En sådan AI-version klarade granskningen och befordrades (`release_state = 'promoted'`), eller `completedEdits` är minst 1. |
+
+Kunde byggarchattens versioner inte läsas är
+`detail.engagement.buildVersionsAvailable=false` och de två stegen vilar bara på
+genereringsloggen och `completedEdits` (en undre gräns). Kunde trattloggen inte
+läsas är `detail.available=false` och stegtratten visas som förut.
 
 `stepFunnel.registration` visar registreringens steg per åtgärd (rutan öppnades,
 registrerade sig, åtgärden fortsatte), räknade som distinkta kampanjkonton, dels
@@ -989,6 +1009,18 @@ eller `failed`. `completedAt` finns bara för `succeeded`; `siteId` är projekte
 interna id. Saknat eller ogiltigt generationsfält degraderas till `unknown`
 utan att utskicksraden underkänns. `started` betyder fortfarande att en
 prompt-handoff skapades, inte att en sajt genererades.
+
+`succeeded` betyder att en AI-generering sparade en version. Importerad HTML
+räknas inte (kriterium B3, 2026-12-12): är inbjudans bundna grundversion
+importerad, som snabbspårets skiss (`kostnadsfri_draft`) eller ett importerat
+repo (`imported_repo`), är läget `succeeded` först när chatten har en
+AI-genererad version (utan `edit_kind` och med `message_id`; integrationsbyggets
+rena filkopia räknas inte), och `completedAt` är den versionens tid. Utan en
+sådan version är läget `failed` när chattens senaste genereringslogg
+misslyckades, `in-progress` när en kundtur (`role = 'user'`) har nått chatten och annars
+`not-started`. Förut gav en importerad grundversion `succeeded` med
+aktiveringens tid. Fältets form och värden är desamma; att grundversionen finns
+står i `quickBuilder.activated`.
 
 ## Säker korrelation
 

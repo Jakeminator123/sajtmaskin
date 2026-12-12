@@ -31,7 +31,11 @@ import {
 } from "@/lib/openclaw/server-context";
 import { KOSTNADSFRI_DRAFT_EDIT_KIND } from "@/lib/kostnadsfri/draft-version";
 import { compactOpenClawReadHistory } from "@/lib/openclaw/read-files";
-import { resolveOpenClawChatModelRoute } from "@/lib/openclaw/chat-model-route";
+import {
+  alinaAskedBeforeLatestCustomerTurn,
+  resolveAlinaVoiceChatRoute,
+  resolveOpenClawChatModelRoute,
+} from "@/lib/openclaw/chat-model-route";
 import { buildOpenClawReviewContext } from "@/lib/openclaw/review-context";
 import { buildOpenClawPreviewLogBlock } from "@/lib/openclaw/preview-log-context";
 import { postOpenClawChatCompletion } from "@/lib/openclaw/gateway-client";
@@ -772,28 +776,45 @@ export async function POST(req: NextRequest) {
 
     // H23 (owner decision 2026-12-07): the strong lane for turns that will
     // probably change the site or need a deep look, not for powers alone.
-    const modelRoute = labVoice
-      ? ALINA_INIT_ROUTE
-      : resolveOpenClawChatModelRoute({
-          enabled: OPENCLAW.modelRoutingEnabled,
-          guest,
-          messages: clientMessages,
-          codeContextMode,
-          debug,
-          canAct: powers.any,
-          armedAutonomy: powers.armedAutonomy,
-          buildConsent: body.buildConsent === true,
-          repairOnly: body.repairOnly === true,
-          hasAttachment: Boolean(carriedImages),
-        });
-    // Fast only for questions and small talk (`openClawRouteAllowsFast`): heavy
-    // turns, code in the context, lookups and attachments run on the standard
-    // tier the gateway's config pins, on the same route and model.
-    const fastMode = fastRequested && openClawRouteAllowsFast(modelRoute, {
+    const chatRouteInput = {
+      enabled: OPENCLAW.modelRoutingEnabled,
+      guest,
+      messages: clientMessages,
+      codeContextMode,
+      debug,
+      canAct: powers.any,
+      armedAutonomy: powers.armedAutonomy,
+      buildConsent: body.buildConsent === true,
+      repairOnly: body.repairOnly === true,
+      hasAttachment: Boolean(carriedImages),
+    };
+    const turnLoad = {
       fullCode: fullCode !== null,
       lookup: hasOpenClawLookupSinceCustomerTurn(clientMessages),
       attachment: Boolean(carriedImages),
-    });
+    };
+    // Voice track (owner decision 2026-12-12): questions about problems and
+    // code on `alina-init`, small talk on the fast lane, never below the text
+    // chat's lane otherwise. The version's declared tables (voice facts) count
+    // as code in the context.
+    const voiceLoad = { ...turnLoad, fullCode: turnLoad.fullCode || contextSignals?.voiceFacts?.keyword === true };
+    const modelRoute = labVoice
+      ? resolveAlinaVoiceChatRoute({
+          ...chatRouteInput,
+          load: voiceLoad,
+          hasOpenFindings: contextSignals?.hasOpenFindings === true,
+          // A yes to Alina's question is a confirmation, not small talk.
+          afterAlinaQuestion: alinaAskedBeforeLatestCustomerTurn(clientMessages),
+        })
+      : resolveOpenClawChatModelRoute(chatRouteInput);
+    // Only `alina-init` keeps the voice conversation on the gateway (its `user`
+    // key); the light lanes run without one, like the text chat.
+    const conversationKey = modelRoute.agentId === ALINA_INIT_ROUTE.agentId ? scopedUser : undefined;
+    // Fast only for questions and small talk (`openClawRouteAllowsFast`): heavy
+    // turns, code in the context, lookups and attachments run on the standard
+    // tier the gateway's config pins, on the same route and model. The voice
+    // track stays on the standard tier, as before its dynamic lane.
+    const fastMode = fastRequested && !labVoice && openClawRouteAllowsFast(modelRoute, turnLoad);
     // PR-10 (`alinaContextModel`, rad 60, 61 och 63): shadow only. The choice
     // above stands; the log says what structured signals alone would pick.
     const signals = contextSignals;
@@ -821,7 +842,7 @@ export async function POST(req: NextRequest) {
         hasOpenFindings: signals?.hasOpenFindings ?? false,
         reviewBlock: signals?.reviewBlockWithoutWords() ?? false,
         ...(signals?.voiceFacts ? { voiceFactsEligible: signals.voiceFacts.eligible } : {}),
-        ...(labVoice ? { fixedLane: modelRoute.lane } : {}),
+        ...(labVoice ? { voiceTurn: voiceLoad } : {}),
       }),
     }));
 
@@ -857,7 +878,8 @@ export async function POST(req: NextRequest) {
       chatId: usageScope?.chatId ?? null,
       projectId: usageScope?.projectId ?? null,
       versionId: usageScope?.versionId ?? null,
-      conversationId: scopedUser ?? null,
+      conversationId: conversationKey ?? null,
+      ...(labVoice && { voice: true }),
     };
     try {
       // From this point a thrown request is delivery-uncertain. Set the marker
@@ -871,9 +893,14 @@ export async function POST(req: NextRequest) {
         route: modelRoute,
         fastMode,
         signal: gatewaySignal,
+        // A gateway without the light lane answers the voice turn on
+        // `alina-init`, as before 2026-12-12.
+        ...(labVoice && {
+          fallback: { route: ALINA_INIT_ROUTE, body: scopedUser ? { user: scopedUser } : undefined },
+        }),
         body: {
           messages,
-          ...(scopedUser && { user: scopedUser }),
+          ...(conversationKey && { user: conversationKey }),
           stream: true,
           // The gateway then ends the stream with a usage chunk (H04).
           stream_options: { include_usage: true },
@@ -886,7 +913,16 @@ export async function POST(req: NextRequest) {
       });
 
       if (labVoice && !fastMode) {
-        // Send the route decision before the gateway has produced its first token.
+        // A light lane can fall back to `alina-init` before the stream starts
+        // (`fallback` above). Wait for the gateway's headers on that lane so
+        // `X-Alina-Lane` names the lane that answers and the client shows its
+        // wait cue for the strong one. A failure or stop is handled below.
+        const headerLane = modelRoute.agentId === ALINA_INIT_ROUTE.agentId
+          ? modelRoute.lane
+          : (await dispatched.catch(() => null))?.route.lane ?? modelRoute.lane;
+        // On `alina-init` the route decision goes out at once, before the
+        // gateway answers; on a light lane after the gateway's headers (above).
+        // Either way it precedes the first token.
         const encoder = new TextEncoder();
         let reader: ReadableStreamDefaultReader<Uint8Array> | undefined;
         let cancelled = false;
@@ -894,7 +930,11 @@ export async function POST(req: NextRequest) {
           async start(controller) {
             controller.enqueue(encoder.encode(": alina\n\n"));
             try {
-              const { response } = await dispatched;
+              const { response, route: effectiveRoute } = await dispatched;
+              if (effectiveRoute !== modelRoute) {
+                turn.route = effectiveRoute;
+                if (effectiveRoute.agentId === ALINA_INIT_ROUTE.agentId) turn.conversationId = scopedUser ?? null;
+              }
               if (cancelled) {
                 recordOpenClawChatTurn(turn, { ok: true });
                 await response.body?.cancel();
@@ -939,7 +979,7 @@ export async function POST(req: NextRequest) {
         });
         return new Response(stream, { headers: {
           "Content-Type": "text/event-stream", "Cache-Control": "no-store",
-          "X-Alina-Lane": modelRoute.lane,
+          "X-Alina-Lane": headerLane,
           ...versionHeaders,
         } });
       }
@@ -978,7 +1018,6 @@ export async function POST(req: NextRequest) {
           "Cache-Control": "no-cache",
           Connection: "keep-alive",
           ...versionHeaders,
-          ...(labVoice && { "X-Alina-Lane": modelRoute.lane }),
         },
       });
     } catch (e) {
