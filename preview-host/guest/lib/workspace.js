@@ -203,6 +203,9 @@ function readWorkspaceFile(workspaceDir, relPath, maxBytes) {
 /**
  * A workspace on the warm baseline is a link to the baseline's project
  * directory (`warm-in-place.js`): only the link goes, never what it points to.
+ * The same for a verify workspace whose node_modules links to live's tree
+ * (`linked-tree.js`): the link is removed first, by itself, so the recursive
+ * delete never meets it.
  */
 function removeWorkspace(workspaceDir) {
   let stat = null;
@@ -215,7 +218,21 @@ function removeWorkspace(workspaceDir) {
     fs.unlinkSync(workspaceDir);
     return;
   }
+  const nodeModules = path.join(workspaceDir, "node_modules");
+  let modulesStat = null;
+  try {
+    modulesStat = fs.lstatSync(nodeModules);
+  } catch {
+    modulesStat = null;
+  }
+  if (modulesStat?.isSymbolicLink()) fs.unlinkSync(nodeModules);
   fs.rmSync(workspaceDir, { recursive: true, force: true });
+}
+
+/** The paths the last snapshot or patch wrote (the manifest), or [] without one. */
+function readManifestFiles(workspaceDir) {
+  const manifest = readJsonIfExists(manifestPath(workspaceDir));
+  return Array.isArray(manifest?.files) ? manifest.files : [];
 }
 
 function readDependencyState(workspaceDir) {
@@ -253,6 +270,7 @@ module.exports = {
   patchWorkspace,
   readWorkspaceFile,
   removeWorkspace,
+  readManifestFiles,
   readDependencyState,
   writeDependencyState,
   clearDependencyState,

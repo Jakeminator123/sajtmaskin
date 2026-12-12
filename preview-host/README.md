@@ -308,7 +308,9 @@ Fly `http://_api.internal:4280`), `PREVIEW_GUEST_REGION`,
 `PREVIEW_GUEST_HOST_IDENTITY` (default `FLY_APP_NAME`; märker maskiner så en
 annan host aldrig reconcile-förstör dem), `PREVIEW_GUEST_IDLE_DESTROY_MS`
 (default `1500000` = 25 min; `0` stänger av, då lever gästen tills sessionen
-städas).
+städas), `PREVIEW_GUEST_VERIFY_LINK` (`0` stänger av länken till `live`s paket
+för grindens typkontroll; verify installerar då som förut, se
+[`guest/README.md`](guest/README.md) § Drift).
 
 Lokalt bevis: `npm run test:guest-agent` och `npm run test:isolation` (riktig
 gästagent per "maskin" på egna loopback-adresser, fejkat Machines-API). De

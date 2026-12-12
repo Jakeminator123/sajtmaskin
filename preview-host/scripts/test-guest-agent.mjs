@@ -22,6 +22,11 @@
  *   7. The image self-test (`guest/scripts/selftest.cjs`) passes against a real
  *      agent with a fake `next` and installer, fails on a used baseline, and
  *      never writes the token.
+ *   8. A typecheck-only verify links live's installed tree instead of
+ *      installing: the real tsc gives the same verdict, writes nothing in live's
+ *      node_modules, and every case the guest cannot vouch for (other checks,
+ *      other dependencies, a tsconfig that moves tsc's output, a busy or changed
+ *      live tree, no links) installs as before with its own reason code.
  *
  * Directory links: Linux CI always has them; on Windows the agent uses a
  * junction, which needs no privilege. Where neither works, the in-place
@@ -113,6 +118,15 @@ function freePort() {
 // inside node_modules to a directory outside; `fakeNext` makes `next dev` a
 // tiny server that serves app/page.tsx (for the self-test).
 const WARM_BASELINE = JSON.stringify({ name: "x", dependencies: { next: "16.4.2" } });
+// The tsconfig.json every generated project gets, read from the scaffold itself (section 8).
+const SCAFFOLD_TSCONFIG = (() => {
+  try {
+    const source = readFileSync(join(process.cwd(), "..", "src", "lib", "gen", "export", "project-scaffold.ts"), "utf8");
+    return /const TSCONFIG = `([\s\S]*?)`;/.exec(source)?.[1] ?? null;
+  } catch {
+    return null;
+  }
+})();
 const canSymlink = process.platform !== "win32";
 const token = "test-token-0123456789abcdef";
 const utf8 = (content) => ({ encoding: "utf8", content });
@@ -337,6 +351,400 @@ async function startInProcessAgent(label, { warmInPlace: inPlace = true } = {}) 
       await new Promise((resolve) => server.close(resolve));
     },
   };
+}
+
+/**
+ * 8. A typecheck-only verify reads live's installed tree through a link
+ * (`guest/lib/linked-tree.js`, `runVerifyChecksInGuest` in verify-jobs.js).
+ * The real host function against real in-process agents, and the real tsc
+ * (preview-host's devDependency, the scaffold's version) for the runs whose
+ * verdict matters. Only the package manager in the fallback installs is faked.
+ */
+async function runLinkedTreeSection() {
+  const linkedTree = require("../guest/lib/linked-tree.js");
+  const verifyJobs = require("../src/runtime/verify-jobs.js");
+  const fingerprintOf = (packageJson) => packageInstall.dependencyFingerprint({ "package.json": packageJson });
+
+  // 8a. The rules, without a process.
+  check("the guest's linked command is the host's typecheck", linkedTree.LINKED_TREE_COMMAND === verifyJobs.VERIFY_COMMANDS.typecheck);
+  check("a typecheck-only job asks for the link", verifyJobs.verifyLinkRefusal(["typecheck"], {}) === null);
+  check(
+    "a job with build or lint never asks for it",
+    verifyJobs.verifyLinkRefusal(["typecheck", "build"], {}) === "checks_not_typecheck_only" &&
+      verifyJobs.verifyLinkRefusal(["typecheck", "lint"], {}) === "checks_not_typecheck_only" &&
+      verifyJobs.verifyLinkRefusal(["build"], {}) === "checks_not_typecheck_only" &&
+      verifyJobs.verifyLinkRefusal([], {}) === "checks_not_typecheck_only",
+  );
+  check("PREVIEW_GUEST_VERIFY_LINK=0 turns the link off", verifyJobs.verifyLinkRefusal(["typecheck"], { PREVIEW_GUEST_VERIFY_LINK: "0" }) === "link_disabled");
+  check(
+    "the verify log line names path, reason, rerun and time and nothing else",
+    verifyJobs.guestVerifyDepsLogLine({ path: "link", linkReason: null, rerun: false, durationMs: 12.4 }) ===
+      '[preview-host] guest-verify-deps {"path":"link","linkReason":null,"rerun":false,"durationMs":12}',
+  );
+  const tsDir = join(tmp, "tsconfig-rules");
+  mkdirSync(tsDir, { recursive: true });
+  const tsconfigRefusal = (text) => {
+    if (text === null) rmSync(join(tsDir, "tsconfig.json"), { force: true });
+    else writeFileSync(join(tsDir, "tsconfig.json"), text);
+    return linkedTree.tsconfigRefusal(tsDir);
+  };
+  check("no tsconfig.json is refused", tsconfigRefusal(null) === "tsconfig_missing");
+  check(
+    "the generated projects' tsconfig (project-scaffold.ts: incremental, no output paths) may link",
+    SCAFFOLD_TSCONFIG !== null && /"incremental": true/.test(SCAFFOLD_TSCONFIG) && tsconfigRefusal(SCAFFOLD_TSCONFIG) === null,
+  );
+  check(
+    "every key that can move tsc's build info is refused",
+    ["tsBuildInfoFile", "outDir", "outFile", "out", "extends"].every(
+      (key) => tsconfigRefusal(`{ "compilerOptions": { "incremental": true }, "${key}": "node_modules/x" }`) === `tsconfig_may_write:${key}`,
+    ),
+  );
+  check(
+    "... also single-quoted, in another case, or spelled with an escape",
+    tsconfigRefusal("{ compilerOptions: { 'tsBuildInfoFile': 'node_modules/x' } }") === "tsconfig_may_write:tsBuildInfoFile" &&
+      tsconfigRefusal('{ "compilerOptions": { "OutDir": "node_modules" } }') === "tsconfig_may_write:OutDir" &&
+      tsconfigRefusal('{ "compilerOptions": { "tsBuildInfo\\u0046ile": "x" } }') === "tsconfig_may_write:escape",
+  );
+  check(
+    "a write under node_modules counts as a change to the tree, others do not",
+    linkedTree.touchesNodeModules(["app/page.tsx", "./node_modules/x/y.js"]) &&
+      linkedTree.touchesNodeModules(["node_modules"]) && !linkedTree.touchesNodeModules(["app/node_modules.ts", "package.json"]),
+  );
+  const markerDir = join(tmp, "marker-rules");
+  mkdirSync(markerDir, { recursive: true });
+  check("a tree without an install marker has no signature", linkedTree.treeSignature(markerDir) === null);
+  writeFileSync(join(markerDir, ".package-lock.json"), "{}");
+  const signatureBefore = linkedTree.treeSignature(markerDir);
+  writeFileSync(join(markerDir, ".package-lock.json"), '{"rewritten":true}');
+  check("rewriting npm's hidden lockfile changes the signature", signatureBefore !== null && linkedTree.treeSignature(markerDir) !== signatureBefore);
+  let linkThrew = false;
+  try {
+    linkedTree.linkLiveTree({ workspaceDir: join(tmp, "link-unit"), stamp: { nodeModulesDir: markerDir }, link: () => { throw new Error("no links"); } });
+  } catch {
+    linkThrew = !pathExists(join(tmp, "link-unit", "node_modules"));
+  }
+  check("a link that cannot be made throws and leaves no node_modules", linkThrew);
+
+  if (!linksWork) {
+    skipLinks("8b-8e linked verify tree");
+    return;
+  }
+  const typescriptDir = (() => {
+    try {
+      return join(require.resolve("typescript/package.json"), "..");
+    } catch {
+      return null;
+    }
+  })();
+  check("typescript is installed for the real typecheck (npm ci in preview-host)", typescriptDir !== null);
+  if (!typescriptDir) return;
+
+  const project = (indexTs, { packageJson = WARM_BASELINE, tsconfig = SCAFFOLD_TSCONFIG } = {}) => ({
+    "package.json": packageJson,
+    ...(tsconfig === null ? {} : { "tsconfig.json": tsconfig }),
+    "index.ts": indexTs,
+  });
+  const passing = project('import type { Answer } from "fake-lib";\nconst answer: Answer = 42;\nexport default answer;\n');
+  const failing = project('import type { Answer } from "fake-lib";\nconst answer: Answer = "not a number";\nexport default answer;\n');
+  const putProject = (machine, workspace, files) =>
+    callAt(machine.url, "PUT", `/workspaces/${workspace}`, {
+      files: Object.fromEntries(Object.entries(files).map(([name, content]) => [name, utf8(content)])),
+    });
+  const addToBaseline = (machine, { typescript }) => {
+    const modules = join(machine.warmDir, "project", "node_modules");
+    mkdirSync(join(modules, "fake-lib"), { recursive: true });
+    writeFileSync(join(modules, "fake-lib", "package.json"), JSON.stringify({ name: "fake-lib", version: "1.0.0", types: "index.d.ts" }));
+    writeFileSync(join(modules, "fake-lib", "index.d.ts"), "export type Answer = number;\n");
+    if (typescript === "real") symlinkSync(typescriptDir, join(modules, "typescript"), "junction");
+    if (typeof typescript === "string" && typescript !== "real") {
+      mkdirSync(join(modules, "typescript", "bin"), { recursive: true });
+      writeFileSync(join(modules, "typescript", "bin", "tsc"), typescript);
+    }
+    return modules;
+  };
+  // Boots live like the host does: the exact baseline is a warm seed in place, which the agent stamps.
+  const bootLive = async (machine, files) => {
+    await putProject(machine, "live", files);
+    const outcome = await installInGuest({ guest: machine.guest, workspace: "live", filesJson: files, log: async () => {}, writeInstallLogLine: () => {} });
+    return outcome.installType;
+  };
+  // The package manager is the only fake: "install" creates the declared packages, `npm ls` reports them.
+  const withFakeInstaller = (machine, overrides = {}) => {
+    const seedModes = [];
+    const guest = {
+      ...machine.guest,
+      seedNodeModules: (name, options) => {
+        seedModes.push(options.mode ?? "exact");
+        return machine.guest.seedNodeModules(name, options);
+      },
+      exec: async (name, options) => {
+        const modules = join(machine.root, name, "node_modules");
+        if (options.command.startsWith("npm install")) {
+          const declared = JSON.parse(readFileSync(join(machine.root, name, "package.json"), "utf8")).dependencies ?? {};
+          for (const dep of Object.keys(declared)) {
+            mkdirSync(join(modules, dep), { recursive: true });
+            writeFileSync(join(modules, dep, "package.json"), JSON.stringify({ name: dep, version: "0.0.0-installed" }));
+          }
+          return { exitCode: 0, signal: null, timedOut: false, durationMs: 1, output: "" };
+        }
+        if (options.command.startsWith("npm ls")) {
+          const present = existsSync(modules) ? readdirSync(modules).filter((entry) => !entry.startsWith(".")) : [];
+          return { exitCode: 0, durationMs: 1, output: JSON.stringify({ dependencies: Object.fromEntries(present.map((dep) => [dep, { version: "x" }])) }) };
+        }
+        return machine.guest.exec(name, options);
+      },
+      ...overrides,
+    };
+    return { guest, seedModes };
+  };
+  const verify = async (guest, workspace, files, { checks = ["typecheck"], env = {} } = {}) => {
+    const lines = [];
+    const outcome = await verifyJobs.runVerifyChecksInGuest({ guest, workspace, filesJson: files, checks, env, writeLogLine: (line) => lines.push(line) });
+    const line = lines.length === 1 && lines[0].startsWith("[preview-host] guest-verify-deps ")
+      ? JSON.parse(lines[0].slice("[preview-host] guest-verify-deps ".length))
+      : null;
+    const byCheck = (name) => outcome.results.filter((entry) => entry.check === name);
+    return { ...outcome, line, lines, byCheck, install: byCheck("install")[0], typecheck: byCheck("typecheck")[0], share: byCheck("install-cache-share") };
+  };
+  // Every entry under a directory with type, size and mtime, links not followed.
+  const snapshotTree = (dir) => {
+    const out = {};
+    const walk = (current, rel) => {
+      for (const entry of readdirSync(current)) {
+        const full = join(current, entry);
+        const key = rel ? `${rel}/${entry}` : entry;
+        const stat = lstatSync(full);
+        out[key] = `${stat.isSymbolicLink() ? "l" : stat.isDirectory() ? "d" : "f"}:${stat.size}:${stat.mtimeMs}`;
+        if (stat.isDirectory() && !stat.isSymbolicLink()) walk(full, key);
+      }
+    };
+    walk(dir, "");
+    return out;
+  };
+  const sameTree = (before, after) => JSON.stringify(before) === JSON.stringify(after);
+  const machines = [];
+  const fresh = async (label) => {
+    const machine = await startInProcessAgent(label);
+    machines.push(machine);
+    return machine;
+  };
+
+  try {
+    // 8b. The link with the real tsc: the right verdict, and nothing written in live's tree.
+    const machine = await fresh("link");
+    const liveModules = addToBaseline(machine, { typescript: "real" });
+    check(`live boots on the exact baseline in place (${await bootLive(machine, passing)})`, isLink(join(machine.root, "live")));
+    const liveBefore = snapshotTree(liveModules);
+    const typescriptBefore = snapshotTree(typescriptDir);
+
+    const passRun = await verify(machine.guest, "verify-link-pass", passing);
+    check(
+      `a typecheck-only verify links live's tree and skips the install (${passRun.install?.installType}, ${passRun.install?.seededFrom}, ${passRun.install?.durationMs} ms)`,
+      passRun.install?.installType === "workspace-reuse" && passRun.install.seededFrom === "live-link" && passRun.install.passed === true &&
+        passRun.share.length === 1 && /^Linked node_modules from live guest workspace/.test(passRun.share[0].output),
+    );
+    check(
+      `... the real tsc passes through the link (exit ${passRun.typecheck?.exitCode}, ${passRun.typecheck?.durationMs} ms)`,
+      passRun.typecheck?.passed === true && passRun.typecheck.exitCode === 0 && typeof passRun.typecheck.durationMs === "number" && passRun.firstFailureCheck === null,
+    );
+    check(`... and the log line says link (${passRun.lines[0]})`, passRun.line?.path === "link" && passRun.line.linkReason === null && passRun.line.rerun === false);
+
+    const failRun = await verify(machine.guest, "verify-link-fail", failing);
+    check(
+      `a type error through the link still fails the gate (exit ${failRun.typecheck?.exitCode})`,
+      failRun.install?.seededFrom === "live-link" && failRun.typecheck?.passed === false && failRun.typecheck.failureKind === "code" &&
+        failRun.typecheck.exitCode !== 0 && /TS2322/.test(failRun.typecheck.output) && failRun.firstFailureCheck === "typecheck",
+    );
+    check("the verify workspaces are gone afterwards", readdirSync(machine.root).every((entry) => !entry.startsWith("verify-")));
+    check("nothing in live's node_modules changed (incl. no .tsbuildinfo)", sameTree(liveBefore, snapshotTree(liveModules)) && existsSync(join(liveModules, "fake-lib", "index.d.ts")));
+    check("nothing in the typescript package changed", sameTree(typescriptBefore, snapshotTree(typescriptDir)));
+
+    // 8c. The guest's side over HTTP: where tsc writes, the command allowlist, the path jail, DELETE.
+    const manual = "verify-link-manual";
+    await putProject(machine, manual, passing);
+    const linkSeed = await callAt(machine.url, "POST", `/workspaces/${manual}/seed-node-modules`, { fingerprint: fingerprintOf(WARM_BASELINE), from: "live", mode: "link" });
+    check(
+      `the guest answers method link (${linkSeed.body.method}, ${linkSeed.body.durationMs} ms)`,
+      linkSeed.body.seeded === true && linkSeed.body.method === "link" && isLink(join(machine.root, manual, "node_modules")) &&
+        realpathSync(join(machine.root, manual, "node_modules")) === realpathSync(liveModules),
+    );
+    const tscRun = await callAt(machine.url, "POST", `/workspaces/${manual}/exec`, { command: linkedTree.LINKED_TREE_COMMAND, timeoutMs: 120_000 });
+    check(`the guest vouches for the run (${JSON.stringify(tscRun.body.linkedTree)})`, tscRun.status === 200 && tscRun.body.exitCode === 0 && tscRun.body.linkedTree?.stable === true);
+    check("tsc's build info lands in the verify workspace", existsSync(join(machine.root, manual, "tsconfig.tsbuildinfo")));
+    check("... and nothing lands in live's node_modules", sameTree(liveBefore, snapshotTree(liveModules)));
+    const npmInLinked = await callAt(machine.url, "POST", `/workspaces/${manual}/exec`, { command: "npm install --no-audit --include=dev", timeoutMs: 20_000 });
+    check(
+      "a linked workspace refuses every other command (npm install would write into live's tree)",
+      npmInLinked.status === 409 && npmInLinked.body.error === "linked_tree_refused" && npmInLinked.body.reason === "command_not_allowed",
+    );
+    const writeThrough = await callAt(machine.url, "PATCH", `/workspaces/${manual}`, { files: { "node_modules/fake-lib/index.d.ts": "export type Answer = string;\n" } });
+    check("a write through the link is refused by the path jail", writeThrough.status === 400 && readFileSync(join(liveModules, "fake-lib", "index.d.ts"), "utf8") === "export type Answer = number;\n");
+    const removeThrough = await callAt(machine.url, "PATCH", `/workspaces/${manual}`, { files: {}, removedPaths: ["node_modules"] });
+    check("... and so is removing node_modules", removeThrough.status === 400 && existsSync(join(liveModules, "fake-lib")));
+    const copyOver = await callAt(machine.url, "POST", `/workspaces/${manual}/seed-node-modules`, { fingerprint: fingerprintOf(WARM_BASELINE), from: "live" });
+    check("a copy never replaces the link", copyOver.body.seeded === false);
+    const linkLive = await callAt(machine.url, "POST", "/workspaces/live/seed-node-modules", { fingerprint: fingerprintOf(WARM_BASELINE), from: "live", mode: "link" });
+    check("live itself is never linked", linkLive.body.seeded === false && linkLive.body.reason === "link_not_for_live");
+    const deleted = await callAt(machine.url, "DELETE", `/workspaces/${manual}`);
+    check(
+      "DELETE of a linked workspace removes the link, never live's tree",
+      deleted.status === 200 && !pathExists(join(machine.root, manual)) && sameTree(liveBefore, snapshotTree(liveModules)),
+    );
+
+    // 8d. Every fallback installs as before and names its reason.
+    const entriesBeforeFallbacks = Object.keys(snapshotTree(liveModules)).sort().join(",");
+    const reasonOf = async (label, guest, files, options) => {
+      const run = await verify(guest, `verify-${label}`, files, options);
+      const installed = run.install?.installType === "cold-install" && run.line?.path === "install" && run.line.rerun === false;
+      return { run, installed, reason: run.line?.linkReason ?? null };
+    };
+    const { guest: fakeGuest, seedModes } = withFakeInstaller(machine);
+    const build = await reasonOf("build", fakeGuest, passing, { checks: ["typecheck", "build"] });
+    check(
+      `build in the checks installs exactly as before (${build.reason}; "${build.run.share[0]?.output}")`,
+      build.installed && build.reason === "checks_not_typecheck_only" && !seedModes.includes("link") &&
+        build.run.share.length === 1 && build.run.share[0].output === "Skipped node_modules reuse: live_uses_warm_in_place.",
+    );
+    const off = await reasonOf("off", fakeGuest, passing, { env: { PREVIEW_GUEST_VERIFY_LINK: "0" } });
+    check(`the kill switch installs as before (${off.reason})`, off.installed && off.reason === "link_disabled" && off.run.share[0]?.output === "Skipped node_modules reuse: live_uses_warm_in_place.");
+    const withThreeFiles = project('export default 1;\n', { packageJson: JSON.stringify({ name: "p", dependencies: { next: "16.4.2", three: "0.185.1" } }) });
+    const other = await reasonOf("deps", fakeGuest, withThreeFiles);
+    check(
+      `other dependencies than live's install (${other.reason}; "${other.run.share[0]?.output}")`,
+      other.installed && other.reason === "fingerprint_mismatch" && /^Skipped node_modules link: fingerprint_mismatch\. Skipped node_modules reuse:/.test(other.run.share[0]?.output ?? ""),
+    );
+    for (const [key, tsconfig] of [
+      ["outDir", '{ "compilerOptions": { "incremental": true, "outDir": "node_modules/.cache/out" } }'],
+      ["tsBuildInfoFile", '{ "compilerOptions": { "incremental": true, "tsBuildInfoFile": "node_modules/.cache/tsbuildinfo" } }'],
+      ["extends", '{ "extends": "fake-lib/tsconfig.json" }'],
+    ]) {
+      const moved = await reasonOf(`ts-${key}`, fakeGuest, project("export default 1;\n", { tsconfig }));
+      check(`a tsconfig with ${key} installs (${moved.reason})`, moved.installed && moved.reason === `tsconfig_may_write:${key}`);
+    }
+    const noTsconfig = await reasonOf("no-tsconfig", fakeGuest, project("export default 1;\n", { tsconfig: null }));
+    check(`a project without tsconfig.json installs (${noTsconfig.reason})`, noTsconfig.installed && noTsconfig.reason === "tsconfig_missing");
+
+    const oldImage = withFakeInstaller(machine, {
+      seedNodeModules: (name, { mode: _ignoredByOldImage, ...rest }) => machine.guest.seedNodeModules(name, rest),
+    }).guest;
+    const old = await reasonOf("old-image", oldImage, passing);
+    check(`a guest image from before the link installs as before (${old.reason})`, old.installed && old.reason === "live_uses_warm_in_place");
+
+    const fsModule = require("node:fs");
+    const realSymlink = fsModule.symlinkSync;
+    fsModule.symlinkSync = () => {
+      const error = new Error("operation not permitted");
+      error.code = "EPERM";
+      throw error;
+    };
+    let noLink;
+    try {
+      noLink = await reasonOf("no-link", fakeGuest, passing);
+    } finally {
+      fsModule.symlinkSync = realSymlink;
+    }
+    check(`a platform without links installs (${noLink.reason})`, noLink.installed && noLink.reason === "link_failed:EPERM");
+
+    // live busy: a command runs in live (an install, as far as the guest knows).
+    const started = join(tmp, "live-busy-started");
+    const release = join(tmp, "live-busy-release");
+    const blocker = join(tmp, "live-busy.cjs");
+    writeFileSync(
+      blocker,
+      `const fs = require("node:fs");\nfs.writeFileSync(${JSON.stringify(started)}, "1");\n` +
+        `const until = Date.now() + 30000;\nwhile (!fs.existsSync(${JSON.stringify(release)}) && Date.now() < until) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 25);\n`,
+    );
+    const liveCommand = callAt(machine.url, "POST", "/workspaces/live/exec", { command: `node ${blocker}`, timeoutMs: 40_000 });
+    for (let i = 0; i < 200 && !existsSync(started); i += 1) await new Promise((resolve) => setTimeout(resolve, 25));
+    const busy = await reasonOf("busy", fakeGuest, passing);
+    writeFileSync(release, "1");
+    await liveCommand;
+    check(`a command running in live installs (${busy.reason})`, busy.installed && busy.reason === "live_busy");
+    const afterCommand = await reasonOf("after-command", fakeGuest, passing);
+    check(`after a command in live the tree is not vouched for until the host stamps it (${afterCommand.reason})`, afterCommand.installed && afterCommand.reason === "live_tree_unstamped");
+    await callAt(machine.url, "POST", "/workspaces/live/deps-state", { fingerprint: fingerprintOf(WARM_BASELINE) });
+    const restamped = await verify(machine.guest, "verify-restamped", passing);
+    check("the host's stamp after a checked install allows the link again", restamped.line?.path === "link" && restamped.typecheck?.passed === true);
+
+    // A change the guest did not run (next dev installing @types on its own): npm rewrites its hidden lockfile.
+    const hiddenLock = join(liveModules, ".package-lock.json");
+    const hiddenLockText = readFileSync(hiddenLock, "utf8");
+    writeFileSync(hiddenLock, JSON.stringify({ name: "x", lockfileVersion: 3, packages: { "node_modules/@types/react": {} } }));
+    const outOfBand = await reasonOf("out-of-band", fakeGuest, passing);
+    check(`a tree changed outside the guest's commands installs (${outOfBand.reason})`, outOfBand.installed && outOfBand.reason === "live_tree_changed");
+    rmSync(hiddenLock);
+    await callAt(machine.url, "POST", "/workspaces/live/deps-state", { fingerprint: fingerprintOf(WARM_BASELINE) });
+    const noMarker = await reasonOf("no-marker", fakeGuest, passing);
+    check(`a tree without an install marker installs (${noMarker.reason})`, noMarker.installed && noMarker.reason === "live_tree_unverifiable");
+    writeFileSync(hiddenLock, hiddenLockText);
+    await callAt(machine.url, "POST", "/workspaces/live/deps-state", { fingerprint: fingerprintOf(WARM_BASELINE) });
+
+    // A new version writes under node_modules, or DELETE live: no stamp until the next checked install.
+    await callAt(machine.url, "PATCH", "/workspaces/live", { files: { "app/page.tsx": utf8("page v2") }, removedPaths: [] });
+    const sourceOnly = await verify(machine.guest, "verify-source-patch", passing);
+    check("a hot patch of source files keeps the link", sourceOnly.line?.path === "link");
+    await callAt(machine.url, "PATCH", "/workspaces/live", { files: {}, removedPaths: ["node_modules/fake-lib/unused.txt"] });
+    const modulesPatch = await reasonOf("modules-patch", fakeGuest, passing);
+    check(`a write under node_modules in live drops the stamp (${modulesPatch.reason})`, modulesPatch.installed && modulesPatch.reason === "live_tree_unstamped");
+    check(
+      "no fallback added or removed anything in live's tree",
+      Object.keys(snapshotTree(liveModules)).sort().join(",") === entriesBeforeFallbacks &&
+        readFileSync(join(liveModules, "fake-lib", "index.d.ts"), "utf8") === "export type Answer = number;\n",
+    );
+
+    // 8e. A linked run the guest cannot vouch for is thrown away and rerun with an install.
+    const race = await fresh("link-race");
+    const raceStarted = join(tmp, "race-started");
+    const raceRelease = join(tmp, "race-release");
+    addToBaseline(race, {
+      typescript:
+        `const fs = require("node:fs");\nfs.writeFileSync(${JSON.stringify(raceStarted)}, "1");\n` +
+        `const until = Date.now() + 30000;\nwhile (!fs.existsSync(${JSON.stringify(raceRelease)}) && Date.now() < until) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 25);\n`,
+    });
+    await bootLive(race, passing);
+    const raceGuest = withFakeInstaller(race).guest;
+    const raceRun = verify(raceGuest, "verify-race", passing);
+    for (let i = 0; i < 400 && !existsSync(raceStarted); i += 1) await new Promise((resolve) => setTimeout(resolve, 25));
+    // A new version takes over live while tsc reads its tree.
+    await callAt(race.url, "POST", "/workspaces/live/exec", { command: "node -p 1", timeoutMs: 20_000 });
+    writeFileSync(raceRelease, "1");
+    const raced = await raceRun;
+    check(
+      `a tree that changed during the typecheck discards the run and installs (${raced.lines[0]})`,
+      raced.rerun === true && raced.line?.path === "install" && raced.line.rerun === true && raced.line.linkReason === "live_changed_during_run" &&
+        raced.install?.installType === "cold-install" && raced.install.seededFrom !== "live-link" &&
+        /^Discarded the linked typecheck \(live_changed_during_run\)/.test(raced.share[0]?.output ?? ""),
+    );
+    check("... the discarded run leaves no result behind", raced.byCheck("install").length === 1 && raced.byCheck("typecheck").length === 1);
+    check("... and both workspaces are gone", readdirSync(race.root).every((entry) => !entry.startsWith("verify-")));
+
+    const refusedAtStart = withFakeInstaller(race, {
+      exec: async (name, options) => {
+        if (name.startsWith("verify-") && options.command === linkedTree.LINKED_TREE_COMMAND && !name.endsWith("-r")) {
+          // A new version writes under node_modules after the link, before tsc starts.
+          await callAt(race.url, "PATCH", "/workspaces/live", { files: {}, removedPaths: ["node_modules/fake-lib/unused.txt"] });
+        }
+        return withFakeInstaller(race).guest.exec(name, options);
+      },
+    }).guest;
+    await callAt(race.url, "POST", "/workspaces/live/deps-state", { fingerprint: fingerprintOf(WARM_BASELINE) });
+    const refused = await verify(refusedAtStart, "verify-refused", passing);
+    check(`a typecheck the guest refuses at the start is rerun with an install (${refused.line?.linkReason})`, refused.rerun === true && refused.line?.linkReason === "live_tree_unstamped" && refused.install?.installType === "cold-install");
+
+    const noTool = await fresh("link-no-tool");
+    addToBaseline(noTool, { typescript: null });
+    await bootLive(noTool, passing);
+    const missing = await verify(withFakeInstaller(noTool).guest, "verify-no-tool", passing);
+    check(
+      `live's tree without typescript is not a verdict: the job installs and decides (${missing.line?.linkReason})`,
+      missing.rerun === true && missing.line?.linkReason === "linked_tree_missing_tool" && missing.install?.installType === "cold-install",
+    );
+  } catch (error) {
+    failures += 1;
+    console.error(`  FAIL  linked verify section: ${error instanceof Error ? error.stack : error}`);
+  } finally {
+    for (const machine of machines) await machine.close().catch(() => {});
+  }
 }
 
 try {
@@ -852,6 +1260,9 @@ try {
     check("base-seed is a declared install type", packageInstall.INSTALL_TYPES.includes("base-seed"));
   }
 
+  // 8. A typecheck-only verify reads live's installed tree through a link.
+  await runLinkedTreeSection();
+
   // 7. The image self-test, run like on Fly against a real agent process. The
   // baseline's `next` is a tiny server and the installer is faked; the steps,
   // the HTTP calls and the in-place seed are the real ones.
@@ -958,9 +1369,12 @@ try {
         `the deploy smoke test accepts the real report (${smokeVerdict.problems.join("; ") || smokeVerdict.summary})`,
         smokeVerdict.problems.length === 0 && /^seed in-place \d+\.\d s \(limit 20\.0 s\), first page/.test(smokeVerdict.summary),
       );
+      const secondWorkspace = result?.steps?.find((entry) => entry.step === "second-workspace")?.detail;
+      check("the self-test saw the second workspace refused", secondWorkspace?.liveReason === "live_uses_warm_in_place");
       check(
-        "the self-test saw the second workspace refused",
-        result?.steps?.find((entry) => entry.step === "second-workspace")?.detail?.liveReason === "live_uses_warm_in_place",
+        `the self-test ran a linked typecheck the guest vouched for (${JSON.stringify(secondWorkspace?.link ?? null)})`,
+        secondWorkspace?.link?.method === "link" && secondWorkspace.link.stable === true && secondWorkspace.link.installRefused === "command_not_allowed" &&
+          typeof secondWorkspace.link.typecheckExitCode === "number",
       );
       check(
         "the token is never printed or written",

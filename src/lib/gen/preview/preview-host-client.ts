@@ -246,7 +246,8 @@ export type PreviewHostStatusResult = {
  * Install telemetry from the host (SM-035): `skip` = fingerprint unchanged,
  * `warm-seed` = taken whole from the guest image's warm layer, `base-seed` =
  * warm baseline seeded and only the extra packages installed on top,
- * `workspace-reuse` = verify copied the live workspace's node_modules,
+ * `workspace-reuse` = verify copied the live workspace's node_modules, or,
+ * with `seededFrom: "live-link"`, linked it read-only for a typecheck-only gate,
  * `cold-install` = the package manager built the whole tree.
  */
 export type PreviewHostInstallType = "skip" | "warm-seed" | "base-seed" | "workspace-reuse" | "cold-install";

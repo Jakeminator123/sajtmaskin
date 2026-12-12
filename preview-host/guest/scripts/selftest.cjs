@@ -15,7 +15,10 @@
 //   add-package       one package from the image's cache list, installed with the
 //                     host's npm command on top of the baseline (the base-seed install)
 //   page-after-add    the start page still answers
-//   second-workspace  a verify workspace gets neither the baseline nor a copy of live's tree
+//   second-workspace  a verify workspace gets neither the baseline nor a copy of live's tree,
+//                     but a typecheck-only verify gets a link to it: tsc runs through the
+//                     link, the guest vouches for the run, refuses an install there, and
+//                     live's node_modules has no new build-info file and an unchanged marker
 //   cleanup           dev stop and DELETE live; the baseline's node_modules is still there
 //
 // It USES UP the machine's baseline, so it refuses to run when the live
@@ -38,6 +41,7 @@ const { randomBytes } = require("node:crypto");
 const { spawn } = require("node:child_process");
 const { dependencyFingerprintFromFiles } = require("./write-warm-state.cjs");
 const { CLAIM_NAME, warmProjectDir } = require("../lib/warm-in-place.js");
+const { LINKED_TREE_COMMAND, treeSignature } = require("../lib/linked-tree.js");
 
 const SELFTEST_NAME = "sajtmaskin-preview-guest-selftest";
 const DEFAULT_MAX_SEED_MS = 20_000;
@@ -55,6 +59,26 @@ const INSTALL_ENV = {
 };
 const PREFERRED_PACKAGE = "three";
 const VERIFY_WORKSPACE = "verify-selftest";
+// Incremental like the generated projects' tsconfig, so tsc writes its build info.
+const VERIFY_TSCONFIG = `${JSON.stringify(
+  {
+    compilerOptions: {
+      target: "ES2017",
+      lib: ["dom", "esnext"],
+      strict: true,
+      noEmit: true,
+      skipLibCheck: true,
+      module: "esnext",
+      moduleResolution: "bundler",
+      jsx: "react-jsx",
+      incremental: true,
+    },
+    include: ["**/*.ts", "**/*.tsx"],
+    exclude: ["node_modules"],
+  },
+  null,
+  2,
+)}\n`;
 
 class UsageError extends Error {}
 
@@ -360,8 +384,50 @@ async function runSelftest(options, target) {
       }
       const state = expectOk(await call("GET", `/workspaces/${VERIFY_WORKSPACE}/state`), "verify state");
       if (state.hasNodeModules) throw new Error("the verify workspace got a node_modules");
+
+      // A typecheck-only gate links live's tree instead (lib/linked-tree.js).
+      const liveModules = path.join(warmProjectDir(target.warmDir), "node_modules");
+      const markerBefore = treeSignature(liveModules);
+      const buildInfoIn = (dir) => fs.readdirSync(dir).filter((entry) => entry.endsWith(".tsbuildinfo"));
+      expectOk(
+        await call("PATCH", `/workspaces/${VERIFY_WORKSPACE}`, { files: { "tsconfig.json": { encoding: "utf8", content: VERIFY_TSCONFIG } }, removedPaths: [] }),
+        "PATCH verify tsconfig",
+      );
+      const linked = expectOk(
+        await call("POST", `/workspaces/${VERIFY_WORKSPACE}/seed-node-modules`, { fingerprint: extended.fingerprint, from: "live", mode: "link" }),
+        "verify link",
+      );
+      if (linked.seeded !== true || linked.method !== "link") throw new Error(`the typecheck link was refused (${linked.reason ?? linked.method})`);
+      const typecheck = expectOk(
+        await call("POST", `/workspaces/${VERIFY_WORKSPACE}/exec`, { command: LINKED_TREE_COMMAND, timeoutMs: 180_000 }, { timeoutMs: 200_000 }),
+        "linked typecheck",
+      );
+      if (typecheck.linkedTree?.stable !== true) {
+        throw new Error(`the guest did not vouch for the linked typecheck (${typecheck.linkedTree?.reason ?? "no answer"})`);
+      }
+      const install = await call("POST", `/workspaces/${VERIFY_WORKSPACE}/exec`, { command: options.installCommand || INSTALL_COMMAND, env: INSTALL_ENV, timeoutMs: 60_000 });
+      if (install.status !== 409) throw new Error(`the linked workspace ran an install (HTTP ${install.status})`);
+      if (treeSignature(liveModules) !== markerBefore) throw new Error("live's install marker changed during the linked typecheck");
+      const leaked = buildInfoIn(liveModules);
+      if (leaked.length > 0) throw new Error(`tsc wrote ${leaked.join(", ")} into live's node_modules`);
+      const probe = "tsconfig.tsbuildinfo";
+      const after = expectOk(await call("GET", `/workspaces/${VERIFY_WORKSPACE}/state?probe=${probe}`), "verify state after typecheck");
       expectOk(await call("DELETE", `/workspaces/${VERIFY_WORKSPACE}`), "DELETE verify");
-      return { warmReason: warm.reason, liveReason: fromLive.reason };
+      if (!fs.existsSync(path.join(liveModules, "next", "package.json"))) {
+        throw new Error("DELETE of the linked verify workspace removed live's node_modules");
+      }
+      return {
+        warmReason: warm.reason,
+        liveReason: fromLive.reason,
+        link: {
+          method: linked.method,
+          typecheckExitCode: typecheck.exitCode,
+          typecheckMs: typecheck.durationMs,
+          stable: true,
+          installRefused: install.body?.reason ?? null,
+          buildInfoInVerify: after.probes?.[probe] === true,
+        },
+      };
     });
 
     await step("cleanup", async () => {
