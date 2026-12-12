@@ -49,9 +49,17 @@ import {
   TYPICAL_TIER_MODELS,
   typicalBucketServiceTier,
 } from "@/lib/credits/typical-generation-cost";
-import { buildLlmUsageRecord, type RecordLlmUsageInput } from "@/lib/observability/llm-usage";
+import { IMAGE_GENERATION_SERVICE_TIER } from "@/lib/media/image-generation-provider";
+import {
+  buildLlmUsageRecord,
+  observeLlmUsage,
+  type RecordLlmUsageInput,
+} from "@/lib/observability/llm-usage";
+import { recordOpenClawChatTurn, type OpenClawChatTurn } from "@/lib/openclaw/gateway-usage";
+import { OPENCLAW_GUEST_ROUTE } from "@/lib/openclaw/model-routing";
 import { buildGenerationQuote } from "./generation-billing";
 import {
+  attachChatToUnassignedLlmUsage,
   attachVersionToUnassignedLlmUsage,
   createLlmUsageRecord,
   hasRecordedBriefUsageClaim,
@@ -183,6 +191,94 @@ describe("createLlmUsageRecord (H23)", () => {
   });
 });
 
+describe("the cost journal for Alina's turns and the opening image (K2, K6)", () => {
+  // gpt-6.2-sol, Alina's light lane: standard $2 in / $10 out, Fast $4 / $20
+  // per million. 100k in + 10k out: standard $0.30, Fast $0.60.
+  const gatewayUsage = { prompt_tokens: 100_000, completion_tokens: 10_000, total_tokens: 110_000 };
+
+  /** Writes an Alina turn the way the chat route does and returns the row it inserted. */
+  async function alinaRow(turn: Partial<OpenClawChatTurn>): Promise<Record<string, unknown>> {
+    let built: Parameters<typeof createLlmUsageRecord>[0] | undefined;
+    const stop = observeLlmUsage((record) => { built = record; });
+    try {
+      recordOpenClawChatTurn(
+        {
+          route: OPENCLAW_GUEST_ROUTE,
+          userId: "user_1",
+          guest: false,
+          fastMode: false,
+          startedAt: Date.now(),
+          ...turn,
+        },
+        { ok: true, observation: { usage: gatewayUsage, sawDone: true, sawError: false, end: "done" } },
+      );
+    } finally {
+      stop();
+    }
+    if (!built) throw new Error("recordOpenClawChatTurn built no row");
+    await createLlmUsageRecord(built);
+    return { ...(insertedValues.value ?? {}) };
+  }
+
+  it("SM-174: freezes a turn on the Fast route at the Fast price", async () => {
+    const fast = await alinaRow({ fastMode: true });
+    expect(fast).toMatchObject({
+      cost_microusd: 600_000,
+      pricing_version: SERVED_TIER_PRICE_VERSION,
+      meta: expect.objectContaining({
+        priceTier: "priority",
+        priceTierStatus: "priced",
+        serviceTierSource: "fast_route",
+      }),
+    });
+  });
+
+  it("SM-174: leaves a standard-route turn unknown at the standard price, without guessing a tier", async () => {
+    const standard = await alinaRow({ fastMode: false });
+    expect(standard).toMatchObject({ cost_microusd: 300_000, pricing_version: MODEL_PRICE_VERSION });
+    expect(standard.meta).toMatchObject({ priceTier: "unknown", priceTierStatus: "unknown" });
+    expect(standard.meta).not.toHaveProperty("serviceTier");
+    expect(standard.meta).not.toHaveProperty("serviceTierSource");
+    expect(standard.cost_breakdown).not.toHaveProperty("priceTier");
+  });
+
+  it("SM-171: writes the chat, session and owner, and the version only in meta", async () => {
+    const row = await alinaRow({
+      userId: "guest:sess_1",
+      guest: true,
+      sessionId: "sess_1",
+      chatId: "chat_1",
+      projectId: "proj_1",
+      versionId: "ver_1",
+      conversationId: "alina-abc",
+    });
+    expect(row).toMatchObject({
+      user_id: "guest:sess_1",
+      session_id: "sess_1",
+      chat_id: "chat_1",
+      version_id: null,
+      meta: expect.objectContaining({ projectId: "proj_1", versionId: "ver_1", conversationId: "alina-abc" }),
+    });
+  });
+
+  it("SM-174: marks the opening image's Standard tier without changing its cost or the customer's charge", async () => {
+    const image = {
+      phase: "image",
+      model: "gpt-image-2",
+      priceModel: "gpt-image-2",
+      usage: { inputTokens: 200, outputTokens: 1_372 },
+      chatId: "chat_1",
+      versionId: "ver_1",
+    } satisfies RecordLlmUsageInput;
+    const before = await recordedRow(image);
+    const after = await recordedRow({ ...image, serviceTier: IMAGE_GENERATION_SERVICE_TIER });
+    expect(before.meta).toMatchObject({ priceTierStatus: "unknown" });
+    expect(after.meta).toMatchObject({ priceTier: "standard", priceTierStatus: "priced" });
+    expect(after.cost_microusd).toBe(before.cost_microusd);
+    expect(customerCharge([after])).toEqual(customerCharge([before]));
+  });
+});
+
 function renderWhere(): { sql: string; params: unknown[] } {
   const query = new PgDialect().sqlToQuery(updateWhere.value as never);
   return { sql: query.sql.toLowerCase(), params: query.params };
@@ -222,6 +318,14 @@ describe("attachVersionToUnassignedLlmUsage", () => {
     expect(sql).not.toContain("->> 'claimkey'");
   });
 
+  // K2 (SM-171): Alina's rows carry their chat but must never enter a version's billing.
+  it.each([undefined, "request-claim-1"])("never stamps a version on Alina's turns (claim key %s)", async (claimKey) => {
+    await attachVersionToUnassignedLlmUsage("chat-1", "version-1", { claimKey });
+    const { sql, params } = renderWhere();
+    expect(sql).toContain(`"llm_usage"."phase" <> 'openclaw'`);
+    expect(params).not.toContain("openclaw");
+  });
+
   it("keeps parallel exact runs isolated by claim key", async () => {
     await attachVersionToUnassignedLlmUsage("chat-1", "version-a", {
       claimKey: "parallel-a",
@@ -231,6 +335,14 @@ describe("attachVersionToUnassignedLlmUsage", () => {
     expect(sql).toContain("->> 'claimkey'");
     expect(params).toContain("parallel-a");
     expect(params).not.toContain("parallel-b");
+  });
+});
+
+describe("attachChatToUnassignedLlmUsage", () => {
+  it("leaves Alina's turns to the chat the route verified (K2, SM-171)", async () => {
+    await attachChatToUnassignedLlmUsage("sess-1", "chat-1");
+    const { sql } = renderWhere();
+    expect(sql).toContain(`"llm_usage"."phase" <> 'openclaw'`);
   });
 });
 

@@ -49,6 +49,7 @@ import {
 } from "@/lib/openclaw/gateway-response";
 import { alinaConversation, alinaIdentity, alinaVersionConversation } from "@/lib/openclaw/alina-scope";
 import type { getCurrentUser } from "@/lib/auth/auth";
+import { getSessionIdFromRequest } from "@/lib/auth/session";
 import { extractBriefSummaryFromSnapshot } from "@/lib/gen/orchestration-snapshot";
 import { buildSuggestedPagesContext, routePathsFromFilesJson } from "@/lib/openclaw/suggested-pages-context";
 import { ALINA_INIT_ROUTE, openClawRouteAllowsFast } from "@/lib/openclaw/model-routing";
@@ -306,6 +307,12 @@ export async function POST(req: NextRequest) {
     let businessName: string | undefined;
     // The first build's suggested pages, from the ownership-verified chat below.
     let suggestedPagesContext: string | null = null;
+    // K2 (SM-171): the ownership-verified chat, project and version the turn's
+    // `llm_usage` row names. Never a client-supplied id that was not checked.
+    let usageScope: { chatId: string; projectId: string | null; versionId: string | null } | null = null;
+    // One tenant lookup of the open chat per request, shared by the ownership
+    // check below and the usage row.
+    let currentChatLookup: ReturnType<typeof getEngineChatByIdForRequest> | undefined;
     if (labVoice) {
       if (localAlina) {
         alinaUser = await import("@/lib/auth/auth").then(({ getCurrentUser }) => getCurrentUser(req)).catch(() => null);
@@ -324,6 +331,7 @@ export async function POST(req: NextRequest) {
       if (typeof chatId === "string" && chatId.trim()) {
         const chat = await getEngineChatByIdForRequest(req, chatId).catch(() => null);
         if (!chat) return NextResponse.json({ error: "Du saknar åtkomst till byggarchatten." }, { status: 403 });
+        usageScope = { chatId: chat.id, projectId: chat.project_id ?? null, versionId: null };
         if (alinaUser && chat.project_id) {
           scopedUser = alinaConversation(alinaUser.id, "builder", chat.project_id, chat.id);
           businessName = extractBriefSummaryFromSnapshot(chat.orchestration_snapshot)?.brandName;
@@ -494,6 +502,11 @@ export async function POST(req: NextRequest) {
         }, { status: 409 });
       }
       if (scopedVersion) {
+        usageScope = {
+          chatId: scopedVersion.chat.id,
+          projectId: scopedVersion.chat.project_id ?? null,
+          versionId: scopedVersion.version.id,
+        };
         suggestedPagesContext = buildSuggestedPagesContext(
           scopedVersion.chat.orchestration_snapshot,
           routePathsFromFilesJson(scopedVersion.version.files_json),
@@ -517,7 +530,6 @@ export async function POST(req: NextRequest) {
       // read generated files for ids the REQUESTER owns. Reuse the already
       // resolved scoped version when ids match; otherwise verify per id. Covers
       // the chatId-only (manifest) case via chat-level ownership.
-      let currentChatLookup: ReturnType<typeof getEngineChatByIdForRequest> | undefined;
       const verifyOwnership = async (cid: string, vid: string | null) => {
         if (vid) {
           if (scopedVersion && cid === reviewChatId && vid === reviewVersionId) {
@@ -796,18 +808,34 @@ export async function POST(req: NextRequest) {
     const gatewayAbort = new AbortController();
     const gatewaySignal = AbortSignal.any([req.signal, gatewayAbort.signal]);
     if (gatewaySignal.aborted) return new Response(null, { status: 499 });
+    // K2 (SM-171): a turn that skipped the version context (a greeting, a chat
+    // without a version) still names its chat once the tenant check passes.
+    const openChatId = typeof body.context?.chatId === "string" ? body.context.chatId : "";
+    if (!usageScope && openChatId.trim()) {
+      const chat = await (currentChatLookup ??= getEngineChatByIdForRequest(req, openChatId)).catch(() => null);
+      if (chat) usageScope = { chatId: chat.id, projectId: chat.project_id ?? null, versionId: null };
+      if (gatewaySignal.aborted) return new Response(null, { status: 499 });
+    }
     // H04: a turn counts against the daily caps only once it is about to reach
     // the gateway, so refused or invalid requests spend nothing.
     const admission = await admitOpenClawChatTurn(req, signedInUserId);
     if (!admission.ok) return chatLimitResponse(admission.status, admission.message);
     if (gatewaySignal.aborted) return new Response(null, { status: 499 });
+    // A guest's stable id is its session cookie, in the tenant layer's
+    // `guest:<sessionId>` form (`getRequestUserId`); never an IP address.
+    const sessionId = getSessionIdFromRequest(req);
     const turn: OpenClawChatTurn = {
       route: modelRoute,
-      userId: signedInUserId,
+      userId: signedInUserId ?? (sessionId ? `guest:${sessionId}` : null),
       guest,
       fastMode,
       startedAt: Date.now(),
       codeContext: fullCode === "small_site" ? "small_site_full" : codeContextMode,
+      sessionId,
+      chatId: usageScope?.chatId ?? null,
+      projectId: usageScope?.projectId ?? null,
+      versionId: usageScope?.versionId ?? null,
+      conversationId: scopedUser ?? null,
     };
     try {
       // From this point a thrown request is delivery-uncertain. Set the marker

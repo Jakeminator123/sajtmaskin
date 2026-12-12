@@ -67,6 +67,14 @@ export type GeneratedImage = {
 };
 
 /**
+ * Nivån ett bildanrop kördes på, för `recordLlmUsage({ serviceTier })` (K6,
+ * SM-174). Images API har inget `service_tier`-fält och prissidan ingen
+ * Fast-flik för bilder (`config/ai_models/pricing.json`), så anropet går alltid
+ * på Standard. Utan nivå märktes bildraderna `unknown`; priset är detsamma.
+ */
+export const IMAGE_GENERATION_SERVICE_TIER = "default";
+
+/**
  * Ett anrop till OpenAI:s Images API. Modereringen är OpenAI:s egen
  * (`moderation: "auto"`, standard). Inget `service_tier`: fältet finns inte i
  * Images API, så anropet går på Standard.
