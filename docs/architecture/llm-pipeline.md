@@ -486,7 +486,7 @@ samordnaren 2026-12-12. Det som stycket «Slutligt stoppad» kallar agentens val
 | Delversion efter vårt fel: återställd, eller sparad efter ofullständig ström | 0 (`stream_interrupted_unbilled`), också för sen usage | Ingen | Nej. Återställd: raden dras av. Sparad efter ofullständig ström: ingen egen rad; snabbkampanjens markör bär `quickBuilderInterruptedByOurFault`, så platsen räknas inte, varken behållen eller släppt av verifieringen | Två gratis, sedan vanliga (raderna nedan) |
 | Version som kvalitetsgrinden slutligt stoppar (D04, definitionen nedan): underkänd kod eller vårt eget fel i kontrollen | 0 (`quality_gate_rejected_unbilled` respektive `verification_failed_unbilled`), också för sen usage, utan tak och oavsett markörens ålder; det som drogs vid finalize medan kontrollen pågick går tillbaka, en gång | Ingen; en plats som togs vid finalize lämnas tillbaka | Kampanjens markörer följer sina egna regler (oförändrat) | Två gratis, sedan vanliga (samma räknare som raderna nedan) |
 | Kontrollen pågår, grinden avstängd, inte konfigurerad eller otillgänglig, rådgivande varning, ersatt av en nyare version, reparation som väntar på kundens val, publicerad version | Som förut | Som förut | Som förut | Versionens vanliga regel |
-| Beställning som en gång godkänts och sedan fälls (kundens egen ändring, en autofix på plats), eller som kunden själv ändrat medan den var öppen (`edited`) | Som förut: debiterad, inget utslag | Behålls | Oförändrat | Versionens vanliga regel |
+| Beställning som en gång godkänts och sedan fälls (kundens egen ändring, en autofix på plats), som kunden själv ändrat medan den var öppen (`edited`), eller en delversion som strömmen sparade och fällde efter ett stopp som inte var vårt fel: Avbryt, en klient som lämnat, ett avklippt svar, ett okänt fel (`recovered`) | Som förut: debiterad, inget utslag | Behålls | Oförändrat | Versionens vanliga regel |
 | Stoppad version som senare godkänns (en gratis reparation accepteras automatiskt eller av kunden, en ny körning går igenom) | 0 för originalbygget och de gratis reparationerna, för alltid; bara en betald reparation (3+) debiteras, på sin egen usage | Den återlämnade platsen förblir återlämnad | Oförändrat | Versionens räknare som förut |
 | Tredje underkännandet (`rejected`) för samma konto inom ett rullande dygn | Varje stoppad version kostar ändå 0; nya byggstarter nekas sedan med 403 `quality_gate_build_block` före modellanrop, tills fönstret glidit eller en admin öppnat | Som förut | Oförändrat | Reparationsrutten och reparationer som servern verifierat fungerar som vanligt; en autofix som bara klientens meta kallar reparation nekas som en byggstart |
 | Samma delversion när kunden trycker Avbryt eller lämnar ett bygge som inte körs klart | Versionens usage som förut | Som en vanlig version | Ja, om inget fel från oss kom före avbrottet | Versionens vanliga regel |
@@ -550,20 +550,29 @@ aldrig kastar:
 
 | Väg | Utslag |
 | --- | --- |
-| Hårda preflight-fel vid finalize: [runner.ts](../../src/lib/gen/stream/finalize-version/runner.ts) fäller raden och kedjan stannar på `snapshot_ineligible` | `rejected`, skrivet av debiteringen vid finalize (`qualityGateVerdict` i [credits-handler.ts](../../src/lib/api/engine/chats/credits-handler.ts)) innan usage kopplas. En återställd version som strömmen fällde och en version som vårt avbrott bröt får inget |
+| Hårda preflight-fel vid finalize: [runner.ts](../../src/lib/gen/stream/finalize-version/runner.ts) fäller raden och kedjan stannar på `snapshot_ineligible` | `rejected`, skrivet av debiteringen vid finalize (`qualityGateVerdict` i [credits-handler.ts](../../src/lib/api/engine/chats/credits-handler.ts)) innan usage kopplas. En version som vårt avbrott bröt får inget, och en återställd version som strömmen fällde efter ett stopp som inte var vårt fel stängs (`recovered`, se nedan) |
 | Vakthunden ([settle-stale-verification.ts](../../src/lib/gen/verify/settle-stale-verification.ts)) fäller en version som fastnat | `our_fault` |
-| Reparationsrutten (`/api/engine/chats/[chatId]/repair`) | `rejected` när slingan fäller versionen (också när en skyddad fil saknas); `our_fault` vid tidsgränsen, en krasch eller saknat sammanhang |
+| Reparationsrutten (`/api/engine/chats/[chatId]/repair`) | Aldrig `our_fault`: kunden styr anropet och sammanhanget (N1 på #2230). `rejected` när ruttens egna kontroller underkänt koden i körningen: grinden föll på en kontroll, en skyddad fil saknas, eller serverns syntaxkontroll hittade fel. Det gäller också vid saknat sammanhang, tidsgränsen och en krasch. Annars inget utslag: beställningen står öppen och debiteras som förut |
 | Omverifieringen som reparationsrutten startar (`triggerServerVerification`) och deploy-reparationen (`triggerBuildErrorRepair` i [build-error-trigger.ts](../../src/lib/gen/verify/server-verify/build-error-trigger.ts)) | Grindens utslag; `our_fault` när en tidigare reparation dog, eller när en reparation avbröts och raden inte kunde gå tillbaka till `pending` |
 | En krasch i efterkontrollkedjan (`postchecks_unavailable`) | `our_fault` |
+
+Ett utslag som kunden kan framkalla med ett eget anrop blir aldrig `our_fault`
+(samordnarbeslut 2026-12-12, N1 på #2230). `our_fault` kräver ett fel som
+servern själv sett i en körning den startat på egna uppgifter: vakthunden,
+deploy-reparationen och kedjan ovan. Reparationsruttens körning startas och
+matas av kunden; där kan stort eller tomt sammanhang, ett avbrutet anrop eller
+parallella anrop ge tidsgränsen eller kraschen, så den ger `rejected` (räknas i
+spärren) eller inget utslag.
 
 **Bara en beställning som aldrig godkänts (fynd F1 på #2210).** Punkt A gäller
 en slutligt underkänd beställning. Markören bär beställningens läge
 (`price_breakdown.qualityGateOrder` i
 [quality-gate-order.ts](../../src/lib/db/services/quality-gate-order.ts)):
 `open` när finalize skriver markören, `approved` när en promotion godkänt
-versionen, `stopped` när utslaget skrivits och `edited` när kunden sparat en
+versionen, `stopped` när utslaget skrivits, `edited` när kunden sparat en
 egen ändring av filerna medan beställningen var öppen (F07, granskningens R1
-på #2210). Godkännandet skrivs i samma
+på #2210) och `recovered` när strömmen sparade och fällde en delversion efter
+ett stopp som inte var vårt fel (N2 på #2230). Godkännandet skrivs i samma
 transaktion som promotionen (`promoteVersion`, `promoteVersionIfUnleased` och
 `acceptRepair`), med en UPDATE som tar markörens radlås, samma lås som
 utslaget tar. Versionsraden räcker inte: kundens egen filändring, en autofix
@@ -579,8 +588,22 @@ låses, filerna skrivs och markören får `edited` och `qualityGateEditedAt`
 [version-files.ts](../../src/lib/db/chat-repository/version-files.ts)). Ett
 senare underkännande gäller då kundens kod och ger ingen återbetalning. Var
 raden redan `failed` före sparandet stängs inget: beställningen levererades
-aldrig, och ett senare utslag gäller den. En markör från före nyckeln har
+aldrig, och ett senare utslag gäller den. Ett sparande som inte ändrar någon
+fils sökväg eller innehåll stänger inte heller något (N3 på #2230); en låst
+fil eller en annan serialisering räknas inte som ändring, och en ögonblicksbild
+som inte går att läsa räknas som ändrad. En markör från före nyckeln har
 inget läge och får aldrig ett utslag (`SM-193`).
+
+Kundens eget stopp stängs vid källan (N2 på #2230, ägarbeslutet att ett avbrutet
+bygge debiteras som förut). När strömmen sparar och fäller en delversion efter
+Avbryt, en klient som lämnat, ett avklippt svar eller ett okänt fel, skriver
+debiteringen markören med `recovered` och `qualityGateRecoveredAt`
+(`recoveredAfterStreamAbort` i `establishGenerationBilling`). Finns markören
+redan, med en öppen beställning (en reparation på plats), stängs den i samma
+upsert; en godkänd, stoppad, ändrad eller kampanjens markör lämnas som den är.
+Eftersom bara en `open` beställning kan få ett utslag ger varken
+reparationsrutten, kvalitetsrutten eller kedjan sedan något tillbaka. En
+version som vårt avbrott bröt får undantaget i stället och stängs inte.
 
 **Beständigt och exakt en gång.** Ägarens avräkning skriver först utslaget på
 versionens markör, i en egen transaktion under markörens radlås
@@ -602,7 +625,11 @@ flaggan igen när kontots övriga gratisversioner är exakt en färre än tre, s
 att kontot får just den platsen tillbaka. En flagga som stängdes med färre (ett
 konto från före H25 som stängdes efter en gratisversion, eller en admin)
 förblir stängd (fynd F4 på #2210); den versionen kostade ändå inget.
-Leverantörskostnaden står kvar i `llm_usage` och på markören.
+Leverantörskostnaden står kvar i `llm_usage` och på markören. Vägarna utanför
+kedjan namnger inget konto, så avräkningen hittar det via chattens projekt.
+Saknar projektet konto lämnas markören orörd i stället för att sänka
+debiteringen utan återbetalning: utslaget står `pending` tills ikappkörningen,
+som namnger kontot, betalar tillbaka en gång (N5 på #2230).
 
 **Aldrig återdebitering (punkt C).** Undantaget faller aldrig. Godkänns
 versionen senare, automatiskt eller när kunden accepterar en gratis reparation
@@ -675,6 +702,10 @@ Kända begränsningar:
   avstängd eller otillgänglig när den byggdes) är öppen tills kunden ändrar
   filerna. Fäller en senare körning den utan att kunden ändrat något, ges
   utslaget.
+- En reparation på plats av en version med en öppen beställning stängs först
+  när debiteringen skriver markören, strax efter att strömmen fällt versionen
+  (N2 på #2230). Ett utslag från en annan väg i just det ögonblicket hinner
+  före och står kvar.
 - En autofix utan reparationsuppdrag som servern kan verifiera (till exempel
   Fixa-knappen på en version utan undantag) nekas medan spärren håller.
 - Har kunden använt de återbetalade credits innan en betald reparation

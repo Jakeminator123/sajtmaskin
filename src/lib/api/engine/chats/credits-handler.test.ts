@@ -171,6 +171,30 @@ describe("createCommitCreditsOnce", () => {
     expect(check.commit).not.toHaveBeenCalled();
   });
 
+  // F07 (N2 on #2230): a recovered version a stop that was not our fault cut
+  // short closes its order on the marker; with our fault the waiver decides.
+  it.each([
+    ["a stop that was not our fault", {}, { recoveredAfterStreamAbort: true }],
+    ["our fault", { interruptedByOurFault: true }, { interruptedByOurFault: true }],
+  ])("forwards a recovered version after %s to its marker", async (_label, target, expected) => {
+    await createCommitCreditsOnce(creditCheck() as never)({
+      chatId: "chat_1",
+      versionId: "version_1",
+      campaignGenerationEligible: false,
+      recoveredAfterStreamAbort: true,
+      ...target,
+    });
+
+    expect(establishGenerationBilling).toHaveBeenCalledExactlyOnceWith({
+      chatId: "chat_1",
+      versionId: "version_1",
+      userId: "user_1",
+      isTest: false,
+      claimKey: "claim_1",
+      ...expected,
+    });
+  });
+
   // A version finalize saved after the provider's stream stopped before its
   // final event keeps its campaign eligibility; the marker writer ignores the
   // waiver on a campaign marker (`generation-billing.ts`).

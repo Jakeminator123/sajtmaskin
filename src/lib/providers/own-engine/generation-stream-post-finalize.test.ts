@@ -261,6 +261,8 @@ describe("runOwnEngineStreamPostFinalize (stream recovery)", () => {
         versionId: "ver_1",
         campaignGenerationEligible: eligible,
         ...(waived && { interruptedByOurFault: true }),
+        // N2 on #2230: a recovered version that was not our fault closes its order.
+        ...(recovered && !ourFault && { recoveredAfterStreamAbort: true }),
       },
       {
         onSettlementNotice: expect.any(Function),
@@ -291,6 +293,7 @@ describe("runOwnEngineStreamPostFinalize (stream recovery)", () => {
     { label: "an ordinary build", ourFault: false, recovered: false, verdict: true },
     { label: "a version our interruption waived", ourFault: true, recovered: false, verdict: false },
     { label: "a recovered version the stream failed", ourFault: false, recovered: true, verdict: false },
+    { label: "a recovered version our interruption waived", ourFault: true, recovered: true, verdict: false },
   ])("passes the preflight rejection to the charge for $label", async ({ ourFault, recovered, verdict }) => {
     const commitCredits = vi.fn(async () => undefined);
     await runOwnEngineStreamPostFinalize({
@@ -309,6 +312,9 @@ describe("runOwnEngineStreamPostFinalize (stream recovery)", () => {
     const [target] = commitCredits.mock.calls[0] as unknown as [Record<string, unknown>];
     if (verdict) expect(target).toMatchObject({ versionId: "ver_1", qualityGateVerdict: "rejected" });
     else expect(target).not.toHaveProperty("qualityGateVerdict");
+    // N2 on #2230: only the recovered version that was not our fault closes its order.
+    if (recovered && !ourFault) expect(target).toMatchObject({ recoveredAfterStreamAbort: true });
+    else expect(target).not.toHaveProperty("recoveredAfterStreamAbort");
   });
 
   it("passes no verdict for a version finalize did not fail", async () => {

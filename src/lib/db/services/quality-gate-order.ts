@@ -13,31 +13,42 @@ import { sql, type SQL } from "drizzle-orm";
  *   (`recordQualityGateStop` in generation-billing).
  * - `edited`: the customer saved their own change to the files of an open
  *   order that had not failed ({@link markQualityGateOrderEdited}, F07 R1).
+ * - `recovered`: the stream saved a partial version after a stop that was not
+ *   our fault (Avbryt, a client that left, a cut answer, an unknown error) and
+ *   failed it (`establishGenerationBilling`, F07 N2 on #2230). Such an order
+ *   is charged as before (ägarbeslut 2026-12-12), so no later verdict, from
+ *   the repair route, the quality-gate route or the chain, gives it back.
  *
  * Only an `open` order can be stopped (point A covers a finally rejected
  * order). An approved order is delivered: a later rejection, after the
  * customer's own change or an in-place autofix, gives nothing back, and an
- * edited order is treated the same way (samordnarbeslut 2026-12-12). A marker
- * written before this key existed has none and is never stopped either.
+ * edited or recovered order is treated the same way (samordnarbeslut
+ * 2026-12-12). A marker written before this key existed has none and is never
+ * stopped either.
  */
 export const QUALITY_GATE_ORDER_FIELD = "qualityGateOrder";
 /** `price_breakdown` key: when the order was approved (ISO 8601, UTC). */
 export const QUALITY_GATE_APPROVED_AT_FIELD = "qualityGateApprovedAt";
 /** `price_breakdown` key: when the customer's own change closed the open order (ISO 8601, UTC). */
 export const QUALITY_GATE_EDITED_AT_FIELD = "qualityGateEditedAt";
+/** `price_breakdown` key: when a stream stop that was not our fault closed the order (ISO 8601, UTC). */
+export const QUALITY_GATE_RECOVERED_AT_FIELD = "qualityGateRecoveredAt";
 /** The order's keys, carried through every settlement's rewrite of `price_breakdown`. */
 export const QUALITY_GATE_ORDER_FIELDS = [
   QUALITY_GATE_ORDER_FIELD,
   QUALITY_GATE_APPROVED_AT_FIELD,
   QUALITY_GATE_EDITED_AT_FIELD,
+  QUALITY_GATE_RECOVERED_AT_FIELD,
 ] as const;
 
-export type QualityGateOrderState = "open" | "approved" | "stopped" | "edited";
+export type QualityGateOrderState = "open" | "approved" | "stopped" | "edited" | "recovered";
+
+const QUALITY_GATE_ORDER_STATES: readonly QualityGateOrderState[] = ["open", "approved", "stopped", "edited", "recovered"];
 
 export function readQualityGateOrder(priceBreakdown: unknown): QualityGateOrderState | null {
   if (!priceBreakdown || typeof priceBreakdown !== "object" || Array.isArray(priceBreakdown)) return null;
   const value = (priceBreakdown as Record<string, unknown>)[QUALITY_GATE_ORDER_FIELD];
-  return value === "open" || value === "approved" || value === "stopped" || value === "edited" ? value : null;
+  return QUALITY_GATE_ORDER_STATES.find((state) => state === value) ?? null;
 }
 
 /**

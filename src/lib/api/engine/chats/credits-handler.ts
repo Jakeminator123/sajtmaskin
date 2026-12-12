@@ -19,6 +19,14 @@ export type GenerationChargeTarget = {
    */
   interruptedByOurFault?: boolean;
   /**
+   * F07 (N2 on #2230): the stream saved and failed a partial version after a
+   * stop that was not our fault (Avbryt, a client that left, a cut answer, an
+   * unknown error). It is charged as before, and its marker closes the order
+   * as `recovered` so no later verdict gives the charge back. Ignored with
+   * {@link interruptedByOurFault}.
+   */
+  recoveredAfterStreamAbort?: boolean;
+  /**
    * F07: finalize already failed the version for good (preflight hard errors,
    * `runner.ts`), so the order has no delivered version. Recorded on the
    * marker right after it is written, before the usage is attached; the
@@ -137,6 +145,9 @@ export function createCommitCreditsOnce(
               ? { freeGenerationEligible: false }
               : {}),
             ...(target.interruptedByOurFault ? { interruptedByOurFault: true } : {}),
+            ...(target.recoveredAfterStreamAbort && !target.interruptedByOurFault
+              ? { recoveredAfterStreamAbort: true }
+              : {}),
           });
           // A retry whose earlier attempt wrote the row but lost the answer
           // meets that row and reads false: such a version goes uncounted.

@@ -26,6 +26,8 @@ const probeRows = vi.hoisted(() => ({ value: [] as unknown[] }));
 // locked row's verification_state the customer-edit lock reads.
 const txStatements = vi.hoisted(() => ({ value: [] as unknown[] }));
 const lockedState = vi.hoisted(() => ({ value: "passed" as string }));
+// N3 on #2230: the locked row's `files_json` before the save (null: none read).
+const lockedFiles = vi.hoisted(() => ({ value: null as string | null }));
 // getStoredVersion is not exercised (we assert on the boolean/throw), but keep
 // the select chain alive for any incidental read.
 
@@ -62,7 +64,7 @@ vi.mock("@/lib/db/client", () => {
         fn({
           execute: (statement: unknown) => {
             txStatements.value.push(statement);
-            return Promise.resolve({ rows: [{ verification_state: lockedState.value }] });
+            return Promise.resolve({ rows: [{ verification_state: lockedState.value, files_json: lockedFiles.value }] });
           },
           update: () => {
             txStatements.value.push("files_update");
@@ -316,12 +318,14 @@ describe("updateVersionFiles — the customer's own save closes an open order (F
     probeRows.value = [];
     txStatements.value = [];
     lockedState.value = "passed";
+    lockedFiles.value = '[{"path":"app/page.tsx","content":"before"}]';
   });
 
   it("marks the open order edited after the version write, in the same transaction", async () => {
     await expect(updateVersionFiles("ver-1", FILES, { invalidateVerification: true, customerEdit: true })).resolves.toBe(true);
     const statements = rendered();
-    const lock = statements.findIndex((s) => s.includes("select verification_state from engine_versions") && s.includes("for update"));
+    const lock = statements.findIndex((s) =>
+      s.includes("select verification_state, files_json from engine_versions") && s.includes("for update"));
     const write = statements.indexOf("files_update");
     const edited = statements.findIndex((s) => s.includes("update generation_billings") && s.includes("'edited'"));
     expect(lock).toBeGreaterThanOrEqual(0);
@@ -344,5 +348,36 @@ describe("updateVersionFiles — the customer's own save closes an open order (F
     const statements = rendered();
     expect(statements.some((s) => s.includes("generation_billings"))).toBe(false);
     expect(statements.some((s) => s.includes("select 1 from engine_versions"))).toBe(true);
+  });
+
+  // N3 on #2230: only a save that changes the code closes the order.
+  it.each([
+    ["the same text", FILES],
+    ["the same files in another serialization", '[ {"content":"A", "path":"app/page.tsx", "language":"tsx"} ]'],
+    ["the same files with a file locked", '[{"path":"app/page.tsx","content":"A","locked":true}]'],
+  ])("keeps the order open when the save writes %s", async (_label, before) => {
+    lockedFiles.value = before;
+    await expect(updateVersionFiles("ver-1", FILES, { invalidateVerification: true, customerEdit: true })).resolves.toBe(true);
+    expect(rendered().some((s) => s.includes("generation_billings"))).toBe(false);
+  });
+
+  it.each([
+    ["changed content", '[{"path":"app/page.tsx","content":"B"}]'],
+    ["a file removed", '[{"path":"app/page.tsx","content":"A"},{"path":"app/about.tsx","content":"x"}]'],
+    ["a file renamed", '[{"path":"app/home.tsx","content":"A"}]'],
+    ["an unreadable snapshot", "not json"],
+    ["a legacy object snapshot", '{"app/page.tsx":"A"}'],
+    ["no snapshot read", null],
+  ])("closes the order when the save follows %s", async (_label, before) => {
+    lockedFiles.value = before;
+    await updateVersionFiles("ver-1", FILES, { invalidateVerification: true, customerEdit: true });
+    expect(rendered().some((s) => s.includes("update generation_billings") && s.includes("'edited'"))).toBe(true);
+  });
+
+  it("closes the order when the save adds a file and keeps every old one", async () => {
+    lockedFiles.value = FILES;
+    const added = '[{"path":"app/page.tsx","content":"A"},{"path":"app/about.tsx","content":"x"}]';
+    await updateVersionFiles("ver-1", added, { invalidateVerification: true, customerEdit: true });
+    expect(rendered().some((s) => s.includes("update generation_billings") && s.includes("'edited'"))).toBe(true);
   });
 });

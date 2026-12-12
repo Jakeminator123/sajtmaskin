@@ -41,6 +41,11 @@ const state = {
   deployments: [] as Row[],
   /** Så många avräkningar (låset på hela markören) faller innan nästa går igenom (D04, fynd 5). */
   failSettlementLocks: 0,
+  /**
+   * Kontot som chattens projekt pekar på (chatt → projekt → användare), när
+   * avräkningen inte fått något konto (F07, N5 på #2230). Null: projektet saknar användare.
+   */
+  chatOwner: null as string | null,
   locks: new Map<string, Promise<void>>(),
   /** Ordningen för lås och räkning per transaktion, för ordningstestet. */
   trace: [] as string[],
@@ -93,6 +98,11 @@ function createScope(txId: number) {
     if (table === "engine_versions") {
       const row = state.versions.get(String(params[0]));
       return row && row.chat_id === params[1] ? [project(row, projection)] : [];
+    }
+    // The settlement's account without a named one: chat → project → user (N5).
+    if (table === "engine_chats" && projection && "user" in projection) {
+      const owner = state.chatOwner ? view("users", state.chatOwner) : undefined;
+      return owner ? [{ user: owner }] : [];
     }
     // The classic campaign's entitlement and chat; no test here grants one.
     if (table === "kostnadsfri_campaign_entitlements" || table === "engine_chats") return [];
@@ -158,7 +168,9 @@ function createScope(txId: number) {
     select: (projection?: Record<string, unknown>) => ({
       from: (table: Table) => {
         const name = getTableName(table);
-        return {
+        // The owner lookup joins the project and the user onto the chat.
+        const joined = {
+          leftJoin: () => joined,
           where: (condition: SQL) => {
             const run = async () => {
               await tick();
@@ -182,6 +194,7 @@ function createScope(txId: number) {
             return { ...query, limit: () => query };
           },
         };
+        return joined;
       },
     }),
     update: (table: Table) => ({
@@ -366,6 +379,7 @@ function resetState() {
   state.versions.clear();
   state.deployments = [];
   state.failSettlementLocks = 0;
+  state.chatOwner = null;
   state.locks.clear();
   state.trace = [];
   txSeq = 0;
@@ -1894,6 +1908,101 @@ describe("D04: en version som kvalitetsgrinden slutligt stoppar", () => {
       await edit("s");
       expect(breakdown("s")).toMatchObject({ qualityGateOrder: "stopped", qualityGateStop: "rejected" });
       expect(breakdown("s")).not.toHaveProperty("qualityGateEditedAt");
+    });
+
+    // N2 on #2230: the stream closed the order of a version it saved and failed
+    // after the customer's own stop (Avbryt, a client that left, a cut answer,
+    // an unknown error). Such a build is charged as before: neither the
+    // quality-gate route nor the repair route gives it back.
+    it("ger ingen återbetalning för en version som strömmen fällde efter kundens eget avbrott (N2)", async () => {
+      seedUser({ diamonds: 100, free_generation_available: true });
+      const recovered = { qualityGateOrder: "recovered", qualityGateRecoveredAt: "2026-12-12T20:00:00.000Z" };
+      seedVersion("free", { price_breakdown: recovered });
+      seedVersion("paid", { price_breakdown: recovered, free_generation_eligible: false });
+      expect(await settle("free")).toMatchObject({ status: "free_generation", freeGenerationApplied: true });
+      await settle("paid");
+      for (const id of ["free", "paid"]) {
+        gateRow(id, "failed");
+        // The quality-gate route's settlement, then the repair route's.
+        await billing.settleGenerationBillingAfterVerification({ chatId: CHAT, versionId: id, userId: USER, qualityGateVerdict: "rejected" });
+        await failedOutside(id, "rejected");
+        await failedOutside(id, "our_fault");
+        expect(await billing.recordQualityGateStop({ chatId: CHAT, versionId: id, verdict: "rejected" })).toBe(false);
+        expect(breakdown(id)).not.toHaveProperty("qualityGateStop");
+        // Every settlement keeps the closed order and its time.
+        expect(breakdown(id)).toMatchObject(recovered);
+      }
+      expect(state.billings.get("free")).toMatchObject({ status: "free_generation", free_generation_applied: true });
+      expect(state.billings.get("paid")).toMatchObject({ status: "charged", credits_charged: EXPECTED_CHARGE });
+      expect(await remaining()).toBe(2);
+      expect(refunds()).toEqual([]);
+      expect(user()).toMatchObject({ diamonds: 100 - EXPECTED_CHARGE });
+      expect(await billing.getQualityGateBuildBlock(USER)).toEqual({ blocked: false });
+      // A customer's save and a promotion leave a recovered order as it is.
+      await edit("paid");
+      await (fake.db as { transaction: (fn: (tx: OrderTx) => Promise<unknown>) => Promise<unknown> }).transaction(
+        (tx) => order.markQualityGateOrderApproved(tx, "paid", new Date()),
+      );
+      expect(breakdown("paid")).toMatchObject(recovered);
+      expect(order.readQualityGateOrder(breakdown("paid"))).toBe("recovered");
+    });
+
+    // N5 on #2230: the production paths name no account, so the settlement
+    // finds it through the chat's project.
+    const failedOutsideUnnamed = (versionId: string, verdict: "rejected" | "our_fault") =>
+      billing.settleFailedOrder({ chatId: CHAT, versionId, verdict, source: "test" });
+
+    it("hittar kontot via chattens projekt när vägen inte namnger något, och återbetalar en gång (N5)", async () => {
+      seedUser({ diamonds: 100 });
+      state.chatOwner = USER;
+      seedOrder("free");
+      seedOrder("paid", { free_generation_eligible: false });
+      await settle("free");
+      await settle("paid");
+      expect(await remaining()).toBe(2);
+      for (const id of ["free", "paid"]) {
+        gateRow(id, "failed");
+        await failedOutsideUnnamed(id, "rejected");
+        await failedOutsideUnnamed(id, "rejected");
+      }
+      expect(state.billings.get("free")).toMatchObject({ status: REJECTED, credits_charged: 0, free_generation_applied: false });
+      expect(state.billings.get("paid")).toMatchObject({ status: REJECTED, credits_charged: 0, user_id: USER });
+      expect(refunds()).toEqual([expect.objectContaining({ user_id: USER, amount: EXPECTED_CHARGE })]);
+      expect(user()).toMatchObject({ diamonds: 100 });
+      expect(await remaining()).toBe(3);
+    });
+
+    it("lämnar markören orörd när projektet saknar konto, och ikappkörningen återbetalar sedan en gång (N5)", async () => {
+      seedUser({ diamonds: 100 });
+      seedOrder("free");
+      seedOrder("paid", { free_generation_eligible: false });
+      await settle("free");
+      await settle("paid");
+      const errors = vi.spyOn(console, "error").mockImplementation(() => undefined);
+      for (const id of ["free", "paid"]) {
+        gateRow(id, "failed");
+        await failedOutsideUnnamed(id, "rejected");
+      }
+      expect(errors).toHaveBeenCalledWith(
+        "[generation-billing] No account for a settlement that gives back; marker left for the catch-up:",
+        expect.objectContaining({ versionId: "paid", creditsCharged: EXPECTED_CHARGE, desiredCredits: 0 }),
+      );
+      errors.mockRestore();
+      // The stop is recorded, nothing else moved: no charge dropped, no slot lost.
+      expect(state.billings.get("free")).toMatchObject({ status: "pending", free_generation_applied: true });
+      expect(state.billings.get("paid")).toMatchObject({ status: "pending", credits_charged: EXPECTED_CHARGE });
+      for (const id of ["free", "paid"]) expect(breakdown(id)).toMatchObject({ qualityGateOrder: "stopped", qualityGateStop: "rejected" });
+      expect(refunds()).toEqual([]);
+      expect(user()).toMatchObject({ diamonds: 100 - EXPECTED_CHARGE });
+
+      // The account's next build start settles both, once.
+      expect(await billing.settlePendingQualityGateStops(USER)).toBe(2);
+      expect(await billing.settlePendingQualityGateStops(USER)).toBe(0);
+      expect(state.billings.get("free")).toMatchObject({ status: REJECTED, free_generation_applied: false });
+      expect(state.billings.get("paid")).toMatchObject({ status: REJECTED, credits_charged: 0 });
+      expect(refunds()).toEqual([expect.objectContaining({ amount: EXPECTED_CHARGE })]);
+      expect(user()).toMatchObject({ diamonds: 100 });
+      expect(await remaining()).toBe(3);
     });
   });
 
