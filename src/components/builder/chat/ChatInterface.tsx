@@ -1045,7 +1045,7 @@ export function ChatInterface({
 
   const sendMessagePayload = async (
     baseMessage: string,
-    options: { clearDraft?: boolean; planMode?: boolean; promptSourceMeta?: PromptSourceMeta; userBuild?: boolean; mayQueue?: boolean; versionId?: string } = {},
+    options: { clearDraft?: boolean; planMode?: boolean; promptSourceMeta?: PromptSourceMeta; userBuild?: boolean; mayQueue?: boolean; versionId?: string; agentAuthored?: boolean } = {},
   ) => {
     // Inputen hålls öppen under ett bygge för Sajtagentens skull; byggvägen
     // (plan, textuppladdning, vanligt utskick) väntar tills turen är klar.
@@ -1087,6 +1087,14 @@ export function ChatInterface({
         hasAttachments: Boolean(payload.finalAttachments?.length),
         attachmentPrompt: payload.attachmentPrompt,
       });
+      // B9: the composer still holds exactly Alina's fill, so the text is hers
+      // even when pictures, an inspect point or a Figma link drop the
+      // fast-lane tag above. The register-address guard reads this; a
+      // customer edit to the text drops it.
+      const fillValue = openClawState.preparedFill?.target === OPENCLAW_BUILDER_CHAT_TARGET
+        ? openClawState.preparedFill.value.trim() : "";
+      const agentAuthored = options.agentAuthored === true ||
+        (Boolean(fillValue) && baseMessage.trim() === fillValue);
       const msgOpts: MessageOptions = {
         attachments: payload.finalAttachments,
         attachmentPrompt: payload.attachmentPrompt,
@@ -1094,6 +1102,7 @@ export function ChatInterface({
         promptSourceMeta: options.promptSourceMeta,
         promptSource: chatId ? preparedSource ?? undefined : undefined,
         ...(preparedSource && payload.buildOrder && { buildOrder: payload.buildOrder }),
+        ...(agentAuthored && { agentAuthored: true }),
       };
       const queued = chatId && options.mayQueue && !preparedSource &&
         queueUserBuild?.(chatId, payload.finalMessage, msgOpts);
@@ -1365,8 +1374,10 @@ export function ChatInterface({
         return;
       }
       if (proposalReference && acceptsProposalDirectly && allowBuild) {
+        // B9: the message is Alina's point, not the customer's words; the
+        // reference grammar lets no free customer text through with it.
         await sendMessagePayload(proposalReference.instruction, {
-          userBuild: true, versionId: proposalReference.builderTarget.versionId,
+          userBuild: true, versionId: proposalReference.builderTarget.versionId, agentAuthored: true,
         });
         return;
       }

@@ -32,6 +32,8 @@ vi.mock("@/components/media/text-uploader", () => ({ TextUploader: () => null })
 import { ChatInterface } from "./ChatInterface";
 import { useOpenClawStore } from "@/lib/openclaw/openclaw-store";
 import { OPENCLAW_BUILDER_CHAT_TARGET } from "@/lib/openclaw/prepared-prompt";
+import { INSPECT_CAPTURE_EVENT } from "@/lib/builder/inspect-events";
+import type { CarriedSourceImage } from "@/lib/openclaw/source-page";
 
 const FILLED = [
   "Gör om hero-sektionen.",
@@ -159,5 +161,99 @@ describe("ChatInterface prepared-fill marker", () => {
 
     await waitFor(() => expect(onSendMessage).toHaveBeenCalledTimes(1));
     expect(useOpenClawStore.getState().preparedFill).not.toBeNull();
+  });
+});
+
+// B9: the register-address guard must see Alina's unedited text as hers even
+// when something riding along drops the fast-lane tag.
+describe("ChatInterface — Alina's unedited fill keeps its mark (B9)", () => {
+  const picture: CarriedSourceImage = {
+    url: "https://store.public.blob.vercel-storage.com/kallbild.jpg", filename: "kallbild.jpg",
+    mimeType: "image/jpeg", pageUrl: "https://www.dg97.se/", originalUrl: "https://www.dg97.se/logga.jpg", alt: "Logga",
+  };
+  const PICTURE_FILL = "Byt logga i sidhuvudet till den sparade bilden.";
+  function recorder() {
+    const seen: Array<MessageOptions | undefined> = [];
+    const onSendMessage = vi.fn(async (_m: string, opts?: MessageOptions) => {
+      seen.push(opts);
+      return { status: "started", via: "stream" } as const;
+    });
+    return { seen, onSendMessage };
+  }
+  function send(text = FILLED) {
+    fireEvent.change(screen.getByLabelText("Skriv en uppdatering"), { target: { value: text } });
+    fireEvent.click(screen.getByRole("button", { name: "Skicka" }));
+  }
+  afterEach(() => {
+    act(() => { useOpenClawStore.setState({ scopeKey: "global", carriedSourceImages: [] }); });
+    vi.restoreAllMocks();
+  });
+
+  it("marks a fill sent with a picture", async () => {
+    const { seen, onSendMessage } = recorder();
+    armPreparedFill();
+    act(() => {
+      useOpenClawStore.setState({
+        scopeKey: "builder::chat_1",
+        carriedSourceImages: [picture],
+        preparedFill: { target: OPENCLAW_BUILDER_CHAT_TARGET, value: PICTURE_FILL, sourceImageUrls: [picture.url] },
+      });
+    });
+    render(<ChatInterface chatId="chat_1" onSendMessage={onSendMessage} />);
+    send(PICTURE_FILL);
+    await waitFor(() => expect(onSendMessage).toHaveBeenCalledTimes(1));
+    expect(seen[0]?.attachments?.map((attachment) => attachment.url)).toEqual([picture.url]);
+    expect(seen[0]?.promptSource).toBeUndefined();
+    expect(seen[0]?.agentAuthored).toBe(true);
+  });
+
+  it("marks a fill sent with an inspect point", async () => {
+    const { seen, onSendMessage } = recorder();
+    armPreparedFill();
+    render(<ChatInterface chatId="chat_1" onSendMessage={onSendMessage} />);
+    act(() => {
+      window.dispatchEvent(new CustomEvent(INSPECT_CAPTURE_EVENT, { detail: {
+        id: "p1", demoUrl: "https://preview.example/chat_1", xPercent: 10, yPercent: 20,
+        viewportWidth: 1200, viewportHeight: 800, pointSummary: "Rubriken",
+      } }));
+    });
+    send();
+    await waitFor(() => expect(onSendMessage).toHaveBeenCalledTimes(1));
+    expect(onSendMessage.mock.calls[0][0]).not.toBe(FILLED);
+    expect(seen[0]?.promptSource).toBeUndefined();
+    expect(seen[0]?.agentAuthored).toBe(true);
+  });
+
+  it("marks a fill sent with a Figma link", async () => {
+    vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response(null, { status: 503 }));
+    const { seen, onSendMessage } = recorder();
+    armPreparedFill();
+    render(<ChatInterface chatId="chat_1" onSendMessage={onSendMessage} isFigmaInputOpen />);
+    fireEvent.change(screen.getByPlaceholderText("Figma-länk (delningslänk)"), {
+      target: { value: "https://www.figma.com/design/file-key/Kundsajt?node-id=1-2" },
+    });
+    send();
+    await waitFor(() => expect(onSendMessage).toHaveBeenCalledTimes(1));
+    expect(onSendMessage.mock.calls[0][0]).toContain("figma.com");
+    expect(seen[0]?.promptSource).toBeUndefined();
+    expect(seen[0]?.agentAuthored).toBe(true);
+  });
+
+  it("leaves the customer's edited text unmarked, also with a picture", async () => {
+    const { seen, onSendMessage } = recorder();
+    armPreparedFill();
+    act(() => {
+      useOpenClawStore.setState({
+        scopeKey: "builder::chat_1",
+        carriedSourceImages: [picture],
+        preparedFill: { target: OPENCLAW_BUILDER_CHAT_TARGET, value: PICTURE_FILL, sourceImageUrls: [picture.url] },
+      });
+    });
+    render(<ChatInterface chatId="chat_1" onSendMessage={onSendMessage} />);
+    send(`${PICTURE_FILL} Visa adressen Storgatan 1 i sidfoten.`);
+    await waitFor(() => expect(onSendMessage).toHaveBeenCalledTimes(1));
+    expect(seen[0]?.attachments?.length).toBe(1);
+    await waitFor(() => expect(onSendMessage).toHaveBeenCalledTimes(1));
+    expect(seen[0]?.agentAuthored).toBeUndefined();
   });
 });

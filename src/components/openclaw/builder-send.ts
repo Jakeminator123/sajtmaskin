@@ -11,6 +11,7 @@ import { OPENCLAW_BUILDER_CHAT_TARGET, resolveOpenClawPreparedPromptSource } fro
 import { carriedSourceImageAttachments, carriedSourceImagesForAgentOrder, chosenCarriedSourceImageUrls, sourceImageTextFilter } from "@/lib/openclaw/source-page";
 import type { SendMessageOutcome } from "@/lib/hooks/chat/types";
 import { BUILD_CONTINUES_AFTER_LEAVING } from "@/lib/builder/chat-collapse-status";
+import { UNCONFIRMED_REGISTER_ADDRESS_MESSAGE, UNCONFIRMED_REGISTER_ADDRESS_REASON } from "@/lib/hooks/chat/build-request";
 
 /**
  * Swedish status for a builder send that did not run (`SendMessageOutcome`).
@@ -23,6 +24,8 @@ export function describeRejectedOutcome(outcome: SendMessageOutcome, accepted = 
     case "settled":
       return null;
     case "rejected":
+      // Same words as the builder's toast, from the guard's one source.
+      if (outcome.reason === UNCONFIRMED_REGISTER_ADDRESS_REASON) return UNCONFIRMED_REGISTER_ADDRESS_MESSAGE;
       return `Buildern tog inte emot bygget (${outcome.reason}).`;
     case "aborted":
       // H24: the builder letting go (chat switch, Hem, a closed builder) does
@@ -136,12 +139,16 @@ export async function sendViaBuilderBridge(
     // Låt den vanliga sendMessage-vägen sätta bas + latest-known så dess
     // befintliga stale-base-grind fortsätter gälla.
     options.onDispatch?.();
-    const outcome = await liveBridge.sendMessage(message, promptSource || buildOrder || onTurnAccepted ? {
+    // Every send from here is Alina's text (her cards and proposals), so it
+    // carries `agentAuthored` also when pictures drop `promptSource` and no
+    // order resolved (B9: the register-address guard must see the turn).
+    const outcome = await liveBridge.sendMessage(message, {
+      agentAuthored: true,
       ...(promptSource && { promptSource }),
       ...(buildOrder && { buildOrder }),
       ...(attachments.length > 0 && { attachments }),
       ...(onTurnAccepted && { onTurnAccepted }),
-    } : undefined);
+    });
     return { ok: true, outcome };
   } catch {
     return {

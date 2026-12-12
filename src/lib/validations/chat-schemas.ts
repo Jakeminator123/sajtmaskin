@@ -81,6 +81,12 @@ const promptMetaSchema = z
      * reads it; without it such a repair is refused before any work.
      */
     acceptPaidRepair: z.boolean().optional(),
+    /**
+     * B9: the turn's text is Alina's, sent unedited (her fill of the composer,
+     * or her order through the builder bridge), also when pictures, an inspect
+     * point or a Figma link ride along. Only the register-address guard reads it.
+     */
+    agentAuthored: z.literal(true).optional(),
     /** Byggval (init controls): structured page-count hint for the route plan. */
     pageCountHint: z.number().int().min(1).max(20).optional(),
     /** Byggval (init controls): structured style keywords for variant matching. */

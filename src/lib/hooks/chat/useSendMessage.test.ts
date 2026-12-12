@@ -566,6 +566,20 @@ describe("useSendMessage 5-2 stale-base gate (client half)", () => {
     }
   });
 
+  // B9: Alina's unedited text keeps its mark for the register-address guard.
+  it("forwards agentAuthored as meta and leaves it out for the customer's own send", async () => {
+    const bodies: Array<{ meta?: Record<string, unknown> }> = [];
+    fetchMock.mockImplementation(async (_url: string, init?: RequestInit) => {
+      bodies.push(JSON.parse(String(init?.body)));
+      return sseResponse();
+    });
+    const { result } = createHarness({ activeVersionId: "base" });
+    await send(result, "Byt logga i sidhuvudet.", { agentAuthored: true });
+    await send(result, "Byt logga i sidhuvudet.");
+    expect(bodies[0]?.meta?.agentAuthored).toBe(true);
+    expect(bodies[1]?.meta).not.toHaveProperty("agentAuthored");
+  });
+
   it("tells the agent chat when the guard reverted the whole change", async () => {
     fetchMock.mockImplementation(async () => sseResponse());
     const saved = vi.fn();

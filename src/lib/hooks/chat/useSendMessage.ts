@@ -12,6 +12,7 @@ import {
   announceStalledBuild,
   dismissBuildRetry,
   REPAIR_CAP_REACHED_REASON,
+  UNCONFIRMED_REGISTER_ADDRESS_MESSAGE,
   UNCONFIRMED_REGISTER_ADDRESS_REASON,
   resolveStalledBuildRequest,
   requestBuildStop,
@@ -464,6 +465,7 @@ export function useSendMessage(
         if (options.planMode) promptMeta.planMode = true;
         else promptMeta.engineOperation = "build";
         if (options.buildOrder) promptMeta.buildOrder = options.buildOrder;
+        if (options.agentAuthored) promptMeta.agentAuthored = true;
         if (options.quickStartId) promptMeta.quickStartId = options.quickStartId;
         if (options.promptSourceMeta && options.promptSourceMeta.sourceKind !== "f3-kick") {
           promptMeta.promptSourceKind = options.promptSourceMeta.sourceKind;
@@ -820,7 +822,7 @@ export function useSendMessage(
           if (response.status === 409 && errorData?.reason === UNCONFIRMED_REGISTER_ADDRESS_REASON) {
             const message = typeof errorData.message === "string" && errorData.message.trim()
               ? errorData.message
-              : "Registrets gatuadress är inte bekräftad. Bekräfta den under Företagsuppgifter i projektet, eller skriv adressen själv i chatten.";
+              : UNCONFIRMED_REGISTER_ADDRESS_MESSAGE;
             toast(message);
             settleRejectedTurn(message);
             return { status: "rejected", reason: UNCONFIRMED_REGISTER_ADDRESS_REASON, turnRecorded: false };
