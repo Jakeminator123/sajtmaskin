@@ -30,6 +30,7 @@ import {
   type OpenClawFullCodeContext,
 } from "@/lib/openclaw/server-context";
 import { KOSTNADSFRI_DRAFT_EDIT_KIND } from "@/lib/kostnadsfri/draft-version";
+import { isUnclaimedCampaignAccount } from "@/lib/kostnadsfri/campaign-account";
 import { compactOpenClawReadHistory } from "@/lib/openclaw/read-files";
 import { resolveOpenClawChatModelRoute } from "@/lib/openclaw/chat-model-route";
 import { buildOpenClawReviewContext } from "@/lib/openclaw/review-context";
@@ -501,6 +502,24 @@ export async function POST(req: NextRequest) {
           reason: "stale_base_revision",
         }, { status: 409 });
       }
+      // Ägarbeslut 2026-12-12: registrets adress är underlag för Alinas analys
+      // i en chatt som föddes ur mejlets inbjudan. Bara inbjudans osparade
+      // kampanjkonto läser den, så en vanlig tur gör ingen extra databasläsning.
+      // Servern läser den för den ägarverifierade chatten ovan, aldrig ur
+      // `body.context`. Inte på röstspåret: dess `user`-nyckel ger en beständig
+      // session på gatewayn.
+      const campaignProjectId = !labVoice && isUnclaimedCampaignAccount(requester)
+        ? scopedVersion?.chat.project_id ?? null
+        : null;
+      const registerAddressRead = requester && scopedVersion && campaignProjectId
+        ? import("@/lib/db/services/kostnadsfri-quick-start")
+            .then(({ readCampaignRegisterAddress }) => readCampaignRegisterAddress({
+              projectId: campaignProjectId,
+              chatId: scopedVersion.chat.id,
+              userId: requester.id,
+            }))
+            .catch(() => null)
+        : null;
       if (scopedVersion) {
         usageScope = {
           chatId: scopedVersion.chat.id,
@@ -613,6 +632,7 @@ export async function POST(req: NextRequest) {
         pageViews: navigateOwned && !labVoice && !guest,
         // SKISSREF: the ownership-verified open version is the campaign draft.
         draftVersion: scopedVersion?.version.edit_kind === KOSTNADSFRI_DRAFT_EDIT_KIND,
+        registerAddress: registerAddressRead ? await registerAddressRead : null,
         // H23: a small site goes whole to a signed-in owner, behind the same
         // ownership gate as «läs koden»; guests keep the manifest-free path.
         smallSiteFullCode: !guest,
