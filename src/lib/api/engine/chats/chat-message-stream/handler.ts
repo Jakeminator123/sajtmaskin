@@ -74,6 +74,7 @@ import {
   shouldIgnorePersistedScaffoldForMatch,
 } from "@/lib/providers/own-engine/follow-up-clarification";
 import { classifyFollowUpIntentWithStrategy } from "@/lib/providers/own-engine/follow-up-intent-router";
+import { classifyProviderError, isOurFault } from "@/lib/providers/own-engine/provider-error-messages";
 import { withRateLimit } from "@/lib/rate-limit";
 import {
   getLlmUsageContext,
@@ -143,17 +144,22 @@ export async function handleMessageStreamRequest(
     // our fault is one of its two free repairs, or a paid one the customer
     // agreed to (`waived-version-repair.ts`).
     let waivedRepair: WaivedVersionRepair | null = null;
-    // A refusal or an early answer gives the booking back. Once the build
-    // started, a free booking goes back only when our fault stopped it (the
-    // stream's `onOurFault`), after the build's own work (finalize and charge).
+    // Set once the credit gate let the turn in and its build order was
+    // accepted. Before that no model work can have run.
+    let admitted = false;
+    // A refusal before admission gives the booking back. Once admitted, a free
+    // booking goes back only when our fault stopped the turn (the stream's
+    // `onOurFault`, or the catch below), after the build's own work (finalize
+    // and charge). An answer instead of a build uses the slot (granskningsfynd
+    // F1 på #2201).
     const finishWaivedRepair = async () => {
       const repair = waivedRepair;
       waivedRepair = null;
       if (!repair) return;
-      const started = generationStarted;
-      const work = started ? generationComplete() : undefined;
-      if (work) keepGenerationCleanupAlive(work.then(() => repair.finish({ started })));
-      else await repair.finish({ started });
+      const outcome = { admitted };
+      const work = generationStarted ? generationComplete() : undefined;
+      if (work) keepGenerationCleanupAlive(work.then(() => repair.finish(outcome)));
+      else await repair.finish(outcome);
     };
     try {
       const response = await runWithLlmUsageContext({ sessionId }, async () => {
@@ -785,6 +791,7 @@ export async function handleMessageStreamRequest(
         });
         if (accepted) return attachSessionCookie(accepted);
         acceptedBuildRequest = buildRequest;
+        admitted = true;
         // H24: the build runs on when the customer leaves; Avbryt reaches it through the receipt.
         if (buildRequest) watchGenerationStop(buildRequest.id, () => readBuildStopRequested(buildRequest));
         const { fileDerivedTier3BuildSpec, f3ResolvedBaseVersionId } = f3GateResult;
@@ -1297,6 +1304,17 @@ export async function handleMessageStreamRequest(
           existingVersionsForChat,
         });
       } catch (err) {
+        // Granskningsfynd F2 på #2201: an error of ours that ends an admitted
+        // turn before the stream took over gives a free repair back, like the
+        // stream's own signal. After the build started only our wiring runs
+        // here (image prefetch, pipeline, stream), so anything but the
+        // customer's stop is ours; before it, the stream's rule decides
+        // (`isOurFault`: provider, database, network), since a plain error
+        // there can be the model's empty answer to a question.
+        if (waivedRepair && admitted && generationAbortSignal(req)?.aborted !== true &&
+            (generationStarted || isOurFault(err, classifyProviderError(err)))) {
+          waivedRepair.noteOurFault();
+        }
         return buildStreamErrorResponse({
           err,
           req,

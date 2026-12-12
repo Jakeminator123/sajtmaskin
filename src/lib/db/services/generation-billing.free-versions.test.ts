@@ -21,6 +21,12 @@ type Row = Record<string, unknown>;
 
 const fake = vi.hoisted(() => ({ db: null as unknown }));
 vi.mock("@/lib/db/client", () => ({ dbConfigured: true, db: fake.db }));
+/** The quick campaign's verdict on a slot; only the quick-slot test below reaches it. */
+const quickSlot = vi.hoisted(() => vi.fn());
+vi.mock("./kostnadsfri-campaign", () => ({
+  settleQuickBuilderCampaignSlot: quickSlot,
+  shouldWriteQuickBuilderCampaignMarker: vi.fn(),
+}));
 
 const dialect = new PgDialect();
 const state = {
@@ -783,20 +789,22 @@ describe("en återställd version efter vårt fel", () => {
     // och avräkningsfunktionerna.
     describe("autofix på en version med undantag", () => {
       /**
-       * How the autofix stream ends (`generation-stream.ts`):
+       * How the autofix stream ends (`generation-stream.ts`, `handler.ts`):
        * - `wrote`: the repair wrote the version; the charge settles it.
        * - `our_fault`: our fault cut the stream after a partial version.
-       * - `customer_end`: no version for the customer's reason (Avbryt, a
-       *   question, an empty or truncated answer): the fixed charge (H20).
+       * - `customer_end`: no version for the customer's reason (Avbryt, an
+       *   empty or truncated answer): the stream calls its untargeted charge.
        * - `change_not_applied`: the guards reverted the change; no charge.
        * - `provider_fault`: no version, the provider failed: no charge, our-fault row.
        * - `infrastructure_fault`: no version, our network or database failed:
-       *   the fixed charge as before, and the our-fault row.
-       * - `not_started`: refused or answered before the build started.
+       *   the untargeted charge as before, and the our-fault row.
+       * - `answered`: let in by the credit gate, then answered the message as a
+       *   question (`generateQaShortCircuitText`) before any build started.
+       * - `refused`: refused before the credit gate let it in.
        */
       type Outcome =
         | "wrote" | "our_fault" | "customer_end" | "change_not_applied"
-        | "provider_fault" | "infrastructure_fault" | "not_started";
+        | "provider_fault" | "infrastructure_fault" | "answered" | "refused";
       let fixedCharges: string[] = [];
       beforeEach(() => {
         fixedCharges = [];
@@ -808,18 +816,19 @@ describe("en återställd version efter vårt fel", () => {
         if (booking.kind !== "booked") return booking;
         // The stream's charge: finalize attached the request's usage to the
         // version, then settlement runs (`credits-handler.ts`). Without a
-        // version it is the fixed price, which never goes below zero.
+        // version it is the gate's fixed charge; this records only that the
+        // wrapper passed it on (what the gate draws is `credits/server.test.ts`).
         const commit = booking.repair.wrapCommit(async (target) => {
           if (target) await settle(target.versionId);
           else fixedCharges.push(claimKey);
         });
         const version = { chatId: CHAT, versionId: "recovered" };
-        if (outcome !== "not_started") repairUsage(claimKey);
+        if (outcome !== "refused") repairUsage(claimKey);
         if (outcome === "wrote") await commit(version);
         if (outcome === "our_fault") await commit({ ...version, interruptedByOurFault: true });
         if (outcome === "provider_fault" || outcome === "infrastructure_fault") booking.repair.noteOurFault();
         if (outcome === "customer_end" || outcome === "infrastructure_fault") await commit();
-        await booking.repair.finish({ started: outcome !== "not_started" });
+        await booking.repair.finish({ admitted: outcome !== "refused" });
         return booking;
       };
 
@@ -869,13 +878,13 @@ describe("en återställd version efter vårt fel", () => {
         ]);
       });
 
-      it("lämnar tillbaka bokningen bara när vårt fel stoppade reparationen eller den aldrig startade", async () => {
+      it("lämnar tillbaka bokningen bara när vårt fel stoppade reparationen eller grinden aldrig släppte in den", async () => {
         seedUser({ diamonds: 0 });
         seedRecovered("recovered");
         await autofix("a1", "provider_fault");
         await autofix("a2", "infrastructure_fault");
         await autofix("a3", "our_fault");
-        await autofix("a4", "not_started");
+        await autofix("a4", "refused");
         expect(ledger()).toEqual({ free: [], paid: [] });
 
         // None of them counted: two free ones are left.
@@ -908,11 +917,23 @@ describe("en återställd version efter vårt fel", () => {
           paidRepairOffer: true,
         });
         expect(ledger()).toEqual({ free: ["a1", "a2"], paid: [] });
-        // The fixed charge was met each time (H20); on 0 credits it draws nothing.
-        expect(fixedCharges).toEqual(["a1", "a2"]);
         expect(state.billings.get("recovered")).toMatchObject({ credits_charged: 0 });
         expect(user()).toMatchObject({ diamonds: 0 });
         expect(state.transactions).toEqual([]);
+      });
+
+      // Granskningsfynd F1 på #2201: an autofix that the credit gate let in on
+      // a free booking and that answered the message as a question ran a model
+      // without a build. It uses its slot like any other admitted turn, so the
+      // answers cannot repeat without end on 0 credits.
+      it("förbrukar gratisplatsen när turen blev ett svar i stället för ett bygge", async () => {
+        seedUser({ diamonds: 0 });
+        seedRecovered("recovered");
+        expect(await autofix("a1", "answered")).toMatchObject({ kind: "booked", repair: { paid: false } });
+        expect(await autofix("a2", "answered")).toMatchObject({ kind: "booked", repair: { paid: false } });
+        expect((await autofix("a3", "answered")).kind).toBe("refused");
+        expect(ledger()).toEqual({ free: ["a1", "a2"], paid: [] });
+        expect(fixedCharges).toEqual([]);
       });
 
       it("förbrukar gratisplatsen också när vakterna backade hela ändringen", async () => {
@@ -998,5 +1019,33 @@ describe("en återställd version efter vårt fel", () => {
       creditsAddedThisRun: GENERATION_OVERDRAFT_CREDITS,
       balanceAfter: -GENERATION_OVERDRAFT_CREDITS,
     });
+  });
+});
+
+// Granskarbeslut 2026-12-12 på Jakobs uttryckliga delegation: vårt fel ska inte
+// förbruka kundens kampanjförsök. A quick slot's marker for a version our
+// provider cut short carries the mark (`establishGenerationBilling`); the
+// campaign guard reads it after verification released the slot, so the
+// settlement that releases it must keep it.
+describe("snabbkampanjens plats för en version som vårt fel bröt", () => {
+  it("behåller märket när verifieringen släpper platsen, och sätter det aldrig på en annan plats", async () => {
+    seedUser({ diamonds: 0 });
+    const quick = { free_generation_eligible: false, campaign_entitlement_id: "entitlement-1", campaign_phase: "quick_followup_1" };
+    seedVersion("cut", { ...quick, price_breakdown: { quickBuilderInterruptedByOurFault: true } });
+    seedVersion("whole", quick);
+    quickSlot.mockResolvedValue({ phase: null, outcome: "unapproved" });
+
+    for (const id of ["cut", "whole"]) {
+      expect(await settle(id)).toMatchObject({ status: "campaign_verification_unapproved", creditsCharged: 0 });
+    }
+
+    expect(state.billings.get("cut")).toMatchObject({
+      campaign_entitlement_id: null,
+      campaign_phase: null,
+      price_breakdown: { quickBuilderEntitlementId: "entitlement-1", quickBuilderInterruptedByOurFault: true },
+    });
+    expect(state.billings.get("whole")).toMatchObject({ campaign_entitlement_id: null, campaign_phase: null });
+    expect(state.billings.get("whole")?.price_breakdown).not.toHaveProperty("quickBuilderInterruptedByOurFault");
+    expect(state.transactions).toEqual([]);
   });
 });

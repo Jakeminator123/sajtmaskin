@@ -521,6 +521,14 @@ vi.mock("@/lib/api/engine/chats/waived-version-repair", async (importOriginal) =
   ...await importOriginal<typeof import("@/lib/api/engine/chats/waived-version-repair")>(),
   bookWaivedVersionRepair,
 }));
+// The answer-only path's model call (`qa-or-score`). Real unless a test answers it.
+const qaShortCircuitText = vi.hoisted(() => vi.fn(async (..._args: unknown[]): Promise<string> => ""));
+vi.mock("@/lib/api/engine/chats/chat-message-stream/qa-short-circuit", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/lib/api/engine/chats/chat-message-stream/qa-short-circuit")>();
+  qaShortCircuitText.mockImplementation((...args: unknown[]) =>
+    actual.generateQaShortCircuitText(...(args as Parameters<typeof actual.generateQaShortCircuitText>)));
+  return { ...actual, generateQaShortCircuitText: qaShortCircuitText };
+});
 
 vi.mock("@/lib/gen/stream/shared-own-engine-helpers", () => ({
   appendPreview: vi.fn(),
@@ -535,7 +543,12 @@ import { buildFollowUpBriefFromSnapshot } from "@/lib/gen/orchestration-snapshot
 import { devLogAppend } from "@/lib/logging/dev-log";
 import { buildF3AwaitingInputUiPart } from "@/lib/gen/stream/f3-continuation";
 import { createOwnEnginePipelineAndGenerationStream } from "@/lib/own-engine/session/own-engine-pipeline-generation";
-import { STREAM_INTERRUPTION_REPAIR_CAP_SV, STREAM_INTERRUPTION_REPAIR_OFFER_SV } from "@/lib/db/services/generation-billing";
+import {
+  STREAM_INTERRUPTION_FREE_REPAIRS,
+  STREAM_INTERRUPTION_REPAIR_CAP_SV,
+  STREAM_INTERRUPTION_REPAIR_OFFER_SV,
+} from "@/lib/db/services/generation-billing";
+import { streamInterruptionRepairCapResponse, trackWaivedVersionRepair } from "@/lib/api/engine/chats/waived-version-repair";
 
 import { acquireChatGenerationLock, acquireUserGenerationLock, resetChatGenerationLocksForTests } from "@/lib/gen/stream/generation-lock";
 import { GENERATION_STOP_POLL_MS, GenerationStoppedError, trackGenerationWork } from "@/lib/gen/stream/generation-work";
@@ -3407,14 +3420,41 @@ describe("POST /api/engine/chats/[chatId]/stream own-engine follow-up route (mig
   // version. On a version waived after our fault it is booked before the
   // credit gate and counts against the same cap as the manual repair route.
   describe("autofix on a version waived after our fault", () => {
-    const post = () => POST(
+    const post = (message = "Laga byggfelet i den här versionen.") => POST(
       new Request("https://example.com/api/engine/chats/chat_1/stream", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ message: "Laga byggfelet i den här versionen." }),
+        body: JSON.stringify({ message }),
       }),
       { params: Promise.resolve({ chatId: "chat_1" }) },
     );
+    /**
+     * One waived version's booking ledger, as `bookStreamInterruptionRepair`
+     * keeps it under the marker's row lock, with the real per-request rule
+     * (`trackWaivedVersionRepair`) giving bookings back.
+     */
+    const ledger = () => {
+      const slots = { free: new Set<string>(), booked: [] as string[] };
+      bookWaivedVersionRepair.mockImplementation(async (...args: unknown[]) => {
+        const { claimKey, acceptPaid } = args[0] as { claimKey: string; acceptPaid: boolean };
+        const paid = slots.free.size >= STREAM_INTERRUPTION_FREE_REPAIRS;
+        if (paid && !acceptPaid) return { kind: "refused", response: streamInterruptionRepairCapResponse() };
+        if (!paid) slots.free.add(claimKey);
+        slots.booked.push(claimKey);
+        return {
+          kind: "booked",
+          repair: trackWaivedVersionRepair({
+            versionId: "ver_built",
+            paid,
+            release: async () => { slots.free.delete(claimKey); },
+          }),
+        };
+      });
+      return slots;
+    };
+    afterEach(() => {
+      bookWaivedVersionRepair.mockImplementation(async () => ({ kind: "none" }));
+    });
     const autofix = (meta: Record<string, unknown> = {}) => {
       getVersionsByChat.mockResolvedValueOnce([{ id: "ver_built", edit_kind: null }]);
       sendMessageSchemaSafeParse.mockImplementationOnce((body: Record<string, unknown>) => ({
@@ -3437,7 +3477,7 @@ describe("POST /api/engine/chats/[chatId]/stream own-engine follow-up route (mig
         paid,
         wrapCommit: vi.fn((commit: unknown) => commit),
         noteOurFault: vi.fn(),
-        finish: vi.fn(async (_outcome: { started: boolean }) => {}),
+        finish: vi.fn(async (_outcome: { admitted: boolean }) => {}),
       };
       bookWaivedVersionRepair.mockResolvedValueOnce({ kind: "booked", repair });
       return repair;
@@ -3450,7 +3490,6 @@ describe("POST /api/engine/chats/[chatId]/stream own-engine follow-up route (mig
     );
 
     it("refuses a repair past the free ones before the credit gate and before any work", async () => {
-      const { streamInterruptionRepairCapResponse } = await import("@/lib/api/engine/chats/waived-version-repair");
       autofix();
       bookWaivedVersionRepair.mockResolvedValueOnce({ kind: "refused", response: streamInterruptionRepairCapResponse() });
 
@@ -3503,7 +3542,7 @@ describe("POST /api/engine/chats/[chatId]/stream own-engine follow-up route (mig
       release();
       await response.text();
       await vi.waitFor(() => expect(repair.finish).toHaveBeenCalledOnce());
-      expect(repair.finish).toHaveBeenCalledWith({ started: true });
+      expect(repair.finish).toHaveBeenCalledWith({ admitted: true });
       expect(commit).toHaveBeenCalledOnce();
       expect(commit.mock.invocationCallOrder[0]).toBeLessThan(workEnded.mock.invocationCallOrder[0]!);
       expect(workEnded.mock.invocationCallOrder[0]).toBeLessThan(repair.finish.mock.invocationCallOrder[0]!);
@@ -3525,25 +3564,45 @@ describe("POST /api/engine/chats/[chatId]/stream own-engine follow-up route (mig
         notice: STREAM_INTERRUPTION_REPAIR_CAP_SV,
         insufficientCredits: true,
       });
-      expect(repair.finish).toHaveBeenCalledExactlyOnceWith({ started: false });
+      expect(repair.finish).toHaveBeenCalledExactlyOnceWith({ admitted: false });
       expect(createGenerationPipeline).not.toHaveBeenCalled();
     });
 
-    // Samordnarens beslut 2026-12-12: once the build started, a free booking
-    // goes back only when the stream says our fault stopped it.
-    it("hands the stream the booking's fault signal, and nothing without a booking", async () => {
+    // Samordnarens beslut 2026-12-12: once admitted, a free booking goes back
+    // only when our fault stopped the turn. The stream says so through
+    // `onOurFault` (its `recordOurFault`); a run that ends without it used
+    // the slot.
+    it("gives a free repair back when the stream signals our fault, keeps it used otherwise, and signals nothing without a booking", async () => {
+      const slots = ledger();
+      const signalled = vi.fn();
+      const run = (ourFault: boolean) => vi.mocked(createOwnEnginePipelineAndGenerationStream).mockImplementationOnce((input) => {
+        input.onGenerationStarted?.();
+        // No version was written: the provider failed, or the model said nothing.
+        const onOurFault = (input as { onOurFault?: () => void }).onOurFault;
+        if (ourFault && onOurFault) {
+          signalled();
+          onOurFault();
+        }
+        return buildPipelineStream([]);
+      });
+
       autofix();
-      const repair = booked(false);
-      pipeline();
-      const response = await post();
-      await response.text();
-      expect(response.status).toBe(200);
-
-      const [input] = vi.mocked(createOwnEnginePipelineAndGenerationStream).mock.calls.at(-1)!;
-      expect((input as { onOurFault?: () => void }).onOurFault).toBe(repair.noteOurFault);
-      await vi.waitFor(() => expect(repair.finish).toHaveBeenCalledExactlyOnceWith({ started: true }));
-
+      run(true);
+      const faulted = await post();
+      await faulted.text();
+      expect(faulted.status).toBe(200);
+      expect(signalled).toHaveBeenCalledOnce();
+      await vi.waitFor(() => expect(slots.free.size).toBe(0));
       resetChatGenerationLocksForTests();
+
+      autofix();
+      run(false);
+      await (await post()).text();
+      resetChatGenerationLocksForTests();
+      expect(slots.booked).toHaveLength(2);
+      await vi.waitFor(() => expect([...slots.free]).toEqual([slots.booked[1]]));
+
+      bookWaivedVersionRepair.mockImplementation(async () => ({ kind: "none" }));
       getVersionsByChat.mockResolvedValueOnce([{ id: "ver_built", edit_kind: null }]);
       pipeline();
       expect((await post()).status).toBe(200);
@@ -3579,7 +3638,6 @@ describe("POST /api/engine/chats/[chatId]/stream own-engine follow-up route (mig
     );
 
     it("gives a customer with 0 credits repairs 1 and 2 free, offers the third, and gates it after the click", async () => {
-      const { streamInterruptionRepairCapResponse } = await import("@/lib/api/engine/chats/waived-version-repair");
       zeroCreditGate();
       for (const repair of [1, 2]) {
         autofix();
@@ -3603,11 +3661,67 @@ describe("POST /api/engine/chats/[chatId]/stream own-engine follow-up route (mig
       const afterClick = await post();
       expect(afterClick.status).toBe(402);
       expect(await afterClick.json()).toMatchObject({ notice: STREAM_INTERRUPTION_REPAIR_CAP_SV, insufficientCredits: true });
-      expect(paid.finish).toHaveBeenCalledExactlyOnceWith({ started: false });
+      expect(paid.finish).toHaveBeenCalledExactlyOnceWith({ admitted: false });
 
       // Admission reads the gate twice per admitted request (generation-admission.ts):
       // the free repairs ran without the requirement, the paid one met it.
       expect(waivedGateReads()).toEqual([true, true, true, true, false]);
+    });
+
+    // Granskningsfynd F1 på #2201: an autofix on a free booking whose message
+    // is a question gets an answer from a model and no build. Admitted on a
+    // free booking, it uses the slot, so it cannot repeat without end on 0 credits.
+    it("uses a free repair that ended in an answer instead of a build, so the third is refused before any work", async () => {
+      const slots = ledger();
+      zeroCreditGate();
+      for (const turn of [1, 2]) {
+        autofix();
+        qaShortCircuitText.mockResolvedValueOnce("Felet betyder att en import saknas.");
+        const response = await post("Vad betyder felet?");
+        expect(response.status, `turn ${turn}`).toBe(200);
+        expect(await response.text()).toContain("Felet betyder att en import saknas.");
+        resetChatGenerationLocksForTests();
+      }
+      expect(qaShortCircuitText).toHaveBeenCalledTimes(2);
+      expect(createOwnEnginePipelineAndGenerationStream).not.toHaveBeenCalled();
+      expect(slots.free.size).toBe(2);
+
+      autofix();
+      const third = await post("Vad betyder felet?");
+      expect(third.status).toBe(409);
+      expect(await third.json()).toMatchObject({ reason: "repair_cap_reached", paidRepairOffer: true });
+      expect(qaShortCircuitText).toHaveBeenCalledTimes(2);
+      expect(waivedGateReads()).toEqual([true, true, true, true]);
+    });
+
+    // Granskningsfynd F2 på #2201: an error of ours before the stream took
+    // over gives a free repair back; the model's empty answer does not.
+    it("gives a free repair back when our wiring throws after the build started or our network fails before it", async () => {
+      const slots = ledger();
+      zeroCreditGate();
+
+      autofix();
+      vi.mocked(createOwnEnginePipelineAndGenerationStream).mockImplementationOnce((input) => {
+        input.onGenerationStarted?.();
+        throw new Error("Pipeline wiring failed");
+      });
+      expect((await post()).status).toBe(500);
+      expect(slots.booked).toHaveLength(1);
+      expect(slots.free.size).toBe(0);
+      resetChatGenerationLocksForTests();
+
+      autofix();
+      qaShortCircuitText.mockRejectedValueOnce(Object.assign(new Error("socket hang up"), { code: "ECONNRESET" }));
+      expect((await post("Vad betyder felet?")).status).toBe(500);
+      expect(slots.booked).toHaveLength(2);
+      expect(slots.free.size).toBe(0);
+      resetChatGenerationLocksForTests();
+
+      autofix();
+      qaShortCircuitText.mockResolvedValueOnce("   ");
+      expect((await post("Vad betyder felet?")).status).toBe(500);
+      expect(slots.booked).toHaveLength(3);
+      expect([...slots.free]).toEqual([slots.booked[2]]);
     });
 
     it("keeps the start requirement for an autofix on a version without the waiver", async () => {

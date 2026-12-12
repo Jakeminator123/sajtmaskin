@@ -57,20 +57,23 @@ export type WaivedVersionRepair = {
     commit: (target?: GenerationChargeTarget, ...rest: Rest) => Promise<void>,
   ): (target?: GenerationChargeTarget, ...rest: Rest) => Promise<void>;
   /**
-   * The stream ended the turn without a version because our provider or
-   * infrastructure failed (`recordOurFault` in `generation-stream.ts`).
+   * The turn ended without a version because our provider or infrastructure
+   * failed: the stream's `recordOurFault` (`generation-stream.ts`), or an
+   * error of ours the handler caught before the stream took over.
    */
   noteOurFault(): void;
   /**
    * After the request's work ended. A repair that wrote the version keeps
    * its booking; a paid one that did not gives it back. A free booking goes
-   * back only when the run never started or our fault stopped it. A free
-   * repair that ended without a version for any other reason (Avbryt, a
-   * question, an empty or truncated answer) used its slot, so at most two
-   * turns per version skip the start requirement (samordnarens beslut
-   * 2026-12-12).
+   * back only when the turn was refused before the credit gate let it in
+   * (`admitted: false`: no model work can have run) or our fault stopped it.
+   * Once admitted, a free turn that ended without a version for any other
+   * reason (an answer to a question, Avbryt, a client that left, an empty or
+   * truncated answer, an error that is not ours) used its slot, so at most
+   * two turns per version skip the start requirement (samordnarens beslut
+   * 2026-12-12, granskningsfynd F1 på #2201).
    */
-  finish(outcome: { started: boolean }): Promise<void>;
+  finish(outcome: { admitted: boolean }): Promise<void>;
 };
 
 export type WaivedVersionRepairBooking =
@@ -118,36 +121,54 @@ export async function bookWaivedVersionRepair(input: {
 
   const { versionId } = input;
   const claimKey = input.claimKey ?? null;
-  const paid = booking === "paid";
+  return {
+    kind: "booked",
+    repair: trackWaivedVersionRepair({
+      versionId,
+      paid: booking === "paid",
+      release: () =>
+        releaseStreamInterruptionRepair({ versionId, claimKey, includePaid: true }).catch((error) => {
+          console.warn("[autofix] Could not give back the repair booking:", error);
+        }),
+    }),
+  };
+}
+
+/**
+ * One booking's bookkeeping during its request, apart from the database:
+ * `release` gives the booking back, at most once. Exported so the stream's
+ * tests can run the real rule on a booking ledger of their own.
+ */
+export function trackWaivedVersionRepair(input: {
+  versionId: string;
+  paid: boolean;
+  release: () => Promise<void>;
+}): WaivedVersionRepair {
+  const { versionId, paid } = input;
   let wroteVersion = false;
   let ourFault = false;
   let released = false;
   const release = async () => {
     if (released) return;
     released = true;
-    await releaseStreamInterruptionRepair({ versionId, claimKey, includePaid: true }).catch((error) => {
-      console.warn("[autofix] Could not give back the repair booking:", error);
-    });
+    await input.release();
   };
   return {
-    kind: "booked",
-    repair: {
-      versionId,
-      paid,
-      wrapCommit: (commit) => async (target, ...rest) => {
-        if (target?.versionId === versionId) {
-          if (target.interruptedByOurFault) await release();
-          else wroteVersion = true;
-        }
-        return commit(target, ...rest);
-      },
-      noteOurFault: () => {
-        ourFault = true;
-      },
-      finish: async ({ started }) => {
-        if (wroteVersion) return;
-        if (paid || !started || ourFault) await release();
-      },
+    versionId,
+    paid,
+    wrapCommit: (commit) => async (target, ...rest) => {
+      if (target?.versionId === versionId) {
+        if (target.interruptedByOurFault) await release();
+        else wroteVersion = true;
+      }
+      return commit(target, ...rest);
+    },
+    noteOurFault: () => {
+      ourFault = true;
+    },
+    finish: async ({ admitted }) => {
+      if (wroteVersion) return;
+      if (paid || !admitted || ourFault) await release();
     },
   };
 }

@@ -31,7 +31,13 @@ import {
   transactions,
   users,
 } from "@/lib/db/schema";
-import { isQuickBuilderCampaignPhase, readQuickBuilderBillingEntitlementId, type KostnadsfriCampaignPhase } from "@/lib/kostnadsfri/quick-builder-campaign";
+import {
+  isQuickBuilderCampaignPhase,
+  QUICK_BUILDER_OUR_FAULT_FIELD,
+  readQuickBuilderBillingEntitlementId,
+  readQuickBuilderInterruptedByOurFault,
+  type KostnadsfriCampaignPhase,
+} from "@/lib/kostnadsfri/quick-builder-campaign";
 import { settleQuickBuilderCampaignSlot, shouldWriteQuickBuilderCampaignMarker } from "./kostnadsfri-campaign";
 import { isTestUser } from "./users";
 import { assertDbConfigured } from "./shared";
@@ -271,7 +277,9 @@ function readUsageClaimKey(meta: unknown): string | null {
  * `streamInterruptionWaived` is true only when this call wrote the waiver
  * (ägarbeslut 2026-12-12): a fresh marker for a version our fault cut short.
  * A conflict (retry, a repair in place of a version with a marker) and a
- * campaign marker never write it, so they answer false.
+ * campaign marker never write it, so they answer false. A quick campaign
+ * slot's fresh marker for such a version gets `QUICK_BUILDER_OUR_FAULT_FIELD`
+ * instead of the waiver.
  */
 export async function establishGenerationBilling(
   input: GenerationBillingTarget,
@@ -296,6 +304,11 @@ export async function establishGenerationBilling(
   // The waiver is written only by the insert, so a later conflict (repair,
   // autofix, retry) can neither add it to a paid marker nor remove it.
   const streamInterruptionWaived = input.interruptedByOurFault === true && !campaignEntitlementId;
+  // A quick slot's marker gets no waiver, but our fault must not count as the
+  // customer's failed attempt (granskarbeslut 2026-12-12 på Jakobs
+  // uttryckliga delegation): the mark keeps it out once verification releases
+  // the slot (`countFailedQuickFreeAttempts`). Insert-only, like the waiver.
+  const quickAttemptOurFault = input.interruptedByOurFault === true && Boolean(quickCampaignPhase);
   const now = new Date();
 
   const writeMarker = (writer: Pick<typeof db, "insert">) => writer
@@ -318,6 +331,9 @@ export async function establishGenerationBilling(
       pricing_version: MODEL_PRICE_VERSION,
       ...(streamInterruptionWaived && {
         price_breakdown: { [STREAM_INTERRUPTION_WAIVED_FIELD]: true },
+      }),
+      ...(quickAttemptOurFault && {
+        price_breakdown: { [QUICK_BUILDER_OUR_FAULT_FIELD]: true },
       }),
     })
     .onConflictDoUpdate({
@@ -1194,6 +1210,7 @@ export async function settleGenerationBilling(
           ...(writtenOffCredits > 0 && { writtenOffCredits }),
           ...(quickEntitlementId && { quickBuilderEntitlementId: quickEntitlementId }),
           ...(quick?.revision && { quickBuilderVerifiedRevision: quick.revision }),
+          ...(readQuickBuilderInterruptedByOurFault(locked.price_breakdown) && { [QUICK_BUILDER_OUR_FAULT_FIELD]: true }),
           ...(streamInterruptionWaived && { [STREAM_INTERRUPTION_WAIVED_FIELD]: true }),
           ...(streamInterruptionRepairs &&
             (streamInterruptionRepairs.free.length > 0 || streamInterruptionRepairs.paid.length > 0) && {

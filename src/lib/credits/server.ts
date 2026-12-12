@@ -109,9 +109,11 @@ export async function evaluateCredits(
     /**
      * Körningen är en av de två bokade gratis reparationerna av en version
      * med undantag (ägarbeslut 2026-12-12, «ja 2»; bokningen svarade `free`).
-     * Den kräver inget saldo, som i den manuella reparationsrutten.
-     * Inloggning, kontolåset och kampanjens prövning står kvar. Ingen annan
-     * körning får sätta den.
+     * Den kräver inget saldo, som i den manuella reparationsrutten, och
+     * `commit` drar aldrig det fasta priset, inte heller när turen slutar
+     * utan version (granskarbeslut 2026-12-12 på Jakobs uttryckliga
+     * delegation, antaget av Jakob samma dag). Inloggning, kontolåset och
+     * kampanjens prövning står kvar. Ingen annan körning får sätta den.
      */
     startRequirementWaived?: boolean;
   } = {},
@@ -350,9 +352,13 @@ export async function prepareCredits(
     return { ok: false, cost: evaluation.cost, response };
   }
 
+  // En bokad gratis reparation kostar alltid 0, också utan version; den
+  // gamla fasta regeln för `prompt.refine` (H20) gäller inte den.
+  const freeRepair = options.startRequirementWaived === true;
   const commit = async (commitOptions?: { rejectIfNegative?: boolean; idempotencyKey?: string | null }) => {
     if (
       evaluation.isTest ||
+      freeRepair ||
       evaluation.campaignBenefit ||
       evaluation.usingFreeGeneration ||
       evaluation.usingExistingEntitlement ||
@@ -376,6 +382,7 @@ export async function prepareCredits(
   const refund = async () => {
     if (
       evaluation.isTest ||
+      freeRepair ||
       evaluation.campaignBenefit ||
       evaluation.usingFreeGeneration ||
       evaluation.usingExistingEntitlement ||

@@ -212,6 +212,15 @@ debiterar bara usage vars `claimKey` står i `paid` och bevarar listorna;
 resten av versionen står kvar på 0 credits. När bokningar lämnas tillbaka:
 [LLM-pipelinen](../architecture/llm-pipeline.md#fel-avbrott-och-debitering-per-händelse).
 
+`generation_billings.price_breakdown.quickBuilderInterruptedByOurFault = true`
+står på en snabbkampanjs markör (`quick_followup_*`) för en version som sparats
+efter att leverantörens ström slutade före sitt sista besked. En kampanjmarkör
+får inget undantag, så märket är det som håller kampanjförsöket utanför de
+misslyckade när verifieringen senare släpper platsen
+(`countFailedQuickFreeAttempts`; granskarbeslut 2026-12-12 på Jakobs
+uttryckliga delegation). Det skrivs bara när markören skapas, och varje
+settlement bevarar det, också när platsen släpps.
+
 `generation_billings.usage_started_at` är en nullable, inklusiv nedre gräns
 för markerens debiterbara `llm_usage`. Normal finalize lämnar den `NULL` och
 inkluderar därmed brief/codegen-usage som skrevs före markern. En marker som

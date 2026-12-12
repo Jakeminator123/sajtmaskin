@@ -9,9 +9,10 @@ const updatedValues = vi.hoisted(() => [] as Array<Record<string, unknown>>);
 const upsertAnswers = vi.hoisted(() => [] as Array<Array<{ inserted: boolean }>>);
 const returningProjections = vi.hoisted(() => [] as Array<Record<string, unknown>>);
 
-vi.mock("@/lib/db/client", () => ({
-  dbConfigured: true,
-  db: {
+vi.mock("@/lib/db/client", () => {
+  const db: Record<string, unknown> = {
+    // The quick campaign's marker is written inside a transaction on the same client.
+    transaction: (run: (tx: unknown) => Promise<unknown>) => run(db),
     execute,
     insert: () => ({
       values: (values: Record<string, unknown>) => {
@@ -57,10 +58,16 @@ vi.mock("@/lib/db/client", () => ({
         }),
       }),
     }),
-  },
-}));
+  };
+  return { dbConfigured: true, db };
+});
 
 vi.mock("./shared", () => ({ assertDbConfigured: vi.fn() }));
+// The quick slot is free for this version; its own rules are tested in the campaign's tests.
+vi.mock("./kostnadsfri-campaign", () => ({
+  shouldWriteQuickBuilderCampaignMarker: vi.fn(async () => true),
+  settleQuickBuilderCampaignSlot: vi.fn(),
+}));
 
 import { CREDIT_PACKAGE_SEK_PER_CREDIT_ORE } from "@/lib/billing/credit-packages";
 import {
@@ -244,6 +251,28 @@ describe("generation billing recovery", () => {
       expect(values).not.toHaveProperty("price_breakdown");
       expect(values).toMatchObject({ free_generation_eligible: true });
     }
+  });
+
+  // Granskarbeslut 2026-12-12 på Jakobs uttryckliga delegation: vårt fel ska
+  // inte förbruka kundens kampanjförsök. A quick slot's marker gets no waiver,
+  // so it carries the mark the campaign guard reads (only on insert, like the waiver).
+  it("marks a quick slot's marker for a version our provider cut short, and no other quick marker", async () => {
+    const quick = { chatId: "chat-1", userId: "user-1", campaignEntitlementId: "entitlement-1", campaignPhase: "quick_followup_1" as const };
+    expect(await establishGenerationBilling({ ...quick, versionId: "version-cut", interruptedByOurFault: true }))
+      .toEqual({ streamInterruptionWaived: false });
+    await establishGenerationBilling({ ...quick, versionId: "version-whole" });
+
+    const [cut, whole] = insertedValues.filter((values) => "version_id" in values);
+    expect(cut).toMatchObject({
+      version_id: "version-cut",
+      campaign_phase: "quick_followup_1",
+      free_generation_eligible: false,
+      price_breakdown: { quickBuilderInterruptedByOurFault: true },
+    });
+    expect(cut?.price_breakdown).not.toHaveProperty("streamInterruptionWaived");
+    expect(whole).toMatchObject({ version_id: "version-whole" });
+    expect(whole).not.toHaveProperty("price_breakdown");
+    expect(conflictConfigs[0]?.set).not.toHaveProperty("price_breakdown");
   });
 
   it("appends to an existing marker without a creation or pricing-reset path", async () => {

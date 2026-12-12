@@ -13,7 +13,9 @@ export type GenerationChargeTarget = {
    * interrupted, never a customer stop (ägarbeslut 2026-12-12): recovered
    * after the stream broke, or saved after the provider's stream stopped
    * before its final event. Its marker takes no free version and charges
-   * nothing (`generation-billing.ts`).
+   * nothing (`generation-billing.ts`); a quick campaign slot's marker keeps
+   * its campaign rules and is marked instead, so the attempt never counts as
+   * the customer's failed one.
    */
   interruptedByOurFault?: boolean;
 };

@@ -698,18 +698,31 @@ describe("H03: startkrav, negativt saldo och gratisnivåer", () => {
     }
   });
 
-  it("H20 stays: a booked free repair that ends without a version still meets the fixed charge", async () => {
-    getCurrentUser.mockResolvedValue(account({ diamonds: 20, free_generation_available: false }));
-    const free = await prepareCredits(new Request("https://example.test"), "prompt.refine", { modelId: "premium" }, {
+  // Granskarbeslut 2026-12-12 på Jakobs uttryckliga delegation, antaget av
+  // Jakob samma dag: a booked free repair always costs 0, also when it ends
+  // without a version. The old fixed `prompt.refine` rule (H20) does not
+  // override that promise; a paid repair and every other run keep it.
+  it("never charges a booked free repair the fixed price, while the same run without the booking pays it", async () => {
+    getCurrentUser.mockResolvedValue(account({ diamonds: 500, free_generation_available: false }));
+    const request = new Request("https://example.test");
+    const free = await prepareCredits(request, "prompt.refine", { modelId: "premium" }, {
       startRequirementWaived: true,
     });
     expect(free.ok).toBe(true);
     if (!free.ok) return;
-    await free.commit({ rejectIfNegative: true });
-    expect(createTransaction).toHaveBeenCalledWith(
+    expect(free.cost).toBeGreaterThan(0);
+    await free.commit({ rejectIfNegative: true, idempotencyKey: "order-1" });
+    await free.refund();
+    expect(createTransaction).not.toHaveBeenCalled();
+
+    const paid = await prepareCredits(request, "prompt.refine", { modelId: "premium" });
+    expect(paid.ok).toBe(true);
+    if (!paid.ok) return;
+    await paid.commit({ rejectIfNegative: true });
+    expect(createTransaction).toHaveBeenCalledExactlyOnceWith(
       "user_1",
       "prompt_refine",
-      -free.cost,
+      -paid.cost,
       expect.any(String),
       undefined,
       undefined,
