@@ -10,7 +10,12 @@ describe("global Alina", () => {
     expect(OpenClawChatLazy()).toBeNull();
   });
 
-  it.each(["/", "/builder", "/atlas"])("behåller den ordinarie agentintegrationen på %s", (path) => {
+  it("lämnar registerlabbet åt dess eget samtal med Alina", () => {
+    vi.mocked(usePathname).mockReturnValue("/admin/alina-bibliotek");
+    expect(OpenClawChatLazy()).toBeNull();
+  });
+
+  it.each(["/", "/builder", "/atlas", "/admin"])("behåller den ordinarie agentintegrationen på %s", (path) => {
     vi.mocked(usePathname).mockReturnValue(path);
     expect(OpenClawChatLazy()).not.toBeNull();
   });

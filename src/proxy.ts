@@ -1,4 +1,5 @@
 import { NextResponse, type NextRequest } from "next/server";
+import { ALINA_PREVIEW_SHELL_PATH } from "@/lib/alina-library/preview/protocol";
 import { verifyTokenEdge, getTokenFromRequestEdge, isAdminEmailEdge } from "@/lib/auth/edge-auth";
 import { alinaAudience } from "@/lib/avatar/alina-audience";
 import { alinaCampaignVisitor } from "@/lib/avatar/alina-campaign-pass";
@@ -161,6 +162,27 @@ function buildCspPolicy(pathname: string, nonce: string): string {
       "media-src 'self' blob: data:",
       "object-src 'none'",
       "base-uri 'self'",
+      "frame-ancestors 'self'",
+      "report-uri /api/csp-report",
+    ].join("; ");
+  }
+
+  // Registry item preview shell (admin lab): a sandboxed, data-free document that
+  // loads sucrase/esm.sh modules and the Tailwind browser build, runs the item as
+  // Blob-URL modules behind one inline import map, and transforms in a blob worker.
+  if (pathname.replace(/\/+$/, "") === ALINA_PREVIEW_SHELL_PATH) {
+    return [
+      "default-src 'none'",
+      "script-src 'self' 'unsafe-inline' blob: https://esm.sh https://cdn.jsdelivr.net",
+      "style-src 'self' 'unsafe-inline'",
+      "img-src 'self' https: data: blob:",
+      "font-src 'self' https: data:",
+      "connect-src 'self' https: data: blob:",
+      "media-src 'self' https: data: blob:",
+      "worker-src blob:",
+      "object-src 'none'",
+      "base-uri 'none'",
+      "form-action 'none'",
       "frame-ancestors 'self'",
       "report-uri /api/csp-report",
     ].join("; ");

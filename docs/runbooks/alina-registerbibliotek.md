@@ -1,0 +1,75 @@
+# Alinas registerbibliotek och skissbordet (adminlabb)
+
+Labbet `/admin/alina-bibliotek` låter en admin prova hur Alina använder
+komponentregister: hon slår upp, visar förslag som kort, ändrar en skiss och
+skriver ett byggdirektiv. Inget byggs och ingen sajt ändras. Kopplingen till
+riktiga byggen är ett senare steg.
+
+## Delar
+
+| Del | Var | Ägare i koden |
+| --- | --- | --- |
+| Bibliotekstjänsten (Shadcn Registry Studio bakom en brygga) | Eget privat repo `sajtmaskin-registerbibliotek`, egen tjänst på Render | Tjänsterepots `bridge/server.mjs` och `bridge/policy.mjs` |
+| Alinas turer mot gatewayn med klientverktyg | Appen | `src/lib/alina-library/library-loop.server.ts` |
+| Verktygen hon får | Appen | `src/lib/alina-library/providers/` och `sketch/tools.server.ts` |
+| Skissens regler, effektmärkning och byggdirektiv | Appen | `src/lib/alina-library/sketch/` och `build-order.ts` |
+| Levande visning i sandlåda | Appen | `src/lib/alina-library/preview/` och `/api/alina-library/preview-shell` |
+| Testytan | Appen | `src/components/alina-library/` |
+
+Alina når biblioteket som klientverktyg på gatewayns vanliga chattanrop. Appen
+kör verktygen och ser varje uppslag. Gatewayns egen konfiguration är orörd, så
+labbet kräver ingen release av gatewayn.
+
+## Slå på i en miljö
+
+`ALINA_LIBRARY_MCP_URL` och `ALINA_LIBRARY_TOKEN` enligt [ENV](../ENV.md).
+Samma nyckel ska stå som `LIBRARY_TOKEN` på bibliotekstjänsten. Saknas någon av
+dem svarar labbets rutter 503 och inget annat påverkas. Gatewayn behöver vara
+inställd som för byggarens chatt.
+
+## Gränser per fråga
+
+| Gräns | Värde | Källa |
+| --- | --- | --- |
+| Rundor mot gatewayn | 10 | `LIBRARY_LIMITS` i `contract.ts` |
+| Verktygsanrop | 24 | samma |
+| Tecken i ett verktygssvar till modellen | 24 000 | samma |
+| Förslag per kort-anrop | 6 | samma |
+| Steg i ett byggdirektiv | 8 | samma |
+
+Varje runda journalförs i `llm_usage` som Sajtmaskins egen kostnad
+(`workload: alina_library_lab`).
+
+## Ordningen på skissbordet
+
+Grund, sektioner, komponenter, stil, effekter, funktioner, kopplingar. En
+komponent kräver en sektion, en effekt kräver något att sitta på, och
+kopplingar som behöver kundens eget konto hålls isär och skjuts till ett eget
+steg. Reglerna finns i `sketch/sequence.ts` och gäller lika för Alina och för
+den som klickar.
+
+## Märkning i den byggda sajten
+
+Byggdirektivet ber kodmodellen märka varje del med `data-sajtmaskin-part`,
+registerobjekt med `data-sajtmaskin-item` och effekter med
+`data-sajtmaskin-effect`. Effekternas av och på står i en fil,
+`lib/site-effects.ts`, en rad per effekt. Att stänga av en effekt efter bygget
+blir då en radändring (`sketch/markers.ts`), inget nytt bygge.
+
+## Felsökning
+
+| Symptom | Trolig orsak | Kontroll |
+| --- | --- | --- |
+| Statusraden säger att biblioteket inte svarar | Bibliotekstjänsten nere eller fel nyckel | Tjänstens `/health`; samma nyckel i båda ändar |
+| Labbet svarar 503 | Variablerna saknas i miljön | [ENV](../ENV.md) |
+| Alina svarar inte eller avbryts | Gatewayn, eller gränserna ovan | «Visa vad som hände» i labbet; [OpenClaw](openclaw-gateway.md) |
+| Visningen är tom eller visar ett felkort | Paket kunde inte hämtas, eller komponenten kräver server | Felkortets text; webbläsarens konsol |
+| En del visas med «Saknas: …» | Registerobjektets beroenden följde inte med | Fliken «Kod» i förslagets ruta |
+
+## Uppdatera biblioteket
+
+Byt innehållet i tjänsterepots `studio/` mot den nya versionens `dist/`,
+`data/` och `public/`, kör tjänsterepots tester och pusha. Tjänsten driftsätts
+om av sig själv. Appen behöver ingen ändring så länge verktygens namn och
+svarsformer är desamma; `providers/studio.server.ts` läser verktygslistan från
+tjänsten.

@@ -1,0 +1,310 @@
+/**
+ * Facts and source for one library item, read by the server from the library
+ * itself (`get_registry_item`, `assess_compatibility`, `resolve_dependencies`).
+ * Nothing here comes from the model: a card or a directive step carries what
+ * the library said, and `exists: false` when it could not return the item.
+ *
+ * Ids in Sajtmaskin's own catalogue namespaces (`config/community-registries.json`)
+ * are read through the app's catalogue instead (`providers/sajtmaskin.server.ts`).
+ *
+ * Output shapes relied on (Shadcn Registry Studio 4.1, structuredContent):
+ * - get_registry_item → { id, registry, name, style, title, description, type,
+ *   dependencies[], registryDependencies[], fileCount, sourceUrl,
+ *   files[{ path, type, content }], license{ spdx, status } }; a missing item is
+ *   `isError` with text such as "HTTP 404 från …" or "… finns endast som katalogreferens …".
+ * - assess_compatibility → { items[{ id, status, summary, issues[{code,message}],
+ *   adaptations[{code,message}] }], failures[{ item, error }], complete }.
+ * - resolve_dependencies → { items[same as get_registry_item], dependencies[],
+ *   devDependencies[], edges[{from,to}], warnings[], complete }.
+ */
+import {
+  libraryItemId,
+  type LibraryCompatibility,
+  type LibraryItemFacts,
+  type LibraryItemRef,
+  type LibraryItemSource,
+} from "./contract";
+import { callLibraryTool, LibraryClientError, libraryProblemText, type LibraryCallResult } from "./library-client.server";
+import { isCatalogueRegistry, readCatalogueItemFacts, readCatalogueItemSource } from "./providers/sajtmaskin.server";
+
+/** Styles the library must be asked for, per namespace (Sajtmaskin's sites use new-york-v4; @reui defaults to Base UI). */
+export const LIBRARY_DEFAULT_STYLES: Readonly<Record<string, string>> = {
+  "@shadcn": "new-york-v4",
+  "@reui": "radix-nova",
+};
+
+const COMPATIBILITY = new Set<LibraryCompatibility>(["candidate", "needs-adaptation", "incompatible", "unknown"]);
+const CACHE_MAX_ENTRIES = 300;
+const CACHE_TTL_MS = 15 * 60_000;
+const MAX_REASONS = 6;
+const REASON_MAX_CHARS = 300;
+
+const factsCache = new Map<string, { at: number; facts: LibraryItemFacts }>();
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return Boolean(value) && typeof value === "object" && !Array.isArray(value);
+}
+
+function strings(value: unknown): string[] {
+  return Array.isArray(value) ? value.filter((entry): entry is string => typeof entry === "string") : [];
+}
+
+function clip(text: string, max = REASON_MAX_CHARS): string {
+  const flat = text.replace(/\s+/g, " ").trim();
+  return flat.length > max ? `${flat.slice(0, max - 1).trimEnd()}…` : flat;
+}
+
+export function normalizeLibraryRef(ref: LibraryItemRef): LibraryItemRef {
+  const raw = ref.registry.trim().toLowerCase();
+  const registry = raw.startsWith("@") ? raw : `@${raw}`;
+  const style = ref.style?.trim() || LIBRARY_DEFAULT_STYLES[registry];
+  return { registry, name: ref.name.trim(), ...(style && { style }) };
+}
+
+function cacheKey(ref: LibraryItemRef): string {
+  return `${libraryItemId(ref)}@${ref.style ?? ""}`;
+}
+
+function cacheGet(key: string): LibraryItemFacts | null {
+  const entry = factsCache.get(key);
+  if (!entry) return null;
+  factsCache.delete(key);
+  if (Date.now() - entry.at > CACHE_TTL_MS) return null;
+  factsCache.set(key, entry);
+  return entry.facts;
+}
+
+function cacheSet(key: string, facts: LibraryItemFacts): void {
+  factsCache.delete(key);
+  factsCache.set(key, { at: Date.now(), facts });
+  while (factsCache.size > CACHE_MAX_ENTRIES) {
+    const oldest = factsCache.keys().next().value;
+    if (oldest === undefined) break;
+    factsCache.delete(oldest);
+  }
+}
+
+/** Clears the facts cache. Tests only. */
+export function resetLibraryFactsCacheForTests(): void {
+  factsCache.clear();
+}
+
+function missingFacts(reason: string): LibraryItemFacts {
+  return {
+    exists: false,
+    type: null,
+    description: null,
+    fileCount: 0,
+    files: [],
+    dependencies: [],
+    registryDependencies: [],
+    license: null,
+    sourceUrl: null,
+    compatibility: "unknown",
+    compatibilityReasons: [clip(reason)],
+  };
+}
+
+function licenseText(value: unknown): string | null {
+  if (typeof value === "string") return value.trim() || null;
+  if (!isRecord(value)) return null;
+  const spdx = typeof value.spdx === "string" && value.spdx ? value.spdx : null;
+  const status = typeof value.status === "string" && value.status ? value.status : null;
+  if (!spdx && !status) return null;
+  return status ? `${spdx ?? "okänd licens"} (${status})` : spdx;
+}
+
+function messages(value: unknown): string[] {
+  return Array.isArray(value)
+    ? value.flatMap((entry) =>
+        isRecord(entry) && typeof entry.message === "string" && entry.message.trim() ? [entry.message] : [])
+    : [];
+}
+
+function compatibilityFrom(
+  assess: PromiseSettledResult<LibraryCallResult>,
+): Pick<LibraryItemFacts, "compatibility" | "compatibilityReasons"> {
+  if (assess.status === "rejected") {
+    return { compatibility: "unknown", compatibilityReasons: [libraryProblemText(assess.reason)] };
+  }
+  const value = assess.value.value;
+  if (!assess.value.ok || !isRecord(value)) {
+    return { compatibility: "unknown", compatibilityReasons: [clip(assess.value.text || "Kompatibiliteten gick inte att läsa.")] };
+  }
+  const item = Array.isArray(value.items) ? value.items.find(isRecord) : undefined;
+  if (!item) {
+    const failure = Array.isArray(value.failures) ? value.failures.find(isRecord) : undefined;
+    const reason = typeof failure?.error === "string" ? failure.error : "Kompatibiliteten gick inte att läsa.";
+    return { compatibility: "unknown", compatibilityReasons: [clip(reason)] };
+  }
+  const status = COMPATIBILITY.has(item.status as LibraryCompatibility) ? (item.status as LibraryCompatibility) : "unknown";
+  const reasons = [...messages(item.issues), ...messages(item.adaptations)];
+  if (!reasons.length && typeof item.summary === "string" && item.summary.trim()) reasons.push(item.summary);
+  return { compatibility: status, compatibilityReasons: reasons.slice(0, MAX_REASONS).map((reason) => clip(reason)) };
+}
+
+function factsFromItem(
+  item: Record<string, unknown>,
+  assess: PromiseSettledResult<LibraryCallResult>,
+): LibraryItemFacts {
+  const files = Array.isArray(item.files) ? item.files.filter(isRecord) : [];
+  const paths = files.flatMap((file) => (typeof file.path === "string" ? [file.path] : []));
+  const description = typeof item.description === "string" ? item.description.trim() : "";
+  return {
+    exists: true,
+    type: typeof item.type === "string" && item.type ? item.type : null,
+    description: description || null,
+    fileCount: typeof item.fileCount === "number" && Number.isFinite(item.fileCount) ? item.fileCount : paths.length,
+    files: paths,
+    dependencies: strings(item.dependencies),
+    registryDependencies: strings(item.registryDependencies),
+    license: licenseText(item.license),
+    sourceUrl: typeof item.sourceUrl === "string" && item.sourceUrl ? item.sourceUrl : null,
+    ...compatibilityFrom(assess),
+  };
+}
+
+function rethrowAbort(signal: AbortSignal, results: PromiseSettledResult<unknown>[]): void {
+  if (signal.aborted) throw new LibraryClientError("aborted", "Library call aborted");
+  for (const result of results) {
+    if (result.status === "rejected" && result.reason instanceof LibraryClientError && result.reason.kind === "aborted") {
+      throw result.reason;
+    }
+  }
+}
+
+interface ItemRead {
+  facts: LibraryItemFacts;
+  item: Record<string, unknown> | null;
+  /** True when the library itself answered (found, or said it is missing). */
+  definitive: boolean;
+}
+
+function readItem(
+  itemResult: PromiseSettledResult<LibraryCallResult>,
+  assess: PromiseSettledResult<LibraryCallResult>,
+): ItemRead {
+  if (itemResult.status === "rejected") {
+    return { facts: missingFacts(libraryProblemText(itemResult.reason)), item: null, definitive: false };
+  }
+  const { ok, value, text } = itemResult.value;
+  if (!ok || !isRecord(value)) {
+    const reason = text.trim() || "Biblioteket hittade inte posten.";
+    // A 404 is a stable answer; other tool errors (an on-demand registry that failed) may pass.
+    return { facts: missingFacts(reason), item: null, definitive: /\b404\b|katalogreferens|not found/iu.test(reason) };
+  }
+  return { facts: factsFromItem(value, assess), item: value, definitive: true };
+}
+
+function itemArgs(ref: LibraryItemRef): Record<string, unknown> {
+  return { registry: ref.registry, name: ref.name, ...(ref.style && { style: ref.style }) };
+}
+
+/**
+ * The item's facts from the library (or from Sajtmaskin's catalogue for its
+ * own namespaces). Never invents: a failed read gives `exists: false` with the
+ * reason. Throws only when `signal` aborts.
+ */
+export async function readLibraryItemFacts(ref: LibraryItemRef, signal: AbortSignal): Promise<LibraryItemFacts> {
+  const normalized = normalizeLibraryRef(ref);
+  if (isCatalogueRegistry(normalized.registry)) return readCatalogueItemFacts(normalized, { signal });
+  const key = cacheKey(normalized);
+  const cached = cacheGet(key);
+  if (cached) return cached;
+  const args = itemArgs(normalized);
+  const results = await Promise.allSettled([
+    callLibraryTool("get_registry_item", args, signal),
+    callLibraryTool("assess_compatibility", { items: [args] }, signal),
+  ]);
+  rethrowAbort(signal, results);
+  const read = readItem(results[0], results[1]);
+  if (read.definitive) cacheSet(key, read.facts);
+  return read.facts;
+}
+
+/**
+ * The item's real source plus its registry dependencies' files and the npm
+ * union, for a preview. Throws only when `signal` aborts.
+ */
+export async function readLibraryItemSource(ref: LibraryItemRef, signal: AbortSignal): Promise<LibraryItemSource> {
+  return (await readLibraryItemSourceWithStatus(ref, signal)).source;
+}
+
+/**
+ * `readLibraryItemSource` plus whether a missing item is the library's own
+ * answer (`definitive`) or a failed read (unreachable, timed out).
+ */
+export async function readLibraryItemSourceWithStatus(
+  ref: LibraryItemRef,
+  signal: AbortSignal,
+): Promise<{ source: LibraryItemSource; definitive: boolean }> {
+  const normalized = normalizeLibraryRef(ref);
+  if (isCatalogueRegistry(normalized.registry)) {
+    return { source: await readCatalogueItemSource(normalized, { signal }), definitive: true };
+  }
+  const args = itemArgs(normalized);
+  const results = await Promise.allSettled([
+    callLibraryTool("get_registry_item", args, signal),
+    callLibraryTool("assess_compatibility", { items: [args] }, signal),
+    callLibraryTool("resolve_dependencies", { items: [args] }, signal),
+  ]);
+  rethrowAbort(signal, results);
+  const [itemResult, assess, resolved] = results;
+  const read = readItem(itemResult, assess);
+  if (read.definitive) cacheSet(cacheKey(normalized), read.facts);
+  if (!read.item) {
+    return {
+      source: { ref: normalized, facts: read.facts, files: [], dependencyFiles: [], npm: [], warnings: [] },
+      definitive: read.definitive,
+    };
+  }
+
+  const files = (Array.isArray(read.item.files) ? read.item.files.filter(isRecord) : []).flatMap((file) =>
+    typeof file.path === "string" && typeof file.content === "string"
+      ? [{ path: file.path, content: file.content, type: typeof file.type === "string" && file.type ? file.type : null }]
+      : []);
+  const ownId = typeof read.item.id === "string" ? read.item.id : libraryItemId(normalized);
+  const warnings: string[] = [];
+  const dependencyFiles: LibraryItemSource["dependencyFiles"] = [];
+  let npm = read.facts.dependencies;
+  if (resolved.status === "rejected") {
+    warnings.push(`Beroendena kunde inte lösas: ${libraryProblemText(resolved.reason)}`);
+  } else if (!resolved.value.ok || !isRecord(resolved.value.value)) {
+    warnings.push(clip(resolved.value.text || "Beroendena kunde inte lösas."));
+  } else {
+    const graph = resolved.value.value;
+    for (const item of Array.isArray(graph.items) ? graph.items.filter(isRecord) : []) {
+      const id = typeof item.id === "string" ? item.id : null;
+      if (!id || id === ownId) continue;
+      for (const file of Array.isArray(item.files) ? item.files.filter(isRecord) : []) {
+        if (typeof file.path === "string" && typeof file.content === "string") {
+          dependencyFiles.push({ item: id, path: file.path, content: file.content });
+        }
+      }
+    }
+    const resolvedNpm = strings(graph.dependencies);
+    if (resolvedNpm.length || Array.isArray(graph.dependencies)) npm = resolvedNpm;
+    warnings.push(...strings(graph.warnings).map((warning) => clip(warning)));
+    if (graph.complete === false && !strings(graph.warnings).length) warnings.push("Beroendena är inte helt lösta.");
+  }
+  return {
+    source: {
+      ref: normalized,
+      facts: read.facts,
+      files,
+      dependencyFiles,
+      npm: [...new Set([...npm, ...read.facts.dependencies])].sort(),
+      warnings,
+    },
+    definitive: true,
+  };
+}
+
+/** `readLibraryItemSource`, or null when the item does not exist (for the sketch tools). */
+export async function readExistingLibraryItemSource(
+  ref: LibraryItemRef,
+  signal: AbortSignal,
+): Promise<LibraryItemSource | null> {
+  const source = await readLibraryItemSource(ref, signal);
+  return source.facts.exists ? source : null;
+}
