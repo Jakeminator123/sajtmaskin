@@ -32,8 +32,10 @@ import { readCampaignFirstBuildInput } from "@/lib/db/services/kostnadsfri-quick
 import { isTransientDbError, TRANSIENT_DB_RETRY_AFTER_SECONDS } from "@/lib/db/transient-error";
 import { CAMPAIGN_DRAFT_REFERENCE_PURPOSE, type RequestAttachment } from "@/lib/gen/request-metadata";
 import { generationAbortSignal } from "@/lib/gen/stream/generation-work";
-import { alinaPlanPageTopics } from "@/lib/kostnadsfri/alina-plan";
+import { getDossiersByCapability } from "@/lib/gen/dossiers/registry";
+import { alinaPlanPageTopics, alinaPlanUntickedCapabilities } from "@/lib/kostnadsfri/alina-plan";
 import { buildCampaignFirstBuildContext, campaignDraftLeads } from "@/lib/kostnadsfri/campaign-first-build";
+import { alinaPlanSiteFor } from "@/lib/kostnadsfri/draft-floor";
 import { withDraftLook } from "@/lib/kostnadsfri/draft-look";
 import { quickDraftPhotos, type QuickDraftPhoto } from "@/lib/kostnadsfri/quick-builder-files";
 import { renderQuickDraftJpeg } from "@/lib/kostnadsfri/quick-email-image";
@@ -232,6 +234,18 @@ export async function runCampaignFirstBuildPhase(params: {
   // the context: a draft that cannot be described has stopped above.
   const pageTopics = alinaPlanPageTopics(input.site, input.answers, input.sections);
   if (pageTopics.length > 0) parsedMeta.pageTopics = pageTopics;
+  // Dokument 05 B4/F17: a part the cube preselected and the company unticked is
+  // the builder's own deselection of its block, so the brief and the engine
+  // leave it out whatever the message's words say (`resolveInitDossierExclusions`).
+  // The plan as the cube showed it: the sketch's parts were preselected too.
+  const untickedDossierIds = alinaPlanUntickedCapabilities(alinaPlanSiteFor(input.site), input.answers, input.sections)
+    .flatMap((capability) => getDossiersByCapability(capability).map(({ id }) => id));
+  if (untickedDossierIds.length > 0) {
+    parsedMeta.initBuildChoices = {
+      ...parsedMeta.initBuildChoices,
+      excludedDossierIds: [...new Set([...(parsedMeta.initBuildChoices?.excludedDossierIds ?? []), ...untickedDossierIds])],
+    };
+  }
   const { request, candidates, scaffoldId } = prepareCampaignBriefRequest({ message, context, style: input.style, parsedMeta });
   const startedAt = Date.now();
   const customerSignal = generationAbortSignal(params.req);

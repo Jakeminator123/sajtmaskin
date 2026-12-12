@@ -49,7 +49,7 @@
  */
 
 import { PLAYABLE_GAME_ORDER_PATTERNS } from "./playable-game-intent";
-import { KASSA_CHECKOUT_STEP_RE } from "./prompt-negation";
+import { isTermFullyNegated, KASSA_CHECKOUT_STEP_RE } from "./prompt-negation";
 
 export interface CapabilityVocabularyEntry {
   /** Require the original customer order, a catalog choice, or saved project files. */
@@ -84,10 +84,39 @@ const BOOKING_INVENTORY_RESOURCE_SOURCE = String.raw`(?:(?:konferens|mötes|beha
  * Genuine appointment objects. Both the vocabulary and the detector's
  * capability-add gate build their action pattern from this exact source.
  * "ett" and `samtal` (2026-12-10) cover the kube's own buttons «Boka ett möte»
- * and «Boka ett första samtal»; a first advisory call is a consultation in
- * `config/capability-policy.json` → `booking`.
+ * and «Boka ett första samtal». In the campaign's first build such a phrase is
+ * a booking request, not an order for the hosted scheduler (dokument 05 §3B,
+ * {@link ordersHostedBooking}).
  */
 export const BOOKING_APPOINTMENT_OBJECT_SOURCE = String.raw`(?:(?:(?:an?|the|their|our|your|his|her)\s+)?appointments?|(?:(?:a|the|their|our|your)\s+)?(?:consultations?|meetings?|services?)|(?:(?:en|ett|sin|sina|vår|våra|er|era|deras)\s+)?(?:(?:nästa|första)\s+)?(?:ledig(?:a)?\s+)?(?:tid(?:en|er|erna)?|konsultation(?:en|er|erna)?|möte(?:t|n)?|möten(?:a)?|samtal(?:et|en)?|behandling(?:en|ar|arna)?))`;
+
+const BOOKING_PROVIDER_PATTERN = /(?<![\p{L}\p{N}_])(?:cal\.com|calcom)(?![\p{L}\p{N}_])/iu;
+const BOOKING_SYSTEM_NOUN_PATTERN =
+  /(?<![\p{L}\p{N}_])(?:bokningssystem(?:et)?|bokningskalender(?:n)?|online[-\s]?bokning|online[-\s]?booking|booking[-\s]?(?:calendar|system))(?![\p{L}\p{N}_])/iu;
+/** Not in the vocabulary: alone it names no booking the detector would add. */
+const BOOKING_LIVE_CALENDAR_PATTERN =
+  /(?<![\p{L}\p{N}_])(?:kalender|live|realtids)[-\s]?bokning(?:en|ar)?(?![\p{L}\p{N}_])/iu;
+
+/** «… som bokningssystem», «as our booking system»: a system the customer names, not an order for ours. */
+const NAMED_OTHER_BOOKING_SYSTEM =
+  /(?<![\p{L}\p{N}_])(?:som|as)\s+(?:(?:är|is)\s+)?(?:(?:vårt|ert|sitt|deras|ett|our|their|a|the)\s+)?(?:bokningssystem(?:et)?|bokningskalender(?:n)?|booking[-\s]?(?:calendar|system))(?![\p{L}\p{N}_])/giu;
+
+/**
+ * An explicit order for the hosted scheduler (`calcom-booking`): the provider's
+ * name, a booking system or calendar, or calendar or live booking, not negated.
+ * An appointment phrase alone («Boka ett möte», «Boka en tid») is a booking
+ * request (dokument 05 §3B, F17); the campaign's first build reads it so
+ * (`resolve-base.ts`). When the text names the provider, that mention decides
+ * alone, so «Inte Cal.com, men ett riktigt bokningssystem» orders nothing; and a
+ * system the customer already has («Vi använder Timma som bokningssystem») is
+ * no order.
+ */
+export function ordersHostedBooking(text: string): boolean {
+  if (BOOKING_PROVIDER_PATTERN.test(text)) return !isTermFullyNegated(text, BOOKING_PROVIDER_PATTERN);
+  const generic = text.replace(NAMED_OTHER_BOOKING_SYSTEM, " ");
+  return [BOOKING_SYSTEM_NOUN_PATTERN, BOOKING_LIVE_CALENDAR_PATTERN]
+    .some((pattern) => pattern.test(generic) && !isTermFullyNegated(generic, pattern));
+}
 
 const BOOKING_APPOINTMENT_NOUN_PATTERN =
   /(?<![\p{L}\p{N}_])(?:tidsbokning(?:en)?|appointment[-\s]?(?:booking|scheduling))(?![\p{L}\p{N}_])/iu;
@@ -290,8 +319,8 @@ export const CAPABILITY_VOCABULARY: CapabilityVocabularyEntry[] = [
     // inventory for restaurant tables, hotel rooms, tickets or equipment.
     capability: "booking",
     patterns: [
-      /(?<![\p{L}\p{N}_])(?:cal\.com|calcom)(?![\p{L}\p{N}_])/iu,
-      /(?<![\p{L}\p{N}_])(?:bokningssystem(?:et)?|bokningskalender(?:n)?|online[-\s]?bokning|online[-\s]?booking|booking[-\s]?(?:calendar|system))(?![\p{L}\p{N}_])/iu,
+      BOOKING_PROVIDER_PATTERN,
+      BOOKING_SYSTEM_NOUN_PATTERN,
       BOOKING_APPOINTMENT_NOUN_PATTERN,
       // Match the appointment action wherever it appears in a sentence, so
       // subjects, modals and possessive objects work too.

@@ -10,6 +10,7 @@ import {
   alinaPlanLine,
   alinaPlanPagesLine,
   alinaPlanPartHint,
+  alinaPlanUntickedCapabilities,
   buildAlinaPlan,
   normalizeAlinaPlan,
   type AlinaPlanPartId,
@@ -211,5 +212,21 @@ describe("the plan's text", () => {
     expect(alinaPlanBuildHints(bygg, [], ["start", "tjanster", "kontakt"]).map((section) => section.id)).toEqual(["start", "tjanster", "kontakt"]);
     expect(alinaPlanBuildHints(bygg, [], ["start", "utgangen-del", "kontakt"])).toEqual([]);
     expect(alinaPlanLabels(bygg, [], ["start", "utgangen-del", "kontakt"])).toBe("");
+  });
+
+  it("names the block of a part the plan offered and the visitor left unticked (dokument 05 B4)", () => {
+    const itSite = { template: "it" };
+    const boka = [{ questionId: "action", choiceId: "boka" }];
+    expect(alinaPlanUntickedCapabilities(itSite, boka, ["start", "tjanster", "kontakt"])).toEqual(["booking"]);
+    expect(alinaPlanUntickedCapabilities(itSite, boka, alinaPlanDefaults(itSite, boka))).toEqual([]);
+    // Offered but never preselected and left so: no deselection (review F1 on #2219).
+    expect(buildAlinaPlan(itSite, []).find((section) => section.id === "bokning")?.selected).toBe(false);
+    expect(alinaPlanUntickedCapabilities(itSite, [], ["start", "tjanster", "kontakt"])).toEqual([]);
+    // Preselected because the sketch shows it, then unticked: a deselection.
+    expect(alinaPlanUntickedCapabilities({ ...itSite, draftParts: ["bokning"] }, [], ["start", "tjanster", "kontakt"])).toEqual(["booking"]);
+    // Never offered, no choice, or a stale choice: nothing was deselected.
+    expect(alinaPlanUntickedCapabilities(bygg, [], ["start", "tjanster", "kontakt"])).toEqual([]);
+    expect(alinaPlanUntickedCapabilities(itSite, boka, [])).toEqual([]);
+    expect(alinaPlanUntickedCapabilities(itSite, boka, ["start", "utgangen-del", "kontakt"])).toEqual([]);
   });
 });
