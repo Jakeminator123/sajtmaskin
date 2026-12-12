@@ -213,9 +213,14 @@ const RETIRED_ID_LEDGER = Object.freeze([
   "SM-162",
   "SM-163",
   "SM-164",
-  // Samma dag: ett medvetet val i koden, inte ett fel; fragan star i
-  // docs/decisions/README.md § Oppna fragor till agaren.
+  // Samma dag: ett medvetet val i koden, inte ett fel. Fragan avgjordes samma
+  // dag som F30 i docs/decisions/README.md § Avgjorda fragor 2026-12-12.
   "SM-172",
+  // Samma dag: rattade av #2202 (kostnadsjournalen), visat i koden pa preview
+  // d6658bfc7.
+  "SM-171",
+  "SM-173",
+  "SM-174",
 ]);
 
 /**
