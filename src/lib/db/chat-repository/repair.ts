@@ -11,6 +11,7 @@ import {
   scopePromotionSnapshotForVersion,
 } from "../promote-guard";
 import { recordRepairPassedQualityGate } from "../services/generation-telemetry";
+import { markQualityGateOrderApproved } from "../services/quality-gate-order";
 import {
   decodeRepairedFilesPayload,
   encodeRepairedFilesEnvelope,
@@ -352,6 +353,7 @@ export async function acceptRepair(
       return null;
     }
     phase = "update";
+    const acceptedAt = new Date();
     const result = await tx
       .update(engineVersions)
       .set({
@@ -366,7 +368,7 @@ export async function acceptRepair(
         releaseState: "promoted" as EngineVersionReleaseState,
         verificationState: "passed" as EngineVersionVerificationState,
         verificationSummary,
-        promotedAt: new Date(),
+        promotedAt: acceptedAt,
       })
       .where(
         and(
@@ -399,6 +401,8 @@ export async function acceptRepair(
     if ((result.rowCount ?? 0) === 0) {
       return null;
     }
+    // D04: the approval is a lasting fact of the build order, committed with it.
+    await markQualityGateOrderApproved(tx, versionId, acceptedAt);
     const versionRows = await tx
       .select()
       .from(engineVersions)

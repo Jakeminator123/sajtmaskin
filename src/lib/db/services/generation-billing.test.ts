@@ -750,13 +750,14 @@ describe("quality-gate build block (D04, point B)", () => {
     expect(QUALITY_GATE_BUILD_BLOCK_CODE).toBe("quality_gate_build_block");
   });
 
-  it("explains in short Swedish why, that it cost nothing, when it lifts and that repairs still work", () => {
+  it("explains in short Swedish why, that it cost nothing, when it lifts and that the stopped versions can still be repaired", () => {
     const text = qualityGateBuildBlockMessage(new Date("2026-12-13T09:30:00Z"));
     expect(text).toMatch(/kvalitetskontrollen/);
     expect(text).toMatch(/kostade inga credits/);
     expect(text).toContain("2026-12-13 10:30");
     expect(text).toMatch(/kontakta oss/);
-    expect(text).toMatch(/Reparationer av befintliga versioner fungerar som vanligt/);
+    // Fynd F3 on #2210: an autofix without a repair the server verified is a build start.
+    expect(text).toMatch(/De stoppade versionerna kan fortfarande repareras/);
     expect(text).not.toMatch(/waiver|marker|verdict|gate/i);
   });
 });

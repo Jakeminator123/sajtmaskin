@@ -1192,4 +1192,83 @@ describe.skipIf(!target.url)("generationsdebitering mot riktig Postgres", () => 
       );
     }
   }, 60_000);
+
+  // Fynd F1 och F5a på #2210: godkännandet skrivs i promotionens transaktion
+  // med en UPDATE under markörens radlås, och en godkänd beställning får
+  // inget utslag. Ett utslag vars avräkning aldrig blev klar avräknas när
+  // kontot nästa gång startar ett bygge, exakt en gång.
+  it("D04: en godkänd beställning får inget utslag, och ett oavräknat utslag avräknas i efterhand i riktig Postgres", async () => {
+    const { db } = await import("../../src/lib/db/client");
+    const { markQualityGateOrderApproved } = await import("../../src/lib/db/services/quality-gate-order");
+    const settings = await billing.getGenerationBillingSettings();
+    const expectedCharge = calculateCustomerCharge({
+      providerCostMicroUsd: frozenCostMicroUsd,
+      usdToSekOre: settings.usdToSekOre,
+      markupBasisPoints: settings.markupBasisPoints,
+      sekPerCreditOre: settings.sekPerCreditOre,
+    });
+    const delivered = firstVersionId;
+    const unsettled = secondVersionId;
+    await pool.query("update users set free_generation_available = false where id = $1", [userId]);
+    try {
+      for (const versionId of [delivered, unsettled]) {
+        await billing.establishGenerationBilling({ chatId, versionId, userId, claimKey: `claim-f1-${versionId}` });
+        await expect(billing.settleGenerationBilling({ chatId, versionId, userId })).resolves.toMatchObject({
+          status: "charged",
+          creditsCharged: expectedCharge.credits,
+        });
+      }
+      const orders = async () => {
+        const { rows } = await pool.query<{ version_id: string; status: string; order_state: string | null; stop: string | null; approved_at: string | null }>(
+          `select version_id, status,
+                  price_breakdown ->> 'qualityGateOrder' as order_state,
+                  price_breakdown ->> 'qualityGateStop' as stop,
+                  price_breakdown ->> 'qualityGateApprovedAt' as approved_at
+             from generation_billings
+            where version_id = any($1::text[])`,
+          [[delivered, unsettled]],
+        );
+        return Object.fromEntries(rows.map((row) => [row.version_id, row]));
+      };
+      // Finalize opened both orders, and the settlement kept the key.
+      expect(await orders()).toMatchObject({ [delivered]: { order_state: "open" }, [unsettled]: { order_state: "open" } });
+
+      // The first was promoted: approved. Then the customer's own edit, and a failing gate run.
+      await db.transaction((tx) => markQualityGateOrderApproved(tx, delivered, new Date()));
+      await pool.query(
+        "update engine_versions set verification_state = 'failed', release_state = 'draft' where id = any($1::text[])",
+        [[delivered, unsettled]],
+      );
+      await expect(
+        billing.settleGenerationBilling({ chatId, versionId: delivered, userId, qualityGateVerdict: "rejected" }),
+      ).resolves.toMatchObject({ status: "charged", creditsCharged: expectedCharge.credits });
+
+      // The second never was: its verdict is recorded, and the process dies before the settlement.
+      await expect(billing.recordQualityGateStop({ chatId, versionId: unsettled, verdict: "rejected" })).resolves.toBe(true);
+      // An approval after the stop changes nothing (point C).
+      await db.transaction((tx) => markQualityGateOrderApproved(tx, unsettled, new Date()));
+
+      // The account's next build starts settle it, once, also two at the same moment.
+      await Promise.all([billing.settlePendingQualityGateStops(userId), billing.settlePendingQualityGateStops(userId)]);
+      await expect(billing.settlePendingQualityGateStops(userId)).resolves.toBe(0);
+
+      const { rows: refundRows } = await pool.query<{ amount: number }>(
+        "select amount from transactions where user_id = $1 and type = 'generation_usage_refund'",
+        [userId],
+      );
+      expect(refundRows).toEqual([{ amount: expectedCharge.credits }]);
+      const { rows: userRows } = await pool.query<{ diamonds: number }>("select diamonds from users where id = $1", [userId]);
+      expect(userRows[0]?.diamonds).toBe(initialBalance - expectedCharge.credits);
+      expect(await orders()).toMatchObject({
+        [delivered]: { status: "charged", order_state: "approved", stop: null, approved_at: expect.any(String) },
+        [unsettled]: { status: billing.QUALITY_GATE_REJECTED_UNBILLED_STATUS, order_state: "stopped", stop: "rejected", approved_at: null },
+      });
+      await expect(billing.getQualityGateBuildBlock(userId)).resolves.toEqual({ blocked: false });
+    } finally {
+      await pool.query(
+        "update engine_versions set verification_state = 'pending', release_state = 'draft' where id = any($1::text[])",
+        [[delivered, unsettled]],
+      );
+    }
+  }, 60_000);
 });

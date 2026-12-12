@@ -4,6 +4,7 @@ import {
   getQualityGateBuildBlock,
   QUALITY_GATE_BUILD_BLOCK_CODE,
   qualityGateBuildBlockMessage,
+  settlePendingQualityGateStops,
   type QualityGateBuildBlock,
 } from "@/lib/db/services/generation-billing";
 import {
@@ -57,7 +58,7 @@ async function readQualityGateBuildBlock(userId: string): Promise<QualityGateBui
  * stops with its client.
  *
  * `admission.qualityGateBuildBlock`: the caller starts a new build order (not
- * a repair, not the plan dialog). It is then refused while the account's
+ * a repair the server verified, not the plan dialog). It is then refused while the account's
  * quality-gate build block holds (D04, point B), read under the lease so two
  * starts see the same count. Test accounts and a campaign benefit are never
  * blocked: campaign paths keep their own rules.
@@ -88,6 +89,12 @@ export async function prepareGenerationCredits(
   }
   let admitted = false;
   try {
+    // D04, point D (fynd F5a on #2210): a refund whose settlement never
+    // finished is made now, before the balance is read again. Never blocks the start.
+    if (dbConfigured && !preliminary.isTest) {
+      await settlePendingQualityGateStops(preliminary.user.id).catch((error: unknown) =>
+        console.error("[credits] Quality-gate stop catch-up failed; starting the build:", error));
+    }
     const current = await prepareCredits(req, action, context, options);
     if (!current.ok) return current;
     if (stopped.aborted) {

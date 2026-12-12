@@ -41,6 +41,11 @@ import {
   type KostnadsfriCampaignPhase,
 } from "@/lib/kostnadsfri/quick-builder-campaign";
 import { settleQuickBuilderCampaignSlot, shouldWriteQuickBuilderCampaignMarker } from "./kostnadsfri-campaign";
+import {
+  QUALITY_GATE_APPROVED_AT_FIELD,
+  QUALITY_GATE_ORDER_FIELD,
+  readQualityGateOrder,
+} from "./quality-gate-order";
 import { isTestUser } from "./users";
 import { assertDbConfigured } from "./shared";
 
@@ -274,7 +279,9 @@ const STREAM_INTERRUPTION_REPAIRS_FIELD = "streamInterruptionRepairs";
  *
  * A gate switched off, unavailable or not configured leaves the row
  * `pending`; an advisory warning promotes it; a newer version supersedes it;
- * a retryable stop leaves it open. None of those is a stop. The verdict is
+ * a retryable stop leaves it open. None of those is a stop. Only an order the
+ * gate never approved can be stopped: once a promotion approved it, it is
+ * delivered (quality-gate-order.ts, fynd F1 on #2210). The verdict is
  * recorded once on the marker ({@link recordQualityGateStop}) and the waiver
  * never lapses: a later approval, automatic or manual acceptance of a free
  * repair, charges nothing back and takes back no free version (point C).
@@ -306,7 +313,9 @@ const QUALITY_GATE_STOP_FIELDS = [
 /**
  * Point B: after this many `rejected` stops per account within
  * {@link QUALITY_GATE_BUILD_BLOCK_WINDOW_MS}, new build starts stop before any
- * model call. Repairs and the refunds themselves are never blocked.
+ * model call. The refunds themselves, the repair route and a repair the
+ * server verified are never blocked; an autofix the client's meta alone calls
+ * one is a build start (fynd F3 on #2210).
  */
 export const QUALITY_GATE_BUILD_BLOCK_REJECTIONS = 3;
 
@@ -326,7 +335,7 @@ export function qualityGateBuildBlockMessage(reopensAt: Date): string {
   return (
     "Tre av dina beställningar har stoppats av den tekniska kvalitetskontrollen det senaste dygnet. " +
     `De kostade inga credits. Nya byggen kan startas igen ${time}; kontakta oss om du behöver bygga tidigare. ` +
-    "Reparationer av befintliga versioner fungerar som vanligt."
+    "De stoppade versionerna kan fortfarande repareras."
   );
 }
 
@@ -342,13 +351,18 @@ export function readQualityGateStop(priceBreakdown: unknown): QualityGateStopVer
   return value === "rejected" || value === "our_fault" ? value : null;
 }
 
-/** The recorded stop's keys, carried through every settlement's rewrite of `price_breakdown`. */
-function carryQualityGateStopFields(priceBreakdown: unknown): Record<string, unknown> {
+/**
+ * The order's quality-gate keys (quality-gate-order.ts) and the recorded
+ * stop's keys, carried through every settlement's rewrite of `price_breakdown`.
+ */
+function carryQualityGateFields(priceBreakdown: unknown): Record<string, unknown> {
   const record = readPriceBreakdownRecord(priceBreakdown);
-  if (!record || !readQualityGateStop(record)) return {};
-  return Object.fromEntries(
-    QUALITY_GATE_STOP_FIELDS.filter((field) => record[field] !== undefined).map((field) => [field, record[field]]),
-  );
+  if (!record) return {};
+  const fields = [
+    ...(readQualityGateOrder(record) ? [QUALITY_GATE_ORDER_FIELD, QUALITY_GATE_APPROVED_AT_FIELD] : []),
+    ...(readQualityGateStop(record) ? QUALITY_GATE_STOP_FIELDS : []),
+  ];
+  return Object.fromEntries(fields.filter((field) => record[field] !== undefined).map((field) => [field, record[field]]));
 }
 
 /**
@@ -426,6 +440,10 @@ export async function establishGenerationBilling(
   // uttryckliga delegation): the mark keeps it out once verification releases
   // the slot (`countFailedQuickFreeAttempts`). Insert-only, like the waiver.
   const quickAttemptOurFault = input.interruptedByOurFault === true && Boolean(quickCampaignPhase);
+  // D04: an ordinary build order opens its quality-gate verdict here
+  // (quality-gate-order.ts). Insert-only like the waiver: a conflict (retry,
+  // a repair in place) never reopens an approved or stopped order.
+  const qualityGateOrderOpen = !campaignEntitlementId && !streamInterruptionWaived && !input.usageStartsAtNow;
   const now = new Date();
 
   const writeMarker = (writer: Pick<typeof db, "insert">) => writer
@@ -451,6 +469,9 @@ export async function establishGenerationBilling(
       }),
       ...(quickAttemptOurFault && {
         price_breakdown: { [QUICK_BUILDER_OUR_FAULT_FIELD]: true },
+      }),
+      ...(qualityGateOrderOpen && {
+        price_breakdown: { [QUALITY_GATE_ORDER_FIELD]: "open" },
       }),
     })
     .onConflictDoUpdate({
@@ -673,8 +694,13 @@ async function isVersionPublished(executor: Pick<typeof db, "select">, versionId
  * admin reconciliation) gives the refund, exactly once, since every
  * settlement recomputes the charge from the marker under the same lock.
  *
- * Written once per version and never removed. Refused (false) when the
- * marker already has a verdict, belongs to another chat, carries the stream
+ * Written once per version and never removed. Only an order that is still
+ * open can be stopped (quality-gate-order.ts): an order a promotion once
+ * approved is delivered, so a later rejection, after the customer's own
+ * change or an in-place autofix, is refused (fynd F1 on #2210), and so is a
+ * marker written before the order key existed. The approval is written
+ * under this same row lock, so the first of the two to lock wins. Refused
+ * (false) also when the marker belongs to another chat, carries the stream
  * waiver (that version is already free and its repairs already counted), is
  * a campaign or quick-builder slot (their own rules), or was created for
  * post-processing of a version without a marker (`usage_started_at`: no
@@ -691,6 +717,7 @@ export async function recordQualityGateStop(input: {
   return db.transaction(async (tx) => {
     const marker = (await lockMarkerForRepairBooking(tx, input.versionId))[0];
     if (!marker || marker.chatId !== input.chatId) return false;
+    if (readQualityGateOrder(marker.priceBreakdown) !== "open") return false;
     if (readQualityGateStop(marker.priceBreakdown) || readStreamInterruptionWaived(marker.priceBreakdown)) return false;
     if (marker.campaignEntitlementId || marker.campaignPhase || readQuickBuilderBillingEntitlementId(marker)) return false;
     if (marker.usageStartedAt) return false;
@@ -703,6 +730,7 @@ export async function recordQualityGateStop(input: {
         status: "pending",
         price_breakdown: {
           ...readPriceBreakdownRecord(marker.priceBreakdown),
+          [QUALITY_GATE_ORDER_FIELD]: "stopped",
           [QUALITY_GATE_STOP_FIELD]: input.verdict,
           [QUALITY_GATE_STOPPED_AT_FIELD]: now.toISOString(),
         },
@@ -1478,16 +1506,20 @@ async function settleGenerationBillingOnce(
         .where(eq(users.id, owner.id));
     }
     // D04: a finally stopped version gives back the free version it took at
-    // finalize, once (the marker no longer holds it afterwards). A closed flag on an account whose version held a free one was
-    // closed by the last claim (accounts created closed never claim), so it
-    // reopens while the account's other free versions are fewer than the limit.
+    // finalize, once (the marker no longer holds it afterwards). Under H25 a
+    // closed flag was closed by the claim that filled the account's last free
+    // version, so it reopens only when the other free versions are exactly one
+    // fewer than the limit: the slot given back is then the account's only
+    // free one. A flag closed with fewer (an account from before H25 that
+    // closed after one free version, or an admin) stays closed (fynd F4 on
+    // #2210): the stopped version cost nothing anyway.
     if (
       owner &&
       lockedUser &&
       locked.free_generation_applied &&
       !freeGenerationApplied &&
       !lockedUser.freeGenerationAvailable &&
-      (await countFreeGenerationVersions(tx, owner.id, input.versionId)) < FREE_GENERATION_VERSIONS
+      (await countFreeGenerationVersions(tx, owner.id, input.versionId)) === FREE_GENERATION_VERSIONS - 1
     ) {
       await tx
         .update(users)
@@ -1585,7 +1617,7 @@ async function settleGenerationBillingOnce(
           ...(quick?.revision && { quickBuilderVerifiedRevision: quick.revision }),
           ...(readQuickBuilderInterruptedByOurFault(locked.price_breakdown) && { [QUICK_BUILDER_OUR_FAULT_FIELD]: true }),
           ...(streamInterruptionWaived && { [STREAM_INTERRUPTION_WAIVED_FIELD]: true }),
-          ...carryQualityGateStopFields(locked.price_breakdown),
+          ...carryQualityGateFields(locked.price_breakdown),
           ...((repairLedger.free.length > 0 || repairLedger.paid.length > 0) && {
             [STREAM_INTERRUPTION_REPAIRS_FIELD]: repairLedger,
           }),
@@ -1753,6 +1785,53 @@ export async function settleGenerationBillingAfterVerification(
   }
   if (marker.campaignEntitlementId || marker.campaignPhase) return;
   if (qualityGateVerdict) await settleGenerationBilling({ ...target, qualityGateVerdict });
+}
+
+/** How many of an account's unsettled stops one build start settles at most (D04, F5a). */
+const QUALITY_GATE_STOP_CATCH_UP_LIMIT = 5;
+
+/**
+ * D04, point D (fynd F5a on #2210): settles the account's recorded stops
+ * whose own settlement never finished (the process died, or the three
+ * attempts failed): such a marker is `pending` with a verdict. Called when
+ * the account next starts a build, before its balance is read, so the refund
+ * does not wait for the admin reconciliation. Idempotent like every
+ * settlement: a stop already refunded is not refunded again. A failure is
+ * logged and left for the next start or the admin; it never throws.
+ */
+export async function settlePendingQualityGateStops(userId: string): Promise<number> {
+  assertDbConfigured();
+  let settled = 0;
+  try {
+    const rows = await db
+      .select({ versionId: generationBillings.version_id, chatId: generationBillings.chat_id })
+      .from(generationBillings)
+      .where(
+        and(
+          eq(generationBillings.user_id, userId),
+          eq(generationBillings.status, "pending"),
+          sql`${priceBreakdownText(QUALITY_GATE_STOP_FIELD)} IS NOT NULL`,
+        ),
+      )
+      .limit(QUALITY_GATE_STOP_CATCH_UP_LIMIT);
+    for (const row of rows) {
+      try {
+        await settleGenerationBilling({ chatId: row.chatId, versionId: row.versionId, userId });
+        settled += 1;
+      } catch (error) {
+        console.error(
+          "[generation-billing] Catch-up of a quality-gate stop failed:",
+          error instanceof Error ? error.message : error,
+        );
+      }
+    }
+  } catch (error) {
+    console.error(
+      "[generation-billing] Unsettled quality-gate stops unreadable:",
+      error instanceof Error ? error.message : error,
+    );
+  }
+  return settled;
 }
 
 export type GenerationBillingReconciliationResult = {

@@ -2106,6 +2106,9 @@ describe("POST /api/engine/chats/[chatId]/stream own-engine follow-up route (mig
       expect(response.status).toBe(200);
       await readSseEvents(response);
       expect(createGenerationPipeline).toHaveBeenCalledTimes(1);
+      // D04, fynd F3 on #2210: a repair whose evidence the server matched is
+      // exempt from the quality-gate build block.
+      expect(prepareGenerationCredits.mock.calls.at(-1)?.[4]).toEqual({ qualityGateBuildBlock: false });
       const prompt = createGenerationPipeline.mock.calls[0][0].prompt;
       expect(prompt).toContain("CURRENT_B");
       expect(prompt).not.toContain("OLDER_A");
@@ -3625,9 +3628,10 @@ describe("POST /api/engine/chats/[chatId]/stream own-engine follow-up route (mig
       expect(bookWaivedVersionRepair).not.toHaveBeenCalled();
     });
 
-    // D04, point B: the quality-gate build block holds back a new build
-    // order, never a repair.
-    it("applies the quality-gate build block to an ordinary turn and never to an autofix", async () => {
+    // D04, point B, and fynd F3 on #2210: the quality-gate build block holds
+    // back a new build order. Only a repair the server verified is exempt (a
+    // booking on a waived version); the client's autofix meta alone is not.
+    it("applies the quality-gate build block to an ordinary turn and to an unverified autofix, never to a booked repair", async () => {
       getVersionsByChat.mockResolvedValueOnce([{ id: "ver_built", edit_kind: null }]);
       pipeline();
       await (await post()).text();
@@ -3637,7 +3641,32 @@ describe("POST /api/engine/chats/[chatId]/stream own-engine follow-up route (mig
       autofix();
       pipeline();
       await (await post()).text();
+      expect(prepareGenerationCredits.mock.calls.at(-1)?.[4]).toEqual({ qualityGateBuildBlock: true });
+      resetChatGenerationLocksForTests();
+
+      autofix();
+      booked(false);
+      pipeline();
+      await (await post()).text();
       expect(prepareGenerationCredits.mock.calls.at(-1)?.[4]).toEqual({ qualityGateBuildBlock: false });
+    });
+
+    it("refuses a blocked account's hand-built autofix with 403 quality_gate_build_block before any work", async () => {
+      autofix();
+      pipeline();
+      // The gate answers as a blocked account's would (proven in generation-admission.test.ts).
+      const actual = await vi.importActual<typeof import("@/lib/credits/generation-admission")>("@/lib/credits/generation-admission");
+      prepareGenerationCredits.mockImplementationOnce(async (...args: Parameters<typeof actual.prepareGenerationCredits>) =>
+        args[4]?.qualityGateBuildBlock
+          ? { ok: false, cost: 0, response: actual.qualityGateBuildBlockResponse({ blocked: true, rejections: 3, reopensAt: new Date("2026-12-13T09:30:00.000Z") }) }
+          : actual.prepareGenerationCredits(...args));
+
+      const response = await post();
+
+      expect(response.status).toBe(403);
+      expect(await response.json()).toMatchObject({ code: "quality_gate_build_block", limitReached: true });
+      expect(createGenerationPipeline).not.toHaveBeenCalled();
+      expect(addMessage).not.toHaveBeenCalled();
     });
 
     // The gate itself (a 0-credit account passes only with the waiver) is

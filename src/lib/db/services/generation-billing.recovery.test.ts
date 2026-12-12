@@ -248,9 +248,25 @@ describe("generation billing recovery", () => {
     const markers = insertedValues.filter((values) => "version_id" in values);
     expect(markers.map((values) => values.version_id)).toEqual(["version-campaign", "version-ordinary"]);
     for (const values of markers) {
-      expect(values).not.toHaveProperty("price_breakdown");
+      expect(values.price_breakdown ?? {}).not.toHaveProperty("streamInterruptionWaived");
       expect(values).toMatchObject({ free_generation_eligible: true });
     }
+    // D04, fynd F1 on #2210: only the ordinary build order opens its
+    // quality-gate verdict, and only the insert does (never a conflict).
+    expect(markers[0]).not.toHaveProperty("price_breakdown");
+    expect(markers[1]?.price_breakdown).toEqual({ qualityGateOrder: "open" });
+    expect(conflictConfigs.every((config) => !("price_breakdown" in (config.set as object)))).toBe(true);
+  });
+
+  it("opens no quality-gate order for a waived version or a markerless post-processing marker", async () => {
+    upsertAnswers.push([{ inserted: true }]);
+    await establishGenerationBilling({ chatId: "chat-1", versionId: "version-recovered", userId: "user-1", interruptedByOurFault: true });
+    await establishGenerationBilling({
+      chatId: "chat-1", versionId: "version-historical", userId: "user-1", usageStartsAtNow: true, freeGenerationEligible: false,
+    });
+    const [recovered, historical] = insertedValues.filter((values) => "version_id" in values);
+    expect(recovered?.price_breakdown).toEqual({ streamInterruptionWaived: true });
+    expect(historical).not.toHaveProperty("price_breakdown");
   });
 
   // Granskarbeslut 2026-12-12 på Jakobs uttryckliga delegation: vårt fel ska

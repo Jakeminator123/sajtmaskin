@@ -458,8 +458,9 @@ samordnaren 2026-12-12. Det som stycket «Slutligt stoppad» kallar agentens val
 | Delversion efter vårt fel: återställd, eller sparad efter ofullständig ström | 0 (`stream_interrupted_unbilled`), också för sen usage | Ingen | Nej. Återställd: raden dras av. Sparad efter ofullständig ström: ingen egen rad; snabbkampanjens markör bär `quickBuilderInterruptedByOurFault`, så platsen räknas inte, varken behållen eller släppt av verifieringen | Två gratis, sedan vanliga (raderna nedan) |
 | Version som kvalitetsgrinden slutligt stoppar (D04, definitionen nedan): underkänd kod eller vårt eget fel i kontrollen | 0 (`quality_gate_rejected_unbilled` respektive `verification_failed_unbilled`), också för sen usage, utan tak och oavsett markörens ålder; det som drogs vid finalize medan kontrollen pågick går tillbaka, en gång | Ingen; en plats som togs vid finalize lämnas tillbaka | Kampanjens markörer följer sina egna regler (oförändrat) | Två gratis, sedan vanliga (samma räknare som raderna nedan) |
 | Kontrollen pågår, grinden avstängd, inte konfigurerad eller otillgänglig, rådgivande varning, ersatt av en nyare version, reparation som väntar på kundens val, publicerad version | Som förut | Som förut | Som förut | Versionens vanliga regel |
+| Beställning som en gång godkänts och sedan fälls (kundens egen ändring, en autofix på plats) | Som förut: debiterad, inget utslag | Behålls | Oförändrat | Versionens vanliga regel |
 | Stoppad version som senare godkänns (en gratis reparation accepteras automatiskt eller av kunden, en ny körning går igenom) | 0 för originalbygget och de gratis reparationerna, för alltid; bara en betald reparation (3+) debiteras, på sin egen usage | Den återlämnade platsen förblir återlämnad | Oförändrat | Versionens räknare som förut |
-| Tredje underkännandet (`rejected`) för samma konto inom ett rullande dygn | Varje stoppad version kostar ändå 0; nya byggstarter nekas sedan med 403 `quality_gate_build_block` före modellanrop, tills fönstret glidit eller en admin öppnat | Som förut | Oförändrat | Reparationer av befintliga versioner fungerar som vanligt |
+| Tredje underkännandet (`rejected`) för samma konto inom ett rullande dygn | Varje stoppad version kostar ändå 0; nya byggstarter nekas sedan med 403 `quality_gate_build_block` före modellanrop, tills fönstret glidit eller en admin öppnat | Som förut | Oförändrat | Reparationsrutten och reparationer som servern verifierat fungerar som vanligt; en autofix som bara klientens meta kallar reparation nekas som en byggstart |
 | Samma delversion när kunden trycker Avbryt eller lämnar ett bygge som inte körs klart | Versionens usage som förut | Som en vanlig version | Ja, om inget fel från oss kom före avbrottet | Versionens vanliga regel |
 | Avklippt svar (längdtak, `output_truncated`) | Som förut: versionens usage, utan version fast pris | Som en vanlig version | Ja | Versionens vanliga regel |
 | Dubbla callbacks (två `done`, ny avräkning, sen usage) | En gång: `createCommitCreditsOnce` släpper bara det första anropet, och settlement är idempotent under markörens radlås | Högst en per version | En tur per kundrad | Oförändrad |
@@ -512,19 +513,43 @@ version som en nyare ersatt. En sen avräkning, en avstämning eller en
 avräkning från någon annan än ägaren skriver aldrig ett utslag; de läser bara
 det som finns.
 
+**Bara en beställning som aldrig godkänts (fynd F1 på #2210).** Punkt A gäller
+en slutligt underkänd beställning. Markören bär beställningens läge
+(`price_breakdown.qualityGateOrder` i
+[quality-gate-order.ts](../../src/lib/db/services/quality-gate-order.ts)):
+`open` när finalize skriver markören, `approved` när en promotion godkänt
+versionen och `stopped` när utslaget skrivits. Godkännandet skrivs i samma
+transaktion som promotionen (`promoteVersion`, `promoteVersionIfUnleased` och
+`acceptRepair`), med en UPDATE som tar markörens radlås, samma lås som
+utslaget tar. Versionsraden räcker inte: kundens egen filändring, en autofix
+på plats och en reparation sätter samma rad till `pending` igen. Bara en
+`open` beställning kan få ett utslag. En godkänd beställning är levererad, så
+ett senare underkännande efter kundens ändring eller en autofix ger ingen
+återbetalning, ingen gratisplats tillbaka och ingen rad i spärren. Kommer
+godkännandet och utslaget samtidigt vinner den som låser markören först; ett
+utslag som redan skrivits rivs aldrig upp (punkt C). En markör från före
+nyckeln har inget läge och får aldrig ett utslag.
+
 **Beständigt och exakt en gång.** Ägarens avräkning skriver först utslaget på
 versionens markör, i en egen transaktion under markörens radlås
 (`recordQualityGateStop`: `price_breakdown.qualityGateStop` och
 `qualityGateStoppedAt`, status `pending`), och avräknar sedan. Båda stegen
 försöks tre gånger. Utslaget skrivs en gång och tas aldrig bort; ett senare,
 annat utslag ändrar inget. Faller avräkningen ändå, ger nästa avräkning av
-versionen (sen usage, en reparation, avstämningen i admin som tar upp
-`pending`) återbetalningen, en gång, eftersom varje avräkning räknar om från
-markören under samma lås. Under kontrollen debiteras versionen som förut vid
+versionen återbetalningen, en gång, eftersom varje avräkning räknar om från
+markören under samma lås. Nästa avräkning kommer senast när kontot startar
+ett bygge: `prepareGenerationCredits` avräknar kontots markörer som står
+`pending` med ett utslag (`settlePendingQualityGateStops`, högst fem per start)
+under kontots lease och innan saldot läses om, utan att stoppa starten om det
+fallerar (fynd F5a på #2210). Sen usage, en reparation och avstämningen i
+admin gör det också. Under kontrollen debiteras versionen som förut vid
 finalize (eller tar en gratisplats); avräkningen efter stoppet ger 0 credits,
 återbetalning av det som drogs och tillbakalämnad gratisplats. Stängdes
 `free_generation_available` av den platsen, eller av en senare version, öppnas
-flaggan igen så länge kontots övriga gratisversioner är färre än tre.
+flaggan igen när kontots övriga gratisversioner är exakt en färre än tre, så
+att kontot får just den platsen tillbaka. En flagga som stängdes med färre (ett
+konto från före H25 som stängdes efter en gratisversion, eller en admin)
+förblir stängd (fynd F4 på #2210); den versionen kostade ändå inget.
 Leverantörskostnaden står kvar i `llm_usage` och på markören.
 
 **Aldrig återdebitering (punkt C).** Undantaget faller aldrig. Godkänns
@@ -548,7 +573,10 @@ spärren under kontots lease och svarar 403 med
 `code: "quality_gate_build_block"`, `limitReached`, `reopensAt` och en svensk
 förklaring som byggaren visar där startfel redan visas. Spärren gäller nya
 byggen och ändringar (create-chat och meddelandeströmmen), aldrig planläge,
-autofix, reparationsrutten eller återbetalningen. `our_fault` räknas inte,
+reparationsrutten, återbetalningen eller en reparation som servern verifierat:
+en bokning på en version med undantag, eller en efterbyggesreparation vars
+identitet och bevis stämde. En autofix som bara klientens meta kallar
+reparation prövas mot spärren som en byggstart (fynd F3 på #2210). `our_fault` räknas inte,
 och testkonton och kampanjförmåner spärras inte. Spärren lyfter när fönstret
 glidit förbi (`reopensAt`) eller när en admin öppnar den: POST
 `/api/admin/generation-billing` med
@@ -556,12 +584,14 @@ glidit förbi (`reopensAt`) eller när en admin öppnar den: POST
 `qualityGateBlockReleasedAt` och `qualityGateBlockReleasedBy` på de räknade
 markörerna och loggar. Kan spärren inte läsas släpps bygget in (agentens val).
 
-**Utanför stoppet.** Bara ett vanligt kontos markör får ett utslag. Kampanjens
-markörer (snabbstarten och den klassiska kampanjen), en version som redan har
-undantaget för vårt fel och en markör för efterbearbetning av en version utan
-markör (`usage_started_at`) följer sina egna regler. En publicerad version
-(en deployment med `status = 'ready'`) får inget utslag, eftersom leveransen
-inte stoppades (agentens val, granskningsfynd 6 på #2210).
+**Utanför stoppet.** Bara ett vanligt kontos markör med en öppen beställning
+får ett utslag. Kampanjens markörer (snabbstarten och den klassiska
+kampanjen), en version som redan har undantaget för vårt fel och en markör för
+efterbearbetning av en version utan markör (`usage_started_at`) följer sina
+egna regler och öppnar ingen beställning. En godkänd beställning och en
+publicerad version (en deployment med `status = 'ready'`) får inget utslag,
+eftersom leveransen inte stoppades (agentens val, granskningsfynd 6 och fynd F1
+på #2210).
 
 Med saldo X och Y gratisversioner kvar kostar varje slutligt stoppad version
 därmed 0, utan tak, med högst två gratis reparationer var. Efter tre
@@ -569,17 +599,35 @@ underkännanden på ett dygn startar inga nya byggen förrän fönstret glidit
 eller en admin öppnat. För att starta ett bygge gäller startkravet som förut:
 utan saldo och utan gratisversion startar inget bygge.
 
-Kända begränsningar: vakthunden
-([settle-stale-verification.ts](../../src/lib/gen/verify/settle-stale-verification.ts)),
-omverifieringen som reparationsrutten startar och deploy-reparationen sätter
-inget utslag; en sådan version debiteras som förut. Misslyckas alla tre
-försöken att skriva utslaget (databasen nere i mer än någon sekund direkt
-efter att raden fälldes) loggas det och versionen debiteras som förut. Har
-kunden använt de återbetalade credits innan en betald reparation debiteras,
-kan avräkningen dra kontot till övertrasseringsgränsen och skriva av resten,
-som vid andra byggen. Återöppningen har inget gränssnitt i admin, bara
-API-anropet. SM-178 (snabbstartens försök när grinden är avstängd) är en annan
-mekanism och ändras inte här.
+Kända begränsningar:
+
+- Vägar som fäller versionen utan utslag (fynd F2 på #2210, rättas i F07: en
+  slutligt misslyckad accepterad order utan levererad version ska få rätt pris
+  och kvot). Hårda preflight-fel vid finalize
+  ([runner.ts](../../src/lib/gen/stream/finalize-version/runner.ts) fäller
+  raden `failed`, och efterkontrollkedjan stannar på `snapshot_ineligible` i
+  [verify-run.ts](../../src/lib/gen/verify/server-verify/verify-run.ts) före
+  avräkningen). Vakthunden
+  ([settle-stale-verification.ts](../../src/lib/gen/verify/settle-stale-verification.ts)),
+  omverifieringen som reparationsrutten startar, deploy-reparationen och
+  `postchecks_unavailable` sätter inte heller något utslag. En sådan version
+  debiteras som förut.
+- Misslyckas alla tre försöken att skriva utslaget (databasen nere i mer än
+  någon sekund direkt efter att raden fälldes) loggas det och versionen
+  debiteras som förut (fynd F5b). Ikappkörningen kan inte härleda utslaget ur
+  versionsraden: `failed` sätts också av vägarna ovan, som inte ger utslag,
+  raden säger inte om felet var vårt, och kundens nästa ändring skriver över den.
+- En beställning som aldrig fått något utslag eller godkännande (grinden var
+  avstängd eller otillgänglig när den byggdes) är fortfarande öppen. Fäller en
+  senare körning den, också efter kundens egen ändring, ges utslaget.
+- En autofix utan reparationsuppdrag som servern kan verifiera (till exempel
+  Fixa-knappen på en version utan undantag) nekas medan spärren håller.
+- Har kunden använt de återbetalade credits innan en betald reparation
+  debiteras, kan avräkningen dra kontot till övertrasseringsgränsen och skriva
+  av resten, som vid andra byggen.
+- Återöppningen har inget gränssnitt i admin, bara API-anropet.
+- SM-178 (snabbstartens försök när grinden är avstängd) är en annan mekanism
+  och ändras inte här.
 
 **Taket för reparationer.** Kort: högst två gratis reparationer per version
 med undantag, alltså för den felkedja undantaget täcker (reparationerna skriver

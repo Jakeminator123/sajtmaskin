@@ -927,6 +927,42 @@ describe("promoteVersion — locked files/snapshot migration guard", () => {
   });
 });
 
+// D04, fynd F1 på #2210: godkännandet är ett beständigt faktum på
+// beställningens markör, skrivet i samma transaktion som promotionen.
+describe("D04: varje promotion godkänner beställningen i sin egen transaktion", () => {
+  beforeEach(resetCaptures);
+  const approvals = () =>
+    txExecSqls.value.filter((statement) => renderSql(statement).includes("update generation_billings"));
+  const promotions = [
+    ["promoteVersion", () => promoteVersion("ver-1", "verified")],
+    ["promoteVersionIfUnleased", () => promoteVersionIfUnleased("ver-1", "reconciled")],
+    ["acceptRepair", () => acceptRepair("ver-1")],
+  ] as const;
+
+  it.each(promotions)("%s skriver godkännandet på en öppen beställning när promotionen gått igenom", async (_name, promote) => {
+    mockLeaseTableExists(true);
+    txUpdateRowCount.value = 1;
+    dbSelectRows.value = [{ id: "ver-1" }];
+    await promote();
+    expect(transaction).toHaveBeenCalledTimes(1);
+    expect(approvals()).toHaveLength(1);
+    const [statement] = approvals();
+    expect(renderSql(statement)).toContain("where version_id = $2");
+    expect(renderSql(statement)).toContain("->> 'qualitygateorder' = 'open'");
+    expect(renderParams(statement)).toEqual([expect.stringMatching(/^\d{4}-\d{2}-\d{2}T/), "ver-1"]);
+  });
+
+  it.each(promotions)("%s skriver inget godkännande när promotionen inte gick igenom", async (_name, promote) => {
+    mockLeaseTableExists(true);
+    txUpdateRowCount.value = 0;
+    await promote();
+    expect(approvals()).toEqual([]);
+    txUpdateFailure.value = pgError("40001");
+    await promote().catch(() => undefined);
+    expect(approvals()).toEqual([]);
+  });
+});
+
 describe("renewVersionLease — refuses expired leases (Codex P2)", () => {
   beforeEach(resetCaptures);
 
