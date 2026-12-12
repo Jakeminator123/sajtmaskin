@@ -175,6 +175,8 @@ async function rpcOnce(
       body: JSON.stringify({ jsonrpc: "2.0", id, method, params }),
       signal: combined,
       cache: "no-store",
+      // The token is for this address only.
+      redirect: "error",
     });
   } catch (error) {
     return fail(error);

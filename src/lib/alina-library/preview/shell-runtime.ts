@@ -31,9 +31,12 @@ export const PREVIEW_SHELL_RUNTIME = String.raw`function (CONFIG, core) {
     plan: null,
     note: null,
     entryKind: "component",
+    entrySource: "",
+    relatedSources: [],
     React: null,
     reactRoot: null,
     component: null,
+    props: null,
     motion: [],
     mountKey: 0
   };
@@ -352,15 +355,32 @@ export const PREVIEW_SHELL_RUNTIME = String.raw`function (CONFIG, core) {
     return typeof value === "function" || Boolean(value && typeof value === "object" && value.$$typeof);
   }
 
-  function pickComponent(mod, names) {
-    if (names.indexOf("default") >= 0 && isComponent(mod.default)) return mod.default;
+  // Export name of the component to render, or null.
+  function pickComponentName(mod, names) {
+    if (names.indexOf("default") >= 0 && isComponent(mod.default)) return "default";
     for (var i = 0; i < names.length; i += 1) {
-      if (names[i] !== "default" && core.isPascalCase(names[i]) && isComponent(mod[names[i]])) return mod[names[i]];
+      if (names[i] !== "default" && core.isPascalCase(names[i]) && isComponent(mod[names[i]])) return names[i];
     }
-    if (isComponent(mod.default)) return mod.default;
+    if (isComponent(mod.default)) return "default";
     var rest = Object.keys(mod).filter(core.isPascalCase);
-    for (var j = 0; j < rest.length; j += 1) if (isComponent(mod[rest[j]])) return mod[rest[j]];
+    for (var j = 0; j < rest.length; j += 1) if (isComponent(mod[rest[j]])) return rest[j];
     return null;
+  }
+
+  // Props for the mount: samples from the entry's props type when it declares
+  // required ones, otherwise exactly as before (children for a bare component).
+  function mountProps(exportName) {
+    var props = null;
+    try {
+      props = core.sampleProps(state.entrySource, exportName, state.relatedSources);
+    } catch (error) {
+      props = null;
+    }
+    if (state.entryKind === "component") {
+      if (!props) return { children: "Exempel" };
+      if (!Object.prototype.hasOwnProperty.call(props, "children")) props.children = "Exempel";
+    }
+    return props;
   }
 
   function makeComponents(R) {
@@ -393,7 +413,7 @@ export const PREVIEW_SHELL_RUNTIME = String.raw`function (CONFIG, core) {
 
   function render() {
     var R = state.React;
-    var element = R.createElement(state.component, state.entryKind === "component" ? { children: "Exempel" } : null);
+    var element = R.createElement(state.component, state.props);
     if (!state.effects.motion) {
       state.motion.forEach(function (mod) {
         if (mod && mod.MotionConfig) element = R.createElement(mod.MotionConfig, { reducedMotion: "always" }, element);
@@ -436,13 +456,14 @@ export const PREVIEW_SHELL_RUNTIME = String.raw`function (CONFIG, core) {
     return Promise.all(specs.map(function (spec) { return import(spec); })).then(function (mods) {
       var R = pickDefault(mods[0], "createElement");
       var client = pickDefault(mods[1], "createRoot");
-      var component = pickComponent(mods[2], plan.entryExports);
-      if (!component) {
+      var componentName = pickComponentName(mods[2], plan.entryExports);
+      if (!componentName) {
         fail("Hittade ingen React-komponent bland exporterna (" + (plan.entryExports.join(", ") || "inga") + ").");
         return;
       }
       state.React = R;
-      state.component = component;
+      state.component = mods[2][componentName];
+      state.props = mountProps(componentName);
       state.motion = mods.slice(3);
       syncMotionGlobals();
       makeComponents(R);
@@ -469,6 +490,11 @@ export const PREVIEW_SHELL_RUNTIME = String.raw`function (CONFIG, core) {
     state.entryKind = entry.kind;
     root.setAttribute("data-kind", entry.kind);
     var scripts = files.filter(function (file) { return core.fileKind(file.path) === "script"; });
+    // Raw TS of the entry (types intact) and its sibling files, for sample props.
+    scripts.forEach(function (file) {
+      if (file.path === entry.path) state.entrySource = file.content;
+      else if (file.own) state.relatedSources.push(file.content);
+    });
     transformFiles(scripts).then(function (results) {
       var byPath = {};
       (results || []).forEach(function (result) { byPath[result.path] = result; });

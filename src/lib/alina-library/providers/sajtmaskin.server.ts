@@ -210,6 +210,9 @@ export async function readCatalogueItemFacts(
   return catalogueFacts(ref, item.id, item.known, item.read);
 }
 
+/** Said about a catalogue item's registry dependencies until someone adds their files (`library-facts.server.ts`). */
+export const CATALOGUE_DEPENDENCY_NOTE = "Registerberoendena löses av byggmotorn och ingår inte här.";
+
 /** Source of an item in Sajtmaskin's own catalogue. A licensed item has no files. */
 export async function readCatalogueItemSource(
   ref: LibraryItemRef,
@@ -228,9 +231,7 @@ export async function readCatalogueItemSource(
     npm: facts.dependencies,
     warnings: [
       ...(item.read.overview.licensed ? ["Licensierat register: källan visas inte, bara uppbyggnaden."] : []),
-      ...(facts.registryDependencies.length
-        ? ["Registerberoendena löses av byggmotorn och ingår inte här."]
-        : []),
+      ...(facts.registryDependencies.length ? [CATALOGUE_DEPENDENCY_NOTE] : []),
     ],
   };
 }

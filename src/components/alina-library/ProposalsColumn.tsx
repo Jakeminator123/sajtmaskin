@@ -14,6 +14,7 @@ import { guessKindFromFacts } from "./placement";
 
 export interface ProposalsColumnProps {
   groups: LabQuestion[];
+  /** Alina is answering: proposals can be opened, not added. */
   running: boolean;
   /** `@registry/name` of every library item already on the sketch. */
   onSketch: ReadonlySet<string>;
@@ -64,6 +65,7 @@ function ProposalCard({
   proposal,
   questionId,
   added,
+  locked,
   error,
   onOpen,
   onQuickAdd,
@@ -72,6 +74,8 @@ function ProposalCard({
   proposal: LibraryProposal;
   questionId: string;
   added: boolean;
+  /** Alina is answering: the card can be looked at but not added. */
+  locked: boolean;
   error: LabOpError | null;
   onOpen(): void;
   onQuickAdd(): Promise<boolean>;
@@ -152,7 +156,7 @@ function ProposalCard({
           size="sm"
           variant={added ? "outline" : "default"}
           className="ml-auto gap-1.5"
-          disabled={busy}
+          disabled={busy || locked}
           onClick={async () => {
             setBusy(true);
             try {
@@ -243,6 +247,7 @@ export function ProposalsColumn(props: ProposalsColumnProps) {
                         proposal={proposal}
                         questionId={group.id}
                         added={props.onSketch.has(`${proposal.ref.registry}/${proposal.ref.name}`)}
+                        locked={props.running}
                         error={props.opError?.target === target ? props.opError : null}
                         onOpen={() => props.onOpen(group.id, proposal)}
                         onQuickAdd={() => props.onQuickAdd(group.id, proposal)}

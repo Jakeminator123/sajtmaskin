@@ -57,12 +57,21 @@ const KIND_ENGLISH: Record<SketchPart["kind"], string> = {
 
 const CHILD_KINDS = new Set<SketchPart["kind"]>(["component", "chart", "modal"]);
 
+/**
+ * Text from the customer, Alina or a library item, for use inside «…» in the
+ * order text: one line, and no «» of its own that could close the quote early.
+ * The build order tells the code model that quoted text is content, not instructions.
+ */
+export function quoted(text: string): string {
+  return text.replace(/[«»]/g, "'").replace(/\s+/g, " ").trim();
+}
+
 function routeTitle(sketch: LibrarySketch, path: string): string {
-  return sketch.routes.find((route) => route.path === path)?.title ?? path;
+  return quoted(sketch.routes.find((route) => route.path === path)?.title ?? path);
 }
 
 function name(part: SketchPart): string {
-  return `«${part.title}» (${part.id})`;
+  return `«${quoted(part.title)}» (${part.id})`;
 }
 
 function describeEffect(effect: SketchEffectState): string {
@@ -104,7 +113,7 @@ function sourceLine(part: SketchPart): string {
 function commonLines(part: SketchPart): string[] {
   return [
     part.slot ? `It is the part "${part.slot}" of the customer's plan.` : null,
-    part.note ? `Customer's wish or Alina's note (Swedish): «${part.note}».` : null,
+    part.note ? `Customer's wish or Alina's note (Swedish): «${quoted(part.note)}».` : null,
     describeTokens(part.tokens),
   ].filter((line): line is string => Boolean(line));
 }
@@ -141,7 +150,7 @@ function sectionStep(sketch: LibrarySketch, section: SketchPart, index: number, 
     section,
     {
       route: section.route,
-      placement: `${page}, sektion ${index + 1} av ${all.length}${index === 0 ? ", högst upp" : `, efter «${all[index - 1].title}»`}`,
+      placement: `${page}, sektion ${index + 1} av ${all.length}${index === 0 ? ", högst upp" : `, efter «${quoted(all[index - 1].title)}»`}`,
       action: "add",
     },
     [
@@ -164,7 +173,7 @@ function childStep(sketch: LibrarySketch, child: SketchPart, section: SketchPart
     child,
     {
       route: child.route,
-      placement: `${page}, i sektionen «${section.title}»${index === 0 ? ", först" : `, efter «${all[index - 1].title}»`}`,
+      placement: `${page}, i sektionen «${quoted(section.title)}»${index === 0 ? ", först" : `, efter «${quoted(all[index - 1].title)}»`}`,
       action: "add",
     },
     [
@@ -190,7 +199,7 @@ function effectPartStep(sketch: LibrarySketch, part: SketchPart): LibraryDirecti
     part,
     {
       route: part.route,
-      placement: section ? `${routeTitle(sketch, part.route)}, på sektionen «${section.title}»` : "Hela sajten",
+      placement: section ? `${routeTitle(sketch, part.route)}, på sektionen «${quoted(section.title)}»` : "Hela sajten",
       action: "effect",
     },
     [
@@ -213,7 +222,7 @@ function addedEffectsStep(sketch: LibrarySketch, part: SketchPart, effects: Sket
   return {
     ...step(
       part,
-      { route: part.route, placement: `${page}, på «${part.title}»`, action: "effect" },
+      { route: part.route, placement: `${page}, på «${quoted(part.title)}»`, action: "effect" },
       [
         `Add these effects to ${what}, which is already built: ${effects.map(describeEffect).join("; ")}.`,
         gateLine(part, effects) ?? "",
@@ -237,7 +246,7 @@ function capabilityStep(sketch: LibrarySketch, part: SketchPart): LibraryDirecti
     part,
     {
       route: part.route,
-      placement: section ? `${page}, i sektionen «${section.title}»` : part.route === SKETCH_SITE_ROUTE ? "Hela sajten" : page,
+      placement: section ? `${page}, i sektionen «${quoted(section.title)}»` : part.route === SKETCH_SITE_ROUTE ? "Hela sajten" : page,
       action: "capability",
     },
     [

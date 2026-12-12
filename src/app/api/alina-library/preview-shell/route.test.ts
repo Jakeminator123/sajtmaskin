@@ -34,6 +34,10 @@ describe("GET /api/alina-library/preview-shell", () => {
     expect(html).toContain('<div id="sm-root"');
   });
 
+  it("sandboxes the document itself, so item code never gets the app's origin", () => {
+    expect(GET().headers.get("content-security-policy")).toBe("sandbox allow-scripts");
+  });
+
   it("contains no environment values or credentials", async () => {
     for (const name of SECRET_ENV) process.env[name] = `secret-${name.toLowerCase()}-value`;
     const html = await GET().text();
@@ -58,6 +62,28 @@ describe("proxy CSP for the preview shell", () => {
     expect(directive(csp, "worker-src")).toBe("worker-src blob:");
     expect(directive(csp, "frame-ancestors")).toBe("frame-ancestors 'self'");
     expect(directive(csp, "script-src")).not.toContain("'unsafe-eval'");
+  });
+
+  it("carries the route's sandbox directive once CSP is enforced, since its header then replaces the route's", async () => {
+    const previous = process.env.CSP_ENFORCE;
+    const own = GET().headers.get("content-security-policy") ?? "";
+    try {
+      delete process.env.CSP_ENFORCE;
+      const reportOnly = await headersFor(ALINA_PREVIEW_SHELL_PATH);
+      expect(reportOnly.get("Content-Security-Policy")).toBeNull();
+      expect(directive(reportOnly.get("Content-Security-Policy-Report-Only") ?? "", "sandbox")).toBe("");
+
+      process.env.CSP_ENFORCE = "true";
+      const enforced = (await headersFor(ALINA_PREVIEW_SHELL_PATH)).get("Content-Security-Policy") ?? "";
+      expect(directive(enforced, "sandbox")).toBe(own);
+      expect(directive(enforced, "default-src")).toBe("default-src 'none'");
+
+      const neighbour = (await headersFor("/admin/alina-bibliotek")).get("Content-Security-Policy") ?? "";
+      expect(directive(neighbour, "sandbox")).toBe("");
+    } finally {
+      if (previous === undefined) delete process.env.CSP_ENFORCE;
+      else process.env.CSP_ENFORCE = previous;
+    }
   });
 
   it("keeps the app's nonce policy for neighbouring paths", async () => {

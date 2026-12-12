@@ -2,9 +2,10 @@
  * Zod schemas for the sketch and its operations, mirroring `./model`.
  *
  * `parseSketch` also re-checks what a schema cannot see (unique ids, parents
- * that exist and are sections, routes that exist) and returns the parts in
- * canonical order. Operation values are checked for shape here and for
- * meaning by the sequence rules when they are applied.
+ * that exist and are sections, routes that exist, and where each kind of part
+ * may sit), cleans text and effect levels the way the operations do, and
+ * returns the parts in canonical order. Operation values are checked for
+ * shape here and for meaning by the sequence rules when they are applied.
  *
  * Client-safe.
  */
@@ -22,7 +23,7 @@ import {
   type SketchOp,
 } from "./model";
 import { canonicalizeParts } from "./operations";
-import { normalizeSketchRoutePath } from "./sequence";
+import { SKETCH_SLOTS, clampEffectLevel, cleanSketchNote, cleanSketchTitle, normalizeSketchRoutePath } from "./sequence";
 import { isSketchColour, isSketchFont } from "./tokens";
 
 const actorSchema = z.enum(["alina", "customer"]);
@@ -163,6 +164,9 @@ export const sketchOpSchema = z.discriminatedUnion("op", [
   }).strict(),
 ]);
 
+const NEEDS_SECTION: ReadonlySet<string> = new Set(["component", "chart", "modal"]);
+
+/** The rules the operations keep, re-checked for a sketch that did not come from them. */
 function sketchIsSound(sketch: LibrarySketch): boolean {
   const paths = sketch.routes.map((route) => route.path);
   if (new Set(paths).size !== paths.length || !paths.includes("/")) return false;
@@ -170,12 +174,24 @@ function sketchIsSound(sketch: LibrarySketch): boolean {
   const byId = new Map(sketch.parts.map((part) => [part.id, part]));
   if (byId.size !== sketch.parts.length) return false;
   const known = new Set([...paths, SKETCH_SITE_ROUTE]);
+  const slots = new Set<string>();
   for (const part of sketch.parts) {
     if (Number(part.id.slice(1)) >= sketch.nextPartNumber) return false;
     if (!known.has(part.route)) return false;
     if (new Set(part.effects.map((effect) => effect.id)).size !== part.effects.length) return false;
-    if (part.kind === "capability" && !part.capabilityId) return false;
+    if (part.kind === "capability" ? !part.capabilityId : part.capabilityId !== null || part.hard) return false;
     if (part.kind === "section" && (part.parentId !== null || part.route === SKETCH_SITE_ROUTE)) return false;
+    if (NEEDS_SECTION.has(part.kind) && part.parentId === null) return false;
+    if (part.kind === "effect") {
+      if (part.parentId === null && part.route !== SKETCH_SITE_ROUTE) return false;
+      if (part.effects.length === 0 && !part.source) return false;
+    }
+    if (part.slot !== null) {
+      if (part.kind !== "section" || !(SKETCH_SLOTS as readonly string[]).includes(part.slot)) return false;
+      const taken = `${part.route} ${part.slot}`;
+      if (slots.has(taken)) return false;
+      slots.add(taken);
+    }
     if (part.parentId !== null) {
       const parent = byId.get(part.parentId);
       if (!parent || parent.kind !== "section" || parent.route !== part.route) return false;
@@ -185,12 +201,25 @@ function sketchIsSound(sketch: LibrarySketch): boolean {
     sketch.parts.filter((part) => part.kind === "section" && part.route === path).length <= SKETCH_LIMITS.sectionsPerRoute);
 }
 
+/** Text and effect levels in the form the operations write them; null when a title is empty after cleaning. */
+function cleaned(sketch: LibrarySketch): LibrarySketch | null {
+  const routes = sketch.routes.map((route) => ({ ...route, title: cleanSketchTitle(route.title) }));
+  const parts = sketch.parts.map((part) => ({
+    ...part,
+    title: cleanSketchTitle(part.title),
+    note: cleanSketchNote(part.note),
+    effects: part.effects.map((effect) => ({ ...effect, level: clampEffectLevel(effect.level) })),
+  }));
+  if (routes.some((route) => !route.title) || parts.some((part) => !part.title)) return null;
+  return { ...sketch, name: cleanSketchTitle(sketch.name), routes, parts };
+}
+
 /** A sketch from the client or storage, in canonical order; null when it is malformed or broken. */
 export function parseSketch(input: unknown): LibrarySketch | null {
   const parsed = sketchSchema.safeParse(input);
   if (!parsed.success) return null;
-  const sketch = parsed.data as LibrarySketch;
-  if (!sketchIsSound(sketch)) return null;
+  const sketch = cleaned(parsed.data as LibrarySketch);
+  if (!sketch || !sketchIsSound(sketch)) return null;
   return { ...sketch, parts: canonicalizeParts(sketch.routes, sketch.parts) };
 }
 

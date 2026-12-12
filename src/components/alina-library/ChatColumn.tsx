@@ -30,7 +30,8 @@ export interface ChatColumnProps {
   draft: string;
   onDraftChange(value: string): void;
   composerRef: RefObject<HTMLTextAreaElement | null>;
-  onAsk(text: string): void;
+  /** True when the question was started; the draft is kept otherwise. */
+  onAsk(text: string): boolean;
   onStop(): void;
   onProjectChange(project: Partial<LabState["project"]>): void;
   onShowProposals(questionId: string): void;
@@ -260,8 +261,7 @@ export function ChatColumn(props: ChatColumnProps) {
   const send = () => {
     const text = draft.trim();
     if (!text || state.running) return;
-    onAsk(text);
-    onDraftChange("");
+    if (onAsk(text)) onDraftChange("");
   };
 
   return (

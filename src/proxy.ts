@@ -146,7 +146,7 @@ function getTier2PreviewHostCspSources(): string[] {
   return Array.from(sources);
 }
 
-function buildCspPolicy(pathname: string, nonce: string): string {
+function buildCspPolicy(pathname: string, nonce: string, enforce: boolean): string {
   const isDev = process.env.NODE_ENV !== "production";
   const tier2PreviewHosts = getTier2PreviewHostCspSources();
 
@@ -170,8 +170,12 @@ function buildCspPolicy(pathname: string, nonce: string): string {
   // Registry item preview shell (admin lab): a sandboxed, data-free document that
   // loads sucrase/esm.sh modules and the Tailwind browser build, runs the item as
   // Blob-URL modules behind one inline import map, and transforms in a blob worker.
+  // The route sends `sandbox allow-scripts` in its own enforced header. An
+  // enforced policy from here replaces that header (measured on `next dev`), so
+  // it carries the directive itself; a report-only policy may not hold `sandbox`.
   if (pathname.replace(/\/+$/, "") === ALINA_PREVIEW_SHELL_PATH) {
     return [
+      ...(enforce ? ["sandbox allow-scripts"] : []),
       "default-src 'none'",
       "script-src 'self' 'unsafe-inline' blob: https://esm.sh https://cdn.jsdelivr.net",
       "style-src 'self' 'unsafe-inline'",
@@ -283,7 +287,7 @@ function addSecurityHeaders(
   // Keep CSP report-only unless CSP_ENFORCE=true. Enforcing needs a clean
   // report window: nonce + GTM/Ads/Mixpanel/Maps/Vercel Live still
   // show inspector issues. Do not flip this in a perf PR.
-  const policy = buildCspPolicy(pathname, nonce);
+  const policy = buildCspPolicy(pathname, nonce, enforceCsp);
   if (enforceCsp) {
     response.headers.set("Content-Security-Policy", policy);
     response.headers.delete("Content-Security-Policy-Report-Only");

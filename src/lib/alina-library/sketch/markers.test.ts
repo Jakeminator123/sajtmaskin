@@ -44,6 +44,19 @@ describe("renderSiteEffectsModule", () => {
     expect(rendered).toContain("export function effectLevel(part: string, effect: string, fallback: number): number {");
   });
 
+  it("writes a strength the line reader accepts, also for a number the operations would never store", () => {
+    const tiny = structuredClone(sketch);
+    tiny.parts.find((part) => part.id === "p1")!.effects[0].level = 1e-7;
+    tiny.parts.find((part) => part.id === "p2")!.effects[0].level = 0.3333333;
+    const content = renderSiteEffectsModule(tiny);
+    expect(entries(content).slice(0, 3)).toEqual([
+      { part: "p1", effect: "scroll-parallax", enabled: true, level: 0 },
+      { part: "p1", effect: "hover-motion", enabled: true, level: null },
+      { part: "p2", effect: "marquee", enabled: true, level: 0.33 },
+    ]);
+    expect(setSiteEffectInModule(content, "p1", "scroll-parallax", false)?.changed).toBe(1);
+  });
+
   it("writes an empty list for a sketch without effects", () => {
     const empty = renderSiteEffectsModule(createEmptySketch());
     expect(parseSiteEffectsModule(empty)).toMatchObject({ motion: "moderate", entries: [] });

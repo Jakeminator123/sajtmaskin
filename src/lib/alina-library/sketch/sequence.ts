@@ -121,13 +121,23 @@ function fail(reason: string, needs: SketchPhase | null = null): SketchFailure {
 /* Cleaning                                                            */
 /* ------------------------------------------------------------------ */
 
+/** One line: control characters and line breaks become spaces. */
 export function cleanSketchTitle(value: unknown): string {
-  return typeof value === "string" ? value.replace(/\s+/g, " ").trim().slice(0, SKETCH_LIMITS.titleChars).trim() : "";
+  return typeof value === "string"
+    ? value.replace(/[\u0000-\u001F\u007F\s]+/g, " ").trim().slice(0, SKETCH_LIMITS.titleChars).trim()
+    : "";
 }
 
+/** Keeps the note's own line breaks; other control characters become spaces. */
 export function cleanSketchNote(value: unknown): string | null {
   if (typeof value !== "string") return null;
-  const note = value.replace(/[ \t]+/g, " ").trim().slice(0, SKETCH_LIMITS.noteChars).trim();
+  const note = value
+    .replace(/\r\n?/g, "\n")
+    .replace(/[\u0000-\u0009\u000B-\u001F\u007F ]+/g, " ")
+    .replace(/ ?\n ?/g, "\n")
+    .trim()
+    .slice(0, SKETCH_LIMITS.noteChars)
+    .trim();
   return note || null;
 }
 
@@ -199,6 +209,9 @@ function effectFits(effect: SketchEffectId, place: PartPlace): boolean {
   if (scope === "section") return place.kind === "section" || place.parentId !== null;
   return true;
 }
+
+/** A connection is built later in its own step, so an effect on it would be marked but never built. */
+const HARD_EFFECT_REASON = "En koppling byggs senare i ett eget steg och kan inte bära effekter. Lägg effekten på en sektion.";
 
 function misfitReason(effect: SketchEffectId): string {
   return SKETCH_EFFECTS[effect].scope === "site"
@@ -422,6 +435,7 @@ function resolveAddPart(sketch: LibrarySketch, op: AddPartOp): SketchOpPlan | Sk
   }
 
   const hard = kind === "capability" && op.hard === true;
+  if (hard && effects.length > 0) return fail(HARD_EFFECT_REASON);
   let route = "/";
   switch (kind) {
     case "section": {
@@ -672,6 +686,9 @@ export function resolveSketchOp(sketch: LibrarySketch, op: SketchOp): { ok: true
           next.source = source;
           // Effects read from the old code no longer describe the part.
           next.effects = part.effects.filter((effect) => effect.origin !== "source");
+          if (part.kind === "effect" && source === null && next.effects.length === 0) {
+            return fail("Utan sin källa har effekten inget kvar att visa. Ta bort delen i stället.");
+          }
           changed.push("källa");
         }
       }
@@ -698,6 +715,7 @@ export function resolveSketchOp(sketch: LibrarySketch, op: SketchOp): { ok: true
       if (!part) return fail("Den delen finns inte på skissen längre.");
       const carries = part.effects.some((effect) => effect.id === op.effect);
       if (!carries) {
+        if (part.kind === "capability" && part.hard) return fail(HARD_EFFECT_REASON);
         if (!hasSection(sketch)) return fail("Lägg först till en sektion. Effekter kommer efter sektionerna.", "sections");
         if (!effectFits(op.effect, part)) return fail(misfitReason(op.effect));
       }

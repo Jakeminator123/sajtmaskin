@@ -309,7 +309,9 @@ export async function runLibraryTurn(input: RunLibraryTurnInput): Promise<Librar
       if (calls.length === 0) return finish(result.text.trim() || EMPTY_ANSWER);
       if (forced && round >= LIBRARY_LIMITS.maxRounds) {
         // The model kept calling tools after the final round; nothing more may be sent.
+        // The gateway's transcript now ends in calls without results, so the conversation ends here.
         console.warn(`[alina-library/loop] ${calls.length} tool calls after the last round were left unanswered`);
+        emit({ type: "session", session: null });
         return finish(result.text.trim() || UNFINISHED_ANSWER);
       }
 

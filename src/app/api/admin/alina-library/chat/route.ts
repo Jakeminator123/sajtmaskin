@@ -47,6 +47,8 @@ const requestSchema = z.strictObject({
  * answer, and always `done` or `error` last.
  */
 export async function POST(request: NextRequest) {
+  // Counted from the start of the request, so slow preparation cannot push the turn past `maxDuration`.
+  const deadline = AbortSignal.timeout(TURN_DEADLINE_MS);
   const access = await requireAdminAccess(request);
   if (!access.ok) return access.response;
   if (request.headers.get("content-type")?.split(";")[0].trim().toLowerCase() !== "application/json") {
@@ -74,9 +76,10 @@ export async function POST(request: NextRequest) {
 
       const scope = demoAlinaScope(access.user.id, parsed.data.session, OPENCLAW.gatewayToken);
       if (!scope) {
+        // 409 for a ticket that cannot be used, so the lab can tell it from a missing admin login (401, 403).
         return NextResponse.json(
           { error: "Starta ett nytt samtal." },
-          { status: parsed.data.session ? 403 : 503, headers: privateHeaders },
+          { status: parsed.data.session ? 409 : 503, headers: privateHeaders },
         );
       }
       // A conversation of its own in the gateway, apart from the demo's under the same ticket.
@@ -101,7 +104,7 @@ export async function POST(request: NextRequest) {
       ];
 
       const stop = new AbortController();
-      const signal = AbortSignal.any([request.signal, stop.signal, AbortSignal.timeout(TURN_DEADLINE_MS)]);
+      const signal = AbortSignal.any([request.signal, stop.signal, deadline]);
       const encoder = new TextEncoder();
       const stream = new ReadableStream<Uint8Array>({
         start(controller) {

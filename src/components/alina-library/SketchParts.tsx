@@ -20,6 +20,8 @@ export function partTarget(id: string): string {
 /** Everything a part on the board needs to act. */
 export interface PartHandlers {
   sketch: LibrarySketch;
+  /** Alina is answering: parts can be looked at and asked about, not changed. */
+  locked: boolean;
   apply(ops: SketchOp[], target: string): ApplyResult;
   onOpen(partId: string): void;
   onAsk(part: SketchPart): void;
@@ -89,12 +91,18 @@ function PartActions({
       <IconAction icon={Eye} label={`Visa «${part.title}»`} onClick={() => handlers.onOpen(part.id)} />
       {siblings.length > 1 ? (
         <>
-          <IconAction icon={ArrowUp} label="Flytta upp" disabled={up === null} onClick={() => move(up)} />
-          <IconAction icon={ArrowDown} label="Flytta ner" disabled={down === null} onClick={() => move(down)} />
+          <IconAction icon={ArrowUp} label="Flytta upp" disabled={up === null || handlers.locked} onClick={() => move(up)} />
+          <IconAction icon={ArrowDown} label="Flytta ner" disabled={down === null || handlers.locked} onClick={() => move(down)} />
         </>
       ) : null}
       <IconAction icon={MessageCircleQuestion} label="Fråga Alina om delen" onClick={() => handlers.onAsk(part)} />
-      <IconAction icon={Trash2} label={`Ta bort «${part.title}»`} tone="danger" onClick={() => handlers.onRemove(part)} />
+      <IconAction
+        icon={Trash2}
+        label={`Ta bort «${part.title}»`}
+        tone="danger"
+        disabled={handlers.locked}
+        onClick={() => handlers.onRemove(part)}
+      />
     </div>
   );
 }
@@ -158,6 +166,7 @@ function InlineTitle({
   return (
     <button
       type="button"
+      disabled={handlers.locked}
       onClick={() => {
         setValue(part.title);
         setEditing(true);
@@ -199,6 +208,7 @@ function EffectSwitches({ part, handlers, motionOff }: { part: SketchPart; handl
               id={id}
               size="sm"
               checked={effect.enabled}
+              disabled={handlers.locked}
               onCheckedChange={(enabled) =>
                 handlers.apply([{ op: "set_effect", partId: part.id, effect: effect.id, enabled }], partTarget(part.id))
               }

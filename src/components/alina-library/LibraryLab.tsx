@@ -138,18 +138,20 @@ export function LibraryLab({
   };
 
   const { undo, redo } = lab;
-  // Ctrl/Cmd+Z and Ctrl/Cmd+Shift+Z undo and redo sketch changes, outside text fields.
+  // While Alina answers, the sketch is hers: every control that changes it waits.
+  const locked = state.running !== null;
+  // Ctrl/Cmd+Z and Ctrl/Cmd+Shift+Z undo and redo sketch changes, outside text fields and dialogs.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (!(e.ctrlKey || e.metaKey) || e.key.toLowerCase() !== "z" || isTyping(e.target)) return;
-      if (document.querySelector("[role=dialog]")) return;
+      if (locked || document.querySelector("[role=dialog],[role=alertdialog]")) return;
       e.preventDefault();
       if (e.shiftKey) redo();
       else undo();
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [undo, redo]);
+  }, [undo, redo, locked]);
 
   const { openOverlay, setPanel } = lab;
   const jump = useCallback(
@@ -279,6 +281,7 @@ export function LibraryLab({
                 "@6xl:flex",
               )}
               sketch={sketch}
+              locked={locked}
               phases={phases}
               readiness={readiness}
               activeRoute={route}
@@ -306,7 +309,7 @@ export function LibraryLab({
             <ProposalsColumn
               className={cn(tab === "proposals" ? "flex" : "hidden", "border-border/70 @6xl:flex @6xl:border-l")}
               groups={groups}
-              running={state.running !== null}
+              running={locked}
               onSketch={onSketch}
               opError={state.opError}
               focusQuestion={focusQuestion}
@@ -322,6 +325,7 @@ export function LibraryLab({
         <PartOverlay
           subject={overlaySubject}
           sketch={sketch}
+          locked={locked}
           activeRoute={route}
           apply={lab.apply}
           opError={state.opError}
@@ -337,6 +341,7 @@ export function LibraryLab({
           open={state.panel === "style"}
           onOpenChange={(open) => lab.setPanel(open ? "style" : null)}
           sketch={sketch}
+          locked={locked}
           apply={lab.apply}
           opError={state.opError}
           onJump={jump}

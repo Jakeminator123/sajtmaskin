@@ -31,10 +31,11 @@ interface FrameProps {
   allowed: boolean;
   onVisible(id: string): void;
   onSettled(id: string): void;
+  onRelease(id: string): void;
 }
 
 /** The live preview of one part that has a library item, started when it scrolls into view and its turn comes. */
-function PartFrame({ part, sketch, allowed, onVisible, onSettled }: FrameProps) {
+function PartFrame({ part, sketch, allowed, onVisible, onSettled, onRelease }: FrameProps) {
   const { ref, inView } = useInView({ rootMargin: "200px 0px", triggerOnce: true });
   const item = useItemSource(part.source, allowed);
   const look = useMemo(() => sketchPreviewTokens(sketch.tokens, part.tokens), [sketch.tokens, part.tokens]);
@@ -43,6 +44,9 @@ function PartFrame({ part, sketch, allowed, onVisible, onSettled }: FrameProps) 
   useEffect(() => {
     if (inView && part.source) onVisible(part.id);
   }, [inView, part.id, part.source, onVisible]);
+
+  // A frame that goes away while it still loads must not keep its slot.
+  useEffect(() => () => onRelease(part.id), [part.id, onRelease]);
 
   const nothingToDraw = item.state === "error" || (item.state === "ready" && item.source.files.length === 0);
   useEffect(() => {
@@ -94,6 +98,7 @@ function SectionPreview({
   queue,
   onVisible,
   onSettled,
+  onRelease,
 }: Omit<FrameProps, "allowed"> & { index: number; queue: MountQueueState }) {
   const inside = sketchChildren(sketch, part.id);
   const shown = inside.filter((child) => child.source);
@@ -111,7 +116,14 @@ function SectionPreview({
         {sectionEffects ? <span className="text-muted-foreground text-xs">{sectionEffects}</span> : null}
       </header>
       {part.source ? (
-        <PartFrame part={part} sketch={sketch} allowed={mayMount(queue, part.id)} onVisible={onVisible} onSettled={onSettled} />
+        <PartFrame
+          part={part}
+          sketch={sketch}
+          allowed={mayMount(queue, part.id)}
+          onVisible={onVisible}
+          onSettled={onSettled}
+          onRelease={onRelease}
+        />
       ) : shown.length === 0 ? (
         <div className="border-border/80 text-muted-foreground flex h-40 flex-col items-center justify-center gap-1 rounded-lg border border-dashed bg-[repeating-linear-gradient(135deg,transparent_0_10px,hsl(var(--muted)/0.6)_10px_11px)] px-6 text-center text-sm">
           <span className="text-foreground/85 font-medium">{part.title}</span>
@@ -130,7 +142,14 @@ function SectionPreview({
                   {child.source ? <SourceChip source={child.source} /> : null}
                   {childEffects ? <span className="text-muted-foreground text-xs">{childEffects}</span> : null}
                 </div>
-                <PartFrame part={child} sketch={sketch} allowed={mayMount(queue, child.id)} onVisible={onVisible} onSettled={onSettled} />
+                <PartFrame
+                  part={child}
+                  sketch={sketch}
+                  allowed={mayMount(queue, child.id)}
+                  onVisible={onVisible}
+                  onSettled={onSettled}
+                  onRelease={onRelease}
+                />
               </li>
             );
           })}
@@ -162,21 +181,29 @@ export function WholeSketchView({
   const reducer = useMemo(() => mountQueueReducer(MAX_MOUNTING), []);
   const [queue, dispatch] = useReducer(reducer, EMPTY_MOUNT_QUEUE);
   const [shownRoute, setShownRoute] = useState(route);
+  const [wasOpen, setWasOpen] = useState(open);
+  // The parent opens the dialog through `open`: start on the board's page each time, and start the line anew on close.
+  if (open !== wasOpen) {
+    setWasOpen(open);
+    if (open) setShownRoute(route);
+    else dispatch({ type: "reset" });
+  }
+  const page = sketch.routes.some((r) => r.path === shownRoute) ? shownRoute : "/";
+  const [queuedPage, setQueuedPage] = useState(page);
+  if (page !== queuedPage) {
+    setQueuedPage(page);
+    dispatch({ type: "reset" });
+  }
   const scrollRef = useRef<HTMLDivElement>(null);
-  const sections = sketchRouteSections(sketch, shownRoute);
+  const sections = sketchRouteSections(sketch, page);
   const styleLines = describeSketchTokens(sketch.tokens);
 
   const onVisible = useCallback((id: string) => dispatch({ type: "visible", id }), []);
   const onSettled = useCallback((id: string) => dispatch({ type: "settled", id }), []);
+  const onRelease = useCallback((id: string) => dispatch({ type: "release", id }), []);
 
   return (
-    <Dialog
-      open={open}
-      onOpenChange={(next) => {
-        if (next) setShownRoute(route);
-        onOpenChange(next);
-      }}
-    >
+    <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent
         showCloseButton={false}
         className="flex h-[96dvh] w-[min(1320px,98vw)] max-w-none flex-col gap-0 overflow-hidden p-0 sm:max-w-none"
@@ -197,7 +224,7 @@ export function WholeSketchView({
               <button
                 key={r.path}
                 type="button"
-                aria-pressed={r.path === shownRoute}
+                aria-pressed={r.path === page}
                 onClick={() => {
                   setShownRoute(r.path);
                   onRoute(r.path);
@@ -205,7 +232,7 @@ export function WholeSketchView({
                 }}
                 className={cn(
                   "focus-visible:ring-ring rounded-md px-3 py-1 text-xs transition-colors focus-visible:ring-2 focus-visible:outline-none",
-                  r.path === shownRoute
+                  r.path === page
                     ? "bg-background text-foreground ring-border shadow-xs ring-1"
                     : "text-muted-foreground hover:text-foreground",
                 )}
@@ -243,6 +270,7 @@ export function WholeSketchView({
                 queue={queue}
                 onVisible={onVisible}
                 onSettled={onSettled}
+                onRelease={onRelease}
               />
             ))}
           </div>

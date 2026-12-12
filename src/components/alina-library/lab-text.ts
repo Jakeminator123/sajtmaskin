@@ -145,6 +145,9 @@ export function routeLabel(sketch: LibrarySketch, route: string): string {
   return sketch.routes.find((r) => r.path === route)?.title ?? route;
 }
 
+/** Shown while Alina answers: the sketch is hers until she is done. */
+export const SKETCH_LOCKED_TEXT = "Alina arbetar med skissen. Du kan ändra igen när hon är klar.";
+
 /** Text that goes into the composer when you ask Alina about one part. */
 export function askAboutPartPrefix(title: string, id: string): string {
   return `Om delen «${title}» (${id}): `;

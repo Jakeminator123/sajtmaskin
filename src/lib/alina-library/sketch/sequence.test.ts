@@ -113,6 +113,27 @@ describe("checkSketchOp: refusals", () => {
     })).toEqual({ ok: true });
   });
 
+  it("refuses an effect on a connection, which is built later in its own step", () => {
+    const reason = "En koppling byggs senare i ett eget steg och kan inte bära effekter. Lägg effekten på en sektion.";
+    expect(refused(base, {
+      op: "add_part", kind: "capability", title: "Betalning", capabilityId: "payments", hard: true, effects: [{ id: "smooth-scroll" }],
+    }).reason).toBe(reason);
+    const withPayments = buildSketch([...BASE_OPS, { op: "add_part", kind: "capability", title: "Betalning", capabilityId: "payments", hard: true }]);
+    expect(refused(withPayments, { op: "set_effect", partId: "p5", effect: "smooth-scroll", enabled: true }).reason).toBe(reason);
+  });
+
+  it("refuses to take the library item from an effect part that has nothing else to show", () => {
+    const sketch = buildSketch([
+      ...BASE_OPS,
+      { op: "add_part", kind: "effect", title: "Bakgrund", parentId: "p1", source: { registry: "@magicui", name: "meteors" }, effects: [{ id: "animated-background", origin: "source" }] },
+      { op: "add_part", kind: "effect", title: "Parallax", parentId: "p3", source: { registry: "@magicui", name: "parallax" }, effects: [{ id: "scroll-parallax" }] },
+    ]);
+    expect(refused(sketch, { op: "update_part", id: "p5", source: null }).reason)
+      .toBe("Utan sin källa har effekten inget kvar att visa. Ta bort delen i stället.");
+    // An effect someone added stays when the item goes, so that part still has something to show.
+    expect(checkSketchOp(sketch, { op: "update_part", id: "p6", source: null })).toEqual({ ok: true });
+  });
+
   it("refuses the same function twice in one place but not on another page", () => {
     const sketch = buildSketch([...BASE_OPS, { op: "add_part", kind: "capability", title: "Formulär", capabilityId: "contact-form", parentId: "p4" }]);
     expect(refused(sketch, { op: "add_part", kind: "capability", title: "Igen", capabilityId: "contact-form", parentId: "p4" }).reason)
@@ -160,6 +181,14 @@ describe("checkSketchOp: what is allowed", () => {
     const result = applySketchOp(base, { op: "add_part", kind: "effect", title: "Tona in", effects: [{ id: "scroll-reveal" }] }, "alina");
     if (!result.ok) throw new Error(result.reason);
     expect(sketchPart(result.sketch, "p5")).toMatchObject({ route: "*", parentId: null });
+  });
+
+  it("keeps a title on one line and a note free of control characters", () => {
+    const result = applySketchOp(base, {
+      op: "add_part", kind: "section", title: "Om\noss\t\u0000här", note: "Rad ett\r\n\u0007Rad  två\n\n",
+    }, "alina");
+    if (!result.ok) throw new Error(result.reason);
+    expect(sketchPart(result.sketch, "p5")).toMatchObject({ title: "Om oss här", note: "Rad ett\nRad två" });
   });
 
   it("trims and caps titles and notes", () => {

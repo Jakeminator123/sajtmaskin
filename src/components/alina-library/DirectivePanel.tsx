@@ -255,11 +255,12 @@ export function DirectivePanel({
   initialOrigin?: Origin;
 }) {
   const [origin, setOrigin] = useState<Origin>(initialOrigin);
-  const [seenInitial, setSeenInitial] = useState(initialOrigin);
+  const [wasOpen, setWasOpen] = useState(open);
   const [tab, setTab] = useState<"steps" | "order">("steps");
-  if (seenInitial !== initialOrigin) {
-    setSeenInitial(initialOrigin);
-    setOrigin(initialOrigin);
+  // Each time the panel opens it starts from the directive it was opened for.
+  if (wasOpen !== open) {
+    setWasOpen(open);
+    if (open) setOrigin(initialOrigin);
   }
   const compiled = useMemo(() => {
     if (!open) return null;

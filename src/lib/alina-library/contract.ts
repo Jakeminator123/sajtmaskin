@@ -150,9 +150,14 @@ export interface LibraryUsage {
   ms: number;
 }
 
-/** NDJSON events streamed by `POST /api/admin/alina-library/chat`. */
+/**
+ * NDJSON events streamed by `POST /api/admin/alina-library/chat`.
+ * `session` carries the ticket for the next question; null means the
+ * conversation cannot be continued and the next question starts a new one.
+ * A question that ends without `done` also ends its conversation.
+ */
 export type LibraryChatEvent =
-  | { type: "session"; session: string }
+  | { type: "session"; session: string | null }
   | { type: "round"; round: number }
   | { type: "trace"; event: LibraryTraceEvent }
   | { type: "proposals"; proposals: LibraryProposal[] }

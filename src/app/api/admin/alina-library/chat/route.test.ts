@@ -111,7 +111,10 @@ describe("registerlabbets chatt", () => {
   });
 
   it("nekar en biljett som inte går att verifiera", async () => {
-    expect((await POST(request({ question: "Hej", session: "not-a-ticket" }))).status).toBe(403);
+    const response = await POST(request({ question: "Hej", session: "not-a-ticket" }));
+    expect(response.status).toBe(409);
+    expect(await response.json()).toEqual({ error: "Starta ett nytt samtal." });
+    expect(mocks.run).not.toHaveBeenCalled();
   });
 
   it("strömmar NDJSON: session först, done sist och inget efter done", async () => {

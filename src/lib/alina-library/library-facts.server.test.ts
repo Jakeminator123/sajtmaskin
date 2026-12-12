@@ -8,6 +8,7 @@ vi.mock("./library-client.server", async (original) => ({
   callLibraryTool: mocks.call,
 }));
 vi.mock("./providers/sajtmaskin.server", () => ({
+  CATALOGUE_DEPENDENCY_NOTE: "Registerberoendena löses av byggmotorn och ingår inte här.",
   isCatalogueRegistry: (registry: string) => registry === "@sajtmaskin",
   readCatalogueItemFacts: mocks.catalogueFacts,
   readCatalogueItemSource: mocks.catalogueSource,
@@ -155,6 +156,18 @@ describe("readLibraryItemFacts", () => {
     expect(facts).toMatchObject({ exists: true, compatibility: "unknown", compatibilityReasons: ["Bedömningen misslyckades."] });
   });
 
+  it("minns inte en bedömning som inte gick att läsa, utan frågar igen", async () => {
+    libraryAnswers({ assess_compatibility: async () => toolError("Bedömningen misslyckades.") });
+    await readLibraryItemFacts({ registry: "@shadcn", name: "accordion" }, signal);
+    libraryAnswers();
+    const facts = await readLibraryItemFacts({ registry: "@shadcn", name: "accordion" }, signal);
+    expect(mocks.call).toHaveBeenCalledTimes(4);
+    expect(facts.compatibility).toBe("needs-adaptation");
+
+    await readLibraryItemFacts({ registry: "@shadcn", name: "accordion" }, signal);
+    expect(mocks.call).toHaveBeenCalledTimes(4);
+  });
+
   it("kastar vidare när frågan avbryts", async () => {
     libraryAnswers({
       get_registry_item: async () => {
@@ -210,5 +223,76 @@ describe("readLibraryItemSourceWithStatus", () => {
     expect(source.files).toHaveLength(1);
     expect(source.npm).toEqual(["cn", "radix-ui"]);
     expect(source.warnings[0]).toMatch(/^Beroendena kunde inte lösas: Registerbiblioteket svarade inte i tid/);
+  });
+});
+
+describe("Sajtmaskins egna block får sina grundkomponenter ur biblioteket", () => {
+  const NOTE = "Registerberoendena löses av byggmotorn och ingår inte här.";
+  const ownSource = (registryDependencies: string[], files = [{ path: "blocks/faq.tsx", content: "export function Faq() {}", type: null }]) => ({
+    ref: { registry: "@sajtmaskin", name: "faq-accordion" },
+    facts: { exists: true, registryDependencies },
+    files,
+    dependencyFiles: [],
+    npm: ["lucide-react"],
+    warnings: [NOTE],
+  });
+
+  it("frågar bara efter rena namn och @shadcn, lägger till filerna och tar bort katalogens notis", async () => {
+    mocks.catalogueSource.mockResolvedValue(
+      ownSource(["accordion", "@shadcn/Badge", "accordion", "@shadcnblocks/logo", "https://example.com/r/x.json"]),
+    );
+    libraryAnswers();
+    const { source, definitive } = await readLibraryItemSourceWithStatus({ registry: "@sajtmaskin", name: "faq-accordion" }, signal);
+    expect(definitive).toBe(true);
+    expect(mocks.call).toHaveBeenCalledTimes(1);
+    expect(mocks.call).toHaveBeenCalledWith(
+      "resolve_dependencies",
+      {
+        items: [
+          { registry: "@shadcn", name: "accordion", style: "new-york-v4" },
+          { registry: "@shadcn", name: "badge", style: "new-york-v4" },
+        ],
+      },
+      signal,
+    );
+    expect(source.files).toHaveLength(1);
+    expect(source.dependencyFiles).toEqual([
+      { item: "@shadcn/accordion", path: "registry/new-york-v4/ui/accordion.tsx", content: "export function Accordion() {}" },
+      { item: "@shadcn/utils", path: "lib/utils.ts", content: "export function cn() {}" },
+    ]);
+    expect(source.npm).toEqual(["clsx", "lucide-react", "radix-ui", "tailwind-merge"]);
+    expect(source.warnings).toEqual([]);
+  });
+
+  it("lämnar källan orörd när biblioteket inte svarar, och frågar inte för en källa utan filer", async () => {
+    const plain = ownSource(["accordion"]);
+    mocks.catalogueSource.mockResolvedValue(plain);
+    libraryAnswers({
+      resolve_dependencies: async () => {
+        throw new LibraryClientError("network", "down");
+      },
+    });
+    expect((await readLibraryItemSourceWithStatus({ registry: "@sajtmaskin", name: "faq-accordion" }, signal)).source).toEqual(plain);
+
+    libraryAnswers({ resolve_dependencies: async () => toolError("HTTP 500") });
+    expect((await readLibraryItemSourceWithStatus({ registry: "@sajtmaskin", name: "faq-accordion" }, signal)).source).toEqual(plain);
+
+    mocks.call.mockClear();
+    const licensed = ownSource(["accordion"], []);
+    mocks.catalogueSource.mockResolvedValue(licensed);
+    expect((await readLibraryItemSourceWithStatus({ registry: "@sajtmaskin", name: "faq-accordion" }, signal)).source).toEqual(licensed);
+    expect(mocks.call).not.toHaveBeenCalled();
+  });
+
+  it("släpper igenom ett avbrott", async () => {
+    mocks.catalogueSource.mockResolvedValue(ownSource(["accordion"]));
+    libraryAnswers({
+      resolve_dependencies: async () => {
+        throw new LibraryClientError("aborted", "aborted");
+      },
+    });
+    await expect(readLibraryItemSourceWithStatus({ registry: "@sajtmaskin", name: "faq-accordion" }, signal)).rejects.toMatchObject({
+      kind: "aborted",
+    });
   });
 });

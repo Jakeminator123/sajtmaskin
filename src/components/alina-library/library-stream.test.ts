@@ -109,6 +109,23 @@ describe("readErrorMessage", () => {
     );
     expect(await readErrorMessage(new Response("", { status: 403 }))).toBe("Du behöver vara inloggad som admin.");
   });
+
+  it("says why a conversation ticket was refused (409), and asks for an admin login on 401 and 403 whatever the body says", async () => {
+    expect(await readErrorMessage(new Response(JSON.stringify({ error: "Starta ett nytt samtal." }), { status: 409 }))).toBe(
+      "Starta ett nytt samtal.",
+    );
+    for (const status of [401, 403]) {
+      for (const body of [JSON.stringify({ error: "Forbidden" }), JSON.stringify({ error: "origin_not_allowed" }), "Nej"]) {
+        expect(await readErrorMessage(new Response(body, { status }))).toBe("Du behöver vara inloggad som admin.");
+      }
+    }
+  });
+});
+
+describe("session events", () => {
+  it("passes a null session through: the conversation cannot be continued", () => {
+    expect(parseLibraryEventLine('{"type":"session","session":null}')).toEqual({ type: "session", session: null });
+  });
 });
 
 describe("streamLibraryChat", () => {

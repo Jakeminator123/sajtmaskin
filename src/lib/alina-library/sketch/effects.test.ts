@@ -105,6 +105,14 @@ const NEGATIVES: Array<[string, string]> = [
     return <motion.div onMouseMove={(e) => mouseX.set(e.pageX)} style={{ width: useTransform(distance, [-150, 0, 150], [40, 60, 40]) }} />;`],
   ["a commented-out effect", `// <motion.div whileHover={{ scale: 1.1 }} />\n/* useScroll(); useTransform(); style={{ y }} */\nexport const Card = () => <div className="rounded-lg border" />;`],
   ["useInView without an entrance", `const inView = useInView(ref); useEffect(() => { if (inView) track("seen"); }, [inView]);`],
+  ["a header with a mobile menu and an active link (reads the path, no page transition)", `
+    const pathname = usePathname();
+    return <header><a aria-current={pathname === "/" ? "page" : undefined} href="/">Start</a>
+      <AnimatePresence>{open && <motion.nav key="menu" exit={{ height: 0 }} />}</AnimatePresence></header>;`],
+  ["a sticky menu that marks the section in view (no scroll story)", `
+    const [activeSection, setActiveSection] = useState("start");
+    useEffect(() => { const observer = new IntersectionObserver((entries) => entries.forEach((entry) => entry.isIntersecting && setActiveSection(entry.target.id))); }, []);
+    return <nav className="sticky top-0">{links.map((link) => <a data-active={link.id === activeSection} href={"#" + link.id} />)}</nav>;`],
 ];
 
 describe("detectSourceEffects", () => {
@@ -136,6 +144,12 @@ describe("detectSourceEffects", () => {
       ],
     });
     expect(found(withDependency)).toEqual(["three-d"]);
+  });
+
+  it("reads the code after a block comment that is never closed, and nothing beyond its length limit", () => {
+    expect(found(item(`/* a note without an end\n<motion.div whileHover={{ scale: 1.1 }} />`))).toEqual(["hover-motion"]);
+    const padding = "const filler = 1;\n".repeat(20_000);
+    expect(found(item(`${padding}<motion.div whileHover={{ scale: 1.1 }} />`))).toEqual([]);
   });
 
   it("keeps every signature tied to a known effect and gives it something to match", () => {

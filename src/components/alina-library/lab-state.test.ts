@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { LibraryChatEvent, LibraryProposal } from "@/lib/alina-library/contract";
 import type { LibrarySketch } from "@/lib/alina-library/sketch/model";
-import { createEmptySketch } from "@/lib/alina-library/sketch/operations";
+import { applySketchOp, createEmptySketch } from "@/lib/alina-library/sketch/operations";
 import {
   SKETCH_HISTORY_LIMIT,
   findProposal,
@@ -152,6 +152,7 @@ describe("labReducer: undo and redo", () => {
       { type: "sketch/commit", sketch: s1, label: "Lade till sidan Priser", by: "customer" },
       { type: "ask", questionId: "q1", text: "Lägg en hero", at: 1 },
       ev("q1", { type: "sketch", sketch: s2, label: "Lade till Hero" }),
+      ev("q1", { type: "done", usage: { lane: "fast", rounds: 1, toolCalls: 1, promptTokens: 1, completionTokens: 1, ms: 1 } }),
     );
     expect(state.sketch.present).toBe(s2);
     expect(state.sketch.past.map((e) => [e.label, e.by])).toEqual([
@@ -197,6 +198,118 @@ describe("labReducer: undo and redo", () => {
     expect(state.highlight).toBe("p1");
     expect(run(state, { type: "highlight-done", partId: "p9" }).highlight).toBe("p1");
     expect(run(state, { type: "highlight-done", partId: "p1" }).highlight).toBeNull();
+  });
+});
+
+const usage = { lane: "fast" as const, rounds: 1, toolCalls: 0, promptTokens: 1, completionTokens: 1, ms: 1 };
+
+/** An empty sketch with one section (`p1`) on the start page. */
+function sketchWithSection(): LibrarySketch {
+  const result = applySketchOp(createEmptySketch("Salong"), { op: "add_part", kind: "section", title: "Hero", route: "/" }, "customer");
+  if (!result.ok) throw new Error(result.reason);
+  return result.sketch;
+}
+
+describe("labReducer: turn-taking while Alina answers", () => {
+  it("refuses the customer's changes, undo and redo while a question runs, and takes Alina's", () => {
+    const s0 = sketchAt(0);
+    const s1 = sketchAt(1);
+    const s2 = sketchAt(2);
+    const asking = run(
+      initLabState(s0),
+      { type: "sketch/commit", sketch: s1, label: "Bytte namn", by: "customer" },
+      { type: "undo" },
+      { type: "ask", questionId: "q1", text: "Lägg en hero", at: 1 },
+    );
+    expect(asking.sketch.present).toBe(s0);
+    expect(run(asking, { type: "sketch/commit", sketch: s2, label: "Kund", by: "customer" })).toBe(asking);
+    expect(run(asking, { type: "redo" })).toBe(asking);
+
+    const answered = run(asking, ev("q1", { type: "sketch", sketch: s2, label: "Lade till Hero" }));
+    expect(answered.sketch.present).toBe(s2);
+    expect(run(answered, { type: "undo" })).toBe(answered);
+
+    // Done: the sketch is the customer's again.
+    const after = run(answered, ev("q1", { type: "done", usage }), { type: "undo" });
+    expect(after.sketch.present).toBe(s0);
+    const committed = run(after, { type: "sketch/commit", sketch: s1, label: "Bytte namn", by: "customer" });
+    expect(committed.sketch.present).toBe(s1);
+  });
+
+  it("gives the sketch back when the question is stopped", () => {
+    const stopped = run(
+      initLabState(sketchAt(0)),
+      { type: "ask", questionId: "q1", text: "Hej", at: 1 },
+      { type: "end", questionId: "q1", reason: "stopped" },
+      { type: "sketch/commit", sketch: sketchAt(1), label: "Bytte namn", by: "customer" },
+    );
+    expect(stopped.running).toBeNull();
+    expect(stopped.sketch.present.revision).toBe(1);
+  });
+});
+
+describe("labReducer: the part overlay follows its part", () => {
+  it("closes when Alina removes the open part, and stays closed when undo brings it back", () => {
+    const withPart = sketchWithSection();
+    const empty = createEmptySketch("Salong");
+    let state = run(
+      initLabState(withPart),
+      { type: "overlay", overlay: { kind: "part", partId: "p1" } },
+      { type: "ask", questionId: "q1", text: "Ta bort heron", at: 1 },
+      ev("q1", { type: "sketch", sketch: empty, label: "Tog bort Hero" }),
+    );
+    expect(state.overlay).toBeNull();
+    state = run(state, ev("q1", { type: "done", usage }), { type: "undo" });
+    expect(state.sketch.present).toBe(withPart);
+    expect(state.overlay).toBeNull();
+  });
+
+  it("closes on the customer's own change, a load and undo, and stays open while the part is there", () => {
+    const withPart = sketchWithSection();
+    const empty = createEmptySketch("Salong");
+    const open = { type: "overlay", overlay: { kind: "part", partId: "p1" } } as const;
+    expect(run(initLabState(withPart), open, { type: "sketch/commit", sketch: empty, label: "Tömde", by: "customer" }).overlay).toBeNull();
+    expect(run(initLabState(withPart), open, { type: "sketch/load", sketch: empty }).overlay).toBeNull();
+
+    const kept = run(initLabState(withPart), open, { type: "sketch/commit", sketch: { ...withPart, name: "Ny" }, label: "Bytte namn", by: "customer" });
+    expect(kept.overlay).toEqual({ kind: "part", partId: "p1" });
+
+    const added = run(initLabState(empty), { type: "sketch/commit", sketch: withPart, label: "Lade till Hero", by: "customer" }, open);
+    expect(run(added, { type: "undo" }).overlay).toBeNull();
+    const undone = run(added, { type: "overlay", overlay: null }, { type: "undo" }, open);
+    expect(run(undone, { type: "redo" }).overlay).toEqual({ kind: "part", partId: "p1" });
+
+    // A proposal overlay has no part on the sketch and is left alone.
+    const proposalOverlay = { kind: "proposal", questionId: "q1", proposalId: "@shadcn/hero-01" } as const;
+    expect(
+      run(initLabState(withPart), { type: "overlay", overlay: proposalOverlay }, { type: "sketch/commit", sketch: empty, label: "Tömde", by: "customer" }).overlay,
+    ).toEqual(proposalOverlay);
+  });
+});
+
+describe("labReducer: the conversation ticket", () => {
+  const asked = (): LabState =>
+    run(initLabState(sketchAt(0)), { type: "ask", questionId: "q1", text: "Hej", at: 1 }, ev("q1", { type: "session", session: "ticket" }));
+
+  it("keeps the ticket after done, also through the stream's own end", () => {
+    const state = run(asked(), ev("q1", { type: "done", usage }), { type: "end", questionId: "q1", reason: "finished" });
+    expect(state.session).toBe("ticket");
+  });
+
+  it("drops the ticket after an error event, a stop, a failure and a stream cut short", () => {
+    expect(run(asked(), ev("q1", { type: "error", message: "Biblioteket svarar inte." })).session).toBeNull();
+    expect(run(asked(), { type: "end", questionId: "q1", reason: "stopped" }).session).toBeNull();
+    expect(run(asked(), { type: "end", questionId: "q1", reason: "failed", message: "Starta ett nytt samtal." }).session).toBeNull();
+    expect(run(asked(), { type: "end", questionId: "q1", reason: "finished" }).session).toBeNull();
+  });
+
+  it("drops the ticket when the server sends a null session", () => {
+    expect(run(asked(), ev("q1", { type: "session", session: null })).session).toBeNull();
+  });
+
+  it("keeps the chat history when the ticket is dropped", () => {
+    const state = run(asked(), ev("q1", { type: "answer", text: "Svar" }), { type: "end", questionId: "q1", reason: "stopped" });
+    expect(state.messages.map((m) => m.role)).toEqual(["customer", "alina", "notice"]);
   });
 });
 

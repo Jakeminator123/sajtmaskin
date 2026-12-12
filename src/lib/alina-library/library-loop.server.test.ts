@@ -212,6 +212,22 @@ describe("runLibraryTurn", () => {
     expect(outcome).toMatchObject({ ok: true, usage: { rounds: 10, toolCalls: 9 } });
   });
 
+  it("avslutar konversationen när sista rundan lämnar verktygsanrop utan svar, men inte annars", async () => {
+    let n = 0;
+    fetchMock.mockImplementation(async () => completion({ calls: [searchCall(`call_${n++}`, "x")] }));
+    const unanswered = turn();
+    await unanswered.promise;
+    const types = unanswered.events.map((event) => event.type);
+    expect(unanswered.events).toContainEqual({ type: "session", session: null });
+    expect(types.indexOf("session")).toBeLessThan(types.indexOf("answer"));
+
+    fetchMock.mockReset();
+    fetchMock.mockResolvedValueOnce(completion({ calls: [searchCall("call_a", "x")] })).mockResolvedValueOnce(completion({ text: "Klart." }));
+    const clean = turn();
+    await clean.promise;
+    expect(clean.events.some((event) => event.type === "session")).toBe(false);
+  });
+
   it("svarar på okända verktyg och trasiga argument utan att köra något", async () => {
     fetchMock
       .mockResolvedValueOnce(

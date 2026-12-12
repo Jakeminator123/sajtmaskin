@@ -186,6 +186,59 @@ describe("sketch_apply", () => {
     expect(part.effects).toEqual([{ id: "scroll-reveal", enabled: true, level: null, origin: "source" }]);
   });
 
+  it("leaves a switched-off effect off when the same library item is given again", async () => {
+    const readSource = vi.fn(async (ref: LibraryItemRef) => source(ref, CODE[ref.name] ?? ""));
+    const tools = provider(buildSketch([...BASE_OPS, { op: "set_effect", partId: "p2", effect: "marquee", enabled: false, level: 0.4 }]), readSource);
+    const result = await run(tools, "sketch_apply", {
+      ops: [{ op: "update_part", id: "p2", title: "Kunder", source: { registry: "@magicui", name: "marquee" } }],
+    });
+    expect(result.ok).toBe(true);
+    const part = sketchPart((result.events[0] as { sketch: LibrarySketch }).sketch, "p2")!;
+    expect(part.title).toBe("Kunder");
+    expect(part.effects).toEqual([{ id: "marquee", enabled: false, level: 0.4, origin: "source" }]);
+  });
+
+  it("marks a new item's effects before a later operation in the same call switches one off", async () => {
+    const readSource = vi.fn(async (ref: LibraryItemRef) => source(ref, CODE[ref.name] ?? ""));
+    const tools = provider(buildSketch(BASE_OPS), readSource);
+    const result = await run(tools, "sketch_apply", {
+      ops: [
+        { op: "update_part", id: "p2", source: { registry: "@magicui", name: "fade" } },
+        { op: "set_effect", partId: "p2", effect: "scroll-reveal", enabled: false },
+      ],
+    });
+    expect(result.ok).toBe(true);
+    expect(result.value.applied[1]).toBe("Stängde av «Tona in vid scroll» på «Logotyper»");
+    const part = sketchPart((result.events[0] as { sketch: LibrarySketch }).sketch, "p2")!;
+    expect(part.effects).toEqual([{ id: "scroll-reveal", enabled: false, level: null, origin: "source" }]);
+  });
+
+  it("keeps the switch of an effect Alina had added when the new item's code carries the same effect", async () => {
+    const readSource = vi.fn(async (ref: LibraryItemRef) => source(ref, CODE[ref.name] ?? ""));
+    const tools = provider(buildSketch([...BASE_OPS, { op: "set_effect", partId: "p2", effect: "scroll-reveal", enabled: false }]), readSource);
+    const result = await run(tools, "sketch_apply", { ops: [{ op: "update_part", id: "p2", source: { registry: "@magicui", name: "fade" } }] });
+    const part = sketchPart((result.events[0] as { sketch: LibrarySketch }).sketch, "p2")!;
+    expect(part.effects).toEqual([{ id: "scroll-reveal", enabled: false, level: null, origin: "source" }]);
+  });
+
+  it("treats an effect Alina names as one she adds, whatever origin she gives it", async () => {
+    const tools = provider(buildSketch(BASE_OPS), async (ref) => source(ref, ""));
+    const siteWide = await run(tools, "sketch_apply", {
+      ops: [{ op: "add_part", kind: "component", title: "Knapp", parentId: "p3", effects: [{ id: "smooth-scroll", origin: "source" }] }],
+    });
+    expect(siteWide.ok).toBe(false);
+    expect(siteWide.value.failed.reason).toBe("«Mjuk scroll» gäller hela sajten och kan inte läggas på en enskild del.");
+    expect(siteWide.events).toEqual([]);
+
+    const fits = await run(tools, "sketch_apply", {
+      ops: [{ op: "add_part", kind: "component", title: "Kort", parentId: "p3", effects: [{ id: "hover-motion", origin: "source" }] }],
+    });
+    expect(fits.ok).toBe(true);
+    expect(sketchPart((fits.events[0] as { sketch: LibrarySketch }).sketch, "p5")!.effects).toEqual([
+      { id: "hover-motion", enabled: true, level: null, origin: "added" },
+    ]);
+  });
+
   it("still applies when the library cannot be read", async () => {
     const tools = provider(buildSketch(BASE_OPS), async () => { throw new Error("offline"); });
     const result = await run(tools, "sketch_apply", {

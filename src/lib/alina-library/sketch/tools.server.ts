@@ -3,8 +3,8 @@ import { libraryItemId, type LibraryItemRef, type LibraryItemSource } from "../c
 import type { LibraryFunctionTool, LibraryToolContext, LibraryToolProvider, LibraryToolResult } from "../tool-provider";
 import { compileSketchDirective } from "./compile";
 import { detectSourceEffects, suggestPartKind } from "./effects";
-import { SKETCH_LIMITS, type LibrarySketch, type SketchEffectState, type SketchOp, type SketchPart } from "./model";
-import { applySketchOps, sketchChildren, sketchRouteLooseParts, sketchRouteSections, sketchSiteParts } from "./operations";
+import { SKETCH_LIMITS, type LibrarySketch, type SketchEffectState, type SketchOp, type SketchPart, type SketchPhase } from "./model";
+import { applySketchOp, sketchChildren, sketchRouteLooseParts, sketchRouteSections, sketchSiteParts } from "./operations";
 import { parseSketch, sketchOpSchema } from "./schema";
 import { sketchBuildReadiness, sketchPhaseStatus, sortEffects } from "./sequence";
 
@@ -49,6 +49,7 @@ function tools(): LibraryFunctionTool[] {
           "Site creation has an order: pages, then sections (on a page), then components, charts and modals (always inside a section: parentId), then style tokens, effects and functions.",
           "An effect with section scope needs the section (parentId); a site-wide effect (smooth-scroll, page-transition) goes on route *. A function that needs the customer's own account or keys is hard: true and is kept apart; it never blocks the design.",
           "Ids are p1, p2 ...; position with after: \"start\", \"end\" or the id to come after. set_effect switches an effect on or off without removing it; set_name renames the sketch. A refusal gives a Swedish reason and the phase that must come first.",
+          "Effects in a library item's own code are marked for you when the item is placed; the effects you list are ones you add, and origin is ignored.",
         ].join(" "),
         parameters: {
           type: "object",
@@ -113,6 +114,11 @@ function sketchView(sketch: LibrarySketch): Record<string, unknown> {
   };
 }
 
+/**
+ * The effects of a new part: what the code holds is marked as found there, and
+ * anything else Alina names is an effect she adds, so it must fit its scope.
+ * Only the code reading may say that an effect is in the code.
+ */
 function mergeEffects(own: SketchOp & { op: "add_part" }, found: SketchEffectState[]): SketchOp {
   const given = own.effects ?? [];
   const merged = [
@@ -120,9 +126,36 @@ function mergeEffects(own: SketchOp & { op: "add_part" }, found: SketchEffectSta
       const mine = given.find((entry) => entry.id === effect.id);
       return { id: effect.id, enabled: mine?.enabled ?? true, level: mine?.level ?? null, origin: "source" as const };
     }),
-    ...given.filter((entry) => !found.some((effect) => effect.id === entry.id)),
+    ...given
+      .filter((entry) => !found.some((effect) => effect.id === entry.id))
+      .map((entry) => ({ ...entry, origin: "added" as const })),
   ];
   return { ...own, effects: merged };
+}
+
+function sameRef(a: LibraryItemRef | null, b: LibraryItemRef | null): boolean {
+  if (!a || !b) return a === b;
+  return a.registry === b.registry && a.name === b.name && (a.style ?? null) === (b.style ?? null);
+}
+
+/**
+ * Marks the effects found in a part's new code. An effect the part already
+ * carries keeps its switch and strength: the customer's "off" outlives the read.
+ */
+function withFoundEffects(sketch: LibrarySketch, partId: string, found: SketchEffectState[]): LibrarySketch {
+  if (found.length === 0) return sketch;
+  return {
+    ...sketch,
+    parts: sketch.parts.map((part) => {
+      if (part.id !== partId) return part;
+      const merged = found.map((effect) => {
+        const own = part.effects.find((entry) => entry.id === effect.id);
+        return own ? { ...own, origin: "source" as const } : effect;
+      });
+      const rest = part.effects.filter((entry) => !found.some((effect) => effect.id === entry.id));
+      return { ...part, effects: sortEffects([...rest, ...merged]) };
+    }),
+  };
 }
 
 async function readQuietly(
@@ -193,35 +226,43 @@ export function createSketchToolProvider(
       }));
     }
     const prepared = ops.map((op, index) => {
+      if (op.op !== "add_part") return op;
       const source = sources.get(index);
-      if (op.op !== "add_part" || !source) return op;
-      const suggested = suggestPartKind(source);
-      if (suggested !== op.kind) suggestions.push({ index, kind: op.kind, suggested });
-      return mergeEffects(op, detectSourceEffects(source));
+      if (source) {
+        const suggested = suggestPartKind(source);
+        if (suggested !== op.kind) suggestions.push({ index, kind: op.kind, suggested });
+      }
+      return mergeEffects(op, source ? detectSourceEffects(source) : []);
     });
 
+    // One operation at a time, so a new source's effects are marked before the next operation switches one.
     const before = new Set(sketch.parts.map((part) => part.id));
-    const result = applySketchOps(sketch, prepared, "alina");
-    let next = result.sketch;
-    // A new source on an existing part: mark the effects in its new code too.
-    result.applied.forEach((_, index) => {
-      const op = prepared[index];
+    const result: {
+      sketch: LibrarySketch;
+      applied: { label: string; removed: string[] }[];
+      failed: { index: number; reason: string; needs: SketchPhase | null } | null;
+    } = { sketch, applied: [], failed: null };
+    for (const [index, op] of prepared.entries()) {
+      const step = applySketchOp(result.sketch, op, "alina");
+      if (!step.ok) {
+        result.failed = { index, reason: step.reason, needs: step.needs };
+        break;
+      }
+      let next = step.sketch;
       const source = sources.get(index);
-      if (op.op !== "update_part" || !op.source || !source) return;
-      const found = detectSourceEffects(source);
-      next = {
-        ...next,
-        parts: next.parts.map((part) => {
-          if (part.id !== op.id) return part;
-          const kept = part.effects.filter((effect) => !found.some((item) => item.id === effect.id));
-          return { ...part, effects: sortEffects([...kept, ...found]) };
-        }),
-      };
-    });
+      if (op.op === "update_part" && source) {
+        const was = result.sketch.parts.find((part) => part.id === op.id)?.source ?? null;
+        const now = next.parts.find((part) => part.id === op.id)?.source ?? null;
+        // The same source again leaves the part's effects, and their switches, alone.
+        if (!sameRef(was, now)) next = withFoundEffects(next, op.id, detectSourceEffects(source));
+      }
+      result.sketch = next;
+      result.applied.push({ label: step.label, removed: step.removed });
+    }
 
     const applied = result.applied.map((item) => item.label);
     if (applied.length) {
-      sketch = next;
+      sketch = result.sketch;
       const label = typeof args.label === "string" && args.label.trim() ? args.label.trim().slice(0, 120) : applied.join(" · ").slice(0, 200);
       emit({ type: "sketch", sketch, label });
     }

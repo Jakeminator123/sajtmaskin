@@ -13,7 +13,7 @@
  */
 
 import { SKETCH_MOTION_LEVELS, type LibrarySketch, type SketchMotionLevel } from "./model";
-import { sortEffects } from "./sequence";
+import { clampEffectLevel, sortEffects } from "./sequence";
 
 export const SITE_EFFECTS_PATH = "lib/site-effects.ts";
 export const PART_ATTRIBUTE = "data-sajtmaskin-part";
@@ -68,7 +68,9 @@ const CLOSE_LINE = /^\} as const;\s*$/;
 const ENTRY_LINE = /^(\s*)\{ part: "([\w*-]+)", effect: "([a-z0-9-]+)", enabled: (true|false), level: (null|\d+(?:\.\d+)?) \},\s*$/;
 
 function entryLine(part: string, effect: string, enabled: boolean, level: number | null): string {
-  return `    { part: ${JSON.stringify(part)}, effect: ${JSON.stringify(effect)}, enabled: ${enabled}, level: ${level === null ? "null" : String(level)} },`;
+  // Two decimals at most, so the number is always in the plain form `ENTRY_LINE` reads back.
+  const strength = clampEffectLevel(level);
+  return `    { part: ${JSON.stringify(part)}, effect: ${JSON.stringify(effect)}, enabled: ${enabled}, level: ${strength === null ? "null" : String(strength)} },`;
 }
 
 /** Deterministic `lib/site-effects.ts` for the sketch: every effect on every part, in sketch order. */

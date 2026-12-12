@@ -17,6 +17,7 @@ import {
   HEADING_FONTS,
   MOTION_LABEL,
   RADIUS_LABEL,
+  SKETCH_LOCKED_TEXT,
 } from "./lab-text";
 import type { ApplyResult } from "./use-library-lab";
 
@@ -209,6 +210,7 @@ export function StylePanel({
   open,
   onOpenChange,
   sketch,
+  locked,
   apply,
   opError,
   onJump,
@@ -216,6 +218,8 @@ export function StylePanel({
   open: boolean;
   onOpenChange(open: boolean): void;
   sketch: LibrarySketch;
+  /** Alina is answering: the choices are shown but cannot be changed. */
+  locked: boolean;
   apply(ops: SketchOp[], target: string): ApplyResult;
   opError: LabOpError | null;
   onJump(phase: SketchPhase): void;
@@ -240,8 +244,13 @@ export function StylePanel({
             </Button>
           </SheetClose>
         </SheetHeader>
-        <div className="scrollbar-thin flex-1 space-y-6 overflow-y-auto px-5 py-5">
+        {/* A disabled fieldset disables every control inside it at once. */}
+        <fieldset
+          disabled={locked}
+          className="scrollbar-thin min-w-0 flex-1 space-y-6 overflow-y-auto px-5 py-5"
+        >
           <OpRefusal error={error} onJump={onJump} />
+          {locked ? <p className="text-muted-foreground text-xs leading-5">{SKETCH_LOCKED_TEXT}</p> : null}
           <div className="space-y-1.5">
             <FieldLabel>Läge</FieldLabel>
             <Segmented
@@ -328,7 +337,7 @@ export function StylePanel({
               Av stänger alla effekter utan att ta bort dem. De slås på igen när rörelsen kommer tillbaka.
             </p>
           </div>
-        </div>
+        </fieldset>
       </SheetContent>
     </Sheet>
   );

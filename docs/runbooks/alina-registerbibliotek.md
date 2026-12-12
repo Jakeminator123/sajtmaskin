@@ -48,6 +48,26 @@ kopplingar som behöver kundens eget konto hålls isär och skjuts till ett eget
 steg. Reglerna finns i `sketch/sequence.ts` och gäller lika för Alina och för
 den som klickar.
 
+Alina och den som klickar turas om. Medan Alina svarar går skissen att titta
+på men inte att ändra, eftersom hon arbetar på den kopia som följde med
+frågan. Stoppknappen låser upp direkt.
+
+## Samtalet mot gatewayn
+
+Gatewayn minns samtalet per biljett. En fråga som slutar med fel, stoppas
+eller bryts avslutar samtalet, och nästa fråga börjar ett nytt med Alinas
+regler från början. Skissen och det som syns i chatten ligger kvar.
+
+## Levande visning
+
+Visningen kör registerobjektets egen kod i en sandlåda i webbläsaren, utan
+bygge. Ett block som kräver eget innehåll (en lista med frågor, prisnivåer)
+visas med exempeltext som läses ur blockets egen props-typ
+(`sampleProps` i `preview/core.ts`). Sajtmaskins egna block får sina
+grundkomponenter (kort, dragspel, märke) ur biblioteket, eftersom byggmotorn
+annars installerar dem först i bygget. Skalets sida bär `sandbox allow-scripts`
+i sin egen rubrik, och i proxyns policy när `CSP_ENFORCE` är på.
+
 ## Märkning i den byggda sajten
 
 Byggdirektivet ber kodmodellen märka varje del med `data-sajtmaskin-part`,
@@ -63,8 +83,10 @@ blir då en radändring (`sketch/markers.ts`), inget nytt bygge.
 | Statusraden säger att biblioteket inte svarar | Bibliotekstjänsten nere eller fel nyckel | Tjänstens `/health`; samma nyckel i båda ändar |
 | Labbet svarar 503 | Variablerna saknas i miljön | [ENV](../ENV.md) |
 | Alina svarar inte eller avbryts | Gatewayn, eller gränserna ovan | «Visa vad som hände» i labbet; [OpenClaw](openclaw-gateway.md) |
+| Alina verkar ha glömt det ni pratade om | Förra frågan slutade med fel eller stoppades, så samtalet började om | Avsnittet «Samtalet mot gatewayn» |
 | Visningen är tom eller visar ett felkort | Paket kunde inte hämtas, eller komponenten kräver server | Felkortets text; webbläsarens konsol |
 | En del visas med «Saknas: …» | Registerobjektets beroenden följde inte med | Fliken «Kod» i förslagets ruta |
+| Ett block visar «Rubrik för sektionen» och «Exempel» | Blocket kräver eget innehåll och visas med exempeltext | Avsnittet «Levande visning»; riktig text kommer i bygget |
 
 ## Uppdatera biblioteket
 

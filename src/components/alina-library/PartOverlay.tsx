@@ -31,7 +31,6 @@ import type {
 import {
   SKETCH_EFFECTS,
   SKETCH_PART_KIND_LABEL,
-  SKETCH_PART_KINDS,
   SKETCH_RADII,
   SKETCH_SITE_ROUTE,
 } from "@/lib/alina-library/sketch/model";
@@ -41,17 +40,19 @@ import { sketchPreviewEffects, sketchPreviewTokens } from "@/lib/alina-library/s
 import { cn } from "@/lib/utils";
 import { AlinaFace, CompatBadge, FieldLabel, KIND_ICON, NoPreviewNotice, OpRefusal, RadiusGlyph, SourceChip } from "./lab-bits";
 import type { LabOpError } from "./lab-state";
-import { plural, RADIUS_LABEL, registryTypeLabel, routeLabel } from "./lab-text";
+import { plural, RADIUS_LABEL, registryTypeLabel, routeLabel, SKETCH_LOCKED_TEXT } from "./lab-text";
 import {
   NEW_SECTION,
+  PROPOSAL_PART_KINDS,
   buildAddPartOps,
   defaultPlacement,
   effectsAreSiteScoped,
-  effectToggleOps,
   guessKindFromFacts,
   kindMayBeSiteWide,
   kindNeedsSection,
-  tokenOverrides,
+  mayStandOutsideSections,
+  partEditOps,
+  placementRoutes,
   type PlacementChoice,
 } from "./placement";
 import { ColorField, Segmented } from "./StylePanel";
@@ -72,6 +73,8 @@ export type OverlaySubject =
 export interface PartOverlayProps {
   subject: OverlaySubject | null;
   sketch: LibrarySketch;
+  /** Alina is answering: the overlay shows and models, but does not save. */
+  locked: boolean;
   activeRoute: string;
   apply(ops: SketchOp[], target: string): ApplyResult;
   opError: LabOpError | null;
@@ -260,10 +263,19 @@ function OverlayBody(props: PartOverlayProps & { subject: OverlaySubject; part: 
     parentId: parentChoice === undefined ? defaults.parentId : parentChoice,
     after: afterChoice ?? defaults.after,
   };
-  if (choice.route === SKETCH_SITE_ROUTE && !kindMayBeSiteWide(kind)) {
+  const where = placementRoutes(kind, effects ?? []);
+  if (choice.route === SKETCH_SITE_ROUTE && !where.site) {
     choice.route = baseRoute === SKETCH_SITE_ROUTE ? "/" : baseRoute;
   }
+  if (choice.route !== SKETCH_SITE_ROUTE && !where.pages) {
+    choice.route = SKETCH_SITE_ROUTE;
+    choice.parentId = null;
+  }
   const choiceSections = sectionsOf(choice.route);
+  // On a page, a part that may not stand outside the sections always gets one (the list has no "outside" choice then).
+  if (choice.route !== SKETCH_SITE_ROUTE && kind !== "section" && choice.parentId === null && !mayStandOutsideSections(kind)) {
+    choice.parentId = choiceSections.at(-1)?.id ?? NEW_SECTION;
+  }
 
   const [titleDraft, setTitleDraft] = useState(part?.title ?? "");
   const [noteDraft, setNoteDraft] = useState(part?.note ?? "");
@@ -293,21 +305,18 @@ function OverlayBody(props: PartOverlayProps & { subject: OverlaySubject; part: 
       return;
     }
     if (!part) return;
-    const overrides = tokenOverrides(sketch.tokens, chosen);
-    const ops: SketchOp[] = [
-      {
-        op: "update_part",
-        id: part.id,
-        ...(titleDraft.trim() && titleDraft.trim() !== part.title ? { title: titleDraft.trim() } : {}),
-        ...(noteDraft.trim() !== (part.note ?? "") ? { note: noteDraft.trim() || null } : {}),
-        tokens: {
-          primary: overrides.primary ?? null,
-          accent: overrides.accent ?? null,
-          radius: overrides.radius ?? null,
-        },
-      },
-      ...effectToggleOps(part.id, part.effects, effects ?? part.effects),
-    ];
+    const ops = partEditOps({
+      part,
+      site: sketch.tokens,
+      title: titleDraft,
+      note: noteDraft,
+      tokens: chosen,
+      effects: effects ?? part.effects,
+    });
+    if (ops.length === 0) {
+      props.onClose();
+      return;
+    }
     const result = props.apply(ops, OVERLAY_TARGET);
     if (result.ok) props.onClose();
   };
@@ -610,7 +619,7 @@ function OverlayBody(props: PartOverlayProps & { subject: OverlaySubject; part: 
                     }}
                     className={selectClass}
                   >
-                    {SKETCH_PART_KINDS.map((k) => (
+                    {PROPOSAL_PART_KINDS.map((k) => (
                       <option key={k} value={k}>
                         {SKETCH_PART_KIND_LABEL[k]}
                         {k === suggestedKind ? " (föreslaget)" : ""}
@@ -630,12 +639,14 @@ function OverlayBody(props: PartOverlayProps & { subject: OverlaySubject; part: 
                     }}
                     className={selectClass}
                   >
-                    {sketch.routes.map((r) => (
-                      <option key={r.path} value={r.path}>
-                        {r.title} ({r.path})
-                      </option>
-                    ))}
-                    {kindMayBeSiteWide(kind) ? <option value={SKETCH_SITE_ROUTE}>Hela sajten</option> : null}
+                    {where.pages
+                      ? sketch.routes.map((r) => (
+                          <option key={r.path} value={r.path}>
+                            {r.title} ({r.path})
+                          </option>
+                        ))
+                      : null}
+                    {where.site ? <option value={SKETCH_SITE_ROUTE}>Hela sajten</option> : null}
                   </select>
                 </div>
                 {kind === "section" ? (
@@ -671,7 +682,7 @@ function OverlayBody(props: PartOverlayProps & { subject: OverlaySubject; part: 
                         </option>
                       ))}
                       <option value={NEW_SECTION}>En ny sektion för den här delen</option>
-                      {kindMayBeSiteWide(kind) ? <option value="">På sidan, utanför sektionerna</option> : null}
+                      {mayStandOutsideSections(kind) ? <option value="">På sidan, utanför sektionerna</option> : null}
                     </select>
                     {choice.parentId === NEW_SECTION ? (
                       <p className="text-muted-foreground text-xs leading-5">
@@ -686,11 +697,12 @@ function OverlayBody(props: PartOverlayProps & { subject: OverlaySubject; part: 
 
           <div className="border-border/70 bg-card space-y-2 border-t px-5 py-3">
             <OpRefusal error={error} onJump={props.onJump} />
+            {props.locked ? <p className="text-muted-foreground text-xs leading-5">{SKETCH_LOCKED_TEXT}</p> : null}
             <div className="flex items-center gap-2">
               <Button type="button" variant="ghost" onClick={props.onClose} className="dark:hover:bg-foreground/[0.07]">
                 Avbryt
               </Button>
-              <Button type="button" className="ml-auto gap-1.5" onClick={submit} disabled={Boolean(proposal) && !facts?.exists}>
+              <Button type="button" className="ml-auto gap-1.5" onClick={submit} disabled={props.locked || (Boolean(proposal) && !facts?.exists)}>
                 {part ? <Save aria-hidden="true" /> : <Plus aria-hidden="true" />}
                 {part ? "Spara ändringar" : "Lägg in på skissen"}
               </Button>

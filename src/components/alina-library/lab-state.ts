@@ -140,6 +140,13 @@ function pushHistory(state: LabSketchState, next: LibrarySketch, label: string, 
   };
 }
 
+/** The state with a new sketch; a part overlay whose part is no longer on the sketch closes. */
+function withSketch(state: LabState, sketch: LabSketchState): LabState {
+  const overlay = state.overlay;
+  const gone = overlay?.kind === "part" && !sketch.present.parts.some((p) => p.id === overlay.partId);
+  return { ...state, sketch, overlay: gone ? null : overlay };
+}
+
 function updateQuestion(state: LabState, id: string, patch: (q: LabQuestion) => LabQuestion): LabState {
   return { ...state, questions: state.questions.map((q) => (q.id === id ? patch(q) : q)) };
 }
@@ -163,6 +170,7 @@ function applyEvent(state: LabState, questionId: string, event: LibraryChatEvent
   if (state.running !== questionId) return state;
   switch (event.type) {
     case "session":
+      // null: the server says this conversation cannot be continued.
       return { ...state, session: event.session };
     case "round":
       return updateQuestion(state, questionId, (q) => ({ ...q, round: Math.max(q.round, event.round) }));
@@ -181,7 +189,7 @@ function applyEvent(state: LabState, questionId: string, event: LibraryChatEvent
       };
     case "sketch": {
       const next = updateQuestion(state, questionId, (q) => ({ ...q, sketchChanges: [...q.sketchChanges, event.label] }));
-      return { ...next, sketch: pushHistory(state.sketch, event.sketch, event.label, "alina"), opError: null };
+      return { ...withSketch(next, pushHistory(state.sketch, event.sketch, event.label, "alina")), opError: null };
     }
     case "answer": {
       const text = event.text.trim();
@@ -199,10 +207,12 @@ function applyEvent(state: LabState, questionId: string, event: LibraryChatEvent
         running: null,
       };
     case "error":
+      // A turn that did not end cleanly may leave the gateway's transcript broken: the next question starts anew.
       return {
         ...updateQuestion(state, questionId, (q) => ({ ...q, status: "error", error: event.message })),
         messages: [...state.messages, { id: messageId(), questionId, role: "notice", text: event.message, tone: "error" }],
         running: null,
+        session: null,
       };
     default:
       return state;
@@ -268,6 +278,8 @@ export function labReducer(state: LabState, action: LabAction): LabState {
           },
         ],
         running: state.running === action.questionId ? null : state.running,
+        // Stopped, failed or cut short: the conversation is not continued.
+        session: null,
       };
     }
     case "new-conversation":
@@ -286,37 +298,36 @@ export function labReducer(state: LabState, action: LabAction): LabState {
     case "project":
       return { ...state, project: { ...state.project, ...action.project } };
     case "sketch/commit":
+      // Turn-taking: while Alina answers she works on the sketch she was sent, so the customer's changes wait.
+      if (state.running && action.by === "customer") return state;
       return {
-        ...state,
-        sketch: pushHistory(state.sketch, action.sketch, action.label, action.by),
+        ...withSketch(state, pushHistory(state.sketch, action.sketch, action.label, action.by)),
         opError: null,
         highlight: action.highlight ?? state.highlight,
       };
     case "sketch/load":
-      return { ...state, sketch: { present: action.sketch, past: [], future: [] } };
+      return withSketch(state, { present: action.sketch, past: [], future: [] });
     case "undo": {
       const entry = state.sketch.past.at(-1);
-      if (!entry) return state;
+      if (!entry || state.running) return state;
       return {
-        ...state,
-        sketch: {
+        ...withSketch(state, {
           present: entry.sketch,
           past: state.sketch.past.slice(0, -1),
           future: [{ sketch: state.sketch.present, label: entry.label, by: entry.by }, ...state.sketch.future],
-        },
+        }),
         opError: null,
       };
     }
     case "redo": {
       const entry = state.sketch.future[0];
-      if (!entry) return state;
+      if (!entry || state.running) return state;
       return {
-        ...state,
-        sketch: {
+        ...withSketch(state, {
           present: entry.sketch,
           past: [...state.sketch.past, { sketch: state.sketch.present, label: entry.label, by: entry.by }],
           future: state.sketch.future.slice(1),
-        },
+        }),
         opError: null,
       };
     }

@@ -55,7 +55,7 @@ import {
 import { cn } from "@/lib/utils";
 import { ByMarker, OpRefusal, RadiusGlyph } from "./lab-bits";
 import type { LabOpError, SketchHistoryEntry } from "./lab-state";
-import { plural } from "./lab-text";
+import { plural, SKETCH_LOCKED_TEXT } from "./lab-text";
 import { PhaseStrip } from "./PhaseStrip";
 import { slugifyRoute } from "./placement";
 import { PartTile, SectionPlate, type PartHandlers } from "./SketchParts";
@@ -63,6 +63,8 @@ import type { ApplyResult } from "./use-library-lab";
 
 export interface SketchBoardProps {
   sketch: LibrarySketch;
+  /** Alina is answering: the board can be looked at, not changed. */
+  locked: boolean;
   phases: SketchPhaseStatus[];
   readiness: { ready: boolean; reason: string | null };
   activeRoute: string;
@@ -97,7 +99,8 @@ const SITE_EFFECTS = (Object.keys(SKETCH_EFFECTS) as SketchEffectId[]).filter(
   (id) => SKETCH_EFFECTS[id].scope !== "section",
 );
 
-function AddPage({ apply, opError, onAdded, onJump }: {
+function AddPage({ locked, apply, opError, onAdded, onJump }: {
+  locked: boolean;
   apply: SketchBoardProps["apply"];
   opError: LabOpError | null;
   onAdded(path: string): void;
@@ -110,7 +113,7 @@ function AddPage({ apply, opError, onAdded, onJump }: {
   return (
     <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger asChild>
-        <Button type="button" variant="ghost" size="sm" className="text-muted-foreground hover:text-foreground gap-1.5 dark:hover:bg-foreground/[0.07]">
+        <Button type="button" variant="ghost" size="sm" disabled={locked} className="text-muted-foreground hover:text-foreground gap-1.5 dark:hover:bg-foreground/[0.07]">
           <Plus aria-hidden="true" />
           Ny sida
         </Button>
@@ -144,7 +147,7 @@ function AddPage({ apply, opError, onAdded, onJump }: {
             <p className="text-muted-foreground font-mono text-[11px]">{title.trim() ? path : "/…"}</p>
           </div>
           <OpRefusal error={error} onJump={onJump} />
-          <Button type="submit" size="sm" className="w-full" disabled={!title.trim() || path === "/"}>
+          <Button type="submit" size="sm" className="w-full" disabled={locked || !title.trim() || path === "/"}>
             Lägg till sidan
           </Button>
         </form>
@@ -153,7 +156,8 @@ function AddPage({ apply, opError, onAdded, onJump }: {
   );
 }
 
-function AddSection({ route, apply, opError, onJump }: {
+function AddSection({ locked, route, apply, opError, onJump }: {
+  locked: boolean;
   route: string;
   apply: SketchBoardProps["apply"];
   opError: LabOpError | null;
@@ -181,10 +185,11 @@ function AddSection({ route, apply, opError, onJump }: {
           value={title}
           maxLength={SKETCH_LIMITS.titleChars}
           placeholder="Ny sektion, till exempel Omdömen"
+          disabled={locked}
           onChange={(e) => setTitle(e.target.value)}
           className="border-border/80 h-8 border-dashed bg-transparent text-sm dark:bg-transparent"
         />
-        <Button type="submit" size="sm" variant="secondary" disabled={!title.trim()}>
+        <Button type="submit" size="sm" variant="secondary" disabled={locked || !title.trim()}>
           Lägg till
         </Button>
       </div>
@@ -194,8 +199,9 @@ function AddSection({ route, apply, opError, onJump }: {
 }
 
 /** The sketch name in the head: click, Enter or Space edits it in place; Enter or leaving saves, Escape cancels. */
-function SketchName({ name, apply, opError, onJump }: {
+function SketchName({ name, locked, apply, opError, onJump }: {
   name: string;
+  locked: boolean;
   apply: SketchBoardProps["apply"];
   opError: LabOpError | null;
   onJump(phase: SketchPhase): void;
@@ -256,6 +262,7 @@ function SketchName({ name, apply, opError, onJump }: {
           <button
             ref={buttonRef}
             type="button"
+            disabled={locked}
             onClick={() => {
               editingRef.current = true;
               setDraft(name.trim());
@@ -324,7 +331,7 @@ function Lane({
 }
 
 export function SketchBoard(props: SketchBoardProps) {
-  const { sketch, activeRoute, apply, opError, onJump } = props;
+  const { sketch, locked, activeRoute, apply, opError, onJump } = props;
   const [confirm, setConfirm] = useState<Confirm>(null);
   const [flashing, setFlashing] = useState<SketchPhase | null>(null);
   const bodyRef = useRef<HTMLDivElement>(null);
@@ -339,6 +346,7 @@ export function SketchBoard(props: SketchBoardProps) {
 
   const handlers: PartHandlers = {
     sketch,
+    locked,
     apply,
     onOpen: props.onOpenPart,
     onAsk: props.onAskAbout,
@@ -378,7 +386,7 @@ export function SketchBoard(props: SketchBoardProps) {
       <header className="border-border/70 space-y-4 border-b px-5 pt-3.5 pb-3">
         <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
           <div className="min-w-0 flex-1">
-            <SketchName name={sketch.name} apply={apply} opError={opError} onJump={onJump} />
+            <SketchName name={sketch.name} locked={locked} apply={apply} opError={opError} onJump={onJump} />
             <p className="text-muted-foreground text-xs">
               {plural(sketch.routes.length, "sida", "sidor")}, {plural(sketch.parts.length, "del", "delar")}
               {sketch.revision ? `, ändrad ${plural(sketch.revision, "gång", "gånger")}` : ""}
@@ -392,7 +400,7 @@ export function SketchBoard(props: SketchBoardProps) {
                   variant="ghost"
                   size="icon-sm"
                   onClick={props.onUndo}
-                  disabled={!undo}
+                  disabled={!undo || locked}
                   aria-label={undo ? `Ångra: ${undo.label}` : "Ångra"}
                   className="dark:hover:bg-foreground/[0.07]"
                 >
@@ -408,7 +416,7 @@ export function SketchBoard(props: SketchBoardProps) {
                   variant="ghost"
                   size="icon-sm"
                   onClick={props.onRedo}
-                  disabled={!redo}
+                  disabled={!redo || locked}
                   aria-label={redo ? `Gör om: ${redo.label}` : "Gör om"}
                   className="dark:hover:bg-foreground/[0.07]"
                 >
@@ -438,7 +446,7 @@ export function SketchBoard(props: SketchBoardProps) {
                   size="icon-sm"
                   aria-label="Töm skissen"
                   onClick={() => setConfirm({ kind: "clear" })}
-                  disabled={!sketch.parts.length && sketch.routes.length <= 1}
+                  disabled={locked || (!sketch.parts.length && sketch.routes.length <= 1)}
                   className="text-muted-foreground hover:text-brand-warm dark:hover:bg-foreground/[0.07]"
                 >
                   <Eraser aria-hidden="true" />
@@ -449,6 +457,9 @@ export function SketchBoard(props: SketchBoardProps) {
           </div>
         </div>
         <PhaseStrip phases={props.phases} onJump={onJump} />
+        <p role="status" className={cn("text-muted-foreground text-xs leading-5", !locked && "sr-only")}>
+          {locked ? SKETCH_LOCKED_TEXT : ""}
+        </p>
       </header>
 
       {/* Pages */}
@@ -485,6 +496,7 @@ export function SketchBoard(props: SketchBoardProps) {
                   <button
                     type="button"
                     aria-label={`Ta bort sidan ${r.title}`}
+                    disabled={locked}
                     onClick={() => setConfirm({ kind: "route", path: r.path, title: r.title, parts: count })}
                     className="text-muted-foreground hover:text-brand-warm focus-visible:ring-ring mr-1 rounded-sm p-0.5 focus-visible:ring-2 focus-visible:outline-none"
                   >
@@ -496,6 +508,7 @@ export function SketchBoard(props: SketchBoardProps) {
           })}
         </div>
         <AddPage
+          locked={locked}
           apply={apply}
           opError={opError}
           onJump={onJump}
@@ -562,7 +575,7 @@ export function SketchBoard(props: SketchBoardProps) {
                       : "Sidan är tom. Lägg till en sektion här eller be Alina om förslag."}
                   </p>
                 ) : null}
-                <AddSection route={route} apply={apply} opError={opError} onJump={onJump} />
+                <AddSection locked={locked} route={route} apply={apply} opError={opError} onJump={onJump} />
               </div>
             </li>
           </ol>
@@ -594,7 +607,7 @@ export function SketchBoard(props: SketchBoardProps) {
             action={
               <DropdownMenu>
                 <DropdownMenuTrigger asChild>
-                  <Button type="button" variant="ghost" size="sm" className="text-muted-foreground hover:text-foreground -my-1 gap-1.5 dark:hover:bg-foreground/[0.07]">
+                  <Button type="button" variant="ghost" size="sm" disabled={locked} className="text-muted-foreground hover:text-foreground -my-1 gap-1.5 dark:hover:bg-foreground/[0.07]">
                     <Sparkles aria-hidden="true" />
                     Lägg till effekt
                   </Button>
@@ -727,6 +740,7 @@ export function SketchBoard(props: SketchBoardProps) {
             <AlertDialogCancel>Avbryt</AlertDialogCancel>
             <AlertDialogAction
               variant="destructive"
+              disabled={locked}
               onClick={() => {
                 if (!confirm) return;
                 if (confirm.kind === "part") {

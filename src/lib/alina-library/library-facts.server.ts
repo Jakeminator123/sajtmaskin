@@ -25,7 +25,12 @@ import {
   type LibraryItemSource,
 } from "./contract";
 import { callLibraryTool, LibraryClientError, libraryProblemText, type LibraryCallResult } from "./library-client.server";
-import { isCatalogueRegistry, readCatalogueItemFacts, readCatalogueItemSource } from "./providers/sajtmaskin.server";
+import {
+  CATALOGUE_DEPENDENCY_NOTE,
+  isCatalogueRegistry,
+  readCatalogueItemFacts,
+  readCatalogueItemSource,
+} from "./providers/sajtmaskin.server";
 
 /** Styles the library must be asked for, per namespace (Sajtmaskin's sites use new-york-v4; @reui defaults to Base UI). */
 export const LIBRARY_DEFAULT_STYLES: Readonly<Record<string, string>> = {
@@ -178,6 +183,8 @@ interface ItemRead {
   item: Record<string, unknown> | null;
   /** True when the library itself answered (found, or said it is missing). */
   definitive: boolean;
+  /** True when the facts are complete: a compatibility check that failed or timed out must be asked again. */
+  cacheable: boolean;
 }
 
 function readItem(
@@ -185,15 +192,21 @@ function readItem(
   assess: PromiseSettledResult<LibraryCallResult>,
 ): ItemRead {
   if (itemResult.status === "rejected") {
-    return { facts: missingFacts(libraryProblemText(itemResult.reason)), item: null, definitive: false };
+    return { facts: missingFacts(libraryProblemText(itemResult.reason)), item: null, definitive: false, cacheable: false };
   }
   const { ok, value, text } = itemResult.value;
   if (!ok || !isRecord(value)) {
     const reason = text.trim() || "Biblioteket hittade inte posten.";
     // A 404 is a stable answer; other tool errors (an on-demand registry that failed) may pass.
-    return { facts: missingFacts(reason), item: null, definitive: /\b404\b|katalogreferens|not found/iu.test(reason) };
+    const definitive = /\b404\b|katalogreferens|not found/iu.test(reason);
+    return { facts: missingFacts(reason), item: null, definitive, cacheable: definitive };
   }
-  return { facts: factsFromItem(value, assess), item: value, definitive: true };
+  return {
+    facts: factsFromItem(value, assess),
+    item: value,
+    definitive: true,
+    cacheable: assess.status === "fulfilled" && assess.value.ok,
+  };
 }
 
 function itemArgs(ref: LibraryItemRef): Record<string, unknown> {
@@ -218,8 +231,66 @@ export async function readLibraryItemFacts(ref: LibraryItemRef, signal: AbortSig
   ]);
   rethrowAbort(signal, results);
   const read = readItem(results[0], results[1]);
-  if (read.definitive) cacheSet(key, read.facts);
+  if (read.cacheable) cacheSet(key, read.facts);
   return read.facts;
+}
+
+/** Files of every item in a `resolve_dependencies` graph, except the item `skipId` itself. */
+function graphFiles(graph: Record<string, unknown>, skipId: string | null): LibraryItemSource["dependencyFiles"] {
+  const found: LibraryItemSource["dependencyFiles"] = [];
+  for (const item of Array.isArray(graph.items) ? graph.items.filter(isRecord) : []) {
+    const id = typeof item.id === "string" ? item.id : null;
+    if (!id || id === skipId) continue;
+    for (const file of Array.isArray(item.files) ? item.files.filter(isRecord) : []) {
+      if (typeof file.path === "string" && typeof file.content === "string") {
+        found.push({ item: id, path: file.path, content: file.content });
+      }
+    }
+  }
+  return found;
+}
+
+const PRIMITIVE_NAME = /^[a-z0-9][a-z0-9-]{0,63}$/;
+const MAX_CATALOGUE_PRIMITIVES = 24;
+
+/**
+ * A block in Sajtmaskin's own catalogue imports shadcn primitives
+ * (`@/components/ui/card`) that the build engine installs. The library holds
+ * the same primitives, so a preview gets their files from it. Only plain names
+ * and `@shadcn/<name>` are asked for; when the library cannot answer, the
+ * source is returned as it was, with the catalogue's own note.
+ */
+async function withCataloguePrimitives(source: LibraryItemSource, signal: AbortSignal): Promise<LibraryItemSource> {
+  if (!source.files.length) return source;
+  const names = [
+    ...new Set(
+      source.facts.registryDependencies
+        .map((entry) => entry.trim().toLowerCase().replace(/^@shadcn\//, ""))
+        .filter((name) => PRIMITIVE_NAME.test(name)),
+    ),
+  ].slice(0, MAX_CATALOGUE_PRIMITIVES);
+  if (!names.length) return source;
+  const style = LIBRARY_DEFAULT_STYLES["@shadcn"];
+  let result: LibraryCallResult;
+  try {
+    result = await callLibraryTool(
+      "resolve_dependencies",
+      { items: names.map((name) => ({ registry: "@shadcn", name, style })) },
+      signal,
+    );
+  } catch (error) {
+    if (signal.aborted || (error instanceof LibraryClientError && error.kind === "aborted")) throw error;
+    return source;
+  }
+  if (!result.ok || !isRecord(result.value)) return source;
+  const dependencyFiles = graphFiles(result.value, null);
+  if (!dependencyFiles.length) return source;
+  return {
+    ...source,
+    dependencyFiles,
+    npm: [...new Set([...source.npm, ...strings(result.value.dependencies)])].sort(),
+    warnings: source.warnings.filter((warning) => warning !== CATALOGUE_DEPENDENCY_NOTE),
+  };
 }
 
 /**
@@ -240,7 +311,8 @@ export async function readLibraryItemSourceWithStatus(
 ): Promise<{ source: LibraryItemSource; definitive: boolean }> {
   const normalized = normalizeLibraryRef(ref);
   if (isCatalogueRegistry(normalized.registry)) {
-    return { source: await readCatalogueItemSource(normalized, { signal }), definitive: true };
+    const source = await readCatalogueItemSource(normalized, { signal });
+    return { source: await withCataloguePrimitives(source, signal), definitive: true };
   }
   const args = itemArgs(normalized);
   const results = await Promise.allSettled([
@@ -251,7 +323,7 @@ export async function readLibraryItemSourceWithStatus(
   rethrowAbort(signal, results);
   const [itemResult, assess, resolved] = results;
   const read = readItem(itemResult, assess);
-  if (read.definitive) cacheSet(cacheKey(normalized), read.facts);
+  if (read.cacheable) cacheSet(cacheKey(normalized), read.facts);
   if (!read.item) {
     return {
       source: { ref: normalized, facts: read.facts, files: [], dependencyFiles: [], npm: [], warnings: [] },
@@ -273,15 +345,7 @@ export async function readLibraryItemSourceWithStatus(
     warnings.push(clip(resolved.value.text || "Beroendena kunde inte lösas."));
   } else {
     const graph = resolved.value.value;
-    for (const item of Array.isArray(graph.items) ? graph.items.filter(isRecord) : []) {
-      const id = typeof item.id === "string" ? item.id : null;
-      if (!id || id === ownId) continue;
-      for (const file of Array.isArray(item.files) ? item.files.filter(isRecord) : []) {
-        if (typeof file.path === "string" && typeof file.content === "string") {
-          dependencyFiles.push({ item: id, path: file.path, content: file.content });
-        }
-      }
-    }
+    dependencyFiles.push(...graphFiles(graph, ownId));
     const resolvedNpm = strings(graph.dependencies);
     if (resolvedNpm.length || Array.isArray(graph.dependencies)) npm = resolvedNpm;
     warnings.push(...strings(graph.warnings).map((warning) => clip(warning)));

@@ -34,7 +34,7 @@ interface EffectSignature {
 const POINTER = /\bonMouseMove\b|\bonPointerMove\b|["']mousemove["']|["']pointermove["']/;
 const SCROLL_SOURCE = /\buseScroll\s*\(|\bscrollYProgress\b|\bscrollXProgress\b/;
 /** A motion value applied as a position: `style={{ y: … }}`, or a translate value by name. Not a `{ x: 0 }` rect fallback. */
-const POSITION_OUTPUT = /style=\{\{[^}]*?\b(?:x|y|translateX|translateY|backgroundPositionY)\b|\b(?:translateX|translateY|yPercent|xPercent)\b/;
+const POSITION_OUTPUT = /style=\{\{[^}]{0,400}?\b(?:x|y|translateX|translateY|backgroundPositionY)\b|\b(?:translateX|translateY|yPercent|xPercent)\b/;
 const CANVAS_LOOP = /\brequestAnimationFrame\s*\(|\bsetInterval\s*\(|\bgsap\.ticker\b/;
 const TEXT_CLIP = /\bbg-clip-text\b|background-clip\s*:\s*text|\bWebkitBackgroundClip\b|\bbackgroundClip\s*:\s*["']text/;
 const THREE_IMPORT = /from\s+["'](?:three|@react-three\/[\w-]+|cobe|@splinetool\/[\w-]+)["']/;
@@ -89,13 +89,14 @@ export const EFFECT_SIGNATURES: readonly EffectSignature[] = [
   { effect: "scroll-reveal", why: "scroll animation libraries", packages: ["aos", "react-intersection-observer-animation"] },
   {
     effect: "scroll-story",
-    why: "sticky stage with an active step driven by scroll",
+    why: "sticky stage whose active step follows scroll progress; a menu that marks the section in view is not one",
     all: [
       [/\bsticky\b/, /position\s*:\s*["']?sticky/],
-      [/\buseScroll\s*\(/, /\buseMotionValueEvent\s*\(/, /\bIntersectionObserver\b/, /\buseInView\s*\(/, /\bscrollYProgress\b/],
-      [/\b(?:activeCard|activeIndex|activeStep|currentStep|activeChapter|activeSection|setActive\w*)\b/],
+      [/\buseScroll\s*\(/, /\buseMotionValueEvent\s*\(/, /\bscrollYProgress\b/],
+      [/\b(?:set)?(?:activeCard|activeIndex|activeStep|currentStep|activeChapter|activeSlide)\b/i],
     ],
   },
+  { effect: "scroll-story", why: "scroll step libraries", packages: ["scrollama", "react-scrollama"] },
   { effect: "scroll-story", why: "GSAP pinning", all: [[/\bScrollTrigger\b/], [/\bpin\s*:\s*true\b|\bpinSpacing\b/]] },
   { effect: "scroll-story", why: "the scroll-story dossier component", all: [[/<ScrollStory\b|\buseScrollStory\s*\(/]] },
   {
@@ -152,7 +153,7 @@ export const EFFECT_SIGNATURES: readonly EffectSignature[] = [
   {
     effect: "hover-motion",
     why: "hover transforms in Tailwind or CSS (not plain colour changes)",
-    all: [[/(?:^|[\s"'`])(?:group-)?hover:(?:-?translate-[xy]-|scale-|-?rotate-|-?skew-)/, /:hover\s*\{[^}]*transform/]],
+    all: [[/(?:^|[\s"'`])(?:group-)?hover:(?:-?translate-[xy]-|scale-|-?rotate-|-?skew-)/, /:hover\s{0,20}\{[^}]{0,600}transform/]],
   },
   {
     effect: "hover-motion",
@@ -178,8 +179,12 @@ export const EFFECT_SIGNATURES: readonly EffectSignature[] = [
   { effect: "count-up", why: "count-up libraries", packages: ["react-countup", "countup.js", "@number-flow/react"] },
   {
     effect: "page-transition",
-    why: "AnimatePresence keyed on the route",
-    all: [[/\bAnimatePresence\b/], [/\busePathname\s*\(/, /\buseSelectedLayoutSegment\s*\(/]],
+    why: "AnimatePresence keyed on the route; a header that reads the path for its active link is not one",
+    all: [
+      [/\bAnimatePresence\b/],
+      [/\busePathname\s*\(/, /\buseSelectedLayoutSegment\s*\(/],
+      [/\bkey=\{\s*(?:pathname|path|segment|route|location\.pathname|router\.(?:pathname|asPath))\b/],
+    ],
   },
   {
     effect: "page-transition",
@@ -209,7 +214,7 @@ function packageName(spec: string): string {
 
 function importedPackages(code: string): string[] {
   const names: string[] = [];
-  for (const match of code.matchAll(/(?:from\s+|import\s*\(\s*|require\s*\(\s*|import\s+)["']([^"'./][^"']*)["']/g)) {
+  for (const match of code.matchAll(/(?:from\s+|import\s*\(\s*|require\s*\(\s*|import\s+)["']([^"'./\n][^"'\n]{0,200})["']/g)) {
     const spec = match[1];
     const parts = spec.split("/");
     names.push(spec.startsWith("@") ? parts.slice(0, 2).join("/") : parts[0]);
@@ -217,11 +222,25 @@ function importedPackages(code: string): string[] {
   return names;
 }
 
+/** Code beyond this length is not read: the patterns are for components, and reading time must stay bounded. */
+const MAX_DETECT_CHARS = 300_000;
+
+/** Block comments out, in one pass over the text; an unclosed `/*` is left as it is. */
+function stripBlockComments(code: string): string {
+  let out = "";
+  let at = 0;
+  for (;;) {
+    const open = code.indexOf("/*", at);
+    const close = open < 0 ? -1 : code.indexOf("*/", open + 2);
+    if (close < 0) return out + code.slice(at);
+    out += `${code.slice(at, open)} `;
+    at = close + 2;
+  }
+}
+
 /** Drops comments so a commented-out line never counts. Keeps `//` inside URLs. */
 function stripComments(code: string): string {
-  return code
-    .replace(/\/\*[\s\S]*?\*\//g, " ")
-    .replace(/(^|[^:"'`\\])\/\/[^\n]*/g, "$1");
+  return stripBlockComments(code.slice(0, MAX_DETECT_CHARS)).replace(/(^|[^:"'`\\])\/\/[^\n]*/g, "$1");
 }
 
 function matches(signature: EffectSignature, code: string, packages: ReadonlySet<string>): boolean {

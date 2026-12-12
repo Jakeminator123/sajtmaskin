@@ -15,7 +15,7 @@ import type {
   SketchPosition,
   SketchTokens,
 } from "@/lib/alina-library/sketch/model";
-import { SKETCH_EFFECTS, SKETCH_LIMITS, SKETCH_SITE_ROUTE } from "@/lib/alina-library/sketch/model";
+import { SKETCH_EFFECTS, SKETCH_LIMITS, SKETCH_PART_KINDS, SKETCH_SITE_ROUTE } from "@/lib/alina-library/sketch/model";
 
 /** The parent choice "a new section made for this part": the section is added first, in the same step. */
 export const NEW_SECTION = "__new__";
@@ -44,6 +44,38 @@ export function kindNeedsSection(kind: SketchPartKind): boolean {
 /** Kinds that may belong to the whole site instead of one section. */
 export function kindMayBeSiteWide(kind: SketchPartKind): boolean {
   return kind === "effect" || kind === "capability";
+}
+
+/**
+ * Kinds offered when a library proposal is placed. A function (capability)
+ * needs an id that only Alina can give, so it is not one of them.
+ */
+export const PROPOSAL_PART_KINDS: readonly SketchPartKind[] = SKETCH_PART_KINDS.filter((kind) => kind !== "capability");
+
+/**
+ * True when the sequence rules accept the part on a page outside the
+ * sections: only a function. Components, charts and modals need a section,
+ * and an effect goes in a section or on the whole site.
+ */
+export function mayStandOutsideSections(kind: SketchPartKind): boolean {
+  return kind === "capability";
+}
+
+/**
+ * Where the sequence rules accept a new part: on a page (in a section), on
+ * the whole site, or both. An effect follows its effects: one that works on a
+ * section needs a section, one for the whole site goes on the whole site.
+ */
+export function placementRoutes(
+  kind: SketchPartKind,
+  effects: readonly Pick<SketchEffectState, "id">[],
+): { pages: boolean; site: boolean } {
+  if (kind === "capability") return { pages: true, site: true };
+  if (kind !== "effect") return { pages: true, site: false };
+  const scopes = new Set(effects.map((effect) => SKETCH_EFFECTS[effect.id].scope));
+  if (scopes.has("site") && !scopes.has("section")) return { pages: false, site: true };
+  if (scopes.has("section") && !scopes.has("site")) return { pages: true, site: false };
+  return { pages: true, site: true };
 }
 
 /** The section whose title the placement text mentions, longest title first. */
@@ -195,6 +227,41 @@ export function effectToggleOps(
   return after
     .filter((e) => was.has(e.id) && was.get(e.id) !== e.enabled)
     .map((e) => ({ op: "set_effect" as const, partId, effect: e.id, enabled: e.enabled }));
+}
+
+/**
+ * The operations for "Spara ändringar" on a part: an `update_part` with only
+ * the fields that really changed, then the effect switches that changed. An
+ * `update_part` without changes is refused, and since a step is all or
+ * nothing it would take the switches with it. Empty when nothing changed.
+ */
+export function partEditOps(input: {
+  part: SketchPart;
+  site: SketchTokens;
+  title: string;
+  note: string;
+  tokens: SketchPartTokens;
+  effects: SketchEffectState[];
+}): SketchOp[] {
+  const { part } = input;
+  const title = input.title.trim();
+  const note = input.note.trim();
+  const overrides = tokenOverrides(input.site, input.tokens);
+  const tokens = {
+    primary: overrides.primary?.trim() ?? null,
+    accent: overrides.accent?.trim() ?? null,
+    radius: overrides.radius ?? null,
+  };
+  const tokensChanged = (["primary", "accent", "radius"] as const).some((key) => tokens[key] !== (part.tokens[key] ?? null));
+  const fields = {
+    ...(title && title !== part.title ? { title } : {}),
+    ...(note !== (part.note ?? "") ? { note: note || null } : {}),
+    ...(tokensChanged ? { tokens } : {}),
+  };
+  return [
+    ...(Object.keys(fields).length ? [{ op: "update_part" as const, id: part.id, ...fields }] : []),
+    ...effectToggleOps(part.id, part.effects, input.effects),
+  ];
 }
 
 /** The `after` value that moves `id` one step among its siblings; null at the edge. */

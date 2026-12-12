@@ -128,6 +128,7 @@ export async function postLibraryGatewayTurn(request: LibraryGatewayRequest): Pr
       }),
       signal: AbortSignal.any([request.signal, timeout]),
       cache: "no-store",
+      redirect: "error",
     });
   } catch {
     if (request.signal.aborted) return failure("aborted", null, started);

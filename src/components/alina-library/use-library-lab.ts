@@ -10,6 +10,7 @@ import {
   initLabState,
   labReducer,
   projectContext,
+  type LabAction,
   type LabOverlay,
   type LabPanel,
   type LabState,
@@ -24,6 +25,7 @@ import {
   writeStoredProject,
   writeStoredSketch,
 } from "./lab-storage";
+import { SKETCH_LOCKED_TEXT } from "./lab-text";
 import { describeStreamError, type LibraryTransport } from "./library-stream";
 
 export type ApplyResult =
@@ -34,7 +36,9 @@ export interface LibraryLabController {
   state: LabState;
   /** The sketch as of now, also between renders (after an await). */
   current(): LibrarySketch;
-  ask(question: string): void;
+  /** Starts a question. False when none was started: empty text, or Alina is still answering. */
+  ask(question: string): boolean;
+  /** Stops the running answer; the sketch can be changed again at once. */
   stop(): void;
   newConversation(): void;
   setLane(lane: LibraryLane): void;
@@ -42,9 +46,10 @@ export interface LibraryLabController {
   /**
    * Runs the operations in order as the customer and commits them as one undo
    * step. When one is refused nothing changes and the reason is shown next to
-   * `target`.
+   * `target`. While Alina answers, nothing is applied.
    */
   apply(ops: SketchOp[], target: string): ApplyResult;
+  /** Undo and redo do nothing while Alina answers (the reducer refuses them). */
   undo(): void;
   redo(): void;
   /** "Töm skissen": a new empty sketch, undoable like any other change. */
@@ -63,31 +68,31 @@ export function useLibraryLab(options: { transport: LibraryTransport; storageNam
   const keys = useMemo(() => labStorageKeys(options.storageNamespace), [options.storageNamespace]);
   const [state, dispatch] = useReducer(labReducer, undefined, () => initLabState(createEmptySketch()));
 
+  // The reducer state as of the latest action, advanced in the same call as the
+  // dispatch (the reducer is pure). Code that runs between renders, after an
+  // await or right after Alina's sketch arrived, never reads a stale sketch or
+  // a stale turn. Every action goes through `send` so the two never part.
   const stateRef = useRef(state);
-  const presentRef = useRef(state.sketch.present);
   const abortRef = useRef<AbortController | null>(null);
   const loadedRef = useRef(false);
 
-  useEffect(() => {
-    stateRef.current = state;
-    presentRef.current = state.sketch.present;
-  }, [state]);
+  const send = useCallback((action: LabAction) => {
+    stateRef.current = labReducer(stateRef.current, action);
+    dispatch(action);
+  }, []);
 
   // Restore what this browser remembers, once, after the first paint (the
   // server render cannot know it, so reading it earlier would mismatch).
   useEffect(() => {
     const storage = browserStorage();
     const sketch = readStoredSketch(storage, keys.sketch);
-    if (sketch) {
-      presentRef.current = sketch;
-      dispatch({ type: "sketch/load", sketch });
-    }
+    if (sketch) send({ type: "sketch/load", sketch });
     const lane = readStoredLane(storage, keys.lane);
-    if (lane) dispatch({ type: "lane", lane });
+    if (lane) send({ type: "lane", lane });
     const project = readStoredProject(storage, keys.project);
-    if (project) dispatch({ type: "project", project });
+    if (project) send({ type: "project", project });
     loadedRef.current = true;
-  }, [keys]);
+  }, [keys, send]);
 
   useEffect(() => {
     if (loadedRef.current) writeStoredSketch(browserStorage(), keys.sketch, state.sketch.present);
@@ -107,23 +112,25 @@ export function useLibraryLab(options: { transport: LibraryTransport; storageNam
   useEffect(() => () => abortRef.current?.abort(), []);
 
   const ask = useCallback(
-    (raw: string) => {
+    (raw: string): boolean => {
       const text = raw.trim().slice(0, LIBRARY_LIMITS.maxQuestionChars);
-      if (!text || stateRef.current.running || abortRef.current) return;
+      const current = stateRef.current;
+      if (!text || current.running) return false;
+      // The previous answer has ended (done or error) but its stream may still be closing: let it go.
+      abortRef.current?.abort();
       questionCounter += 1;
       const questionId = `q${Date.now().toString(36)}-${questionCounter}`;
-      const current = stateRef.current;
       const project = projectContext(current.project);
       const request: LibraryChatRequest = {
         question: text,
         lane: current.lane,
-        sketch: presentRef.current,
+        sketch: current.sketch.present,
         ...(current.session ? { session: current.session } : {}),
         ...(project ? { project } : {}),
       };
       const controller = new AbortController();
       abortRef.current = controller;
-      dispatch({ type: "ask", questionId, text, at: Date.now() });
+      send({ type: "ask", questionId, text, at: Date.now() });
 
       void (async () => {
         try {
@@ -132,7 +139,7 @@ export function useLibraryLab(options: { transport: LibraryTransport; storageNam
             if (event.type === "sketch") {
               const sketch = parseSketch(event.sketch);
               if (!sketch) {
-                dispatch({
+                send({
                   type: "notice",
                   questionId,
                   tone: "error",
@@ -140,14 +147,14 @@ export function useLibraryLab(options: { transport: LibraryTransport; storageNam
                 });
                 continue;
               }
-              dispatch({ type: "event", questionId, event: { ...event, sketch } });
+              send({ type: "event", questionId, event: { ...event, sketch } });
               continue;
             }
-            dispatch({ type: "event", questionId, event });
+            send({ type: "event", questionId, event });
           }
-          dispatch({ type: "end", questionId, reason: controller.signal.aborted ? "stopped" : "finished" });
+          send({ type: "end", questionId, reason: controller.signal.aborted ? "stopped" : "finished" });
         } catch (error) {
-          dispatch({
+          send({
             type: "end",
             questionId,
             reason: controller.signal.aborted ? "stopped" : "failed",
@@ -157,55 +164,65 @@ export function useLibraryLab(options: { transport: LibraryTransport; storageNam
           if (abortRef.current === controller) abortRef.current = null;
         }
       })();
+      return true;
     },
-    [transport],
+    [transport, send],
   );
 
   const stop = useCallback(() => {
+    const questionId = stateRef.current.running;
     abortRef.current?.abort();
-  }, []);
+    // End the turn now, also when the transport is slow to notice the abort; the stream's own end is then a no-op.
+    if (questionId) send({ type: "end", questionId, reason: "stopped" });
+  }, [send]);
 
   const newConversation = useCallback(() => {
     abortRef.current?.abort();
     abortRef.current = null;
-    dispatch({ type: "new-conversation" });
-  }, []);
+    send({ type: "new-conversation" });
+  }, [send]);
 
-  const apply = useCallback((ops: SketchOp[], target: string): ApplyResult => {
-    let working = presentRef.current;
-    const labels: string[] = [];
-    let addedId: string | null = null;
-    for (const op of ops) {
-      const before = new Set(working.parts.map((p) => p.id));
-      const result = applySketchOp(working, op, "customer");
-      if (!result.ok) {
-        dispatch({ type: "op-error", error: { target, reason: result.reason, needs: result.needs } });
-        return { ok: false, reason: result.reason, needs: result.needs };
+  const apply = useCallback(
+    (ops: SketchOp[], target: string): ApplyResult => {
+      const start = stateRef.current;
+      if (start.running) {
+        send({ type: "op-error", error: { target, reason: SKETCH_LOCKED_TEXT, needs: null } });
+        return { ok: false, reason: SKETCH_LOCKED_TEXT, needs: null };
       }
-      if (op.op === "add_part") addedId = result.sketch.parts.find((p) => !before.has(p.id))?.id ?? addedId;
-      working = result.sketch;
-      if (result.label) labels.push(result.label);
-    }
-    if (working === presentRef.current) return { ok: true, sketch: working, addedId };
-    presentRef.current = working;
-    dispatch({
-      type: "sketch/commit",
-      sketch: working,
-      label: labels.join(", ") || "Ändrade skissen",
-      by: "customer",
-      highlight: addedId,
-    });
-    return { ok: true, sketch: working, addedId };
-  }, []);
+      let working = start.sketch.present;
+      const labels: string[] = [];
+      let addedId: string | null = null;
+      for (const op of ops) {
+        const before = new Set(working.parts.map((p) => p.id));
+        const result = applySketchOp(working, op, "customer");
+        if (!result.ok) {
+          send({ type: "op-error", error: { target, reason: result.reason, needs: result.needs } });
+          return { ok: false, reason: result.reason, needs: result.needs };
+        }
+        if (op.op === "add_part") addedId = result.sketch.parts.find((p) => !before.has(p.id))?.id ?? addedId;
+        working = result.sketch;
+        if (result.label) labels.push(result.label);
+      }
+      if (working === start.sketch.present) return { ok: true, sketch: working, addedId };
+      send({
+        type: "sketch/commit",
+        sketch: working,
+        label: labels.join(", ") || "Ändrade skissen",
+        by: "customer",
+        highlight: addedId,
+      });
+      return { ok: true, sketch: working, addedId };
+    },
+    [send],
+  );
 
   const clearSketch = useCallback(() => {
-    const name = stateRef.current.project.name.trim() || presentRef.current.name || undefined;
-    const sketch = createEmptySketch(name);
-    presentRef.current = sketch;
-    dispatch({ type: "sketch/commit", sketch, label: "Tömde skissen", by: "customer" });
-  }, []);
+    const current = stateRef.current;
+    const name = current.project.name.trim() || current.sketch.present.name || undefined;
+    send({ type: "sketch/commit", sketch: createEmptySketch(name), label: "Tömde skissen", by: "customer" });
+  }, [send]);
 
-  const current = useCallback(() => presentRef.current, []);
+  const current = useCallback(() => stateRef.current.sketch.present, []);
 
   return {
     state,
@@ -213,15 +230,15 @@ export function useLibraryLab(options: { transport: LibraryTransport; storageNam
     ask,
     stop,
     newConversation,
-    setLane: useCallback((lane: LibraryLane) => dispatch({ type: "lane", lane }), []),
-    setProject: useCallback((project: Partial<LabState["project"]>) => dispatch({ type: "project", project }), []),
+    setLane: useCallback((lane: LibraryLane) => send({ type: "lane", lane }), [send]),
+    setProject: useCallback((project: Partial<LabState["project"]>) => send({ type: "project", project }), [send]),
     apply,
-    undo: useCallback(() => dispatch({ type: "undo" }), []),
-    redo: useCallback(() => dispatch({ type: "redo" }), []),
+    undo: useCallback(() => send({ type: "undo" }), [send]),
+    redo: useCallback(() => send({ type: "redo" }), [send]),
     clearSketch,
-    openOverlay: useCallback((overlay: LabOverlay) => dispatch({ type: "overlay", overlay }), []),
-    setPanel: useCallback((panel: LabPanel) => dispatch({ type: "panel", panel }), []),
-    clearOpError: useCallback(() => dispatch({ type: "op-error", error: null }), []),
-    highlightDone: useCallback((partId: string) => dispatch({ type: "highlight-done", partId }), []),
+    openOverlay: useCallback((overlay: LabOverlay) => send({ type: "overlay", overlay }), [send]),
+    setPanel: useCallback((panel: LabPanel) => send({ type: "panel", panel }), [send]),
+    clearOpError: useCallback(() => send({ type: "op-error", error: null }), [send]),
+    highlightDone: useCallback((partId: string) => send({ type: "highlight-done", partId }), [send]),
   };
 }

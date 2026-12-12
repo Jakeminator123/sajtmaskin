@@ -88,11 +88,16 @@ export async function* readLibraryEvents(
   }
 }
 
-/** The error text of a failed request: `{ error }` JSON, short plain text, or a fallback. */
+const ADMIN_MESSAGE = "Du behöver vara inloggad som admin.";
+
+/**
+ * The error text of a failed request: `{ error }` JSON, short plain text, or a
+ * fallback. 401 and 403 always ask for an admin login: their bodies are the
+ * auth layer's own words («Forbidden», an origin code), not text for the lab.
+ * A conversation ticket that cannot be used comes as 409 with its own text.
+ */
 export async function readErrorMessage(response: Response): Promise<string> {
-  if (response.status === 401 || response.status === 403) {
-    return "Du behöver vara inloggad som admin.";
-  }
+  if (response.status === 401 || response.status === 403) return ADMIN_MESSAGE;
   let text = "";
   try {
     text = await response.text();
