@@ -10,6 +10,16 @@
 export const KOSTNADSFRI_DRAFT_EDIT_KIND = "kostnadsfri_draft";
 
 /**
+ * Livscykelns händelser (kriterium B3, 2026-12-12): bara en version utan
+ * `edit_kind` kommer från en AI-generering. Skissen (`kostnadsfri_draft`),
+ * importerad HTML (`imported_repo`), en snabbändring (`quick_edit`) och en
+ * återställd kopia (`restore`) är sparade versioner men inga lyckade AI-byggen.
+ */
+export function isAiGeneratedVersion(editKind: string | null | undefined): boolean {
+  return editKind === null || editKind === undefined;
+}
+
+/**
  * A repair or an integration build needs a built version to stand on. Shown
  * when one of them is asked for while the draft is all the chat has, or is
  * the version the request points at. `reason` tells the builder that the

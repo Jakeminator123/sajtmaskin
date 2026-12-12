@@ -26,6 +26,7 @@ vi.mock("@/lib/db/client", () => {
 import {
   engineChats,
   engineGenerationLogs,
+  engineMessages,
   engineVersions,
   generationBillings,
   kostnadsfriCampaignEntitlements,
@@ -121,6 +122,68 @@ describe("getKostnadsfriGenerationBySlug for an admin builder without a bound ch
       state: "succeeded",
       completedAt: "2026-10-18T21:20:00.000Z",
       siteId: "proj_1",
+    });
+  });
+});
+
+// Kriterium B3 (2026-12-12): importerad HTML räknas inte som lyckad AI-generering.
+describe("getKostnadsfriGenerationBySlug with an imported initial version", () => {
+  const bound = {
+    ...entitlement,
+    initial_chat_id: "chat_q",
+    initial_version_id: "ver_draft",
+    initial_claimed_at: new Date("2026-12-12T08:00:00Z"),
+  };
+  const draft = { id: "ver_draft", chatId: "chat_q", createdAt: new Date("2026-12-12T08:00:00Z"), editKind: "kostnadsfri_draft" };
+  const aiVersion = { id: "ver_ai", chatId: "chat_q", createdAt: new Date("2026-12-12T08:09:00Z"), editKind: null };
+
+  beforeEach(() => {
+    rowsByTable.set(kostnadsfriCampaignEntitlements, [bound]);
+    rowsByTable.set(users, [{ id: "user_1", email: "kund@example.com" }]);
+  });
+
+  it("does not count the quick builder's draft as a succeeded generation", async () => {
+    rowsByTable.set(engineVersions, [draft]);
+
+    expect((await getKostnadsfriGenerationBySlug(["acme-ab"])).get("acme-ab")).toEqual(notStarted);
+  });
+
+  it("does not count an imported repo either, and is in progress once a customer turn reached the chat", async () => {
+    rowsByTable.set(engineVersions, [{ ...draft, editKind: "imported_repo" }]);
+    rowsByTable.set(engineMessages, [{ chatId: "chat_q" }]);
+
+    expect((await getKostnadsfriGenerationBySlug(["acme-ab"])).get("acme-ab")).toEqual({
+      state: "in-progress", completedAt: null, siteId: null,
+    });
+  });
+
+  it("reports a failed first build from the latest generation log", async () => {
+    rowsByTable.set(engineVersions, [draft]);
+    rowsByTable.set(engineMessages, [{ chatId: "chat_q" }]);
+    rowsByTable.set(engineGenerationLogs, [
+      { chatId: "chat_q", success: false, createdAt: new Date("2026-12-12T08:05:00Z") },
+    ]);
+
+    expect((await getKostnadsfriGenerationBySlug(["acme-ab"])).get("acme-ab")).toEqual({
+      state: "failed", completedAt: null, siteId: null,
+    });
+  });
+
+  it("reports the chat's first AI version as the succeeded generation", async () => {
+    rowsByTable.set(engineVersions, [draft, aiVersion]);
+    rowsByTable.set(engineMessages, [{ chatId: "chat_q" }]);
+
+    expect((await getKostnadsfriGenerationBySlug(["acme-ab"])).get("acme-ab")).toEqual({
+      state: "succeeded", completedAt: "2026-12-12T08:09:00.000Z", siteId: "proj_1",
+    });
+  });
+
+  it("keeps an AI-built initial version as succeeded, as before", async () => {
+    rowsByTable.set(kostnadsfriCampaignEntitlements, [{ ...bound, initial_version_id: "ver_ai" }]);
+    rowsByTable.set(engineVersions, [aiVersion]);
+
+    expect((await getKostnadsfriGenerationBySlug(["acme-ab"])).get("acme-ab")).toEqual({
+      state: "succeeded", completedAt: "2026-12-12T08:09:00.000Z", siteId: "proj_1",
     });
   });
 });

@@ -6,12 +6,21 @@
  * Enheten är mottagaren (ett mejl-id i kohorten), som i resten av tratten.
  * Ett steg räknas som nått när mottagaren nått det eller ett senare steg, så att
  * tratten alltid faller och besök från före klickloggen inte ser ut att ha
- * hoppat över klicket. Stegen i `KOSTNADSFRI_DETAIL_DIRECT_STAGES` (frågorna och
- * första bygget klart) krävs inte för nästa steg och räknas bara när de nåddes.
- * Var mottagaren stannade är det sista steget den nådde.
+ * hoppat över klicket. Stegen i `KOSTNADSFRI_DETAIL_DIRECT_STAGES` (frågorna,
+ * sparad version och användbar sida) krävs inte för nästa steg och räknas bara
+ * när de nåddes. Var mottagaren stannade är det sista steget den nådde.
+ *
+ * Sparad version och användbar sida är skilda händelser (kriterium B3): bara en
+ * AI-genererad version räknas (`isAiGeneratedVersion`), aldrig skissen eller
+ * annan importerad HTML.
  */
-import type { KostnadsfriBuildLog, KostnadsfriFunnelFact } from "@/lib/db/services/kostnadsfri-funnel-events";
+import type {
+  KostnadsfriBuildLog,
+  KostnadsfriBuildVersion,
+  KostnadsfriFunnelFact,
+} from "@/lib/db/services/kostnadsfri-funnel-events";
 import type { KostnadsfriStepEvent } from "./analytics-paths";
+import { isAiGeneratedVersion } from "./draft-version";
 import type { KostnadsfriFunnelEvent } from "./funnel-events";
 import { isQuickThemeId, QUICK_THEMES, quickThemeForIndustry } from "./quick-site-themes";
 import {
@@ -37,6 +46,7 @@ export type FunnelDetailCohortMail = {
 export type FunnelDetailMailOutcome = {
   /** Mejlets `byggstart` och ett byggprojekt som hör till just det mejlet. */
   startedAttributed: boolean;
+  /** completedEdits >= 1: en godkänd, befordrad AI-version som förbrukat en gratisändring. Sidan är då användbar. */
   firstBuildDone: boolean;
   /** Inbjudans kampanjkonto öppnade registreringsrutan (Ladda ner, GitHub eller Publicera). */
   registerOpened: boolean;
@@ -101,8 +111,11 @@ export function buildKostnadsfriFunnelDetail(input: {
   complete: boolean;
   outcomes: ReadonlyMap<string, FunnelDetailMailOutcome>;
   buildLogs: ReadonlyMap<string, readonly KostnadsfriBuildLog[]> | null;
+  /** Byggarchattens versioner; null eller utelämnad när de inte kunde läsas. */
+  buildVersions?: ReadonlyMap<string, readonly KostnadsfriBuildVersion[]> | null;
   pages: ReadonlyMap<string, { industry?: string | null; extra_data?: unknown }>;
 }): KostnadsfriFunnelDetail {
+  const buildVersions = input.buildVersions ?? null;
   const cohort = new Map(input.cohort.map((mail) => [mail.messageId, mail]));
   const byMail = new Map<string, MailFacts>();
   const clicksByEnv = { production: 0, preview: 0, development: 0 };
@@ -133,10 +146,20 @@ export function buildKostnadsfriFunnelDetail(input: {
     if (!input.buildLogs || !outcome?.startedAttributed || !outcome.chatId || !startedAt) return null;
     return (input.buildLogs.get(outcome.chatId) ?? []).filter((log) => log.at.getTime() >= startedAt.getTime());
   };
+  // AI-versioner i samma chatt efter mejlets byggstart. Skissen och annan importerad HTML räknas inte.
+  const aiVersions = (id: string): readonly KostnadsfriBuildVersion[] => {
+    const outcome = input.outcomes.get(id);
+    const startedAt = input.stepFirstAt(id, "byggstart");
+    if (!buildVersions || !outcome?.startedAttributed || !outcome.chatId || !startedAt) return [];
+    return (buildVersions.get(outcome.chatId) ?? []).filter((version) =>
+      isAiGeneratedVersion(version.editKind) && version.at.getTime() >= startedAt.getTime());
+  };
 
   const reachedOf = (id: string): Record<KostnadsfriDetailStage, boolean> => {
     const outcome = input.outcomes.get(id);
     const runs = buildRuns(id);
+    const versions = aiVersions(id);
+    const pageUsable = outcome?.firstBuildDone === true || versions.some((version) => version.usable);
     return {
       accepted: true,
       clicked: has(id, "klick"),
@@ -145,7 +168,9 @@ export function buildKostnadsfriFunnelDetail(input: {
         has(id, `fraga${p}-svar`) || has(id, `fraga${p}-hopp`) || step(id, `fraga${p}-besvarad`) || step(id, `fraga${p}-hoppad`)),
       pressedBuild: pressedBuild(id),
       buildStarted: step(id, "byggstart"),
-      buildDone: outcome?.firstBuildDone === true || runs?.some((run) => run.success) === true,
+      // En lyckad körning i genereringsloggen skrivs först när versionen är sparad (`persistGenerationLog`).
+      versionSaved: pageUsable || versions.length > 0 || runs?.some((run) => run.success) === true,
+      pageUsable,
       registerOpened: outcome?.registerOpened === true,
       accountSaved: outcome?.accountSaved === true,
     };
@@ -251,6 +276,7 @@ export function buildKostnadsfriFunnelDetail(input: {
         return run.durationMs ?? (startedAt ? run.at.getTime() - startedAt.getTime() : null);
       })),
       buildLogAvailable: input.buildLogs !== null,
+      buildVersionsAvailable: buildVersions !== null,
     },
     ctas,
     byCampaign: grouped((mail) => mail.campaign

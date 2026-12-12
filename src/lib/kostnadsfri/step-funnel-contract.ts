@@ -13,7 +13,7 @@ export const KOSTNADSFRI_FUNNEL_STEPS = [
   "answered",        // distinct cohort mail ids with at least one `fragaN-besvarad` row (answers are written together with `bygge`, so this is a subset of pressedBuild)
   "pressedBuild",    // distinct cohort mail ids with a `bygge` row
   "buildStarted",    // distinct cohort mail ids with a `byggstart` row (the first build reached the build route; before 2026-12-12: the builder took the start)
-  "firstBuildDone",  // cohort mails with a `byggstart` row whose invitation has quickBuilder.completedEdits >= 1 and is attributed to that mail
+  "firstBuildDone",  // cohort mails with a `byggstart` row whose invitation has quickBuilder.completedEdits >= 1 and is attributed to that mail (a verified, promoted AI version; the imported draft never counts)
   "changedAgain",    // the same, with completedEdits >= 2
   "accountSaved",    // the same `byggstart` row and attribution, and the campaign account was saved (users.provider = 'kostnadsfri_claimed')
 ] as const;
@@ -112,7 +112,9 @@ export const KOSTNADSFRI_DETAIL_STAGES = [
   "answered", // minst en fråga besvarad eller överhoppad
   "pressedBuild", // `bygg-klick` eller stegraden `bygge`
   "buildStarted", // stegraden `byggstart`
-  "buildDone", // första bygget klart: genereringsloggen lyckades efter starten eller completedEdits >= 1
+  // Livscykelns två sista händelser (kriterium B3, 2026-12-12), skilda åt. Skissen och annan importerad HTML räknas aldrig.
+  "versionSaved", // AI-bygget sparade en version: en version utan `edit_kind` i byggarchatten efter starten, en lyckad körning i genereringsloggen efter starten, eller pageUsable
+  "pageUsable", // sidan går att använda: en sådan version klarade verifieringen och befordrades (`release_state = 'promoted'`), eller completedEdits >= 1
   "registerOpened", // tryckte på Ladda ner, GitHub eller Publicera: registreringsrutan öppnades (`/registrering-kampanj/visad/*`)
   "accountSaved", // kampanjkontot sparat (samma regel som ovan)
 ] as const;
@@ -126,11 +128,23 @@ export type KostnadsfriDetailStage = (typeof KOSTNADSFRI_DETAIL_STAGES)[number];
  */
 export const KOSTNADSFRI_DETAIL_DIRECT_STAGES: ReadonlySet<KostnadsfriDetailStage> = new Set([
   "answered",
-  "buildDone",
+  "versionSaved",
+  "pageUsable",
 ]);
+
+/**
+ * Direkt räknade steg som ändå alltid föregås av ett annat direkt steg: en
+ * användbar sida är alltid en sparad version, så «av steget före» för den är
+ * andelen sparade versioner som blev användbara.
+ */
+const KOSTNADSFRI_DETAIL_PREVIOUS_DIRECT: Partial<Record<KostnadsfriDetailStage, KostnadsfriDetailStage>> = {
+  pageUsable: "versionSaved",
+};
 
 /** Närmaste tidigare steg som inte är direkt räknat, eller null för första steget. */
 export function kostnadsfriDetailPreviousStage(stage: KostnadsfriDetailStage): KostnadsfriDetailStage | null {
+  const direct = KOSTNADSFRI_DETAIL_PREVIOUS_DIRECT[stage];
+  if (direct) return direct;
   for (let index = KOSTNADSFRI_DETAIL_STAGES.indexOf(stage) - 1; index >= 0; index -= 1) {
     const previous = KOSTNADSFRI_DETAIL_STAGES[index];
     if (!KOSTNADSFRI_DETAIL_DIRECT_STAGES.has(previous)) return previous;
@@ -203,6 +217,8 @@ export type KostnadsfriFunnelDetail = {
     medianBuildMs: number | null;
     /** false när genereringsloggen inte kunde läsas: buildFailed och medianBuildMs är då okända (0 och null). */
     buildLogAvailable: boolean;
+    /** false när byggarchattens versioner inte kunde läsas: versionSaved och pageUsable vilar då bara på genereringsloggen och completedEdits och är en undre gräns. */
+    buildVersionsAvailable: boolean;
   };
   /** Mottagare per knapptryck. */
   ctas: Record<KostnadsfriDetailCta, number>;

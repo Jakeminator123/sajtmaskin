@@ -3,6 +3,7 @@ import { db } from "@/lib/db/client";
 import {
   engineChats,
   engineGenerationLogs,
+  engineMessages,
   engineVersions,
   generationBillings,
   kostnadsfriCampaignEntitlements,
@@ -25,6 +26,7 @@ import {
   type QuickMailStatus,
 } from "@/lib/kostnadsfri/analytics-paths";
 import { buildKostnadsfriProfileFallback } from "@/lib/kostnadsfri/company-profile";
+import { isAiGeneratedVersion } from "@/lib/kostnadsfri/draft-version";
 import { quickThemeForIndustry } from "@/lib/kostnadsfri/quick-site-themes";
 import { unsubscribedAtFromExtra } from "@/lib/kostnadsfri/unsubscribe";
 import { readQuickBuilderCampaignMarker } from "@/lib/kostnadsfri/quick-builder-campaign";
@@ -811,7 +813,9 @@ export async function getKostnadsfriMailEventStats(): Promise<KostnadsfriMailEve
  * Secure generation projection. Slug/project/chat/version ownership comes
  * solely from the server-created campaign entitlement; URL query values never
  * participate. A failed log is only terminal while no successful version is
- * bound to the invitation.
+ * bound to the invitation. A bound version that is imported HTML (the quick
+ * builder's draft or an imported repo) is no successful generation (criterion
+ * B3): the chat's first AI version is.
  */
 export async function getKostnadsfriGenerationBySlug(
   /**
@@ -854,11 +858,41 @@ export async function getKostnadsfriGenerationBySlug(
   const versions =
     effectiveVersionIds.length > 0
       ? await db
-          .select({ id: engineVersions.id, createdAt: engineVersions.createdAt })
+          .select({ id: engineVersions.id, createdAt: engineVersions.createdAt, editKind: engineVersions.editKind })
           .from(engineVersions)
           .where(inArray(engineVersions.id, effectiveVersionIds))
       : [];
   const versionById = new Map(versions.map((version) => [version.id, version]));
+
+  // Kriterium B3 (2026-12-12): a bound initial version that is imported HTML
+  // (the quick builder's draft or an imported repo) is not an AI build. Those
+  // chats need their first AI version and whether a customer turn reached them.
+  const importedChatIds = [...new Set(entitlements.flatMap((row) => {
+    const version = row.initial_version_id ? versionById.get(row.initial_version_id) : undefined;
+    return row.initial_chat_id && version && !isAiGeneratedVersion(version.editKind) ? [row.initial_chat_id] : [];
+  }))];
+  const importedChatSet = new Set(importedChatIds);
+  const [importedChatVersions, importedChatTurns] =
+    importedChatIds.length > 0
+      ? await Promise.all([
+          db
+            .select({ chatId: engineVersions.chatId, createdAt: engineVersions.createdAt, editKind: engineVersions.editKind })
+            .from(engineVersions)
+            .where(and(inArray(engineVersions.chatId, importedChatIds), isNull(engineVersions.editKind))),
+          db
+            .select({ chatId: engineMessages.chatId })
+            .from(engineMessages)
+            .where(and(inArray(engineMessages.chatId, importedChatIds), eq(engineMessages.role, "user"))),
+        ])
+      : [[], []];
+  const firstAiVersionAt = new Map<string, Date>();
+  for (const version of importedChatVersions) {
+    if (!importedChatSet.has(version.chatId) || !isAiGeneratedVersion(version.editKind)) continue;
+    const at = new Date(version.createdAt);
+    const earlier = firstAiVersionAt.get(version.chatId);
+    if (!earlier || at.getTime() < earlier.getTime()) firstAiVersionAt.set(version.chatId, at);
+  }
+  const requestedChats = new Set(importedChatTurns.map((turn) => turn.chatId).filter((id) => importedChatSet.has(id)));
 
   // Admin/test builders bypass the campaign credit path, so their entitlement
   // never gets a bound chat or settlement marker. For them, versions and chats
@@ -951,6 +985,8 @@ export async function getKostnadsfriGenerationBySlug(
         marker?.createdAt ??
         null)
       : null;
+    const imported = Boolean(row.initial_chat_id && importedChatSet.has(row.initial_chat_id) &&
+      row.initial_version_id === versionId);
     result.set(
       row.invitation_slug,
       resolveKostnadsfriGenerationProjection({
@@ -959,6 +995,11 @@ export async function getKostnadsfriGenerationBySlug(
         initialVersionId: versionId,
         completedAt,
         latestGenerationSucceeded: chatId ? (latestLog.get(chatId)?.success ?? null) : null,
+        ...(imported && chatId ? {
+          initialVersionImported: true,
+          firstAiVersionAt: firstAiVersionAt.get(chatId) ?? null,
+          generationRequested: requestedChats.has(chatId),
+        } : {}),
       }),
     );
   }

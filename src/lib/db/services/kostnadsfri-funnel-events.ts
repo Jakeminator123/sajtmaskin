@@ -2,6 +2,7 @@ import { and, desc, eq, gt, gte, inArray, lt, sql } from "drizzle-orm";
 import { db } from "@/lib/db/client";
 import {
   engineGenerationLogs,
+  engineVersions,
   kostnadsfriFunnelEvents as funnel,
   kostnadsfriMailEvents as mail,
 } from "@/lib/db/schema";
@@ -163,6 +164,45 @@ export async function readKostnadsfriBuildLogs(chatIds: readonly string[]): Prom
         at: new Date(row.createdAt),
         success: Boolean(row.success),
         durationMs: typeof row.durationMs === "number" && row.durationMs >= 0 ? row.durationMs : null,
+      });
+      result.set(row.chatId, list);
+    }
+  }
+  return result;
+}
+
+/**
+ * En version i byggarchatten (kriterium B3). `editKind` skiljer AI-byggen
+ * (`null`) från skissen och annan importerad eller handgjord version;
+ * `usable` är att versionen klarade verifieringen och befordrades
+ * (`release_state = 'promoted'`), alltså att sidan går att använda.
+ */
+export type KostnadsfriBuildVersion = { at: Date; editKind: string | null; usable: boolean };
+
+/** Versioner för de givna chattarna, äldst först. Kastar vid DB-fel. */
+export async function readKostnadsfriBuildVersions(
+  chatIds: readonly string[],
+): Promise<Map<string, KostnadsfriBuildVersion[]>> {
+  assertDbConfigured();
+  const result = new Map<string, KostnadsfriBuildVersion[]>();
+  const unique = [...new Set(chatIds)];
+  for (let offset = 0; offset < unique.length; offset += 2000) {
+    const rows = await db
+      .select({
+        chatId: engineVersions.chatId,
+        createdAt: engineVersions.createdAt,
+        editKind: engineVersions.editKind,
+        releaseState: engineVersions.releaseState,
+      })
+      .from(engineVersions)
+      .where(inArray(engineVersions.chatId, unique.slice(offset, offset + 2000)))
+      .orderBy(engineVersions.createdAt);
+    for (const row of rows) {
+      const list = result.get(row.chatId) ?? [];
+      list.push({
+        at: new Date(row.createdAt),
+        editKind: row.editKind ?? null,
+        usable: row.releaseState === "promoted",
       });
       result.set(row.chatId, list);
     }
