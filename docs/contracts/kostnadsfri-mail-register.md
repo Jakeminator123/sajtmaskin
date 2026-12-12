@@ -190,11 +190,24 @@ källa, och klientens text blir aldrig bekräftad fakta. Servern läser
 uppgifterna för projektet i första bygget (`loadBusinessFactsForProject`) och
 ger dem till briefen (märkta som bekräftade) och till underlaget, där
 `confirmedFactsRule` bara namnger de bekräftade fälten: de ersätter delarnas
-platshållare för samma fält, allt annat förblir platshållare, och utan bekräftad
-adress blir det ingen gatuadress och ingen kartnål. Kodgenereringen läser samma
-lagring för sitt eget block och får modulen `lib/business-facts.ts`, som
-publiceringen skriver om från Företagsuppgifter. Har bolaget inget bekräftat
+platshållare för samma fält, och som kodgenereringens block och briefen
+lämnar regeln bort en kontaktuppgift eller öppettider som inte är bekräftade,
+utan platshållare; utan bekräftad adress blir det ingen gatuadress och ingen
+kartnål. Fasen läser uppgifterna en gång och ger samma värde till
+kodgenereringens eget block, som också får modulen `lib/business-facts.ts`
+som publiceringen skriver om från Företagsuppgifter. Har bolaget inget bekräftat
 står regeln mot påhittade uppgifter och delarnas platshållare kvar som förut.
+Registrets gata i en tur: Alinas byggkommandon går som en vanlig tur till
+följdflödet. Där jämför servern turens text (meddelande, system och meta) med
+exakt den gata den gav Alina för chatten (`readCampaignRegisterAddress`),
+efter normalisering av skiftläge, blanksteg, skiljetecken och diakritiska
+tecken och som hela ord. Står gatan där och har bolaget inte bekräftat samma
+gata i Företagsuppgifter stoppas turen med 409 `unconfirmed_register_address`
+före lås, krediter och generering, med beskedet att bekräfta adressen under
+Företagsuppgifter. Vid ett läsfel går turen igenom. En omskriven gata (en
+förkortning, ett annat nummer) känns inte igen, och reparationsvägen
+(`request_repair`) täcks inte. Källa: `src/lib/kostnadsfri/register-address-guard.ts`
+och `src/lib/api/engine/chats/chat-message-stream/handler.ts`.
 H09 (`checkUnconfirmedContactFacts`) rapporterar telefon och e-post i första
 byggets filer som varken står i beställningen eller i Företagsuppgifter; den
 är rådgivande och känner inte igen gatuadresser. Uppgifterna ligger på
@@ -477,12 +490,14 @@ formerna går att känna igen (`registerAddressForAnalysis`). Filtret känner ig
 former, inte hem: mellan ungefär hälften och sju av tio av de godkända
 adresserna är också en styrelseledamots egen adress (mätt på lokala leads
 2026-12-12). Därför är adressen bara underlag för analys. Ändringen lägger den
-inte på någon sajt av sig själv; om Alina skriver ut den styrs av regeln nedan,
-inte av en spärr i koden. Alina får den som bolagets registrerade adress, inte bekräftad
-av bolaget, inte en besöksadress och möjligen ägarens bostad, med regeln att
-hon inte lägger den på sajten eller som kartmål, i ett byggkommando eller i ett
-förslag om inte kunden själv ber om det eller bekräftar den
-(`openClawRegisterAddressLine`).
+inte på någon sajt av sig själv; vad Alina säger om den styrs av regeln nedan,
+och en tur till genereringen med gatan stoppas av servern tills bolaget
+bekräftat den i Företagsuppgifter (se Bekräftade kontaktuppgifter ovan). Alina
+får den som bolagets registrerade adress, inte bekräftad av bolaget, inte en
+besöksadress och möjligen ägarens bostad, med regeln att hon inte lägger den på
+sajten eller som kartmål, i ett byggkommando eller i ett förslag, och att hon
+ber kunden bekräfta besöksadressen under Företagsuppgifter om kunden vill visa
+den (`openClawRegisterAddressLine`).
 Röstspåret får den inte, och telefon och e-post följer inte med. Textspåret
 skickar ingen samtalsnyckel, men varje anrop körs som en vanlig agentkörning,
 och gatewayns konfiguration behåller sessionstranskript i upp till 14 dagar
