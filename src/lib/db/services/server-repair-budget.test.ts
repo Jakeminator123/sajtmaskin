@@ -332,6 +332,48 @@ describe("durable non-paid resume control", () => {
     expect(await reserveServerResumeAttempt(target)).toMatchObject({ status: "terminal", snapshot: { terminal: "expired", originalCreatedAt: original } });
   });
 
+  it.each(["starting", "superseded"] as const)("scheduled %s after a reservation is capped at six restarts with a doubling wait; builder wakes stay open", async reason => {
+    await initialize(); const before = paidJson();
+    const waits = [15, 30, 60, 120, 240].map(minutes => minutes * 60_000);
+    for (let n = 1; n <= 6; n++) {
+      expect(await reserveServerResumeAttempt(target, { scheduled: true })).toMatchObject({ status: "resume_reserved", attemptId: n });
+      expect(control().meta.attempts).toContainEqual(expect.objectContaining({ attemptId: n, scheduled: true }));
+      const settled = snapshot(await settleServerResumeAttempt(target, n, reason));
+      expect(settled).toMatchObject({ attemptsUsed: 0, scheduledRestarts: n, scheduledRestartGate: n < 6 ? "backoff" : "exhausted" });
+      if (n === 6) break;
+      advance(8_000);
+      // The ordinary 8 s backoff is over, but the scheduled wait is not: selection and reservation both refuse.
+      expect(isServerPostcheckResumeDue(state.version, state.logs, false, Date.now(), true)).toBe(false);
+      expect(await reserveServerResumeAttempt(target, { scheduled: true })).toMatchObject({ status: "not_eligible",
+        snapshot: { disposition: "eligible", scheduledRestartGate: "backoff" } });
+      advance(waits[n - 1] - 8_000);
+      expect(isServerPostcheckResumeDue(state.version, state.logs, false, Date.now(), true)).toBe(true);
+    }
+    advance(DAY);
+    expect(isServerPostcheckResumeDue(state.version, state.logs, false, Date.now(), true)).toBe(false);
+    const writes = state.writes;
+    expect(await reserveServerResumeAttempt(target, { scheduled: true })).toMatchObject({ status: "scheduled_restarts_exhausted",
+      snapshot: { scheduledRestarts: 6, scheduledRestartGate: "exhausted", attemptsUsed: 0, terminal: null } });
+    expect(state.writes).toBe(writes);
+    // The builder wake (customer's tab open) is not counted against or stopped by the scheduled cap.
+    expect(isServerPostcheckResumeDue(state.version, state.logs, false, Date.now())).toBe(true);
+    expect(await reserveServerResumeAttempt(target)).toMatchObject({ status: "resume_reserved", attemptId: 7 });
+    expect((control().meta.attempts as Array<Record<string, unknown>>).at(-1)).not.toHaveProperty("scheduled");
+    expect(paidJson()).toBe(before);
+  });
+
+  it("builder starting refunds and scheduled outcomes that consume or bound capacity do not count as scheduled restarts", async () => {
+    await initialize();
+    await reserveServerResumeAttempt(target);
+    expect(snapshot(await settleServerResumeAttempt(target, 1, "starting"))).toMatchObject({ scheduledRestarts: 0, scheduledRestartGate: "open" });
+    advance(8_000);
+    await reserveServerResumeAttempt(target, { scheduled: true });
+    expect(snapshot(await settleServerResumeAttempt(target, 2, "runtime_hold"))).toMatchObject({ scheduledRestarts: 0, boundedHolds: 1 });
+    advance(8_000);
+    await reserveServerResumeAttempt(target, { scheduled: true });
+    expect(snapshot(await settleServerResumeAttempt(target, 3, "retryable_failure"))).toMatchObject({ scheduledRestarts: 0, attemptsUsed: 1 });
+  });
+
   it.each(["runtime_hold", "claim_busy"] as const)("bounded %s stops at 20 without consuming/refunding paid slots", async reason => {
     await initialize(); const before = paidJson();
     for (let n = 0; n < 20; n++) { await recordServerResumeHold(target, reason); advance(8_000); }

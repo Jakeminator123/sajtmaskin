@@ -15,7 +15,7 @@ import { existsSync } from "node:fs";
 
 import { config as loadEnvFile } from "dotenv";
 import { Pool } from "pg";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 
 import {
   checkDbEnvTarget,
@@ -138,6 +138,51 @@ describe.skipIf(!target.url)("schemalagd återupptagning mot riktig Postgres (F2
       });
     } finally {
       await repo.releaseVersionLease(versionId, lease!.runId);
+    }
+  });
+
+  it("schemalagda omstarter i starting: efter sex väljs och reserveras versionen inte av schemat, men byggaren kan", async () => {
+    const { versionId, scope, resumeTarget } = await seedVersion();
+    const realNow = Date.now.bind(Date);
+    let offset = 0;
+    const clock = vi.spyOn(Date, "now").mockImplementation(() => realNow() + offset);
+    const waits = [15, 30, 60, 120, 240].map(minutes => minutes * 60_000);
+    try {
+      for (let attemptId = 1; attemptId <= 6; attemptId++) {
+        expect(await repo.listServerPostcheckCandidates(2, deadline(), scope, { scheduled: true })).toEqual([scope]);
+        const lease = await repo.acquireVersionLease(versionId, "server_verify");
+        try {
+          expect(await budget.reserveServerResumeAttempt(resumeTarget(lease!.runId), { scheduled: true }))
+            .toMatchObject({ status: "resume_reserved", attemptId });
+          // The preview was prepared and started, then stayed in `starting`: a refunded hold.
+          expect(await budget.settleServerResumeAttempt(resumeTarget(lease!.runId), attemptId, "starting")).toMatchObject({
+            status: "resume_settled", snapshot: { attemptsUsed: 0, scheduledRestarts: attemptId } });
+        } finally {
+          await repo.releaseVersionLease(versionId, lease!.runId);
+        }
+        if (attemptId < 6) {
+          offset += 60_000;
+          expect(await repo.listServerPostcheckCandidates(2, deadline(), scope, { scheduled: true })).toEqual([]);
+          offset += waits[attemptId - 1];
+        }
+      }
+      offset += 24 * 60 * 60_000;
+      expect(await repo.listServerPostcheckCandidates(2, deadline(), scope, { scheduled: true })).toEqual([]);
+      // The customer's open builder tab still selects it (scoped, unscheduled). Selection
+      // skips any version under a live lease, so this runs before the lease below.
+      expect(await repo.listServerPostcheckCandidates(1, deadline(), scope)).toEqual([scope]);
+      const lease = await repo.acquireVersionLease(versionId, "server_verify");
+      try {
+        expect(await budget.reserveServerResumeAttempt(resumeTarget(lease!.runId), { scheduled: true })).toMatchObject({
+          status: "scheduled_restarts_exhausted", snapshot: { scheduledRestarts: 6, scheduledRestartGate: "exhausted" } });
+        // ...and its unscheduled reservation is not stopped by the scheduled cap.
+        expect(await budget.reserveServerResumeAttempt(resumeTarget(lease!.runId)))
+          .toMatchObject({ status: "resume_reserved", attemptId: 7 });
+      } finally {
+        await repo.releaseVersionLease(versionId, lease!.runId);
+      }
+    } finally {
+      clock.mockRestore();
     }
   });
 });

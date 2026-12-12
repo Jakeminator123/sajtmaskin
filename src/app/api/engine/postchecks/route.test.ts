@@ -124,6 +124,12 @@ describe("bounded run status (F24)", () => {
     expect(body.reasons).toEqual({ other: 1, newer_version: 1 });
     expect(JSON.parse(log.mock.calls[0][1] as string).executionId).toBeNull();
   });
+  it("marks its wakes as scheduled and counts the restart-cap stop under its fixed code", async () => {
+    run.mockReset().mockResolvedValue({ kind: "stop", reason: "resume_scheduled_restarts_exhausted", retryable: false });
+    const body = await (await GET(request())).json();
+    expect(run.mock.calls.map(([input]) => input.trigger)).toEqual(["schedule", "schedule"]);
+    expect(body.reasons).toEqual({ resume_scheduled_restarts_exhausted: 2 });
+  });
   it("caps the run at two versions even if selection returns more", async () => {
     run.mockReset().mockResolvedValue({ kind: "stop", reason: "lease_busy", retryable: true });
     select.mockResolvedValue([1, 2, 3, 4].map(n => ({ chatId: `c${n}`, versionId: `v${n}` })));
