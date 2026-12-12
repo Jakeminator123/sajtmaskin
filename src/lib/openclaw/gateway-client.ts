@@ -13,6 +13,13 @@ interface GatewayChatRequest {
   timeoutMs: number;
   signal?: AbortSignal;
   fastMode?: boolean;
+  /**
+   * Where the one unknown-agent retry goes, and what it adds to the body.
+   * Default: the strong `sajtagenten`. The voice track retries on
+   * `alina-init` with its conversation key, which is its behaviour from before
+   * the dynamic voice lane (2026-12-12).
+   */
+  fallback?: { route: OpenClawModelRoute; body?: Record<string, unknown> };
 }
 
 export interface OpenClawGatewayResult {
@@ -63,16 +70,18 @@ export async function postOpenClawChatCompletion(params: GatewayChatRequest): Pr
   if (!params.fastMode && params.route.agentId !== "alina-init" && params.route.lane !== "strong" && response.status === 400) {
     const detail = await response.clone().text().catch(() => "");
     if (isUnknownAgentResponse(detail, params.route)) {
+      const fallbackRoute = params.fallback?.route ?? OPENCLAW_STRONG_ROUTE;
       console.warn(
-        `[openclaw/gateway] lane=${params.route.lane} agent=${params.route.agentId} rule=${params.route.reason} fallback=strong reason=unknown_agent`,
+        `[openclaw/gateway] lane=${params.route.lane} agent=${params.route.agentId} rule=${params.route.reason} fallback=${fallbackRoute.lane} fallbackAgent=${fallbackRoute.agentId} reason=unknown_agent`,
       );
       const fallbackResponse = await send({
         ...params,
-        route: OPENCLAW_STRONG_ROUTE,
+        route: fallbackRoute,
+        body: { ...params.body, ...params.fallback?.body },
       });
       return {
         response: fallbackResponse,
-        route: OPENCLAW_STRONG_ROUTE,
+        route: fallbackRoute,
         fellBackToStrong: true,
       };
     }

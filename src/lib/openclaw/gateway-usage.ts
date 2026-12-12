@@ -171,6 +171,12 @@ export interface OpenClawChatTurn {
   versionId?: string | null;
   /** Alina's gateway conversation key (the hashed `user` field), when the turn sent one. */
   conversationId?: string | null;
+  /**
+   * A turn on the builder's voice track (`alinaVoice`), written as
+   * `meta.voice`. Since 2026-12-12 a voice turn can run on any lane, so the
+   * agent id alone no longer tells voice from text.
+   */
+  voice?: boolean;
   /** Set by the first record; later calls for the same turn are no-ops. */
   recorded?: boolean;
   /**
@@ -254,6 +260,7 @@ export function recordOpenClawChatTurn(
         ...(turn.projectId && { projectId: turn.projectId }),
         ...(turn.versionId && { versionId: turn.versionId }),
         ...(turn.conversationId && { conversationId: turn.conversationId }),
+        ...(turn.voice && { voice: true }),
         usageReported: Boolean(usage),
         // The gateway's own total, kept so the restored input can be checked.
         ...(gatewayTotal !== null && { gatewayTotalTokens: gatewayTotal }),
