@@ -65,6 +65,9 @@ const STATUS: Record<string, { label: string; tone: "ok" | "warn" | "error" | "o
   free_generation: { label: "Gratisgenerering", tone: "ok" },
   // STREAM_INTERRUPTED_UNBILLED_STATUS (`generation-billing.ts`, 2026-12-12).
   stream_interrupted_unbilled: { label: "Avbruten av oss · ej debiterad", tone: "warn" },
+  // QUALITY_GATE_REJECTED_UNBILLED_STATUS and VERIFICATION_FAILED_UNBILLED_STATUS (D04, 2026-12-12).
+  quality_gate_rejected_unbilled: { label: "Underkänd av kvalitetsgrinden · ej debiterad", tone: "warn" },
+  verification_failed_unbilled: { label: "Kontrollen föll av oss · ej debiterad", tone: "warn" },
   zero_cost: { label: "0-kostnad", tone: "off" },
   test: { label: "Testkonto", tone: "off" },
   anonymous_unbilled: { label: "Anonym · ej debiterad", tone: "error" },

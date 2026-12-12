@@ -3,6 +3,7 @@
  * response exists. The HTTP route and the postcheck chain are two projections
  * of it (`qualityGateHttpResponse` and `verificationOutcomeFromQualityGate`).
  */
+import type { QualityGateStopVerdict } from "@/lib/db/services/generation-billing";
 import type { VisualQAResult } from "../visual-qa";
 import type { QualityGateCheckResult } from "../preview-quality-gate";
 import type { Tier3ReadinessResult } from "../tier3-readiness";
@@ -58,6 +59,21 @@ export type QualityGateOutcome =
   | { kind: "integration_migration_required"; vmGatePassed: boolean };
 
 export type QualityGateOutcomeKind = QualityGateOutcome["kind"];
+
+/**
+ * D04: why the gate failed the version for good, for settlement; undefined
+ * for every outcome that leaves the row anything but `failed`. A failed
+ * gate whose failing checks are all tooling or configuration failures
+ * (`repairable: false`) is our fault, the same split the server-verify lane
+ * makes (`partitionServerVerifyFailures`). A blocked promotion is the
+ * finalize verifier's blocking findings on the code: a rejection.
+ */
+export function qualityGateStopVerdict(outcome: QualityGateOutcome): QualityGateStopVerdict | undefined {
+  if (outcome.kind === "promotion_blocked") return "rejected";
+  if (outcome.kind !== "failed") return undefined;
+  const failing = outcome.evidence.checks.filter((check) => !check.passed);
+  return failing.length > 0 && failing.every((check) => check.repairable === false) ? "our_fault" : "rejected";
+}
 
 function stopped(reason: string, retryable: boolean, vmGatePassed = false): VersionVerificationOutcome {
   return { kind: "stop", reason, retryable, vmGatePassed, promoted: false };

@@ -19,6 +19,8 @@
  *
  * Reverse direction ({@link crossCheckRoutesAgainstHrefs}): a planned route
  * with no matching navigation href is also a `non_blocking_quality_warning`.
+ * Without any nav source file the check reads every href in the project
+ * instead of staying silent (F14).
  */
 
 import type { CodeFile } from "@/lib/gen/parser";
@@ -363,6 +365,16 @@ export function crossCheckRoutesAgainstHrefs(
   return unlinked;
 }
 
-export function formatUnlinkedRouteMessage(route: UnlinkedPlannedRoute): string {
+/**
+ * `navFileFound: false` (F14): the project has no nav source file, so the
+ * route was checked against every href in the project and none reaches it.
+ */
+export function formatUnlinkedRouteMessage(
+  route: UnlinkedPlannedRoute,
+  options: { navFileFound?: boolean } = {},
+): string {
+  if (options.navFileFound === false) {
+    return `Planned route "${route.path}" is not linked from any href, and no navigation file (header, footer, menu) was found.`;
+  }
   return `Planned route "${route.path}" is not linked from any navigation href.`;
 }

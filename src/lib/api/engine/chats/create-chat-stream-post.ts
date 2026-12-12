@@ -442,7 +442,8 @@ export async function handleCreateChatStreamPost(req: Request): Promise<Response
           // Planläget räknas inte mot kampanjen, men ett kreditavslag i ett
           // kampanjprojekt ska visas som före H25. Bara för fältet i 402-svaret.
           campaignRefusalProjectId: metaPlanMode ? projectIdForChat : null,
-        });
+          // D04, point B: a new build order waits out the account's quality-gate build block.
+        }, { qualityGateBuildBlock: !metaPlanMode });
         if (!creditCheck.ok) {
           if (guidedOrder) {
             const latest = await readGuidedChatStart(projectIdForChat, guidedOrder.userId, guidedOrder.id);

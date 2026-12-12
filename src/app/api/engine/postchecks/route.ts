@@ -45,7 +45,7 @@ export async function GET(req: Request) {
     for (const candidate of candidates) {
       if (Date.now() >= deadlineEpochMs) break;
       // The chain claims the version under its own lease; a busy version stops as `lease_busy`.
-      const outcome = await runVersionPostchecks({ ...candidate, entry: "resume", deadlineEpochMs });
+      const outcome = await runVersionPostchecks({ ...candidate, entry: "resume", trigger: "schedule", deadlineEpochMs });
       const reason = outcomeReason(outcome);
       outcomes[outcome.kind] += 1;
       if (reason) reasons[reason] = (reasons[reason] ?? 0) + 1;

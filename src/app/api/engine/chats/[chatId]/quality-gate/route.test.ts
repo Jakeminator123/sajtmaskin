@@ -29,6 +29,7 @@ const buildServerVerifyQualityGateMeta = vi.hoisted(() => vi.fn());
 const compactVisualQAForQualityGateLog = vi.hoisted(() => vi.fn());
 const assertPromoteAllowed = vi.hoisted(() => vi.fn());
 const recordQualityGatePassedForCurrentContent = vi.hoisted(() => vi.fn());
+const settleGenerationBillingAfterVerification = vi.hoisted(() => vi.fn());
 const QualityGateUnavailableError = vi.hoisted(
   () =>
     class QualityGateUnavailableError extends Error {
@@ -63,6 +64,10 @@ vi.mock("@/lib/db/services/generation-telemetry", () => ({
 
 vi.mock("@/lib/db/services/version-errors", () => ({
   createEngineVersionErrorLogs,
+}));
+
+vi.mock("@/lib/db/services/generation-billing", () => ({
+  settleGenerationBillingAfterVerification,
 }));
 
 vi.mock("@/lib/db/client", () => ({
@@ -2167,5 +2172,92 @@ describe("POST quality-gate", () => {
     expect(promoteVersion).not.toHaveBeenCalled();
     expect(body.passed).toBe(false);
     expect(body.designAdvisory).toBeUndefined();
+  });
+
+  // D04: the route settles the version while it holds the lease, and passes
+  // on the gate's own verdict: `rejected` for a check the code failed,
+  // `our_fault` when only our tooling failed or our code crashed after the
+  // lane started. A gate that is not configured stops nothing.
+  describe("settlement after the gate (D04)", () => {
+    const send = () => POST(new Request("http://localhost/api/engine/chats/chat-1/quality-gate", {
+      method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ versionId: "ver-1" }),
+    }), { params: Promise.resolve({ chatId: "chat-1" }) });
+
+    beforeEach(() => {
+      getEngineVersionForChatByIdForRequest.mockResolvedValue({
+        chat: { id: "chat-1", project_id: null, orchestration_snapshot: null },
+        version: { id: "ver-1", lifecycle_stage: "design" },
+      });
+      buildExportableProject.mockImplementation(async (files) => files);
+      exportableToQualityGateFiles.mockReturnValue([{ name: "app/page.tsx", content: "x" }]);
+      buildServerVerifyQualityGateMeta.mockReturnValue({});
+    });
+
+    it("passes on a hard failure as the gate's rejection, before the lease is released", async () => {
+      isQualityGateConfigured.mockReset().mockReturnValue(true);
+      runQualityGateChecks.mockResolvedValue({
+        results: [{ check: "build", passed: false, exitCode: 1, output: "build error", durationMs: 40 }],
+        verifyLaneDurationMs: 40, firstFailureCheck: "build", jobStartedAt: null, jobFinishedAt: null,
+      });
+      qualityGateAllPassed.mockReturnValue(false);
+
+      expect((await send()).status).toBe(200);
+      expect(failVersionVerification).toHaveBeenCalled();
+      expect(settleGenerationBillingAfterVerification).toHaveBeenCalledExactlyOnceWith({
+        chatId: "chat-1", versionId: "ver-1", userId: "user-1",
+        quickVerificationTerminal: true, quickVerificationRevision: "rev-current", qualityGateVerdict: "rejected",
+      });
+      expect(settleGenerationBillingAfterVerification.mock.invocationCallOrder[0]).toBeLessThan(
+        releaseVersionLease.mock.invocationCallOrder[0]!);
+    });
+
+    it("passes on our fault when only tooling checks failed, never a rejection", async () => {
+      isQualityGateConfigured.mockReset().mockReturnValue(true);
+      runQualityGateChecks.mockResolvedValue({
+        results: [{ check: "build", passed: false, exitCode: 1, output: "npm ERR! registry", durationMs: 40,
+          repairable: false, failureKind: "tooling" }],
+        verifyLaneDurationMs: 40, firstFailureCheck: "build", jobStartedAt: null, jobFinishedAt: null,
+      });
+      qualityGateAllPassed.mockReturnValue(false);
+
+      expect((await send()).status).toBe(200);
+      expect(settleGenerationBillingAfterVerification).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining({ qualityGateVerdict: "our_fault" }));
+    });
+
+    it("settles a crash after the lane started as our fault, ordinary markers only, and still answers 503", async () => {
+      isQualityGateConfigured.mockReset().mockReturnValue(true);
+      runQualityGateChecks.mockRejectedValue(new Error("lane parser blew up"));
+
+      expect((await send()).status).toBe(503);
+      expect(failVersionVerification).toHaveBeenCalledWith("ver-1", "Automatic verification could not complete.", expect.anything());
+      expect(settleGenerationBillingAfterVerification).toHaveBeenCalledExactlyOnceWith({
+        chatId: "chat-1", versionId: "ver-1", userId: "user-1", qualityGateVerdict: "our_fault", ordinaryOnly: true,
+      });
+      expect(settleGenerationBillingAfterVerification.mock.invocationCallOrder[0]).toBeLessThan(
+        releaseVersionLease.mock.invocationCallOrder[0]!);
+    });
+
+    it("passes on no verdict when the gate is not configured", async () => {
+      isQualityGateConfigured.mockReset().mockReturnValueOnce(true).mockReturnValueOnce(false);
+
+      expect((await send()).status).toBe(501);
+      expect(settleGenerationBillingAfterVerification).toHaveBeenCalledOnce();
+      expect(settleGenerationBillingAfterVerification.mock.calls[0]![0]).not.toHaveProperty("qualityGateVerdict");
+    });
+
+    it("still answers the verdict when the settlement fails", async () => {
+      isQualityGateConfigured.mockReset().mockReturnValue(true);
+      runQualityGateChecks.mockResolvedValue({
+        results: [{ check: "build", passed: false, exitCode: 1, output: "build error", durationMs: 40 }],
+        verifyLaneDurationMs: 40, firstFailureCheck: "build", jobStartedAt: null, jobFinishedAt: null,
+      });
+      qualityGateAllPassed.mockReturnValue(false);
+      settleGenerationBillingAfterVerification.mockRejectedValueOnce(new Error("db down"));
+
+      const res = await send();
+      expect(res.status).toBe(200);
+      expect(await res.json()).toMatchObject({ passed: false });
+    });
   });
 });

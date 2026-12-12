@@ -764,6 +764,11 @@ export async function handleMessageStreamRequest(
           if (booking.kind === "refused") return attachSessionCookie(booking.response);
           if (booking.kind === "booked") waivedRepair = booking.repair;
         }
+        // Both are checked on the server: the post-build repair's identity and
+        // evidence returned 400/409 above unless they matched, and a booking
+        // exists only on a waived version's marker.
+        const serverVerifiedRepair = metaPromptSourceKind === "autofix" &&
+          (waivedRepair !== null || Boolean(postBuildRepairRevision && repairExecution));
         const creditContext = {
           modelId: resolvedModelId,
           thinking: resolvedThinking,
@@ -793,7 +798,12 @@ export async function handleMessageStreamRequest(
           // as on the manual repair route. Only that booking: a paid one, an
           // unbooked autofix and every other run keep the start requirement.
           ...(waivedRepair && !waivedRepair.paid && { startRequirementWaived: true }),
-        });
+          // D04, point B: a follow-up build waits out the account's quality-gate
+          // build block; the plan dialog and a repair the server verified never
+          // do (fynd F3 on #2210): a booking on a waived version, or a post-build
+          // repair whose evidence matched above. The client's autofix meta alone
+          // is no such repair.
+        }, { qualityGateBuildBlock: !metaPlanMode && !serverVerifiedRepair });
         if (!creditCheck.ok) {
           // Grinden ligger före prompt-loggen och före user-raden, så ett avslag
           // i plan-läget lämnade tidigare inget durabelt spår alls — en av de

@@ -70,27 +70,48 @@ export type ServerResumeHold = "starting" | "runtime_hold" | "claim_busy" | "sup
 export type ServerResumeOutcome = ServerResumeHold | "retryable_failure" | "completed" | "terminal";
 type ResumeAttempt = { attemptId: number; runId: string; filesRevision: string; reservedAt: number;
   /** Unknown (including crash/takeover) consumes a logical attempt. */
-  outcome: ServerResumeOutcome | "unknown"; settledAt?: number; settledFilesRevision?: string };
+  outcome: ServerResumeOutcome | "unknown"; settledAt?: number; settledFilesRevision?: string;
+  /** Reserved by the scheduled route (`trigger: "schedule"`); absent for builder wakes and older receipts. */
+  scheduled?: true };
 type ResumeState = { authority: "generated_postchecks_resume" | "import_postchecks_resume"; scopeId: string; originalCreatedAt: number;
   attempts: ResumeAttempt[]; boundedHolds: number; nextEligibleAt: number;
   terminal: "completed" | "policy_stop" | "expired" | "attempts_exhausted" | "holds_exhausted" | "version_closed" | null;
   lastHold?: { runId: string; filesRevision: string; reason: ServerResumeHold; observedAt: number } };
 type ResumeControl = ResumeState & { kind: "resume_control"; schema: 1; chatId: string; versionId: string };
+export type ScheduledRestartGate = "open" | "backoff" | "exhausted";
 export type ServerResumeControlSnapshot = ResumeState & { attemptsUsed: number; nextAttemptId: number;
-  disposition: "eligible" | "too_young" | "backoff" | "busy" | "terminal" };
+  disposition: "eligible" | "too_young" | "backoff" | "busy" | "terminal";
+  /** Scheduled attempts that did preparation/preview work and were refunded as `starting` or `superseded`. */
+  scheduledRestarts: number; scheduledRestartGate: ScheduledRestartGate };
 export type ServerResumeControlResult =
   | { status: "resume_control" | "resume_reserved" | "resume_settled" | "resume_held"; snapshot: ServerResumeControlSnapshot; attemptId?: number }
-  | { status: Denied | "not_eligible" | "terminal" | "resume_busy" | "ineligible"; snapshot?: ServerResumeControlSnapshot };
+  | { status: Denied | "not_eligible" | "terminal" | "resume_busy" | "ineligible" | "scheduled_restarts_exhausted"; snapshot?: ServerResumeControlSnapshot };
 const RESUME_MAX_ATTEMPTS = 3;
 const RESUME_MAX_HOLDS = 20;
 const RESUME_MAX_AGE_MS = 7 * 24 * 60 * 60_000;
 const RESUME_BACKOFF_MS = 8_000;
+/**
+ * Refunded outcomes (`starting`, `superseded`) do not consume an attempt, yet a
+ * reserved attempt has already run image preparation and a preview start. The
+ * scheduled route alone gets its own persistent cap and a doubling wait per
+ * version (15, 30, 60, 120, 240 min); builder wakes and generation are not counted.
+ */
+const RESUME_MAX_SCHEDULED_RESTARTS = 6;
+const SCHEDULED_RESTART_BACKOFF_MS = 15 * 60_000;
+const scheduledRestartOutcomes: readonly ServerResumeOutcome[] = ["starting", "superseded"];
 const resumeHolds: readonly ServerResumeHold[] = ["starting", "runtime_hold", "claim_busy", "superseded"];
 const resumeOutcomes: readonly ServerResumeOutcome[] = [...resumeHolds, "retryable_failure", "completed", "terminal"];
 const resumeKeys = new Set(["kind", "schema", "chatId", "versionId", "authority", "scopeId", "originalCreatedAt", "attempts", "boundedHolds", "nextEligibleAt", "terminal", "lastHold"]);
 const integer = (value: unknown): value is number => typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
 const resumeMinAge = (state: Pick<ResumeState, "authority">) => state.authority === "import_postchecks_resume" ? 90_000 : 5 * 60_000;
 const resumeUsed = (state: Pick<ResumeState, "attempts">) => state.attempts.filter(attempt => !resumeHolds.includes(attempt.outcome as ServerResumeHold)).length;
+function scheduledRestartGate(state: Pick<ResumeState, "attempts">, now: number): { restarts: number; gate: ScheduledRestartGate } {
+  const restarts = state.attempts.filter(attempt => attempt.scheduled === true && scheduledRestartOutcomes.includes(attempt.outcome as ServerResumeOutcome));
+  if (restarts.length >= RESUME_MAX_SCHEDULED_RESTARTS) return { restarts: restarts.length, gate: "exhausted" };
+  const last = restarts.at(-1)?.settledAt;
+  const wait = SCHEDULED_RESTART_BACKOFF_MS * 2 ** Math.max(0, restarts.length - 1);
+  return { restarts: restarts.length, gate: last !== undefined && now < last + wait ? "backoff" : "open" };
+}
 
 const digest = (parts: unknown[]) => createHash("sha256").update(JSON.stringify(parts)).digest("hex");
 const initId = (versionId: string) => `${RECEIPT_PREFIX}${digest([versionId, "init"])}`;
@@ -140,7 +161,8 @@ function validResumeReceipt(row: Receipt, target: ServerResumeTarget): row is Re
       !integer(m.boundedHolds) || m.boundedHolds > RESUME_MAX_HOLDS || !Array.isArray(m.attempts) ||
       ![null, "completed", "policy_stop", "expired", "attempts_exhausted", "holds_exhausted", "version_closed"].includes(m.terminal as null)) return false;
   const attemptsValid = m.attempts.every((a, index) => object(a) &&
-    Object.keys(a).every(key => ["attemptId", "runId", "filesRevision", "reservedAt", "outcome", "settledAt", "settledFilesRevision"].includes(key)) &&
+    Object.keys(a).every(key => ["attemptId", "runId", "filesRevision", "reservedAt", "outcome", "settledAt", "settledFilesRevision", "scheduled"].includes(key)) &&
+    (a.scheduled === undefined || a.scheduled === true) &&
     a.attemptId === index + 1 && text(a.runId) && text(a.filesRevision) && integer(a.reservedAt) && a.reservedAt >= Number(m.originalCreatedAt) + resumeMinAge(m as ResumeControl) && a.reservedAt < Number(m.originalCreatedAt) + RESUME_MAX_AGE_MS &&
     (a.outcome === "unknown" ? a.settledAt === undefined && a.settledFilesRevision === undefined
       : resumeOutcomes.includes(a.outcome as ServerResumeOutcome) && integer(a.settledAt) && a.settledAt >= a.reservedAt && a.settledAt < Number(m.originalCreatedAt) + RESUME_MAX_AGE_MS && text(a.settledFilesRevision)));
@@ -243,9 +265,9 @@ export async function recordServerRepairBudgetOutcome(target: ServerRepairBudget
 export async function readServerResumeControl(target: ServerResumeTarget): Promise<ServerResumeControlResult> {
   return transactResume(target, { kind: "read" });
 }
-/** Resume only: the initial generation/bootstrap is never a logical attempt. */
-export async function reserveServerResumeAttempt(target: ServerResumeTarget): Promise<ServerResumeControlResult> {
-  return transactResume(target, { kind: "reserve" });
+/** Resume only: the initial generation/bootstrap is never a logical attempt. `scheduled` marks the cron route's own wake. */
+export async function reserveServerResumeAttempt(target: ServerResumeTarget, options?: { scheduled?: boolean }): Promise<ServerResumeControlResult> {
+  return transactResume(target, { kind: "reserve", scheduled: options?.scheduled === true });
 }
 /** Only the original current holder may confirm/refund its own logical attempt. */
 export async function settleServerResumeAttempt(target: ServerResumeTarget, attemptId: number, outcome: ServerResumeOutcome, retryAfterMs = RESUME_BACKOFF_MS): Promise<ServerResumeControlResult> {
@@ -344,9 +366,11 @@ function resumeSnapshot(state: ResumeState, target: ServerResumeTarget, version:
   const disposition = terminal && !(ownActive && terminal === "attempts_exhausted") ? "terminal"
     : now < state.originalCreatedAt + resumeMinAge(state) ? "too_young"
     : ownActive ? "busy" : now < state.nextEligibleAt ? "backoff" : "eligible";
-  return { ...state, terminal, disposition, attemptsUsed: resumeUsed(state), nextAttemptId: state.attempts.length + 1 };
+  const scheduled = scheduledRestartGate(state, now);
+  return { ...state, terminal, disposition, attemptsUsed: resumeUsed(state), nextAttemptId: state.attempts.length + 1,
+    scheduledRestarts: scheduled.restarts, scheduledRestartGate: scheduled.gate };
 }
-type ResumeOperation = { kind: "read" | "reserve" | "complete" } | { kind: "hold"; reason: ServerResumeHold; retryAfterMs: number }
+type ResumeOperation = { kind: "read" | "complete" } | { kind: "reserve"; scheduled: boolean } | { kind: "hold"; reason: ServerResumeHold; retryAfterMs: number }
   | { kind: "settle"; attemptId: number; outcome: ServerResumeOutcome; retryAfterMs: number };
 function resumeStateFromRows(rows: Receipt[], target: ServerResumeTarget, version: BudgetVersion, imported: boolean): ResumeState | null {
   const originalCreatedAt = version.createdAt?.getTime();
@@ -415,8 +439,8 @@ export async function hasTerminalServerResumeFailure(database: Pick<BudgetTx, "s
     .from(engineVersionJobs).where(and(eq(engineVersionJobs.versionId, version.id), eq(engineVersionJobs.status, "running"))).for("share");
   return !job || job.live === false;
 }
-/** Selection hint only. The versions owner supplies DB rows; execution revalidates under lease. */
-export function isServerPostcheckResumeDue(version: BudgetVersion, rows: Receipt[], imported: boolean, now: number): boolean {
+/** Selection hint only. The versions owner supplies DB rows; execution revalidates under lease. `scheduled` adds the cron-only restart gate. */
+export function isServerPostcheckResumeDue(version: BudgetVersion, rows: Receipt[], imported: boolean, now: number, scheduled = false): boolean {
   if (version.lifecycleStage !== "design" || (version.editKind !== null && version.editKind !== "imported_repo") ||
       !text(version.filesRevision) || typeof imported !== "boolean") return false;
   const target = { chatId: version.chatId, versionId: version.id, filesRevision: version.filesRevision, runId: "" };
@@ -425,7 +449,9 @@ export function isServerPostcheckResumeDue(version: BudgetVersion, rows: Receipt
     (!paid.init.startPolicy.preview.canStartPreview || paid.init.startPolicy.preview.hasBuildBreakingFindings);
   if (!imported && savedPreviewBlocks) return false;
   const state = resumeStateFromRows(rows, target, version, imported);
-  return !!state && resumeSnapshot(state, target, version, now).disposition === "eligible";
+  if (!state) return false;
+  const snapshot = resumeSnapshot(state, target, version, now);
+  return snapshot.disposition === "eligible" && (!scheduled || snapshot.scheduledRestartGate === "open");
 }
 async function transactResume(target: ServerResumeTarget, operation: ResumeOperation): Promise<ServerResumeControlResult> {
   if (!dbConfigured) return { status: "unavailable" };
@@ -478,8 +504,12 @@ async function transactResume(target: ServerResumeTarget, operation: ResumeOpera
             state.lastHold.reason === operation.reason && current.disposition === "backoff") return { status: "resume_held", snapshot: current };
         if (current.disposition !== "eligible") return { status: current.disposition === "terminal" ? "terminal" : current.disposition === "busy" ? "resume_busy" : "not_eligible", snapshot: current };
         if (operation.kind === "reserve") {
+          if (operation.scheduled && current.scheduledRestartGate !== "open") {
+            return { status: current.scheduledRestartGate === "exhausted" ? "scheduled_restarts_exhausted" : "not_eligible", snapshot: current };
+          }
           attemptId = current.nextAttemptId;
-          state.attempts.push({ attemptId, runId: target.runId, filesRevision: target.filesRevision, reservedAt: now, outcome: "unknown" });
+          state.attempts.push({ attemptId, runId: target.runId, filesRevision: target.filesRevision, reservedAt: now, outcome: "unknown",
+            ...(operation.scheduled && { scheduled: true as const }) });
           status = "resume_reserved";
         } else status = "resume_held";
       }

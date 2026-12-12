@@ -18,11 +18,21 @@
  *  - `{ label, href }` (site-/marketing-headers): the `navItems` array is
  *    FILTERED — internal page links whose route is not in the plan are
  *    removed; in-page anchors (`#pricing`), `mailto:`/`tel:`, external URLs
- *    and template hrefs are never touched, and no links are added.
- *    Anchor-only headers (landing-page, saas-landing) therefore stay
- *    untouched.
+ *    and template hrefs are never touched.
  *  - grouped `footerLinks = { Col: [{ label, href }] }` (ecommerce footer):
  *    same FILTER as the header form, per column. Empty columns are dropped.
+ *
+ * F14 (ägarbeslut 2026-12-12, «beställda publika informationssidor ska vara
+ * nåbara»): after the filter, a planned public information page that has its
+ * page file but no link in any nav source file (header, footer, menu) gets
+ * one item appended to the menu array of the first `navSurface` file that
+ * another file imports (`appendMenuItems` lists the known forms). Only
+ * top-level static routes count; dynamic and nested detail routes and
+ * technical pages (thank-you, legal, auth, cart, admin) are left to their
+ * own intended paths. An item with the same text already in the menu (an
+ * anchor such as `Om oss → /#om`) is not doubled. A menu in an unknown form
+ * is left as it is and the preflight warning stands. A page is never
+ * removed, and the footer form never gets items added.
  *
  * Follow-up freeze: never rewrite when `isFollowUp` is true. A user who
  * deleted a nav link in a previous round must not get it written back.
@@ -33,7 +43,17 @@
 
 import type { CodeFile } from "@/lib/gen/parser";
 import { listNavSurfaces, type ScaffoldManifest } from "@/lib/gen/scaffolds/types";
-import { normalizeRoutePath, type RoutePlan } from "@/lib/gen/route-plan";
+import {
+  extractAppRoutePathsFromFilePaths,
+  normalizeRoutePath,
+  type RoutePlan,
+} from "@/lib/gen/route-plan";
+import { swedishRouteName } from "@/lib/gen/route-plan/swedish-route-names";
+import {
+  crossCheckRoutesAgainstHrefs,
+  extractHrefsFromFiles,
+  isNavSourceFile,
+} from "@/lib/gen/verify/href-route-cross-check";
 
 const FALLBACK_ICON = "LayoutDashboard";
 
@@ -83,7 +103,374 @@ export function syncNavItemsFromRoutePlan(params: {
     changedPaths.push(file.path);
     return { ...file, content: next };
   });
-  return { files: nextFiles, changedPaths };
+  return linkUnlinkedPlannedPages(nextFiles, changedPaths, routePlan, surfaces);
+}
+
+/**
+ * Technical pages are reached through a form, a footer notice, a login flow
+ * or the shop, never as a main menu item (F14). Two lists:
+ *
+ *  - parts that may sit inside a compound, so `/allmanna-villkor`,
+ *    `/dataskyddspolicy` and `/orderbekraftelse` count as well as `/villkor`;
+ *  - words that must be whole hyphen-separated words of the slug, because
+ *    they also start ordinary words: `/mitt-konto` is technical, but
+ *    `/kontor`, `/om-kontoret`, `/administration`, `/kassasystem`,
+ *    `/profilklader`, `/registervard` and `/research` are not.
+ */
+const TECHNICAL_COMPOUND_PARTS: readonly string[] = [
+  "bekraftelse", "bekräftelse", "confirmation",
+  "villkor", "policy", "integritet", "privacy", "dataskydd", "personuppgift",
+  "logga-in", "logga-ut", "losenord", "lösenord", "password",
+  "unsubscribe", "avregistrera", "avsluta-prenumeration",
+  "varukorg", "checkout", "installningar", "inställningar",
+];
+const TECHNICAL_WHOLE_WORDS: readonly string[] = [
+  "tack", "thanks", "thank-you", "404", "not-found", "500", "error",
+  "terms", "cookie", "cookies", "gdpr", "legal",
+  "login", "logout", "signin", "sign-in", "signout", "sign-out", "signup", "sign-up",
+  "registrera", "register", "konto", "account", "min-sida", "mina-sidor",
+  "profil", "profile", "admin", "dashboard", "settings",
+  "cart", "kassa", "sok", "sök", "search",
+];
+
+function isTechnicalSegment(segment: string): boolean {
+  const lower = segment.toLowerCase();
+  const padded = `-${lower}-`;
+  return (
+    TECHNICAL_COMPOUND_PARTS.some((part) => lower.includes(part)) ||
+    TECHNICAL_WHOLE_WORDS.some((word) => padded.includes(`-${word}-`))
+  );
+}
+
+/** F14: a top-level static page a visitor should reach from the menu. */
+export function isPublicInformationRoute(path: string): boolean {
+  const normalized = normalizeRoutePath(path);
+  if (normalized === "/" || normalized.includes("[")) return false;
+  const segments = normalized.split("/").filter(Boolean);
+  if (segments.length !== 1) return false;
+  if (segments[0]!.startsWith("_") || segments[0]!.startsWith("(")) return false;
+  return !isTechnicalSegment(segments[0]!);
+}
+
+/**
+ * Menu text for an added link: the plan's name in Swedish (common English
+ * route names translated, `swedishRouteName`), else a readable text from the
+ * slug (`om-oss` → «Om oss»). Never a raw slug with slashes.
+ */
+export function menuLabelForRoute(path: string, name: string): string {
+  const trimmed = name.trim();
+  if (trimmed && !trimmed.includes("/")) return swedishRouteName(trimmed);
+  const slug = normalizeRoutePath(path).split("/").filter(Boolean).pop() ?? "";
+  const words = slug.replace(/[-_]+/g, " ").trim();
+  return words ? words.charAt(0).toUpperCase() + words.slice(1) : "Sida";
+}
+
+function normalizeMenuText(value: string): string {
+  return value.trim().replace(/\s+/g, " ").toLocaleLowerCase("sv-SE");
+}
+
+function linkUnlinkedPlannedPages(
+  files: CodeFile[],
+  changedPaths: string[],
+  routePlan: RoutePlan,
+  surfaces: readonly string[],
+): SyncNavFromRoutePlanResult {
+  const actualRoutes = new Set(
+    extractAppRoutePathsFromFilePaths(files.map((file) => file.path.replace(/\\/g, "/"))).map(
+      (path) => normalizeRoutePath(path),
+    ),
+  );
+  const navHrefs = extractHrefsFromFiles(files).filter((href) => isNavSourceFile(href.file));
+  const seen = new Set<string>();
+  const candidates: Array<{ path: string; label: string }> = [];
+  for (const route of routePlan.routes) {
+    const path = normalizeRoutePath(route.path);
+    if (seen.has(path)) continue;
+    seen.add(path);
+    // A link without its page file would be a dead link: never add one.
+    if (!isPublicInformationRoute(path) || !actualRoutes.has(path)) continue;
+    candidates.push({ path, label: menuLabelForRoute(path, route.name) });
+  }
+  if (candidates.length === 0) return { files, changedPaths };
+  const unlinked = new Set(
+    crossCheckRoutesAgainstHrefs(
+      candidates.map((route) => route.path),
+      navHrefs,
+    ).map((route) => route.path),
+  );
+  const additions = candidates.filter((route) => unlinked.has(route.path));
+  if (additions.length === 0) return { files, changedPaths };
+
+  // The first surface in manifest order that the site renders and whose menu
+  // array has a known form takes the links. A scaffold header the model
+  // replaced with its own file is not imported anywhere: writing there would
+  // hide the preflight warning while the visible header still lacks the link.
+  for (const surface of surfaces) {
+    const index = files.findIndex((file) => isNavSurfacePath(file.path, [surface]));
+    if (index === -1) continue;
+    const target = files[index]!;
+    const importers = filesImporting(target.path, files);
+    if (importers.length === 0) continue;
+    const next = appendMenuItems(
+      target.content,
+      additions,
+      importers.map((file) => file.content ?? ""),
+    );
+    if (!next) continue;
+    const nextFiles = files.slice();
+    nextFiles[index] = { ...target, content: next };
+    const nextChanged = changedPaths.includes(target.path)
+      ? changedPaths
+      : [...changedPaths, target.path];
+    return { files: nextFiles, changedPaths: nextChanged };
+  }
+  return { files, changedPaths };
+}
+
+/**
+ * The other files that import `path` (alias, relative or bare module path).
+ * Matched on the file name only (a known limit: two files with the same
+ * name in different folders are not told apart).
+ */
+function filesImporting(path: string, files: readonly CodeFile[]): CodeFile[] {
+  const normalized = path.replace(/\\/g, "/");
+  const moduleBase = normalized.replace(/\.(?:[cm]?[jt]sx?)$/, "").split("/").pop();
+  if (!moduleBase) return [];
+  const escaped = moduleBase.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const importRe = new RegExp(
+    `(?:\\bfrom\\s*|\\bimport\\s*\\(\\s*|\\bimport\\s+)["'][^"']*\\/${escaped}(?:\\.(?:[cm]?[jt]sx?))?["']`,
+  );
+  return files.filter(
+    (file) => file.path.replace(/\\/g, "/") !== normalized && importRe.test(file.content ?? ""),
+  );
+}
+
+/**
+ * One menu item in a known form: exactly a text field (`label`, `name` or
+ * `title`) and `href`, both plain string literals, in either order.
+ */
+interface MenuItem {
+  textKey: "label" | "name" | "title";
+  text: string;
+  href: string;
+  /** `textKey` first in the source (`{ label, href }`) or `href` first. */
+  textFirst: boolean;
+  quote: string;
+}
+
+const MENU_ARRAY_HEAD_RE =
+  /(?:^|\n)([ \t]*)(?:export\s+)?(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*(?::\s*([^=\n]+))?=\s*\[/g;
+// Groups: 1 key, 2 quote, 3 value, 4 key, 5 quote, 6 value. Plain string
+// literals only; a template literal or an expression is an unknown form.
+const MENU_ITEM_RE =
+  /^\{\s*(label|name|title|href)\s*:\s*(["'])((?:\\.|(?!\2)[^\\\n])*)\2\s*,\s*(label|name|title|href)\s*:\s*(["'])((?:\\.|(?!\5)[^\\\n])*)\5\s*,?\s*\}$/;
+
+function parseMenuItem(raw: string): MenuItem | null {
+  const match = MENU_ITEM_RE.exec(raw.trim());
+  if (!match) return null;
+  const [, keyA, quote, valueA, keyB, , valueB] = match;
+  if (keyA === keyB) return null;
+  if (keyA === "href") {
+    if (keyB === "href") return null;
+    return { textKey: keyB as MenuItem["textKey"], text: valueB!, href: valueA!, textFirst: false, quote: quote! };
+  }
+  if (keyB !== "href") return null;
+  return { textKey: keyA as MenuItem["textKey"], text: valueA!, href: valueB!, textFirst: true, quote: quote! };
+}
+
+/** Splits an array body into top-level `{ … }` items; null on anything else. */
+function splitObjectItems(body: string): string[] | null {
+  const items: string[] = [];
+  let cursor = 0;
+  const skip = (): void => {
+    while (cursor < body.length && /[\s,]/.test(body[cursor]!)) cursor += 1;
+  };
+  skip();
+  while (cursor < body.length) {
+    if (body[cursor] !== "{") return null;
+    const extracted = extractBalanced(body, cursor, "{", "}");
+    if (!extracted) return null;
+    items.push(body.slice(cursor, extracted.end + 1));
+    cursor = extracted.end + 1;
+    skip();
+  }
+  return items;
+}
+
+const NOT_A_MENU_NAME_RE = /social|share|follow|lang|locale/i;
+
+function isInternalMenuHref(href: string): boolean {
+  const trimmed = href.trim();
+  return trimmed.startsWith("#") || (trimmed.startsWith("/") && !trimmed.startsWith("//"));
+}
+
+/**
+ * Any `typeof <name>` in the header or a file that imports it. Strict on
+ * purpose: even a prop typed `(typeof links)[number]["href"]` can reach a
+ * `switch` with a `never` check or index a fixed table, and a new href then
+ * fails the customer's type check. Better no link than a type error.
+ */
+function hasTypeofUse(name: string, contents: readonly string[]): boolean {
+  const use = new RegExp(`\\btypeof\\s+${name.replace(/\$/g, "\\$")}\\b`);
+  return contents.some((text) => use.test(text));
+}
+
+/**
+ * The type after `]` in `] as const satisfies <type>;` or `] satisfies
+ * <type>;`, read to the first `;` or line end outside brackets. Null when
+ * there is no `satisfies`; an unreadable type returns the raw rest, which
+ * `isWideMenuType` then refuses.
+ */
+function readSatisfiesType(content: string, from: number): string | null {
+  const head = /^\s*(?:as\s+const\b\s*)?satisfies\s+/.exec(content.slice(from));
+  if (!head) return null;
+  const start = from + head[0].length;
+  let depth = 0;
+  for (let i = start; i < content.length; i += 1) {
+    const ch = content[i]!;
+    if (ch === "<" || ch === "{" || ch === "[" || ch === "(") depth += 1;
+    else if (ch === ">" || ch === "}" || ch === "]" || ch === ")") depth -= 1;
+    else if (depth <= 0 && (ch === ";" || ch === "\n")) return content.slice(start, i).trim();
+  }
+  return content.slice(start).trim();
+}
+
+/**
+ * The array's declared type (annotation or `satisfies`) takes a new item
+ * only when its element type says `href: string` and `<textKey>: string`
+ * outright, inline or in a `type`/`interface` of the same file. A literal
+ * union (`href: "/" | "/besok"`), an alias of one or anything unread is a
+ * no.
+ */
+function isWideMenuType(typeText: string, textKey: string, content: string): boolean {
+  let element = typeText.trim().replace(/;$/, "").trim();
+  element = element.replace(/^readonly\s+/, "");
+  const generic = /^(?:Readonly)?Array\s*<([\s\S]*)>$/.exec(element);
+  if (generic) element = generic[1]!.trim();
+  else if (element.endsWith("[]")) element = element.slice(0, -2).trim();
+  else return false;
+  let body: string | null = null;
+  if (element.startsWith("{")) {
+    body = element;
+  } else if (/^[A-Za-z_$][\w$]*$/.test(element)) {
+    const escaped = element.replace(/\$/g, "\\$");
+    const decl = new RegExp(
+      `(?:\\btype\\s+${escaped}\\s*=\\s*|\\binterface\\s+${escaped}\\s*)\\{`,
+    ).exec(content);
+    if (decl) {
+      const open = decl.index + decl[0].length - 1;
+      const extracted = extractBalanced(content, open, "{", "}");
+      if (extracted) body = `{${extracted.body}}`;
+    }
+  }
+  if (!body) return false;
+  const isString = (key: string): boolean =>
+    new RegExp(`(?:^|[{;,\\s])${key}\\??\\s*:\\s*string\\s*(?:[;,}\\n]|$)`).test(body!);
+  return isString("href") && isString(textKey);
+}
+
+/**
+ * F14: appends menu items to the one array the header renders as its menu.
+ * Known forms: any array name used as `<name>.map(` in the file, items of
+ * exactly `{ label|name|title, href }` with string literals, optionally
+ * followed by `as const` or `satisfies …`, or a type annotation. The array
+ * must hold at least one internal link (`/…` or `#…`) and not be named like
+ * a social or language list. Types are strict: any `typeof <name>` in the
+ * header or an importing file, or a declared type without an outright
+ * `href: string`, leaves the array alone (`hasTypeofUse`,
+ * `isWideMenuType`). The text of a route that
+ * already has an item with the same text (an anchor such as `Om oss → /#om`)
+ * is not added again. Any other form returns null and leaves the file as it
+ * is.
+ */
+function appendMenuItems(
+  content: string,
+  additions: Array<{ path: string; label: string }>,
+  /** Contents of the other files that import this one (their `typeof` uses count too). */
+  importerContents: readonly string[] = [],
+): string | null {
+  type Candidate = {
+    name: string;
+    open: number;
+    end: number;
+    indent: string;
+    items: MenuItem[];
+    rawItems: string[];
+    /** Annotation and/or `satisfies` type of the array, as written. */
+    declaredTypes: string[];
+  };
+  const candidates: Candidate[] = [];
+  const head = new RegExp(MENU_ARRAY_HEAD_RE.source, "g");
+  let match: RegExpExecArray | null;
+  while ((match = head.exec(content)) !== null) {
+    const name = match[2]!;
+    const open = match.index + match[0].length - 1;
+    if (!new RegExp(`\\b${name.replace(/\$/g, "\\$")}\\s*\\.\\s*map\\s*\\(`).test(content)) continue;
+    const extracted = extractArrayBody(content, open);
+    if (!extracted) continue;
+    const rawItems = splitObjectItems(extracted.body);
+    if (!rawItems || rawItems.length === 0) continue;
+    const items = rawItems.map(parseMenuItem);
+    if (items.some((item) => item === null)) continue;
+    const parsed = items as MenuItem[];
+    const first = parsed[0]!;
+    if (parsed.some((item) => item.textKey !== first.textKey || item.textFirst !== first.textFirst)) continue;
+    const annotation = match[3]?.trim() || null;
+    const satisfiesType = readSatisfiesType(content, extracted.end + 1);
+    candidates.push({
+      name,
+      open,
+      end: extracted.end,
+      indent: match[1] ?? "",
+      items: parsed,
+      rawItems,
+      declaredTypes: [annotation, satisfiesType].filter((type): type is string => Boolean(type)),
+    });
+  }
+  // Exactly one menu array, or nothing: two candidates means we cannot tell
+  // the menu from, say, a social-links list.
+  if (candidates.length !== 1) return null;
+  const menu = candidates[0]!;
+  // A list of social links or languages is not the site menu, even when it
+  // is the only array: it has no internal link, or its name says so.
+  if (NOT_A_MENU_NAME_RE.test(menu.name)) return null;
+  if (!menu.items.some((item) => isInternalMenuHref(item.href))) return null;
+  // Types: no `typeof <name>` anywhere, and a declared element type must say
+  // `href: string` outright. A plain `as const` with no `typeof` is fine:
+  // its literal types are never used.
+  if (hasTypeofUse(menu.name, [content, ...importerContents])) return null;
+  if (menu.declaredTypes.some((type) => !isWideMenuType(type, menu.items[0]!.textKey, content))) return null;
+  const existingTexts = new Set(menu.items.map((item) => normalizeMenuText(item.text)));
+  const toAdd = additions.filter((route) => {
+    const key = normalizeMenuText(route.label);
+    if (existingTexts.has(key)) return false;
+    existingTexts.add(key);
+    return true;
+  });
+  if (toAdd.length === 0) return null;
+
+  const first: Pick<MenuItem, "textKey" | "textFirst" | "quote"> =
+    menu.items[0] ?? { textKey: "label", textFirst: true, quote: '"' };
+  const q = first.quote;
+  const esc = (value: string): string =>
+    q === '"' ? escapeJsDoubleQuoted(value) : value.replace(/\\/g, "\\\\").replace(/'/g, "\\'").replace(/\r?\n/g, "\\n");
+  const render = (route: { path: string; label: string }): string => {
+    const text = `${first.textKey}: ${q}${esc(route.label)}${q}`;
+    const href = `href: ${q}${esc(route.path)}${q}`;
+    return `{ ${first.textFirst ? `${text}, ${href}` : `${href}, ${text}`} }`;
+  };
+  // Indent of the existing items, from the line of the first one.
+  const body = content.slice(menu.open + 1, menu.end);
+  const itemIndent = /\n([ \t]*)\{/.exec(body)?.[1] ?? `${menu.indent}  `;
+  const kept = body.replace(/\s*$/, "");
+  const separator = kept.trim() === "" || kept.endsWith(",") ? "" : ",";
+  const added = toAdd.map((route) => `\n${itemIndent}${render(route)},`).join("");
+  const closing = body.slice(kept.length);
+  return (
+    content.slice(0, menu.open + 1) +
+    kept + separator + added + (closing.includes("\n") ? closing : `\n${menu.indent}`) +
+    content.slice(menu.end)
+  );
 }
 
 function isNavSurfacePath(path: string, surfaces: readonly string[]): boolean {
@@ -126,8 +513,8 @@ function rewriteNavItems(content: string, routePlan: RoutePlan): string | null {
 
   // Header form ({ label, href }): FILTER only. Drop internal page links
   // whose route the plan does not include; keep anchors, mailto:/tel:,
-  // external URLs, template hrefs and planned routes verbatim. Adding links
-  // stays the LLM's job — the plan only guarantees no dead targets.
+  // external URLs, template hrefs and planned routes verbatim. Missing links
+  // to planned public pages are added afterwards (`linkUnlinkedPlannedPages`).
   const planned = new Set(
     routePlan.routes.map((route) => normalizeRoutePath(route.path)),
   );
