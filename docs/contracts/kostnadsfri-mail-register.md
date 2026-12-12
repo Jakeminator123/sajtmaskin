@@ -221,20 +221,23 @@ utan ordlistor och utan textmatchning, och ingen del får två sektioner
 (`src/lib/kostnadsfri/draft-floor.ts`). Varje sektion ur skissen behåller
 skissens rubrik ordagrant, i alla teman och i fotomallarna. Underlaget räknar
 upp kubens delar som kunden lämnat urkryssade, och bygget lägger inte till dem,
-inte heller som nya sektioner. Bygget lägger till minst två nya sektioner som
-varken finns i skissen eller är en vald del, och fler när det behövs för minst
-sju sektioner med öppningen inräknad (samordnarens beslut 2026-12-10). En ny
-sektion fungerar utan företagsfakta; en sektion som mest vore platshållare
-räknas inte. Bygget har minst två interaktiva delar utöver kontaktformuläret,
-och startsidan bär minst 400 ord.
-Varje sektion får rubrik, inledning och en egen komponent med verklig
-uppbyggnad, och varje dels instruktion säger vilken. Djupet kommer från
+inte heller som nya sektioner. Kundens bekräftade delar och funktioner styr
+omfånget, inget antal (dokument 05 §3C, granskarbeslut 2026-12-12 på Jakobs
+uttryckliga delegation, antaget av Jakob samma dag): underlaget kräver inget
+antal sektioner, nya sektioner, interaktiva komponenter eller ord. Skissens
+riktning står kvar, varje sektion får relevant innehåll och den komponent som
+dess instruktion säger, varje beställd funktion ska fungera och djupet är
+proportionerligt mot verksamheten och valen, så att sajten blir tydligt mer
+utarbetad än skissen men ingen kopia av den. En sektion utöver listan läggs
+bara till när kundens val eller verksamheten motiverar den, och aldrig som
+utfyllnad (`FIRST_BUILD_DEPTH_RULES`, `EXTRA_SECTION_RULE`). Djupet kommer från
 uppbyggnad och funktion, aldrig från påhittade uppgifter: reglerna mot
 påhittade fakta står kvar ordagrant, och en saknad uppgift blir en tydligt
 märkt platshållare eller text som är sann utan företagsuppgifter. Första
-bygget i kampanjen får en egen filyta, cirka 20 filer med en komponentfil per
+bygget i kampanjen får ett eget mjukt tak på 20 filer med en komponentfil per
 sektion (`CAMPAIGN_FIRST_BUILD_SURFACE_FILES`, `parsedMeta.campaignFirstBuild`
-som bara fasen sätter); alla andra byggen, uppföljningar och reparationer har
+som bara fasen sätter). Taket är inget mål: filerna följer de sektioner och
+funktioner som behövs. Alla andra byggen, uppföljningar och reparationer har
 dagens filyta.
 
 Skissens öppning leder första bygget (FOTO, ägarbeslut och samordnarbeslut

@@ -307,10 +307,10 @@ export function renderGenerationProfileBlock(buildSpec: BuildSpec | null | undef
 
 /**
  * The campaign's first build (SKISSGOLV, ägarbeslut 2026-12-10): the start page
- * carries the draft's sections, the chosen parts and at least two new sections
- * (seven sections at least, SKISSGOLV2), each with a component
- * of its own, so the surface is larger than a simple website's 8 to 12 files.
- * Measured in the SKISSGOLV runs; every other build keeps its budget.
+ * carries the draft's sections and the chosen parts, each with a component file
+ * of its own, so its ceiling is higher than a simple website's 8 to 12 files.
+ * A soft ceiling, never a target (dokument 05 §3C, 2026-12-12): the files follow
+ * the confirmed sections and functions. Every other build keeps its budget.
  */
 export const CAMPAIGN_FIRST_BUILD_SURFACE_FILES = 20;
 
@@ -327,7 +327,7 @@ export function renderFileSurfaceBudgetBlock(params: {
     return [
       "## File Surface Budget",
       "",
-      `- **Generated surface budget:** aim for <= ${CAMPAIGN_FIRST_BUILD_SURFACE_FILES} app-surface files for this generation (${routeCount} route${routeCount === 1 ? "" : "s"}, scaffold: ${scaffoldId ?? "none"}). The start page carries many deep sections.`,
+      `- **Generated surface budget:** aim for <= ${CAMPAIGN_FIRST_BUILD_SURFACE_FILES} app-surface files for this generation (${routeCount} route${routeCount === 1 ? "" : "s"}, scaffold: ${scaffoldId ?? "none"}). This is a ceiling, not a target: write only the files the listed sections and the ordered functions need.`,
       "- Write each section of the start page as its own component file under `components/`, and let the page file only import and order them; add shared pieces where sections repeat them.",
       "- Do not emit scaffold-owned files, placeholder API routes, icons, config files, or duplicated theme/layout files unless explicitly required by the user.",
       "- `finalProjectFiles` may be higher after scaffold/finalize materialization.",

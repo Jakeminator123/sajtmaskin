@@ -461,11 +461,14 @@ describe("renderFileSurfaceBudgetBlock", () => {
       .toEqual(before(8, 1));
   });
 
-  it("gives the campaign's first build a larger surface, one component file per section", () => {
+  it("gives the campaign's first build a higher ceiling, never a target, one component file per section", () => {
     const block = renderFileSurfaceBudgetBlock({ buildSpec: spec("website"), routeCount: 1, scaffoldId: "landing-page", campaignFirstBuild: true });
     expect(CAMPAIGN_FIRST_BUILD_SURFACE_FILES).toBe(20);
     expect(block[0]).toBe("## File Surface Budget");
     expect(block.join("\n")).toContain("aim for <= 20 app-surface files for this generation (1 route, scaffold: landing-page).");
+    // Dokument 05 §3C: 20 is a soft ceiling; the files follow the confirmed sections and functions.
+    expect(block.join("\n")).toContain("This is a ceiling, not a target: write only the files the listed sections and the ordered functions need.");
+    expect(block.join("\n")).not.toContain("many deep sections");
     // B2b put most sections inline in the page file (SKISSGOLV): the rule names the file.
     expect(block.join("\n")).toContain("Write each section of the start page as its own component file under `components/`, and let the page file only import and order them");
     expect(block.join("\n")).not.toContain("3-5 focused components");

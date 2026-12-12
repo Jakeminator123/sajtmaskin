@@ -81,7 +81,7 @@ export const DYNAMIC_SECTIONS: readonly DynamicSectionEntry[] = [
   {
     id: "file-surface-budget", match: /^file surface budget$/i, label: "File Surface Budget",
     drivers: ["scaffold", "ruttplan", "variant", "läge"], editable: ["kod"],
-    note: "Hur många filer modellen får skriva; kampanjens första bygge från mejllänken får en egen, större yta (campaignFirstBuild). Raderna om variantbyte (variantChangeRequested, variantChangedAfterBrief) saknar egen rubrik och hamnar sist här.",
+    note: "Hur många filer modellen får skriva; kampanjens första bygge från mejllänken får ett eget, högre tak, inget mål (campaignFirstBuild). Raderna om variantbyte (variantChangeRequested, variantChangedAfterBrief) saknar egen rubrik och hamnar sist här.",
     source: { file: "src/lib/gen/system-prompt/sections/session-contracts.ts", symbol: "renderFileSurfaceBudgetBlock" },
   },
   {
