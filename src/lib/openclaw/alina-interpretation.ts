@@ -140,7 +140,8 @@ export interface AlinaTurnSignals {
   voiceFactsEligible?: boolean;
   /**
    * Röstspåret: samma spårregel som i chat-routen (`resolveAlinaVoiceRoute`,
-   * ägarbeslut 2026-12-12), med turens kod, uppslag och bilaga.
+   * ägarbeslut 2026-12-12), med turens kod, uppslag och bilaga. Problem är
+   * här bara öppna fynd; småprat kräver ord och räknas aldrig.
    */
   voiceTurn?: { fullCode: boolean; lookup: boolean; attachment: boolean };
 }
@@ -169,7 +170,10 @@ export function alinaContextModelWithoutWords(signals: AlinaTurnSignals): AlinaC
     hasAttachment: signals.hasAttachment,
     hasOpenFindings: signals.hasOpenFindings,
   });
-  const lane = (signals.voiceTurn ? resolveAlinaVoiceRoute(chatRoute, signals.voiceTurn) : chatRoute).lane;
+  // Utan ord känns varken problemord eller småprat igen: bara öppna fynd.
+  const lane = (signals.voiceTurn
+    ? resolveAlinaVoiceRoute(chatRoute, { ...signals.voiceTurn, problem: signals.hasOpenFindings, smallTalk: false })
+    : chatRoute).lane;
   return {
     lane,
     codeContext,

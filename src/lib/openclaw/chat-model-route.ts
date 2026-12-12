@@ -36,7 +36,9 @@ import {
   type OpenClawCodeContextMode,
 } from "./chat-context-policy";
 import {
+  ALINA_INIT_ROUTE,
   OPENCLAW_GUEST_ROUTE,
+  resolveAlinaVoiceRoute,
   resolveOpenClawModelRoute,
   type OpenClawModelRoute,
   type OpenClawTurnNeed,
@@ -49,6 +51,44 @@ const BUG_HUNT = uWordRegex(
     "broken|crash(?:es|ed)?|not working|does(?:n['’]t| not) work|error|exception|stack ?trace",
   "iu",
 );
+
+/**
+ * Symtom på ett problem som {@link BUG_HUNT} och granskningstermerna inte
+ * fångar: tom eller vit sida, något som inte gör något, saknas, misslyckas,
+ * hänger sig, en HTTP-felkod, ett felnamn ur koden, en lagningsbön. Används
+ * i dag bara av röstspåret ({@link isOpenClawProblemTurn}, ägarbeslut
+ * 2026-12-12); att även textchattens spårval läser den är ett eget beslut.
+ * Ord för ord från granskningens klassningsprov på #2220.
+ */
+const SYMPTOM = uWordRegex(
+    "(?:är|blir|visas|syns)\\s+(?:\\p{L}+\\s+)?(?:helt\\s+|bara\\s+)?(?:tom|tomt|tomma|vit|vitt|blank|blankt)|" +
+    "helt\\s+(?:tom|tomt|tomma|vit|vitt|blank|blankt)|" +
+    "(?:gör|händer|hände|skickar|skickade|visar|svarar)\\s+(?:inte|inget|ingenting)|" +
+    "saknas|saknades|försvunnit|försvann|" +
+    "misslyckades|misslyckas|misslyckats|misslyckad|misslyckat|" +
+    "hänger\\s+sig|hängde\\s+sig|hängt\\s+sig|" +
+    "laga|lagar|fixa|fixar|" +
+    "ser\\s+(?:\\p{L}+\\s+)?(?:konstig|konstigt|konstiga|knasig|knasigt|knasiga|fel)\\s+ut|" +
+    "problem|problemet|problemen|" +
+    "[45]\\d\\d|\\p{L}*error|\\p{L}*exception",
+  "iu",
+);
+
+/**
+ * Röstspåret (ägarbeslut 2026-12-12): en fråga om ett problem eller kod. Samma
+ * granskningstermer och buggjaktsord som textchattens turtyp, plus
+ * {@link SYMPTOM}. Ren funktion utan modellanrop.
+ */
+export function isOpenClawProblemTurn(rawText: string): boolean {
+  const text = rawText.trim();
+  if (!text) return false;
+  return (
+    decideOpenClawRoutingIntent({ messages: [{ role: "user", content: text }] }) === "review" ||
+    BUG_HUNT.test(text) ||
+    SYMPTOM.test(text) ||
+    CODE_TO_ANALYZE.test(text)
+  );
+}
 
 /**
  * Inklistrad kod: kodstaket, JSX/HTML-taggar eller typiska kodrader. Inte
@@ -291,4 +331,45 @@ export function resolveOpenClawChatModelRoute(input: {
     canAct: input.canAct || input.armedAutonomy,
     turnNeed: decideOpenClawTurnNeed(input),
   });
+}
+
+/** Röstspåret: högst så många ord räknas som kort vardagligt tal. */
+export const ALINA_VOICE_SMALL_TALK_MAX_WORDS = 8;
+
+/**
+ * Röstspåret (ägarbeslut 2026-12-12): hälsning, småprat eller en kort
+ * bekräftelse. Kort ({@link ALINA_VOICE_SMALL_TALK_MAX_WORDS} ord), en vanlig
+ * tur (`simple`), inget problem och ingen fråga utom en hälsning («Hur mår
+ * du?»). En fråga om sajten är aldrig småprat.
+ */
+export function isAlinaVoiceSmallTalk(input: Parameters<typeof decideOpenClawTurnNeed>[0]): boolean {
+  const text = latestOpenClawCustomerTurn(input.messages).trim();
+  if (!text || isOpenClawProblemTurn(text)) return false;
+  if (text.split(/\s+/u).length > ALINA_VOICE_SMALL_TALK_MAX_WORDS) return false;
+  if (decideOpenClawTurnNeed(input) !== "simple") return false;
+  const greeting = decideOpenClawRoutingIntent({ messages: [{ role: "user", content: text }] }) === "greeting";
+  return greeting || !/[?？]/u.test(text);
+}
+
+/**
+ * Röstspårets hela regel för en tur (ägarbeslut 2026-12-12). Textchattens
+ * spår ({@link resolveOpenClawChatModelRoute}) är golvet; röstspecifikt är
+ * bara att problem går till `alina-init` och att småprat får gå snabbt
+ * (`resolveAlinaVoiceRoute`). Flaggan av ger `alina-init` för alla röstturer,
+ * även en utloggad i lokal dev.
+ */
+export function resolveAlinaVoiceChatRoute(
+  input: Parameters<typeof resolveOpenClawChatModelRoute>[0] & {
+    load: { fullCode: boolean; lookup: boolean; attachment: boolean };
+    /** Öppna fynd för den ägarverifierade versionen (`[BUGGFYND]`). */
+    hasOpenFindings?: boolean;
+  },
+): OpenClawModelRoute {
+  if (!input.enabled) return { ...ALINA_INIT_ROUTE, reason: "routing_disabled" };
+  const chatRoute = resolveOpenClawChatModelRoute(input);
+  if (input.guest) return chatRoute;
+  const smallTalk = isAlinaVoiceSmallTalk(input);
+  const problem = isOpenClawProblemTurn(latestOpenClawCustomerTurn(input.messages)) ||
+    (input.hasOpenFindings === true && !smallTalk);
+  return resolveAlinaVoiceRoute(chatRoute, { ...input.load, problem, smallTalk });
 }

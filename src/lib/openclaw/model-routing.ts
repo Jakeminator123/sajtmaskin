@@ -105,31 +105,40 @@ export function openClawRouteAllowsFast(
   return route.lane === "fast" || (route.lane === "balanced" && FAST_BALANCED_REASONS.has(route.reason));
 }
 
+const LANE_RANK: Readonly<Record<OpenClawModelLane, number>> = { fast: 0, balanced: 1, strong: 2 };
+
 /**
- * Röstspåret i byggaren (`alinaVoice`). Ägarbeslut 2026-12-12: tunga frågor om
- * problem och kod får den dyra modellen, vardagligt tal ska gå snabbt. Turen
- * klassas med samma regel som textchatten (`resolveOpenClawChatModelRoute`):
+ * Röstspåret i byggaren (`alinaVoice`). Ägarbeslut 2026-12-12: frågor om
+ * problem och kod får den dyra modellen, vardagligt tal ska gå snabbt.
+ * `chatRoute` är textchattens spår för samma tur och är golvet: rösten hamnar
+ * aldrig lägre, utom småprat. I den ordningen:
  *
- * - starka spåret går till Alinas egen profil `alina-init`, som har
- *   byggvägledningen och samtalsminnet;
- * - en tur som Fast-regeln räknar som fråga eller småprat
- *   (`openClawRouteAllowsFast`: snabbspåret, eller mellanspåret med bara
- *   filmanifestet, utan kod, uppslag eller bilaga) går till snabbspåret;
- * - övrigt (kod i kontexten, uppslag) stannar på mellanspåret.
+ * 1. textchattens starka spår, eller ett problem (problemord eller öppna fynd,
+ *    `turn.problem`): Alinas egen profil `alina-init`, som har
+ *    byggvägledningen och samtalsminnet;
+ * 2. småprat (hälsning, kort bekräftelse, `turn.smallTalk`) utan kod,
+ *    uppslag eller bilaga (`openClawRouteAllowsFast`): snabbspåret;
+ * 3. allt annat: textchattens spår, men minst mellanspåret, så en fråga som
+ *    inte är småprat aldrig går snabbt.
  *
- * Personan och talformatet kommer från appens systemprompt i varje tur, så
- * Alina låter likadant på alla spår. Routingflaggan av ger starka spåret, alltså
- * `alina-init` som förut.
+ * Klassningen (`turn.problem`, `turn.smallTalk`) görs i
+ * `resolveAlinaVoiceChatRoute`. Personan och talformatet kommer från appens
+ * systemprompt i varje tur, så Alina låter likadant på alla spår.
  */
 export function resolveAlinaVoiceRoute(
   chatRoute: OpenClawModelRoute,
-  turn: { fullCode: boolean; lookup: boolean; attachment: boolean },
+  turn: { fullCode: boolean; lookup: boolean; attachment: boolean; problem: boolean; smallTalk: boolean },
 ): OpenClawModelRoute {
   if (chatRoute.lane === "strong") return { ...ALINA_INIT_ROUTE, reason: chatRoute.reason };
-  if (chatRoute.lane === "balanced" && openClawRouteAllowsFast(chatRoute, turn)) {
-    return route("fast", "voice_short_turn");
-  }
+  if (turn.problem) return { ...ALINA_INIT_ROUTE, reason: "voice_problem" };
+  if (turn.smallTalk && openClawRouteAllowsFast(chatRoute, turn)) return route("fast", "voice_small_talk");
+  if (LANE_RANK[chatRoute.lane] < LANE_RANK.balanced) return route("balanced", "voice_not_small_talk");
   return chatRoute;
+}
+
+/** Spårens ordning, lägst först (för röstspårets golv och dess test). */
+export function openClawLaneRank(lane: OpenClawModelLane): number {
+  return LANE_RANK[lane];
 }
 
 let warnedUnknownRoutingFlag = false;

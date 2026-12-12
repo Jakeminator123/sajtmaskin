@@ -1252,6 +1252,7 @@ describe("voice track lane per turn (2026-12-12)", () => {
     mocks.admin.mockResolvedValue({ ok: true, user: { id: "owner-1", name: "Eva" } });
     mocks.lookupChat.mockResolvedValue({ id: "chat-1", project_id: "p1" });
     mocks.lookupProject.mockResolvedValue({ name: "Kunduppdrag" });
+    mocks.config.modelRoutingEnabled = true;
     // The gateway answers on the route it was given.
     mocks.gateway.mockImplementation(async (params: { route: unknown }) => ({
       response: new Response('data: {"choices":[{"delta":{"content":"Hej"}}]}\n\n'),
@@ -1259,9 +1260,13 @@ describe("voice track lane per turn (2026-12-12)", () => {
     }));
   });
   afterEach(() => {
+    mocks.config.modelRoutingEnabled = false;
     mocks.studio.mockReset();
     mocks.admin.mockReset();
     mocks.gateway.mockReset();
+    // A queued route from a red test must not leak into the next one.
+    mocks.modelRoute.mockReset();
+    mocks.modelRoute.mockImplementation(() => ({ lane: "primary", model: "test" }));
   });
 
   async function voiceTurn(content: string, extra: Record<string, unknown> = {}) {
@@ -1282,7 +1287,7 @@ describe("voice track lane per turn (2026-12-12)", () => {
     expect(sent.fastMode).toBe(false);
     expect(response.headers.get("x-alina-lane")).toBe("fast");
     expect(JSON.stringify(sent.body.messages)).toContain("[ALINA-TAL]");
-    expect(meta).toMatchObject({ voice: true, lane: "fast", agentId: "sajtagenten-fast", routeReason: "greeting" });
+    expect(meta).toMatchObject({ voice: true, lane: "fast", agentId: "sajtagenten-fast", routeReason: "voice_small_talk" });
     expect(meta).not.toHaveProperty("conversationId");
   });
 
@@ -1295,11 +1300,11 @@ describe("voice track lane per turn (2026-12-12)", () => {
     expect(meta).toMatchObject({ voice: true, lane: "strong", agentId: "alina-init", conversationId: sent.body.user });
   });
 
-  it("moves a short question with only the file list to the fast lane, and keeps the whole code on balanced", async () => {
+  it("moves small talk with only the file list to the fast lane, and keeps the whole code on balanced", async () => {
     mocks.modelRoute.mockReturnValueOnce(BALANCED);
     mocks.buildContext.mockResolvedValueOnce({ content: "Byggarkontext", codeContextMode: "manifest" });
     const short = await voiceTurn("Tack, vad bra!");
-    expect(short.sent.route).toMatchObject({ lane: "fast", agentId: "sajtagenten-fast", reason: "voice_short_turn" });
+    expect(short.sent.route).toMatchObject({ lane: "fast", agentId: "sajtagenten-fast", reason: "voice_small_talk" });
 
     mocks.gateway.mockClear();
     vi.mocked(recordLlmUsage).mockClear();
@@ -1326,10 +1331,53 @@ describe("voice track lane per turn (2026-12-12)", () => {
       response: new Response('data: {"choices":[{"delta":{"content":"Hej"}}]}\n\n'),
       route: params.fallback.route,
     }));
-    const { sent, meta } = await voiceTurn("Hej!");
+    const { response, sent, meta } = await voiceTurn("Hej!");
     expect(sent.fallback.route).toMatchObject({ agentId: "alina-init" });
+    // The header names the lane that answers, so the client shows its wait cue.
+    expect(response.headers.get("x-alina-lane")).toBe("strong");
     expect(sent.fallback.body.user).toMatch(/^alina-[a-f0-9]{64}$/);
     expect(meta).toMatchObject({ voice: true, lane: "strong", agentId: "alina-init", conversationId: sent.fallback.body.user });
+  });
+
+  // Granskningen av #2220: en fråga om ett problem går till alina-init även
+  // när textchatten ger mellanspåret, och öppna fynd gör detsamma.
+  it.each(["Varför är sidan tom?", "Knappen gör ingenting", "Varför får jag 404?"])(
+    "sends the problem question «%s» to alina-init",
+    async (content) => {
+      mocks.modelRoute.mockReturnValueOnce(BALANCED);
+      const { sent, response } = await voiceTurn(content);
+      expect(sent.route).toMatchObject({ agentId: "alina-init", reason: "voice_problem" });
+      expect(sent.body.user).toMatch(/^alina-[a-f0-9]{64}$/);
+      expect(response.headers.get("x-alina-lane")).toBe("strong");
+    },
+  );
+
+  it("sends an ordinary question to alina-init while the version has open findings, but not small talk", async () => {
+    vi.mocked(buildOpenClawReviewContext).mockResolvedValue({ findings: "[BUGGFYND] build failed" } as never);
+    mocks.latestVersion.mockResolvedValue({
+      chat: { id: "chat-1", project_id: "p1" },
+      version: { id: "v1", files_revision: "rev-1", chat_id: "chat-1", version_number: 1, files_json: "[]" },
+    });
+    try {
+      mocks.modelRoute.mockReturnValueOnce(BALANCED);
+      const question = await voiceTurn("Vad tycker du om färgerna?");
+      expect(question.sent.route).toMatchObject({ agentId: "alina-init", reason: "voice_problem" });
+
+      mocks.gateway.mockClear();
+      vi.mocked(recordLlmUsage).mockClear();
+      mocks.modelRoute.mockReturnValueOnce(BALANCED);
+      const thanks = await voiceTurn("Tack!");
+      expect(thanks.sent.route).toMatchObject({ agentId: "sajtagenten-fast", reason: "voice_small_talk" });
+    } finally {
+      vi.mocked(buildOpenClawReviewContext).mockReset();
+      mocks.latestVersion.mockResolvedValue(null);
+    }
+  });
+
+  it("keeps every voice turn on alina-init while routing is off", async () => {
+    mocks.config.modelRoutingEnabled = false;
+    const { sent } = await voiceTurn("Hej!");
+    expect(sent.route).toMatchObject({ agentId: "alina-init", reason: "routing_disabled" });
   });
 
   it("never sends a voice turn on paid Fast", async () => {

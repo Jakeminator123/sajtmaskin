@@ -2,13 +2,17 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { decideOpenClawCodeContextMode } from "./chat-context-policy";
-import { resolveOpenClawChatModelRoute } from "./chat-model-route";
+import {
+  ALINA_VOICE_SMALL_TALK_MAX_WORDS,
+  resolveAlinaVoiceChatRoute,
+  resolveOpenClawChatModelRoute,
+} from "./chat-model-route";
 import {
   ALINA_INIT_ROUTE,
   OPENCLAW_LANE_PRICE_MODELS,
   openClawRouteAllowsFast,
   resetOpenClawModelRoutingFlagWarning,
-  resolveAlinaVoiceRoute,
+  openClawLaneRank,
   resolveOpenClawModelRoute,
   resolveOpenClawModelRoutingFlag,
 } from "./model-routing";
@@ -168,60 +172,119 @@ describe("openClawRouteAllowsFast (alternativ B, 2026-12-10)", () => {
   });
 });
 
-// Ägarbeslut 2026-12-12: röstspåret på dyr modell bara för tunga frågor om
-// problem och kod; vardagligt tal går snabbt. Samma klassning som textchatten.
-describe("resolveAlinaVoiceRoute (röstspåret, 2026-12-12)", () => {
+// Ägarbeslut 2026-12-12: röstspåret på dyr modell för frågor om problem och
+// kod; vardagligt tal går snabbt. Fraserna är granskningens klassningsprov på
+// #2220, i en chatt med version (bara filmanifestet).
+describe("resolveAlinaVoiceChatRoute (röstspåret, 2026-12-12)", () => {
   const short = { fullCode: false, lookup: false, attachment: false };
-  const voiceRoute = (content: string, options: { enabled?: boolean; chatId?: string; canAct?: boolean } = {}) => {
+  const turn = (content: string, options: { enabled?: boolean; canAct?: boolean; guest?: boolean; hasOpenFindings?: boolean } = {}) => {
     const messages = [{ role: "user" as const, content }];
     const codeContextMode = decideOpenClawCodeContextMode({
-      messages, page: "builder", chatId: options.chatId ?? "chat_1", navigate: true,
+      messages, page: "builder", chatId: "chat_1", navigate: true,
     });
-    const chatRoute = resolveOpenClawChatModelRoute({
-      enabled: options.enabled ?? true, guest: false, messages, codeContextMode, canAct: options.canAct,
-    });
-    return resolveAlinaVoiceRoute(chatRoute, short);
+    const input = {
+      enabled: options.enabled ?? true, guest: options.guest ?? false, messages, codeContextMode, canAct: options.canAct,
+    };
+    return {
+      text: resolveOpenClawChatModelRoute(input),
+      voice: resolveAlinaVoiceChatRoute({ ...input, load: short, hasOpenFindings: options.hasOpenFindings }),
+    };
   };
 
-  it.each([
-    ["Hej!", "fast", "sajtagenten-fast"],
-    ["Tack, vad bra!", "fast", "sajtagenten-fast"],
-    ["Okej, låter bra", "fast", "sajtagenten-fast"],
-    ["Vad kostar en egen domän?", "fast", "sajtagenten-fast"],
-    ["Sidan kraschar när jag öppnar menyn, varför?", "strong", "alina-init"],
-    ["Felsök kontaktformuläret", "strong", "alina-init"],
-    ["Läs koden och säg vad som är fel", "strong", "alina-init"],
-    ["```tsx\nexport default function Page() {}\n```", "strong", "alina-init"],
-  ])("«%s» → %s (%s)", (content, lane, agentId) => {
-    expect(voiceRoute(content)).toMatchObject({ lane, agentId });
+  const PROBLEMS = [
+    "Varför kraschar sidan?",
+    "Varför är sidan tom?",
+    "Sidan är helt vit",
+    "Det blir fel när jag klickar på knappen",
+    "Jag får ett felmeddelande",
+    "Formuläret skickar ingenting",
+    "Knappen gör ingenting",
+    "Menyn hänger sig",
+    "Bilden saknas på startsidan",
+    "Varför ser mobilversionen konstig ut?",
+    "Kan du fixa det?",
+    "Kan du laga det?",
+    "Laga felet",
+    "Rätta felet i sidfoten",
+    "Vad är problemet?",
+    "Det funkar inte",
+    "Det fungerar inte längre",
+    "Bygget misslyckades",
+    "Vad betyder TypeError: cannot read properties of undefined?",
+    "Varför får jag 404?",
+    "Hur fixar jag buggen?",
+  ];
+  const SMALL_TALK = ["Hej!", "Hej Alina!", "Hur mår du?", "Tack, vad bra!", "Okej, låter bra", "Ja, kör", "Snyggt!"];
+  const OTHER = [
+    "Byt rubriken till Välkommen",
+    "Gör bakgrunden blå",
+    "Lägg till en kontaktsida",
+    "Vad tycker du om färgerna?",
+    "Vad kostar en egen domän?",
+    "Kan du berätta lite mer om hur jag får fler kunder att hitta till min nya sajt via sökmotorer",
+  ];
+
+  it.each(PROBLEMS.flatMap((content) => [[content, false], [content, true]] as const))(
+    "a problem question goes to alina-init: «%s» (powers %s)",
+    (content, canAct) => {
+      expect(turn(content, { canAct }).voice).toMatchObject({ lane: "strong", agentId: "alina-init" });
+    },
+  );
+
+  it.each(SMALL_TALK)("small talk goes fast: «%s»", (content) => {
+    expect(turn(content).voice).toMatchObject({ lane: "fast", agentId: "sajtagenten-fast" });
+  });
+
+  // Invariant: utom småprat hamnar rösten aldrig lägre än textchatten.
+  it.each([...PROBLEMS, ...OTHER].flatMap((content) => [[content, false], [content, true]] as const))(
+    "never below the text chat's lane: «%s» (powers %s)",
+    (content, canAct) => {
+      const { text, voice } = turn(content, { canAct });
+      expect(openClawLaneRank(voice.lane)).toBeGreaterThanOrEqual(openClawLaneRank(text.lane));
+      expect(voice.lane).not.toBe("fast");
+    },
+  );
+
+  it("keeps a long question without a problem word off the fast lane, also in a chat without a version", () => {
+    const content = OTHER.at(-1)!;
+    const messages = [{ role: "user" as const, content }];
+    const input = { enabled: true, guest: false, messages, codeContextMode: "none" as const };
+    expect(resolveOpenClawChatModelRoute(input).lane).toBe("fast");
+    expect(resolveAlinaVoiceChatRoute({ ...input, load: short })).toMatchObject({ lane: "balanced", reason: "voice_not_small_talk" });
   });
 
   it("sends a change order to alina-init when an edit power is on", () => {
-    expect(voiceRoute("Byt rubriken till Välkommen", { canAct: true }).agentId).toBe("alina-init");
+    expect(turn("Byt rubriken till Välkommen", { canAct: true }).voice.agentId).toBe("alina-init");
   });
 
-  it("keeps a turn with code, a lookup or an attachment on the balanced lane", () => {
-    const messages = [{ role: "user" as const, content: "Vad kostar en egen domän?" }];
-    const chatRoute = resolveOpenClawChatModelRoute({
-      enabled: true, guest: false, messages, codeContextMode: "manifest",
+  it("sends a non-small-talk turn to alina-init when the version has open findings", () => {
+    expect(turn("Vad tycker du om färgerna?", { hasOpenFindings: true }).voice).toMatchObject({
+      agentId: "alina-init", reason: "voice_problem",
     });
-    expect(chatRoute.lane).toBe("balanced");
-    for (const turn of [
-      { ...short, fullCode: true },
-      { ...short, lookup: true },
-      { ...short, attachment: true },
-    ]) {
-      expect(resolveAlinaVoiceRoute(chatRoute, turn)).toMatchObject({ lane: "balanced", agentId: "sajtagenten-balanced" });
+    expect(turn("Tack, vad bra!", { hasOpenFindings: true }).voice.agentId).toBe("sajtagenten-fast");
+  });
+
+  it("keeps small talk with code, a lookup or an attachment off the fast lane", () => {
+    const messages = [{ role: "user" as const, content: "Tack, vad bra!" }];
+    const input = { enabled: true, guest: false, messages, codeContextMode: "manifest" as const };
+    for (const load of [{ ...short, fullCode: true }, { ...short, lookup: true }, { ...short, attachment: true }]) {
+      expect(resolveAlinaVoiceChatRoute({ ...input, load })).toMatchObject({ lane: "balanced", agentId: "sajtagenten-balanced" });
     }
   });
 
-  it("keeps every voice turn on alina-init while routing is off, as before", () => {
-    expect(voiceRoute("Hej!", { enabled: false })).toMatchObject({ lane: "strong", agentId: "alina-init" });
-    expect(voiceRoute("Tack!", { enabled: false })).toEqual({ ...ALINA_INIT_ROUTE, reason: "routing_disabled" });
+  it("keeps every voice turn on alina-init while routing is off, signed out too", () => {
+    expect(turn("Hej!", { enabled: false }).voice).toEqual({ ...ALINA_INIT_ROUTE, reason: "routing_disabled" });
+    expect(turn("Hej!", { enabled: false, guest: true }).voice).toEqual({ ...ALINA_INIT_ROUTE, reason: "routing_disabled" });
   });
 
-  it("names the rule in the strong route's reason", () => {
-    expect(voiceRoute("Felsök kontaktformuläret").reason).toBe("review");
-    expect(voiceRoute("Tack, vad bra!").reason).toBe("voice_short_turn");
+  it("names the rule in the reason", () => {
+    expect(turn("Felsök kontaktformuläret").voice.reason).toBe("review");
+    expect(turn("Varför är sidan tom?").voice.reason).toBe("voice_problem");
+    expect(turn("Tack, vad bra!").voice.reason).toBe("voice_small_talk");
+  });
+
+  it("caps small talk at the word limit", () => {
+    const long = Array.from({ length: ALINA_VOICE_SMALL_TALK_MAX_WORDS + 1 }, () => "bra").join(" ");
+    expect(turn(long).voice.lane).not.toBe("fast");
   });
 });

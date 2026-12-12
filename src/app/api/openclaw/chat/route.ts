@@ -32,7 +32,7 @@ import {
 import { KOSTNADSFRI_DRAFT_EDIT_KIND } from "@/lib/kostnadsfri/draft-version";
 import { isUnclaimedCampaignAccount } from "@/lib/kostnadsfri/campaign-account";
 import { compactOpenClawReadHistory } from "@/lib/openclaw/read-files";
-import { resolveOpenClawChatModelRoute } from "@/lib/openclaw/chat-model-route";
+import { resolveAlinaVoiceChatRoute, resolveOpenClawChatModelRoute } from "@/lib/openclaw/chat-model-route";
 import { buildOpenClawReviewContext } from "@/lib/openclaw/review-context";
 import { buildOpenClawPreviewLogBlock } from "@/lib/openclaw/preview-log-context";
 import { postOpenClawChatCompletion } from "@/lib/openclaw/gateway-client";
@@ -53,7 +53,7 @@ import type { getCurrentUser } from "@/lib/auth/auth";
 import { getSessionIdFromRequest } from "@/lib/auth/session";
 import { extractBriefSummaryFromSnapshot } from "@/lib/gen/orchestration-snapshot";
 import { buildSuggestedPagesContext, routePathsFromFilesJson } from "@/lib/openclaw/suggested-pages-context";
-import { ALINA_INIT_ROUTE, openClawRouteAllowsFast, resolveAlinaVoiceRoute } from "@/lib/openclaw/model-routing";
+import { ALINA_INIT_ROUTE, openClawRouteAllowsFast } from "@/lib/openclaw/model-routing";
 import {
   limitOpenClawGuestMessages,
   validateOpenClawChatMessages,
@@ -770,7 +770,7 @@ export async function POST(req: NextRequest) {
 
     // H23 (owner decision 2026-12-07): the strong lane for turns that will
     // probably change the site or need a deep look, not for powers alone.
-    const chatRoute = resolveOpenClawChatModelRoute({
+    const chatRouteInput = {
       enabled: OPENCLAW.modelRoutingEnabled,
       guest,
       messages: clientMessages,
@@ -781,17 +781,24 @@ export async function POST(req: NextRequest) {
       buildConsent: body.buildConsent === true,
       repairOnly: body.repairOnly === true,
       hasAttachment: Boolean(carriedImages),
-    });
+    };
     const turnLoad = {
       fullCode: fullCode !== null,
       lookup: hasOpenClawLookupSinceCustomerTurn(clientMessages),
       attachment: Boolean(carriedImages),
     };
-    // Voice track (owner decision 2026-12-12): heavy questions about problems
-    // and code on `alina-init`, everyday talk on the light lanes.
-    // The version's declared tables (voice facts) count as code in the context.
+    // Voice track (owner decision 2026-12-12): questions about problems and
+    // code on `alina-init`, small talk on the fast lane, never below the text
+    // chat's lane otherwise. The version's declared tables (voice facts) count
+    // as code in the context.
     const voiceLoad = { ...turnLoad, fullCode: turnLoad.fullCode || contextSignals?.voiceFacts?.keyword === true };
-    const modelRoute = labVoice ? resolveAlinaVoiceRoute(chatRoute, voiceLoad) : chatRoute;
+    const modelRoute = labVoice
+      ? resolveAlinaVoiceChatRoute({
+          ...chatRouteInput,
+          load: voiceLoad,
+          hasOpenFindings: contextSignals?.hasOpenFindings === true,
+        })
+      : resolveOpenClawChatModelRoute(chatRouteInput);
     // Only `alina-init` keeps the voice conversation on the gateway (its `user`
     // key); the light lanes run without one, like the text chat.
     const conversationKey = modelRoute.agentId === ALINA_INIT_ROUTE.agentId ? scopedUser : undefined;
@@ -898,6 +905,13 @@ export async function POST(req: NextRequest) {
       });
 
       if (labVoice && !fastMode) {
+        // A light lane can fall back to `alina-init` before the stream starts
+        // (`fallback` above). Wait for the gateway's headers on that lane so
+        // `X-Alina-Lane` names the lane that answers and the client shows its
+        // wait cue for the strong one. A failure or stop is handled below.
+        const headerLane = modelRoute.agentId === ALINA_INIT_ROUTE.agentId
+          ? modelRoute.lane
+          : (await dispatched.catch(() => null))?.route.lane ?? modelRoute.lane;
         // Send the route decision before the gateway has produced its first token.
         const encoder = new TextEncoder();
         let reader: ReadableStreamDefaultReader<Uint8Array> | undefined;
@@ -955,7 +969,7 @@ export async function POST(req: NextRequest) {
         });
         return new Response(stream, { headers: {
           "Content-Type": "text/event-stream", "Cache-Control": "no-store",
-          "X-Alina-Lane": modelRoute.lane,
+          "X-Alina-Lane": headerLane,
           ...versionHeaders,
         } });
       }
