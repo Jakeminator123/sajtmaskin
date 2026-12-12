@@ -166,8 +166,11 @@ export async function createLlmUsageRecord(record: CreateLlmUsageRecord): Promis
  * versionens debitering (`buildGenerationQuote`), och chatten är gratis för
  * kunden. Därför efterstämplas de aldrig, inte heller på den gamla vägen utan
  * `claimKey` som annars tar varje ostämplad rad i chatten.
+ *
+ * Samma sak gäller shadow-anropen (fas `shadow`, F30): Sajtmaskins egen
+ * mätning, journalförd som egenkostnad och aldrig kunddebiterbar.
  */
-const notAlinaTurn = sql`${llmUsage.phase} <> 'openclaw'`;
+const neverVersionedRow = sql`${llmUsage.phase} NOT IN ('openclaw', 'shadow')`;
 
 /**
  * Stämpla `chat_id` på sessionens rader som saknar det.
@@ -199,7 +202,7 @@ export async function attachChatToUnassignedLlmUsage(
       and(
         eq(llmUsage.session_id, sessionId),
         sql`${llmUsage.chat_id} IS NULL`,
-        notAlinaTurn,
+        neverVersionedRow,
         gt(llmUsage.created_at, sql`now() - (${String(maxAgeMinutes)} || ' minutes')::interval`),
         ...(claimKey ? [sql`${llmUsage.meta} ->> 'claimKey' = ${claimKey}`] : []),
       ),
@@ -246,7 +249,7 @@ export async function attachVersionToUnassignedLlmUsage(
       and(
         eq(llmUsage.chat_id, chatId),
         sql`${llmUsage.version_id} IS NULL`,
-        notAlinaTurn,
+        neverVersionedRow,
         ...(claimKey ? [sql`${llmUsage.meta} ->> 'claimKey' = ${claimKey}`] : []),
         gt(llmUsage.created_at, sql`now() - (${String(maxAgeMinutes)} || ' minutes')::interval`),
         ...(!claimKey

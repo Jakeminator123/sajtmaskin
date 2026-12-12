@@ -218,11 +218,16 @@ describe("customer intent under matching.capabilityDetection (tolkningsplanen PR
     expect(shadow.v2[0].prompt).toBe(ORDER);
   });
 
-  it("writes today's usage row only: keyword as on the base, shadow adds no billable row (S1-B)", async () => {
+  it("journals the shadow call once as our own cost, never billable, next to today's row (F30)", async () => {
     // Every llm_usage row that reaches the version is priced into the
-    // customer's charge (buildGenerationQuote), so the shadow writes none.
+    // customer's charge (buildGenerationQuote), so the shadow's row is marked
+    // `customerBillable: false`: no version id and no claim key (llm-usage.ts).
     const TODAY_ROW = {
       phase: "brief", workload: "customer_intent", model: "openai/gpt-6.2-sol", usage: USAGE, durationMs: expect.any(Number),
+    };
+    const SHADOW_ROW = {
+      phase: "shadow", workload: "customer_interpretation_shadow", model: "openai/gpt-6.2-sol", usage: USAGE,
+      providerMetadata: undefined, durationMs: expect.any(Number), customerBillable: false,
     };
     const keyword = await run("", { v1: () => V1_ANSWER, v2: () => V2_ANSWER });
     expect(keyword.usageRows).toEqual([TODAY_ROW]);
@@ -230,13 +235,47 @@ describe("customer intent under matching.capabilityDetection (tolkningsplanen PR
     const info = vi.spyOn(console, "info").mockImplementation(() => undefined);
     const shadow = await run("shadow", { v1: () => V1_ANSWER, v2: () => V2_ANSWER });
     expect(shadow.v2).toHaveLength(1);
-    expect(shadow.usageRows).toEqual([TODAY_ROW]);
+    expect(shadow.usageRows).toHaveLength(2);
+    expect(shadow.usageRows).toEqual(expect.arrayContaining([TODAY_ROW, SHADOW_ROW]));
     const shadowLines = info.mock.calls.filter(([message]) => message === "[customer-intent] shadow usage (not billed)");
     expect(shadowLines).toEqual([["[customer-intent] shadow usage (not billed)", {
       model: "openai/gpt-6.2-sol", ...USAGE, durationMs: expect.any(Number),
     }]]);
     expect(JSON.stringify(shadowLines)).not.toContain("bokningsknappen");
     info.mockRestore();
+  });
+
+  it("journals a failed shadow call once, as a failure of unknown cost (F30)", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    const shadow = await run("shadow", { v1: () => V1_ANSWER, v2: () => { throw Object.assign(new Error("x"), { name: "TimeoutError" }); } });
+    const shadowRows = shadow.usageRows.filter((row) => row.phase === "shadow");
+    expect(shadowRows).toEqual([expect.objectContaining({
+      workload: "customer_interpretation_shadow", ok: false, errorCode: "TimeoutError", usage: undefined, customerBillable: false,
+    })]);
+    expect(shadow.intent).not.toBeNull();
+  });
+
+  it("keeps today's intent and the shadow's candidate when the journal write throws (F30)", async () => {
+    const keyword = await run("", { v1: () => V1_ANSWER, v2: () => V2_ANSWER });
+    vi.spyOn(console, "info").mockImplementation(() => undefined);
+    vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    vi.stubEnv("OPENAI_API_KEY", "fake-test-key");
+    vi.stubEnv("SAJTMASKIN_MATCH_CAPABILITY_DETECTION", "shadow");
+    const { tryGenerateCustomerIntent } = await loadModule();
+    const intentModule = await import("./customer-intent");
+    recordLlmUsageMock.mockImplementation((row: { phase: string }) => {
+      if (row.phase === "shadow") throw new Error("journal down");
+    });
+    generateObjectMock.mockImplementation(async (call: { schema: unknown }) => ({
+      object: call.schema === intentModule.customerIntentV2OutputSchema ? V2_ANSWER : V1_ANSWER, usage: USAGE,
+    }));
+    const onInterpretation = vi.fn();
+    const intent = await tryGenerateCustomerIntent({
+      originalCustomerPrompt: ORIGINAL, assistModelHint: "openai/gpt-6.2-sol", previousFilePaths: [BOOKING_FILE], onInterpretation,
+    });
+    expect(recordLlmUsageMock).toHaveBeenCalledWith(expect.objectContaining({ phase: "shadow" }));
+    expect(onInterpretation).toHaveBeenCalledExactlyOnceWith(V2_ANSWER);
+    expect(intent).toEqual(keyword.intent);
   });
 
   describe("waiting for the shadow (S1-H)", () => {

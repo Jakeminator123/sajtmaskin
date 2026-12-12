@@ -64,6 +64,30 @@ förslag som redan är sparat visas som det är. Det gäller också ett neutralt
 förslag som mejlvägen har lagt till när en befintlig inbjudan utan förslag
 registrerades igen med `quickPreview`.
 
+### Branschkontraktet med JakobScrape (sedan 2026-12-12)
+
+Båda repona kör samma fixtur mot sin riktiga kod (kriterium B6): Sajtmaskin
+`src/lib/kostnadsfri/__fixtures__/bransch-kontrakt.json` mot `prepareQuickSite`
+(`bransch-kontrakt.test.ts`), JakobScrape `dashboard/lib/mail/fixtures/bransch-kontrakt.json`
+mot `directThemeFor` och registreringens `industry` (`lib/mail/bransch-kontrakt.test.ts`).
+Testerna jämför samma kontrollsumma; ändra fixturen bara i båda repona samtidigt.
+
+| Indata (`industry`, verksamhet) | JakobScrape | Sajtmaskin, mejlvägen | Klassiska vägen efter koden |
+|---|---|---|---|
+| Känd registeretikett (51 st) | Planeras, `industry` skickas | Branschtemat | Branschtemat |
+| `Övrigt` | Planeras, `industry: "Övrigt"` | Neutralt tema `original` | Guiden |
+| Saknad etikett | Planeras utan `industry` | `original` | Guiden |
+| Okänd etikett eller tom sträng | Registreringen stoppas (etiketten finns inte i registret) | `original` | Guiden |
+| `Lagerbolag` i etikett eller verksamhet | Väljs bort, planeras aldrig | Inget förslag | Guiden |
+
+Utanför kontraktet: Sajtmaskins fotomallar (kafé, barberare, vildmark) väljs
+före branschtemat ur verksamhetstexten och letar inte efter lagerbolag. En känd
+etikett kan därför ge en fotomall hos Sajtmaskin medan JakobScrape märker
+kampanjen med branschtemat (till exempel `cafe` mot `mat`); fixturen undviker
+de fallen. En rad som redan finns behåller sin sparade bransch också när ett
+nytt mejl skickar en annan etikett. JakobScrape har ingen CI: dess test körs
+med `npm test` för hand.
+
 `GET /api/kostnadsfri` returnerar `pages[].quickBuilder` per företag.
 Fältet kan saknas hos en äldre API-version. Värdet `null` betyder att
 bygguppgifterna saknas eller att projektets bindning inte kan verifieras.
@@ -248,6 +272,20 @@ sektion (`CAMPAIGN_FIRST_BUILD_SURFACE_FILES`, `parsedMeta.campaignFirstBuild`
 som bara fasen sätter). Taket är inget mål: filerna följer de sektioner och
 funktioner som behövs. Alla andra byggen, uppföljningar och reparationer har
 dagens filyta.
+
+Kubens bokningsdel («Boka ett möte», «Boka en tid» och liknande) är en
+bokningsförfrågan (dokument 05 §3B och F17): ett formulär i demoläge utan
+påhittade tider (`alina-plan.ts`, delen `bokning`). I kampanjens första bygge
+väljer knappordet därför inte Cal.com-blocket; motorn räknar bokning som
+spekulativ tills kunden uttryckligen beställer leverantören (Cal.com, ett
+bokningssystem, en bokningskalender, kalender- eller livebokning) eller väljer
+blocket i katalogen (`ordersHostedBooking`, `resolve-base.ts`); ett negerat
+Cal.com och ett system kunden redan har («… som bokningssystem») är ingen
+beställning. En bokningsdel som kuben förvalde och kunden kryssade ur når
+motorn som byggvalets bortval (en del som aldrig var förvald är inget bortval)
+(`initBuildChoices.excludedDossierIds`, `alinaPlanUntickedCapabilities`), så
+blocket installeras inte ens när meddelandet har bokningsord. Den vanliga
+byggaren utanför kampanjens första bygge är oförändrad.
 
 Skissens öppning leder första bygget (FOTO, ägarbeslut och samordnarbeslut
 2026-12-10). Har skissen foton (fotomallarna kafé, barber och vildmark) får
