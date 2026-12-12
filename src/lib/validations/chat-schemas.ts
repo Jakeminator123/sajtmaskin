@@ -3,6 +3,7 @@ import { acceptedRegistryChoiceSchema, registryCustomerRequestSchema, registryIm
 import { verifiedRegistryChoicesSchema } from "@/lib/openclaw/registry-advice-receipt";
 import { acceptedRegistryReferenceSchema } from "@/lib/openclaw/component-proposal";
 import { MAX_CHAT_MESSAGE_CHARS, MAX_CHAT_SYSTEM_CHARS } from "@/lib/builder/prompt-limits";
+import { QUICK_START_ID_PATTERN } from "@/lib/kostnadsfri/quick-start";
 import {
   ACCEPTED_MODEL_IDS,
   DEFAULT_MODEL_ID,
@@ -80,6 +81,8 @@ const promptMetaSchema = z
     styleKeywordsHint: z.array(z.string().trim().min(1).max(40)).max(8).optional(),
     /** Byggval (init controls): structured complexity choice for BuildSpec. */
     complexityHint: z.enum(["simple", "medium", "complex"]).optional(),
+    /** Alina's one-time start this turn carries: the build route admits one turn per start (`admitQuickStartTurn`). */
+    quickStartId: z.string().regex(QUICK_START_ID_PATTERN).optional(),
   })
   .partial()
   .passthrough()

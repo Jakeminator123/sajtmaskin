@@ -24,6 +24,15 @@ describe("chatSchemas prompt metadata guards", () => {
       expect(schema.safeParse({ message: "Build a site", materializeImages: choice }).success).toBe(false);
     });
   }
+  // Alina's start on the follow-up: only the opaque start id passes, as in the builder's address.
+  it("followup: carries a start id that has the start's shape, and nothing else", () => {
+    const id = "6f1c2a8e-3b4d-4e5f-8a9b-0c1d2e3f4a5b";
+    const parsed = sendMessageSchema.parse({ message: "Bygg", meta: { quickStartId: id } });
+    expect(parsed.meta?.quickStartId).toBe(id);
+    for (const quickStartId of ["", "start-1", 42, `${id} `]) {
+      expect(sendMessageSchema.safeParse({ message: "Bygg", meta: { quickStartId } }).success).toBe(false);
+    }
+  });
   it("rejects oversized create-chat prompt metadata payloads", () => {
     const result = createChatSchema.safeParse({
       message: "Build a company site",
