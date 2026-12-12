@@ -84,6 +84,8 @@ it("asks for the configured quality, stores the image and logs its cost on the s
   expect(mocks.record).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
     phase: "image", model: "gpt-image-2-2026-04-21", priceModel: "gpt-image-2",
     chatId: "chat-1", usage: { inputTokens: 80, outputTokens: 158 },
+    // SM-174: the Images API runs on Standard only, so the row names it instead of `unknown`.
+    serviceTier: "default",
     meta: expect.objectContaining({ delivered: true, quality: "medium", kind: "opening-fallback" }),
   }));
   expect(mocks.record.mock.calls[0][0]).not.toHaveProperty("ok");

@@ -359,6 +359,19 @@ raden skrivs (`pricing_version` slutar på `:served-tier`, nivån står i
 standardpris. Rader som skrevs före ändringen står kvar på standardpris och räknas
 aldrig om. Prissidans typiska kostnad och startkraven räknas på Fast-pris
 ([typical-generation-cost.ts](../../src/lib/credits/typical-generation-cost.ts)).
+Öppningsbildens rad (fas `image`) märks Standard, eftersom Images API saknar
+`service_tier`; priset är detsamma som förut. Alinas turer (fas `openclaw`) har
+ingen `version_id` och ingår aldrig i en versions avräkning; en Fast-tur fryses
+på Fast-pris som egenkostnad, en tur på standardvägen står som okänd
+([openclaw-gateway.md](../runbooks/openclaw-gateway.md)).
+
+`llm_usage.run_id` är körningens egen nyckel: requestens `claimKey`, som också
+står på radernas `meta.claimKey`. Raderna före finalize har den redan; finalize
+behåller den för första passet och lägger till `:repair-N` för en reparation
+(`finalizeUsageRunId` i
+[llm-usage.ts](../../src/lib/observability/llm-usage.ts)). Före 2026-12-12 var
+första passet alltid texten `root` och reparationerna `repair-N`, så äldre rader
+går inte att skilja per körning på `run_id`.
 
 Finalize etablerar billing-marker och append-only claim-nycklar före best-effort
 usage-attachning. Settlement låser billing-/användarraden och uppdaterar saldo,

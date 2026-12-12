@@ -62,7 +62,9 @@ export function evaluateHotfixDeliveryContract(hookSource, packageScripts) {
 // själv. Att ändra golvet kräver därför en synlig kod- och teständring under
 // scripts/workflow/.
 export const POLICY_FLOORS = Object.freeze({
-  retiredBugIdsSha256: "6cb7f4b94e167f05471dd6c08ae928672927a41a972856992ca2a1cbd54b5634",
+  // 2026-12-12: 103 ID pensionerades när bugglistan bantades till visade fel
+  // (102 rader ur den gamla listan och SM-172).
+  retiredBugIdsSha256: "9239f2b5aa674a67b46473f4f062a0af16fae7de6d707b25a3eb264f4662ba29",
   // Canonical required PR-head checks and the workflow that may publish them.
   // GitHubs live ruleset is mergeägare; denna karta hindrar namnspoofing.
   requiredCheckOwners: REQUIRED_CHECK_OWNERS,

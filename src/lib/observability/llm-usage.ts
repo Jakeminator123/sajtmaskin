@@ -93,6 +93,23 @@ export function setLlmUsageContext(patch: LlmUsageContext): void {
   Object.assign(store, pruneUndefined(patch));
 }
 
+/**
+ * `run_id` for finalize's rows (K6, SM-173).
+ *
+ * The run's own id is the scope's claim key: one per request, and already the
+ * `run_id` of every row the run wrote before finalize (brief, codegen,
+ * classifiers). The first pass keeps it, so a whole run shares one id; a
+ * repair pass adds `:repair-N`, so passes stay apart within the run. Before
+ * this every first pass wrote the fixed text `root` and every repair pass
+ * `repair-N`, which no two runs could be told apart by. Undefined outside a
+ * scope, where `setLlmUsageContext` is a no-op anyway.
+ */
+export function finalizeUsageRunId(repairPassIndex: number): string | undefined {
+  const { claimKey } = getLlmUsageContext();
+  if (!claimKey) return undefined;
+  return repairPassIndex > 0 ? `${claimKey}:repair-${repairPassIndex}` : claimKey;
+}
+
 function pruneUndefined(context: LlmUsageContext): LlmUsageContext {
   const out: LlmUsageContext = {};
   for (const [key, value] of Object.entries(context)) {

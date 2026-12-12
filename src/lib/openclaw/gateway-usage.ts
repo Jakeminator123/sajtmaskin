@@ -146,14 +146,47 @@ export function restoreGatewayCacheWrites(
 
 export interface OpenClawChatTurn {
   route: OpenClawModelRoute;
+  /** The signed-in `users.id`, or `guest:<sessionId>` (the tenant layer's form) for a guest with a session. */
   userId: string | null;
   guest: boolean;
+  /** True only when the turn went to the gateway's Fast route, which the gateway confirms before streaming. */
   fastMode: boolean;
   startedAt: number;
   /** H23: how much of the site's code the turn carried (`small_site_full` = the whole code, automatically; otherwise the code context mode). */
   codeContext?: string;
+  /**
+   * K2 (SM-171): what the route verified the turn belongs to. `chatId` and
+   * `projectId` come from the ownership-checked builder chat; `sessionId` is
+   * the visitor's session cookie id.
+   */
+  sessionId?: string | null;
+  chatId?: string | null;
+  projectId?: string | null;
+  /**
+   * The open version. Written to `meta.versionId`, never to the `version_id`
+   * column: generation billing charges every `llm_usage` row with the
+   * version's id (`buildGenerationQuote`), and Alina's turns are free for the
+   * customer.
+   */
+  versionId?: string | null;
+  /** Alina's gateway conversation key (the hashed `user` field), when the turn sent one. */
+  conversationId?: string | null;
   /** Set by the first record; later calls for the same turn are no-ops. */
   recorded?: boolean;
+}
+
+/**
+ * K6 (SM-174): the tier a turn ran on, for `recordLlmUsage({ serviceTier })`.
+ *
+ * A turn on the Fast route asked OpenAI for `priority`, and the gateway
+ * confirms that route (`x-sajtmaskin-fast-mode: 1`) before the app streams the
+ * answer. The standard route sends the tier set on Render
+ * (`OPENAI_SERVICE_TIER`, `infra/openclaw/generate-config.mjs`), which the app
+ * cannot see, and the gateway's usage chunk names no tier, so that turn stays
+ * unknown rather than being guessed as standard.
+ */
+export function openClawTurnServiceTier(turn: Pick<OpenClawChatTurn, "fastMode">): string | null {
+  return turn.fastMode ? "priority" : null;
 }
 
 /**
@@ -162,8 +195,11 @@ export interface OpenClawChatTurn {
  * model behind each lane is set on the Render service. H23: the tokens are
  * priced as the lane's default model (`OPENCLAW_LANE_PRICE_MODELS`), so the
  * row carries a cost, and `meta.routeReason` names the rule that chose the
- * lane. Recording never throws into the turn: a failure is logged and the
- * answer streams on.
+ * lane. A Fast turn is priced at Fast (`openClawTurnServiceTier`); the row
+ * carries the turn's chat, session and owner (guests as `guest:<sessionId>`).
+ * The row is our own cost only: it has no `version_id`, so no generation
+ * billing reads it. Recording never throws into the turn: a failure is logged
+ * and the answer streams on.
  */
 export function recordOpenClawChatTurn(
   turn: OpenClawChatTurn,
@@ -179,6 +215,7 @@ export function recordOpenClawChatTurn(
     const observation = result.observation;
     const priceModel = OPENCLAW_LANE_PRICE_MODELS[turn.route.lane];
     const gatewayTotal = tokenCount(observation?.usage?.total_tokens);
+    const serviceTier = openClawTurnServiceTier(turn);
     recordLlmUsage({
       phase: "openclaw",
       workload: "openclaw_chat",
@@ -187,6 +224,10 @@ export function recordOpenClawChatTurn(
       usage: restoreGatewayCacheWrites(observation?.usage) ?? undefined,
       retainWithoutTokens: true,
       userId: turn.userId,
+      // No `versionId`: see `OpenClawChatTurn.versionId`.
+      chatId: turn.chatId ?? null,
+      sessionId: turn.sessionId ?? null,
+      serviceTier,
       durationMs: Date.now() - turn.startedAt,
       ok: result.ok,
       errorCode: result.errorCode ?? null,
@@ -197,6 +238,10 @@ export function recordOpenClawChatTurn(
         priceModel,
         guest: turn.guest,
         fastMode: turn.fastMode,
+        ...(serviceTier && { serviceTierSource: "fast_route" }),
+        ...(turn.projectId && { projectId: turn.projectId }),
+        ...(turn.versionId && { versionId: turn.versionId }),
+        ...(turn.conversationId && { conversationId: turn.conversationId }),
         usageReported: Boolean(observation?.usage),
         // The gateway's own total, kept so the restored input can be checked.
         ...(gatewayTotal !== null && { gatewayTotalTokens: gatewayTotal }),

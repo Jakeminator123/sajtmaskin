@@ -80,8 +80,9 @@ Modell- och effortupplösning var redan samlad i
 - **`BUG-SWARM-BACKLOG.md` ligger kvar.** Det är den levande buggkön: den
   uppdaterades senast 2026-11-30 och läses av `check:bug-backlog`, canvas-
   generatorn, `path-impact.mjs`, `check-agent-context-budget.mjs` och
-  backoffice. Bara raden `SM-161` ändrades. Den döda koden är borttagen och
-  testluckan finns kvar.
+  backoffice. Bara raden `SM-161` ändrades. Den döda koden är borttagen.
+  Testluckan finns kvar, men raden togs bort 2026-12-12 när bugglistan
+  bantades till visade fel (`SM-161` är pensionerad).
 
 ## Medvetet lämnat
 

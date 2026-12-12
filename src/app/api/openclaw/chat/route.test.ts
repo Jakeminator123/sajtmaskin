@@ -1022,6 +1022,78 @@ describe("Alinas kostnadsskydd (H04, ägarbeslut 2026-12-06)", () => {
     }));
   });
 
+  describe("K2 (SM-171): the turn's row names who and what it belongs to", () => {
+    const usageStream =
+      'data: {"choices":[{"delta":{"content":"Hej!"}}]}\n\n' +
+      'data: {"choices":[],"usage":{"prompt_tokens":120,"completion_tokens":8,"total_tokens":128}}\n\n' +
+      "data: [DONE]\n\n";
+    const guestSession = "sess_11111111-2222-4333-8444-555555555555";
+
+    function recordedTurn() {
+      expect(recordLlmUsage).toHaveBeenCalledOnce();
+      return vi.mocked(recordLlmUsage).mock.calls[0][0];
+    }
+
+    it("ties a signed-in builder turn to its verified chat, project and version, keeping the version out of billing", async () => {
+      mocks.gateway.mockResolvedValueOnce({ response: new Response(usageStream), route: OPENCLAW_GUEST_ROUTE });
+      const messages = [{ role: "user", content: "Vad står i sidfoten?" }];
+      mocks.validateMessages.mockReturnValueOnce({ ok: true, messages });
+      mocks.latestVersion.mockResolvedValueOnce({
+        ...ownedVersion,
+        chat: { ...ownedVersion.chat, project_id: "proj-1" },
+      });
+      const response = await POST(request(JSON.stringify({ messages, context: { chatId: "my-chat", page: "builder" } })));
+      await response.text();
+      const row = recordedTurn();
+      expect(row).toMatchObject({
+        userId: "reader",
+        chatId: "my-chat",
+        meta: expect.objectContaining({ projectId: "proj-1", versionId: "v1", guest: false }),
+      });
+      // A `version_id` would put Alina's free turn in the version's generation billing.
+      expect(row.versionId).toBeUndefined();
+    });
+
+    it("ties a greeting in the builder to the chat once the tenant check passes", async () => {
+      mocks.routingIntent.mockReturnValueOnce("greeting");
+      mocks.lookupChat.mockResolvedValueOnce({ id: "my-chat", project_id: "proj-1" });
+      const messages = [{ role: "user", content: "Hej" }];
+      mocks.validateMessages.mockReturnValueOnce({ ok: true, messages });
+      const response = await POST(request(JSON.stringify({ messages, context: { chatId: "my-chat" } })));
+      await response.text();
+      expect(mocks.lookupChat).toHaveBeenCalledWith(expect.any(Request), "my-chat");
+      expect(recordedTurn()).toMatchObject({ chatId: "my-chat", meta: expect.objectContaining({ projectId: "proj-1" }) });
+    });
+
+    it("names no chat the requester could not be verified to own", async () => {
+      mocks.routingIntent.mockReturnValueOnce("greeting");
+      mocks.lookupChat.mockResolvedValueOnce(null);
+      const messages = [{ role: "user", content: "Hej" }];
+      mocks.validateMessages.mockReturnValueOnce({ ok: true, messages });
+      const response = await POST(request(JSON.stringify({ messages, context: { chatId: "someone-elses-chat" } })));
+      await response.text();
+      expect(recordedTurn()).toMatchObject({ chatId: null });
+    });
+
+    it("gives a guest turn the guest's session id, in the tenant layer's form", async () => {
+      vi.mocked(getCurrentUser).mockResolvedValueOnce(null);
+      mocks.gateway.mockResolvedValueOnce({ response: new Response(usageStream), route: OPENCLAW_GUEST_ROUTE });
+      const messages = [{ role: "user", content: "Hej" }];
+      mocks.validateMessages.mockReturnValueOnce({ ok: true, messages });
+      const response = await POST(new NextRequest("http://localhost/api/openclaw/chat", {
+        method: "POST",
+        body: JSON.stringify({ messages }),
+        headers: { cookie: `sajtmaskin_session=${guestSession}` },
+      }));
+      await response.text();
+      expect(recordedTurn()).toMatchObject({
+        userId: `guest:${guestSession}`,
+        sessionId: guestSession,
+        meta: expect.objectContaining({ guest: true }),
+      });
+    });
+  });
+
   it("SKISSREF: tells Alina the open version is the draft only from the server-verified version, never from the client", async () => {
     // The client claims a draft on a built version: no draft line.
     await POST(ownedRequest("Vad är det här?", {
