@@ -134,5 +134,11 @@ export function useNewBuildDefaultTier({
     resetNewBuildTier,
     isNewBuildTierReady,
     newBuildDefaultTier: target,
+    /**
+     * SM-144: the level the customer chose for a new build, or `null` while
+     * it is the default. A saved draft keeps only this, so the default is
+     * computed again from the account after login instead of being frozen.
+     */
+    customerModelTier: !chatId && customerChose ? selectedModelTier : null,
   };
 }

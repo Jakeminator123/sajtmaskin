@@ -1,0 +1,25 @@
+{
+  "version": 1,
+  "about": "Gemensamt kontraktsprov för bransch mellan JakobScrape (producent av registreringen) och Sajtmaskin (förberedelsen av skissen). Filen är identisk i båda repona: Sajtmaskin src/lib/kostnadsfri/__fixtures__/bransch-kontrakt.json och JakobScrape dashboard/lib/mail/fixtures/bransch-kontrakt.json. Ändra den bara i båda samtidigt; kontrollsumman i båda testerna ändras då med.",
+  "fields": {
+    "kind": "kand, okand, saknad, ovrigt eller lagerbolag",
+    "industry": "registrets etikett i mottagarens rad (FlowRecipient.industry); null betyder att etiketten saknas",
+    "businessDescription": "registrets verksamhetstext (profile.businessDescription)",
+    "producer": "planerad: mejlet planeras och industry skickas; planerad-utan-bransch: mejlet planeras och industry utelämnas; avvisad-etikett: registreringen stoppas eftersom etiketten inte finns i registret; bortvald: inget tema, mejlet planeras aldrig",
+    "theme": "temat båda sidor ska ge: ett av tretton branschteman, original (neutral direktlänk) eller null (ingen direktlänk)"
+  },
+  "cases": [
+    { "id": "kand-bygg", "kind": "kand", "industry": "Bygg/Entreprenad", "businessDescription": "Bolaget ska bedriva byggverksamhet.", "producer": "planerad", "theme": "bygg" },
+    { "id": "kand-it-fore-sakerhet", "kind": "kand", "industry": "IT – Infrastruktur/Säkerhet", "businessDescription": null, "producer": "planerad", "theme": "it" },
+    { "id": "kand-service-fore-fastighet", "kind": "kand", "industry": "Fastighetsservice/Städ", "businessDescription": null, "producer": "planerad", "theme": "service" },
+    { "id": "kand-vvs-ar-bygg", "kind": "kand", "industry": "VVS/Energi", "businessDescription": null, "producer": "planerad", "theme": "bygg" },
+    { "id": "ovrigt", "kind": "ovrigt", "industry": "Övrigt", "businessDescription": "Bolaget ska bedriva hundpensionat samt därmed förenlig verksamhet.", "producer": "planerad", "theme": "original" },
+    { "id": "ovrigt-utan-text", "kind": "ovrigt", "industry": "Övrigt", "businessDescription": null, "producer": "planerad", "theme": "original" },
+    { "id": "saknad", "kind": "saknad", "industry": null, "businessDescription": "Bolaget ska bedriva konsultverksamhet.", "producer": "planerad-utan-bransch", "theme": "original" },
+    { "id": "saknad-tom", "kind": "saknad", "industry": "", "businessDescription": null, "producer": "avvisad-etikett", "theme": "original" },
+    { "id": "okand", "kind": "okand", "industry": "Barberare", "businessDescription": "Bolaget ska bedriva frisörverksamhet.", "producer": "avvisad-etikett", "theme": "original" },
+    { "id": "lagerbolag-etikett", "kind": "lagerbolag", "industry": "Lagerbolag", "businessDescription": "Bolaget ska vara ett lagerbolag.", "producer": "bortvald", "theme": null },
+    { "id": "lagerbolag-i-texten", "kind": "lagerbolag", "industry": "Bygg/Entreprenad", "businessDescription": "Bolaget ska vara ett lagerbolag.", "producer": "bortvald", "theme": null },
+    { "id": "lagerbolag-utan-etikett", "kind": "lagerbolag", "industry": null, "businessDescription": "Bolaget ska vara ett lagerbolag.", "producer": "bortvald", "theme": null }
+  ]
+}

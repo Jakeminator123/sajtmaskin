@@ -1,3 +1,10 @@
+import {
+  getCustomerInitBuildChoices,
+  storedInitBuildChoicesSchema,
+  type InitBuildChoices,
+} from "./init-build-choices";
+import { CANONICAL_MODEL_IDS, type CanonicalModelId } from "@/lib/models/catalog";
+
 const STORAGE_KEY = "sajtmaskin:pending-builder-draft";
 const MAX_AGE_MS = 30 * 60 * 1000;
 const MAX_TEXT_CHARS = 20_000;
@@ -8,7 +15,37 @@ export type PendingBuilderDraft = {
   /** Public http(s) URLs only. Local `File` objects are not serializable. */
   attachmentUrls: string[];
   savedAt: number;
+  /**
+   * SM-144: the customer's own Byggval for the first build. Absent when they
+   * were still the defaults, and in drafts saved before this field existed.
+   */
+  initBuildChoices?: InitBuildChoices;
+  /** SM-144: the level the customer chose for the first build; absent for the default. */
+  modelTier?: CanonicalModelId;
 };
+
+/** The first build's choices a draft keeps (SM-144): only what the customer chose. */
+export function pendingInitDraftChoices(
+  customerModelTier?: CanonicalModelId | null,
+): Pick<PendingBuilderDraft, "initBuildChoices" | "modelTier"> {
+  const initBuildChoices = getCustomerInitBuildChoices();
+  return {
+    ...(initBuildChoices && { initBuildChoices }),
+    ...(customerModelTier && { modelTier: customerModelTier }),
+  };
+}
+
+function readModelTier(value: unknown): CanonicalModelId | undefined {
+  return typeof value === "string" && (CANONICAL_MODEL_IDS as readonly string[]).includes(value)
+    ? (value as CanonicalModelId)
+    : undefined;
+}
+
+function readInitBuildChoices(value: unknown): InitBuildChoices | undefined {
+  if (value === undefined) return undefined;
+  const parsed = storedInitBuildChoicesSchema.safeParse(value);
+  return parsed.success ? parsed.data : undefined;
+}
 
 export function currentBuilderReturnTo(): string {
   if (typeof window === "undefined") return "/builder";
@@ -79,7 +116,14 @@ export function readPendingBuilderDraft(now: number = Date.now()): PendingBuilde
       storage.removeItem(STORAGE_KEY);
       return null;
     }
-    return { text, returnTo, attachmentUrls, savedAt };
+    // A missing or unreadable choice field drops only that field, never the text.
+    const initBuildChoices = readInitBuildChoices(parsed.initBuildChoices);
+    const modelTier = readModelTier(parsed.modelTier);
+    return {
+      text, returnTo, attachmentUrls, savedAt,
+      ...(initBuildChoices && { initBuildChoices }),
+      ...(modelTier && { modelTier }),
+    };
   } catch {
     storage.removeItem(STORAGE_KEY);
     return null;
@@ -91,16 +135,22 @@ export function savePendingBuilderDraft(input: {
   returnTo?: string;
   attachmentUrls?: string[];
   now?: number;
+  initBuildChoices?: InitBuildChoices;
+  modelTier?: CanonicalModelId;
 }): PendingBuilderDraft | null {
   const storage = readStorage();
   if (!storage) return null;
   const text = input.text.trim().slice(0, MAX_TEXT_CHARS);
   if (!text) return null;
+  const initBuildChoices = readInitBuildChoices(input.initBuildChoices);
+  const modelTier = readModelTier(input.modelTier);
   const draft: PendingBuilderDraft = {
     text,
     returnTo: input.returnTo?.trim() || currentBuilderReturnTo(),
     attachmentUrls: (input.attachmentUrls ?? []).filter((url) => /^https?:\/\//i.test(url)),
     savedAt: input.now ?? Date.now(),
+    ...(initBuildChoices && { initBuildChoices }),
+    ...(modelTier && { modelTier }),
   };
   try {
     storage.setItem(STORAGE_KEY, JSON.stringify(draft));
@@ -118,6 +168,8 @@ export function touchPendingBuilderDraftReturnTo(returnTo: string): PendingBuild
     returnTo,
     attachmentUrls: existing.attachmentUrls,
     now: existing.savedAt,
+    initBuildChoices: existing.initBuildChoices,
+    modelTier: existing.modelTier,
   });
 }
 
