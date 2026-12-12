@@ -42,6 +42,8 @@ import { renderQuickDraftJpeg } from "@/lib/kostnadsfri/quick-email-image";
 import { MAX_QUICK_EMAIL_IMAGE_BYTES } from "@/lib/kostnadsfri/quick-email-image-store";
 import type { QuickSite } from "@/lib/kostnadsfri/quick-site";
 import type { CanonicalModelId } from "@/lib/models/catalog";
+import { loadBusinessFactsForProject } from "@/lib/projects/business-facts-loader";
+import type { BusinessFactsPersisted } from "@/lib/projects/business-facts-schema";
 import {
   isInfrastructureError,
   OUR_FAULT_PERMANENT_SV,
@@ -77,6 +79,12 @@ export interface CampaignFirstBuildPhaseResult {
    * first build, instead of a second interpretation call of its own.
    */
   interpretationCandidate?: unknown;
+  /**
+   * B9: Företagsuppgifter as this phase read them, `null` when nothing is
+   * confirmed or the read failed. The code generation's block uses this same
+   * value (`codegen-turn.ts`), so the rule, the brief and the block agree.
+   */
+  confirmedFacts: BusinessFactsPersisted | null;
 }
 
 /**
@@ -215,6 +223,12 @@ export async function runCampaignFirstBuildPhase(params: {
   // A style the request already carries wins over the cube (`prepareCampaignBriefRequest`),
   // so the draft leads only when neither the cube nor the request chose one.
   const draftLeads = campaignDraftLeads(input) && !parsedMeta.styleChoiceHint;
+  // B9 (dokument 06 §3): the contact details the company confirmed itself in
+  // Företagsuppgifter, read here for the project the caller owns, never from the
+  // request. One read: the brief, the context and the code generation's own
+  // block (`codegen-turn.ts`, through the result) get the same value. A failed
+  // read is `null`: the build then shows no unconfirmed detail.
+  const confirmedFacts = await loadBusinessFactsForProject(params.projectId);
   let context: string;
   let photos: QuickDraftPhoto[];
   try {
@@ -222,7 +236,7 @@ export async function runCampaignFirstBuildPhase(params: {
     // stored draft exactly as its version stores them, whatever the style. Only
     // the server sets them, so no request can name a file or its bytes.
     photos = quickDraftPhotos(withDraftLook(input.site, input.look));
-    context = buildCampaignFirstBuildContext(input, { draftLeads, photos });
+    context = buildCampaignFirstBuildContext(input, { draftLeads, photos, confirmedFacts });
   } catch (error) {
     // A stored draft this code cannot describe: ours, and trying again does not help.
     return campaignDraftUnavailable("undescribable", chatId, error);
@@ -257,6 +271,7 @@ export async function runCampaignFirstBuildPhase(params: {
     modelTier: params.resolvedModelTier,
     assistModelHint: params.metaPromptAssistModel,
     imageGenerations: params.resolvedImageGenerations,
+    businessFacts: confirmedFacts,
     signal: briefSignal,
   });
   if (generated) {
@@ -284,6 +299,7 @@ export async function runCampaignFirstBuildPhase(params: {
     brief: generated?.brief ?? null,
     briefOutcome,
     context,
+    confirmedFacts,
     ...(generated?.interpretationCandidate !== undefined && { interpretationCandidate: generated.interpretationCandidate }),
   };
 }

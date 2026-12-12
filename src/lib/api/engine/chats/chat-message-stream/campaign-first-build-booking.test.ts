@@ -31,6 +31,10 @@ vi.mock("@/lib/db/services/kostnadsfri-quick-start", () => ({
 vi.mock("@/lib/kostnadsfri/quick-email-image", () => ({
   renderQuickDraftJpeg: vi.fn(),
 }));
+// B9: the phase reads Företagsuppgifter on the server; none confirmed here.
+vi.mock("@/lib/projects/business-facts-loader", () => ({
+  loadBusinessFactsForProject: vi.fn(async () => null),
+}));
 
 import { tryGenerateServerAutoBrief } from "@/lib/builder/site-brief-generation";
 import { readCampaignFirstBuildInput } from "@/lib/db/services/kostnadsfri-quick-start";

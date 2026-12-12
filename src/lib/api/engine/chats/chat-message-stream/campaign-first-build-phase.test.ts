@@ -34,14 +34,20 @@ vi.mock("@/lib/db/services/kostnadsfri-quick-start", () => ({
 vi.mock("@/lib/kostnadsfri/quick-email-image", () => ({
   renderQuickDraftJpeg: vi.fn(),
 }));
+// The project's Företagsuppgifter (`project_data.meta.business`), read from the database.
+vi.mock("@/lib/projects/business-facts-loader", () => ({
+  loadBusinessFactsForProject: vi.fn(),
+}));
 
 import { tryGenerateServerAutoBrief } from "@/lib/builder/site-brief-generation";
 import { readCampaignFirstBuildInput } from "@/lib/db/services/kostnadsfri-quick-start";
 import { renderQuickDraftJpeg } from "@/lib/kostnadsfri/quick-email-image";
+import { loadBusinessFactsForProject } from "@/lib/projects/business-facts-loader";
 
 const briefMock = vi.mocked(tryGenerateServerAutoBrief);
 const inputMock = vi.mocked(readCampaignFirstBuildInput);
 const jpegMock = vi.mocked(renderQuickDraftJpeg);
+const factsMock = vi.mocked(loadBusinessFactsForProject);
 /** A JPEG's start and end markers around a few bytes: what the phase passes on. */
 const JPEG = Buffer.from([0xff, 0xd8, 0x01, 0x02, 0xff, 0xd9]);
 
@@ -86,6 +92,36 @@ describe("runCampaignFirstBuildPhase", () => {
     inputMock.mockResolvedValue(stored);
     briefMock.mockResolvedValue({ brief: { projectTitle: "Norrtälje Snickeri & Bygg" }, modelUsed: "fixture-model", trace: {} as never });
     jpegMock.mockResolvedValue(JPEG);
+    factsMock.mockResolvedValue(null);
+  });
+
+  // B9 (dokument 02, dokument 06 §3): the company's confirmed contact details
+  // come from the server's read of the project, never from the request.
+  it("hands the brief and the context the project's confirmed facts, read on the server", async () => {
+    const facts = {
+      hours: { mode: "by_appointment" as const, week: null },
+      contact: { phone: "070-123 45 67", email: "info@snickeri.se", orgNumber: null, address: null },
+      lastSetAt: "2026-12-12T10:00:00.000Z",
+    };
+    factsMock.mockResolvedValue(facts);
+    const { result } = await run(parseChatRequestMeta({ buildIntent: "website", businessFacts: { contact: { phone: "08-999 99 99" } } }));
+    expect(factsMock).toHaveBeenCalledExactlyOnceWith("project_1");
+    // The same value goes on to the code generation's block (finding 3 on #2216).
+    expect(result).toMatchObject({ confirmedFacts: facts });
+    expect(briefMock).toHaveBeenCalledWith(expect.objectContaining({ businessFacts: facts }));
+    expect(result?.context).toContain("- CONFIRMED CONTACT DETAILS: the company confirmed its phone, e-mail, opening hours in Företagsuppgifter");
+    expect(result?.context).toContain("no street address and no map pin, since the company has confirmed no address");
+    // Only the names: the values stand in the brief's and the code generation's own blocks.
+    expect(result?.context).not.toContain("070-123 45 67");
+    expect(result?.context).not.toContain("08-999 99 99");
+  });
+
+  it("keeps the placeholders when the company has confirmed nothing", async () => {
+    const { result } = await run();
+    expect(briefMock).toHaveBeenCalledWith(expect.objectContaining({ businessFacts: null }));
+    expect(result).toMatchObject({ confirmedFacts: null });
+    expect(result?.context).not.toContain("CONFIRMED CONTACT DETAILS");
+    expect(result?.context).toContain("Where the company must fill something in, show a clearly marked placeholder.");
   });
 
   it("gives the code generation the draft's picture when the draft leads, and makes the catalog template serve it", async () => {

@@ -4,7 +4,15 @@ import { withRateLimit } from "@/lib/rate-limit";
 import {
   getEngineChatByIdForRequest,
   getEngineVersionForChatByIdForRequest,
+  getRequestUserId,
 } from "@/lib/tenant";
+import { readCampaignRegisterAddress } from "@/lib/db/services/kostnadsfri-quick-start";
+import {
+  turnHasUnconfirmedRegisterStreet,
+  UNCONFIRMED_REGISTER_ADDRESS_MESSAGE,
+  UNCONFIRMED_REGISTER_ADDRESS_REASON,
+} from "@/lib/kostnadsfri/register-address-guard";
+import { readBusinessFactsForProject } from "@/lib/projects/business-facts-loader";
 import {
   getLatestVersion,
   getPreferredVersion,
@@ -72,6 +80,11 @@ const bodySchema = z.object({
    * savable) — every machine-authored op set is gated.
    */
   guardSyntax: z.boolean().optional(),
+  /**
+   * B9: Alinas `apply_quick_edit` skickar `"agent"` (`OpenClawMessage.tsx`).
+   * Bara då prövas registrets gata; kundens egna ändringar går igenom.
+   */
+  origin: z.literal("agent").optional(),
 });
 
 function httpStatusForQuickEditFailure(reason: string): number {
@@ -199,6 +212,28 @@ export async function POST(req: Request, ctx: { params: Promise<{ chatId: string
         typeof chat.project_id === "string" && chat.project_id.trim()
           ? chat.project_id.trim()
           : null;
+
+      // B9 (dokument 06 §3): Alinas snabbändring får inte skriva in registrets
+      // gatuadress obekräftad. Ursprunget är klientens `origin`; det räcker,
+      // eftersom den enda som kan förfalska det är kunden själv, vars egna ord
+      // ändå är tillåtna. Vid ett läsfel går ändringen igenom.
+      if (parsed.data.origin === "agent" && appProjectId) {
+        const userId = await getRequestUserId(req).catch(() => null);
+        const text = parsed.data.ops
+          .map((op) => op.kind === "replace_content" ? op.content : op.kind === "replace_text" ? op.replace : "")
+          .join("\n");
+        if (userId && await turnHasUnconfirmedRegisterStreet({
+          text,
+          readRegisterStreet: async () => (await readCampaignRegisterAddress({
+            projectId: appProjectId, chatId: chat.id, userId,
+          }))?.street ?? null,
+          readConfirmed: async () => (await readBusinessFactsForProject(appProjectId))?.contact.address ?? null,
+        })) {
+          return NextResponse.json({
+            ok: false, reason: UNCONFIRMED_REGISTER_ADDRESS_REASON, error: UNCONFIRMED_REGISTER_ADDRESS_MESSAGE,
+          }, { status: 409 });
+        }
+      }
 
       const result = await runQuickEdit({
         chatId,

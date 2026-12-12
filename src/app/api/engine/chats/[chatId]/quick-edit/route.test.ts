@@ -18,7 +18,13 @@ vi.mock("@/lib/rate-limit", () => ({
 vi.mock("@/lib/tenant", () => ({
   getEngineChatByIdForRequest,
   getEngineVersionForChatByIdForRequest: vi.fn(),
+  getRequestUserId: vi.fn(async () => "user-1"),
 }));
+// B9: the register address the server gave Alina, and Företagsuppgifter read strictly.
+const registerAddress = vi.hoisted(() => vi.fn(async (..._args: unknown[]): Promise<{ street: string; postalCode: string; city: string } | null> => null));
+const confirmedRead = vi.hoisted(() => vi.fn(async (..._args: unknown[]): Promise<unknown> => null));
+vi.mock("@/lib/db/services/kostnadsfri-quick-start", () => ({ readCampaignRegisterAddress: registerAddress }));
+vi.mock("@/lib/projects/business-facts-loader", () => ({ readBusinessFactsForProject: confirmedRead }));
 vi.mock("@/lib/db/chat-repository-pg", () => ({
   acquireVersionLease: vi.fn(),
   releaseVersionLease: vi.fn(),
@@ -254,5 +260,61 @@ describe("POST quick-edit", () => {
 
     expect(response.status).toBe(400);
     expect(await response.json()).toMatchObject({ ok: false, error: "Invalid body" });
+  });
+
+  // B9 (dokument 06 §3), coordinator's decision 2026-12-12: Alina's
+  // `apply_quick_edit` (run without a click under the default powers) may not
+  // write the register's unconfirmed street into the site. The customer's own
+  // quick edit goes through.
+  describe("the register's street address in a quick edit", () => {
+    const revision = "1".repeat(32);
+    const base = { id: "v1", lifecycle_stage: "design", files_revision: revision } as Version;
+    const files = [{ path: "app/page.tsx", content: "<footer>Adress</footer>", language: "tsx" }];
+    const ops = [{ kind: "replace_text" as const, path: "app/page.tsx", find: "Adress", replace: "Kafégatan 1, 411 01 Göteborg" }];
+    const send = (origin?: "agent") => {
+      vi.stubGlobal("fetch", async (path: string, init: RequestInit) =>
+        POST(new Request(new URL(path, "http://localhost"), init), { params: Promise.resolve({ chatId: "chat-1" }) }));
+      return quickEditChatFiles({ chatId: "chat-1", baseVersionId: "v1", engineLatestKnownVersionId: "v1", ops, ...(origin && { origin }) });
+    };
+
+    beforeEach(() => {
+      getEngineChatByIdForRequest.mockResolvedValue({ id: "chat-1", project_id: "proj-1" });
+      vi.mocked(getEngineVersionForChatByIdForRequest).mockResolvedValue({ version: base } as NonNullable<Awaited<ReturnType<typeof getEngineVersionForChatByIdForRequest>>>);
+      vi.mocked(getPreferredVersion).mockResolvedValue(base);
+      vi.mocked(getVersionFilesSnapshot).mockResolvedValue({ files, filesRevision: revision } as NonNullable<Awaited<ReturnType<typeof getVersionFilesSnapshot>>>);
+      vi.mocked(runQuickEdit).mockResolvedValue({ ok: true, versionId: "v2" } as Awaited<ReturnType<typeof runQuickEdit>>);
+      registerAddress.mockReset().mockResolvedValue({ street: "Kafégatan 1", postalCode: "411 01", city: "Göteborg" });
+      confirmedRead.mockReset().mockResolvedValue(null);
+    });
+
+    it("stops Alina's unconfirmed register street before anything is saved, and the client shows why", async () => {
+      const result = await send("agent");
+      expect(result).toMatchObject({ ok: false, reason: "unconfirmed_register_address" });
+      expect(!result.ok && describeQuickEditHardError(result)).toContain("Företagsuppgifter");
+      expect(registerAddress).toHaveBeenCalledWith({ projectId: "proj-1", chatId: "chat-1", userId: "user-1" });
+      expect(runQuickEdit).not.toHaveBeenCalled();
+      vi.unstubAllGlobals();
+    });
+
+    it("lets the customer's own quick edit through without a read", async () => {
+      expect(await send()).toMatchObject({ ok: true, versionId: "v2" });
+      expect(registerAddress).not.toHaveBeenCalled();
+      vi.unstubAllGlobals();
+    });
+
+    it("lets Alina's edit through once the company confirmed the street", async () => {
+      confirmedRead.mockResolvedValue({ contact: { address: { street: "Kafégatan 1", postalCode: "411 01", city: "Göteborg" } } });
+      expect(await send("agent")).toMatchObject({ ok: true, versionId: "v2" });
+      vi.unstubAllGlobals();
+    });
+
+    it("lets Alina's edit through on a read error, with a log line", async () => {
+      confirmedRead.mockRejectedValue(new Error("db down"));
+      const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+      expect(await send("agent")).toMatchObject({ ok: true, versionId: "v2" });
+      expect(warn).toHaveBeenCalledOnce();
+      warn.mockRestore();
+      vi.unstubAllGlobals();
+    });
   });
 });

@@ -219,7 +219,7 @@ UPDATE som bara träffar en öppen beställning. `edited` och
 F07) av `markQualityGateOrderEdited`, efter att versionsraden låsts och filerna
 skrivits, bara när beställningen är öppen och raden inte redan var `failed`.
 En markör utan nyckeln är från före införandet och får aldrig ett utslag
-(`SM-183`). Settlement avräknar markören till 0 credits, sätter
+(`SM-193`). Settlement avräknar markören till 0 credits, sätter
 `free_generation_applied = false` och status `quality_gate_rejected_unbilled`
 respektive `verification_failed_unbilled` när priset är komplett;
 `provider_cost_*` står kvar. Ett senare godkännande ändrar inget (Jakobs

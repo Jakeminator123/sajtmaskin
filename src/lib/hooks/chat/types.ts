@@ -477,7 +477,8 @@ export type SendMessageRejectionReason =
   | "tier3_env_not_ready"
   | "f3_build_required"
   | "repair_cap_reached"
-  | "quick_start_taken";
+  | "quick_start_taken"
+  | "unconfirmed_register_address";
 
 /**
  * Outcome contract for `sendMessage` (BB#shadcn-lane1). The hook handles every

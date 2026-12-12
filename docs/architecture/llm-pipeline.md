@@ -580,7 +580,7 @@ låses, filerna skrivs och markören får `edited` och `qualityGateEditedAt`
 senare underkännande gäller då kundens kod och ger ingen återbetalning. Var
 raden redan `failed` före sparandet stängs inget: beställningen levererades
 aldrig, och ett senare utslag gäller den. En markör från före nyckeln har
-inget läge och får aldrig ett utslag (`SM-183`).
+inget läge och får aldrig ett utslag (`SM-193`).
 
 **Beständigt och exakt en gång.** Ägarens avräkning skriver först utslaget på
 versionens markör, i en egen transaktion under markörens radlås
@@ -667,7 +667,7 @@ Kända begränsningar:
   avräknas mot kunden. Schemat är avstängt. Båda tas i F07:s andra steg.
 - Misslyckas alla tre försöken att skriva utslaget (databasen nere i mer än
   någon sekund direkt efter att raden fälldes) loggas det och versionen
-  debiteras som förut (fynd F5b, `SM-182` i bugglistan). Ikappkörningen kan
+  debiteras som förut (fynd F5b, `SM-192` i bugglistan). Ikappkörningen kan
   inte härleda utslaget ur
   versionsraden: raden säger inte om felet var vårt, och kundens nästa ändring
   skriver över den.
