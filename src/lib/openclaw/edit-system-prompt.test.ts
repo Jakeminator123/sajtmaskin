@@ -35,6 +35,18 @@ describe("OpenClaw edit system prompt — server gate", () => {
     expect(promptFor(true, ["quick_edit"])).not.toContain("Tyngre ändringar");
   });
 
+  // F04 (ägarbeslut 2026-12-12): no general cap of one heavy change per build.
+  // Compatible confirmed features go together, wired in dependency order; the
+  // tool-call/token limits and the honest wait note stay.
+  it("allows several compatible confirmed features in one build (F04)", () => {
+    const prompt = promptFor(true, ["armed_autonomy"]) ?? "";
+    expect(prompt).not.toMatch(/högst EN (sådan )?tung ändring/i);
+    expect(prompt).toContain("Har användaren bekräftat flera funktioner som går ihop tar du med dem i samma bygge");
+    expect(prompt).toContain("beroenden och gemensamma delar före det som bygger på dem");
+    expect(prompt).toContain("Gränserna för verktygsanrop och tokenbudget gäller som vanligt");
+    expect(prompt).toContain("tolka inte väntetiden som ett fel");
+  });
+
   it("describes only quick edits when only that is granted", () => {
     const prompt = promptFor(true, ["quick_edit"]);
     expect(prompt).toContain("apply_quick_edit");
