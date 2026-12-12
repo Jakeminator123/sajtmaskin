@@ -63,7 +63,7 @@ type CanvasData = {
 const DATA: CanvasData = {
   "meta": {
     "repo": "Jakeminator123/sajtmaskin",
-    "commit": "bbceeddf1",
+    "commit": "925434c42",
     "commitDate": "2026-12-12",
     "sinceDays": 14
   },
@@ -72,9 +72,9 @@ const DATA: CanvasData = {
     "openP0": 0,
     "openP1": 0,
     "openP2": 5,
-    "openP3": 18,
-    "blocked": 0,
-    "shaky": 6,
+    "openP3": 28,
+    "blocked": 3,
+    "shaky": 3,
     "evalExactHitPct": null
   },
   "processes": [
@@ -97,20 +97,20 @@ const DATA: CanvasData = {
     },
     {
       "name": "Codegen core",
-      "status": "shaky",
-      "statusLabel": "Skakigt",
-      "tone": "warning",
-      "openBugs": 3,
+      "status": "blocked",
+      "statusLabel": "Blockerat",
+      "tone": "danger",
+      "openBugs": 4,
       "openByPrio": {
         "P0": 0,
         "P1": 0,
         "P2": 0,
-        "P3": 3,
+        "P3": 4,
         "other": 0
       },
       "churn": 20,
       "summary": "Ordning och lista över Core Rules-fragment (= statisk systemprompt) för own-engine. Själva texterna ligger som filer under prompt-core/. Sidan husar också tre kringliggande config-",
-      "note": "3 oppna backlog-rader (P0:0 P1:0 P2:0 P3:3)"
+      "note": "BLOCKER: `SM-189` Sajtagentens prompt säger att motorn bygger in en lösning per funktionstyp «åt g…"
     },
     {
       "name": "prompt-core",
@@ -148,20 +148,20 @@ const DATA: CanvasData = {
     },
     {
       "name": "Scaffolds: titta & justera",
-      "status": "shaky",
-      "statusLabel": "Skakigt",
-      "tone": "warning",
-      "openBugs": 2,
+      "status": "blocked",
+      "statusLabel": "Blockerat",
+      "tone": "danger",
+      "openBugs": 4,
       "openByPrio": {
         "P0": 0,
         "P1": 0,
         "P2": 0,
-        "P3": 2,
+        "P3": 4,
         "other": 0
       },
-      "churn": 20,
+      "churn": 21,
       "summary": "Samlad scaffold-vy (konsoliderad 2026-07-21 från Runtime scaffolds + Scaffolds + Mental modell): dynamiska filträd direkt från respektive scaffold-rot, kopiering till webbläsarens ",
-      "note": "2 oppna backlog-rader (P0:0 P1:0 P2:0 P3:2)"
+      "note": "BLOCKER: `SM-189` Sajtagentens prompt säger att motorn bygger in en lösning per funktionstyp «åt g…"
     },
     {
       "name": "Scaffolds & varianter: skapa, redigera, klona, ta bort",
@@ -176,26 +176,26 @@ const DATA: CanvasData = {
         "P3": 2,
         "other": 0
       },
-      "churn": 33,
+      "churn": 34,
       "summary": "Backoffice-yta för runtime-scaffolds och deras scaffold-variants: tradvy scaffold -> varianter, create scaffold-shell via kloning av befintlig scaffold, CRUD för variant-JSON, bero",
       "note": "2 oppna backlog-rader (P0:0 P1:0 P2:0 P3:2)"
     },
     {
       "name": "Preview och versioner",
-      "status": "shaky",
-      "statusLabel": "Skakigt",
-      "tone": "warning",
-      "openBugs": 23,
+      "status": "blocked",
+      "statusLabel": "Blockerat",
+      "tone": "danger",
+      "openBugs": 33,
       "openByPrio": {
         "P0": 0,
         "P1": 0,
         "P2": 5,
-        "P3": 18,
+        "P3": 28,
         "other": 0
       },
       "churn": 36,
       "summary": "Tier-2 VM-preview, F2/F3-livscykel (`engine_versions.lifecycle_stage`), repair/promotion, prompt-dumps och logg/telemetri för buildern. `done` kan bära `previewPending` och `previe",
-      "note": "23 oppna backlog-rader (P0:0 P1:0 P2:5 P3:18)"
+      "note": "BLOCKER: `SM-189` Sajtagentens prompt säger att motorn bygger in en lösning per funktionstyp «åt g…"
     },
     {
       "name": "Eval",
@@ -210,32 +210,32 @@ const DATA: CanvasData = {
         "P3": 0,
         "other": 0
       },
-      "churn": 15,
+      "churn": 16,
       "summary": "Backoffice-yta för den canonicala evalen (`npm run eval`). Ett läge (gratis / smoke / full), en knapp. Scaffold-lanen läser senaste lokala JSON-rapport. Codegen-lanen läser data/ev",
-      "note": "Aktiv: 15 commits / 14d"
+      "note": "Aktiv: 16 commits / 14d"
     }
   ],
   "shaky": [
     {
       "name": "Preview och versioner",
-      "statusLabel": "Skakigt",
-      "tone": "warning",
-      "reason": "23 oppna backlog-rader (P0:0 P1:0 P2:5 P3:18)"
-    },
-    {
-      "name": "Codegen core",
-      "statusLabel": "Skakigt",
-      "tone": "warning",
-      "reason": "3 oppna backlog-rader (P0:0 P1:0 P2:0 P3:3)"
-    },
-    {
-      "name": "Scaffolds & varianter: skapa, redigera, klona, ta bort",
-      "statusLabel": "Skakigt",
-      "tone": "warning",
-      "reason": "2 oppna backlog-rader (P0:0 P1:0 P2:0 P3:2)"
+      "statusLabel": "Blockerat",
+      "tone": "danger",
+      "reason": "BLOCKER: `SM-189` Sajtagentens prompt säger att motorn bygger in en lösning per funktionstyp «åt g…"
     },
     {
       "name": "Scaffolds: titta & justera",
+      "statusLabel": "Blockerat",
+      "tone": "danger",
+      "reason": "BLOCKER: `SM-189` Sajtagentens prompt säger att motorn bygger in en lösning per funktionstyp «åt g…"
+    },
+    {
+      "name": "Codegen core",
+      "statusLabel": "Blockerat",
+      "tone": "danger",
+      "reason": "BLOCKER: `SM-189` Sajtagentens prompt säger att motorn bygger in en lösning per funktionstyp «åt g…"
+    },
+    {
+      "name": "Scaffolds & varianter: skapa, redigera, klona, ta bort",
       "statusLabel": "Skakigt",
       "tone": "warning",
       "reason": "2 oppna backlog-rader (P0:0 P1:0 P2:0 P3:2)"
@@ -248,6 +248,12 @@ const DATA: CanvasData = {
     }
   ],
   "topOpenRisks": [
+    {
+      "prio": "P3",
+      "blocker": true,
+      "kind": "blocker",
+      "fynd": "`SM-189` Sajtagentens prompt säger att motorn bygger in en lösning per funktionstyp «åt gången», vilket kan l…"
+    },
     {
       "prio": "P2",
       "blocker": false,
