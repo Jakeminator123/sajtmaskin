@@ -9,6 +9,8 @@ vi.mock("../recurring-failures", () => ({
 }));
 
 import {
+  NEW_PAGE_MENU_LINK_RULE,
+  PLANNED_PAGE_MENU_LINK_RULE,
   renderExistingRoutePagesBlock,
   renderRequiredImportsChecklistBlock,
   renderRoutePlanBlock,
@@ -216,6 +218,53 @@ describe("renderExistingRoutePagesBlock", () => {
     expect(
       renderExistingRoutePagesBlock({ isFollowUp: true, previousFilePaths: null }),
     ).toEqual([]);
+  });
+});
+
+// F14 (dokument 05): beställda sidor ska nås från menyn redan i bygget.
+describe("menu link rule for planned pages (F14)", () => {
+  const multiPagePlan: RoutePlan = {
+    provenance: { primarySource: "prompt", sources: ["prompt"] },
+    siteType: "brochure",
+    reason: "fixture",
+    routes: [
+      { path: "/", name: "Hem", intent: "Start", required: true },
+      { path: "/om-oss", name: "Om oss", intent: "About", required: true },
+    ],
+  };
+
+  it("tells the first build to link every planned page from the main menu in a plain form", () => {
+    const output = renderRoutePlanBlock({
+      routePlan: multiPagePlan,
+      buildSpec: null,
+      isFollowUp: false,
+      chatId: "chat_menu",
+      userPrompt: "Bygg startsida och Om oss",
+      resolvedScaffold: null,
+    }).join("\n");
+
+    expect(output).toContain(PLANNED_PAGE_MENU_LINK_RULE);
+    expect(PLANNED_PAGE_MENU_LINK_RULE).toMatch(/needs a link in the site's main menu/);
+    expect(PLANNED_PAGE_MENU_LINK_RULE).toMatch(/unless the user asked to keep it out/);
+    expect(PLANNED_PAGE_MENU_LINK_RULE).toMatch(/`label` and `href` are plain strings/);
+    expect(PLANNED_PAGE_MENU_LINK_RULE).toMatch(/no `as const` with derived types/);
+    expect(PLANNED_PAGE_MENU_LINK_RULE).toMatch(/never stands in for a planned page/);
+    expect(PLANNED_PAGE_MENU_LINK_RULE).toMatch(/Thank-you, legal, account, login and checkout pages stay out/);
+  });
+
+  it("tells a follow-up to link a new page unless the user asked to remove the link", () => {
+    const output = renderExistingRoutePagesBlock({
+      isFollowUp: true,
+      previousFilePaths: ["app/page.tsx", "app/om-oss/page.tsx"],
+    }).join("\n");
+
+    expect(output).toContain(NEW_PAGE_MENU_LINK_RULE);
+    expect(NEW_PAGE_MENU_LINK_RULE).toMatch(/unless the user asked to keep it out or to remove that link/);
+  });
+
+  it("stays short", () => {
+    expect(PLANNED_PAGE_MENU_LINK_RULE.length).toBeLessThanOrEqual(460);
+    expect(NEW_PAGE_MENU_LINK_RULE.length).toBeLessThanOrEqual(120);
   });
 });
 
