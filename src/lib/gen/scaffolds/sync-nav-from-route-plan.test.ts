@@ -338,6 +338,118 @@ describe("syncNavItemsFromRoutePlan — header form ({ label, href })", () => {
   });
 });
 
+describe("syncNavItemsFromRoutePlan — beställda sidor länkas (F14)", () => {
+  function brochurePlan(): RoutePlan {
+    return {
+      provenance: { primarySource: "brief", sources: ["brief", "scaffold"] },
+      siteType: "brochure",
+      reason: "customer chose pages",
+      routes: [
+        { path: "/", name: "Hem", intent: "Landing", required: true },
+        { path: "/om-oss", name: "Om oss", intent: "About", required: true },
+        { path: "/tjanster", name: "Tjänster", intent: "Services", required: true },
+        { path: "/tjanster/[slug]", name: "Tjänst", intent: "Detail", required: false },
+        { path: "/tjanster/flytt", name: "Flytt", intent: "Detail", required: false },
+        { path: "/tack", name: "Tack", intent: "Form receipt", required: false },
+        { path: "/integritetspolicy", name: "Integritetspolicy", intent: "Legal", required: false },
+      ],
+    };
+  }
+
+  function page(route: string): CodeFile {
+    return file(`app${route === "/" ? "" : route}/page.tsx`, "export default function Page() { return null; }");
+  }
+
+  const PAGES = [
+    page("/"),
+    page("/om-oss"),
+    page("/tjanster"),
+    page("/tjanster/[slug]"),
+    page("/tjanster/flytt"),
+    page("/tack"),
+    page("/integritetspolicy"),
+  ];
+
+  it("adds a header link for each planned public page that has a page file but no nav link", () => {
+    const result = syncNavItemsFromRoutePlan({
+      files: [file("components/site-header.tsx", LANDING_SITE_HEADER), ...PAGES],
+      routePlan: brochurePlan(),
+      scaffold: HEADER_SURFACE,
+    });
+
+    expect(result.changedPaths).toEqual(["components/site-header.tsx"]);
+    const header = result.files[0]!.content;
+    expect(extractNavHrefs(header)).toEqual(["/om-oss", "/tjanster"]);
+    expect(extractNavLabels(header)).toEqual([
+      "[Sektion 1]",
+      "[Sektion 2]",
+      "Kontakt",
+      "Om oss",
+      "Tjänster",
+    ]);
+    // Anchors stay; markup outside navItems is untouched.
+    expect(header).toContain('href: "#erbjudande"');
+    const navItems = /^const navItems = \[[\s\S]*?^\];/m;
+    expect(header.split(navItems)).toEqual(LANDING_SITE_HEADER.split(navItems));
+    // Pages are never removed.
+    expect(result.files.slice(1)).toEqual(PAGES);
+  });
+
+  it("leaves technical, dynamic and nested detail pages out of the menu", () => {
+    const result = syncNavItemsFromRoutePlan({
+      files: [file("components/site-header.tsx", LANDING_SITE_HEADER), ...PAGES],
+      routePlan: brochurePlan(),
+      scaffold: HEADER_SURFACE,
+    });
+    const header = result.files[0]!.content;
+    expect(header).not.toContain('"/tack"');
+    expect(header).not.toContain('"/integritetspolicy"');
+    expect(header).not.toContain("/tjanster/");
+  });
+
+  it("adds no link when the page is already linked from the footer", () => {
+    const footer = file(
+      "components/site-footer.tsx",
+      `export function SiteFooter() { return <footer><a href="/om-oss">Om oss</a><a href="/tjanster">Tjänster</a></footer>; }`,
+    );
+    const result = syncNavItemsFromRoutePlan({
+      files: [file("components/site-header.tsx", LANDING_SITE_HEADER), footer, ...PAGES],
+      routePlan: brochurePlan(),
+      scaffold: HEADER_SURFACE,
+    });
+    expect(result.changedPaths).toEqual([]);
+    expect(result.files[0]!.content).toBe(LANDING_SITE_HEADER);
+  });
+
+  it("never adds a link to a planned page whose file is missing (no dead link)", () => {
+    const result = syncNavItemsFromRoutePlan({
+      files: [file("components/site-header.tsx", LANDING_SITE_HEADER), page("/"), page("/om-oss")],
+      routePlan: brochurePlan(),
+      scaffold: HEADER_SURFACE,
+    });
+    expect(extractNavHrefs(result.files[0]!.content)).toEqual(["/om-oss"]);
+  });
+
+  it("adds nothing on follow-up", () => {
+    const result = syncNavItemsFromRoutePlan({
+      files: [file("components/site-header.tsx", LANDING_SITE_HEADER), ...PAGES],
+      routePlan: brochurePlan(),
+      isFollowUp: true,
+      scaffold: HEADER_SURFACE,
+    });
+    expect(result.changedPaths).toEqual([]);
+  });
+
+  it("filters and adds in the same pass on the blog header", () => {
+    const result = syncNavItemsFromRoutePlan({
+      files: [file("components/site-header.tsx", BLOG_SITE_HEADER), ...PAGES],
+      routePlan: brochurePlan(),
+      scaffold: HEADER_SURFACE,
+    });
+    expect(extractNavHrefs(result.files[0]!.content)).toEqual(["/", "/om-oss", "/tjanster"]);
+  });
+});
+
 describe("syncNavItemsFromRoutePlan — footerLinks form + multiple surfaces (SM-055)", () => {
   const ECOMMERCE_SURFACES = {
     navSurface: ["components/site-header.tsx", "components/site-footer.tsx"],

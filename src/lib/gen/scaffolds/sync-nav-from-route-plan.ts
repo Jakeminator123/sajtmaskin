@@ -18,11 +18,18 @@
  *  - `{ label, href }` (site-/marketing-headers): the `navItems` array is
  *    FILTERED — internal page links whose route is not in the plan are
  *    removed; in-page anchors (`#pricing`), `mailto:`/`tel:`, external URLs
- *    and template hrefs are never touched, and no links are added.
- *    Anchor-only headers (landing-page, saas-landing) therefore stay
- *    untouched.
+ *    and template hrefs are never touched.
  *  - grouped `footerLinks = { Col: [{ label, href }] }` (ecommerce footer):
  *    same FILTER as the header form, per column. Empty columns are dropped.
+ *
+ * F14 (ägarbeslut 2026-12-12, «beställda publika informationssidor ska vara
+ * nåbara»): after the filter, a planned public information page that has its
+ * page file but no link in any nav source file (header, footer, menu) gets
+ * one `{ label, href }` item appended to the first header-form `navItems`
+ * surface. Only top-level static routes count; dynamic and nested detail
+ * routes and technical pages (thank-you, legal, auth, cart, admin) are left
+ * to their own intended paths. A page is never removed, and the footer form
+ * never gets items added.
  *
  * Follow-up freeze: never rewrite when `isFollowUp` is true. A user who
  * deleted a nav link in a previous round must not get it written back.
@@ -33,7 +40,16 @@
 
 import type { CodeFile } from "@/lib/gen/parser";
 import { listNavSurfaces, type ScaffoldManifest } from "@/lib/gen/scaffolds/types";
-import { normalizeRoutePath, type RoutePlan } from "@/lib/gen/route-plan";
+import {
+  extractAppRoutePathsFromFilePaths,
+  normalizeRoutePath,
+  type RoutePlan,
+} from "@/lib/gen/route-plan";
+import {
+  crossCheckRoutesAgainstHrefs,
+  extractHrefsFromFiles,
+  isNavSourceFile,
+} from "@/lib/gen/verify/href-route-cross-check";
 
 const FALLBACK_ICON = "LayoutDashboard";
 
@@ -83,7 +99,106 @@ export function syncNavItemsFromRoutePlan(params: {
     changedPaths.push(file.path);
     return { ...file, content: next };
   });
-  return { files: nextFiles, changedPaths };
+  return linkUnlinkedPlannedPages(nextFiles, changedPaths, routePlan, surfaces);
+}
+
+/**
+ * Last path segments that mark a technical page: reached through a form,
+ * a footer notice, a login flow or the shop, never as a main menu item (F14).
+ */
+const TECHNICAL_ROUTE_SEGMENTS: ReadonlySet<string> = new Set([
+  "tack", "thanks", "thank-you", "tack-for-din-bokning", "bekraftelse", "confirmation",
+  "404", "not-found", "500", "error",
+  "integritetspolicy", "integritet", "privacy", "privacy-policy", "cookies",
+  "cookie-policy", "cookiepolicy", "villkor", "terms", "terms-of-service",
+  "kopvillkor", "anvandarvillkor", "personuppgifter", "gdpr", "legal", "policy",
+  "login", "logga-in", "signin", "sign-in", "signup", "sign-up", "registrera",
+  "register", "glomt-losenord", "forgot-password", "reset-password", "konto",
+  "account", "min-sida", "mina-sidor", "profil", "profile", "admin", "dashboard",
+  "settings", "installningar", "cart", "varukorg", "kassa", "checkout", "sok", "search",
+]);
+
+/** F14: a top-level static page a visitor should reach from the menu. */
+export function isPublicInformationRoute(path: string): boolean {
+  const normalized = normalizeRoutePath(path);
+  if (normalized === "/" || normalized.includes("[")) return false;
+  const segments = normalized.split("/").filter(Boolean);
+  if (segments.length !== 1) return false;
+  return !TECHNICAL_ROUTE_SEGMENTS.has(segments[0]!.toLowerCase());
+}
+
+function linkUnlinkedPlannedPages(
+  files: CodeFile[],
+  changedPaths: string[],
+  routePlan: RoutePlan,
+  surfaces: readonly string[],
+): SyncNavFromRoutePlanResult {
+  const actualRoutes = new Set(
+    extractAppRoutePathsFromFilePaths(files.map((file) => file.path.replace(/\\/g, "/"))).map(
+      (path) => normalizeRoutePath(path),
+    ),
+  );
+  const navHrefs = extractHrefsFromFiles(files).filter((href) => isNavSourceFile(href.file));
+  const seen = new Set<string>();
+  const candidates: Array<{ path: string; name: string }> = [];
+  for (const route of routePlan.routes) {
+    const path = normalizeRoutePath(route.path);
+    if (seen.has(path)) continue;
+    seen.add(path);
+    // A link without its page file would be a dead link: never add one.
+    if (!isPublicInformationRoute(path) || !actualRoutes.has(path)) continue;
+    candidates.push({ path, name: route.name.trim() || path });
+  }
+  if (candidates.length === 0) return { files, changedPaths };
+  const unlinked = new Set(
+    crossCheckRoutesAgainstHrefs(
+      candidates.map((route) => route.path),
+      navHrefs,
+    ).map((route) => route.path),
+  );
+  const additions = candidates.filter((route) => unlinked.has(route.path));
+  if (additions.length === 0) return { files, changedPaths };
+
+  // The first header-form surface in manifest order takes the links.
+  for (const surface of surfaces) {
+    const index = files.findIndex((file) => isNavSurfacePath(file.path, [surface]));
+    if (index === -1) continue;
+    const target = files[index]!;
+    const next = appendHeaderNavItems(target.content, additions);
+    if (!next) continue;
+    const nextFiles = files.slice();
+    nextFiles[index] = { ...target, content: next };
+    const nextChanged = changedPaths.includes(target.path)
+      ? changedPaths
+      : [...changedPaths, target.path];
+    return { files: nextFiles, changedPaths: nextChanged };
+  }
+  return { files, changedPaths };
+}
+
+/** Appends `{ label, href }` items to a header-form `navItems`; null when not that form. */
+function appendHeaderNavItems(
+  content: string,
+  additions: Array<{ path: string; name: string }>,
+): string | null {
+  const head = NAV_ITEMS_HEAD_RE.exec(content);
+  if (!head) return null;
+  const openBracket = head.index + head[0].length - 1;
+  const extracted = extractArrayBody(content, openBracket);
+  if (!extracted) return null;
+  const items = extracted.body.trim() === "" ? [] : parseStableNavItems(extracted.body);
+  if (!items) return null;
+  // Sidebar form is rewritten wholly from the plan above; leave it be.
+  if (items.some((item) => item.icon !== null)) return null;
+  const lines = [
+    ...items.map((item) => `  ${item.raw},`),
+    ...additions.map(
+      (route) =>
+        `  { label: "${escapeJsDoubleQuoted(route.name)}", href: "${escapeJsDoubleQuoted(route.path)}" },`,
+    ),
+  ];
+  const decl = head[0]!.replace(/\[$/, "");
+  return content.slice(0, head.index) + decl + `[\n${lines.join("\n")}\n]` + content.slice(extracted.end + 1);
 }
 
 function isNavSurfacePath(path: string, surfaces: readonly string[]): boolean {
@@ -126,8 +241,8 @@ function rewriteNavItems(content: string, routePlan: RoutePlan): string | null {
 
   // Header form ({ label, href }): FILTER only. Drop internal page links
   // whose route the plan does not include; keep anchors, mailto:/tel:,
-  // external URLs, template hrefs and planned routes verbatim. Adding links
-  // stays the LLM's job — the plan only guarantees no dead targets.
+  // external URLs, template hrefs and planned routes verbatim. Missing links
+  // to planned public pages are added afterwards (`linkUnlinkedPlannedPages`).
   const planned = new Set(
     routePlan.routes.map((route) => normalizeRoutePath(route.path)),
   );

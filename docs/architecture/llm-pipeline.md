@@ -171,6 +171,17 @@ får aldrig skriva över persisterade env-bytes. Modell-emissioner och
 deterministiska tillskott hålls isär. Ägare: [fast-path.ts](../../src/lib/gen/stream/finalize-version/fast-path.ts)
 och [verifier-phase.ts](../../src/lib/gen/stream/finalize-version/verifier-phase.ts).
 
+Beställda publika sidor ska gå att nå (F14). På första bygget lägger
+[nav-synken](../../src/lib/gen/scaffolds/sync-nav-from-route-plan.ts) till en
+menylänk för varje planerad sida på första nivån som har sin sidfil men saknar
+länk i header, sidfot eller meny. Dynamiska sidor, undersidor och tekniska
+sidor (tack, juridik, inloggning, kassa) tvingas inte in i menyn. Ingen sida
+raderas. Kan synken inte ändra menyn (ingen `navSurface`, eller en meny som
+modellen skrivit i annan form) står kvar en icke-blockerande varning från
+[preflight-passet](../../src/lib/gen/stream/finalize-preflight/passes.ts).
+Saknas menyfil helt prövas länkarna mot alla filer i stället för att passet
+tiger.
+
 Verifiern får veta vilket läge bygget är i. I designläget räcker lokal
 bekräftelse för ett formulär märkt `data-demo-only`. Verifiern kan stryka ett
 fynd om utebliven leverans när fyndets källposition matchar ett märkt formulär

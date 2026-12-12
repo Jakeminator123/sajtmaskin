@@ -74,21 +74,27 @@ export function runFinalizePreflightAll(params: {
     ),
   );
 
-  const navHrefs = extractedHrefs.filter((href) => isNavSourceFile(href.file));
   // Gate on nav *source files*, not extracted href count: a real sidebar
   // with zero internal hrefs still means every planned route is unlinked.
   const hasNavSourceFile = params.files.some((file) => isNavSourceFile(file.path));
+  // F14: without a nav source file the check is not skipped. It reads every
+  // href in the project (a page may link the route from its content), and
+  // `/` is left out since the start page is the entry point itself.
+  const reverseHrefs = hasNavSourceFile
+    ? extractedHrefs.filter((href) => isNavSourceFile(href.file))
+    : extractedHrefs;
+  const reversePlannedPaths = hasNavSourceFile
+    ? (params.plannedRoutePaths ?? [])
+    : (params.plannedRoutePaths ?? []).filter((path) => path.trim() !== "/");
   const unlinkedPlannedRoutes =
-    params.plannedRoutePaths &&
-    params.plannedRoutePaths.length > 0 &&
-    hasNavSourceFile
-      ? crossCheckRoutesAgainstHrefs(params.plannedRoutePaths, navHrefs)
+    reversePlannedPaths.length > 0
+      ? crossCheckRoutesAgainstHrefs(reversePlannedPaths, reverseHrefs)
       : [];
   const unlinkedIssues = unlinkedPlannedRoutes.slice(0, 20).map((route) =>
     createIssue(
       route.path,
       "warning",
-      formatUnlinkedRouteMessage(route),
+      formatUnlinkedRouteMessage(route, { navFileFound: hasNavSourceFile }),
       "non_blocking_quality_warning",
     ),
   );
