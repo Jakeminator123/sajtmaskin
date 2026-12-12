@@ -6,7 +6,8 @@ import { afterEach, describe, expect, it } from "vitest";
 import { cliResult, collect, dbResult, envFileTarget, format, run } from "./check-access.mjs";
 
 type Result = { code: number | null; stdout: string; missing: boolean; timedOut: boolean };
-type Exec = (command: string, args: string[], options?: { cwd?: string; shell?: boolean }) => Promise<Result>;
+type ExecOptions = { cwd?: string; shell?: boolean; env?: NodeJS.ProcessEnv };
+type Exec = (command: string, args: string[], options?: ExecOptions) => Promise<Result>;
 const done = (code: number | null, stdout = ""): Result => ({ code, stdout, missing: false, timedOut: false });
 
 const DEV_REF = "aaaaaaaaaaaaaaaaaaaa";
@@ -31,12 +32,14 @@ const worktree = (files: Record<string, string> = {}) => fixture({ ".git": "gitd
 /** Stub: every tool exists and is logged in; database checks answer with the ledger. */
 function recorder(overrides: (command: string, args: string[]) => Result | undefined = () => undefined) {
   const calls: string[] = [];
-  const exec: Exec = async (command, args) => {
+  const options: Array<ExecOptions | undefined> = [];
+  const exec: Exec = async (command, args, callOptions) => {
     const name = path.basename(command).replace(/\.exe$/u, "");
     calls.push([name, ...args].join(" "));
+    options.push(callOptions);
     return overrides(name, args) ?? done(0, args.includes("--json") ? ledger : "");
   };
-  return { calls, exec };
+  return { calls, options, exec };
 }
 const rowOf = (rows: Array<{ name: string }>, name: string) => rows.find((row) => row.name === name);
 
@@ -49,6 +52,12 @@ describe("run", () => {
     const result = await run(process.execPath, ["-e", "console.log('hej'); process.exit(3)"]);
     expect(result).toMatchObject({ code: 3, missing: false, timedOut: false });
     expect(result.stdout).toContain("hej");
+  });
+
+  it("gives the child the environment it is handed", async () => {
+    const env = { ...process.env, CHECK_ACCESS_PROBE: "ja" };
+    const result = await run(process.execPath, ["-e", "console.log(process.env.CHECK_ACCESS_PROBE ?? 'saknas')"], { env });
+    expect(result.stdout).toContain("ja");
   });
 
   it("reports a program that does not exist as missing", async () => {
@@ -148,6 +157,38 @@ describe("collect", () => {
     expect(text).toContain("inget saknas");
     expect(text).not.toContain("secret-host");
     expect(text).not.toContain(DEV_REF);
+  });
+
+  it("starts the database check without any address from the shell, so only the checked file decides", async () => {
+    // The file has only the non-pooling key; `--env` would not override a POSTGRES_URL in the shell.
+    const root = mainCheckout({
+      ".vercel/repo.json": "{}",
+      ".env.local": dbUrl(DEV_REF).replace("POSTGRES_URL=", "POSTGRES_URL_NON_POOLING="),
+    });
+    const previous = process.env.POSTGRES_URL;
+    process.env.POSTGRES_URL = dbUrl(PROD_REF).slice("POSTGRES_URL=".length).trim();
+    try {
+      const { calls, options, exec } = recorder();
+      const rows = await collect({ root, exec, targets });
+      expect(rowOf(rows, "Databas dev")).toMatchObject({ ok: true });
+      const dbCall = calls.findIndex((call) => call.includes("--env=.env.local --json"));
+      expect(dbCall).toBeGreaterThanOrEqual(0);
+      const env = options[dbCall]?.env;
+      expect(env).toBeDefined();
+      expect(env?.PATH ?? env?.Path).toBeDefined();
+      for (const key of [
+        "POSTGRES_URL",
+        "POSTGRES_URL_NON_POOLING",
+        "STORAGE_POSTGRES_URL",
+        "STORAGE_POSTGRES_URL_NON_POOLING",
+        "DATABASE_URL",
+      ]) {
+        expect(Object.keys(env ?? {}).map((name) => name.toUpperCase())).not.toContain(key);
+      }
+    } finally {
+      if (previous === undefined) delete process.env.POSTGRES_URL;
+      else process.env.POSTGRES_URL = previous;
+    }
   });
 
   it("never opens a database whose env file points at the wrong project", async () => {

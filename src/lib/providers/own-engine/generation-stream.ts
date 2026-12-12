@@ -410,9 +410,10 @@ export function createOwnEngineGenerationStream(
        * Our infrastructure failed in this stream: a database connection or
        * network error thrown in the stream or in finalize, the fallback flush
        * included (`isOurFault`). Like `providerFault`, the turn is not the
-       * customer's failure. A pipeline `error` event never sets it, and
-       * neither does a plain `Error` from finalize refusing the model's
-       * answer: those cost a whole generation and stay the customer's turn,
+       * customer's failure. A pipeline `error` event sets it only when the
+       * pipeline marked it `infrastructureFault`. Any other pipeline error,
+       * and a plain `Error` from finalize refusing the model's answer, never
+       * sets it: those cost a whole generation and stay the customer's turn,
        * like a silent model.
        */
       let internalFault: { message: string; code: string | null } | null = null;
@@ -1124,7 +1125,8 @@ export function createOwnEngineGenerationStream(
                 // The pipeline already classified this once; trust its verdict
                 // when present so a fault cannot be lost in re-wrapping. Our
                 // network in the model call is ours for the campaign guard,
-                // never a provider fault, so the charge stays as it was.
+                // never a provider fault: a turn without a version is charged
+                // as before, a recovered version is not (`interruptedByOurFault`).
                 noteStreamFault(classified, {
                   forcedProviderFault: data?.providerFault === true,
                   infrastructureFault: data?.infrastructureFault === true,
