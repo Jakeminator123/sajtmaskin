@@ -292,7 +292,7 @@ function floorLines(input: CampaignFirstBuildInput, site: QuickSite): string[] {
     const title = heading
       ?? (section.source === "part" ? quoted(section.label ?? section.part ?? "", 60) : section.kind === "hero" ? "Hero" : "Offer");
     const origin = section.source === "part"
-      ? "a part the company chose that the draft lacks"
+      ? section.always ? "a part every site gets that the draft lacks" : "a part the company chose that the draft lacks"
       : `the draft's ${SECTION_NAMES[section.kind ?? "feature"]}${section.label && section.part !== "start" ? `; the part ${quoted(section.label, 60)}` : ""}`;
     const anchor = section.part && section.part !== "start" ? `, id "${section.part}"` : "";
     return `${index + 1}. ${title} (${origin}${anchor}): ${section.hint}`;

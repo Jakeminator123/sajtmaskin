@@ -456,9 +456,10 @@ describe("buildCampaignFirstBuildContext", () => {
     const cases = [
       { name: "bygg, defaults", text: context(undefined, alinaPlanDefaults(site)), chosen: alinaPlanDefaults(site) },
       { name: "bygg, every part", text: context(undefined, every), chosen: every },
-      { name: "bygg, no plan", text: context(), chosen: [] },
+      // Without a plan the locked parts stand, as in every choice: contact among them.
+      { name: "bygg, no plan", text: context(), chosen: ["kontakt"] },
       { name: "bygg, style", text: buildCampaignFirstBuildContext({ site, facts: alinaCompanyFacts(page, site), activity: null, answers: [], sections: every, style: "bold" }), chosen: every },
-      { name: "cafe, no plan", text: buildCampaignFirstBuildContext({ site: cafe, facts: cafeFacts, activity: null, answers: [], sections: [] }), chosen: [] },
+      { name: "cafe, no plan", text: buildCampaignFirstBuildContext({ site: cafe, facts: cafeFacts, activity: null, answers: [], sections: [] }), chosen: ["kontakt"] },
     ];
     for (const { name, text, chosen } of cases) {
       // The old counts are gone from the whole context: sections, words, components.
@@ -552,8 +553,9 @@ describe("the draft's sections as the start page's floor, in the context", () =>
       const headings = isThemedQuickSite(draft)
         ? quickDraftSections(draft).map((section) => section.heading)
         : [draft.heading.replace(/\s*\n+\s*/g, " "), photoOfferHeading(String(draft.template))!];
-      expect(lines.length, name).toBe(headings.length);
       headings.forEach((heading, index) => expect(lines[index], `${name} ${index}`).toMatch(new RegExp(`^${index + 1}\\. «${heading.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}» \\(the draft's `)));
+      // A photo draft has no contact section: contact, locked in every plan, follows its sections (§3C).
+      expect(lines.length, name).toBe(headings.length + (isThemedQuickSite(draft) ? 0 : 1));
     }
     expect(DRAFT_FLOOR_RULE).toContain("A section from the draft keeps the draft's heading, quoted first on its line, word for word; the name of a part on the cube is not a heading.");
   });
@@ -588,15 +590,39 @@ describe("the draft's sections as the start page's floor, in the context", () =>
       .toBe(sectionList(buildCampaignFirstBuildContext({ ...input, sections })));
   });
 
-  it("is the draft alone without a plan, for the photo templates too", () => {
+  it("is the draft with the plan's locked parts without a plan, for the photo templates too (§3C)", () => {
     const lines = list(context());
+    // Bygg's draft has its own contact section: the locked parts add nothing.
     expect(lines).toHaveLength(6);
+    expect(lines[5]).toContain("(the draft's contact; the part «Kontakt», id \"kontakt\")");
     expect(sectionList(context())).toContain(EXTRA_SECTION_RULE);
     const cafe = prepareQuickSite({ companyName: "A&M Café AB", industry: "Restaurang/Café", businessDescription: "Kafé med kaffe och bakverk." })!;
     const photo = list(buildCampaignFirstBuildContext({ site: cafe, facts: alinaCompanyFacts({ ...page, extra_data: {} } as KostnadsfriPage, cafe), activity: null, answers: [], sections: [] }));
-    // The photo template's offer carries its own heading, not the part's name (T1).
-    expect(photo.map((line) => line.split(" (")[0])).toEqual([`1. «${cafe.heading.replace(/\s*\n+\s*/g, " ")}»`, "2. «För fikat och den lilla hungern.»"]);
+    // The photo template's offer carries its own heading, not the part's name (T1); contact follows it.
+    expect(photo.map((line) => line.split(" (")[0])).toEqual([`1. «${cafe.heading.replace(/\s*\n+\s*/g, " ")}»`, "2. «För fikat och den lilla hungern.»", "3. «Kontakt»"]);
     expect(photo[1]).toContain("(the draft's offer; the part «Meny och utbud», id \"utbud\")");
+    expect(photo[2]).toBe(`3. «Kontakt» (a part every site gets that the draft lacks, id "kontakt"): ${alinaPlanPartHint("kontakt")}`);
+  });
+
+  it("gives every photo template's no-choice list the locked sections, with the placeholder rule for missing facts (§3C)", () => {
+    const base = prepareQuickSite({ companyName: "Exempelkaféet AB", industry: "Restaurang/Café", businessDescription: "Kafé med kaffe och bakverk." })!;
+    const placeholderRule = "- Never invent facts about the company: no prices, reviews, opening hours, staff, history, phone numbers, e-mail addresses or street addresses. Where the company must fill something in, show a clearly marked placeholder.";
+    for (const template of ["cafe", "barber", "wilderness"] as const) {
+      const draft = { ...base, template } as QuickSite;
+      const facts = alinaCompanyFacts({ ...page, extra_data: {} } as KostnadsfriPage, draft);
+      // No choice at all, and a stored choice the plan no longer accepts, give the same list.
+      for (const sections of [[], ["start", "utgangen-del", "kontakt"]]) {
+        const text = buildCampaignFirstBuildContext({ site: draft, facts, activity: null, answers: [], sections });
+        const lines = list(text);
+        // The locked parts of every plan: the start page (the draft's hero) and contact, once each.
+        expect(lines[0], template).toContain("(the draft's hero)");
+        expect(lines.filter((line) => line.includes("id \"kontakt\")")), template).toHaveLength(1);
+        expect(lines.at(-1), template).toContain(`id "kontakt"): ${alinaPlanPartHint("kontakt")}`);
+        expect(alinaPlanPartHint("kontakt")).toContain("clearly marked placeholders for phone, e-mail and address");
+        expect(text.split("\n"), template).toContain(placeholderRule);
+        expect(text, template).not.toMatch(/\bat least\b/i);
+      }
+    }
   });
 
   it("never asks for thin sections: no part says one or two sentences", () => {

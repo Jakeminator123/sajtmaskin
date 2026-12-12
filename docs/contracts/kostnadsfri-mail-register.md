@@ -215,7 +215,10 @@ valdes; underlaget nämner de urkryssade delarna). Kuben visar det som byggs: en
 del som skissen har en sektion för är förvald (`alinaPlanSiteFor`,
 `AlinaStart.planDraftParts`), och att kryssa ur den tar bort sektionen. Valda
 delar som skissen saknar blir egna sektioner där de hör hemma (efter
-erbjudandet, arbetssättet, platsen eller före kontakten). Kopplingen mellan
+erbjudandet, arbetssättet, platsen eller före kontakten). Utan val på kuben,
+eller med ett sparat val som planen inte längre godtar, står planens låsta
+delar ändå, som i varje val: startsidan och kontakt (`startPageFloor`). En
+fotoskiss saknar kontaktsektion och får därför kontakt som egen sektion sist. Kopplingen mellan
 skissens sektion och planens del är en fast tabell per tema och undertyp i kod,
 utan ordlistor och utan textmatchning, och ingen del får två sektioner
 (`src/lib/kostnadsfri/draft-floor.ts`). Varje sektion ur skissen behåller
