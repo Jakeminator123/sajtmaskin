@@ -117,7 +117,11 @@ import {
 import {
   consumeMatchingPendingBuilderDraft,
   currentBuilderReturnTo,
+  pendingInitDraftChoices,
+  savePendingBuilderDraft,
+  serializeAttachmentUrls,
 } from "@/lib/builder/pending-builder-draft";
+import { restoreSubmittedInitBuildChoices } from "@/lib/builder/init-build-choices";
 import { INIT_BRIEF_STATUS_EVENT, type InitBriefStatusDetail } from "@/lib/hooks/useInitBrief";
 import { publishWelcomeComposer } from "@/lib/builder/welcome-composer-bridge";
 import { filterBuildOrderSourceImages } from "@/lib/openclaw/agent-build-order";
@@ -257,6 +261,11 @@ interface ChatInterfaceProps {
   selectedModelTier?: ModelTier;
   onSelectedModelTierChange?: (tier: ModelTier) => void;
   /**
+   * SM-144: the new build's level when the customer chose it (`null` for the
+   * default). The draft saved when the page is left keeps only this.
+   */
+  customerModelTier?: ModelTier | null;
+  /**
    * Alina har en egen yta (byggkubens Alina-sida). Komposern visar då ingen
    * egen Alina-knapp: två scener som var för sig läser upp samma svar vore två
    * betalda tal-jobb och två röster för samma samtal.
@@ -363,6 +372,7 @@ export function ChatInterface({
   previewModes,
   selectedModelTier,
   onSelectedModelTierChange,
+  customerModelTier = null,
   avatarElsewhere = false,
   modelTierElsewhere = false,
   onTurnSent,
@@ -574,11 +584,24 @@ export function ChatInterface({
     prefilledPromptRef.current = initialPrompt;
   }, [chatId, initialPrompt, input, auditHandoff]);
 
+  // SM-144: the newest values for the restore below and the save on leaving.
+  const draftContextRef = useRef({ chatId, files, customerModelTier, onSelectedModelTierChange });
+  draftContextRef.current = { chatId, files, customerModelTier, onSelectedModelTierChange };
+
   useEffect(() => {
     if (restoredOauthDraftRef.current) return;
     restoredOauthDraftRef.current = true;
     const draft = consumeMatchingPendingBuilderDraft(currentBuilderReturnTo());
     if (!draft) return;
+    // SM-144: the first build's choices come back with the text. They stay the
+    // customer's, so the new-build default does not overwrite them, and a
+    // choice made on this page before the restore wins.
+    if (!draftContextRef.current.chatId) {
+      if (draft.initBuildChoices) {
+        restoreSubmittedInitBuildChoices(draft.initBuildChoices, { asCustomerChoice: true });
+      }
+      if (draft.modelTier) draftContextRef.current.onSelectedModelTierChange?.(draft.modelTier);
+    }
     setInput(draft.text);
     if (draft.attachmentUrls.length > 0) {
       setFiles(
@@ -593,6 +616,24 @@ export function ChatInterface({
         })),
       );
     }
+  }, []);
+
+  // SM-144: a first-build order not yet sent survives a reload or leaving the
+  // page. The draft is the same one a login keeps, consumed once on return; it
+  // only refills the composer and never sends anything by itself.
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const saveOnLeave = () => {
+      const { chatId: currentChatId, files: currentFiles, customerModelTier: tier } = draftContextRef.current;
+      if (currentChatId || !latestInput.current.trim()) return;
+      savePendingBuilderDraft({
+        text: latestInput.current,
+        attachmentUrls: serializeAttachmentUrls(currentFiles.filter((file) => file.status === "success")),
+        ...pendingInitDraftChoices(tier),
+      });
+    };
+    window.addEventListener("pagehide", saveOnLeave);
+    return () => window.removeEventListener("pagehide", saveOnLeave);
   }, []);
 
   useEffect(() => {

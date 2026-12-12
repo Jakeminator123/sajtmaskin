@@ -450,11 +450,27 @@ export function resetInitBuildChoices(): void {
   customerChangedInitBuildChoices = false;
 }
 
-/** Restore a submitted order after reload; an explicit customer choice always wins. */
-export function restoreSubmittedInitBuildChoices(value: unknown): boolean {
+/**
+ * The choices the customer made, or `undefined` while they are still the
+ * defaults or a hydrated order's (SM-144). A saved draft carries only these, so
+ * a default is never stored as if the customer had chosen it.
+ */
+export function getCustomerInitBuildChoices(): InitBuildChoices | undefined {
+  return customerChangedInitBuildChoices ? currentInitBuildChoices : undefined;
+}
+
+/**
+ * Restore a submitted order after reload; an explicit customer choice always wins.
+ * `asCustomerChoice` (SM-144): the choices come from the customer's own saved
+ * draft, so they stay the customer's and are saved again if the draft is.
+ */
+export function restoreSubmittedInitBuildChoices(
+  value: unknown,
+  options?: { asCustomerChoice?: boolean },
+): boolean {
   if (customerChangedInitBuildChoices) return false;
   const parsed = storedInitBuildChoicesSchema.safeParse(value);
   if (!parsed.success) return false;
-  setCurrentInitBuildChoices(parsed.data, { source: "hydration" });
+  setCurrentInitBuildChoices(parsed.data, options?.asCustomerChoice ? undefined : { source: "hydration" });
   return true;
 }
