@@ -232,6 +232,9 @@ export function recordOpenClawChatTurn(
       priceModel,
       usage: restoreGatewayCacheWrites(usage) ?? undefined,
       retainWithoutTokens: true,
+      // F30: our own cost, marked like the shadow rows (`meta.customerBillable`,
+      // `meta.costStatus: "unknown"` without tokens or price; no `version_id`).
+      customerBillable: false,
       userId: turn.userId,
       // No `versionId`: see `OpenClawChatTurn.versionId`.
       chatId: turn.chatId ?? null,

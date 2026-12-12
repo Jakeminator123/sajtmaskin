@@ -86,16 +86,25 @@ describe("demons samtal med Alina", () => {
       vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(Response.json({
         choices: [{ message: { content: "Hej!" } }],
         usage: { prompt_tokens: 500, completion_tokens: 20, total_tokens: 520 },
-      })).mockResolvedValueOnce(new Response("fel", { status: 500 }));
+      })).mockResolvedValueOnce(new Response("fel", { status: 500 }))
+        // 200 with a body that is not JSON: the call was made, so one successful row without tokens.
+        .mockResolvedValueOnce(new Response("inte json", { status: 200 }));
       expect((await POST(request())).status).toBe(200);
+      expect((await POST(request())).status).toBe(502);
       expect((await POST(request())).status).toBe(502);
     } finally {
       stop();
     }
+    const unknownCost = expect.objectContaining({ customerBillable: false, costStatus: "unknown" });
     expect(rows).toEqual([
-      expect.objectContaining({ phase: "openclaw", workload: "openclaw_demo_chat", userId: "admin", versionId: null, ok: true, inputTokens: 500 }),
-      expect.objectContaining({ phase: "openclaw", workload: "openclaw_demo_chat", versionId: null, ok: false, errorCode: "gateway_status_500" }),
+      expect.objectContaining({
+        phase: "openclaw", workload: "openclaw_demo_chat", userId: "admin", versionId: null, ok: true, inputTokens: 500,
+        meta: expect.objectContaining({ customerBillable: false }),
+      }),
+      expect.objectContaining({ workload: "openclaw_demo_chat", versionId: null, ok: false, errorCode: "gateway_status_500", meta: unknownCost }),
+      expect.objectContaining({ workload: "openclaw_demo_chat", versionId: null, ok: true, inputTokens: null, meta: unknownCost }),
     ]);
+    expect(rows[0].meta).not.toHaveProperty("costStatus");
   });
   it("svarar på enkel matematik utan gateway och lämnar sammansatta frågor till modellen", async () => {
     const fetcher = vi.spyOn(globalThis, "fetch").mockResolvedValue(Response.json({ choices: [{message: {content: "En förklaring."}}] }));

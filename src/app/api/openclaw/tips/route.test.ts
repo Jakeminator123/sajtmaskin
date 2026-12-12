@@ -180,8 +180,9 @@ describe("POST /api/openclaw/tips", () => {
       expect(rows).toEqual([expect.objectContaining({
         phase: "openclaw", workload: "openclaw_tips", chatId: "owned-chat", versionId: null, ok: true,
         inputTokens: 1_000, outputTokens: 100,
-        meta: expect.objectContaining({ versionId: "owned-version", usageReported: true }),
+        meta: expect.objectContaining({ versionId: "owned-version", usageReported: true, customerBillable: false }),
       })]);
+      expect(rows[0].meta).not.toHaveProperty("costStatus");
     });
 
     it.each([
@@ -191,7 +192,10 @@ describe("POST /api/openclaw/tips", () => {
       vi.spyOn(console, "warn").mockImplementation(() => undefined);
       vi.spyOn(globalThis, "fetch").mockImplementation(answer as () => Promise<Response>);
       const { rows } = await rowsOf(() => POST(request({})));
-      expect(rows).toEqual([expect.objectContaining({ phase: "openclaw", workload: "openclaw_tips", ok: false, errorCode, versionId: null })]);
+      expect(rows).toEqual([expect.objectContaining({
+        phase: "openclaw", workload: "openclaw_tips", ok: false, errorCode, versionId: null,
+        meta: expect.objectContaining({ customerBillable: false, costStatus: "unknown", usageReported: false }),
+      })]);
       expect(mocks.commit).not.toHaveBeenCalled();
     });
 

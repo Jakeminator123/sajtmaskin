@@ -83,11 +83,11 @@ R1–R7 som gäller särskilt), som i 3 dec-planens skiss.
   detsamma i `shadow` som i `keyword`. v2 körs parallellt med egen timeout
   på 8 s, och ett fel där når aldrig bygget. Turen väntar högst 8,5 s
   från v2:s start (S1-H). Det kostar ett extra tolkningsanrop per bygge i
-  `shadow`. Användningen skrivs inte i `llm_usage`, eftersom varje rad där
-  som når versionen debiteras kunden (S1-B). Den loggas i stället som
-  `[customer-intent] shadow usage (not billed)`. Vill vi ha skuggans kostnad
-  i `llm_usage` krävs att kostnadsräkningen kan utesluta rader, vilket är ett
-  ägarbeslut.
+  `shadow`. Sedan F30 skrivs anropet i `llm_usage` som Sajtmaskins
+  egenkostnad (fas `shadow`, `customer_interpretation_shadow`), en rad per
+  anrop utan `version_id` och utan `claimKey`, så det aldrig når kundens
+  debitering (S1-B). Raden `[customer-intent] shadow usage (not billed)`
+  loggas också.
 - Granskningen S3 (citatet godtog vilken delsträng som helst) är rättad i
   PR-4: hela ord och minst tre bokstäver eller siffror.
 
@@ -99,8 +99,8 @@ R1–R7 som gäller särskilt), som i 3 dec-planens skiss.
   briefen. I ren `shadow` är briefanropet exakt som i `keyword` (samma
   systemprompt, schema och brief), och `starter` kommer ur ett eget anrop
   bredvid med samma beställning, Byggval och katalogen men utan den
-  keyword-rankade variantlistan (cirka 2–4k indatatoken, skrivs inte till
-  `llm_usage`). Så snedvrider skuggan varken briefen den mäter eller
+  keyword-rankade variantlistan (cirka 2–4k indatatoken, skrivs i
+  `llm_usage` som egenkostnad, fas `shadow`, `brief_starter_shadow`). Så snedvrider skuggan varken briefen den mäter eller
   starterns jämförelse med dagens val.
   Fältet heter `scaffoldId`/`variantId`/`reason` (katalog-id:n); schemat tar
   fri text och koden validerar, så ett påhittat id ger reserven, inte ett fel.

@@ -7,7 +7,13 @@ const mocks = vi.hoisted(() => ({
   status: vi.fn(),
   post: vi.fn(),
   project: vi.fn(),
+  messages: vi.fn(),
 }));
+vi.mock("@/lib/openclaw/alina-advice", async (original) => {
+  const actual = await original<typeof import("@/lib/openclaw/alina-advice")>();
+  mocks.messages.mockImplementation(actual.buildAdviceMessages);
+  return { ...actual, buildAdviceMessages: mocks.messages };
+});
 vi.mock("@/lib/openclaw/alina-project-context", async (original) => ({
   ...(await original<typeof import("@/lib/openclaw/alina-project-context")>()),
   readAlinaProject: mocks.project,
@@ -156,6 +162,27 @@ describe("Alina recommendation gate", () => {
       expect.objectContaining({ phase: "openclaw", workload: "openclaw_demo_advice", userId: "one", versionId: null, ok: true, inputTokens: 800 }),
       expect.objectContaining({ workload: "openclaw_demo_advice", versionId: null, ok: false, errorCode: "gateway_status_503" }),
       expect.objectContaining({ workload: "openclaw_demo_advice", versionId: null, ok: false, errorCode: "gateway_unreachable" }),
+    ]);
+  });
+  it("F30: en oläsbar 200 blir en lyckad rad utan tokens, och ett fel före anropet ger ingen rad", async () => {
+    const rows: Array<Record<string, unknown>> = [];
+    const stop = observeLlmUsage((row) => rows.push(row as unknown as Record<string, unknown>));
+    try {
+      mocks.post.mockResolvedValueOnce({ response: new Response("inte json", { status: 200 }), route: ALINA_INIT_ROUTE });
+      expect((await POST(request())).status).toBe(503);
+      mocks.messages.mockImplementationOnce(() => {
+        throw new Error("meddelandet gick inte att bygga");
+      });
+      expect((await POST(request())).status).toBe(503);
+    } finally {
+      stop();
+    }
+    expect(mocks.post).toHaveBeenCalledOnce();
+    expect(rows).toEqual([
+      expect.objectContaining({
+        workload: "openclaw_demo_advice", ok: true, inputTokens: null,
+        meta: expect.objectContaining({ customerBillable: false, costStatus: "unknown" }),
+      }),
     ]);
   });
 });

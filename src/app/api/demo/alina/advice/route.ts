@@ -90,7 +90,17 @@ export async function POST(req: NextRequest) {
       }
       const headers = { "Cache-Control": "private, no-store", "X-Alina-Demo-Run": scope.ticket };
       if (!candidates.length) return NextResponse.json({ choices: [] }, { headers });
+      const messages = buildAdviceMessages(plan, stage, candidates, access.user.name, {
+        project: owned?.facts,
+        surface,
+        question,
+        selectedInSketch,
+        manualScaffold: input.scaffoldId,
+        manualVariant: input.variantId,
+        guidance,
+      });
       // F30: our own cost, one `llm_usage` row per gateway call, never billed.
+      // Set only once the call is about to be made, so a failure before it writes no row.
       usageTurn = {
         route: ALINA_INIT_ROUTE, userId: access.user.id, guest: false, fastMode: false, startedAt: Date.now(),
         chatId: owned ? project?.chatId ?? null : null, projectId: owned ? project?.projectId ?? null : null,
@@ -109,15 +119,7 @@ export async function POST(req: NextRequest) {
             (surface === "rosa"
               ? scope.user
               : alinaConversation(access.user.id, "demo", scope.user, stage)),
-          messages: buildAdviceMessages(plan, stage, candidates, access.user.name, {
-            project: owned?.facts,
-            surface,
-            question,
-            selectedInSketch,
-            manualScaffold: input.scaffoldId,
-            manualVariant: input.variantId,
-            guidance,
-          }),
+          messages,
         },
       });
       usageTurn.route = effective;
@@ -126,7 +128,8 @@ export async function POST(req: NextRequest) {
         await response.body?.cancel();
         return unavailable();
       }
-      const payload: unknown = await response.json();
+      // The call was made: an unreadable body is still one successful row, without tokens.
+      const payload = (await response.json().catch(() => null)) as unknown;
       recordOpenClawChatTurn(usageTurn, { ok: true, usage: gatewayJsonUsage(payload) });
       const advice = readAdviceReply(
         extractGatewayAssistantText(payload).text,
