@@ -2140,6 +2140,35 @@ describe("D04: en version som kvalitetsgrinden slutligt stoppar", () => {
       expect(user()).toMatchObject({ diamonds: 100 - EXPECTED_CHARGE });
     });
 
+    // SM-180: an autofix in place that our fault cut short is our cost.
+    it("SM-180: debiterar inte en noterad autofix som vårt fel bröt, och räknar den inte i spärren", async () => {
+      seedUser({ diamonds: 100 });
+      seedOrder("a", { free_generation_eligible: false, claim_keys: ["base"], price_breakdown: { qualityGateOrder: "approved" } });
+      await settle("a");
+      expect(user()).toMatchObject({ diamonds: 100 - EXPECTED_CHARGE });
+      await billing.noteOrdinaryRepairRequest({ versionId: "a", chatId: CHAT, claimKey: "fix" });
+      repairUsage("a", "fix");
+      gateRow("a", "pending");
+
+      // An unnoted request (the original build) is never waived this way.
+      await expect(billing.recordOurFaultRepairInterruption({ chatId: CHAT, versionId: "a", claimKey: "base" })).resolves.toBe(false);
+      await expect(billing.recordOurFaultRepairInterruption({ chatId: CHAT, versionId: "a", claimKey: "fix" })).resolves.toBe(true);
+      await expect(billing.recordOurFaultRepairInterruption({ chatId: CHAT, versionId: "a", claimKey: "fix" })).resolves.toBe(false);
+      await settle("a");
+
+      expect(billing.readQualityGateRepairStops(breakdown("a"))).toEqual([expect.objectContaining({ claimKey: "fix", verdict: "our_fault" })]);
+      expect(state.billings.get("a")).toMatchObject({ credits_charged: EXPECTED_CHARGE, provider_cost_microusd: 2 * COST_MICRO_USD });
+      expect(user()).toMatchObject({ diamonds: 100 - EXPECTED_CHARGE });
+      expect(await billing.getQualityGateBuildBlock(USER)).toEqual({ blocked: false });
+    });
+
+    it("SM-180: rör inte en version med undantag, där en avbruten betald bokning redan lämnats tillbaka", async () => {
+      await paidRepairOnStoppedVersion();
+      await billing.releaseStreamInterruptionRepair({ versionId: "v", claimKey: "r3", includePaid: true });
+      await expect(billing.recordOurFaultRepairInterruption({ chatId: CHAT, versionId: "v", claimKey: "r3" })).resolves.toBe(false);
+      expect(breakdown("v")).not.toHaveProperty("qualityGateRepairStops");
+    });
+
     it("noterar aldrig en autofix på en version med undantag, en kampanjplats, en annan chatt eller utan markör", async () => {
       seedUser({ diamonds: 100 });
       await stopped("v");

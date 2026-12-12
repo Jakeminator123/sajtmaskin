@@ -270,7 +270,10 @@ eller snabbstart och begäran var betald: nyckeln står i
 `streamInterruptionRepairs.paid` på en markör med undantag, eller, på en
 markör utan `free_generation_applied` och `campaign_free_applied`, i
 `qualityGateRepairRequests` eller i `claim_keys` när reparationsrutten säger
-att begäran var en vanlig betald reparation. Settlement lämnar usage vars
+att begäran var en vanlig betald reparation. `recordOurFaultRepairInterruption`
+(`SM-180`) skriver en post med `our_fault` på samma villkor men utan kravet på
+`failed`, när vårt fel bröt en autofix på plats av en version som redan hade
+en markör. Settlement lämnar usage vars
 `claimKey` står i listan utanför kundens debitering och bevarar båda
 listorna. `qualityGateRepairStopsReleasedAt` skrivs när en admin öppnar
 spärren; spärren räknar poster med `rejected` vars `stoppedAt` ligger inom

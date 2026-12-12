@@ -27,6 +27,23 @@ export function qualityGateBuildBlockResponse(block: Extract<QualityGateBuildBlo
 }
 
 /**
+ * F07 step 2 (the coordinator's reading of points B and C, 2026-12-12, not the
+ * owner's words): a paid repair is a new order, so while the account's build
+ * block holds, the repair route refuses it before any model call with the
+ * build start's answer. A free repair never asks. Test accounts and a
+ * campaign benefit are never blocked, and an unreadable block lets it run.
+ */
+export async function paidRepairBuildBlockRefusal(credits: {
+  user: { id: string };
+  isTest: boolean;
+  campaignBenefit?: unknown;
+}): Promise<Response | null> {
+  if (credits.isTest || credits.campaignBenefit) return null;
+  const block = await readQualityGateBuildBlock(credits.user.id);
+  return block.blocked ? qualityGateBuildBlockResponse(block) : null;
+}
+
+/**
  * The block, read fail-open: a read error never stops a build start (the
  * agent's choice). Shared by the build start (`prepareGenerationCredits`)
  * and the Deep Brief (`brief-build-block.ts`, F07 step 2).

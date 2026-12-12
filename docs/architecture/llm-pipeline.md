@@ -488,7 +488,8 @@ samordnaren 2026-12-12. Det som stycket «Slutligt stoppad» kallar agentens val
 | Kontrollen pågår, grinden avstängd, inte konfigurerad eller otillgänglig, rådgivande varning, ersatt av en nyare version, reparation som väntar på kundens val, publicerad version | Som förut | Som förut | Som förut | Versionens vanliga regel |
 | Beställning som en gång godkänts och sedan fälls (kundens egen ändring, en autofix på plats), som kunden själv ändrat medan den var öppen (`edited`), eller en delversion som strömmen sparade och fällde efter ett stopp som inte var vårt fel: Avbryt, en klient som lämnat, ett avklippt svar, ett okänt fel (`recovered`) | Som förut: debiterad, inget utslag | Behålls | Oförändrat | Versionens vanliga regel |
 | Stoppad version som senare godkänns (en gratis reparation accepteras automatiskt eller av kunden, en ny körning går igenom) | 0 för originalbygget och de gratis reparationerna, för alltid; bara en betald reparation (3+) debiteras, på sin egen usage | Den återlämnade platsen förblir återlämnad | Oförändrat | Versionens räknare som förut |
-| Tredje underkännandet (`rejected`) för samma konto inom ett rullande dygn | Varje stoppad version kostar ändå 0; nya byggstarter nekas sedan med 403 `quality_gate_build_block` före modellanrop, tills fönstret glidit eller en admin öppnat | Som förut | Oförändrat | Reparationsrutten och reparationer som servern verifierat fungerar som vanligt; en autofix som bara klientens meta kallar reparation nekas som en byggstart |
+| Tredje underkännandet (`rejected`) för samma konto inom ett rullande dygn | Varje stoppad version kostar ändå 0; nya byggstarter nekas sedan med 403 `quality_gate_build_block` före modellanrop, tills fönstret glidit eller en admin öppnat | Som förut | Oförändrat | De två gratis reparationerna per version går som vanligt; en betald reparation är en ny beställning och nekas med samma 403 före modellanrop, på alla vägar (samordnarens tolkning av B och C, F07 steg 2) |
+| Autofix på plats som vårt fel bröt (leverantör, vår databas eller vårt nätverk) på en version som redan har en vanlig markör (`SM-180`) | Begärans egen usage 0: den stoppas som `our_fault` på sin nyckel; resten av versionen som förut | Som förut | Oförändrat | Versionens vanliga regel |
 | Samma delversion när kunden trycker Avbryt eller lämnar ett bygge som inte körs klart | Versionens usage som förut | Som en vanlig version | Ja, om inget fel från oss kom före avbrottet | Versionens vanliga regel |
 | Avklippt svar (längdtak, `output_truncated`) | Som förut: versionens usage, utan version fast pris | Som en vanlig version | Ja | Versionens vanliga regel |
 | Dubbla callbacks (två `done`, ny avräkning, sen usage) | En gång: `createCommitCreditsOnce` släpper bara det första anropet, och settlement är idempotent under markörens radlås | Högst en per version | En tur per kundrad | Oförändrad |
@@ -668,6 +669,19 @@ beställning, `our_fault` gör det inte, och en admins öppning släpper också 
 ikappkörningen. En autofix som kunden själv avbröt får inget utslag vid
 finalize (en återställd version prövas inte där) och debiteras som förut.
 
+**Autofix som vårt fel bröt (`SM-180`, F07 steg 2).** Bryter leverantören,
+vår databas eller vårt nätverk en autofix på plats av en version som redan har
+en markör, skrivs inget undantag: det skrivs bara när markören skapas. Då
+stoppar debiteringen vid finalize begäran själv som `our_fault`
+(`recordOurFaultRepairInterruption` i
+[generation-billing.ts](../../src/lib/db/services/generation-billing.ts), via
+[credits-handler.ts](../../src/lib/api/engine/chats/credits-handler.ts)), på
+samma lista och med samma krav på en betald begäran som ovan men utan krav på
+en fälld version. Begärans usage lämnar kundens debitering och resten av
+versionen debiteras som förut. `our_fault` räknas aldrig i spärren. En
+version med undantag rörs inte: där lämnar bokningen tillbaka en betald
+reparation som vårt fel bröt.
+
 **Spärr för nya byggstarter (punkt B).** Tre `rejected` per konto under ett
 rullande dygn (`QUALITY_GATE_BUILD_BLOCK_REJECTIONS`, räknat på
 `qualityGateStoppedAt`) stoppar nya byggbeställningar före modellanrop.
@@ -680,12 +694,26 @@ förklaring som byggaren visar där startfel redan visas. Deep Brief
 samma 403 (`readBriefQualityGateBuildBlock` i
 [brief-build-block.ts](../../src/lib/credits/brief-build-block.ts), F07 steg 2);
 där undantas testkonton och projekt med en kampanjinbjudan. Spärren gäller nya
-byggen och ändringar (create-chat och meddelandeströmmen), aldrig planläge,
-reparationsrutten, återbetalningen eller en reparation som servern verifierat:
-en bokning på en version med undantag, eller en efterbyggesreparation vars
-identitet och bevis stämde. En autofix som bara klientens meta kallar
-reparation prövas mot spärren som en byggstart (fynd F3 på #2210). `our_fault` räknas inte,
-och testkonton och kampanjförmåner spärras inte. Spärren lyfter när fönstret
+byggen och ändringar (create-chat och meddelandeströmmen) och varje betald
+reparation, aldrig planläget, en gratis reparation eller återbetalningen.
+
+En betald reparation är en ny beställning och nekas med samma 403 och samma
+text som byggstarten, före modellanrop (samordnarens tolkning av ägarens
+punkter B och C 2026-12-12, inte ägarens ord: B stoppar nya byggstarter och
+taket gäller nya beställningar; C gör en ny, uttryckligen godkänd betald
+reparation till en separat beställning). Det gäller alla tre vägarna i R2 ovan:
+en betald bokning på en version med undantag och en autofix på plats på en
+version utan undantag, båda i meddelandeströmmen (`prepareGenerationCredits`
+med `qualityGateBuildBlock`; en efterbyggesreparation vars bevis stämde
+debiteras och prövas, den var undantagen sedan fynd F3 på #2210), och en
+betald reparation i reparationsrutten, som frågar efter kreditgrinden och
+lämnar tillbaka sin betalda bokning (`paidRepairBuildBlockRefusal` i
+[quality-gate-build-block.ts](../../src/lib/credits/quality-gate-build-block.ts)).
+Reparationstakets tillägg (`notice`) läggs inte på spärrens svar. De högst två
+gratis reparationerna per version och felkedja är kundens rätt och prövas
+aldrig: en gratisbokning i strömmen, och reparationsruttens gratis reparation,
+som aldrig når kreditgrinden. `our_fault` räknas inte, och testkonton och
+kampanjförmåner spärras inte. Spärren lyfter när fönstret
 glidit förbi (`reopensAt`) eller när en admin öppnar den: POST
 `/api/admin/generation-billing` med
 `{ "action": "reopen_quality_gate_block", "userId": "…" }` skriver
@@ -719,10 +747,6 @@ här är villkoret för att slå på det.
 
 Kända begränsningar:
 
-- Reparationsrutten prövas inte mot spärren, så upprepade betalda
-  reparationer som grinden fäller kostar kunden 0 och oss leverantörskostnaden
-  utan tak. Spärren stoppar bara nya byggen och de autofixar som prövas mot
-  den. Om rutten ska spärras är en ägarfråga.
 - Misslyckas alla tre försöken att skriva utslaget (databasen nere i mer än
   någon sekund direkt efter att raden fälldes) loggas det och versionen
   debiteras som förut (fynd F5b, `SM-192` i bugglistan). Ikappkörningen kan
@@ -737,8 +761,6 @@ Kända begränsningar:
   när debiteringen skriver markören, strax efter att strömmen fällt versionen
   (N2 på #2230). Ett utslag från en annan väg i just det ögonblicket hinner
   före och står kvar.
-- En autofix utan reparationsuppdrag som servern kan verifiera (till exempel
-  Fixa-knappen på en version utan undantag) nekas medan spärren håller.
 - Har kunden använt de återbetalade credits innan en betald reparation
   debiteras, kan avräkningen dra kontot till övertrasseringsgränsen och skriva
   av resten, som vid andra byggen.

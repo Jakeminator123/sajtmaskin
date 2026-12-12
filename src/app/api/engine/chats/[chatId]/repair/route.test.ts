@@ -26,6 +26,8 @@ const appendGenerationBillingClaimKey = vi.hoisted(() => vi.fn());
 const bookStreamInterruptionRepair = vi.hoisted(() => vi.fn());
 const releaseStreamInterruptionRepair = vi.hoisted(() => vi.fn());
 const settleFailedOrder = vi.hoisted(() => vi.fn());
+/** The account's quality-gate build block, read by the real refusal (F07 step 2). */
+const getQualityGateBuildBlock = vi.hoisted(() => vi.fn());
 /** F07 step 2 (R2): the paid request a route verdict names, so a closed order can stop it on its own. */
 const PAID_REQUEST = { claimKey: expect.any(String), ordinaryPaid: true };
 const prepareCredits = vi.hoisted(() => vi.fn());
@@ -73,6 +75,7 @@ vi.mock("@/lib/db/services/generation-billing", async (importOriginal) => {
     bookStreamInterruptionRepair,
     releaseStreamInterruptionRepair,
     settleFailedOrder,
+    getQualityGateBuildBlock,
   };
 });
 vi.mock("@/lib/credits/server", () => ({ prepareCredits }));
@@ -154,6 +157,7 @@ vi.mock("@/lib/gen/verify/server-verify", () => ({ triggerServerVerification }))
 
 import { type CreditAction, getCreditStartRequirement } from "@/lib/credits/pricing";
 import {
+  qualityGateBuildBlockMessage,
   STREAM_INTERRUPTION_REPAIR_CAP_SV,
   STREAM_INTERRUPTION_REPAIR_OFFER_SV,
 } from "@/lib/db/services/generation-billing";
@@ -193,6 +197,7 @@ beforeEach(() => {
   bookStreamInterruptionRepair.mockReset().mockResolvedValue("free");
   releaseStreamInterruptionRepair.mockReset().mockResolvedValue(undefined);
   settleFailedOrder.mockReset().mockResolvedValue(undefined);
+  getQualityGateBuildBlock.mockReset().mockResolvedValue({ blocked: false });
   prepareCredits.mockReset().mockResolvedValue({
     ok: true,
     user: { id: "user-1" },
@@ -898,6 +903,73 @@ describe("POST repair — lease before snapshot (Codex P2)", () => {
 
       expect(bookStreamInterruptionRepair).not.toHaveBeenCalled();
       expect(prepareCredits).not.toHaveBeenCalled();
+    });
+  });
+
+  // F07 step 2 (the coordinator's reading of points B and C): a paid repair is
+  // a new order, refused with the build start's answer while the account's
+  // build block holds; the two free repairs are the customer's right.
+  describe("while the account's build block holds", () => {
+    const reopensAt = new Date("2026-12-13T09:00:00.000Z");
+    const post = (body: Record<string, unknown> = {}) =>
+      POST(req({ versionId: "ver-1", repairContext: {}, ...body }), { params: Promise.resolve({ chatId: "chat-1" }) });
+    const expectBlockRefusal = async (res: Response) => {
+      expect(res.status).toBe(403);
+      expect(await res.json()).toEqual({
+        success: false,
+        error: qualityGateBuildBlockMessage(reopensAt),
+        code: "quality_gate_build_block",
+        limitReached: true,
+        reopensAt: reopensAt.toISOString(),
+      });
+      expect(acquireVersionLease).not.toHaveBeenCalled();
+      expect(runRepairLoop).not.toHaveBeenCalled();
+    };
+
+    beforeEach(() => {
+      getQualityGateBuildBlock.mockResolvedValue({ blocked: true, rejections: 3, reopensAt });
+      getVersionFilesSnapshot.mockResolvedValue({ files: [], filesJson: "[]" });
+    });
+
+    it("refuses an ordinary paid repair before any model call, and writes no request key", async () => {
+      await expectBlockRefusal(await post());
+      expect(getQualityGateBuildBlock).toHaveBeenCalledExactlyOnceWith("user-1");
+      expect(appendGenerationBillingClaimKey).not.toHaveBeenCalled();
+    });
+
+    it("refuses a paid booking on a waived version with the same words, and gives the booking back", async () => {
+      getGenerationBillingMarkerPolicy.mockResolvedValue(WAIVED_MARKER);
+      bookStreamInterruptionRepair.mockResolvedValueOnce("paid");
+
+      await expectBlockRefusal(await post({ acceptPaidRepair: true }));
+      expect(releaseStreamInterruptionRepair).toHaveBeenCalledWith({
+        versionId: "ver-1", claimKey: expect.any(String), includePaid: true,
+      });
+    });
+
+    it.each([
+      ["a free booking on a waived version", () => getGenerationBillingMarkerPolicy.mockResolvedValue(WAIVED_MARKER)],
+      ["a marker free for the campaign", () => getGenerationBillingMarkerPolicy.mockResolvedValue({
+        ...WAIVED_MARKER, streamInterruptionWaived: false, campaignFreeApplied: true })],
+    ])("lets %s through: it never asks", async (_label, arrange) => {
+      arrange();
+      expect((await post()).status).toBe(404);
+      expect(getQualityGateBuildBlock).not.toHaveBeenCalled();
+      expect(acquireVersionLease).toHaveBeenCalledOnce();
+    });
+
+    it("never blocks a test account", async () => {
+      prepareCredits.mockResolvedValue({ ok: true, user: { id: "user-1" }, isTest: true });
+      expect((await post()).status).toBe(404);
+      expect(getQualityGateBuildBlock).not.toHaveBeenCalled();
+    });
+
+    it("lets a paid repair run when the account is not blocked", async () => {
+      getQualityGateBuildBlock.mockResolvedValue({ blocked: false });
+      expect((await post()).status).toBe(404);
+      expect(getQualityGateBuildBlock).toHaveBeenCalledExactlyOnceWith("user-1");
+      expect(appendGenerationBillingClaimKey).toHaveBeenCalledOnce();
+      expect(acquireVersionLease).toHaveBeenCalledOnce();
     });
   });
 });

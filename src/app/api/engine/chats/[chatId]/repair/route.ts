@@ -26,6 +26,7 @@ import {
   withStreamInterruptionRepairCapNotice,
 } from "@/lib/api/engine/chats/waived-version-repair";
 import { dbConfigured } from "@/lib/db/client";
+import { paidRepairBuildBlockRefusal } from "@/lib/credits/quality-gate-build-block";
 import { prepareCredits } from "@/lib/credits/server";
 import { FREE_GENERATION_ACCOUNT_PROMISE } from "@/lib/credits/pricing";
 import { getVersionFilesSnapshot } from "@/lib/gen/version-manager";
@@ -412,6 +413,14 @@ async function handlePOST(req: Request, ctx: { params: Promise<{ chatId: string 
           return repairCapNotice
             ? await withStreamInterruptionRepairCapNotice(creditCheck.response)
             : creditCheck.response;
+        }
+        // F07 step 2: a paid repair is a new order, refused while the
+        // account's build block holds, before any model call. A free repair
+        // never comes here.
+        const blockRefusal = await paidRepairBuildBlockRefusal(creditCheck);
+        if (blockRefusal) {
+          await releaseBookedRepair({ includePaid: true });
+          return blockRefusal;
         }
         if (!billingMarker) {
           await establishGenerationBilling({

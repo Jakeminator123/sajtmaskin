@@ -3,6 +3,7 @@ import { dbConfigured } from "@/lib/db/client";
 import {
   bookStreamInterruptionRepair,
   noteOrdinaryRepairRequest,
+  QUALITY_GATE_BUILD_BLOCK_CODE,
   releaseStreamInterruptionRepair,
   STREAM_INTERRUPTION_REPAIR_CAP_CODE,
   STREAM_INTERRUPTION_REPAIR_CAP_SV,
@@ -32,9 +33,13 @@ export function streamInterruptionRepairCapResponse(): Response {
   );
 }
 
-/** The credit gate's refusal of a paid repair, opened with why it is not free. */
+/**
+ * The credit gate's refusal of a paid repair, opened with why it is not free.
+ * The build block's refusal keeps the build start's own words (F07 step 2).
+ */
 export async function withStreamInterruptionRepairCapNotice(response: Response): Promise<Response> {
   const body = (await response.clone().json().catch(() => null)) as Record<string, unknown> | null;
+  if (body?.code === QUALITY_GATE_BUILD_BLOCK_CODE) return response;
   const error = typeof body?.error === "string" && body.error.trim()
     ? `${STREAM_INTERRUPTION_REPAIR_CAP_SV} ${body.error}`
     : STREAM_INTERRUPTION_REPAIR_CAP_SV;

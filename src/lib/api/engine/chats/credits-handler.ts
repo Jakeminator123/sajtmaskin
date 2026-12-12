@@ -176,6 +176,17 @@ export function createCommitCreditsOnce(
           ...(claimKey && { repairRequest: { claimKey } }),
         });
       }
+      // SM-180 (F07 step 2): an ordinary autofix in place that our fault cut
+      // short found the version's marker, so no waiver was written. The
+      // request the stream noted is our cost on its own, and the rest of the
+      // version is charged as before. Never throws.
+      if (target.interruptedByOurFault && !waiverWritten && claimKey) {
+        await billingService.recordOurFaultRepairInterruption({
+          chatId: target.chatId,
+          versionId: target.versionId,
+          claimKey,
+        });
+      }
       if (target.interruptedByOurFault && hooks.onStreamInterruptionWaiver) {
         try {
           hooks.onStreamInterruptionWaiver(waiverWritten);

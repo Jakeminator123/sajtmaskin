@@ -909,6 +909,41 @@ export async function recordQualityGateRepairStop(input: {
   verdict: QualityGateStopVerdict;
   repairRequest: QualityGateRepairRequest;
 }): Promise<boolean> {
+  return writeQualityGateRepairStop(input, { requireFailedVersion: true });
+}
+
+/**
+ * SM-180 (F07 step 2): an ordinary autofix in place that our provider or
+ * infrastructure cut short is our cost. The version already had a marker, so
+ * no waiver was written; the request the stream noted
+ * ({@link noteOrdinaryRepairRequest}) is stopped on its own as `our_fault`
+ * instead, whatever the version row says, so its usage leaves the charge and
+ * the rest of the version is charged as before. `our_fault` never counts
+ * toward the build block. Never throws: a failure of every attempt is logged
+ * and the request is charged as before.
+ */
+export async function recordOurFaultRepairInterruption(input: {
+  chatId: string;
+  versionId: string;
+  claimKey: string;
+}): Promise<boolean> {
+  const stop = { chatId: input.chatId, versionId: input.versionId, verdict: "our_fault" as const,
+    repairRequest: { claimKey: input.claimKey } };
+  try {
+    return await withQualityGateStopRetries(() => writeQualityGateRepairStop(stop, { requireFailedVersion: false }));
+  } catch (error) {
+    console.error("[generation-billing] Interrupted repair could not be waived:", {
+      versionId: input.versionId,
+      error: error instanceof Error ? error.message : String(error),
+    });
+    return false;
+  }
+}
+
+async function writeQualityGateRepairStop(
+  input: { chatId: string; versionId: string; verdict: QualityGateStopVerdict; repairRequest: QualityGateRepairRequest },
+  options: { requireFailedVersion: boolean },
+): Promise<boolean> {
   assertDbConfigured();
   const claimKey = input.repairRequest.claimKey.trim();
   if (!claimKey) return false;
@@ -926,7 +961,7 @@ export async function recordQualityGateRepairStop(input: {
           normalizeGenerationBillingClaimKeys(marker.claimKeys).includes(claimKey)) ||
           readQualityGateRepairRequests(marker.priceBreakdown).includes(claimKey));
     if (!paid) return false;
-    if ((await readVersionGateState(tx, input)) !== "failed") return false;
+    if (options.requireFailedVersion && (await readVersionGateState(tx, input)) !== "failed") return false;
     const now = new Date();
     await tx
       .update(generationBillings)

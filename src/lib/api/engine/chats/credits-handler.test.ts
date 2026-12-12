@@ -6,6 +6,7 @@ const establishGenerationBilling = vi.hoisted(() => vi.fn());
 const settleGenerationBilling = vi.hoisted(() => vi.fn());
 const reattributeGenerationBillingUsage = vi.hoisted(() => vi.fn());
 const recordQualityGateStopWithRetries = vi.hoisted(() => vi.fn());
+const recordOurFaultRepairInterruption = vi.hoisted(() => vi.fn());
 
 vi.mock("@/lib/observability/llm-usage", () => ({
   attachVersionToPendingUsageAsync,
@@ -16,6 +17,7 @@ vi.mock("@/lib/db/services/generation-billing", () => ({
   settleGenerationBilling,
   reattributeGenerationBillingUsage,
   recordQualityGateStopWithRetries,
+  recordOurFaultRepairInterruption,
 }));
 vi.mock("@/lib/db/services/transactions", () => ({
   InsufficientCreditsError: class InsufficientCreditsError extends Error {
@@ -236,6 +238,28 @@ describe("createCommitCreditsOnce", () => {
 
     expect(onStreamInterruptionWaiver).toHaveBeenCalledExactlyOnceWith(written);
     expect(establishGenerationBilling.mock.invocationCallOrder[0]).toBeLessThan(onStreamInterruptionWaiver.mock.invocationCallOrder[0]!);
+  });
+
+  // SM-180 (F07 step 2): an autofix in place that our fault cut short found
+  // the version's marker, so no waiver was written; its own request is our
+  // cost, recorded before the settlement.
+  it("SM-180: waives the request of a version our fault cut short when the marker already existed", async () => {
+    establishGenerationBilling.mockResolvedValue({ streamInterruptionWaived: false });
+    await createCommitCreditsOnce(creditCheck() as never)({ chatId: "chat_1", versionId: "version_1", interruptedByOurFault: true });
+    expect(recordOurFaultRepairInterruption).toHaveBeenCalledExactlyOnceWith({
+      chatId: "chat_1", versionId: "version_1", claimKey: "claim_1",
+    });
+    expect(recordOurFaultRepairInterruption.mock.invocationCallOrder[0]).toBeLessThan(settleGenerationBilling.mock.invocationCallOrder[0]!);
+  });
+
+  it.each([
+    ["a fresh marker that carries the waiver", { streamInterruptionWaived: true }, { interruptedByOurFault: true }],
+    ["a version our fault did not cut", { streamInterruptionWaived: false }, {}],
+  ])("SM-180: waives no request for %s", async (_label, marker, target) => {
+    establishGenerationBilling.mockResolvedValue(marker);
+    await createCommitCreditsOnce(creditCheck() as never)({ chatId: "chat_1", versionId: "version_1", ...target });
+    expect(recordOurFaultRepairInterruption).not.toHaveBeenCalled();
+    expect(settleGenerationBilling).toHaveBeenCalledOnce();
   });
 
   it("asks nothing about the waiver for a version our fault did not cut", async () => {
