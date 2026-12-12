@@ -18,6 +18,13 @@ export const DESCRIPTION_MAX_CHARS = 140;
 export const REVIEWER_MAX_CHARS = 60;
 export const DEFAULT_REPOSITORY = "Jakeminator123/sajtmaskin";
 export const DEFAULT_API_BASE = "https://api.github.com";
+/**
+ * Minsta ålder på en PR innan den får grönt (pr-merge.mdc punkt 6, ägarbeslut
+ * 2026-12-12): Grokbottens automatiska granskning ska hinna komma först.
+ */
+export const MIN_PR_AGE_MS = 3 * 60_000;
+/** Så märker Grokbotten sina fynd i PR-kommentarer. */
+export const GROKBOT_COMMENT_MARKER = "[SAJTMASKIN]";
 
 const SHA_PATTERN = /^[0-9a-f]{40}$/u;
 const PR_PATTERN = /^[1-9][0-9]{0,8}$/u;
@@ -43,6 +50,10 @@ Flaggor:
   --repo <ägare/repo> standard: GITHUB_REPOSITORY eller ${DEFAULT_REPOSITORY}
   --dry-run          visar anropet utan att skriva något
   -h, --help         visar denna hjälp
+
+Med --pr vägras success på en PR som är yngre än 3 min, och PR:ens
+${GROKBOT_COMMENT_MARKER}-kommentarer (Grokbottens fynd) listas. Varje fynd ska vara
+prövat mot koden före merge: rättat, eller avfärdat med bevis.
 
 Token: GITHUB_TOKEN eller GH_TOKEN, annars \`gh auth token\`.`;
 
@@ -339,8 +350,54 @@ export async function resolveTargetSha(options, request) {
       number: options.pr,
       baseRef: String(pull.base?.ref ?? ""),
       url: String(pull.html_url ?? ""),
+      createdAt: String(pull.created_at ?? ""),
     },
   };
+}
+
+/**
+ * Vägrar grönt på en PR som är yngre än MIN_PR_AGE_MS. Okänd skapandetid är
+ * ett fel, inte ett godkännande.
+ *
+ * @param {{ number: number, createdAt: string }} pr
+ * @param {number} nowMs
+ */
+export function assertPrOldEnough(pr, nowMs) {
+  const createdMs = Date.parse(pr.createdAt);
+  if (Number.isNaN(createdMs)) {
+    throw new Error(
+      `PR #${pr.number}: GitHub returnerade ingen skapandetid, så PR:ens ålder kan inte kontrolleras`,
+    );
+  }
+  const waitMs = createdMs + MIN_PR_AGE_MS - nowMs;
+  if (waitMs > 0) {
+    const ageSeconds = Math.max(0, Math.floor((nowMs - createdMs) / 1000));
+    throw new Error(
+      `PR #${pr.number} skapades för ${ageSeconds} s sedan. Vänta ${Math.ceil(waitMs / 1000)} s till: ` +
+        "ingen PR får grönt förrän 3 min efter att den skapades, så att Grokbottens granskning hinner komma (pr-merge.mdc punkt 6).",
+    );
+  }
+}
+
+/**
+ * Länkar till PR:ens kommentarer med Grokbottens märke (de 100 senaste
+ * kommentarerna). Skriptet listar bara; den som granskar bedömer fynden.
+ *
+ * @param {{ pr: number, repository: string }} options
+ * @param {(method: "GET", path: string) => Promise<any>} request
+ * @returns {Promise<string[]>}
+ */
+export async function listGrokbotComments(options, request) {
+  const comments = await request(
+    "GET",
+    `/repos/${options.repository}/issues/${options.pr}/comments?per_page=100&sort=created&direction=desc`,
+  );
+  if (!Array.isArray(comments)) {
+    throw new Error(`PR #${options.pr}: GitHub returnerade ingen kommentarslista`);
+  }
+  return comments
+    .filter((comment) => String(comment?.body ?? "").includes(GROKBOT_COMMENT_MARKER))
+    .map((comment) => String(comment?.html_url ?? ""));
 }
 
 /**
@@ -350,6 +407,7 @@ export async function resolveTargetSha(options, request) {
  *   fetchImpl?: typeof fetch,
  *   runGh?: (args: string[]) => string,
  *   log?: (message: string) => void,
+ *   now?: () => number,
  * }} [deps]
  */
 export async function run(argv, deps = {}) {
@@ -357,6 +415,7 @@ export async function run(argv, deps = {}) {
   const fetchImpl = deps.fetchImpl ?? globalThis.fetch;
   const runGh = deps.runGh ?? defaultRunGh;
   const log = deps.log ?? console.log;
+  const now = deps.now ?? Date.now;
 
   const options = parseCliArgs(argv, env);
   if (options.help) {
@@ -382,8 +441,35 @@ export async function run(argv, deps = {}) {
   const endpoint = `/repos/${options.repository}/statuses/${target.sha}`;
   if (target.pr) {
     log(`PR #${target.pr.number} mot ${target.pr.baseRef || "?"}: head ${target.sha}`);
+    if (options.state === "success") {
+      assertPrOldEnough(target.pr, now());
+      /** @type {string[] | null} */
+      let grokbotComments = null;
+      try {
+        grokbotComments = await listGrokbotComments(
+          { pr: target.pr.number, repository: options.repository },
+          request,
+        );
+      } catch (error) {
+        log(
+          `Kunde inte läsa PR-kommentarerna (${error instanceof Error ? error.message : String(error)}). ` +
+            `Läs själv efter ${GROKBOT_COMMENT_MARKER} på PR:n före merge.`,
+        );
+      }
+      if (grokbotComments && grokbotComments.length > 0) {
+        log(
+          `${grokbotComments.length} ${GROKBOT_COMMENT_MARKER}-kommentar(er) från Grokbotten. Varje fynd är en misstanke ` +
+            "som ska vara prövad mot koden före merge: rättad, eller avfärdad med bevis i PR:en.",
+        );
+        for (const url of grokbotComments) log(`  ${url}`);
+      } else if (grokbotComments) {
+        log(`Inga ${GROKBOT_COMMENT_MARKER}-kommentarer från Grokbotten på PR:n.`);
+      }
+    }
   } else if (options.state === "success") {
-    log("Tips: lägg till --pr <nr> så kontrolleras att SHA:n fortfarande är PR:ens head.");
+    log(
+      "Tips: lägg till --pr <nr> så kontrolleras att SHA:n fortfarande är PR:ens head, att PR:n är minst 3 min gammal och om Grokbotten lämnat fynd.",
+    );
   }
 
   if (options.dryRun) {

@@ -2,6 +2,8 @@ import { describe, expect, it, vi } from "vitest";
 
 import {
   DESCRIPTION_MAX_CHARS,
+  GROKBOT_COMMENT_MARKER,
+  MIN_PR_AGE_MS,
   STATUS_CONTEXT,
   UsageError,
   buildDescription,
@@ -39,24 +41,40 @@ function jsonResponse(status: number, body: unknown) {
   });
 }
 
-function openPull(head = HEAD, state = "open") {
+/** Långt bak i tiden, så att tester utan egen klocka alltid ser en gammal PR. */
+const CREATED_AT = "2026-01-01T00:00:00Z";
+const CREATED_MS = Date.parse(CREATED_AT);
+/** En klocka som står `ms` efter att PR:n skapades. */
+const afterCreation = (ms: number) => () => CREATED_MS + ms;
+const SUCCESS_ARGS = ["--pr", "7", "--sha", HEAD, "--state", "success", "--reviewer", "Opus"];
+
+function openPull(head = HEAD, state = "open", createdAt = CREATED_AT) {
   return {
     state,
     head: { sha: head },
     base: { ref: "preview" },
     html_url: "https://github.com/Jakeminator123/sajtmaskin/pull/7",
+    created_at: createdAt,
   };
 }
 
-/** Mockad fetch som besvarar PR-uppslag och statusskrivning; inget riktigt nätverk. */
+/**
+ * Mockad fetch som besvarar PR-uppslag, kommentarslista och statusskrivning;
+ * inget riktigt nätverk.
+ */
 function fakeGitHub({
   pull = openPull(),
   statusCode = 201,
   statusBody = { id: 1 } as unknown,
+  comments = [] as unknown,
+  commentsCode = 200,
 } = {}) {
   return vi.fn(async (url: string | URL | Request, init?: RequestInit) => {
     const href = String(url);
     if (init?.method === "GET" && href.includes("/pulls/")) return jsonResponse(200, pull);
+    if (init?.method === "GET" && href.includes("/issues/") && href.includes("/comments")) {
+      return jsonResponse(commentsCode, comments);
+    }
     if (init?.method === "POST" && href.includes("/statuses/")) {
       return jsonResponse(statusCode, statusBody);
     }
@@ -205,8 +223,9 @@ describe("run", () => {
       { env: { GH_TOKEN: "t" }, fetchImpl, log: quiet },
     );
     expect(result).toMatchObject({ posted: true, sha: HEAD });
-    expect(fetchImpl).toHaveBeenCalledTimes(2);
-    const [url, init] = fetchImpl.mock.calls[1]!;
+    // PR-uppslag, kommentarslista (Grokbottens fynd) och statusskrivning.
+    expect(fetchImpl).toHaveBeenCalledTimes(3);
+    const [url, init] = fetchImpl.mock.calls[2]!;
     expect(String(url)).toBe(
       `https://api.github.com/repos/Jakeminator123/sajtmaskin/statuses/${HEAD}`,
     );
@@ -229,6 +248,117 @@ describe("run", () => {
       }),
     ).rejects.toThrow(/ny push kräver ny granskning/u);
     expect(fetchImpl).toHaveBeenCalledTimes(1);
+  });
+
+  it("refuses success on a PR younger than three minutes and writes nothing", async () => {
+    const fetchImpl = fakeGitHub();
+    await expect(
+      run(SUCCESS_ARGS, {
+        env: { GH_TOKEN: "t" },
+        fetchImpl,
+        log: quiet,
+        now: afterCreation(MIN_PR_AGE_MS - 1_000),
+      }),
+    ).rejects.toThrow(/skapades för 179 s sedan\. Vänta 1 s till/u);
+    // Bara PR-uppslaget: varken kommentarslista eller statusskrivning.
+    expect(fetchImpl).toHaveBeenCalledTimes(1);
+  });
+
+  it("allows success exactly three minutes after the PR was created", async () => {
+    const fetchImpl = fakeGitHub();
+    const result = await run(SUCCESS_ARGS, {
+      env: { GH_TOKEN: "t" },
+      fetchImpl,
+      log: quiet,
+      now: afterCreation(MIN_PR_AGE_MS),
+    });
+    expect(result).toMatchObject({ posted: true, sha: HEAD });
+  });
+
+  it("refuses success when GitHub gives no creation time", async () => {
+    const fetchImpl = fakeGitHub({ pull: openPull(HEAD, "open", "") });
+    await expect(
+      run(SUCCESS_ARGS, { env: { GH_TOKEN: "t" }, fetchImpl, log: quiet }),
+    ).rejects.toThrow(/ingen skapandetid/u);
+    expect(fetchImpl).toHaveBeenCalledTimes(1);
+  });
+
+  it("lets failure and pending through on a brand new PR", async () => {
+    for (const argv of [
+      ["--pr", "7", "--state", "pending"],
+      ["--pr", "7", "--state", "failure", "--reviewer", "Opus", "--summary", "P1 a.ts:3"],
+    ]) {
+      const fetchImpl = fakeGitHub();
+      const result = await run(argv, {
+        env: { GH_TOKEN: "t" },
+        fetchImpl,
+        log: quiet,
+        now: afterCreation(1_000),
+      });
+      expect(result).toMatchObject({ posted: true });
+      // Ingen kommentarslista behövs när statusen inte blir grön.
+      expect(fetchImpl).toHaveBeenCalledTimes(2);
+    }
+  });
+
+  it("refuses a too young PR in dry-run as well", async () => {
+    const fetchImpl = fakeGitHub();
+    await expect(
+      run([...SUCCESS_ARGS, "--dry-run"], {
+        env: { GH_TOKEN: "t" },
+        fetchImpl,
+        log: quiet,
+        now: afterCreation(0),
+      }),
+    ).rejects.toThrow(/Vänta 180 s till/u);
+  });
+
+  it("lists the Grok bot's comments and still posts the status", async () => {
+    const fetchImpl = fakeGitHub({
+      comments: [
+        { body: "Vanlig kommentar", html_url: "https://github.com/x/y/pull/7#issuecomment-1" },
+        {
+          body: "[SAJTMASKIN] Bugg 80 % × impact 4: src/a.ts:12",
+          html_url: "https://github.com/x/y/pull/7#issuecomment-2",
+        },
+      ],
+    });
+    const lines: string[] = [];
+    const result = await run(SUCCESS_ARGS, {
+      env: { GH_TOKEN: "t" },
+      fetchImpl,
+      log: (line) => lines.push(line),
+    });
+    expect(result).toMatchObject({ posted: true });
+    const output = lines.join("\n");
+    expect(output).toContain(`1 ${GROKBOT_COMMENT_MARKER}-kommentar(er) från Grokbotten`);
+    expect(output).toContain("issuecomment-2");
+    expect(output).not.toContain("issuecomment-1");
+    expect(String(fetchImpl.mock.calls[1]![0])).toContain("/issues/7/comments?per_page=100");
+  });
+
+  it("says so when the Grok bot left no comment", async () => {
+    const lines: string[] = [];
+    await run(SUCCESS_ARGS, {
+      env: { GH_TOKEN: "t" },
+      fetchImpl: fakeGitHub(),
+      log: (line) => lines.push(line),
+    });
+    expect(lines.join("\n")).toContain(`Inga ${GROKBOT_COMMENT_MARKER}-kommentarer`);
+  });
+
+  it("tells the reviewer to read the comments by hand when they cannot be listed", async () => {
+    const fetchImpl = fakeGitHub({ commentsCode: 500, comments: { message: "boom" } });
+    const lines: string[] = [];
+    const result = await run(SUCCESS_ARGS, {
+      env: { GH_TOKEN: "t" },
+      fetchImpl,
+      log: (line) => lines.push(line),
+    });
+    expect(result).toMatchObject({ posted: true });
+    const output = lines.join("\n");
+    expect(output).toContain("Kunde inte läsa PR-kommentarerna");
+    expect(output).not.toContain("Inga [SAJTMASKIN]-kommentarer");
   });
 
   it("refuses closed PRs", async () => {

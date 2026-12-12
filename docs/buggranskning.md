@@ -44,7 +44,9 @@ npm run review:status -- --help
 ```
 
 `success` kräver `--sha`; `--dry-run` visar anropet utan att skriva. Token tas
-från `GITHUB_TOKEN`/`GH_TOKEN`, annars `gh auth token`.
+från `GITHUB_TOKEN`/`GH_TOKEN`, annars `gh auth token`. Med `--pr` vägrar
+skriptet `success` på en PR som är yngre än 3 minuter och listar PR:ens
+`[SAJTMASKIN]`-kommentarer (se [Tre minuter och Grokbotten](#tre-minuter-och-grokbotten)).
 
 Ren `gh api`-variant (full SHA, samma fält):
 
@@ -97,6 +99,33 @@ när den gäller exakt aktuell head-SHA och saknar öppna fynd med impact 3–5.
 som mergar sätter då statusen med `--reviewer "SAJTMASKIN-BUGGRANSKARE"` och
 `--url` till rapporten. Fynd över tröskeln ger `failure` och hanteras enligt
 punkt 5.
+
+## Tre minuter och Grokbotten
+
+Ägarbeslut 2026-12-12 ([`pr-merge.mdc`](../.cursor/rules/pr-merge.mdc) punkt 6):
+ingen agent mergar en PR förrän 3 minuter efter att den skapades, oavsett vem
+som har mergeuppdraget och oavsett vad den egna granskningen sa. Skälet är
+Jakobs lokala buggbot (Grokbotten): den startar av sig själv när en PR öppnas,
+oftast inom ett par minuter, och träffar ofta rätt när den flaggar en bugg.
+
+Efter de 3 minuterna läser den som mergar botens två ställen:
+
+- PR-kommentar som börjar med `[SAJTMASKIN]`: fynd över spärren
+  (Bugg-% × Impact minst 240), med fil, rad och förslag på rättning.
+- `C:\Users\jakem\dev\grok-buggranskning\PR-<nr>.txt` på Jakobs dator: skrivs
+  alltid, också när inget nådde spärren («inga fynd över spärren»).
+
+Ett fynd från boten är en misstanke, inte en dom. Pröva det mot koden. Stämmer
+det: rätta, och ny head kräver ny granskning (avsnitt 4). Stämmer det inte:
+avfärda det med konkret bevis i en PR-kommentar. Har boten inte skrivit något
+efter 3 minuter och den oberoende granskningen gett MERGE får PR:n mergas; titta
+ändå efter en gång till innan merge om granskningen dragit ut. Boten granskar
+varje PR högst två gånger och hoppar över rena synk-PR:er mellan `master` och
+`preview`. Dependabots native auto-merge är ingen agentmerge och omfattas inte.
+
+`review:status` med `--pr` håller tidsgränsen mekaniskt: `success` vägras på en
+PR som är yngre än 3 minuter, och PR:ens `[SAJTMASKIN]`-kommentarer listas.
+Skriptet bedömer inga fynd; det gör den som granskar.
 
 ## Ruleset
 

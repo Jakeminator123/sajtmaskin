@@ -57,5 +57,7 @@ en full snapshot.
 
 MERGE plus gröna required checks för samma head är stående mandat för vanlig
 PR till `preview` (`pr-merge.mdc` punkt 4):
-`gh pr merge --squash --match-head-commit <granskad head>`. Mot `master` kräver
+`gh pr merge --squash --match-head-commit <granskad head>`, tidigast 3 min
+efter att PR:n skapades och efter att Grokbottens fynd lästs och prövats
+(`pr-merge.mdc` punkt 6). Mot `master` kräver
 rulesetet lösta review-trådar och promote-flödet gäller. Aldrig `--admin`.
