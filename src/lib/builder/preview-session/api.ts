@@ -28,13 +28,22 @@ export async function fetchPreviewStatus(params: {
   }
 }
 
-/** Browser `fetch` mot preview-heartbeat; returnerar parsad kropp eller null. */
+/**
+ * Svar på ett heartbeat: HTTP-status (null vid nätverksfel) och parsad kropp
+ * (null om den saknas). Statusen behövs för att glesa ut vid 429/503.
+ */
+export type PreviewHeartbeatResult = {
+  status: number | null;
+  data: PreviewHeartbeatApiJson | null;
+};
+
+/** Browser `fetch` mot preview-heartbeat; returnerar status och parsad kropp. */
 export async function postPreviewHeartbeat(params: {
   chatId: string;
   versionId: string;
   previewSessionId: string;
   viewerId: string;
-}): Promise<PreviewHeartbeatApiJson | null> {
+}): Promise<PreviewHeartbeatResult> {
   try {
     const res = await fetch(`${engineChatBaseUrl(params.chatId)}/preview-heartbeat`, {
       method: "POST",
@@ -46,12 +55,12 @@ export async function postPreviewHeartbeat(params: {
       }),
     });
     try {
-      return (await res.json()) as PreviewHeartbeatApiJson;
+      return { status: res.status, data: (await res.json()) as PreviewHeartbeatApiJson };
     } catch {
-      return null;
+      return { status: res.status, data: null };
     }
   } catch {
-    return null;
+    return { status: null, data: null };
   }
 }
 

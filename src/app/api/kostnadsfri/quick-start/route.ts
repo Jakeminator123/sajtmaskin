@@ -19,7 +19,7 @@ const requestSchema = z.object({
   id: z.string().regex(QUICK_START_ID_PATTERN),
   projectId: z.string().min(1).max(64),
   chatId: z.string().min(1).max(64),
-  action: z.literal("release").optional(),
+  action: z.enum(["check", "release"]).optional(),
 }).strict();
 
 function reply(data: object, status = 200) {
@@ -49,6 +49,7 @@ export async function POST(request: NextRequest) {
       }
       const { httpStatus, ...result } = await consumeQuickStart({
         ...start,
+        checkOnly: action === "check",
         user,
         sessionId,
         userAgent: request.headers.get("user-agent") ?? undefined,

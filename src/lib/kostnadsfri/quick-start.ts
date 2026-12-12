@@ -15,9 +15,10 @@ import { readDraftLook, type DraftLookId } from "./draft-look";
 export const QUICK_START_PARAM = "quickStart";
 export const QUICK_START_ID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
-/** `release` hands a consumed start back when the builder's send did not get going. */
-export type QuickStartConsumeRequest = { id: string; projectId: string; chatId: string; action?: "release" };
+/** Check before switching tier. Only an ordinary consume can return the prompt. */
+export type QuickStartConsumeRequest = { id: string; projectId: string; chatId: string; action?: "check" | "release" };
 export type QuickStartConsumeResponse =
+  | { status: "ready"; baseVersionId: string }
   | {
       status: "started";
       prompt: string;

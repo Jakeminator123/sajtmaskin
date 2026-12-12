@@ -213,6 +213,9 @@ function selectionTokens(words: string): Set<string> {
 }
 
 const NEGATIVE_SELECTION_KEYS = new Set(["avoid", "avoidpatterns", "antipatterns"]);
+// Photo subjects, search queries and alt text describe the picture, not
+// the site's design. Keep the imagery style keywords available for ranking.
+const PHOTO_CONTENT_KEYS = new Set(["suggestedSubjects", "openingPhotoQuery", "altTextRules"]);
 
 function collectSelectionSignals(context: VariantTemplateSelectionContext | undefined) {
   const positive: string[] = [];
@@ -244,7 +247,7 @@ function collectSelectionSignals(context: VariantTemplateSelectionContext | unde
       if (start < clause.length) positive.push(normalizeWords(clause.slice(start)));
     }
   }
-  function visit(value: unknown, depth: number, excluded: boolean) {
+  function visit(value: unknown, depth: number, excluded: boolean, parentKey?: string) {
     if (depth > 4 || remaining <= 0 || value == null) return;
     if (typeof value === "string") {
       collect(value.slice(0, 1000), excluded);
@@ -252,7 +255,8 @@ function collectSelectionSignals(context: VariantTemplateSelectionContext | unde
       for (const item of value.slice(0, 24)) visit(item, depth + 1, excluded);
     } else if (typeof value === "object") {
       for (const [key, item] of Object.entries(value).slice(0, 40)) {
-        visit(item, depth + 1, excluded || NEGATIVE_SELECTION_KEYS.has(key.toLowerCase()));
+        if (parentKey === "imagery" && PHOTO_CONTENT_KEYS.has(key)) continue;
+        visit(item, depth + 1, excluded || NEGATIVE_SELECTION_KEYS.has(key.toLowerCase()), key);
       }
     }
   }
@@ -276,7 +280,9 @@ function matchTemplateNames(clauses: string[], names: { id: string; title: strin
         }
       }
     }
-    return words;
+    // Keep multiword cues within their own clause. Plain Swedish "glas"
+    // can just be a drinking glass.
+    return words.replace(/ (?:frostat|flytande) glas(?= )/gu, " glaseffekt");
   });
   return { named, tokens: selectionTokens(remaining.join(" ")) };
 }
@@ -309,7 +315,7 @@ const MOTIF_ALIASES: readonly [RegExp, string][] = [
   [/^(?:sfar(?:er|en)?|klot(?:et)?|globe)$/u, "sphere"],
   [/^(?:skroll\p{L}*|scroll\p{L}*)$/u, "scroll"],
   [/^(?:n[aä]rbild\p{L}*|makrofoto|closeup)$/u, "closeup"],
-  [/^(?:glas\p{L}*|glass)$/u, "glass"],
+  [/^(?:glaseffekt(?:en|er|erna)?|glaspanel(?:en|er|erna)?|glasdesign|glass|glassmorphism|glassmorphic|glassy|glass?morfism\p{L}*)$/u, "glass"],
   [/^(?:skuggprogram|shaders?)$/u, "shader"],
   [/^(?:videor|videoklipp|filmklipp|video)$/u, "video"],
   [/^(?:brutalism|brutalist\p{L}*)$/u, "brutalist"],
@@ -415,6 +421,8 @@ export function decideVariantTemplateReference(
   const avoided = matchTemplateNames(signals.negative, names);
   const wantedMotifs = motifTokens(wanted.tokens);
   const avoidedMotifs = motifTokens(avoided.tokens);
+  // An avoided glass word of any form vetoes the motif: a false veto costs little.
+  if ([...avoided.tokens].some((token) => /^glas\p{L}*$/u.test(token))) avoidedMotifs.add("glass");
   const catalogTokens = [...wanted.tokens].filter(
     (token) => token.length >= 5 && !GENERIC_CATALOG_TERMS.has(token),
   );
