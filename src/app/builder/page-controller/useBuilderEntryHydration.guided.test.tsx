@@ -2,7 +2,12 @@
 import { renderHook, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { deriveBuilderEntryState } from "../builder-entry";
-import { DEFAULT_INIT_BUILD_CHOICES, getCurrentInitBuildChoices, resetInitBuildChoices } from "@/lib/builder/init-build-choices";
+import {
+  DEFAULT_INIT_BUILD_CHOICES,
+  getCurrentInitBuildChoices,
+  resetInitBuildChoices,
+  restoreSubmittedInitBuildChoices,
+} from "@/lib/builder/init-build-choices";
 import { useBuilderEntryHydration } from "./useBuilderEntryHydration";
 
 type Hydration = Parameters<typeof useBuilderEntryHydration>[0];
@@ -50,6 +55,16 @@ describe("saved guided customer choices", () => {
     expect(params.router.replace).not.toHaveBeenCalled();
     unmount();
     expect(getCurrentInitBuildChoices()).toEqual(DEFAULT_INIT_BUILD_CHOICES);
+  });
+
+  it("SM-144: keeps the customer's changed choices that their draft restored after a reload", async () => {
+    const changed = { ...choices, pageCount: 3, colorMode: "dark" as const };
+    // The composer restores the draft on mount, before the guided order's fetch answers.
+    expect(restoreSubmittedInitBuildChoices(changed, { asCustomerChoice: true })).toBe(true);
+    const { params } = restore();
+    await waitFor(() => expect(params.setPromptHandoffId).toHaveBeenCalledWith("order-2"));
+    expect(params.setResolvedPrompt).toHaveBeenCalledWith("Min kundsajt");
+    expect(getCurrentInitBuildChoices()).toEqual(changed);
   });
 
   it("does not apply choices from a different project", async () => {

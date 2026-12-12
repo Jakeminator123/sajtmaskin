@@ -4,10 +4,16 @@ import {
   consumeMatchingPendingBuilderDraft,
   currentBuilderReturnTo,
   googleOAuthStartHref,
+  pendingInitDraftChoices,
   savePendingBuilderDraft,
   serializeAttachmentUrls,
   touchPendingBuilderDraftReturnTo,
 } from "./pending-builder-draft";
+import {
+  DEFAULT_INIT_BUILD_CHOICES,
+  resetInitBuildChoices,
+  setCurrentInitBuildChoices,
+} from "./init-build-choices";
 
 afterEach(() => {
   sessionStorage.clear();
@@ -61,6 +67,52 @@ describe("pending builder draft", () => {
       attachmentUrls: ["https://blob.example/menu.png"],
     });
     expect(consumeMatchingPendingBuilderDraft(currentBuilderReturnTo())).toBeNull();
+  });
+
+  describe("SM-144: the first build's choices", () => {
+    const CHOSEN = { ...DEFAULT_INIT_BUILD_CHOICES, pageCount: 3, style: "bold" as const, dossierIds: ["booking"] };
+    afterEach(() => resetInitBuildChoices());
+
+    it("keeps the customer's Byggval and level through the Google return, and only once", () => {
+      window.history.replaceState({}, "", "/builder?project=proj_1");
+      setCurrentInitBuildChoices(CHOSEN);
+      savePendingBuilderDraft({ text: "Bygg en frisörsajt", returnTo: "/builder?project=proj_1", ...pendingInitDraftChoices("pro") });
+      touchPendingBuilderDraftReturnTo("/builder?project=proj_1");
+
+      const restored = consumeMatchingPendingBuilderDraft(currentBuilderReturnTo());
+      expect(restored?.initBuildChoices).toMatchObject({ pageCount: 3, style: "bold", dossierIds: ["booking"] });
+      expect(restored?.modelTier).toBe("pro");
+      // A replayed return finds nothing left to restore.
+      expect(consumeMatchingPendingBuilderDraft(currentBuilderReturnTo())).toBeNull();
+    });
+
+    it("never stores a default as if the customer had chosen it", () => {
+      resetInitBuildChoices();
+      expect(pendingInitDraftChoices(null)).toEqual({});
+      savePendingBuilderDraft({ text: "Bygg en frisörsajt", returnTo: "/builder", ...pendingInitDraftChoices(null) });
+      const raw = JSON.parse(sessionStorage.getItem("sajtmaskin:pending-builder-draft") ?? "{}");
+      expect(raw).not.toHaveProperty("initBuildChoices");
+      expect(raw).not.toHaveProperty("modelTier");
+    });
+
+    it("reads an older draft without choices, and drops only a broken choice field", () => {
+      window.history.replaceState({}, "", "/builder");
+      const store = (extra: Record<string, unknown>) => sessionStorage.setItem("sajtmaskin:pending-builder-draft", JSON.stringify({
+        text: "Bygg en frisörsajt", returnTo: "/builder", attachmentUrls: [], savedAt: Date.now(), ...extra,
+      }));
+      store({});
+      expect(consumeMatchingPendingBuilderDraft("/builder")).toEqual({
+        text: "Bygg en frisörsajt", returnTo: "/builder", attachmentUrls: [], savedAt: expect.any(Number),
+      });
+      store({ initBuildChoices: { pageCount: "många" }, modelTier: "gpt-9" });
+      const broken = consumeMatchingPendingBuilderDraft("/builder");
+      expect(broken?.text).toBe("Bygg en frisörsajt");
+      expect(broken).not.toHaveProperty("initBuildChoices");
+      expect(broken).not.toHaveProperty("modelTier");
+      sessionStorage.setItem("sajtmaskin:pending-builder-draft", "{not json");
+      expect(consumeMatchingPendingBuilderDraft("/builder")).toBeNull();
+      expect(sessionStorage.getItem("sajtmaskin:pending-builder-draft")).toBeNull();
+    });
   });
 
   it("returns null when sessionStorage refuses the write", () => {

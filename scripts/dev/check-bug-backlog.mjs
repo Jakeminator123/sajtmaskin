@@ -223,6 +223,8 @@ const RETIRED_ID_LEDGER = Object.freeze([
   "SM-174",
   // Samma dag: briefrutten provar projekttaket fore modellanropet.
   "SM-156",
+  // Samma dag: utkastet bar kundens byggval och niva over inloggning och omladdning.
+  "SM-144",
 ]);
 
 /**
