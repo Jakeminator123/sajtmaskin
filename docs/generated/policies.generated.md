@@ -8,7 +8,7 @@
 > Generator: `scripts/docs/generate-contract-docs.mjs`
 
 <!-- source-fingerprint: config/ai_models/manifest.json#qualityGateTiers sha256:35ec9a07b2bbf971 -->
-<!-- source-fingerprint: config/env-policy.json sha256:03ec2471f9337c1e -->
+<!-- source-fingerprint: config/env-policy.json sha256:c4915e4057ab2193 -->
 <!-- source-fingerprint: data/dossiers/{hard,soft}/*/manifest.json#env-policy sha256:362037f9dbc3de92 -->
 <!-- source-fingerprint: config/control-plane/*-registry.json sha256:b6ccfdbe3d93ffd8 -->
 
@@ -36,6 +36,8 @@ Only key names and policy metadata are emitted. Values and secret-like note text
 | `ALINA_BRIDGE_TOKEN`                                 | `optional_runtime`     | `preview`, `production`                | No            | No           |
 | `ALINA_CAMPAIGN_PAGE_DAILY_USD`                      | `optional_runtime`     | `preview`, `production`                | No            | No           |
 | `ALINA_GLOBAL_DAILY_USD`                             | `optional_runtime`     | `preview`, `production`                | No            | No           |
+| `ALINA_LIBRARY_MCP_URL`                              | `optional_runtime`     | `development`, `preview`               | No            | No           |
+| `ALINA_LIBRARY_TOKEN`                                | `optional_runtime`     | `development`, `preview`               | No            | No           |
 | `ALINA_STUDIO_URL`                                   | `optional_runtime`     | `preview`, `production`                | No            | No           |
 | `ALINA_USER_DAILY_USD`                               | `optional_runtime`     | `preview`, `production`                | No            | No           |
 | `AUTH_DEBUG`                                         | `local_only`           | —                                      | Yes           | No           |
