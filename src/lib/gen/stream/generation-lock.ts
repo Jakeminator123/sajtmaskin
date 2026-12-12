@@ -172,6 +172,26 @@ async function acquireGenerationLock(
   return { status: "acquired", lock };
 }
 
+/**
+ * Read only: whether a build, or a writer's short claim, holds the chat's lock
+ * right now. Takes nothing. A Redis error answers true, so a caller that must
+ * not start work beside a build treats a lock it cannot read as held.
+ */
+export async function isChatGenerationLockHeld(chatId: string): Promise<boolean> {
+  const trimmed = chatId.trim();
+  if (!trimmed) return false;
+  const key = redisKey(trimmed);
+  const redis = getRedis();
+  if (redis) {
+    try {
+      return (await redis.exists(key)) > 0;
+    } catch {
+      return true;
+    }
+  }
+  return Boolean(pruneMemoryLock(key));
+}
+
 const RELEASE_IF_OWNER_SCRIPT =
   'if redis.call("get", KEYS[1]) == ARGV[1] then return redis.call("del", KEYS[1]) else return 0 end';
 const RENEW_IF_OWNER_SCRIPT =

@@ -49,7 +49,7 @@ describe("POST /api/kostnadsfri/quick-start", () => {
     expect(response.status).toBe(200);
     expect(response.headers.get("Cache-Control")).toBe("private, no-store");
     expect(await response.json()).toEqual({ status: "started", prompt: "Bygg vidare", modelTier: "premium", baseVersionId: "v1" });
-    expect(api.consume).toHaveBeenCalledWith(expect.objectContaining({ ...body, user, userAgent: "vitest" }));
+    expect(api.consume).toHaveBeenCalledWith({ ...body, checkOnly: false, user });
   });
 
   it("trades the start for real on a plain request: checkOnly is false, never missing", async () => {
@@ -58,7 +58,7 @@ describe("POST /api/kostnadsfri/quick-start", () => {
     expect(api.consume).toHaveBeenCalledTimes(1);
     const [args] = api.consume.mock.calls[0] as [Record<string, unknown>];
     expect(args).toHaveProperty("checkOnly", false);
-    expect(args).toEqual({ ...body, checkOnly: false, user, sessionId: undefined, userAgent: "vitest" });
+    expect(args).toEqual({ ...body, checkOnly: false, user });
   });
 
   it.each([
@@ -71,6 +71,17 @@ describe("POST /api/kostnadsfri/quick-start", () => {
     api.consume.mockResolvedValue({ ...result, httpStatus: status });
     const response = await send();
     expect(response.status).toBe(status);
+    expect(await response.json()).toEqual(result);
+  });
+
+  // Fynd 2: a busy chat decides nothing; the builder keeps the id and asks again.
+  it("answers busy with 503 and Retry-After, so the builder asks again", async () => {
+    const result = { status: "busy", reason: "chat_busy", message: "Strax" };
+    api.consume.mockResolvedValue({ ...result, httpStatus: 503 });
+    const response = await send();
+    expect(response.status).toBe(503);
+    expect(response.headers.get("Retry-After")).toBe("5");
+    expect(response.headers.get("Cache-Control")).toContain("no-store");
     expect(await response.json()).toEqual(result);
   });
 

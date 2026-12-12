@@ -61,6 +61,7 @@ import {
 
 import { dispatchBuilderVersionSaved } from "@/lib/builder/builder-version-saved-event";
 import { agentBuildOrderPart } from "@/lib/openclaw/agent-build-order";
+import { QUICK_START_TAKEN_MESSAGE, QUICK_START_TAKEN_REASON } from "@/lib/kostnadsfri/quick-start";
 
 let nextOptimisticSendId = 0;
 
@@ -228,11 +229,30 @@ export function useSendMessage(
         errorData: Record<string, unknown> | null,
       ): boolean => {
         if (status !== 409 || errorData?.reason !== "generation_in_progress") return false;
+        if (options.quickStartId) {
+          // Alina's start: its hook asks the server again and says so. A resend
+          // from here would bypass the server's one-build-per-start decision.
+          setMessages((prev) => prev.filter((m) => m.id !== userMessageId && m.id !== assistantMessageId));
+          return true;
+        }
         // The composer keeps its draft for this outcome (`turnRecorded: false`),
         // so its Skicka is the retry. Laga and repairs have no draft to resend.
         settleRejectedTurn(announceBuildBusy(options.onTurnAccepted
           ? undefined
           : { chatId, run: () => retryBuildRef?.current?.({ chatId, message: messageText, options }) }));
+        return true;
+      };
+      /** A turn of Alina's start already reached the build route: told once, nothing to retry. */
+      const handleQuickStartTaken = (
+        status: number,
+        errorData: Record<string, unknown> | null,
+      ): boolean => {
+        if (status !== 409 || errorData?.reason !== QUICK_START_TAKEN_REASON) return false;
+        const message = typeof errorData.message === "string" && errorData.message.trim()
+          ? errorData.message
+          : QUICK_START_TAKEN_MESSAGE;
+        toast(message);
+        settleRejectedTurn(message);
         return true;
       };
       const handleGenerationLockUnavailable = (
@@ -443,6 +463,7 @@ export function useSendMessage(
         if (options.planMode) promptMeta.planMode = true;
         else promptMeta.engineOperation = "build";
         if (options.buildOrder) promptMeta.buildOrder = options.buildOrder;
+        if (options.quickStartId) promptMeta.quickStartId = options.quickStartId;
         if (options.promptSourceMeta && options.promptSourceMeta.sourceKind !== "f3-kick") {
           promptMeta.promptSourceKind = options.promptSourceMeta.sourceKind;
           promptMeta.promptSourceTechnical = options.promptSourceMeta.isTechnical;
@@ -567,7 +588,9 @@ export function useSendMessage(
         // base — pinning the base skips the gate by design (same mechanism the
         // F3/autofix overrides use). If the head moves AGAIN between retry and
         // gate, the second 409 falls through to the reload toast below.
-        if (response.status === 409 && !usedEngineBaseVersionOverride) {
+        // Alina's start is never rebuilt on a newer base: its first build is
+        // that base, and the server decides one build per start.
+        if (response.status === 409 && !usedEngineBaseVersionOverride && !options.quickStartId) {
           const staleData = (await response
             .clone()
             .json()
@@ -783,6 +806,9 @@ export function useSendMessage(
           }
           if (handleGenerationInProgress(response.status, errorData)) {
             return { status: "rejected", reason: "generation_in_progress", turnRecorded: false };
+          }
+          if (handleQuickStartTaken(response.status, errorData)) {
+            return { status: "rejected", reason: "quick_start_taken", turnRecorded: false };
           }
           if (handleStaleBaseVersion(response.status, errorData)) {
             return { status: "rejected", reason: "stale_base_version", turnRecorded: false };

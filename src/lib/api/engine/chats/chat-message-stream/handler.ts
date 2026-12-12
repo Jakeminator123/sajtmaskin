@@ -32,6 +32,7 @@ import { completeBuildRequest, settleBuildRequest, acceptBuildRequest, failBuild
 import * as chatRepo from "@/lib/db/chat-repository-pg";
 import { getGuidedChoicesForFirstChat } from "@/lib/db/services/guided-chat-order";
 import { kostnadsfriQuickTierLocked } from "@/lib/db/services/kostnadsfri-campaign";
+import { addFirstBuildTurn, admitQuickStartTurn } from "@/lib/db/services/kostnadsfri-quick-start";
 import { getConfirmedHeroSource } from "@/lib/db/services/version-hero-orders";
 import type { ConfirmedHeroOrder } from "@/lib/builder/init-build-choices";
 import { restoreGuidedInit } from "../restore-guided-init";
@@ -102,6 +103,7 @@ import type { OrchestrationInput } from "@/lib/gen/orchestrate";
 import { skipsCustomerInterpretation } from "@/lib/gen/orchestrate/interpretation";
 import { runCodegenTurn } from "./codegen-turn";
 import { runCampaignFirstBuildPhase } from "./campaign-first-build-phase";
+import { quickStartTurnRefused } from "./quick-start-turn";
 import { runClearRedesignDeltaBriefPhase } from "./delta-brief-phase";
 import {
   consumeF3MarkerPhaseB,
@@ -251,6 +253,17 @@ export async function handleMessageStreamRequest(
           );
         }
         acquiredGenerationLock = generationLockResult.lock;
+
+        // Alina's start (`meta.quickStartId`): one build per start. Decided here,
+        // under the chat's lock and before the credit gate, so a second tab or a
+        // late send never takes a free slot or builds again on the first build.
+        const quickStartId = meta?.quickStartId ?? null;
+        if (quickStartId) {
+          const admission = engineChat.project_id
+            ? await admitQuickStartTurn({ id: quickStartId, projectId: engineChat.project_id, chatId })
+            : "not_found";
+          if (admission !== "open") return attachSessionCookie(quickStartTurnRefused(admission));
+        }
 
         // P0 stream-abort recovery (2026-04-26). Versionless-chat hard guard.
         // If the most recent generation/repair stream for this chat died
@@ -1162,7 +1175,25 @@ export async function handleMessageStreamRequest(
                   : []),
               ]
             : parsedMeta.buildOrder ? [agentBuildOrderPart(parsedMeta.buildOrder)] : undefined;
-        await chatRepo.addMessage(engineChat.id, "user", message, undefined, userUiParts);
+        if ((campaignFirstBuild || quickStartId) && engineChat.project_id) {
+          // The customer's turn, the start's `sentAt` and the campaign's
+          // `byggstart` in one transaction: they cannot part, and a failure
+          // stops the turn before the build. A turn of the start that lost
+          // the race after all is refused like at the door.
+          const turn = await addFirstBuildTurn({
+            projectId: engineChat.project_id,
+            chatId,
+            userId: usageOwnerId,
+            sessionId,
+            userAgent: req.headers.get("user-agent") ?? undefined,
+            quickStartId,
+            firstBuild: Boolean(campaignFirstBuild),
+            addTurn: (tx) => chatRepo.addMessage(engineChat.id, "user", message, undefined, userUiParts, tx),
+          });
+          if (turn === "taken") return attachSessionCookie(quickStartTurnRefused("taken"));
+        } else {
+          await chatRepo.addMessage(engineChat.id, "user", message, undefined, userUiParts);
+        }
 
         // PHASE B — atomic F3-marker consume at the persistence boundary
         // (see `consumeF3MarkerPhaseB` for the full contract). True when this

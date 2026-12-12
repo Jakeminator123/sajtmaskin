@@ -3,7 +3,14 @@ import type { SQL } from "drizzle-orm";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { KostnadsfriPage } from "./shared";
 
-const rows = vi.hoisted(() => ({ value: [] as Array<Record<string, unknown>>, where: [] as unknown[], selects: 0 }));
+const rows = vi.hoisted(() => ({
+  value: [] as Array<Record<string, unknown>>,
+  /** Answers per query, in order; `value` once they run out. */
+  queue: [] as Array<Array<Record<string, unknown>>>,
+  where: [] as unknown[],
+  selects: 0,
+}));
+const lock = vi.hoisted(() => ({ held: vi.fn(async () => false) }));
 
 vi.mock("@/lib/db/client", () => {
   const chain = {
@@ -13,7 +20,7 @@ vi.mock("@/lib/db/client", () => {
       rows.where.push(condition);
       return chain;
     },
-    limit: async () => rows.value,
+    limit: async () => rows.queue.shift() ?? rows.value,
   };
   return {
     db: {
@@ -25,6 +32,8 @@ vi.mock("@/lib/db/client", () => {
     dbConfigured: true,
   };
 });
+
+vi.mock("@/lib/gen/stream/generation-lock", () => ({ isChatGenerationLockHeld: lock.held }));
 
 const { getKostnadsfriBoundProjectIdForOwner, getKostnadsfriReentryProject, hasKostnadsfriQuickBuild } = await import(
   "./kostnadsfri-campaign"
@@ -102,8 +111,10 @@ describe("hasKostnadsfriQuickBuild", () => {
 
   beforeEach(() => {
     rows.value = [];
+    rows.queue = [];
     rows.where = [];
     rows.selects = 0;
+    lock.held.mockReset().mockResolvedValue(false);
   });
 
   it("is false without a builder marker, and reads nothing", async () => {
@@ -112,9 +123,40 @@ describe("hasKostnadsfriQuickBuild", () => {
     expect(rows.selects).toBe(0);
   });
 
-  it("is true while the first build runs: the builder has taken the marker chat's start", async () => {
+  it("is true while the first build runs: the build route took a turn carrying the start (sentAt)", async () => {
+    await expect(hasKostnadsfriQuickBuild(pageWith({ quickBuilder: marker, quickStart: start({ consumedAt: 2, sentAt: 3 }) })))
+      .resolves.toBe(true);
+    // The two version reads only: no turn read, no lock.
+    expect(rows.selects).toBe(2);
+    expect(lock.held).not.toHaveBeenCalled();
+  });
+
+  it("counts any customer turn for a start taken before 2026-12-12 (firstConsumedAt), and none for a newer one", async () => {
+    // No later version; then the marker chat's turn.
+    rows.queue = [[], [], [{ id: "turn-1" }]];
+    await expect(hasKostnadsfriQuickBuild(pageWith({ quickBuilder: marker, quickStart: start({ consumedAt: 2, firstConsumedAt: 2 }) })))
+      .resolves.toBe(true);
+    expect(params()).toEqual(expect.arrayContaining(["chat_a", "user"]));
+    expect(lock.held).not.toHaveBeenCalled();
+    // A newer start without `sentAt`: a turn in the chat (a failed build's) is not read at all.
+    rows.queue = [[], [], [{ id: "turn-1" }]];
+    rows.selects = 0;
+    await expect(hasKostnadsfriQuickBuild(pageWith({ quickBuilder: marker, quickStart: start({ consumedAt: 2 }) }))).resolves.toBe(false);
+    expect(rows.selects).toBe(2);
+  });
+
+  // `busy`: the builder gets the start and waits, instead of the page claiming a build.
+  it("is true while the marker chat's lock is held or cannot be read before the start's turn is in", async () => {
+    lock.held.mockResolvedValue(true);
     await expect(hasKostnadsfriQuickBuild(pageWith({ quickBuilder: marker, quickStart: start({ consumedAt: 2 }) }))).resolves.toBe(true);
-    expect(rows.selects).toBe(0);
+    expect(lock.held).toHaveBeenCalledWith("chat_a");
+  });
+
+  // Fel 1: a start the builder took whose build never reached the server is no build;
+  // the page offers «Fortsätt där ni slutade» and the builder gets the start again.
+  it("is false for a start taken but never sent: no turn, no version, no lock", async () => {
+    await expect(hasKostnadsfriQuickBuild(pageWith({ quickBuilder: marker, quickStart: start({ consumedAt: 2 }) }))).resolves.toBe(false);
+    expect(lock.held).toHaveBeenCalledWith("chat_a");
   });
 
   it("is true when the marker chat has a version after the draft, and asks only about that chat and project", async () => {
@@ -126,6 +168,9 @@ describe("hasKostnadsfriQuickBuild", () => {
   it("is false while the start waits and the chat still stands on its draft", async () => {
     await expect(hasKostnadsfriQuickBuild(pageWith({ quickBuilder: marker, quickStart: start() }))).resolves.toBe(false);
     expect(params()).toEqual(expect.arrayContaining(["chat_a", "proj_a"]));
+    // A waiting start (a capped day, a send handed back) is no build, whatever the chat holds.
+    expect(rows.selects).toBe(1);
+    expect(lock.held).not.toHaveBeenCalled();
   });
 
   // Two links: link A's row can never count link B's start or version as its own.

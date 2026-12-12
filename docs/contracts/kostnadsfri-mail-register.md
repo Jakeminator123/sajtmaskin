@@ -107,7 +107,7 @@ sidladdning), så samma mejl kan ge flera rader.
 | `fraga1-besvarad`, `fraga2-besvarad`, `fraga3-besvarad` | Frågan på plats 1–3 i den lista mottagaren såg besvarades med ett snabbval eller egen text. Skrivs i samma transaktion som `bygge`. |
 | `fraga1-hoppad`, `fraga2-hoppad`, `fraga3-hoppad` | Frågan på plats 1–3 i den lista mottagaren såg hoppades över. Skrivs i samma transaktion som `bygge`. En fråga som lämnades orörd när bygget startades (kuben, 2026-12-09) skriver ingen rad: summan av `besvarad` och `hoppad` för en plats kan vara lägre än `bygge`. |
 | `bygge` | Mottagaren tryckte på knappen som startar bygget, och den väntande engångsstarten skapades i samma transaktion som projektet, grundversionen och kampanjbindningen (kampanjkontot skapas strax före, i ett eget steg). Svaren tas bara emot från sidan med mejlets korta länk. |
-| `byggstart` | Byggaren hämtade den väntande starten för första gången. Skrivs i samma transaktion som starten förbrukas första gången, med korrelationen som sparades vid `bygge`. Raden betyder inte att bygget skickades eller lyckades: om sändningen inte kommer i gång lämnas starten tillbaka, och en ny förbrukning skriver ingen ny rad. |
+| `byggstart` | Det första bygget efter Alinas start nådde servern: byggrutten tog emot turen i byggarens markörchatt och sparade kundens meddelande (sedan 2026-12-12; förut skrevs raden när byggaren hämtade starten). Skrivs en gång per start, i samma transaktion som kundmeddelandet, under inbjudans radlås och med korrelationen som sparades vid `bygge` (`addFirstBuildTurn`, anropad från `chat-message-stream/handler.ts`); går skrivningen inte att göra skrivs inte heller meddelandet, och bygget startar inte. Raden betyder inte att bygget lyckades. En start som hämtades före ändringen fick sin rad då och får ingen ny. |
 
 Det första byggmeddelandet sätts ihop på servern när starten förbrukas och blir
 kundens eget första meddelande i chatten, på förvalet Hög (`DEFAULT_MODEL_ID`;
@@ -156,8 +156,13 @@ Reglerna står först i underlaget, så en längdgräns aldrig klipper bort dem.
 Källa:
 `src/lib/kostnadsfri/campaign-first-build.ts` och
 `src/lib/api/engine/chats/chat-message-stream/campaign-first-build-phase.ts`.
-Kan inbjudan inte läsas, eller misslyckas briefen, går bygget ändå: då på
-meddelandet ensamt, respektive utan brief men med underlaget.
+Kan inbjudans skiss inte läsas (ett databasfel, eller en sparad skiss som inte
+går att läsa eller beskriva) stoppas turen innan kundens meddelande sparas: 503
+med `Retry-After` vid ett tillfälligt fel, annars 500, båda med
+`code: "campaign_draft_unavailable"`. Stoppet räknas inte som kundens försök
+och debiteras inte. Misslyckas briefen går bygget ändå, utan brief men med
+underlaget. Pekar ingen inbjudan på chatten byggs turen som ett vanligt bygge
+på meddelandet ensamt.
 Den klassiska vägen (mejlets långa reservadress och koden) sparar utkastet som
 `imported_repo` som förut och bygger vidare på det.
 
@@ -467,7 +472,8 @@ mottagaren ändå in i byggaren med sitt utkast, och starten väntar kvar: öppn
 mottagaren mejlets länk igen senare, medan förslaget gäller, leder «Fortsätt där
 ni slutade» till byggaren med samma oförbrukade start, som då körs. Om byggarens första
 sändning inte kommer i gång lämnas starten tillbaka och kan köras igen; `byggstart`
-skrivs ändå bara en gång per start. Den klassiska vägen, även snabbförslaget
+skrivs när bygget når servern, i samma transaktion som kundmeddelandet och en
+gång per start. Den klassiska vägen, även snabbförslaget
 efter lösenordet och mejlets längre reservadress `quickPreviewUrl`, räknas inte
 och stoppas inte av taket eller försöksspärren; bara nivåregeln gäller där.
 
@@ -497,22 +503,64 @@ stället för 403.
 
 Byggaren väntar tills chattens sparade modellnivå är inläst. Behövs ett
 nivåbyte kontrollerar `POST /api/kostnadsfri/quick-start` med `action: "check"`
-ägare, byggrätt och skiss utan att lämna ut prompten, förbruka starten eller
-registrera `byggstart`. Start-id finns då kvar vid omladdning. När nivån är
-klar gör servern alla kontroller igen innan den lämnar ut prompten en gång.
+ägare, byggrätt och skiss utan att lämna ut prompten eller förbruka starten.
+Start-id finns då kvar vid omladdning. När nivån är klar gör servern alla
+kontroller igen innan den lämnar ut prompten.
+
+En start som byggaren redan har hämtat lämnas ut igen, till samma ägare och med
+samma kontroller och gratisvakter, så länge inget av bygget har nått servern
+(sedan 2026-12-12, `readQuickStartChatTaken`): ingen tur med starten sedan den
+senast lämnades tillbaka (`sentAt`) och ingen version efter skissen i
+markörchatten. Så tappas inte starten när svaret med prompten aldrig når
+byggaren eller sidan laddas om före sändningen; start-id står kvar i adressen
+tills sändningen går iväg. Har bygget nått servern svarar servern `consumed`,
+och byggaren säger «Bygget har redan startats. Följ det i chatten här i
+byggaren.» En start som hämtades före 2026-12-12 (`firstConsumedAt`) räknar
+vilket kundmeddelande som helst, eftersom den byggaren inte skickade något
+start-id.
+
+Håller ett bygge eller en skrivare chattens byggås, eller går låset inte att
+läsa, avgör servern ingenting: den svarar `busy` (503 med `Retry-After: 5` och
+`reason: "chat_busy"`). Byggaren behåller start-id, säger «Det första bygget
+kan inte starta just nu. Vi försöker igen strax av oss själva, och skissen finns
+kvar här i byggaren.» och frågar igen efter 5, 10, 20, 30, 45, 60 och 60
+sekunder (`QUICK_START_WAIT_DELAYS_MS`, sammanlagt 230 s, längre än byggåsets
+180 s). Efter sista väntan visas «Försök igen».
+
+Ett bygge per start avgörs i byggrutten (sedan 2026-12-12). Byggarens sändning
+bär start-id (`meta.quickStartId`). Under chattens byggås och före kreditgrinden
+prövar rutten att starten är obrukad (`admitQuickStartTurn`): ingen tur med
+starten sedan den senast lämnades tillbaka och ingen version efter skissen.
+Annars svarar rutten 409 `quick_start_taken` med «Bygget har redan startats.
+Följ det i chatten här i byggaren.» (för en start som inte hör till chatten
+«Starten hittades inte. Skissen finns kvar här i byggaren.»), innan
+kundmeddelandet skrivs och innan något debiteras. Kundmeddelandet, `sentAt` och
+`byggstart` skrivs i en transaktion under inbjudans radlås
+(`addFirstBuildTurn`), som prövar igen. Byggaren bygger inte om en sådan
+sändning på en nyare version och erbjuder ingen «Försök igen» för den; vid 409
+`generation_in_progress` väntar byggaren och frågar servern igen enligt ovan.
+Två flikar som båda fått prompten ger därför ett bygge och en gratisplats, också
+när den andra fliken vaknar först efter det första bygget. Kommer byggarens
+sändning inte i gång lämnas starten tillbaka och `sentAt` rensas, så att
+«Försök igen» kan köra starten igen. Ingen ny gratisplats och inget nytt projekt
+skapas av att starten lämnas ut igen.
 
 Återbesök (ägarbeslut 2026-12-10): har inbjudans första riktiga bygge börjat
 eller är det klart, går mejlets korta länk direkt till byggaren med den byggda
-sajten, utan skissen och Alinas frågor. Servern läser det bara ur inbjudans egen
-rad (`hasKostnadsfriQuickBuild`): byggarens markör och antingen en start som
-byggaren har tagit (`quickStart.consumedAt`) eller en version efter skissen
-(version 2 eller senare) i markörens chatt och projekt. Tillståndet svarar då
+sajten, utan skissen och Alinas frågor. Servern läser det ur inbjudans egen rad
+och markörchatten (`hasKostnadsfriQuickBuild`): byggarens markör och antingen en
+version efter skissen (version 2 eller senare) i markörens chatt och projekt,
+eller en start som byggaren har tagit och vars bygge har nått servern
+(byggrutten har tagit emot en tur med starten) eller kan vara på väg (chattens
+byggås hålls eller går inte att läsa; byggaren får då starten och väntar). En
+start som hämtades men aldrig skickades är inget bygge. Tillståndet svarar då
 `built: true`, bara till mejlets korta länk och bara när länken redan får öppna
 byggaren (`inBuilder`). Sidan gör samma `builder`-anrop som «Fortsätt där ni
 slutade», utan start och med samma kontroller, och ersätter sig själv i
 historiken. Nekar servern visar sidan samma besked som förut. En start som väntar
-(taket nåddes, eller byggarens första sändning lämnades tillbaka) är inget bygge:
-då visar sidan «Fortsätt där ni slutade» som förut, och starten körs i byggaren.
+(taket nåddes, byggarens första sändning lämnades tillbaka, eller den hämtades
+men skickades aldrig) är inget bygge: då visar sidan «Fortsätt där ni slutade»
+som förut, och starten körs i byggaren.
 Skissen finns kvar som version 1, märkt «Skiss», i byggarens versionshistorik.
 Den långa reservadressen och länken med kod visar förslaget som förut.
 
