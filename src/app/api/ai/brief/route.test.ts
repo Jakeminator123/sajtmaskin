@@ -13,6 +13,9 @@ vi.mock("@/lib/db/services/llm-usage", () => ({ hasRecordedBriefUsageClaim, crea
 vi.mock("@/lib/bot-protection", () => ({ requireNotBot: () => null }));
 vi.mock("@/lib/rate-limit", () => ({ withRateLimit: (_req: Request, _key: string, run: () => unknown) => run() }));
 vi.mock("@/lib/tenant", () => ({ getRequestUserId: async () => "user-1" }));
+// SM-156: the project cap has its own test (route.project-cap.test.ts).
+vi.mock("@/lib/auth/auth", () => ({ getCurrentUser: async () => ({ id: "user-1", diamonds: 0 }) }));
+vi.mock("@/lib/projects/project-cap", () => ({ checkProjectCapForFirstChat: async () => ({ allowed: true }) }));
 // Företagsuppgifter read the DB (H15); this test has no POSTGRES_URL.
 vi.mock("@/lib/projects/business-facts-loader", () => ({ loadBusinessFactsForProject: vi.fn(async () => null) }));
 vi.mock("@/lib/config", () => ({ FEATURES: { get useRedisCache() { return useRedisCache.value; } } }));

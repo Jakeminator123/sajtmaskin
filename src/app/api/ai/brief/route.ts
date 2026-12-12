@@ -42,6 +42,13 @@ import { hasRecordedBriefUsageClaim } from "@/lib/db/services/llm-usage";
 import { briefBusinessFactsCacheExtras } from "@/lib/builder/brief-business-facts";
 import { loadBusinessFactsForProject } from "@/lib/projects/business-facts-loader";
 import type { BusinessFactsPersisted } from "@/lib/projects/business-facts-schema";
+import { getCurrentUser } from "@/lib/auth/auth";
+import { checkProjectCapForFirstChat } from "@/lib/projects/project-cap";
+import {
+  isPaidProjectTier,
+  projectLimitResponseBody,
+  type ProjectLimitDenial,
+} from "@/lib/projects/project-limit";
 
 export const runtime = "nodejs";
 export const maxDuration = 750;
@@ -88,21 +95,59 @@ function buildBriefHeaders(
   };
 }
 
+/** The order's project when the caller owns it; `null` when none; `"failed"` when the lookup threw. */
+type OwnedProjectLookup = { id: string } | null | "failed";
+
+async function findOwnedProject(req: Request, projectId: string | undefined): Promise<OwnedProjectLookup> {
+  if (!projectId) return null;
+  try {
+    const project = await getAppProjectByIdForRequest(req, projectId);
+    return project ? { id: project.id } : null;
+  } catch (error) {
+    console.warn("[API/ai/brief] Could not look up the order's project", error);
+    return "failed";
+  }
+}
+
 /**
  * H15: Företagsuppgifter for the order's project, read only after the caller
  * is shown to own it. A missing, unknown or foreign id gives no facts, and a
  * failed lookup never stops the brief.
  */
-async function loadOwnedBusinessFacts(
-  req: Request,
-  projectId: string | undefined,
-): Promise<BusinessFactsPersisted | null> {
-  if (!projectId) return null;
+async function loadOwnedBusinessFacts(project: OwnedProjectLookup): Promise<BusinessFactsPersisted | null> {
+  if (!project || project === "failed") return null;
   try {
-    const project = await getAppProjectByIdForRequest(req, projectId);
-    return project ? await loadBusinessFactsForProject(project.id) : null;
+    return await loadBusinessFactsForProject(project.id);
   } catch (error) {
     console.warn("[API/ai/brief] Could not read business facts for the project", error);
+    return null;
+  }
+}
+
+/**
+ * SM-156: the client's Deep Brief is the first step of a chat's first build.
+ * When the project cap would refuse that build, refuse here, before any paid
+ * model call. Same rule as the build start (`checkProjectCapForFirstChat`): a
+ * project that already has a chat always passes, an empty placeholder is
+ * tested against the cap, and no owned project counts as a new one. A failed
+ * lookup lets the brief run; the build start checks again under lock.
+ */
+async function briefProjectCapDenial(
+  req: Request,
+  project: OwnedProjectLookup,
+): Promise<ProjectLimitDenial | null> {
+  if (project === "failed") return null;
+  try {
+    const user = await getCurrentUser(req);
+    if (!user) return null;
+    const check = await checkProjectCapForFirstChat(project?.id ?? null, {
+      userId: user.id,
+      sessionId: null,
+      isPaidUser: isPaidProjectTier(user),
+    });
+    return check.allowed ? null : check;
+  } catch (error) {
+    console.warn("[API/ai/brief] Could not check the project cap", error);
     return null;
   }
 }
@@ -142,6 +187,12 @@ export async function POST(req: Request) {
           { error: "Validation failed", details: parsed.error.issues },
           { status: 400 },
         );
+      }
+
+      const project = await findOwnedProject(req, parsed.data.projectId);
+      const projectCapDenial = await briefProjectCapDenial(req, project);
+      if (projectCapDenial) {
+        return NextResponse.json(projectLimitResponseBody(projectCapDenial), { status: 403 });
       }
 
       const {
@@ -189,7 +240,7 @@ export async function POST(req: Request) {
       // PR-7: the brief chooses the starter only when Auto chooses it (no scaffold click).
       const requestStarter = shouldRequestBriefStarter({ scaffoldId, buildIntent });
       const { pinned, candidates } = prepareInitDesignChoices(scaffold, prompt, buildChoices, { starterRequested: requestStarter });
-      const businessFacts = await loadOwnedBusinessFacts(req, parsed.data.projectId);
+      const businessFacts = await loadOwnedBusinessFacts(project);
       const designVariantOptions = pinned ? [pinned.id] : candidates.map(({ id }) => id);
       const buildChoicesExtras = {
         ...briefBuildChoicesCacheExtras(buildChoices),

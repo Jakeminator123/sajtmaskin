@@ -17,7 +17,8 @@
  *   konto som har byggt i färre projekt än taket nekas aldrig.
  *
  * - `checkProjectCapForFirstChat` är den snabba kontrollen innan något dyrt
- *   görs (brief, krediter, nedladdning). Den låser inget.
+ *   görs (brief, krediter, nedladdning). Den låser inget. Klientens Deep Brief
+ *   (`/api/ai/brief`) kör den också, före modellanropet (SM-156).
  * - `createFirstChatWithinProjectCap` gör kontrollen och chattens INSERT i samma
  *   transaktion, under ett advisory-lås per ägare, och nollar ägarens
  *   `/projects`-cache efter commit. Två flikar som startar samtidigt köas därför
