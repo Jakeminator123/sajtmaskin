@@ -179,18 +179,24 @@ och bara om en annan fil importerar den. Menyn ska vara en enda array som
 renderas med `.map(`, med poster av exakt `{ label|name|title, href }` som
 strängar, i valfri ordning och med eller utan `as const`/`satisfies`. Menyn
 måste ha minst en intern länk och får inte heta som en lista med sociala
-länkar eller språk. En `as const`-meny vars sökvägar en typ måste täcka
-(`Record<(typeof links)[number]["href"], …>`, ett typalias eller `keyof`)
-lämnas, eftersom en ny sökväg skulle ge typfel. Unionen som prop godtas,
-eftersom den bara vidgas. Finns en
+länkar eller språk. Typerna prövas strikt, eftersom en ny sökväg annars kan
+ge typfel i kundens sajt. Förekommer `typeof <menynamn>` i headern eller i en
+fil som importerar den läggs ingen länk till, inte heller när det är en
+prop-annotering. Har menyn en typannotering eller `satisfies` måste
+elementtypen uttryckligen säga `href: string` och `string` för textfältet,
+direkt eller i en `type`/`interface` i samma fil. En ren `as const` utan
+`typeof` ändras. Finns en
 post med samma text redan (till exempel ankaret `Om oss → /#om`) läggs ingen
 ny till. Menytexten är svensk: planens namn, vanliga engelska namn översatta,
 annars slugen som text. Dynamiska sidor, undersidor och tekniska sidor (tack,
 villkor och policyer, inloggning, konto, kassa, sök) tvingas inte in i menyn.
 Ingen sida raderas. En meny i annan form, till exempel `{ id, label }` som
-renderas som `#${id}`, ändras inte. Då står en icke-blockerande varning kvar
-från [preflight-passet](../../src/lib/gen/stream/finalize-preflight/passes.ts).
-I byggkvalitetsfixturerna gäller det 5 av 11 headers. Saknas menyfil helt
+renderas som `#${id}`, eller med typer som inte klarar prövningen ändras
+inte. Då står en icke-blockerande varning kvar från
+[preflight-passet](../../src/lib/gen/stream/finalize-preflight/passes.ts).
+I byggkvalitetsfixturerna läggs länken till i 3 av 11 headers (Lyktrutan).
+Linje typar en prop med `typeof` och lämnas; Tenn och Runa har formen
+`{ id, label }`. Saknas menyfil helt
 prövas länkarna mot alla filer i stället för att passet tiger.
 
 Verifiern får veta vilket läge bygget är i. I designläget räcker lokal

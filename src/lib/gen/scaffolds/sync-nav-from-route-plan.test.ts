@@ -651,55 +651,85 @@ describe("syncNavItemsFromRoutePlan — beställda sidor länkas (F14)", () => {
     }
   });
 
-  it("leaves an `as const` menu alone when a type must cover every href", () => {
-    const plan = planOf([["/", "Hem"], ["/besok", "Besök"], ["/om-oss", "Om oss"]]);
-    const pages = [page("/"), page("/besok"), page("/om-oss")];
-    const menu = `const links = [\n  { label: "Hem", href: "/" },\n  { label: "Besök", href: "/besok" },\n] as const;\n`;
-    const render = `export function SiteHeader() { return <nav>{links.map((l) => <a key={l.href} href={l.href}>{l.label}</a>)}</nav>; }\n`;
-    const unsafe = [
-      // Reviewer's case: an exhaustive table keyed on the hrefs (TS2741 on a new one).
-      `${menu}type Href = (typeof links)[number]["href"];\nconst icons: Record<Href, string> = { "/": "home", "/besok": "pin" };\n${render}`,
-      `${menu}const icons: Record<(typeof links)[number]["href"], string> = { "/": "home", "/besok": "pin" };\n${render}`,
-      `${menu}type Keys = keyof typeof links;\n${render}`,
-    ];
-    for (const header of unsafe) {
-      const result = syncNavItemsFromRoutePlan({
-        files: [file("components/site-header.tsx", header), LAYOUT, ...pages],
-        routePlan: plan,
-        scaffold: HEADER_SURFACE,
-      });
-      expect(result.changedPaths, header).toEqual([]);
-    }
-    // A `typeof` table in a file that imports the header counts too.
-    const exported = `export ${menu}${render}`;
-    const importer = file(
-      "app/page.tsx",
-      `import { links, SiteHeader } from "@/components/site-header";\nconst icons: Record<(typeof links)[number]["href"], string> = { "/": "h", "/besok": "b" };\nexport default function Page() { return <SiteHeader />; }`,
+  /**
+   * The reviewer's type cases A–L (run with `tsc` on 1e83e9bf4). Every case
+   * where a new href could break the customer's type check is left alone,
+   * and the preflight warning stands. The rule is strict: any `typeof <menu>`
+   * means no link, and a declared type must say `href: string` outright.
+   */
+  describe("type safety of the added item (granskarens fall A–L)", () => {
+    const routes: Array<[string, string]> = [["/", "Hem"], ["/besok", "Besök"], ["/om-oss", "Om oss"]];
+    const typeLayout = file(
+      "app/layout.tsx",
+      `import { SiteHeader } from "@/components/site-header";\nexport default function L({ children }: { children: React.ReactNode }) { return <html><body><SiteHeader current="/" />{children}</body></html>; }`,
     );
-    const viaImporter = syncNavItemsFromRoutePlan({
-      files: [file("components/site-header.tsx", exported), importer, page("/besok"), page("/om-oss")],
-      routePlan: plan,
-      scaffold: HEADER_SURFACE,
-    });
-    expect(viaImporter.changedPaths).toEqual([]);
-    // The union as a prop annotation only widens (Linje's `current`): allowed.
-    const prop = `${menu}export function SiteHeader({ current }: { current: (typeof links)[number]["href"] }) { return <nav>{links.map((l) => <a key={l.href} href={l.href} aria-current={current === l.href ? "page" : undefined}>{l.label}</a>)}</nav>; }\n`;
-    const allowed = syncNavItemsFromRoutePlan({
-      files: [file("components/site-header.tsx", prop), LAYOUT, ...pages],
-      routePlan: plan,
-      scaffold: HEADER_SURFACE,
-    });
-    expect(allowed.changedPaths).toEqual(["components/site-header.tsx"]);
-    expect(allowed.files[0]!.content).toContain(`{ label: "Om oss", href: "/om-oss" },\n] as const;`);
+    const ARR = (tail = " as const;"): string =>
+      `import Link from "next/link";\nexport const links = [\n  { label: "Hem", href: "/" },\n  { label: "Besök", href: "/besok" },\n]${tail}\n`;
+    const COMP = (prop = `{ current }: { current: (typeof links)[number]["href"] }`, body = ""): string =>
+      `export function SiteHeader(${prop}) {\n${body}  return <nav>{links.map((l) => <Link key={l.href} href={l.href} aria-current={current === l.href ? "page" : undefined}>{l.label}</Link>)}</nav>;\n}\n`;
+    const navIcons = (content: string): CodeFile => file("components/nav-icons.tsx", content);
+
+    const cases: Array<{ id: string; header: string; extra?: CodeFile[]; changes: boolean }> = [
+      { id: "A Record<typeof>", header: ARR() + `const icons: Record<(typeof links)[number]["href"], string> = { "/": "h", "/besok": "b" };\n` + COMP(undefined, "  void icons;\n"), changes: false },
+      { id: "B inline Record i prop", header: ARR() + COMP(`{ current, icons }: { current: (typeof links)[number]["href"]; icons?: Record<(typeof links)[number]["href"], string> }`), changes: false },
+      { id: "C keyof", header: ARR() + `type K = keyof typeof links;\nconst k: K = 0;\nvoid k;\n` + COMP(), changes: false },
+      { id: "D typalias", header: ARR() + `type Href = (typeof links)[number]["href"];\nconst t: Record<Href, number> = { "/": 1, "/besok": 2 };\nvoid t;\n` + COMP(), changes: false },
+      // E as written by the reviewer still types `current` with `typeof links`:
+      // under the strict rule that alone means no link.
+      { id: "E satisfies Record (prop med typeof)", header: ARR() + `const meta = { "/": "a", "/besok": "b" } satisfies Record<string, string>;\nvoid meta;\n` + COMP(), changes: false },
+      { id: "E' samma utan typeof", header: ARR() + `const meta = { "/": "a", "/besok": "b" } satisfies Record<string, string>;\nvoid meta;\n` + COMP(`{ current }: { current: string }`), changes: true },
+      { id: "F switch never", header: ARR() + COMP(undefined, `  switch (current) { case "/": break; case "/besok": break; default: { const n: never = current; void n; } }\n`), changes: false },
+      { id: "G prop indexerar fast tabell", header: ARR() + `const icons = { "/": "h", "/besok": "b" } as const;\n` + COMP(undefined, `  const icon = icons[current];\n  void icon;\n`), changes: false },
+      { id: "H tabell i annan fil", header: ARR() + COMP(), extra: [navIcons(`import { links } from "@/components/site-header";\nexport const navIcons: Record<(typeof links)[number]["href"], string> = { "/": "h", "/besok": "b" };\n`)], changes: false },
+      { id: "I annan fil, fast tabell + param", header: ARR() + COMP(), extra: [navIcons(`import { links } from "@/components/site-header";\nconst t = { "/": 1, "/besok": 2 } as const;\nexport function iconFor(h: (typeof links)[number]["href"]) { return t[h]; }\n`)], changes: false },
+      { id: "J satisfies literal-union", header: ARR(` satisfies readonly { label: string; href: "/" | "/besok" }[];`) + COMP(`{ current }: { current: string }`), changes: false },
+      { id: "K typannotering literal-union", header: `import Link from "next/link";\ntype Href = "/" | "/besok";\nexport const links: { label: string; href: Href }[] = [\n  { label: "Hem", href: "/" },\n  { label: "Besök", href: "/besok" },\n];\n` + COMP(`{ current }: { current: string }`), changes: false },
+      { id: "L as const satisfies literal-union", header: ARR(` as const satisfies readonly { label: string; href: "/" | "/besok" }[];`) + COMP(`{ current }: { current: string }`), changes: false },
+      // Wide declared types and a plain array take the link.
+      { id: "otypad array", header: ARR(";") + COMP(`{ current }: { current: string }`), changes: true },
+      { id: "satisfies med href: string", header: ARR(` satisfies readonly { label: string; href: string }[];`) + COMP(`{ current }: { current: string }`), changes: true },
+      { id: "interface med href: string", header: `import Link from "next/link";\ninterface NavLink { label: string; href: string }\nexport const links: NavLink[] = [\n  { label: "Hem", href: "/" },\n  { label: "Besök", href: "/besok" },\n];\n` + COMP(`{ current }: { current: string }`), changes: true },
+      { id: "interface utan textfältet", header: `import Link from "next/link";\ninterface NavLink { href: string; label: "Hem" | "Besök" }\nexport const links: NavLink[] = [\n  { label: "Hem", href: "/" },\n  { label: "Besök", href: "/besok" },\n];\n` + COMP(`{ current }: { current: string }`), changes: false },
+    ];
+
+    for (const testCase of cases) {
+      it(`${testCase.id}: ${testCase.changes ? "link added" : "left alone, warning stands"}`, () => {
+        const files = [
+          file("components/site-header.tsx", testCase.header),
+          typeLayout,
+          ...(testCase.extra ?? []),
+          ...routes.map(([path]) => page(path)),
+        ];
+        const result = syncNavItemsFromRoutePlan({ files, routePlan: planOf(routes), scaffold: HEADER_SURFACE });
+        const preflight = runFinalizePreflightAll({
+          files: result.files,
+          actualRoutes: routes.map(([path]) => path),
+          plannedRoutePaths: routes.map(([path]) => path),
+        });
+        const unlinked = preflight.unlinkedPlannedRoutes.map((route) => route.path);
+        if (testCase.changes) {
+          expect(result.changedPaths).toEqual(["components/site-header.tsx"]);
+          expect(result.files[0]!.content).toContain('{ label: "Om oss", href: "/om-oss" },');
+          expect(syntaxErrors(result.files[0]!.content)).toBe(0);
+          expect(unlinked).not.toContain("/om-oss");
+        } else {
+          expect(result.changedPaths).toEqual([]);
+          expect(result.files).toEqual(files);
+          expect(unlinked).toContain("/om-oss");
+        }
+      });
+    }
   });
 
   /**
    * The 11 real versions in the build quality fixture, with one ordered page
    * (`/om-oss`) added that no link reaches. Tenn and Runa render `#${id}` from
-   * `{ id, label }` items, a form that cannot take a page link safely; Linje
-   * (`links`, href first) and Lyktrutan (`sections`, `name:`) take it.
+   * `{ id, label }` items, a form that cannot take a page link safely. Linje
+   * types its `current` prop with `(typeof links)[number]["href"]`, so the
+   * strict type rule leaves it. Lyktrutan (`sections`, `name:`, `as const`
+   * with no `typeof`) takes it.
    */
-  it("adds the link in 6 of the 11 real fixture headers and leaves the other 5 as they are", () => {
+  it("adds the link in 3 of the 11 real fixture headers and leaves the other 8 as they are", () => {
     const dir = join(__dirname, "../eval/fixtures/byggkvalitet/versions");
     const names = readdirSync(dir).filter((name) => name.endsWith(".json")).sort();
     expect(names).toHaveLength(11);
@@ -726,10 +756,7 @@ describe("syncNavItemsFromRoutePlan — beställda sidor länkas (F14)", () => {
     }
     expect(changed).toEqual([
       "5ff9cae5-c068-46a6-b4cf-d92d7a6d496a",
-      "8e92075e-3e34-4b56-a9f7-f59ae9c6c1da",
       "c5852b7c-ba31-4c71-b4c2-fc0d14e6827e",
-      "c630e2c3-8fb1-49a7-9aa8-c64fdee0931f",
-      "e50dfdef-73ec-48e1-91b5-b8fc4d6f0340",
       "eb14afa7-08c9-4b9c-9e0d-0b1364f8ace0",
     ]);
   });

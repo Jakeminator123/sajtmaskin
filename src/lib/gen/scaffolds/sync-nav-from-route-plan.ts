@@ -259,7 +259,7 @@ interface MenuItem {
 }
 
 const MENU_ARRAY_HEAD_RE =
-  /(?:^|\n)([ \t]*)(?:export\s+)?(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*(?::\s*[^=\n]+)?=\s*\[/g;
+  /(?:^|\n)([ \t]*)(?:export\s+)?(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*(?::\s*([^=\n]+))?=\s*\[/g;
 // Groups: 1 key, 2 quote, 3 value, 4 key, 5 quote, 6 value. Plain string
 // literals only; a template literal or an expression is an unknown form.
 const MENU_ITEM_RE =
@@ -305,32 +305,68 @@ function isInternalMenuHref(href: string): boolean {
 }
 
 /**
- * True when some `typeof <name>` use could require every href (or text) of
- * the array: anything but `(typeof <name>)[number]["<field>"]` written
- * directly as a property or parameter annotation (`current: (typeof
- * links)[number]["href"]`), whose union only widens. A type alias, a
- * `Record<…>`, `keyof` or a mapped type counts as unsafe.
+ * Any `typeof <name>` in the header or a file that imports it. Strict on
+ * purpose: even a prop typed `(typeof links)[number]["href"]` can reach a
+ * `switch` with a `never` check or index a fixed table, and a new href then
+ * fails the customer's type check. Better no link than a type error.
  */
-function hasUnsafeTypeofUse(name: string, contents: readonly string[]): boolean {
-  const escaped = name.replace(/\$/g, "\\$");
-  const anyUse = new RegExp(`\\btypeof\\s+${escaped}\\b`, "g");
-  const safeUse = new RegExp(
-    `:\\s*\\(\\s*typeof\\s+${escaped}\\s*\\)\\s*\\[\\s*number\\s*\\]\\s*\\[\\s*["'](?:href|label|name|title)["']\\s*\\]\\s*[;,})]`,
-    "y",
-  );
-  for (const text of contents) {
-    anyUse.lastIndex = 0;
-    let use: RegExpExecArray | null;
-    while ((use = anyUse.exec(text)) !== null) {
-      // Back up over `(` and spaces to the `:` that should start the annotation.
-      const before = text.slice(0, use.index);
-      const colon = before.search(/:\s*\(\s*$/);
-      if (colon === -1) return true;
-      safeUse.lastIndex = colon;
-      if (!safeUse.test(text)) return true;
+function hasTypeofUse(name: string, contents: readonly string[]): boolean {
+  const use = new RegExp(`\\btypeof\\s+${name.replace(/\$/g, "\\$")}\\b`);
+  return contents.some((text) => use.test(text));
+}
+
+/**
+ * The type after `]` in `] as const satisfies <type>;` or `] satisfies
+ * <type>;`, read to the first `;` or line end outside brackets. Null when
+ * there is no `satisfies`; an unreadable type returns the raw rest, which
+ * `isWideMenuType` then refuses.
+ */
+function readSatisfiesType(content: string, from: number): string | null {
+  const head = /^\s*(?:as\s+const\b\s*)?satisfies\s+/.exec(content.slice(from));
+  if (!head) return null;
+  const start = from + head[0].length;
+  let depth = 0;
+  for (let i = start; i < content.length; i += 1) {
+    const ch = content[i]!;
+    if (ch === "<" || ch === "{" || ch === "[" || ch === "(") depth += 1;
+    else if (ch === ">" || ch === "}" || ch === "]" || ch === ")") depth -= 1;
+    else if (depth <= 0 && (ch === ";" || ch === "\n")) return content.slice(start, i).trim();
+  }
+  return content.slice(start).trim();
+}
+
+/**
+ * The array's declared type (annotation or `satisfies`) takes a new item
+ * only when its element type says `href: string` and `<textKey>: string`
+ * outright, inline or in a `type`/`interface` of the same file. A literal
+ * union (`href: "/" | "/besok"`), an alias of one or anything unread is a
+ * no.
+ */
+function isWideMenuType(typeText: string, textKey: string, content: string): boolean {
+  let element = typeText.trim().replace(/;$/, "").trim();
+  element = element.replace(/^readonly\s+/, "");
+  const generic = /^(?:Readonly)?Array\s*<([\s\S]*)>$/.exec(element);
+  if (generic) element = generic[1]!.trim();
+  else if (element.endsWith("[]")) element = element.slice(0, -2).trim();
+  else return false;
+  let body: string | null = null;
+  if (element.startsWith("{")) {
+    body = element;
+  } else if (/^[A-Za-z_$][\w$]*$/.test(element)) {
+    const escaped = element.replace(/\$/g, "\\$");
+    const decl = new RegExp(
+      `(?:\\btype\\s+${escaped}\\s*=\\s*|\\binterface\\s+${escaped}\\s*)\\{`,
+    ).exec(content);
+    if (decl) {
+      const open = decl.index + decl[0].length - 1;
+      const extracted = extractBalanced(content, open, "{", "}");
+      if (extracted) body = `{${extracted.body}}`;
     }
   }
-  return false;
+  if (!body) return false;
+  const isString = (key: string): boolean =>
+    new RegExp(`(?:^|[{;,\\s])${key}\\??\\s*:\\s*string\\s*(?:[;,}\\n]|$)`).test(body!);
+  return isString("href") && isString(textKey);
 }
 
 /**
@@ -339,8 +375,10 @@ function hasUnsafeTypeofUse(name: string, contents: readonly string[]): boolean 
  * exactly `{ label|name|title, href }` with string literals, optionally
  * followed by `as const` or `satisfies …`, or a type annotation. The array
  * must hold at least one internal link (`/…` or `#…`) and not be named like
- * a social or language list; an `as const` array whose hrefs a type must
- * cover is left alone (`hasUnsafeTypeofUse`). The text of a route that
+ * a social or language list. Types are strict: any `typeof <name>` in the
+ * header or an importing file, or a declared type without an outright
+ * `href: string`, leaves the array alone (`hasTypeofUse`,
+ * `isWideMenuType`). The text of a route that
  * already has an item with the same text (an anchor such as `Om oss → /#om`)
  * is not added again. Any other form returns null and leaves the file as it
  * is.
@@ -358,7 +396,8 @@ function appendMenuItems(
     indent: string;
     items: MenuItem[];
     rawItems: string[];
-    asConst: boolean;
+    /** Annotation and/or `satisfies` type of the array, as written. */
+    declaredTypes: string[];
   };
   const candidates: Candidate[] = [];
   const head = new RegExp(MENU_ARRAY_HEAD_RE.source, "g");
@@ -376,6 +415,8 @@ function appendMenuItems(
     const parsed = items as MenuItem[];
     const first = parsed[0]!;
     if (parsed.some((item) => item.textKey !== first.textKey || item.textFirst !== first.textFirst)) continue;
+    const annotation = match[3]?.trim() || null;
+    const satisfiesType = readSatisfiesType(content, extracted.end + 1);
     candidates.push({
       name,
       open,
@@ -383,7 +424,7 @@ function appendMenuItems(
       indent: match[1] ?? "",
       items: parsed,
       rawItems,
-      asConst: /^\s*as\s+const\b/.test(content.slice(extracted.end + 1)),
+      declaredTypes: [annotation, satisfiesType].filter((type): type is string => Boolean(type)),
     });
   }
   // Exactly one menu array, or nothing: two candidates means we cannot tell
@@ -394,10 +435,11 @@ function appendMenuItems(
   // is the only array: it has no internal link, or its name says so.
   if (NOT_A_MENU_NAME_RE.test(menu.name)) return null;
   if (!menu.items.some((item) => isInternalMenuHref(item.href))) return null;
-  // `as const` makes the hrefs a type. A table that must cover every href
-  // (`Record<(typeof links)[number]["href"], …>`) breaks on a new one, so
-  // only a plain prop or parameter annotation of that union is accepted.
-  if (menu.asConst && hasUnsafeTypeofUse(menu.name, [content, ...importerContents])) return null;
+  // Types: no `typeof <name>` anywhere, and a declared element type must say
+  // `href: string` outright. A plain `as const` with no `typeof` is fine:
+  // its literal types are never used.
+  if (hasTypeofUse(menu.name, [content, ...importerContents])) return null;
+  if (menu.declaredTypes.some((type) => !isWideMenuType(type, menu.items[0]!.textKey, content))) return null;
   const existingTexts = new Set(menu.items.map((item) => normalizeMenuText(item.text)));
   const toAdd = additions.filter((route) => {
     const key = normalizeMenuText(route.label);
