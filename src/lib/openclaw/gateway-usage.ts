@@ -173,6 +173,12 @@ export interface OpenClawChatTurn {
   conversationId?: string | null;
   /** Set by the first record; later calls for the same turn are no-ops. */
   recorded?: boolean;
+  /**
+   * F30: what the call was for, when it is not a chat turn with Alina
+   * (`openclaw_tips`, `openclaw_demo_chat`, `openclaw_demo_advice`).
+   * Default `openclaw_chat`.
+   */
+  workload?: string;
 }
 
 /**
@@ -207,21 +213,24 @@ export function recordOpenClawChatTurn(
     ok: boolean;
     errorCode?: string | null;
     observation?: OpenClawStreamObservation;
+    /** The usage of a non-streamed answer (`stream: false`), read from its JSON. */
+    usage?: Record<string, unknown> | null;
   },
 ): void {
   if (turn.recorded) return;
   turn.recorded = true;
   try {
     const observation = result.observation;
+    const usage = observation?.usage ?? result.usage ?? null;
     const priceModel = OPENCLAW_LANE_PRICE_MODELS[turn.route.lane];
-    const gatewayTotal = tokenCount(observation?.usage?.total_tokens);
+    const gatewayTotal = tokenCount(usage?.total_tokens);
     const serviceTier = openClawTurnServiceTier(turn);
     recordLlmUsage({
       phase: "openclaw",
-      workload: "openclaw_chat",
+      workload: turn.workload ?? "openclaw_chat",
       model: turn.route.model,
       priceModel,
-      usage: restoreGatewayCacheWrites(observation?.usage) ?? undefined,
+      usage: restoreGatewayCacheWrites(usage) ?? undefined,
       retainWithoutTokens: true,
       userId: turn.userId,
       // No `versionId`: see `OpenClawChatTurn.versionId`.
@@ -242,7 +251,7 @@ export function recordOpenClawChatTurn(
         ...(turn.projectId && { projectId: turn.projectId }),
         ...(turn.versionId && { versionId: turn.versionId }),
         ...(turn.conversationId && { conversationId: turn.conversationId }),
-        usageReported: Boolean(observation?.usage),
+        usageReported: Boolean(usage),
         // The gateway's own total, kept so the restored input can be checked.
         ...(gatewayTotal !== null && { gatewayTotalTokens: gatewayTotal }),
         ...(turn.codeContext && { codeContext: turn.codeContext }),
@@ -255,6 +264,13 @@ export function recordOpenClawChatTurn(
       error instanceof Error ? error.message : error,
     );
   }
+}
+
+/** The `usage` object of a non-streamed gateway answer, if it has one. */
+export function gatewayJsonUsage(payload: unknown): Record<string, unknown> | null {
+  if (!payload || typeof payload !== "object") return null;
+  const usage = (payload as { usage?: unknown }).usage;
+  return usage && typeof usage === "object" && !Array.isArray(usage) ? (usage as Record<string, unknown>) : null;
 }
 
 /** Record a streamed turn once its observation settles. */

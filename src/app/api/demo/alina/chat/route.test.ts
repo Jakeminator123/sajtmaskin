@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { observeLlmUsage } from "@/lib/observability/llm-usage";
 import { POST } from "./route";
 
 const access = vi.hoisted(() => ({ admin: vi.fn(), hosted: vi.fn(), status: vi.fn() }));
@@ -77,6 +78,24 @@ describe("demons samtal med Alina", () => {
     expect(result.headers.get("X-Alina-Demo-Run")).toBeTruthy();
     expect(fetcher).toHaveBeenCalledTimes(1);
     expect(result.headers.get("cache-control")).toContain("no-store");
+  });
+  it("F30: journalför varje gatewayanrop en gång som egenkostnad utan version, också ett fel", async () => {
+    const rows: Array<Record<string, unknown>> = [];
+    const stop = observeLlmUsage((row) => rows.push(row as unknown as Record<string, unknown>));
+    try {
+      vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(Response.json({
+        choices: [{ message: { content: "Hej!" } }],
+        usage: { prompt_tokens: 500, completion_tokens: 20, total_tokens: 520 },
+      })).mockResolvedValueOnce(new Response("fel", { status: 500 }));
+      expect((await POST(request())).status).toBe(200);
+      expect((await POST(request())).status).toBe(502);
+    } finally {
+      stop();
+    }
+    expect(rows).toEqual([
+      expect.objectContaining({ phase: "openclaw", workload: "openclaw_demo_chat", userId: "admin", versionId: null, ok: true, inputTokens: 500 }),
+      expect.objectContaining({ phase: "openclaw", workload: "openclaw_demo_chat", versionId: null, ok: false, errorCode: "gateway_status_500" }),
+    ]);
   });
   it("svarar på enkel matematik utan gateway och lämnar sammansatta frågor till modellen", async () => {
     const fetcher = vi.spyOn(globalThis, "fetch").mockResolvedValue(Response.json({ choices: [{message: {content: "En förklaring."}}] }));

@@ -60,6 +60,7 @@ vi.mock("@/lib/db/services/transactions", () => {
 });
 
 import { InsufficientCreditsError } from "@/lib/db/services/transactions";
+import { observeLlmUsage } from "@/lib/observability/llm-usage";
 import { POST } from "./route";
 
 afterEach(() => {
@@ -152,6 +153,56 @@ describe("POST /api/openclaw/tips", () => {
     const body = await raced.json();
     expect(body).toMatchObject({ success: false, insufficientCredits: true, required: 2, current: 1 });
     expect(body.tip).toBeUndefined();
+  });
+
+  describe("F30: the gateway call is our own cost, one row per call", () => {
+    async function rowsOf(run: () => Promise<Response>) {
+      const rows: Array<Record<string, unknown>> = [];
+      const stop = observeLlmUsage((row) => rows.push(row as unknown as Record<string, unknown>));
+      try {
+        const response = await run();
+        return { response, rows };
+      } finally {
+        stop();
+      }
+    }
+
+    it("writes one row with the verified chat, never the version's id, and keeps the tip's price", async () => {
+      mocks.scopedVersion.mockResolvedValue({ version: { id: "owned-version" } });
+      mocks.resolveFileContext.mockResolvedValue(null);
+      vi.spyOn(globalThis, "fetch").mockResolvedValue(Response.json({
+        choices: [{ message: { content: "Justera rubriken." } }],
+        usage: { prompt_tokens: 1_000, completion_tokens: 100, total_tokens: 1_100 },
+      }));
+      const { response, rows } = await rowsOf(() => POST(request({ chatId: "owned-chat", activeVersionId: "owned-version" })));
+      expect(response.status).toBe(200);
+      expect(mocks.commit).toHaveBeenCalledOnce();
+      expect(rows).toEqual([expect.objectContaining({
+        phase: "openclaw", workload: "openclaw_tips", chatId: "owned-chat", versionId: null, ok: true,
+        inputTokens: 1_000, outputTokens: 100,
+        meta: expect.objectContaining({ versionId: "owned-version", usageReported: true }),
+      })]);
+    });
+
+    it.each([
+      ["a gateway error", () => Promise.resolve(new Response("nope", { status: 500 })), "gateway_status_500"],
+      ["an unreachable gateway", () => Promise.reject(new Error("down")), "gateway_unreachable"],
+    ])("writes one failed row for %s, without charging", async (_name, answer, errorCode) => {
+      vi.spyOn(console, "warn").mockImplementation(() => undefined);
+      vi.spyOn(globalThis, "fetch").mockImplementation(answer as () => Promise<Response>);
+      const { rows } = await rowsOf(() => POST(request({})));
+      expect(rows).toEqual([expect.objectContaining({ phase: "openclaw", workload: "openclaw_tips", ok: false, errorCode, versionId: null })]);
+      expect(mocks.commit).not.toHaveBeenCalled();
+    });
+
+    it("writes one row, not two, when the charge fails after the answer", async () => {
+      vi.spyOn(console, "warn").mockImplementation(() => undefined);
+      vi.spyOn(globalThis, "fetch").mockResolvedValue(Response.json({ choices: [{ message: { content: "Justera rubriken." } }] }));
+      mocks.commit.mockRejectedValueOnce(new Error("db down"));
+      const { rows } = await rowsOf(() => POST(request({})));
+      expect(rows).toHaveLength(1);
+      expect(rows[0]).toMatchObject({ ok: true });
+    });
   });
 
   it("does not expose gateway failure details", async () => {

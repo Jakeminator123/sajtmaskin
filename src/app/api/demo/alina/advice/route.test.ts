@@ -27,6 +27,8 @@ vi.mock("@/lib/rate-limit", () => ({
 vi.mock("@/lib/openclaw/gateway-client", () => ({ postOpenClawChatCompletion: mocks.post }));
 
 import { POST } from "./route";
+import { observeLlmUsage } from "@/lib/observability/llm-usage";
+import { ALINA_INIT_ROUTE } from "@/lib/openclaw/model-routing";
 import { ROSA_ADVICE_QUESTION_MAX } from "@/lib/openclaw/alina-rosa-options";
 function request(input: unknown = { prompt: "En enkel ateljé för keramik" }, run?: string) {
   return new NextRequest("https://preview.example/api/demo/alina/advice", {
@@ -131,6 +133,30 @@ describe("Alina recommendation gate", () => {
     expect((await response.json()).error).toContain("välja själv");
     expect(mocks.post.mock.calls[0][0].route.model).toBe("openclaw:alina-init");
     expect(mocks.post).toHaveBeenCalledOnce();
+  });
+  it("F30: journalför varje gatewayanrop en gång som egenkostnad utan version, också ett fel", async () => {
+    const rows: Array<Record<string, unknown>> = [];
+    const stop = observeLlmUsage((row) => rows.push(row as unknown as Record<string, unknown>));
+    try {
+      mocks.post.mockResolvedValueOnce({
+        response: Response.json({
+          choices: [{ message: { content: '{"choices":[]}' } }],
+          usage: { prompt_tokens: 800, completion_tokens: 30, total_tokens: 830 },
+        }),
+        route: ALINA_INIT_ROUTE,
+      }).mockResolvedValueOnce({ response: new Response(null, { status: 503 }), route: ALINA_INIT_ROUTE })
+        .mockRejectedValueOnce(new Error("nät"));
+      expect((await POST(request())).status).toBe(200);
+      expect((await POST(request())).status).toBe(503);
+      expect((await POST(request())).status).toBe(503);
+    } finally {
+      stop();
+    }
+    expect(rows).toEqual([
+      expect.objectContaining({ phase: "openclaw", workload: "openclaw_demo_advice", userId: "one", versionId: null, ok: true, inputTokens: 800 }),
+      expect.objectContaining({ workload: "openclaw_demo_advice", versionId: null, ok: false, errorCode: "gateway_status_503" }),
+      expect.objectContaining({ workload: "openclaw_demo_advice", versionId: null, ok: false, errorCode: "gateway_unreachable" }),
+    ]);
   });
 });
 

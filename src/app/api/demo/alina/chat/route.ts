@@ -10,6 +10,7 @@ import { ALINA_SPEECH_PROMPT, splitDemoAlinaReply } from "@/lib/openclaw/alina-s
 import { alinaIdentity, demoAlinaScope } from "@/lib/openclaw/alina-scope";
 import { alinaProjectBinding, readAlinaProject } from "@/lib/openclaw/alina-project-context";
 import { postOpenClawChatCompletion } from "@/lib/openclaw/gateway-client";
+import { gatewayJsonUsage, recordOpenClawChatTurn, type OpenClawChatTurn } from "@/lib/openclaw/gateway-usage";
 import { extractGatewayAssistantText } from "@/lib/openclaw/gateway-response";
 import { validateOpenClawChatMessages } from "@/lib/openclaw/message-validation";
 import { ALINA_INIT_ROUTE } from "@/lib/openclaw/model-routing";
@@ -112,6 +113,7 @@ export async function POST(request: NextRequest) {
     if (direct) return NextResponse.json({ answer: direct, proposal: null }, { headers: privateHeaders });
     if (workspace && isExplicitOpenClawWebSearch(question)) return searchWeb(request, question, history, workspace, signal, access.user.name);
     const route = ALINA_INIT_ROUTE;
+    let usageTurn: OpenClawChatTurn | null = null;
     try {
       const sourceUrl = workspace ? requestedSourcePageUrl(question) : null;
       let source: { url: string; title: string; text: string } | undefined;
@@ -134,6 +136,12 @@ export async function POST(request: NextRequest) {
               "Om frågan kräver färska eller externa fakta kan du be om en webbsökning genom att enbart svara [WEBBSÖK]. Sök bara när en källa behövs. Besvara vardagliga frågor och frågor om demots visade innehåll direkt.")
         : versionInstructions;
       const started = Date.now();
+      // F30: our own cost, one `llm_usage` row per gateway call, never billed.
+      usageTurn = {
+        route, userId: access.user.id, guest: false, fastMode: false, startedAt: started,
+        chatId: owned ? project?.chatId ?? null : null, projectId: owned ? project?.projectId ?? null : null,
+        versionId: owned ? project?.versionId ?? null : null, workload: "openclaw_demo_chat",
+      };
       const { response, route: effective } = await postOpenClawChatCompletion({
         gatewayUrl: OPENCLAW.gatewayUrl, gatewayToken: OPENCLAW.gatewayToken, route, timeoutMs: 90_000, signal,
         body: { stream: false, user: owned?.conversation ?? scope.user, messages: [
@@ -144,8 +152,11 @@ export async function POST(request: NextRequest) {
           ...validated.messages,
         ] },
       });
+      usageTurn.route = effective;
       if (response.ok) {
-        const { text } = extractGatewayAssistantText(await response.json());
+        const payload: unknown = await response.json();
+        recordOpenClawChatTurn(usageTurn, { ok: true, usage: gatewayJsonUsage(payload) });
+        const { text } = extractGatewayAssistantText(payload);
         if (workspace && !source && text.trim() === "[WEBBSÖK]") return searchWeb(request, question, history, workspace, signal, access.user.name);
         const { full, spoken, proposal } = splitDemoAlinaReply(text);
         const answer = parseOpenClawMessage(full).visibleContent.trim();
@@ -157,10 +168,13 @@ export async function POST(request: NextRequest) {
           proposal: workspace && !source && proposal.length > 0 && proposal.length <= 1200 ? proposal : null,
         }, { headers: { ...privateHeaders, "X-Alina-Demo-Run": scope.ticket } });
       } else {
+        recordOpenClawChatTurn(usageTurn, { ok: false, errorCode: `gateway_status_${response.status}` });
         await response.body?.cancel();
       }
     } catch {
-      // Keep provider errors and credentials on the server.
+      // Keep provider errors and credentials on the server. A call that already
+      // has its row is not written again (the turn records once).
+      if (usageTurn) recordOpenClawChatTurn(usageTurn, { ok: false, errorCode: "gateway_unreachable" });
     }
     return NextResponse.json({ error: "Alina kunde inte svara just nu. Försök igen." }, { status: 502 });
   });

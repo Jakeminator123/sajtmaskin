@@ -18,6 +18,7 @@ import {
 } from "@/lib/openclaw/alina-advice";
 import { alinaProjectBinding, readAlinaProject } from "@/lib/openclaw/alina-project-context";
 import { postOpenClawChatCompletion } from "@/lib/openclaw/gateway-client";
+import { gatewayJsonUsage, recordOpenClawChatTurn, type OpenClawChatTurn } from "@/lib/openclaw/gateway-usage";
 import { extractGatewayAssistantText } from "@/lib/openclaw/gateway-response";
 import { ALINA_INIT_ROUTE } from "@/lib/openclaw/model-routing";
 import { getOpenClawSurfaceStatus } from "@/lib/openclaw/status";
@@ -71,6 +72,7 @@ export async function POST(req: NextRequest) {
         input.dossierIds.length)
     )
       return NextResponse.json({ error: "Ditt manuella val är redan sparat." }, { status: 409 });
+    let usageTurn: OpenClawChatTurn | null = null;
     try {
       const owned = project ? await readAlinaProject(req, access.user.id, project) : null;
       if (project && !owned) return new Response(null, { status: 404 });
@@ -88,7 +90,13 @@ export async function POST(req: NextRequest) {
       }
       const headers = { "Cache-Control": "private, no-store", "X-Alina-Demo-Run": scope.ticket };
       if (!candidates.length) return NextResponse.json({ choices: [] }, { headers });
-      const { response } = await postOpenClawChatCompletion({
+      // F30: our own cost, one `llm_usage` row per gateway call, never billed.
+      usageTurn = {
+        route: ALINA_INIT_ROUTE, userId: access.user.id, guest: false, fastMode: false, startedAt: Date.now(),
+        chatId: owned ? project?.chatId ?? null : null, projectId: owned ? project?.projectId ?? null : null,
+        versionId: owned ? project?.versionId ?? null : null, workload: "openclaw_demo_advice",
+      };
+      const { response, route: effective } = await postOpenClawChatCompletion({
         gatewayUrl: OPENCLAW.gatewayUrl,
         gatewayToken: OPENCLAW.gatewayToken,
         route: ALINA_INIT_ROUTE,
@@ -112,18 +120,24 @@ export async function POST(req: NextRequest) {
           }),
         },
       });
+      usageTurn.route = effective;
       if (!response.ok) {
+        recordOpenClawChatTurn(usageTurn, { ok: false, errorCode: `gateway_status_${response.status}` });
         await response.body?.cancel();
         return unavailable();
       }
+      const payload: unknown = await response.json();
+      recordOpenClawChatTurn(usageTurn, { ok: true, usage: gatewayJsonUsage(payload) });
       const advice = readAdviceReply(
-        extractGatewayAssistantText(await response.json()).text,
+        extractGatewayAssistantText(payload).text,
         candidates,
         { allowHero: surface === "rosa" && stage === "variant", allowOutline: surface === "studio" && stage === "plan", guidance },
       );
       if (!advice) return unavailable();
       return NextResponse.json(advice, { headers });
     } catch (error) {
+      // A call that already has its row is not written again (the turn records once).
+      if (usageTurn) recordOpenClawChatTurn(usageTurn, { ok: false, errorCode: "gateway_unreachable" });
       if (error instanceof CanvasInputError)
         return NextResponse.json({ error: error.message }, { status: 400 });
       return unavailable();

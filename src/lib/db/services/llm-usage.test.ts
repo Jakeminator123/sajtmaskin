@@ -53,6 +53,7 @@ import { IMAGE_GENERATION_SERVICE_TIER } from "@/lib/media/image-generation-prov
 import {
   buildLlmUsageRecord,
   observeLlmUsage,
+  runWithLlmUsageContext,
   type RecordLlmUsageInput,
 } from "@/lib/observability/llm-usage";
 import { recordOpenClawChatTurn, type OpenClawChatTurn } from "@/lib/openclaw/gateway-usage";
