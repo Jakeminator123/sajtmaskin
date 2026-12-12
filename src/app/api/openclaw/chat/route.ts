@@ -503,7 +503,7 @@ export async function POST(req: NextRequest) {
         }, { status: 409 });
       }
       // Ägarbeslut 2026-12-12: registrets adress är underlag för Alinas analys
-      // i en chatt som föddes ur mejlets inbjudan. Bara inbjudans osparade
+      // i byggarens chatt för en kostnadsfri-inbjudan. Bara inbjudans osparade
       // kampanjkonto läser den, så en vanlig tur gör ingen extra databasläsning.
       // Servern läser den för den ägarverifierade chatten ovan, aldrig ur
       // `body.context`. Inte på röstspåret: dess `user`-nyckel ger en beständig

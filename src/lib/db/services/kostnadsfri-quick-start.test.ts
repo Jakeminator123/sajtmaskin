@@ -613,6 +613,21 @@ describe("readCampaignRegisterAddress", () => {
     expect(effects.select).toHaveBeenCalledTimes(1);
   });
 
+  // Coordinator's decision 2026-12-12: same invitation, same register data and
+  // the same account binding, whether the builder came from the mail's link or
+  // the classic key or password (a marker without `origin`).
+  it("reads the address whichever way the invitation's builder was opened", async () => {
+    const marker = () => (JSON.parse(String(fixture.db.prepare("SELECT extra_data FROM kostnadsfri_pages").get()?.extra_data)) as
+      { quickBuilder: Record<string, unknown> }).quickBuilder;
+    expect(marker()).not.toHaveProperty("origin");
+    expect(await read()).toEqual({ street: "Kafégatan 1", postalCode: "411 01", city: "Göteborg" });
+    const extra = JSON.parse(String(fixture.db.prepare("SELECT extra_data FROM kostnadsfri_pages").get()?.extra_data)) as Record<string, unknown>;
+    fixture.db.prepare("UPDATE kostnadsfri_pages SET extra_data = ?")
+      .run(JSON.stringify({ ...extra, quickBuilder: { ...(extra.quickBuilder as object), origin: "mail" } }));
+    expect(marker()).toHaveProperty("origin", "mail");
+    expect(await read()).toEqual({ street: "Kafégatan 1", postalCode: "411 01", city: "Göteborg" });
+  });
+
   it("answers null for another chat, project or account, or an invitation bound elsewhere", async () => {
     expect(await read({ chatId: "other-chat" })).toBeNull();
     expect(await read({ projectId: "other-project" })).toBeNull();

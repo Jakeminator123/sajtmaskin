@@ -475,6 +475,20 @@ describe("registerAddressForAnalysis", () => {
       .toEqual({ street: "Drottninggatan 5 B", postalCode: "111 51", city: "Stockholm" });
     // «Box» och «lgh» inuti ett ord är inte en box eller ett lägenhetsnummer.
     expect(address({ streetAddress: "Boxvägen 3", city: "Boxholm" })).toMatchObject({ street: "Boxvägen 3", city: "Boxholm" });
+    expect(address({ streetAddress: "Plangatan 4", city: "Trosa" })).toMatchObject({ street: "Plangatan 4", city: "Trosa" });
+    expect(address({ streetAddress: "Coopvägen 2", city: "Vansbro" })).toMatchObject({ street: "Coopvägen 2", city: "Vansbro" });
+  });
+
+  it.each(["Storgatan 12 A", "Storgatan 12A", "Väg 123", "Kungsgatan 4-6", "Industrivägen 1234"])(
+    "godtar ett vanligt gatunummer: %s",
+    (streetAddress) => {
+      expect(address({ streetAddress })).toMatchObject({ street: streetAddress });
+    },
+  );
+
+  it("läser å, ä och ö i NFD-form och svarar i NFC", () => {
+    const result = address({ streetAddress: "Åsögatan 1".normalize("NFD"), city: "Malmö".normalize("NFD") });
+    expect(result).toEqual({ street: "Åsögatan 1".normalize("NFC"), postalCode: "164 40", city: "Malmö".normalize("NFC") });
   });
 
   it.each([
@@ -484,16 +498,46 @@ describe("registerAddressForAnalysis", () => {
     "co Andersson, Storgatan 1",
     "℅ Berg, Storgatan 1",
     "Care of Berg, Storgatan 1",
+    "c:o Berg, Storgatan 1",
+    "Storgatan 1 C:O Berg",
+    "co. Berg, Storgatan 1",
+    "co: Berg, Storgatan 1",
+    "Storgatan 1, co Andersson",
   ])("ger ingen adress för c/o: %s", (streetAddress) => {
     expect(address({ streetAddress })).toBeNull();
   });
 
-  it.each(["Box 123", "BOX 5012", "Postbox 7", "Postfack 3, Storgatan 1"])("ger ingen adress för box: %s", (streetAddress) => {
+  it.each(["Box 123", "BOX 5012", "Postbox 7", "Postfack 3, Storgatan 1", "Pl 12", "PL 4321 Storgatan"])(
+    "ger ingen adress för box: %s",
+    (streetAddress) => {
+      expect(address({ streetAddress })).toBeNull();
+    },
+  );
+
+  it.each([
+    "Storgatan 1 lgh 1102",
+    "Storgatan 1, Lgh.1001",
+    "Storgatan 1 LGH1201",
+    "Storgatan 1, lägenhet 12",
+    "Storgatan 1 lght 1102",
+    "Storgatan 1 lgnh 1102",
+    "Storgatan 1 lägh 1102",
+    "Storgatan 1, lägenhetsnr 12",
+    "Storgatan 1 ＬＧＨ 1102",
+  ])("ger ingen adress med lägenhetsnummer: %s", (streetAddress) => {
     expect(address({ streetAddress })).toBeNull();
   });
 
-  it.each(["Storgatan 1 lgh 1102", "Storgatan 1, Lgh.1001", "Storgatan 1 LGH1201", "Storgatan 1, lägenhet 12"])(
-    "ger ingen adress med lägenhetsnummer: %s",
+  // Lantmäteriets form: våning och lägenhet som fyra siffror efter gatunumret.
+  it.each(["Storgatan 12, 1102", "Storgatan 12 1102", "Storgatan 12,1102", "Storgatan 12 A, 1201", "Storgatan 12B 0901", "Storgatan 12 - 1102"])(
+    "ger ingen adress med ett lägenhetsnummer utan «lgh»: %s",
+    (streetAddress) => {
+      expect(address({ streetAddress })).toBeNull();
+    },
+  );
+
+  it.each(["Storgatan 1, 2 tr", "Storgatan 1 2tr", "Storgatan 1, tr 3", "Storgatan 1 vån 3", "Storgatan 1, våning 3", "Storgatan 1 3 trappor"])(
+    "ger ingen adress med våning: %s",
     (streetAddress) => {
       expect(address({ streetAddress })).toBeNull();
     },

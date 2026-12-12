@@ -383,12 +383,26 @@ export function extractKostnadsfriCompanyProfile(
 /** Registrets adress i formen `addressSchema` lagrar: gata, `NNN NN`, ort. */
 export type KostnadsfriRegisterAddress = BusinessAddress;
 
-/** «c/o», «C/O», «c / o», «c.o», «℅», «care of» och ett inledande «co ». */
-const CARE_OF_RE = /(?<!\p{L})c\s*[/\\.]\s*o(?!\p{L})|℅|(?<!\p{L})care\s+of(?!\p{L})|^co\s/iu;
-/** «Box 123», «Postbox 5», «Postfack»; inte «Boxholm» eller «Boxvägen». */
-const POST_BOX_RE = /(?<!\p{L})(?:post)?box(?!\p{L})|(?<!\p{L})postfack(?!\p{L})/iu;
-/** «lgh 1102», «Lgh.1001», «lägenhet 12». */
-const APARTMENT_RE = /(?<!\p{L})(?:lgh|lägenhet)(?!\p{L})/iu;
+/**
+ * Formerna nedan prövas mot NFKC-formen, så att helbreddsformer («ＬＧＨ») och
+ * «℅» känns igen. Svaret och teckenkontrollerna använder NFC-formen.
+ *
+ * c/o: «c/o», «C/O», «c / o», «c.o», «c:o», «℅», «care of» och ett fristående
+ * «co» («co Andersson», «co. Berg», «Storgatan 1, co Andersson»).
+ */
+const CARE_OF_RE = /(?<!\p{L})c\s*[/\\.:]\s*o(?!\p{L})|℅|(?<!\p{L})care\s+of(?!\p{L})|(?<!\p{L})co(?:[.:]|\s)/iu;
+/** «Box 123», «Postbox 5», «Postfack», «Postlåda», «PL 123»; inte «Boxholm» eller «Boxvägen». */
+const POST_BOX_RE = /(?<!\p{L})(?:(?:post)?box|postfack|postlåda|pl)(?!\p{L})/iu;
+/** «lgh 1102», «Lgh.1001», «lght», «lgnh», «lägh», «lägenhet», «lägenhetsnr». */
+const APARTMENT_RE = /(?<!\p{L})(?:lgh|lght|lgnh|lägh|lägenh\p{L}*)(?!\p{L})/iu;
+/**
+ * Lantmäteriets lägenhetsnummer utan «lgh»: fyra siffror (våning och lägenhet)
+ * efter gatunumret, med komma, bindestreck eller mellanslag: «Gata 12, 1102»,
+ * «Gata 12 A 1102», «Gata 12 - 1102». Ett intervall som «Gata 4-6» står kvar.
+ */
+const TRAILING_APARTMENT_RE = /\d\s*\p{L}?\s*(?:[,\-–]\s*|\s+)\d{4}(?!\d)/u;
+/** Våning i ett flerbostadshus kan vara ett hem: «2 tr», «tr 2», «vån 3», «våning 3». */
+const FLOOR_RE = /(?<!\p{L})(?:tr|trp|trappa|trappor|vån|våning|vaning)(?!\p{L})/iu;
 /** Gatan: bokstäver, gatunummer och vanliga skiljetecken i en adress. */
 const STREET_CHARS_RE = /^(?=.*\p{L})(?=.*\d)[\p{L}\d .,'’:&()\-–]+$/u;
 /** Orten: bokstäver, mellanslag och bindestreck. */
@@ -405,9 +419,9 @@ const CITY_MAX_CHARS = 40;
  * «Adress får läsas av från leads-källan - absolut»), eller `null`.
  *
  * Bara en hel, välformad adress: gata med nummer, postnummer och ort,
- * validerade med `addressSchema`. Ingen adress för c/o, box eller
- * lägenhetsnummer: en mätning
- * i produktionen 2026-12-10 gav 29 % c/o och 5 % lägenhetsnummer, och en sådan
+ * validerade med `addressSchema`. Ingen adress för c/o, box, lägenhetsnummer
+ * eller våning, så långt formerna går att känna igen: en mätning i
+ * produktionen 2026-12-10 gav 29 % c/o och 5 % lägenhetsnummer, och en sådan
  * adress är troligen revisorns kontor eller ägarens hem. Det är registrets
  * adress, inte en besöksadress: den förifylls inte och når ingen sajt av sig
  * själv.
@@ -416,16 +430,19 @@ export function registerAddressForAnalysis(
   profile: KostnadsfriCompanyProfile | null | undefined,
 ): KostnadsfriRegisterAddress | null {
   if (!profile?.streetAddress || !profile.postalCode || !profile.city) return null;
+  // NFC först: «å» i NFD (a + ring) är ingen `\p{L}` och fälldes förut.
   const parsed = addressSchema.safeParse({
-    street: profile.streetAddress,
+    street: profile.streetAddress.normalize("NFC"),
     postalCode: profile.postalCode,
-    city: profile.city,
+    city: profile.city.normalize("NFC"),
   });
   if (!parsed.success) return null;
   const { street, postalCode, city } = parsed.data;
   if (street.length > STREET_MAX_CHARS || city.length > CITY_MAX_CHARS) return null;
   const whole = `${street} ${city}`;
-  if (CARE_OF_RE.test(whole) || POST_BOX_RE.test(whole) || APARTMENT_RE.test(whole)) return null;
+  const probe = whole.normalize("NFKC");
+  if ([CARE_OF_RE, POST_BOX_RE, APARTMENT_RE, FLOOR_RE].some((pattern) => pattern.test(probe))) return null;
+  if (TRAILING_APARTMENT_RE.test(street.normalize("NFKC"))) return null;
   if (!STREET_CHARS_RE.test(street) || !CITY_CHARS_RE.test(city) || postalCode.startsWith("0")) return null;
   if (textHasPersonalIdentityForm(whole)) return null;
   return { street, postalCode, city };

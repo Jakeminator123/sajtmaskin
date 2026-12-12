@@ -65,7 +65,7 @@ export const OPENCLAW_DRAFT_VERSION_LINE =
 
 /**
  * Ägarbeslut 2026-12-12: registrets adress är källmärkt underlag för Alinas
- * analys i en chatt som föddes ur mejlets inbjudan. Servern läser den ur
+ * analys i byggarens chatt för en kostnadsfri-inbjudan. Servern läser den ur
  * inbjudans profil för den ägarverifierade chatten (`readCampaignRegisterAddress`),
  * aldrig ur kontextobjektet. Bolaget har inte bekräftat den, och den är ingen
  * besöksadress, så raden säger att den inte går till sajten av sig själv.
