@@ -32,7 +32,11 @@ import {
 import { KOSTNADSFRI_DRAFT_EDIT_KIND } from "@/lib/kostnadsfri/draft-version";
 import { isUnclaimedCampaignAccount } from "@/lib/kostnadsfri/campaign-account";
 import { compactOpenClawReadHistory } from "@/lib/openclaw/read-files";
-import { resolveAlinaVoiceChatRoute, resolveOpenClawChatModelRoute } from "@/lib/openclaw/chat-model-route";
+import {
+  alinaAskedBeforeLatestCustomerTurn,
+  resolveAlinaVoiceChatRoute,
+  resolveOpenClawChatModelRoute,
+} from "@/lib/openclaw/chat-model-route";
 import { buildOpenClawReviewContext } from "@/lib/openclaw/review-context";
 import { buildOpenClawPreviewLogBlock } from "@/lib/openclaw/preview-log-context";
 import { postOpenClawChatCompletion } from "@/lib/openclaw/gateway-client";
@@ -797,6 +801,8 @@ export async function POST(req: NextRequest) {
           ...chatRouteInput,
           load: voiceLoad,
           hasOpenFindings: contextSignals?.hasOpenFindings === true,
+          // A yes to Alina's question is a confirmation, not small talk.
+          afterAlinaQuestion: alinaAskedBeforeLatestCustomerTurn(clientMessages),
         })
       : resolveOpenClawChatModelRoute(chatRouteInput);
     // Only `alina-init` keeps the voice conversation on the gateway (its `user`

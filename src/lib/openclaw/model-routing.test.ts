@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { decideOpenClawCodeContextMode } from "./chat-context-policy";
 import {
   ALINA_VOICE_SMALL_TALK_MAX_WORDS,
+  alinaAskedBeforeLatestCustomerTurn,
   resolveAlinaVoiceChatRoute,
   resolveOpenClawChatModelRoute,
 } from "./chat-model-route";
@@ -177,8 +178,16 @@ describe("openClawRouteAllowsFast (alternativ B, 2026-12-10)", () => {
 // #2220, i en chatt med version (bara filmanifestet).
 describe("resolveAlinaVoiceChatRoute (röstspåret, 2026-12-12)", () => {
   const short = { fullCode: false, lookup: false, attachment: false };
-  const turn = (content: string, options: { enabled?: boolean; canAct?: boolean; guest?: boolean; hasOpenFindings?: boolean } = {}) => {
-    const messages = [{ role: "user" as const, content }];
+  // Granskningen av #2220 på a86f255b3: Alina har just ställt en fråga.
+  const ASKED = [
+    { role: "user" as const, content: "Kan rubriken vara större?" },
+    { role: "assistant" as const, content: "Jag kan göra rubriken större i en ny version. Ska jag lägga upp det som ett förslag?" },
+  ];
+  const turn = (
+    content: string,
+    options: { enabled?: boolean; canAct?: boolean; guest?: boolean; hasOpenFindings?: boolean; asked?: boolean } = {},
+  ) => {
+    const messages = [...(options.asked ? ASKED : []), { role: "user" as const, content }];
     const codeContextMode = decideOpenClawCodeContextMode({
       messages, page: "builder", chatId: "chat_1", navigate: true,
     });
@@ -267,6 +276,39 @@ describe("resolveAlinaVoiceChatRoute (röstspåret, 2026-12-12)", () => {
       expect(voice.lane).not.toBe("fast");
     },
   );
+
+  // Ett ja på Alinas fråga är en bekräftelse, inte småprat: textchattens spår.
+  const YES_ANSWERS = ["Japp", "Absolut", "Visst", "Självklart", "Precis", "Okej", "Ok", "Perfekt", "Sure", "Alright"];
+  it.each(YES_ANSWERS.flatMap((content) => [[content, false], [content, true]] as const))(
+    "a yes to Alina's question is not small talk: «%s» (powers %s)",
+    (content, canAct) => {
+      const { text, voice } = turn(content, { canAct, asked: true });
+      expect(voice.lane).not.toBe("fast");
+      expect(openClawLaneRank(voice.lane)).toBeGreaterThanOrEqual(openClawLaneRank(text.lane));
+    },
+  );
+
+  it.each(["Okej", "Perfekt"])("«%s» without a question before it is small talk", (content) => {
+    expect(turn(content).voice.agentId).toBe("sajtagenten-fast");
+  });
+
+  it.each(["Hej!", "Tack!", "Tack så mycket"])("greeting and thanks stay fast after Alina's question: «%s»", (content) => {
+    expect(turn(content, { asked: true }).voice.agentId).toBe("sajtagenten-fast");
+  });
+
+  it("reads Alina's question from the history, also before her spoken summary", () => {
+    const user = (content: string) => ({ role: "user" as const, content });
+    const alina = (content: string) => ({ role: "assistant" as const, content });
+    expect(alinaAskedBeforeLatestCustomerTurn([alina("Ska jag göra det?"), user("Japp")])).toBe(true);
+    expect(alinaAskedBeforeLatestCustomerTurn([alina("Klart. Vill du se den?\n\n[ALINA-TAL]\nDen är klar."), user("Japp")])).toBe(true);
+    expect(alinaAskedBeforeLatestCustomerTurn([alina("Rubriken är nu större."), user("Japp")])).toBe(false);
+    expect(alinaAskedBeforeLatestCustomerTurn([user("Japp")])).toBe(false);
+    // An explicit signal wins over the history.
+    const messages = [...ASKED, user("Japp")];
+    const input = { enabled: true, guest: false, messages, codeContextMode: "manifest" as const, load: short };
+    expect(resolveAlinaVoiceChatRoute(input).agentId).not.toBe("sajtagenten-fast");
+    expect(resolveAlinaVoiceChatRoute({ ...input, afterAlinaQuestion: false }).agentId).toBe("sajtagenten-fast");
+  });
 
   it.each(STATEMENTS)("a short complaint with open findings goes to alina-init: «%s»", (content) => {
     expect(turn(content, { hasOpenFindings: true }).voice).toMatchObject({ agentId: "alina-init", reason: "voice_problem" });

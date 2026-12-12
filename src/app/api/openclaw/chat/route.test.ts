@@ -1374,6 +1374,24 @@ describe("voice track lane per turn (2026-12-12)", () => {
     }
   });
 
+  it("reads Alina's question from the history: a yes after it is not small talk", async () => {
+    const history = [
+      { role: "user", content: "Kan rubriken vara större?" },
+      { role: "assistant", content: "Det går. Ska jag lägga upp det som ett förslag?" },
+      { role: "user", content: "Japp" },
+    ];
+    mocks.modelRoute.mockReturnValueOnce(BALANCED);
+    mocks.validateMessages.mockReturnValueOnce({ ok: true, messages: history });
+    const answered = await POST(request(JSON.stringify({ messages: history, alinaVoice: true, context: { chatId: "chat-1" } })));
+    await answered.text();
+    expect(mocks.gateway.mock.calls[0][0].route).toMatchObject({ lane: "balanced", agentId: "sajtagenten-balanced" });
+
+    mocks.gateway.mockClear();
+    mocks.modelRoute.mockReturnValueOnce(BALANCED);
+    const { sent } = await voiceTurn("Japp");
+    expect(sent.route).toMatchObject({ lane: "fast", reason: "voice_small_talk" });
+  });
+
   it("keeps every voice turn on alina-init while routing is off", async () => {
     mocks.config.modelRoutingEnabled = false;
     const { sent } = await voiceTurn("Hej!");

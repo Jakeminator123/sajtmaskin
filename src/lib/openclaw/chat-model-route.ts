@@ -337,25 +337,55 @@ export function resolveOpenClawChatModelRoute(input: {
 export const ALINA_VOICE_SMALL_TALK_MAX_WORDS = 8;
 
 /**
- * Röstspårets småprat, positivt definierat (granskningen av #2220): hälsning,
- * tack, medhåll och beröm. Minst ett av dessa ord måste finnas med.
- * Avsiktligt utan «ja», «kör» och «gör»: en bekräftelse som startar något
- * («Ja, kör», «Gör det») är inte småprat.
+ * Röstspårets småprat, positivt definierat (granskningen av #2220), i två
+ * ordgrupper. Minst ett ord ur grupperna måste finnas med. Avsiktligt utan
+ * «ja», «kör» och «gör»: en bekräftelse som startar något («Ja, kör», «Gör
+ * det») är inte småprat.
+ *
+ * Hälsning och tack: småprat också som svar på en fråga från Alina.
  */
-const SMALL_TALK_WORDS: ReadonlySet<string> = new Set([
-  // hälsning
+const GREETING_THANKS_WORDS: ReadonlySet<string> = new Set([
   "hej", "hejsan", "hallå", "tjena", "tjenare", "morsning", "god", "morgon", "dag", "kväll", "natt",
   "hi", "hello", "hey", "morning", "evening",
-  // tack
   "tack", "tackar", "tusen", "thanks", "thank", "thx",
-  // medhåll
+]);
+
+/**
+ * Medhåll och beröm: småprat bara när Alinas senaste meddelande inte var en
+ * fråga. Efter en fråga är «Japp» eller «Perfekt» ett svar, en bekräftelse,
+ * och turen får textchattens spår.
+ */
+const AGREE_PRAISE_WORDS: ReadonlySet<string> = new Set([
   "okej", "ok", "okay", "japp", "jaha", "aha", "mm", "mhm", "precis", "absolut", "visst", "självklart",
   "sure", "alright", "right",
-  // beröm
   "bra", "jättebra", "superbra", "snyggt", "snygg", "fint", "fin", "toppen", "perfekt", "härligt",
   "underbart", "grymt", "kanon", "utmärkt", "jobbat", "gjort",
   "good", "great", "nice", "cool", "perfect", "awesome", "lovely", "excellent",
 ]);
+
+const ENDS_WITH_QUESTION = /[?？]["'»”)\s]*$/u;
+
+/**
+ * Slutar Alinas senaste meddelande före kundens senaste tur med en fråga?
+ * Röstsvarets taldel (`[ALINA-TAL]`) räknas för sig, så en fråga sist i den
+ * skrivna delen räknas också. Ren funktion över historiken; rutten skickar
+ * svaret vidare som `afterAlinaQuestion`.
+ */
+export function alinaAskedBeforeLatestCustomerTurn(
+  messages: readonly OpenClawChatMessageLike[],
+): boolean {
+  let index = messages.length - 1;
+  const isCustomerTurn = (message: OpenClawChatMessageLike | undefined) =>
+    message?.role === "user" && typeof message.content === "string" &&
+    Boolean(message.content.trim()) && !isAgentLookupTurn(message.content);
+  while (index >= 0 && !isCustomerTurn(messages[index])) index -= 1;
+  for (index -= 1; index >= 0; index -= 1) {
+    const message = messages[index];
+    if (message?.role !== "assistant" || typeof message.content !== "string" || !message.content.trim()) continue;
+    return message.content.split("[ALINA-TAL]").some((part) => ENDS_WITH_QUESTION.test(part.trim()));
+  }
+  return false;
+}
 
 /** Utfyllnadsord som får stå bredvid småpratsorden. Inga negationer. */
 const SMALL_TALK_FILLER: ReadonlySet<string> = new Set([
@@ -367,11 +397,14 @@ const SMALL_TALK_FILLER: ReadonlySet<string> = new Set([
 /**
  * Röstspåret (ägarbeslut 2026-12-12): hälsning, tack, medhåll eller beröm.
  * Kort ({@link ALINA_VOICE_SMALL_TALK_MAX_WORDS} ord), en vanlig tur
- * (`simple`), inget problem, och varje ord ur {@link SMALL_TALK_WORDS} eller
+ * (`simple`), inget problem, och varje ord ur småpratsgrupperna eller
  * {@link SMALL_TALK_FILLER}, eller en hälsning som «Hur mår du?». Allt annat,
- * också ett kort påstående som «Loggan är borta», är inte småprat.
+ * också ett kort påstående som «Loggan är borta», är inte småprat. Efter en
+ * fråga från Alina (`afterAlinaQuestion`) räknas bara hälsning och tack.
  */
-export function isAlinaVoiceSmallTalk(input: Parameters<typeof decideOpenClawTurnNeed>[0]): boolean {
+export function isAlinaVoiceSmallTalk(
+  input: Parameters<typeof decideOpenClawTurnNeed>[0] & { afterAlinaQuestion?: boolean },
+): boolean {
   const text = latestOpenClawCustomerTurn(input.messages).trim();
   if (!text || isOpenClawProblemTurn(text)) return false;
   const words = text.toLocaleLowerCase("sv").match(/[\p{L}\p{N}]+/gu) ?? [];
@@ -379,8 +412,10 @@ export function isAlinaVoiceSmallTalk(input: Parameters<typeof decideOpenClawTur
   if (decideOpenClawTurnNeed(input) !== "simple") return false;
   if (decideOpenClawRoutingIntent({ messages: [{ role: "user", content: text }] }) === "greeting") return true;
   if (/[?？]/u.test(text)) return false;
-  return words.some((word) => SMALL_TALK_WORDS.has(word)) &&
-    words.every((word) => SMALL_TALK_WORDS.has(word) || SMALL_TALK_FILLER.has(word));
+  const afterQuestion = input.afterAlinaQuestion ?? alinaAskedBeforeLatestCustomerTurn(input.messages);
+  const allowed = (word: string) =>
+    GREETING_THANKS_WORDS.has(word) || (!afterQuestion && AGREE_PRAISE_WORDS.has(word));
+  return words.some(allowed) && words.every((word) => allowed(word) || SMALL_TALK_FILLER.has(word));
 }
 
 /**
@@ -395,6 +430,12 @@ export function resolveAlinaVoiceChatRoute(
     load: { fullCode: boolean; lookup: boolean; attachment: boolean };
     /** Öppna fynd för den ägarverifierade versionen (`[BUGGFYND]`). */
     hasOpenFindings?: boolean;
+    /**
+     * Alinas senaste meddelande slutade med en fråga
+     * ({@link alinaAskedBeforeLatestCustomerTurn}). Saknas fältet läses det
+     * ur `messages`.
+     */
+    afterAlinaQuestion?: boolean;
   },
 ): OpenClawModelRoute {
   if (!input.enabled) return { ...ALINA_INIT_ROUTE, reason: "routing_disabled" };
