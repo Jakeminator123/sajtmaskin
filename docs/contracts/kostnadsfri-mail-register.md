@@ -307,6 +307,20 @@ som bara fasen sätter). Taket är inget mål: filerna följer de sektioner och
 funktioner som behövs. Alla andra byggen, uppföljningar och reparationer har
 dagens filyta.
 
+Kubens bokningsdel («Boka ett möte», «Boka en tid» och liknande) är en
+bokningsförfrågan (dokument 05 §3B och F17): ett formulär i demoläge utan
+påhittade tider (`alina-plan.ts`, delen `bokning`). I kampanjens första bygge
+väljer knappordet därför inte Cal.com-blocket; motorn räknar bokning som
+spekulativ tills kunden uttryckligen beställer leverantören (Cal.com, ett
+bokningssystem, en bokningskalender, kalender- eller livebokning) eller väljer
+blocket i katalogen (`ordersHostedBooking`, `resolve-base.ts`); ett negerat
+Cal.com och ett system kunden redan har («… som bokningssystem») är ingen
+beställning. En bokningsdel som kuben förvalde och kunden kryssade ur når
+motorn som byggvalets bortval (en del som aldrig var förvald är inget bortval)
+(`initBuildChoices.excludedDossierIds`, `alinaPlanUntickedCapabilities`), så
+blocket installeras inte ens när meddelandet har bokningsord. Den vanliga
+byggaren utanför kampanjens första bygge är oförändrad.
+
 Skissens öppning leder första bygget (FOTO, ägarbeslut och samordnarbeslut
 2026-12-10). Har skissen foton (fotomallarna kafé, barber och vildmark) får
 första byggets version samma fotofiler som utkastets version

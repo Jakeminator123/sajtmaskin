@@ -219,7 +219,8 @@ export interface OrchestrationInput {
    * 2026-12-10). Init only: the start page carries the draft's sections and
    * more, each in a component of its own, so the file surface budget is the
    * campaign's own (`renderFileSurfaceBudgetBlock`). Every other build keeps
-   * its surface.
+   * its surface. The cube's «Boka …» is a booking request here, so the hosted
+   * scheduler needs an explicit provider order (dokument 05 §3B, `resolve-base.ts`).
    */
   campaignFirstBuild?: boolean;
   /**

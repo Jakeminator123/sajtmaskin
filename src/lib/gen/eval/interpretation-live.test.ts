@@ -8,6 +8,7 @@ import {
   type InterpretationLiveCase,
 } from "./interpretation-live-cases";
 import {
+  countsAsLaneUsageRecord,
   MATCH_CAPABILITY_DETECTION_ENV,
   planInterpretationLiveUnits,
   resolveInterpretationLiveCapabilityClasses,
@@ -44,6 +45,13 @@ const cases: InterpretationLiveCase[] = [
   { id: "question", mode: "followUp", prompt: "x", expect: { noAdd: true, turnKinds: ["question"] } },
   { id: "booking", mode: "followUp", prompt: "x", presentDossiers: ["calcom-booking"], expect: { modify: ["booking"], explicit: ["booking"] } },
 ];
+
+describe("the lane's usage capture (F30)", () => {
+  it("counts a shadow call from its log line only, not again from its own-cost row", () => {
+    expect(countsAsLaneUsageRecord({ phase: "shadow" })).toBe(false);
+    expect(countsAsLaneUsageRecord({ phase: "brief" })).toBe(true);
+  });
+});
 
 describe("interpretation live cases", () => {
   it("have unique ids, cover F1–F13 and only use catalog ids", async () => {

@@ -1009,9 +1009,9 @@ const SEPARATE_STARTER_TIMEOUT_MS = 20_000;
  * failure leaves the brief without a starter, which the shadow log reports as
  * the fallback.
  *
- * Like the capability shadow below, its usage is NOT written to `llm_usage`
- * (rows there are priced into the customer's generation charge); it is one
- * log line instead.
+ * Like the capability shadow below, its usage is our own cost: one `llm_usage`
+ * row per call that never reaches the customer's charge
+ * ({@link recordShadowUsage}), plus the log line.
  */
 async function generateSeparateStarter(input: {
   model: ReturnType<typeof createDirectModel>;
@@ -1023,7 +1023,7 @@ async function generateSeparateStarter(input: {
 }): Promise<Record<string, unknown> | null> {
   const startedAt = Date.now();
   try {
-    const result = await generateObject({
+    const result = await journaledShadowCall("brief_starter_shadow", input.modelId, () => generateObject({
       model: input.model,
       messages: [{ role: "user" as const, content: input.userPrompt }],
       schema: z.object({ starter: briefStarterSchema() }),
@@ -1037,7 +1037,7 @@ async function generateSeparateStarter(input: {
         ? AbortSignal.any([input.abortSignal, AbortSignal.timeout(SEPARATE_STARTER_TIMEOUT_MS)])
         : AbortSignal.timeout(SEPARATE_STARTER_TIMEOUT_MS),
       ...getTemperatureConfig(input.normalizedModel, 0),
-    });
+    }));
     console.info("[brief-starter] shadow usage (not billed)", {
       model: input.modelId,
       ...shadowUsageCounts(result.usage),
@@ -1282,6 +1282,63 @@ export function classifyInterpretationFailure(error: unknown): InterpretationFai
   return UNREADABLE_ANSWER_ERRORS.has(name) ? "unparsed" : "error";
 }
 
+/**
+ * One shadow model call with its own-cost row (F30): written once, whether the
+ * call answers or fails, and never billable to the customer
+ * (`customerBillable: false`: no `version_id`, no `meta.claimKey`; see
+ * `buildLlmUsageRecord`). A failed call is written with `ok: false` and its
+ * usage if the error carries one, otherwise as unknown cost. The call's
+ * answer or error passes through unchanged.
+ */
+async function journaledShadowCall<R extends { usage?: unknown; providerMetadata?: unknown }>(
+  workload: string,
+  modelId: string,
+  call: () => Promise<R>,
+): Promise<R> {
+  const startedAt = Date.now();
+  let result: R;
+  try {
+    result = await call();
+  } catch (error) {
+    recordShadowUsage({ workload, modelId, durationMs: Date.now() - startedAt, error });
+    throw error;
+  }
+  recordShadowUsage({ workload, modelId, durationMs: Date.now() - startedAt, result });
+  return result;
+}
+
+/** Writes a shadow call's row; a failure here never reaches the build. */
+function recordShadowUsage(args: {
+  workload: string;
+  modelId: string;
+  durationMs: number;
+  result?: { usage?: unknown; providerMetadata?: unknown };
+  error?: unknown;
+}): void {
+  try {
+    const failure = args.result
+      ? null
+      : args.error && typeof args.error === "object"
+        ? (args.error as { usage?: unknown; name?: unknown })
+        : {};
+    recordLlmUsage({
+      phase: "shadow",
+      workload: args.workload,
+      model: args.modelId,
+      usage: args.result ? args.result.usage : failure?.usage,
+      providerMetadata: args.result?.providerMetadata,
+      durationMs: args.durationMs,
+      customerBillable: false,
+      ...(failure && {
+        ok: false,
+        errorCode: typeof failure.name === "string" && failure.name ? failure.name : "shadow_call_failed",
+      }),
+    });
+  } catch {
+    // The journal is best-effort; the build never waits on or fails for it.
+  }
+}
+
 /** Token counts of an AI SDK usage object, numbers only. */
 function shadowUsageCounts(usage: unknown): Record<string, number> {
   const counts: Record<string, number> = {};
@@ -1300,10 +1357,10 @@ function shadowUsageCounts(usage: unknown): Record<string, number> {
  * error name. The raw answer goes to `onInterpretation` before grounding,
  * unless the turn has stopped waiting (`gate.open` false).
  *
- * Its usage is deliberately NOT written to `llm_usage`: every row there that
- * reaches the version is priced into the customer's generation charge
- * (`buildGenerationQuote`), and the shadow is our measurement, not the
- * customer's order. It is one log line instead (model, token counts, time).
+ * The shadow is our measurement, not the customer's order, so its usage is
+ * our own cost (F30): one `llm_usage` row per call that never reaches the
+ * customer's charge ({@link recordShadowUsage}), plus one log line (model,
+ * token counts, time).
  */
 async function runCustomerInterpretationShadow(args: {
   prompt: string;
@@ -1319,7 +1376,7 @@ async function runCustomerInterpretationShadow(args: {
   try {
     const order = `ORIGINAL CUSTOMER ORDER:\n${JSON.stringify(args.prompt)}`;
     const siteNow = formatSiteCapabilitiesNow(args.previousFilePaths);
-    const result = await generateObject({
+    const result = await journaledShadowCall("customer_interpretation_shadow", args.modelId, () => generateObject({
       model: createDirectModel(args.modelId),
       schema: customerIntentV2OutputSchema,
       system: buildCustomerIntentGuidance({ catalog: "policy", schema: "v2" }),
@@ -1331,7 +1388,7 @@ async function runCustomerInterpretationShadow(args: {
         ? AbortSignal.any([args.signal, AbortSignal.timeout(SHADOW_INTERPRETATION_TIMEOUT_MS)])
         : AbortSignal.timeout(SHADOW_INTERPRETATION_TIMEOUT_MS),
       ...getTemperatureConfig(args.normalized, 0),
-    });
+    }));
     console.info("[customer-intent] shadow usage (not billed)", {
       model: args.modelId,
       ...shadowUsageCounts(result.usage),

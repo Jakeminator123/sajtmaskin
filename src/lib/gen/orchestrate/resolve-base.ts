@@ -62,7 +62,7 @@ import {
 } from "../capability-removal";
 import { resolveDossierCapabilitiesFromInferredCapabilities } from "../capability-dossier-bridge";
 import { detectFollowUpCapabilities, excludesImageGallery } from "@/lib/builder/follow-up-capability-detection";
-import { CAPABILITY_VOCABULARY } from "@/lib/builder/follow-up-capability-vocabulary";
+import { CAPABILITY_VOCABULARY, ordersHostedBooking } from "@/lib/builder/follow-up-capability-vocabulary";
 import { collectExplicitRouteRemovals, normalizeRoutePath, planRoutesWithShadow } from "../route-plan";
 import type { PlannedRoute } from "../route-plan";
 import {
@@ -439,6 +439,15 @@ export async function resolveOrchestrationBase(
     )
     .map(({ capability }) => capability);
   if (!mapRequested && !hasSavedMap) speculativeDossiers.push("map-display");
+  // Dokument 05 §3B (2026-12-12): in the campaign's first build the cube's
+  // «Boka …» is a booking request, built as a form in demo mode (`alina-plan.ts`),
+  // not an order for the hosted scheduler and its sample times. The scheduler
+  // needs the customer's explicit provider order or a catalog choice (F17); every
+  // other build keeps today's rule.
+  if (input.campaignFirstBuild === true && resolvedMode === "init" &&
+      !catalogChoices.includes("booking") && !ordersHostedBooking(intentSourcePrompt)) {
+    speculativeDossiers.push("booking");
+  }
   // An ungrounded exclusion is never added this turn; what the files carry stays.
   speculativeDossiers.push(...(interpretationDecision?.vetoed ?? [])
     .filter((id) => !(resolvedMode === "followUp" && fileEvidenceCapabilities.includes(id))));

@@ -690,6 +690,14 @@ function patchConsoleForCapture(storage: AsyncLocalStorage<TurnCapture>, verbose
   return () => Object.assign(console, original);
 }
 
+/**
+ * Shadow calls are counted from their log line (steps `shadow` and `starter`);
+ * their own-cost row (phase `shadow`, F30) would count the same call twice.
+ */
+export function countsAsLaneUsageRecord(record: { phase: string }): boolean {
+  return record.phase !== "shadow";
+}
+
 function stepForRecord(record: { phase: string; workload: string | null }): LiveStep {
   const workload = (record.workload ?? "").toLowerCase();
   if (workload.includes("brief")) return "brief";
@@ -761,7 +769,9 @@ export async function createRealInterpretationTurnRunner(
     import("@/lib/api/engine/chats/parse-chat-request-meta"),
   ]);
   const storage = new AsyncLocalStorage<TurnCapture>();
-  const stopObserving = observeLlmUsage((record) => storage.getStore()?.records.push(record));
+  const stopObserving = observeLlmUsage((record) => {
+    if (countsAsLaneUsageRecord(record)) storage.getStore()?.records.push(record);
+  });
   const restoreConsole = patchConsoleForCapture(storage, verbose);
   const price = (model: string, usage: { inputTokens: number | null; cachedInputTokens: number | null; outputTokens: number | null; cacheWriteTokens?: number | null }) =>
     calculateModelCost(model, { cacheWriteTokens: null, ...usage })?.costUsd ?? null;
