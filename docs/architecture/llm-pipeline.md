@@ -174,13 +174,19 @@ och [verifier-phase.ts](../../src/lib/gen/stream/finalize-version/verifier-phase
 Beställda publika sidor ska gå att nå (F14). På första bygget lägger
 [nav-synken](../../src/lib/gen/scaffolds/sync-nav-from-route-plan.ts) till en
 menylänk för varje planerad sida på första nivån som har sin sidfil men saknar
-länk i header, sidfot eller meny. Dynamiska sidor, undersidor och tekniska
-sidor (tack, juridik, inloggning, kassa) tvingas inte in i menyn. Ingen sida
-raderas. Kan synken inte ändra menyn (ingen `navSurface`, eller en meny som
-modellen skrivit i annan form) står kvar en icke-blockerande varning från
-[preflight-passet](../../src/lib/gen/stream/finalize-preflight/passes.ts).
-Saknas menyfil helt prövas länkarna mot alla filer i stället för att passet
-tiger.
+länk i header, sidfot eller meny. Länken skrivs i scaffoldens `navSurface`-fil,
+och bara om en annan fil importerar den. Menyn ska vara en enda array som
+renderas med `.map(`, med poster av exakt `{ label|name|title, href }` som
+strängar, i valfri ordning och med eller utan `as const`/`satisfies`. Finns en
+post med samma text redan (till exempel ankaret `Om oss → /#om`) läggs ingen
+ny till. Menytexten är svensk: planens namn, vanliga engelska namn översatta,
+annars slugen som text. Dynamiska sidor, undersidor och tekniska sidor (tack,
+villkor och policyer, inloggning, konto, kassa, sök) tvingas inte in i menyn.
+Ingen sida raderas. En meny i annan form, till exempel `{ id, label }` som
+renderas som `#${id}`, ändras inte. Då står en icke-blockerande varning kvar
+från [preflight-passet](../../src/lib/gen/stream/finalize-preflight/passes.ts).
+I byggkvalitetsfixturerna gäller det 5 av 11 headers. Saknas menyfil helt
+prövas länkarna mot alla filer i stället för att passet tiger.
 
 Verifiern får veta vilket läge bygget är i. I designläget räcker lokal
 bekräftelse för ett formulär märkt `data-demo-only`. Verifiern kan stryka ett

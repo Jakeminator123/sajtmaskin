@@ -1,9 +1,15 @@
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
+import ts from "typescript";
 import { describe, expect, it } from "vitest";
 import type { CodeFile } from "@/lib/gen/parser";
 import type { RoutePlan } from "@/lib/gen/route-plan";
-import { syncNavItemsFromRoutePlan } from "./sync-nav-from-route-plan";
+import { runFinalizePreflightAll } from "@/lib/gen/stream/finalize-preflight/passes";
+import {
+  isPublicInformationRoute,
+  menuLabelForRoute,
+  syncNavItemsFromRoutePlan,
+} from "./sync-nav-from-route-plan";
 
 const DASHBOARD_SIDEBAR = readFileSync(
   join(__dirname, "dashboard/files/components/dashboard-sidebar.tsx"),
@@ -356,9 +362,24 @@ describe("syncNavItemsFromRoutePlan — beställda sidor länkas (F14)", () => {
     };
   }
 
+  function planOf(routes: Array<[string, string]>): RoutePlan {
+    return {
+      provenance: { primarySource: "brief", sources: ["brief"] },
+      siteType: "brochure",
+      reason: "test",
+      routes: routes.map(([path, name]) => ({ path, name, intent: "x", required: true })),
+    };
+  }
+
   function page(route: string): CodeFile {
     return file(`app${route === "/" ? "" : route}/page.tsx`, "export default function Page() { return null; }");
   }
+
+  /** The layout that renders the scaffold header, so the header is in use. */
+  const LAYOUT = file(
+    "app/layout.tsx",
+    `import { SiteHeader } from "@/components/site-header";\nexport default function RootLayout({ children }: { children: React.ReactNode }) { return <html><body><SiteHeader />{children}</body></html>; }`,
+  );
 
   const PAGES = [
     page("/"),
@@ -370,9 +391,14 @@ describe("syncNavItemsFromRoutePlan — beställda sidor länkas (F14)", () => {
     page("/integritetspolicy"),
   ];
 
+  function syntaxErrors(code: string): number {
+    const source = ts.createSourceFile("x.tsx", code, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
+    return (source as unknown as { parseDiagnostics: unknown[] }).parseDiagnostics.length;
+  }
+
   it("adds a header link for each planned public page that has a page file but no nav link", () => {
     const result = syncNavItemsFromRoutePlan({
-      files: [file("components/site-header.tsx", LANDING_SITE_HEADER), ...PAGES],
+      files: [file("components/site-header.tsx", LANDING_SITE_HEADER), LAYOUT, ...PAGES],
       routePlan: brochurePlan(),
       scaffold: HEADER_SURFACE,
     });
@@ -387,17 +413,17 @@ describe("syncNavItemsFromRoutePlan — beställda sidor länkas (F14)", () => {
       "Om oss",
       "Tjänster",
     ]);
-    // Anchors stay; markup outside navItems is untouched.
     expect(header).toContain('href: "#erbjudande"');
     const navItems = /^const navItems = \[[\s\S]*?^\];/m;
     expect(header.split(navItems)).toEqual(LANDING_SITE_HEADER.split(navItems));
+    expect(syntaxErrors(header)).toBe(0);
     // Pages are never removed.
-    expect(result.files.slice(1)).toEqual(PAGES);
+    expect(result.files.slice(2)).toEqual(PAGES);
   });
 
   it("leaves technical, dynamic and nested detail pages out of the menu", () => {
     const result = syncNavItemsFromRoutePlan({
-      files: [file("components/site-header.tsx", LANDING_SITE_HEADER), ...PAGES],
+      files: [file("components/site-header.tsx", LANDING_SITE_HEADER), LAYOUT, ...PAGES],
       routePlan: brochurePlan(),
       scaffold: HEADER_SURFACE,
     });
@@ -407,13 +433,97 @@ describe("syncNavItemsFromRoutePlan — beställda sidor länkas (F14)", () => {
     expect(header).not.toContain("/tjanster/");
   });
 
+  it("matches technical pages on word parts, not exact names", () => {
+    for (const path of [
+      "/allmanna-villkor",
+      "/personuppgiftspolicy",
+      "/dataskyddspolicy",
+      "/orderbekraftelse",
+      "/logga-ut",
+      "/unsubscribe",
+      "/avregistrera",
+      "/cookies",
+      "/mitt-konto",
+      "/sok",
+      "/_components",
+    ]) {
+      expect(isPublicInformationRoute(path), path).toBe(false);
+    }
+    for (const path of ["/om-oss", "/kontakt", "/priser", "/tjanster", "/sokrates", "/galleri"]) {
+      expect(isPublicInformationRoute(path), path).toBe(true);
+    }
+  });
+
+  it("writes Swedish menu text: plan name translated, else a readable slug", () => {
+    expect(menuLabelForRoute("/contact", "Contact")).toBe("Kontakt");
+    expect(menuLabelForRoute("/pricing", "Pricing")).toBe("Priser");
+    expect(menuLabelForRoute("/support", "Support")).toBe("Kundservice");
+    expect(menuLabelForRoute("/work", "Work")).toBe("Projekt");
+    expect(menuLabelForRoute("/om-oss", "  ")).toBe("Om oss");
+    expect(menuLabelForRoute("/om-oss", "/om-oss")).toBe("Om oss");
+    expect(menuLabelForRoute("/var-historia", "Vår historia")).toBe("Vår historia");
+
+    const result = syncNavItemsFromRoutePlan({
+      files: [file("components/site-header.tsx", LANDING_SITE_HEADER), LAYOUT, page("/"), page("/contact"), page("/pricing")],
+      routePlan: planOf([["/", "Home"], ["/contact", "Contact"], ["/pricing", "Pricing"]]),
+      scaffold: HEADER_SURFACE,
+    });
+    expect(extractNavLabels(result.files[0]!.content).slice(3)).toEqual(["Priser"]);
+  });
+
+  it("does not double a menu item that already has the same text (ecommerce `Om oss → /#om`)", () => {
+    const result = syncNavItemsFromRoutePlan({
+      files: [file("components/site-header.tsx", ECOMMERCE_SITE_HEADER), LAYOUT, page("/"), page("/products"), page("/om-oss")],
+      routePlan: planOf([["/", "Hem"], ["/products", "Produkter"], ["/om-oss", "Om oss"]]),
+      scaffold: HEADER_SURFACE,
+    });
+    const labels = extractNavLabels(result.files[0]!.content);
+    expect(labels.filter((label) => label === "Om oss")).toHaveLength(1);
+    expect(result.files[0]!.content).not.toContain('href: "/om-oss"');
+  });
+
+  it("does not double a menu item that already has the same text (landing `Kontakt → #kontakt`)", () => {
+    const result = syncNavItemsFromRoutePlan({
+      files: [file("components/site-header.tsx", LANDING_SITE_HEADER), LAYOUT, page("/"), page("/kontakt")],
+      routePlan: planOf([["/", "Hem"], ["/kontakt", "Kontakt"]]),
+      scaffold: HEADER_SURFACE,
+    });
+    expect(result.changedPaths).toEqual([]);
+    expect(result.files[0]!.content).toBe(LANDING_SITE_HEADER);
+  });
+
+  it("leaves a scaffold header nobody imports, so the preflight warning stands", () => {
+    const ownHeader = file(
+      "components/header.tsx",
+      `export function Header() { return <nav><a href="/">Hem</a><a href="/#kontakt">Kontakt</a></nav>; }`,
+    );
+    const layout = file(
+      "app/layout.tsx",
+      `import { Header } from "@/components/header";\nexport default function RootLayout({ children }: { children: React.ReactNode }) { return <html><body><Header />{children}</body></html>; }`,
+    );
+    const files = [file("components/site-header.tsx", LANDING_SITE_HEADER), ownHeader, layout, page("/"), page("/om-oss")];
+    const result = syncNavItemsFromRoutePlan({
+      files,
+      routePlan: planOf([["/", "Hem"], ["/om-oss", "Om oss"]]),
+      scaffold: HEADER_SURFACE,
+    });
+    expect(result.changedPaths).toEqual([]);
+    expect(result.files).toEqual(files);
+    const preflight = runFinalizePreflightAll({
+      files: result.files,
+      actualRoutes: ["/", "/om-oss"],
+      plannedRoutePaths: ["/", "/om-oss"],
+    });
+    expect(preflight.unlinkedPlannedRoutes.map((route) => route.path)).toContain("/om-oss");
+  });
+
   it("adds no link when the page is already linked from the footer", () => {
     const footer = file(
       "components/site-footer.tsx",
       `export function SiteFooter() { return <footer><a href="/om-oss">Om oss</a><a href="/tjanster">Tjänster</a></footer>; }`,
     );
     const result = syncNavItemsFromRoutePlan({
-      files: [file("components/site-header.tsx", LANDING_SITE_HEADER), footer, ...PAGES],
+      files: [file("components/site-header.tsx", LANDING_SITE_HEADER), footer, LAYOUT, ...PAGES],
       routePlan: brochurePlan(),
       scaffold: HEADER_SURFACE,
     });
@@ -423,7 +533,7 @@ describe("syncNavItemsFromRoutePlan — beställda sidor länkas (F14)", () => {
 
   it("never adds a link to a planned page whose file is missing (no dead link)", () => {
     const result = syncNavItemsFromRoutePlan({
-      files: [file("components/site-header.tsx", LANDING_SITE_HEADER), page("/"), page("/om-oss")],
+      files: [file("components/site-header.tsx", LANDING_SITE_HEADER), LAYOUT, page("/"), page("/om-oss")],
       routePlan: brochurePlan(),
       scaffold: HEADER_SURFACE,
     });
@@ -432,7 +542,7 @@ describe("syncNavItemsFromRoutePlan — beställda sidor länkas (F14)", () => {
 
   it("adds nothing on follow-up", () => {
     const result = syncNavItemsFromRoutePlan({
-      files: [file("components/site-header.tsx", LANDING_SITE_HEADER), ...PAGES],
+      files: [file("components/site-header.tsx", LANDING_SITE_HEADER), LAYOUT, ...PAGES],
       routePlan: brochurePlan(),
       isFollowUp: true,
       scaffold: HEADER_SURFACE,
@@ -442,11 +552,109 @@ describe("syncNavItemsFromRoutePlan — beställda sidor länkas (F14)", () => {
 
   it("filters and adds in the same pass on the blog header", () => {
     const result = syncNavItemsFromRoutePlan({
-      files: [file("components/site-header.tsx", BLOG_SITE_HEADER), ...PAGES],
+      files: [file("components/site-header.tsx", BLOG_SITE_HEADER), LAYOUT, ...PAGES],
       routePlan: brochurePlan(),
       scaffold: HEADER_SURFACE,
     });
     expect(extractNavHrefs(result.files[0]!.content)).toEqual(["/", "/om-oss", "/tjanster"]);
+  });
+
+  it("handles other array names, `name:`, href first, `as const` and `satisfies`", () => {
+    const shapes = [
+      `const sections = [\n  { name: "Tjänster", href: "#tjanster" },\n  { name: "Kontakt", href: "#kontakt" },\n] as const;`,
+      `const links = [\n  { href: "/", label: "Hem" },\n] as const;`,
+      `const menu = [\n  { title: 'Hem', href: '/' },\n] satisfies Array<{ title: string; href: string }>;`,
+      `export const items: Array<{ label: string; href: string }> = [\n  { label: "Hem", href: "/" },\n];`,
+    ];
+    for (const decl of shapes) {
+      const name = /(?:const)\s+(\w+)/.exec(decl)![1]!;
+      const header = `import Link from "next/link";\n${decl}\nexport function SiteHeader() { return <nav>{${name}.map((item) => <Link key={item.href} href={item.href}>x</Link>)}</nav>; }\n`;
+      const result = syncNavItemsFromRoutePlan({
+        files: [file("components/site-header.tsx", header), LAYOUT, page("/"), page("/om-oss")],
+        routePlan: planOf([["/", "Hem"], ["/om-oss", "Om oss"]]),
+        scaffold: HEADER_SURFACE,
+      });
+      const next = result.files[0]!.content;
+      expect(result.changedPaths, decl).toEqual(["components/site-header.tsx"]);
+      expect(next, decl).toMatch(/\/om-oss/);
+      expect(next, decl).toMatch(/(?:label|name|title): ["']Om oss["']/);
+      expect(syntaxErrors(next), decl).toBe(0);
+    }
+    // Same key order as the existing items.
+    const hrefFirst = `const links = [\n  { href: "/", label: "Hem" },\n] as const;\nexport function H() { return links.map((l) => l.href); }\n`;
+    const result = syncNavItemsFromRoutePlan({
+      files: [file("components/site-header.tsx", hrefFirst), LAYOUT, page("/"), page("/om-oss")],
+      routePlan: planOf([["/", "Hem"], ["/om-oss", "Om oss"]]),
+      scaffold: HEADER_SURFACE,
+    });
+    expect(result.files[0]!.content).toContain(`{ href: "/om-oss", label: "Om oss" },\n] as const;`);
+  });
+
+  it("leaves unknown forms untouched", () => {
+    const unknown = [
+      // Items without href: the JSX builds `#${id}`, an added page link would break.
+      `const sections = [\n  { id: "om", label: "Om" },\n] as const;\nexport function H() { return sections.map((s) => s.id); }`,
+      // Template literal text.
+      "const navItems = [\n  { label: `Hem`, href: \"/\" },\n];\nexport function H() { return navItems.map((s) => s.href); }",
+      // Extra field.
+      `const navItems = [\n  { label: "Hem", href: "/", external: false },\n];\nexport function H() { return navItems.map((s) => s.href); }`,
+      // Expression as text.
+      `const navItems = [\n  { label: t("nav.home"), href: "/" },\n];\nexport function H() { return navItems.map((s) => s.href); }`,
+      // Not rendered with .map.
+      `const navItems = [\n  { label: "Hem", href: "/" },\n];\nexport function H() { return null; }`,
+      // Two candidate arrays: cannot tell the menu from the other list.
+      `const a = [{ label: "Hem", href: "/" }];\nconst b = [{ label: "X", href: "/x" }];\nexport function H() { return [a.map((i) => i), b.map((i) => i)]; }`,
+    ];
+    for (const header of unknown) {
+      const result = syncNavItemsFromRoutePlan({
+        files: [file("components/site-header.tsx", header), LAYOUT, page("/"), page("/om-oss")],
+        routePlan: planOf([["/", "Hem"], ["/om-oss", "Om oss"]]),
+        scaffold: HEADER_SURFACE,
+      });
+      expect(result.changedPaths, header).toEqual([]);
+      expect(result.files[0]!.content).toBe(header);
+    }
+  });
+
+  /**
+   * The 11 real versions in the build quality fixture, with one ordered page
+   * (`/om-oss`) added that no link reaches. Tenn and Runa render `#${id}` from
+   * `{ id, label }` items, a form that cannot take a page link safely; Linje
+   * (`links`, href first) and Lyktrutan (`sections`, `name:`) take it.
+   */
+  it("adds the link in 6 of the 11 real fixture headers and leaves the other 5 as they are", () => {
+    const dir = join(__dirname, "../eval/fixtures/byggkvalitet/versions");
+    const names = readdirSync(dir).filter((name) => name.endsWith(".json")).sort();
+    expect(names).toHaveLength(11);
+    const changed: string[] = [];
+    for (const name of names) {
+      const files = (JSON.parse(readFileSync(join(dir, name), "utf8")) as CodeFile[]).map((entry) => ({
+        path: entry.path,
+        content: entry.content,
+        language: entry.language ?? "tsx",
+      }));
+      const before = files.find((entry) => entry.path === "components/site-header.tsx")!.content;
+      const result = syncNavItemsFromRoutePlan({
+        files: [...files, page("/om-oss")],
+        routePlan: planOf([["/", "Hem"], ["/om-oss", "Om oss"]]),
+        scaffold: HEADER_SURFACE,
+      });
+      const after = result.files.find((entry) => entry.path === "components/site-header.tsx")!.content;
+      if (after !== before) {
+        changed.push(name.replace(/\.json$/, ""));
+        expect(after, name).toMatch(/(?:label|name): "Om oss"/);
+        expect(after, name).toContain('"/om-oss"');
+        expect(syntaxErrors(after), name).toBe(0);
+      }
+    }
+    expect(changed).toEqual([
+      "5ff9cae5-c068-46a6-b4cf-d92d7a6d496a",
+      "8e92075e-3e34-4b56-a9f7-f59ae9c6c1da",
+      "c5852b7c-ba31-4c71-b4c2-fc0d14e6827e",
+      "c630e2c3-8fb1-49a7-9aa8-c64fdee0931f",
+      "e50dfdef-73ec-48e1-91b5-b8fc4d6f0340",
+      "eb14afa7-08c9-4b9c-9e0d-0b1364f8ace0",
+    ]);
   });
 });
 

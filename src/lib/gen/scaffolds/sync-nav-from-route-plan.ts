@@ -25,11 +25,14 @@
  * F14 (ägarbeslut 2026-12-12, «beställda publika informationssidor ska vara
  * nåbara»): after the filter, a planned public information page that has its
  * page file but no link in any nav source file (header, footer, menu) gets
- * one `{ label, href }` item appended to the first header-form `navItems`
- * surface. Only top-level static routes count; dynamic and nested detail
- * routes and technical pages (thank-you, legal, auth, cart, admin) are left
- * to their own intended paths. A page is never removed, and the footer form
- * never gets items added.
+ * one item appended to the menu array of the first `navSurface` file that
+ * another file imports (`appendMenuItems` lists the known forms). Only
+ * top-level static routes count; dynamic and nested detail routes and
+ * technical pages (thank-you, legal, auth, cart, admin) are left to their
+ * own intended paths. An item with the same text already in the menu (an
+ * anchor such as `Om oss → /#om`) is not doubled. A menu in an unknown form
+ * is left as it is and the preflight warning stands. A page is never
+ * removed, and the footer form never gets items added.
  *
  * Follow-up freeze: never rewrite when `isFollowUp` is true. A user who
  * deleted a nav link in a previous round must not get it written back.
@@ -45,6 +48,7 @@ import {
   normalizeRoutePath,
   type RoutePlan,
 } from "@/lib/gen/route-plan";
+import { swedishRouteName } from "@/lib/gen/route-plan/swedish-route-names";
 import {
   crossCheckRoutesAgainstHrefs,
   extractHrefsFromFiles,
@@ -103,20 +107,34 @@ export function syncNavItemsFromRoutePlan(params: {
 }
 
 /**
- * Last path segments that mark a technical page: reached through a form,
- * a footer notice, a login flow or the shop, never as a main menu item (F14).
+ * Technical pages are reached through a form, a footer notice, a login flow
+ * or the shop, never as a main menu item (F14). Matched on word parts of the
+ * last segment, so `/allmanna-villkor`, `/dataskyddspolicy` and
+ * `/orderbekraftelse` count as well as `/villkor`.
  */
-const TECHNICAL_ROUTE_SEGMENTS: ReadonlySet<string> = new Set([
-  "tack", "thanks", "thank-you", "tack-for-din-bokning", "bekraftelse", "confirmation",
+const TECHNICAL_ROUTE_PARTS: readonly string[] = [
+  "tack", "thanks", "thank-you", "bekraftelse", "bekräftelse", "confirmation",
   "404", "not-found", "500", "error",
-  "integritetspolicy", "integritet", "privacy", "privacy-policy", "cookies",
-  "cookie-policy", "cookiepolicy", "villkor", "terms", "terms-of-service",
-  "kopvillkor", "anvandarvillkor", "personuppgifter", "gdpr", "legal", "policy",
-  "login", "logga-in", "signin", "sign-in", "signup", "sign-up", "registrera",
-  "register", "glomt-losenord", "forgot-password", "reset-password", "konto",
-  "account", "min-sida", "mina-sidor", "profil", "profile", "admin", "dashboard",
-  "settings", "installningar", "cart", "varukorg", "kassa", "checkout", "sok", "search",
-]);
+  "villkor", "terms", "policy", "integritet", "privacy", "dataskydd",
+  "personuppgift", "cookie", "gdpr", "legal",
+  "logga-in", "logga-ut", "login", "logout", "signin", "sign-in", "signout",
+  "sign-out", "signup", "sign-up", "registrera", "register", "losenord",
+  "lösenord", "password", "unsubscribe", "avregistrera", "avsluta-prenumeration",
+  "konto", "account", "min-sida", "mina-sidor", "profil", "profile", "admin",
+  "dashboard", "settings", "installningar", "inställningar", "cart", "varukorg",
+  "kassa", "checkout", "sok", "sök", "search",
+];
+
+function isTechnicalSegment(segment: string): boolean {
+  const lower = segment.toLowerCase();
+  return TECHNICAL_ROUTE_PARTS.some((part) =>
+    // Short parts must be whole words of the slug (`/sok`, not `/sokrates`);
+    // longer ones may sit inside a compound (`dataskyddspolicy`).
+    part.length <= 4
+      ? lower.split("-").includes(part) || lower === part
+      : lower.includes(part),
+  );
+}
 
 /** F14: a top-level static page a visitor should reach from the menu. */
 export function isPublicInformationRoute(path: string): boolean {
@@ -124,7 +142,25 @@ export function isPublicInformationRoute(path: string): boolean {
   if (normalized === "/" || normalized.includes("[")) return false;
   const segments = normalized.split("/").filter(Boolean);
   if (segments.length !== 1) return false;
-  return !TECHNICAL_ROUTE_SEGMENTS.has(segments[0]!.toLowerCase());
+  if (segments[0]!.startsWith("_") || segments[0]!.startsWith("(")) return false;
+  return !isTechnicalSegment(segments[0]!);
+}
+
+/**
+ * Menu text for an added link: the plan's name in Swedish (common English
+ * route names translated, `swedishRouteName`), else a readable text from the
+ * slug (`om-oss` → «Om oss»). Never a raw slug with slashes.
+ */
+export function menuLabelForRoute(path: string, name: string): string {
+  const trimmed = name.trim();
+  if (trimmed && !trimmed.includes("/")) return swedishRouteName(trimmed);
+  const slug = normalizeRoutePath(path).split("/").filter(Boolean).pop() ?? "";
+  const words = slug.replace(/[-_]+/g, " ").trim();
+  return words ? words.charAt(0).toUpperCase() + words.slice(1) : "Sida";
+}
+
+function normalizeMenuText(value: string): string {
+  return value.trim().replace(/\s+/g, " ").toLocaleLowerCase("sv-SE");
 }
 
 function linkUnlinkedPlannedPages(
@@ -140,14 +176,14 @@ function linkUnlinkedPlannedPages(
   );
   const navHrefs = extractHrefsFromFiles(files).filter((href) => isNavSourceFile(href.file));
   const seen = new Set<string>();
-  const candidates: Array<{ path: string; name: string }> = [];
+  const candidates: Array<{ path: string; label: string }> = [];
   for (const route of routePlan.routes) {
     const path = normalizeRoutePath(route.path);
     if (seen.has(path)) continue;
     seen.add(path);
     // A link without its page file would be a dead link: never add one.
     if (!isPublicInformationRoute(path) || !actualRoutes.has(path)) continue;
-    candidates.push({ path, name: route.name.trim() || path });
+    candidates.push({ path, label: menuLabelForRoute(path, route.name) });
   }
   if (candidates.length === 0) return { files, changedPaths };
   const unlinked = new Set(
@@ -159,12 +195,16 @@ function linkUnlinkedPlannedPages(
   const additions = candidates.filter((route) => unlinked.has(route.path));
   if (additions.length === 0) return { files, changedPaths };
 
-  // The first header-form surface in manifest order takes the links.
+  // The first surface in manifest order that the site renders and whose menu
+  // array has a known form takes the links. A scaffold header the model
+  // replaced with its own file is not imported anywhere: writing there would
+  // hide the preflight warning while the visible header still lacks the link.
   for (const surface of surfaces) {
     const index = files.findIndex((file) => isNavSurfacePath(file.path, [surface]));
     if (index === -1) continue;
     const target = files[index]!;
-    const next = appendHeaderNavItems(target.content, additions);
+    if (!isImportedByAnotherFile(target.path, files)) continue;
+    const next = appendMenuItems(target.content, additions);
     if (!next) continue;
     const nextFiles = files.slice();
     nextFiles[index] = { ...target, content: next };
@@ -176,29 +216,145 @@ function linkUnlinkedPlannedPages(
   return { files, changedPaths };
 }
 
-/** Appends `{ label, href }` items to a header-form `navItems`; null when not that form. */
-function appendHeaderNavItems(
+/** True when some other file imports `path` (alias, relative or bare module path). */
+function isImportedByAnotherFile(path: string, files: readonly CodeFile[]): boolean {
+  const normalized = path.replace(/\\/g, "/");
+  const moduleBase = normalized.replace(/\.(?:[cm]?[jt]sx?)$/, "").split("/").pop();
+  if (!moduleBase) return false;
+  const escaped = moduleBase.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const importRe = new RegExp(
+    `(?:\\bfrom\\s*|\\bimport\\s*\\(\\s*|\\bimport\\s+)["'][^"']*\\/${escaped}(?:\\.(?:[cm]?[jt]sx?))?["']`,
+  );
+  return files.some(
+    (file) => file.path.replace(/\\/g, "/") !== normalized && importRe.test(file.content ?? ""),
+  );
+}
+
+/**
+ * One menu item in a known form: exactly a text field (`label`, `name` or
+ * `title`) and `href`, both plain string literals, in either order.
+ */
+interface MenuItem {
+  textKey: "label" | "name" | "title";
+  text: string;
+  href: string;
+  /** `textKey` first in the source (`{ label, href }`) or `href` first. */
+  textFirst: boolean;
+  quote: string;
+}
+
+const MENU_ARRAY_HEAD_RE =
+  /(?:^|\n)([ \t]*)(?:export\s+)?(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*(?::\s*[^=\n]+)?=\s*\[/g;
+// Groups: 1 key, 2 quote, 3 value, 4 key, 5 quote, 6 value. Plain string
+// literals only; a template literal or an expression is an unknown form.
+const MENU_ITEM_RE =
+  /^\{\s*(label|name|title|href)\s*:\s*(["'])((?:\\.|(?!\2)[^\\\n])*)\2\s*,\s*(label|name|title|href)\s*:\s*(["'])((?:\\.|(?!\5)[^\\\n])*)\5\s*,?\s*\}$/;
+
+function parseMenuItem(raw: string): MenuItem | null {
+  const match = MENU_ITEM_RE.exec(raw.trim());
+  if (!match) return null;
+  const [, keyA, quote, valueA, keyB, , valueB] = match;
+  if (keyA === keyB) return null;
+  if (keyA === "href") {
+    if (keyB === "href") return null;
+    return { textKey: keyB as MenuItem["textKey"], text: valueB!, href: valueA!, textFirst: false, quote: quote! };
+  }
+  if (keyB !== "href") return null;
+  return { textKey: keyA as MenuItem["textKey"], text: valueA!, href: valueB!, textFirst: true, quote: quote! };
+}
+
+/** Splits an array body into top-level `{ … }` items; null on anything else. */
+function splitObjectItems(body: string): string[] | null {
+  const items: string[] = [];
+  let cursor = 0;
+  const skip = (): void => {
+    while (cursor < body.length && /[\s,]/.test(body[cursor]!)) cursor += 1;
+  };
+  skip();
+  while (cursor < body.length) {
+    if (body[cursor] !== "{") return null;
+    const extracted = extractBalanced(body, cursor, "{", "}");
+    if (!extracted) return null;
+    items.push(body.slice(cursor, extracted.end + 1));
+    cursor = extracted.end + 1;
+    skip();
+  }
+  return items;
+}
+
+/**
+ * F14: appends menu items to the one array the header renders as its menu.
+ * Known forms: any array name used as `<name>.map(` in the file, items of
+ * exactly `{ label|name|title, href }` with string literals, optionally
+ * followed by `as const` or `satisfies …`, or a type annotation. The text of
+ * a route that already has an item with the same text (an anchor such as
+ * `Om oss → /#om`) is not added again. Any other form returns null and
+ * leaves the file as it is.
+ */
+function appendMenuItems(
   content: string,
-  additions: Array<{ path: string; name: string }>,
+  additions: Array<{ path: string; label: string }>,
 ): string | null {
-  const head = NAV_ITEMS_HEAD_RE.exec(content);
-  if (!head) return null;
-  const openBracket = head.index + head[0].length - 1;
-  const extracted = extractArrayBody(content, openBracket);
-  if (!extracted) return null;
-  const items = extracted.body.trim() === "" ? [] : parseStableNavItems(extracted.body);
-  if (!items) return null;
-  // Sidebar form is rewritten wholly from the plan above; leave it be.
-  if (items.some((item) => item.icon !== null)) return null;
-  const lines = [
-    ...items.map((item) => `  ${item.raw},`),
-    ...additions.map(
-      (route) =>
-        `  { label: "${escapeJsDoubleQuoted(route.name)}", href: "${escapeJsDoubleQuoted(route.path)}" },`,
-    ),
-  ];
-  const decl = head[0]!.replace(/\[$/, "");
-  return content.slice(0, head.index) + decl + `[\n${lines.join("\n")}\n]` + content.slice(extracted.end + 1);
+  type Candidate = { open: number; end: number; indent: string; items: MenuItem[]; rawItems: string[] };
+  const candidates: Candidate[] = [];
+  const head = new RegExp(MENU_ARRAY_HEAD_RE.source, "g");
+  let match: RegExpExecArray | null;
+  while ((match = head.exec(content)) !== null) {
+    const name = match[2]!;
+    const open = match.index + match[0].length - 1;
+    if (!new RegExp(`\\b${name.replace(/\$/g, "\\$")}\\s*\\.\\s*map\\s*\\(`).test(content)) continue;
+    const extracted = extractArrayBody(content, open);
+    if (!extracted) continue;
+    const rawItems = splitObjectItems(extracted.body);
+    if (!rawItems) continue;
+    if (rawItems.length === 0) {
+      // An emptied scaffold `navItems` (the plan filter above) keeps its form.
+      if (name !== "navItems") continue;
+      candidates.push({ open, end: extracted.end, indent: match[1] ?? "", items: [], rawItems });
+      continue;
+    }
+    const items = rawItems.map(parseMenuItem);
+    if (items.some((item) => item === null)) continue;
+    const parsed = items as MenuItem[];
+    const first = parsed[0]!;
+    if (parsed.some((item) => item.textKey !== first.textKey || item.textFirst !== first.textFirst)) continue;
+    candidates.push({ open, end: extracted.end, indent: match[1] ?? "", items: parsed, rawItems });
+  }
+  // Exactly one menu array, or nothing: two candidates means we cannot tell
+  // the menu from, say, a social-links list.
+  if (candidates.length !== 1) return null;
+  const menu = candidates[0]!;
+  const existingTexts = new Set(menu.items.map((item) => normalizeMenuText(item.text)));
+  const toAdd = additions.filter((route) => {
+    const key = normalizeMenuText(route.label);
+    if (existingTexts.has(key)) return false;
+    existingTexts.add(key);
+    return true;
+  });
+  if (toAdd.length === 0) return null;
+
+  const first: Pick<MenuItem, "textKey" | "textFirst" | "quote"> =
+    menu.items[0] ?? { textKey: "label", textFirst: true, quote: '"' };
+  const q = first.quote;
+  const esc = (value: string): string =>
+    q === '"' ? escapeJsDoubleQuoted(value) : value.replace(/\\/g, "\\\\").replace(/'/g, "\\'").replace(/\r?\n/g, "\\n");
+  const render = (route: { path: string; label: string }): string => {
+    const text = `${first.textKey}: ${q}${esc(route.label)}${q}`;
+    const href = `href: ${q}${esc(route.path)}${q}`;
+    return `{ ${first.textFirst ? `${text}, ${href}` : `${href}, ${text}`} }`;
+  };
+  // Indent of the existing items, from the line of the first one.
+  const body = content.slice(menu.open + 1, menu.end);
+  const itemIndent = /\n([ \t]*)\{/.exec(body)?.[1] ?? `${menu.indent}  `;
+  const kept = body.replace(/\s*$/, "");
+  const separator = kept.trim() === "" || kept.endsWith(",") ? "" : ",";
+  const added = toAdd.map((route) => `\n${itemIndent}${render(route)},`).join("");
+  const closing = body.slice(kept.length);
+  return (
+    content.slice(0, menu.open + 1) +
+    kept + separator + added + (closing.includes("\n") ? closing : `\n${menu.indent}`) +
+    content.slice(menu.end)
+  );
 }
 
 function isNavSurfacePath(path: string, surfaces: readonly string[]): boolean {
