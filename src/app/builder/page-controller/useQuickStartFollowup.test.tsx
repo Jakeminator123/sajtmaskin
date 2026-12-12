@@ -5,11 +5,17 @@ import { STALLED_BUILD_MESSAGES } from "@/lib/hooks/chat/build-request";
 import type { SendMessageOutcome } from "@/lib/hooks/chat/types";
 import { buildAlinaBuildGuide } from "@/lib/kostnadsfri/alina-build-guide";
 import { useAlinaBuildGuideStore } from "@/lib/kostnadsfri/alina-build-guide-store";
-import type { QuickStartConsumeResponse } from "@/lib/kostnadsfri/quick-start";
+import {
+  QUICK_START_BUSY_MESSAGE,
+  QUICK_START_TAKEN_MESSAGE,
+  type QuickStartConsumeResponse,
+} from "@/lib/kostnadsfri/quick-start";
 import {
   QUICK_START_RETRY_LABEL,
   QUICK_START_RETRY_MESSAGE,
   QUICK_START_RETRY_TOAST_ID,
+  QUICK_START_WAIT_DELAYS_MS,
+  QUICK_START_WAIT_TOAST_ID,
   useQuickStartFollowup,
 } from "./useQuickStartFollowup";
 
@@ -26,6 +32,8 @@ type HookProps = Parameters<typeof useQuickStartFollowup>[0];
 
 const QUICK_START_ID = "0f8c2b1e-6a4d-4c3b-9e2f-1a2b3c4d5e6f";
 const PROMPT = "Bygg vidare på utkastet för Jalles Taxi.";
+/** The send carries the start: the build route admits one turn per start. */
+const SENT_WITH_START = { quickStartId: QUICK_START_ID };
 const STARTED: QuickStartConsumeResponse = {
   status: "started",
   prompt: PROMPT,
@@ -82,11 +90,22 @@ const retryToast = () => {
   return call?.[1].action;
 };
 
+const waitToast = () =>
+  mocks.toast.mock.calls.find((args) => (args[1] as { id?: string } | undefined)?.id === QUICK_START_WAIT_TOAST_ID);
+
 async function flush() {
   await act(async () => {
     await Promise.resolve();
     await new Promise((resolve) => setTimeout(resolve, 0));
   });
+}
+
+/** Fake timers only: runs the hook's wait, then lets the ask it starts settle. */
+async function wait(ms: number) {
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(ms);
+  });
+  await flush();
 }
 
 describe("useQuickStartFollowup", () => {
@@ -124,7 +143,7 @@ describe("useQuickStartFollowup", () => {
       chatId: "chat_marker",
     });
     await waitFor(() => expect(props.sendMessage).toHaveBeenCalledTimes(1));
-    expect(props.sendMessage).toHaveBeenCalledWith(PROMPT);
+    expect(props.sendMessage).toHaveBeenCalledWith(PROMPT, SENT_WITH_START);
     expect(mocks.toast).not.toHaveBeenCalled();
 
     rerender({ ...props });
@@ -176,7 +195,7 @@ describe("useQuickStartFollowup", () => {
     const again = mockConsume(STARTED);
     const afterReload = baseProps();
     renderHook(useQuickStartFollowup, { initialProps: afterReload });
-    await waitFor(() => expect(afterReload.sendMessage).toHaveBeenCalledExactlyOnceWith(PROMPT));
+    await waitFor(() => expect(afterReload.sendMessage).toHaveBeenCalledExactlyOnceWith(PROMPT, SENT_WITH_START));
     expect(again).toHaveBeenCalledTimes(1);
     expect(waiting.sendMessage).not.toHaveBeenCalled();
     expect(new URLSearchParams(window.location.search).get("quickStart")).toBeNull();
@@ -190,7 +209,7 @@ describe("useQuickStartFollowup", () => {
     expect(fetchMock).not.toHaveBeenCalled();
 
     rerender({ ...props, isAuthenticated: true });
-    await waitFor(() => expect(props.sendMessage).toHaveBeenCalledExactlyOnceWith(PROMPT));
+    await waitFor(() => expect(props.sendMessage).toHaveBeenCalledExactlyOnceWith(PROMPT, SENT_WITH_START));
     expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 
@@ -228,7 +247,7 @@ describe("useQuickStartFollowup", () => {
     expect(fetchMock).toHaveBeenCalledTimes(2);
     await act(async () => answer(Response.json(STARTED)));
     rerender({ ...props });
-    await waitFor(() => expect(props.sendMessage).toHaveBeenCalledExactlyOnceWith(PROMPT));
+    await waitFor(() => expect(props.sendMessage).toHaveBeenCalledExactlyOnceWith(PROMPT, SENT_WITH_START));
     expect(fetchMock).toHaveBeenCalledTimes(2);
   });
 
@@ -245,7 +264,7 @@ describe("useQuickStartFollowup", () => {
 
     const afterReload = baseProps();
     renderHook(useQuickStartFollowup, { initialProps: afterReload });
-    await waitFor(() => expect(afterReload.sendMessage).toHaveBeenCalledExactlyOnceWith(PROMPT));
+    await waitFor(() => expect(afterReload.sendMessage).toHaveBeenCalledExactlyOnceWith(PROMPT, SENT_WITH_START));
     expect(fetchMock).toHaveBeenCalledTimes(1);
     expect(bodies(fetchMock)[0]).toMatchObject({ id: QUICK_START_ID, chatId: "chat_marker" });
   });
@@ -291,7 +310,7 @@ describe("useQuickStartFollowup", () => {
       initialProps: baseProps({ selectedModelTier: "premium", setSelectedModelTier, sendMessage }),
     });
 
-    await waitFor(() => expect(sendMessage).toHaveBeenCalledExactlyOnceWith(PROMPT));
+    await waitFor(() => expect(sendMessage).toHaveBeenCalledExactlyOnceWith(PROMPT, SENT_WITH_START));
     expect(setSelectedModelTier).not.toHaveBeenCalled();
   });
 
@@ -320,7 +339,7 @@ describe("useQuickStartFollowup", () => {
     expect(new URLSearchParams(window.location.search).get("quickStart")).toBe(QUICK_START_ID);
 
     rerender({ ...props, selectedModelTier: "premium" });
-    await waitFor(() => expect(sendMessage).toHaveBeenCalledExactlyOnceWith(PROMPT));
+    await waitFor(() => expect(sendMessage).toHaveBeenCalledExactlyOnceWith(PROMPT, SENT_WITH_START));
     expect(bodies(fetchMock).map((body) => body.action ?? "consume")).toEqual(["check", "consume"]);
   });
 
@@ -332,7 +351,7 @@ describe("useQuickStartFollowup", () => {
     first.unmount();
     const next = baseProps();
     renderHook(useQuickStartFollowup, { initialProps: next });
-    await waitFor(() => expect(next.sendMessage).toHaveBeenCalledExactlyOnceWith(PROMPT));
+    await waitFor(() => expect(next.sendMessage).toHaveBeenCalledExactlyOnceWith(PROMPT, SENT_WITH_START));
     expect(props.sendMessage).not.toHaveBeenCalled();
     expect(bodies(fetchMock).map((body) => body.action ?? "consume")).toEqual(["check", "consume"]);
   });
@@ -420,7 +439,7 @@ describe("useQuickStartFollowup", () => {
     rerender({ ...props });
     await flush();
     await waitFor(() => expect(sendMessage).toHaveBeenCalledTimes(2));
-    expect(sendMessage).toHaveBeenLastCalledWith(PROMPT);
+    expect(sendMessage).toHaveBeenLastCalledWith(PROMPT, SENT_WITH_START);
     expect(bodies(fetchMock).map((body) => body.action ?? "consume")).toEqual(["consume", "release", "consume"]);
   });
 
@@ -460,10 +479,45 @@ describe("useQuickStartFollowup", () => {
     expect(sendMessage).toHaveBeenCalledTimes(1);
   });
 
-  it("keeps the start used when another build already runs in the chat", async () => {
+  // Fynd 1: another build holds the chat, for example this start's build from another tab.
+  it("keeps the start used when another build runs in the chat, says so, and asks the server again", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      const consumed = { status: "unavailable", reason: "consumed", message: QUICK_START_TAKEN_MESSAGE } satisfies QuickStartConsumeResponse;
+      let consumes = 0;
+      const fetchMock = vi.fn(async (_url: string, init?: RequestInit) => {
+        const body = JSON.parse(String(init?.body)) as { action?: string };
+        if (body.action === "release") return Response.json({ status: "released" });
+        consumes += 1;
+        return consumes === 1 ? Response.json(STARTED) : Response.json(consumed, { status: 409 });
+      });
+      vi.stubGlobal("fetch", fetchMock);
+      const sendMessage = vi.fn(async (): Promise<SendMessageOutcome> =>
+        ({ status: "rejected", reason: "generation_in_progress", turnRecorded: false }));
+      renderHook(useQuickStartFollowup, { initialProps: baseProps({ sendMessage }) });
+      await flush();
+      await flush();
+
+      expect(sendMessage).toHaveBeenCalledExactlyOnceWith(PROMPT, SENT_WITH_START);
+      expect(waitToast()).toEqual([QUICK_START_BUSY_MESSAGE, { id: QUICK_START_WAIT_TOAST_ID, duration: Infinity }]);
+      expect(retryToast()).toBeUndefined();
+      await wait(QUICK_START_WAIT_DELAYS_MS[0]);
+
+      // The other build has the start: told once, nothing sent again, nothing handed back.
+      expect(bodies(fetchMock).map((body) => body.action ?? "consume")).toEqual(["consume", "consume"]);
+      expect(mocks.toast).toHaveBeenCalledWith(QUICK_START_TAKEN_MESSAGE);
+      expect(mocks.toast.dismiss).toHaveBeenCalledWith(QUICK_START_WAIT_TOAST_ID);
+      expect(sendMessage).toHaveBeenCalledTimes(1);
+      expect(retryToast()).toBeUndefined();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("hands nothing back and offers no retry when the route says a turn of the start already got in", async () => {
     const fetchMock = mockConsumeAndRelease();
     const sendMessage = vi.fn(async (): Promise<SendMessageOutcome> =>
-      ({ status: "rejected", reason: "generation_in_progress", turnRecorded: false }));
+      ({ status: "rejected", reason: "quick_start_taken", turnRecorded: false }));
     renderHook(useQuickStartFollowup, { initialProps: baseProps({ sendMessage }) });
     await flush();
     await flush();
@@ -471,6 +525,92 @@ describe("useQuickStartFollowup", () => {
     expect(sendMessage).toHaveBeenCalledTimes(1);
     expect(bodies(fetchMock).map((body) => body.action ?? "consume")).toEqual(["consume"]);
     expect(retryToast()).toBeUndefined();
+    expect(waitToast()).toBeUndefined();
+  });
+
+  // Fynd 2: `busy` decides nothing. The id stays, the customer is told the truth, and the hook asks again.
+  describe("while the chat is busy", () => {
+    const BUSY = { status: "busy", reason: "chat_busy", message: QUICK_START_BUSY_MESSAGE } satisfies QuickStartConsumeResponse;
+    const answers = (...replies: Array<() => Response>) => {
+      const fetchMock = vi.fn(async () => (replies.shift() ?? (() => Response.json(BUSY, { status: 503 })))());
+      vi.stubGlobal("fetch", fetchMock);
+      return fetchMock;
+    };
+    const busy = () => Response.json(BUSY, { status: 503, headers: { "Retry-After": "5" } });
+
+    beforeEach(() => {
+      vi.useFakeTimers({ shouldAdvanceTime: true });
+    });
+    afterEach(() => {
+      vi.useRealTimers();
+    });
+
+    it("keeps the id, says so, and sends once the server hands the start out", async () => {
+      const fetchMock = answers(busy, () => Response.json(STARTED));
+      const props = baseProps();
+      const { rerender } = renderHook(useQuickStartFollowup, { initialProps: props });
+      await flush();
+
+      expect(props.sendMessage).not.toHaveBeenCalled();
+      expect(new URLSearchParams(window.location.search).get("quickStart")).toBe(QUICK_START_ID);
+      expect(waitToast()?.[0]).toBe(QUICK_START_BUSY_MESSAGE);
+      expect(retryToast()).toBeUndefined();
+
+      await wait(QUICK_START_WAIT_DELAYS_MS[0]);
+      rerender({ ...props });
+      await flush();
+      expect(props.sendMessage).toHaveBeenCalledExactlyOnceWith(PROMPT, SENT_WITH_START);
+      expect(fetchMock).toHaveBeenCalledTimes(2);
+      expect(mocks.toast.dismiss).toHaveBeenCalledWith(QUICK_START_WAIT_TOAST_ID);
+    });
+
+    it("tells every outcome after a wait, also one that is otherwise quiet", async () => {
+      const movedOn = { status: "unavailable", reason: "moved_on", message: "Sajten har redan ändrats." } satisfies QuickStartConsumeResponse;
+      answers(busy, () => Response.json(movedOn, { status: 409 }));
+      const props = baseProps();
+      renderHook(useQuickStartFollowup, { initialProps: props });
+      await flush();
+      await wait(QUICK_START_WAIT_DELAYS_MS[0]);
+
+      expect(mocks.toast).toHaveBeenCalledWith(movedOn.message);
+      expect(props.sendMessage).not.toHaveBeenCalled();
+    });
+
+    it("waits longer each time and offers «Försök igen» after the last wait, and nothing more by itself", async () => {
+      const fetchMock = answers();
+      const props = baseProps();
+      renderHook(useQuickStartFollowup, { initialProps: props });
+      await flush();
+      for (const [index, delay] of QUICK_START_WAIT_DELAYS_MS.entries()) {
+        expect(fetchMock).toHaveBeenCalledTimes(index + 1);
+        expect(retryToast()).toBeUndefined();
+        // The fake clock also runs with real time here, so leave it a margin.
+        await wait(delay - 1_000);
+        expect(fetchMock).toHaveBeenCalledTimes(index + 1);
+        await wait(1_000);
+      }
+
+      expect(fetchMock).toHaveBeenCalledTimes(QUICK_START_WAIT_DELAYS_MS.length + 1);
+      expect(retryToast()?.label).toBe(QUICK_START_RETRY_LABEL);
+      expect(mocks.toast.dismiss).toHaveBeenCalledWith(QUICK_START_WAIT_TOAST_ID);
+      expect(new URLSearchParams(window.location.search).get("quickStart")).toBe(QUICK_START_ID);
+      expect(props.sendMessage).not.toHaveBeenCalled();
+      await wait(120_000);
+      expect(fetchMock).toHaveBeenCalledTimes(QUICK_START_WAIT_DELAYS_MS.length + 1);
+    });
+
+    it("stops waiting when the customer opens another chat", async () => {
+      const fetchMock = answers();
+      const props = baseProps();
+      const { rerender } = renderHook(useQuickStartFollowup, { initialProps: props });
+      await flush();
+      expect(waitToast()).toBeDefined();
+
+      rerender({ ...props, chatId: "chat_other" });
+      expect(mocks.toast.dismiss).toHaveBeenCalledWith(QUICK_START_WAIT_TOAST_ID);
+      await wait(120_000);
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+    });
   });
 
   it("keeps the start used when the customer leaves the builder mid-send, since the server may finish the build", async () => {
@@ -714,7 +854,7 @@ describe("useQuickStartFollowup", () => {
     await act(async () => retryToast()!.onClick());
     rerender({ ...props });
     await flush();
-    await waitFor(() => expect(props.sendMessage).toHaveBeenCalledExactlyOnceWith(PROMPT));
+    await waitFor(() => expect(props.sendMessage).toHaveBeenCalledExactlyOnceWith(PROMPT, SENT_WITH_START));
     expect(fetchMock).toHaveBeenCalledTimes(2);
   });
 
@@ -774,7 +914,7 @@ describe("useQuickStartFollowup", () => {
     const second = renderHook(useQuickStartFollowup, { initialProps: plain });
     await flush();
     second.rerender({ ...plain });
-    await waitFor(() => expect(plain.sendMessage).toHaveBeenCalledExactlyOnceWith(PROMPT));
+    await waitFor(() => expect(plain.sendMessage).toHaveBeenCalledExactlyOnceWith(PROMPT, SENT_WITH_START));
     expect(useAlinaBuildGuideStore.getState().current).toBeNull();
   });
 });

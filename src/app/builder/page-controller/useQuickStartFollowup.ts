@@ -12,6 +12,7 @@ import {
   showAlinaBuildGuide,
 } from "@/lib/kostnadsfri/alina-build-guide-store";
 import {
+  QUICK_START_BUSY_MESSAGE,
   QUICK_START_PARAM,
   type QuickStartConsumeRequest,
   type QuickStartConsumeResponse,
@@ -36,6 +37,16 @@ export const QUICK_START_RETRY_MESSAGE =
 export const QUICK_START_RETRY_LABEL = "Försök igen";
 /** One retry on screen at a time; leaving the chat or the builder removes it. */
 export const QUICK_START_RETRY_TOAST_ID = "sajtmaskin-quick-start-retry";
+/** The line shown while the hook waits to ask the server again; same lifetime as the retry. */
+export const QUICK_START_WAIT_TOAST_ID = "sajtmaskin-quick-start-wait";
+/**
+ * The waits before each new ask while the chat is busy (`busy`, or a 409
+ * `generation_in_progress` on the start's send), growing apart. Together
+ * (230 s) they outlast a crashed build's lock (180 s) and a first build's
+ * brief before its turn is written (150 s). After the last one the hook offers
+ * «Försök igen» instead.
+ */
+export const QUICK_START_WAIT_DELAYS_MS = [5_000, 10_000, 20_000, 30_000, 45_000, 60_000, 60_000] as const;
 
 type Params = {
   isAuthenticated: boolean;
@@ -75,6 +86,7 @@ function isConsumeResponse(value: unknown): value is QuickStartConsumeResponse {
       typeof (value as { baseVersionId?: unknown }).baseVersionId === "string"
     );
   }
+  if (status === "busy") return typeof (value as { message?: unknown }).message === "string";
   return status === "capped" || status === "unavailable";
 }
 
@@ -114,20 +126,30 @@ function isFinalRefusal(httpStatus: number): boolean {
  *
  * The id stays in the address until the send leaves: a lost answer or a reload
  * before the send trades it again, and the server hands the prompt out again
- * only while nothing of the build has reached it. Two tabs holding the prompt
- * can both send; the build route lets one build through (chat lock, stale-base
- * gate). A start whose build already reached the server answers `consumed`,
- * which is told, as is `no_free_build`; `moved_on` and `not_found` say nothing.
+ * only while nothing of the build has reached it. The send carries the id
+ * (`quickStartId`), and the build route admits one turn per start: a second
+ * tab, or a send that arrives after the first build, gets 409
+ * `quick_start_taken` («Bygget har redan startats…», told by `useSendMessage`).
+ * A start whose build already reached the server answers `consumed`, which is
+ * told, as is `no_free_build`; `moved_on` and `not_found` say nothing unless
+ * the customer was told that the hook waits.
+ *
+ * Nothing is decided while the chat is busy: a consume answered `busy` (the
+ * chat's lock is held or cannot be read), or a send answered 409
+ * `generation_in_progress`, keeps the start and asks the server again after a
+ * growing wait (`QUICK_START_WAIT_DELAYS_MS`), saying so meanwhile. After the
+ * last wait the hook offers «Försök igen».
  *
  * When the send does not get going (refused, failed, stopped with Avbryt, the
  * tier keeps changing back, or the client stands on another base), the hook
  * hands the start back to the server (`action: "release"`) and shows «Försök
  * igen» in that chat, which trades the id again. The start stays used when the
- * build may still run on the server: another build already runs in the chat,
- * the stream was let go without Avbryt (leaving the builder or the chat, Hem, a
- * template switch; H24 lets that build finish), or a lost stream left the build
- * unresolved. A lost stream whose build failed is handed back quietly, since
- * the chat already offers its own «Försök igen». A newer version that comes
+ * build may still run on the server: a turn of the start already reached the
+ * route (`quick_start_taken`), another build runs in the chat (the hook waits
+ * and asks again), the stream was let go without Avbryt (leaving the builder or
+ * the chat, Hem, a template switch; H24 lets that build finish), or a lost
+ * stream left the build unresolved. A lost stream whose build failed is handed
+ * back quietly, since the chat already offers its own «Försök igen». A newer version that comes
  * while the send waits counts as the server's `moved_on`: nothing is sent and
  * nothing is said. A consume that fails on the network, 429 or 503 keeps the id
  * and offers the same retry; only 400/401/403 drop it. The composer is not used:
@@ -164,6 +186,9 @@ export function useQuickStartFollowup({
   const mountedRef = useRef(true);
   const latestVersionIdRef = useRef(latestVersionId);
   const chatIdRef = useRef(chatId);
+  /** The next ask while the chat is busy, and the waits since the visitor last got «Försök igen». */
+  const waitTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const waitAttemptsRef = useRef(0);
   const [pendingSend, setPendingSend] = useState<PendingSend | null>(null);
 
   useEffect(() => {
@@ -178,27 +203,44 @@ export function useQuickStartFollowup({
     };
   }, []);
 
-  // The retry belongs to the chat its start was made for: leaving that chat or
-  // the builder removes it, so a late click never trades the start elsewhere.
-  useEffect(
-    () => () => {
+  // The retry and the wait belong to the chat their start was made for: leaving
+  // that chat or the builder removes them, so a late click or a pending ask
+  // never trades the start elsewhere.
+  useEffect(() => {
+    const waitTimer = waitTimerRef;
+    const waitAttempts = waitAttemptsRef;
+    return () => {
       toast.dismiss(QUICK_START_RETRY_TOAST_ID);
-    },
-    [chatId],
-  );
+      toast.dismiss(QUICK_START_WAIT_TOAST_ID);
+      if (waitTimer.current !== null) clearTimeout(waitTimer.current);
+      waitTimer.current = null;
+      waitAttempts.current = 0;
+    };
+  }, [chatId]);
 
-  // Both live in refs so the retry toast, created in an earlier render, calls the current versions.
+  // In refs so the toasts and timers, made in an earlier render, call the current versions.
   const consumeRef = useRef<(request: StartRequest) => Promise<void>>(async () => {});
   const retryRef = useRef<(request: StartRequest) => void>(() => {});
+  const waitRef = useRef<(request: StartRequest, message: string) => void>(() => {});
   const handBackRef = useRef<(request: StartRequest, notify: boolean) => Promise<void>>(
     async () => {},
   );
 
   // Assigned in an effect (not during render); it runs before the phases below in the same commit.
   useEffect(() => {
-    // The only way back to the first build in this page load, so it stays until
-    // the visitor acts or closes it. Nothing retries by itself.
+    // Ends a wait for the chat. True when the visitor was told that the hook waits.
+    const stopWaiting = (): boolean => {
+      if (waitTimerRef.current !== null) clearTimeout(waitTimerRef.current);
+      waitTimerRef.current = null;
+      toast.dismiss(QUICK_START_WAIT_TOAST_ID);
+      return waitAttemptsRef.current > 0;
+    };
+
+    // The only way back to the first build in this page load once nothing more
+    // is waited for, so it stays until the visitor acts or closes it.
     const offerRetry = (request: StartRequest) => {
+      stopWaiting();
+      waitAttemptsRef.current = 0;
       // Only where it can run: in the builder, in the chat the start belongs to.
       if (!mountedRef.current || chatIdRef.current !== request.chatId) return;
       toast(QUICK_START_RETRY_MESSAGE, {
@@ -216,7 +258,29 @@ export function useQuickStartFollowup({
       });
     };
 
+    // Nothing is decided while the chat is busy: keep the start, say so, and ask
+    // the server again after a growing wait. After the last one, «Försök igen».
+    const waitAndAskAgain = (request: StartRequest, message: string) => {
+      if (!mountedRef.current || chatIdRef.current !== request.chatId) return;
+      const attempt = waitAttemptsRef.current;
+      const delay = QUICK_START_WAIT_DELAYS_MS[attempt];
+      if (delay === undefined) {
+        offerRetry(request);
+        return;
+      }
+      waitAttemptsRef.current = attempt + 1;
+      toast.dismiss(QUICK_START_RETRY_TOAST_ID);
+      toast(message, { id: QUICK_START_WAIT_TOAST_ID, duration: Infinity });
+      if (waitTimerRef.current !== null) clearTimeout(waitTimerRef.current);
+      waitTimerRef.current = setTimeout(() => {
+        waitTimerRef.current = null;
+        if (!mountedRef.current || chatIdRef.current !== request.chatId) return;
+        void consumeRef.current(request);
+      }, delay);
+    };
+
     retryRef.current = offerRetry;
+    waitRef.current = waitAndAskAgain;
     handBackRef.current = async (request, notify) => {
       const result = await postQuickStart({ ...request, action: "release" });
       const payload = result?.payload;
@@ -237,6 +301,7 @@ export function useQuickStartFollowup({
       if (!result || !isConsumeResponse(payload)) {
         if (result && isFinalRefusal(result.httpStatus)) {
           // `{ error }` only: the start is not ours to run.
+          stopWaiting();
           stripQuickStartParam();
           return;
         }
@@ -245,6 +310,13 @@ export function useQuickStartFollowup({
         offerRetry(request);
         return;
       }
+
+      if (payload.status === "busy") {
+        // The chat's lock is held or cannot be read: the id stays, and the hook asks again.
+        waitAndAskAgain(request, payload.message);
+        return;
+      }
+      const waited = stopWaiting();
 
       if (payload.status === "capped") {
         // Nothing was consumed; the id stays so a later visit can start it. The
@@ -268,7 +340,8 @@ export function useQuickStartFollowup({
       if (payload.status === "unavailable") {
         stripQuickStartParam();
         // `consumed`: the build already reached the server; the message says where to follow it.
-        if (payload.reason === "no_free_build" || payload.reason === "consumed") toast(payload.message);
+        // After a wait the visitor expects an answer, so every outcome is told.
+        if (waited || payload.reason === "no_free_build" || payload.reason === "consumed") toast(payload.message);
         return;
       }
 
@@ -385,16 +458,22 @@ export function useQuickStartFollowup({
     if (guide) showAlinaBuildGuide({ chatId: request.chatId, baseVersionId, guide });
     // From here the build may reach the server; a reload while it runs would only hear `consumed`.
     stripQuickStartParam();
-    void sendMessage(prompt)
+    // The send carries the start: the build route admits one turn per start.
+    void sendMessage(prompt, { quickStartId: request.id })
       .then((outcome) => {
         // The turn ran: the card shows the next step once the new version is there.
         // Anything else is told by the chat or the retry toast, and Alina says nothing.
         if (outcome.status === "started") finishAlinaBuildGuide(request.chatId);
         else clearAlinaBuildGuide(request.chatId);
-        // Another build already runs in this chat, for example the first build
-        // the server keeps going after the customer left: nothing goes back, so
-        // a later visit gets `consumed` instead of starting a second build.
-        if (outcome.status === "rejected" && outcome.reason === "generation_in_progress") return;
+        if (outcome.status === "rejected" && outcome.reason === "generation_in_progress") {
+          // Another build holds the chat, for example this start's build from
+          // another tab: nothing goes back, and the hook asks the server again,
+          // which answers `consumed` once that build has the start.
+          waitRef.current(request, QUICK_START_BUSY_MESSAGE);
+          return;
+        }
+        // A turn of this start already reached the route; `useSendMessage` said so.
+        if (outcome.status === "rejected" && outcome.reason === "quick_start_taken") return;
         // Let go without Avbryt (leaving the builder or the chat, Hem, a template
         // switch): the server may still finish the build, as after a closed tab,
         // so the start stays used. Avbryt stopped the build and falls through.

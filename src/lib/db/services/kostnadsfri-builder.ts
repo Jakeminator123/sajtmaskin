@@ -84,14 +84,17 @@ type BuilderTransaction = Parameters<Parameters<typeof db.transaction>[0]>[0];
 /**
  * This chat's start, to run in the builder: one still unconsumed, or one the
  * builder took whose build never reached the server (a lost answer, a reload
- * before the send; `readQuickStartChatTaken`). `consumeQuickStart` decides
- * again under the page's row lock when the builder trades the id.
+ * before the send; `readQuickStartChatTaken`), also while the chat's lock is
+ * held or cannot be read (`busy`: the builder waits and asks again).
+ * `consumeQuickStart` decides again under the page's row lock when the builder
+ * trades the id.
  */
 async function openQuickStartId(tx: BuilderTransaction, extra: unknown, chatId: string): Promise<string | null> {
   const record = readQuickStartRecord(extra);
   if (!record || record.chatId !== chatId) return null;
   if (record.consumedAt === null) return record.id;
-  return (await readQuickStartChatTaken(tx, chatId)) === null ? record.id : null;
+  const taken = await readQuickStartChatTaken(tx, record);
+  return taken === null || taken === "busy" ? record.id : null;
 }
 
 /** A single invitation can create only one ordinary project and one baseline version. */

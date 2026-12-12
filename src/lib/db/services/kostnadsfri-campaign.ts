@@ -31,7 +31,7 @@ import {
   type QuickBuilderCampaignMarker,
   type QuickBuilderCampaignPhase,
 } from "@/lib/kostnadsfri/quick-builder-campaign";
-import { readQuickStartRecord } from "@/lib/kostnadsfri/quick-start";
+import { readQuickStartRecord, type QuickStartRecord } from "@/lib/kostnadsfri/quick-start";
 import { unsubscribedAtFromExtra } from "@/lib/kostnadsfri/unsubscribe";
 import {
   countFailedQuickFreeAttempts,
@@ -745,33 +745,41 @@ export async function getKostnadsfriReentryProject(
 type CampaignReader = Pick<typeof db, "select">;
 
 /**
- * What the builder's marker chat has taken since its seeded draft, read from
- * what the server holds. A start's `consumedAt` proves nothing here: the answer
- * that carried the prompt can be lost, or the page reloaded, before the send.
- * - `moved_on`: a version after the draft.
- * - `consumed`: a customer's turn (the build route writes it only once it has
- *   admitted the build), or a build or write holding the chat's lock right now
- *   (`isChatGenerationLockHeld`; a lock that cannot be read counts as held).
- * - `null`: nothing reached the server, so a start the builder took may be
- *   handed out again (`consumeQuickStart`, `openQuickBuilder`).
+ * What has become of a start the builder already took, read from what the
+ * server holds. A start's `consumedAt` proves nothing here: the answer that
+ * carried the prompt can be lost, or the page reloaded, before the send.
+ * - `moved_on`: a version after the draft in the marker chat.
+ * - `consumed`: the build route took a turn carrying this start since it was
+ *   last handed back (`sentAt`, written with the customer's turn). A start
+ *   taken before 2026-12-12 (`firstConsumedAt`, no `sentAt`; its builder sent
+ *   no start id) counts any customer turn in the chat.
+ * - `busy`: none of that, but a build or another writer holds the chat's lock,
+ *   or the lock cannot be read (`isChatGenerationLockHeld`). Whether a build of
+ *   the start is on its way is not known, so nothing is decided: the builder
+ *   waits and asks again (`useQuickStartFollowup`).
+ * - `null`: nothing of the start reached the server, so it may be handed out
+ *   again (`consumeQuickStart`, `openQuickBuilder`).
  */
 export async function readQuickStartChatTaken(
   database: CampaignReader,
-  chatId: string,
-): Promise<"moved_on" | "consumed" | null> {
+  start: Pick<QuickStartRecord, "chatId" | "sentAt" | "firstConsumedAt">,
+): Promise<"moved_on" | "consumed" | "busy" | null> {
   const [later] = await database
     .select({ id: engineVersions.id })
     .from(engineVersions)
-    .where(and(eq(engineVersions.chatId, chatId), gt(engineVersions.versionNumber, 1)))
+    .where(and(eq(engineVersions.chatId, start.chatId), gt(engineVersions.versionNumber, 1)))
     .limit(1);
   if (later) return "moved_on";
-  const [turn] = await database
-    .select({ id: engineMessages.id })
-    .from(engineMessages)
-    .where(and(eq(engineMessages.chatId, chatId), eq(engineMessages.role, "user")))
-    .limit(1);
-  if (turn) return "consumed";
-  return (await isChatGenerationLockHeld(chatId)) ? "consumed" : null;
+  if (start.sentAt !== undefined) return "consumed";
+  if (start.firstConsumedAt !== undefined) {
+    const [turn] = await database
+      .select({ id: engineMessages.id })
+      .from(engineMessages)
+      .where(and(eq(engineMessages.chatId, start.chatId), eq(engineMessages.role, "user")))
+      .limit(1);
+    if (turn) return "consumed";
+  }
+  return (await isChatGenerationLockHeld(start.chatId)) ? "busy" : null;
 }
 
 /**
@@ -780,7 +788,9 @@ export async function readQuickStartChatTaken(
  * showing the draft again. Read from the invitation's own row and the marker
  * chat: a version after the seeded draft in the marker chat and project (the
  * same «moved on» `consumeQuickStart` checks), or the marker chat's start taken
- * by the builder whose build has reached the server (`readQuickStartChatTaken`).
+ * by the builder whose build has reached the server or may be on its way
+ * (`readQuickStartChatTaken`: `consumed`, or `busy` while the chat's lock is
+ * held; the builder call then hands the start out and the builder waits).
  * A start still waiting (a capped day, a send handed back, or taken but never
  * sent) is no build: the page then offers «Fortsätt där ni slutade», and
  * `openQuickBuilder` hands the start out again. It decides no access: the
@@ -802,5 +812,5 @@ export async function hasKostnadsfriQuickBuild(page: KostnadsfriPage): Promise<b
   if (!start || start.consumedAt === null || start.chatId !== marker.chatId || start.projectId !== marker.projectId) {
     return false;
   }
-  return (await readQuickStartChatTaken(db, marker.chatId)) !== null;
+  return (await readQuickStartChatTaken(db, start)) !== null;
 }

@@ -17,7 +17,6 @@ import { MAX_QUICK_EMAIL_IMAGE_BYTES } from "@/lib/kostnadsfri/quick-email-image
 import {
   CAMPAIGN_DRAFT_UNAVAILABLE_CODE,
   classifyCampaignDraftReadError,
-  recordCampaignFirstBuildReceived,
   runCampaignFirstBuildPhase,
 } from "./campaign-first-build-phase";
 
@@ -30,7 +29,6 @@ vi.mock("@/lib/builder/site-brief-generation", async (importOriginal) => ({
 }));
 vi.mock("@/lib/db/services/kostnadsfri-quick-start", () => ({
   readCampaignFirstBuildInput: vi.fn(),
-  recordQuickStartReceived: vi.fn(),
 }));
 // The mail's picture of the draft starts a browser; the phase only needs its bytes.
 vi.mock("@/lib/kostnadsfri/quick-email-image", () => ({
@@ -38,7 +36,7 @@ vi.mock("@/lib/kostnadsfri/quick-email-image", () => ({
 }));
 
 import { tryGenerateServerAutoBrief } from "@/lib/builder/site-brief-generation";
-import { readCampaignFirstBuildInput, recordQuickStartReceived } from "@/lib/db/services/kostnadsfri-quick-start";
+import { readCampaignFirstBuildInput } from "@/lib/db/services/kostnadsfri-quick-start";
 import { renderQuickDraftJpeg } from "@/lib/kostnadsfri/quick-email-image";
 
 const briefMock = vi.mocked(tryGenerateServerAutoBrief);
@@ -656,23 +654,5 @@ describe("classifyCampaignDraftReadError", () => {
     expect(classifyCampaignDraftReadError(new Error("timeout exceeded when trying to connect"))).toBe("transient");
     expect(classifyCampaignDraftReadError(new Error("Database not configured."))).toBe("infrastructure");
     expect(classifyCampaignDraftReadError(new Error("boom"))).toBe("unexpected");
-  });
-});
-
-describe("recordCampaignFirstBuildReceived", () => {
-  const input = { projectId: "proj_1", chatId: "chat_1", userId: "user_1", sessionId: "sess_1", userAgent: "ua" };
-
-  it("hands the taken turn to the start's byggstart", async () => {
-    vi.mocked(recordQuickStartReceived).mockResolvedValueOnce(undefined);
-    await recordCampaignFirstBuildReceived(input);
-    expect(recordQuickStartReceived).toHaveBeenCalledWith(input);
-  });
-
-  it("never fails the build when the step row cannot be written", async () => {
-    const error = vi.spyOn(console, "error").mockImplementation(() => undefined);
-    vi.mocked(recordQuickStartReceived).mockRejectedValueOnce(new Error("db down"));
-    await expect(recordCampaignFirstBuildReceived(input)).resolves.toBeUndefined();
-    expect(String(error.mock.calls[0]?.[0])).toContain("byggstart could not be recorded");
-    error.mockRestore();
   });
 });

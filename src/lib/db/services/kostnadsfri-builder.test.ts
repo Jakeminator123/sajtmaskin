@@ -360,13 +360,19 @@ describe("openQuickBuilder transaction", () => {
       fixture.db.prepare("UPDATE kostnadsfri_pages SET extra_data = json_set(extra_data, '$.quickStart.consumedAt', ?)").run(Date.now());
       const reopen = () => openQuickBuilder({ slug, sessionId, userId: ownerId, viewKey: mailToken });
       expect((await reopen()).quickStartId).toBe(opened.quickStartId);
-      // A build holding the chat's lock, the customer's turn, or a later version: no id.
+      // A held or unreadable lock decides nothing: the id goes out, and the builder waits.
       effects.lockHeld.mockResolvedValueOnce(true);
-      expect((await reopen()).quickStartId).toBeNull();
+      expect((await reopen()).quickStartId).toBe(opened.quickStartId);
       expect(effects.lockHeld).toHaveBeenCalledWith(opened.marker.chatId);
+      // A customer turn written without the start (a failed build's) is no build of it either.
       fixture.db.prepare("INSERT INTO engine_messages (id, chat_id, role, content) VALUES ('turn-1', ?, 'user', 'Bygg')").run(opened.marker.chatId);
-      expect((await reopen()).quickStartId).toBeNull();
+      expect((await reopen()).quickStartId).toBe(opened.quickStartId);
       fixture.db.prepare("DELETE FROM engine_messages WHERE id = 'turn-1'").run();
+      // The route took a turn carrying the start (`sentAt`), or a later version: no id.
+      fixture.db.prepare("UPDATE kostnadsfri_pages SET extra_data = json_set(extra_data, '$.quickStart.sentAt', ?)").run(Date.now());
+      expect((await reopen()).quickStartId).toBeNull();
+      fixture.db.prepare("UPDATE kostnadsfri_pages SET extra_data = json_remove(extra_data, '$.quickStart.sentAt')").run();
+      expect((await reopen()).quickStartId).toBe(opened.quickStartId);
       fixture.db.prepare("INSERT INTO engine_versions (id, chat_id, version_number, files_json) VALUES ('v2', ?, 2, '[]')").run(opened.marker.chatId);
       expect((await reopen()).quickStartId).toBeNull();
       expect(persistedRows().projects).toHaveLength(1);

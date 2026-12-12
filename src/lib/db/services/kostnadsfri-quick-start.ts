@@ -12,6 +12,9 @@ import { alinaPlanSiteFor } from "@/lib/kostnadsfri/draft-floor";
 import { hasUnreadableQuickDemo, readQuickDemo, readQuickDemoForReentry } from "@/lib/kostnadsfri/quick-access";
 import { readQuickBuilderCampaignMarker } from "@/lib/kostnadsfri/quick-builder-campaign";
 import {
+  QUICK_START_BUSY_MESSAGE,
+  QUICK_START_NOT_FOUND_MESSAGE,
+  QUICK_START_TAKEN_MESSAGE,
   readQuickStartRecord,
   type QuickStartConsumeResponse,
   type QuickStartRecord,
@@ -37,18 +40,31 @@ export const QUICK_START_MESSAGES = {
   // mail link gets the same open start back from openQuickBuilder and runs it here.
   daily_cap: "Skissen är sparad. Det första bygget kan inte starta just nu, men det väntar på er. Öppna länken från mejlet igen i morgon så startar det härifrån.",
   disabled: "Skissen är sparad. Det första bygget är pausat just nu, men det väntar på er. Öppna länken från mejlet igen senare så startar det härifrån.",
-  not_found: "Starten hittades inte. Skissen finns kvar här i byggaren.",
-  // The build reached the server (a turn in the chat, or one running now): the chat shows how it goes.
-  consumed: "Bygget har redan startats. Följ det i chatten här i byggaren.",
+  not_found: QUICK_START_NOT_FOUND_MESSAGE,
+  // A turn carrying the start reached the build route: the chat shows how it goes.
+  consumed: QUICK_START_TAKEN_MESSAGE,
   moved_on: "Sajten har redan ändrats efter skissen, så den första starten behövs inte längre.",
   // No free change is left (or a cost guard applies): no hint that writing in the chat is free.
   no_free_build: "Bygget kunde inte starta av sig självt. Skissen finns kvar här i byggaren.",
+  // The chat's lock is held or cannot be read, and nothing of the start reached the server.
+  busy: QUICK_START_BUSY_MESSAGE,
 } as const;
 
 type UnavailableReason = Extract<QuickStartConsumeResponse, { status: "unavailable" }>["reason"];
 
 function unavailable(reason: UnavailableReason): QuickStartConsumeResult {
   return { status: "unavailable", reason, message: QUICK_START_MESSAGES[reason], httpStatus: reason === "not_found" ? 404 : 409 };
+}
+
+/** Nothing is decided: the id stays, and the builder asks again (503, `Retry-After`). */
+function busy(): QuickStartConsumeResult {
+  return { status: "busy", reason: "chat_busy", message: QUICK_START_MESSAGES.busy, httpStatus: 503 };
+}
+
+/** A taken start's outcome as the consume's answer; `null` while it may be handed out again. */
+function takenAnswer(taken: Awaited<ReturnType<typeof readQuickStartChatTaken>>): QuickStartConsumeResult | null {
+  if (taken === "busy") return busy();
+  return taken ? unavailable(taken) : null;
 }
 
 function matches(record: QuickStartRecord | null, input: { id: string; projectId: string; chatId: string }): record is QuickStartRecord {
@@ -61,13 +77,13 @@ function matches(record: QuickStartRecord | null, input: { id: string; projectId
  * version, and under the free-build guards. A capped day consumes nothing.
  *
  * A start the builder already took is handed out again only while nothing of
- * its build has reached the server (`readQuickStartChatTaken`: no customer
- * turn, no later version, no build holding the chat's lock), so a lost answer
- * or a reload before the send does not strand the company on its draft. Two
- * holders of the prompt (two tabs) can then both send; the build route lets
- * only one build through: the chat's build lock refuses the second while the
- * first runs (409 `generation_in_progress`), and once the first has saved a
- * version the stale-base gate refuses a send made for the draft.
+ * its build has reached the server (`readQuickStartChatTaken`: no turn of the
+ * start, no later version), so a lost answer or a reload before the send does
+ * not strand the company on its draft. While the chat's lock is held or cannot
+ * be read, nothing is decided (`busy`, 503): the builder keeps the id and asks
+ * again. Two holders of the prompt (two tabs) can both send; the build route
+ * decides, under the chat's lock and before the credit gate, that only one
+ * turn per start gets through (`admitQuickStartTurn`).
  */
 export async function consumeQuickStart(input: {
   checkOnly?: boolean;
@@ -93,8 +109,8 @@ export async function consumeQuickStart(input: {
   }
   // Before the policy: a build already under way must not read as «no free build».
   if (record.consumedAt !== null) {
-    const taken = await readQuickStartChatTaken(db, input.chatId);
-    if (taken) return unavailable(taken);
+    const answer = takenAnswer(await readQuickStartChatTaken(db, record));
+    if (answer) return answer;
   }
 
   const policy = await getKostnadsfriCampaignPolicy({
@@ -150,15 +166,15 @@ export async function consumeQuickStart(input: {
     if (!seeded || later) return unavailable("moved_on");
     // Taken before: again, under the row lock, only while nothing of its build reached the server.
     if (current.consumedAt !== null) {
-      const taken = await readQuickStartChatTaken(tx, input.chatId);
-      if (taken) return unavailable(taken);
+      const answer = takenAnswer(await readQuickStartChatTaken(tx, current));
+      if (answer) return answer;
     }
     // Validate before the builder switches tier. This is not a reservation:
     // the eventual consume repeats every guard under the same row lock.
     if (input.checkOnly) return { status: "ready", baseVersionId: marker.initialVersionId, httpStatus: 200 };
 
     // Same jsonb merge form as openQuickBuilder: only the quickStart key changes, under the row lock.
-    // No `byggstart` here: the build route writes it once the build reaches it (`recordQuickStartReceived`).
+    // No `byggstart` here: the build route writes it with the customer's turn (`addFirstBuildTurn`).
     await writeQuickStart(tx, locked.id, { ...current, consumedAt: Date.now() });
     const prompt = composeAlinaStartPrompt({
       site: draft.site,
@@ -187,48 +203,110 @@ async function writeQuickStart(tx: QuickStartTransaction, pageId: KostnadsfriPag
     .where(eq(kostnadsfriPages.id, pageId));
 }
 
+type QuickStartReader = Pick<typeof db, "select">;
+
+/** The invitation page bound to the project, read as the start's own row (no lock). */
+async function readInvitationEntitlement(projectId: string) {
+  const [entitlement] = await db
+    .select({ pageId: kostnadsfriCampaignEntitlements.kostnadsfri_page_id, slug: kostnadsfriCampaignEntitlements.invitation_slug })
+    .from(kostnadsfriCampaignEntitlements)
+    .where(eq(kostnadsfriCampaignEntitlements.project_id, projectId))
+    .limit(1);
+  return entitlement?.pageId ? { pageId: entitlement.pageId, slug: entitlement.slug } : null;
+}
+
+/** A turn of the start already reached the build route since it was last handed back, or the chat moved on. */
+async function quickStartTurnTaken(database: QuickStartReader, record: QuickStartRecord): Promise<boolean> {
+  if (record.sentAt !== undefined) return true;
+  const [later] = await database
+    .select({ id: engineVersions.id })
+    .from(engineVersions)
+    .where(and(eq(engineVersions.chatId, record.chatId), gt(engineVersions.versionNumber, 1)))
+    .limit(1);
+  return Boolean(later);
+}
+
+export type QuickStartTurnAdmission = "open" | "taken" | "not_found";
+
 /**
- * `byggstart` (D6): the build route has taken the invitation's first build in
- * the builder's marker chat, that is written the customer's turn. Called by the
- * route right after that row, so the funnel counts builds that reached the
- * server, not prompts handed to a page. Written once per start, under the
- * page's row lock and with the correlation stored at `bygge`; a later turn in
- * the chat writes nothing. A start taken before 2026-12-12 (`firstConsumedAt`)
- * got its row at the consume and gets none here.
+ * The build route's check of a turn that carries Alina's start
+ * (`meta.quickStartId`): one build per start. Called under the chat's build
+ * lock and before the credit gate, so a refused turn never touches a free slot,
+ * credits or the customer's turns. `open` while no turn of the start has
+ * reached the route since it was last handed back (`sentAt`) and the chat has
+ * no version after the draft. A second tab that got the prompt, or a send that
+ * arrives after the first build (a frozen background tab), gets `taken`. Only
+ * the start this chat and project own is `open`; anything else is `not_found`.
+ * `addFirstBuildTurn` repeats the check with the customer's turn.
  */
-export async function recordQuickStartReceived(input: {
+export async function admitQuickStartTurn(input: { id: string; projectId: string; chatId: string }): Promise<QuickStartTurnAdmission> {
+  assertDbConfigured();
+  const entitlement = await readInvitationEntitlement(input.projectId);
+  const [page] = entitlement
+    ? await db.select().from(kostnadsfriPages).where(eq(kostnadsfriPages.id, entitlement.pageId)).limit(1)
+    : [];
+  const record = page && page.slug === entitlement?.slug ? readQuickStartRecord(page.extra_data) : null;
+  if (!matches(record, input)) return "not_found";
+  return (await quickStartTurnTaken(db, record)) ? "taken" : "open";
+}
+
+/**
+ * Writes the customer's turn of a campaign first build, or of a turn carrying
+ * Alina's start, in one transaction with what the turn means for the start,
+ * under the invitation's row lock:
+ * - `sentAt`, when the turn carries the start (`quickStartId`): the route has
+ *   taken the start's build. Refused (`taken`, nothing written) when another
+ *   turn of the start got there first or the chat moved on.
+ * - `receivedAt` and the funnel's `byggstart` (D6), on the invitation's first
+ *   build in the marker chat (`firstBuild`), once per start and with the
+ *   correlation stored at `bygge`. A start taken before 2026-12-12
+ *   (`firstConsumedAt`) got its row at the consume and gets none here.
+ * The turn and the step row cannot part: a failed write fails the turn before
+ * the build starts, and the next attempt writes both. A turn in a chat no
+ * invitation points at is written as it is.
+ */
+export async function addFirstBuildTurn(input: {
   projectId: string;
   chatId: string;
   userId: string;
   sessionId?: string;
   userAgent?: string;
-}): Promise<void> {
+  quickStartId: string | null;
+  firstBuild: boolean;
+  addTurn: (tx: QuickStartTransaction) => Promise<unknown>;
+}): Promise<"added" | "taken"> {
   assertDbConfigured();
-  const [entitlement] = await db
-    .select({ pageId: kostnadsfriCampaignEntitlements.kostnadsfri_page_id, slug: kostnadsfriCampaignEntitlements.invitation_slug })
-    .from(kostnadsfriCampaignEntitlements)
-    .where(eq(kostnadsfriCampaignEntitlements.project_id, input.projectId))
-    .limit(1);
-  const pageId = entitlement?.pageId;
-  if (!pageId) return;
-  await db.transaction(async (tx) => {
-    const [locked] = await tx.select().from(kostnadsfriPages).where(eq(kostnadsfriPages.id, pageId)).for("update");
-    if (!locked || locked.slug !== entitlement.slug) return;
-    const record = readQuickStartRecord(locked.extra_data);
-    const marker = readQuickBuilderCampaignMarker(locked.extra_data);
-    if (!record || record.projectId !== input.projectId || record.chatId !== input.chatId ||
-        marker?.projectId !== input.projectId || marker.chatId !== input.chatId) return;
-    if (record.receivedAt !== undefined || record.firstConsumedAt !== undefined) return;
-    await writeQuickStart(tx, locked.id, { ...record, receivedAt: Date.now() });
-    await recordPageView(
-      kostnadsfriStepEventPath(locked.slug, "byggstart"),
-      input.sessionId,
-      input.userId,
-      undefined,
-      input.userAgent,
-      record.correlation,
-      tx,
-    );
+  const entitlement = await readInvitationEntitlement(input.projectId);
+  return db.transaction(async (tx): Promise<"added" | "taken"> => {
+    const [locked] = entitlement
+      ? await tx.select().from(kostnadsfriPages).where(eq(kostnadsfriPages.id, entitlement.pageId)).for("update")
+      : [];
+    const page = locked && locked.slug === entitlement?.slug ? locked : null;
+    const record = page ? readQuickStartRecord(page.extra_data) : null;
+    const marker = page ? readQuickBuilderCampaignMarker(page.extra_data) : null;
+    const ours = record && record.projectId === input.projectId && record.chatId === input.chatId &&
+      marker?.projectId === input.projectId && marker.chatId === input.chatId ? record : null;
+    if (input.quickStartId !== null &&
+        (!ours || ours.id !== input.quickStartId || await quickStartTurnTaken(tx, ours))) return "taken";
+    await input.addTurn(tx);
+    if (!page || !ours) return "added";
+    const now = Date.now();
+    const sent = input.quickStartId !== null;
+    const received = input.firstBuild && ours.receivedAt === undefined && ours.firstConsumedAt === undefined;
+    if (!sent && !received) return "added";
+    await writeQuickStart(tx, page.id, { ...ours, ...(sent && { sentAt: now }), ...(received && { receivedAt: now }) });
+    if (received) {
+      await recordPageView(
+        kostnadsfriStepEventPath(page.slug, "byggstart"),
+        input.sessionId,
+        input.userId,
+        undefined,
+        input.userAgent,
+        ours.correlation,
+        tx,
+      );
+    }
+    return "added";
   });
 }
 
@@ -240,8 +318,9 @@ export type QuickStartReleaseResult = QuickStartReleaseResponse & { httpStatus: 
  * Only the signed-in owner may do it, and only while the chat still stands on
  * its seeded first version; otherwise the build did happen and nothing changes.
  * The start can then run again from the builder's «Försök igen» or a later
- * visit. Every run it admits still counts toward the D5 failed-attempt guard,
- * so handing back never gives more free builds.
+ * visit: handing back clears `sentAt`, so the build route admits the start's
+ * next turn. Every run it admits still counts toward the D5 failed-attempt
+ * guard, so handing back never gives more free builds.
  */
 export async function releaseQuickStart(input: {
   id: string;
@@ -288,7 +367,9 @@ export async function releaseQuickStart(input: {
     if (later) {
       return { status: "unavailable", reason: "moved_on", message: QUICK_START_MESSAGES.moved_on, httpStatus: 409 };
     }
-    await writeQuickStart(tx, locked.id, { ...current, consumedAt: null });
+    // Handed back: the next turn carrying the start may run again (`sentAt` cleared).
+    const { sentAt: _sent, ...handedBack } = current;
+    await writeQuickStart(tx, locked.id, { ...handedBack, consumedAt: null });
     return { status: "released", httpStatus: 200 };
   });
 }

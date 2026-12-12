@@ -74,6 +74,17 @@ describe("POST /api/kostnadsfri/quick-start", () => {
     expect(await response.json()).toEqual(result);
   });
 
+  // Fynd 2: a busy chat decides nothing; the builder keeps the id and asks again.
+  it("answers busy with 503 and Retry-After, so the builder asks again", async () => {
+    const result = { status: "busy", reason: "chat_busy", message: "Strax" };
+    api.consume.mockResolvedValue({ ...result, httpStatus: 503 });
+    const response = await send();
+    expect(response.status).toBe(503);
+    expect(response.headers.get("Retry-After")).toBe("5");
+    expect(response.headers.get("Cache-Control")).toContain("no-store");
+    expect(await response.json()).toEqual(result);
+  });
+
   it("refuses a foreign origin and a disabled flag before reading anything", async () => {
     expect((await send(body, "https://evil.example")).status).toBe(403);
     vi.stubEnv("QUICK_KOSTNADSFRI", "0");

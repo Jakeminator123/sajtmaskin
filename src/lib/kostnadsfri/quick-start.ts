@@ -2,7 +2,8 @@
  * Engångsstarten från Alinas frågor på förslagssidan till byggarens första
  * uppföljning. Adressen bär bara ett opakt id; prompten finns på servern och
  * lämnas bara ut till det inloggade kampanjkontot som äger projektet, igen
- * bara så länge inget bygge har nått servern.
+ * bara så länge inget bygge har nått servern. Byggrutten släpper igenom en
+ * tur per start (`meta.quickStartId`, `admitQuickStartTurn`).
  *
  * Client-safe: no Node imports (the builder bundles this file).
  */
@@ -15,6 +16,25 @@ import { readDraftLook, type DraftLookId } from "./draft-look";
 
 export const QUICK_START_PARAM = "quickStart";
 export const QUICK_START_ID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+
+/**
+ * A build of the start already reached the server: the consume's `consumed`,
+ * and the build route's 409 `quick_start_taken` for a second send of it.
+ */
+export const QUICK_START_TAKEN_MESSAGE = "Bygget har redan startats. Följ det i chatten här i byggaren.";
+export const QUICK_START_NOT_FOUND_MESSAGE = "Starten hittades inte. Skissen finns kvar här i byggaren.";
+/**
+ * We do not know whether a build of the start is on its way (the chat's lock
+ * is held or cannot be read, and nothing of the start reached the server): the
+ * consume's `busy`, and a 409 `generation_in_progress` on the start's send. The
+ * builder asks the server again by itself (`useQuickStartFollowup`).
+ */
+export const QUICK_START_BUSY_MESSAGE =
+  "Det första bygget kan inte starta just nu. Vi försöker igen strax av oss själva, och skissen finns kvar här i byggaren.";
+/** The build route's refusal of a second turn carrying the same start (`admitQuickStartTurn`). */
+export const QUICK_START_TAKEN_REASON = "quick_start_taken";
+/** The consume's `busy`: answered with 503 and this `Retry-After`. */
+export const QUICK_START_BUSY_RETRY_AFTER_SECONDS = 5;
 
 /** Check before switching tier. Only an ordinary consume can return the prompt. */
 export type QuickStartConsumeRequest = { id: string; projectId: string; chatId: string; action?: "check" | "release" };
@@ -30,7 +50,9 @@ export type QuickStartConsumeResponse =
       guide?: AlinaBuildGuide;
     }
   | { status: "capped"; reason: "daily_cap" | "disabled"; message: string }
-  | { status: "unavailable"; reason: "not_found" | "consumed" | "moved_on" | "no_free_build"; message: string };
+  | { status: "unavailable"; reason: "not_found" | "consumed" | "moved_on" | "no_free_build"; message: string }
+  /** Retryable (503): nothing decided, the id stays and the builder asks again. */
+  | { status: "busy"; reason: "chat_busy"; message: string };
 export type QuickStartReleaseResponse =
   | { status: "released" }
   | { status: "unavailable"; reason: "not_found" | "moved_on"; message: string };
@@ -60,8 +82,18 @@ export type QuickStartRecord = {
    * consume: such a start already has its row, so `receivedAt` writes none.
    */
   firstConsumedAt?: number;
-  /** When the build route first took the invitation's first build in this chat; `byggstart` is written with it. */
+  /**
+   * When the build route first took the invitation's first build in this chat:
+   * written with the customer's turn, in the same transaction as `byggstart`.
+   */
   receivedAt?: number;
+  /**
+   * When the build route took a turn carrying this start (`meta.quickStartId`),
+   * written with the customer's turn. While set, the route refuses another turn
+   * of the start and the consume answers `consumed`. Cleared when the start is
+   * handed back (`releaseQuickStart`), so «Försök igen» after a failed build runs.
+   */
+  sentAt?: number;
 };
 
 const CHOICE_ID = /^[a-z0-9-]{1,60}$/;
@@ -110,6 +142,8 @@ export function readQuickStartRecord(extra: unknown): QuickStartRecord | null {
         (typeof record.firstConsumedAt !== "number" || !Number.isSafeInteger(record.firstConsumedAt))) ||
       (record.receivedAt !== undefined &&
         (typeof record.receivedAt !== "number" || !Number.isSafeInteger(record.receivedAt))) ||
+      (record.sentAt !== undefined &&
+        (typeof record.sentAt !== "number" || !Number.isSafeInteger(record.sentAt))) ||
       (record.correlation !== undefined && !isText(record.correlation, 120)) ||
       (record.sections !== undefined && (!Array.isArray(record.sections) || record.sections.length > 20 ||
         record.sections.some((id) => typeof id !== "string" || !SECTION_ID.test(id)))) ||
@@ -138,5 +172,6 @@ export function readQuickStartRecord(extra: unknown): QuickStartRecord | null {
     consumedAt: record.consumedAt,
     ...(record.firstConsumedAt !== undefined ? { firstConsumedAt: record.firstConsumedAt } : {}),
     ...(record.receivedAt !== undefined ? { receivedAt: record.receivedAt } : {}),
+    ...(record.sentAt !== undefined ? { sentAt: record.sentAt } : {}),
   };
 }

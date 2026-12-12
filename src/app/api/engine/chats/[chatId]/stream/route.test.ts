@@ -56,10 +56,25 @@ vi.mock("@/lib/db/services/guided-chat-order", () => ({ getGuidedChoicesForFirst
 const kostnadsfriQuickTierLocked = vi.hoisted(() => vi.fn(async () => false));
 vi.mock("@/lib/db/services/kostnadsfri-campaign", () => ({ kostnadsfriQuickTierLocked }));
 const runCampaignFirstBuildPhase = vi.hoisted(() => vi.fn(async (..._args: unknown[]): Promise<unknown> => null));
-const recordCampaignFirstBuildReceived = vi.hoisted(() => vi.fn(async (..._args: unknown[]) => undefined));
 vi.mock("@/lib/api/engine/chats/chat-message-stream/campaign-first-build-phase", () => ({
   runCampaignFirstBuildPhase,
-  recordCampaignFirstBuildReceived,
+}));
+// Alina's start: the admission and the turn's transaction. By default the turn
+// is written on the transaction it is handed (`turnTx`).
+const quickStart = vi.hoisted(() => {
+  const turnTx = { name: "TURN_TX" };
+  return {
+    turnTx,
+    admit: vi.fn(async (..._args: unknown[]): Promise<string> => "open"),
+    addTurn: vi.fn(async (input: { addTurn: (tx: unknown) => Promise<unknown> }): Promise<string> => {
+      await input.addTurn(turnTx);
+      return "added";
+    }),
+  };
+});
+vi.mock("@/lib/db/services/kostnadsfri-quick-start", () => ({
+  admitQuickStartTurn: quickStart.admit,
+  addFirstBuildTurn: quickStart.addTurn,
 }));
 const getChatByV0ChatIdForRequest = vi.hoisted(() => vi.fn());
 const resolveFollowUpPreviousFiles = vi.hoisted(() => vi.fn());
@@ -2486,12 +2501,13 @@ describe("POST /api/engine/chats/[chatId]/stream own-engine follow-up route (mig
       expect(prompt).toContain("CAMPAIGN_CONTEXT_SENTINEL");
       // The draft is not handed over as files to edit.
       expect(buildFileContext).not.toHaveBeenCalled();
-      // Fel 2: `byggstart` is written once the customer's turn is in, not when the prompt was handed out.
-      expect(recordCampaignFirstBuildReceived).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
-        projectId: "app_proj_1", chatId: "chat_1", sessionId: "sess_1",
+      // Fel 2 and fynd 3: `byggstart` is written with the customer's turn, in its transaction.
+      expect(quickStart.addTurn).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+        projectId: "app_proj_1", chatId: "chat_1", sessionId: "sess_1", quickStartId: null, firstBuild: true,
       }));
-      const userRow = addMessage.mock.invocationCallOrder[addMessage.mock.calls.findIndex(([, role]) => role === "user")];
-      expect(userRow).toBeLessThan(recordCampaignFirstBuildReceived.mock.invocationCallOrder[0]);
+      const userTurn = addMessage.mock.calls.find(([, role]) => role === "user");
+      expect(userTurn?.[5]).toBe(quickStart.turnTx);
+      expect(quickStart.admit).not.toHaveBeenCalled();
     });
 
     it("reads the interpretation from the campaign brief instead of making a call of its own", async () => {
@@ -2581,7 +2597,9 @@ describe("POST /api/engine/chats/[chatId]/stream own-engine follow-up route (mig
       expect(prompt).not.toContain("First build for an invited company");
       const followUpLog = createPromptLog.mock.calls.find(([entry]) => (entry as { event?: string }).event === "follow_up")?.[0] as { meta?: unknown };
       expect(followUpLog?.meta).not.toHaveProperty("campaignBrief");
-      expect(recordCampaignFirstBuildReceived).not.toHaveBeenCalled();
+      expect(quickStart.addTurn).not.toHaveBeenCalled();
+      // An ordinary turn: written on its own, outside the start's transaction.
+      expect(addMessage.mock.calls.find(([, role]) => role === "user")).toHaveLength(5);
     });
 
     it("stops before the user row and the generation when the invitation's draft cannot be read", async () => {
@@ -2600,7 +2618,7 @@ describe("POST /api/engine/chats/[chatId]/stream own-engine follow-up route (mig
       expect(await response.json()).toMatchObject({ code: "campaign_draft_unavailable" });
       expect(addMessage).not.toHaveBeenCalled();
       expect(createGenerationPipeline).not.toHaveBeenCalled();
-      expect(recordCampaignFirstBuildReceived).not.toHaveBeenCalled();
+      expect(quickStart.addTurn).not.toHaveBeenCalled();
     });
 
     it("leaves later turns alone once a real build is the base", async () => {
@@ -2748,6 +2766,76 @@ describe("POST /api/engine/chats/[chatId]/stream own-engine follow-up route (mig
       expect(createGenerationPipeline).toHaveBeenCalled();
       expect(sentReferences().some((attachment) => attachment.purpose === CAMPAIGN_DRAFT_REFERENCE_PURPOSE)).toBe(false);
       expect(orchestrationInputs().some((input) => "campaignDraftLeads" in input)).toBe(false);
+    });
+
+    // Fynd 1: one build per start, decided under the chat's lock and before the credit gate.
+    describe("Alina's start (meta.quickStartId)", () => {
+      const START_ID = "6f1c2a8e-3b4d-4e5f-8a9b-0c1d2e3f4a5b";
+      const startTurn = () => {
+        getVersionsByChat.mockResolvedValueOnce([{ id: "ver_draft", edit_kind: "kostnadsfri_draft" }]);
+        resolveFollowUpPreviousFiles.mockResolvedValueOnce([]);
+        runCampaignFirstBuildPhase.mockResolvedValueOnce({ brief: null, context: "## First build for an invited company" });
+        withMeta({ quickStartId: START_ID });
+        pipeline();
+      };
+
+      it.each([
+        ["taken", "Bygget har redan startats. Följ det i chatten här i byggaren."],
+        ["not_found", "Starten hittades inte. Skissen finns kvar här i byggaren."],
+      ])("refuses a %s start with 409 quick_start_taken before the credit gate, the turn and the build", async (admission, message) => {
+        startTurn();
+        quickStart.admit.mockResolvedValueOnce(admission);
+
+        const response = await post();
+
+        expect(response.status).toBe(409);
+        expect(await response.json()).toEqual({ error: "quick_start_taken", reason: "quick_start_taken", message });
+        expect(quickStart.admit).toHaveBeenCalledExactlyOnceWith({ id: START_ID, projectId: "app_proj_1", chatId: "chat_1" });
+        expect(prepareCredits).not.toHaveBeenCalled();
+        expect(runCampaignFirstBuildPhase).not.toHaveBeenCalled();
+        expect(addMessage).not.toHaveBeenCalled();
+        expect(quickStart.addTurn).not.toHaveBeenCalled();
+        expect(createGenerationPipeline).not.toHaveBeenCalled();
+      });
+
+      it("admits the start's turn before the credit gate and writes it in the start's transaction", async () => {
+        startTurn();
+
+        const response = await post();
+
+        expect(response.status).toBe(200);
+        expect(quickStart.admit.mock.invocationCallOrder[0]).toBeLessThan(prepareCredits.mock.invocationCallOrder[0]);
+        expect(quickStart.addTurn).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+          projectId: "app_proj_1", chatId: "chat_1", quickStartId: START_ID, firstBuild: true,
+        }));
+        expect(addMessage.mock.calls.find(([, role]) => role === "user")?.[5]).toBe(quickStart.turnTx);
+        expect(createGenerationPipeline).toHaveBeenCalled();
+      });
+
+      it("refuses the turn when another turn of the start got in first after all", async () => {
+        startTurn();
+        quickStart.addTurn.mockResolvedValueOnce("taken");
+
+        const response = await post();
+
+        expect(response.status).toBe(409);
+        expect(await response.json()).toMatchObject({
+          reason: "quick_start_taken", message: "Bygget har redan startats. Följ det i chatten här i byggaren.",
+        });
+        expect(createGenerationPipeline).not.toHaveBeenCalled();
+      });
+
+      // Fynd 3: the turn and its step row fail together, and nothing builds without them.
+      it("stops before the build when the turn's transaction fails", async () => {
+        startTurn();
+        quickStart.addTurn.mockRejectedValueOnce(new Error("db down"));
+
+        const response = await post();
+
+        expect(response.ok).toBe(false);
+        expect(addMessage).not.toHaveBeenCalled();
+        expect(createGenerationPipeline).not.toHaveBeenCalled();
+      });
     });
   });
 

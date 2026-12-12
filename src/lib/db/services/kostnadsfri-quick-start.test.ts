@@ -11,9 +11,12 @@ import { KOSTNADSFRI_CAMPAIGN_CLAIMED_PROVIDER, KOSTNADSFRI_CAMPAIGN_PROVIDER } 
 import { kostnadsfriCampaignEmail } from "@/lib/kostnadsfri/campaign-account-ticket";
 import { newQuickDemo } from "@/lib/kostnadsfri/quick-access";
 import { prepareQuickSite } from "@/lib/kostnadsfri/quick-site";
-import { readQuickStartRecord, type QuickStartRecord } from "@/lib/kostnadsfri/quick-start";
 import {
-  consumeQuickStart, QUICK_START_MESSAGES, QuickStartDenied, readCampaignFirstBuildInput, recordQuickStartReceived, releaseQuickStart,
+  acquireChatGenerationLock, releaseChatGenerationLock, resetChatGenerationLocksForTests, withChatWriteLock,
+} from "@/lib/gen/stream/generation-lock";
+import { QUICK_START_BUSY_MESSAGE, readQuickStartRecord, type QuickStartRecord } from "@/lib/kostnadsfri/quick-start";
+import {
+  addFirstBuildTurn, admitQuickStartTurn, consumeQuickStart, QUICK_START_MESSAGES, QuickStartDenied, readCampaignFirstBuildInput, releaseQuickStart,
 } from "./kostnadsfri-quick-start";
 
 const effects = vi.hoisted(() => ({
@@ -27,7 +30,9 @@ vi.mock("./kostnadsfri-campaign", async (original) => ({
   ...await original<typeof import("./kostnadsfri-campaign")>(),
   getKostnadsfriCampaignPolicy: effects.policy,
 }));
-// The chat's build lock, read when a taken start is asked for again.
+// The chat's build lock, read when a taken start is asked for again. The scenarios
+// below take the real lock (memory, no Redis) and read it through the original.
+vi.mock("@/lib/data/redis", () => ({ getRedis: () => null }));
 vi.mock("@/lib/gen/stream/generation-lock", async (original) => ({
   ...await original<typeof import("@/lib/gen/stream/generation-lock")>(),
   isChatGenerationLockHeld: effects.lockHeld,
@@ -105,15 +110,31 @@ const release = (overrides: Partial<Parameters<typeof releaseQuickStart>[0]> = {
   releaseQuickStart({ id: startId, projectId, chatId, user: owner, ...overrides });
 const consume = (overrides: Partial<Parameters<typeof consumeQuickStart>[0]> = {}) =>
   consumeQuickStart({ id: startId, projectId, chatId, user: owner, ...overrides });
-const receive = (overrides: Partial<Parameters<typeof recordQuickStartReceived>[0]> = {}) =>
-  recordQuickStartReceived({ projectId, chatId, userId: ownerId, sessionId: "guest", userAgent: "test", ...overrides });
-/** The build route has written the customer's turn: the build reached the server. */
+type TurnInput = Parameters<typeof addFirstBuildTurn>[0];
+let turnCount = 0;
+/** The build route's `chatRepo.addMessage` on the transaction it is given. */
+const writeTurn: TurnInput["addTurn"] = async (tx) => {
+  turnCount += 1;
+  await tx.insert(engineMessages).values({ id: `turn-${turnCount}`, chatId, role: "user", content: "Bygg" });
+};
+/** The build route writes the customer's turn of the start's first build. */
+const addTurn = (overrides: Partial<TurnInput> = {}) =>
+  addFirstBuildTurn({ projectId, chatId, userId: ownerId, sessionId: "guest", userAgent: "test", quickStartId: startId,
+    firstBuild: true, addTurn: writeTurn, ...overrides });
+const admit = (overrides: Partial<Parameters<typeof admitQuickStartTurn>[0]> = {}) =>
+  admitQuickStartTurn({ id: startId, projectId, chatId, ...overrides });
+const turns = () => fixture.db.prepare("SELECT id FROM engine_messages WHERE role = 'user' ORDER BY id").all();
+const laterVersion = () =>
+  fixture.db.prepare("INSERT INTO engine_versions (id, chat_id, version_number, files_json) VALUES ('v2', ?, 2, '[]')").run(chatId);
+/** A customer turn written without the start (a failed build's turn, or one before 2026-12-12). */
 const customerTurn = () =>
-  fixture.db.prepare("INSERT INTO engine_messages (id, chat_id, role, content) VALUES ('turn-1', ?, 'user', 'Bygg')").run(chatId);
+  fixture.db.prepare("INSERT INTO engine_messages (id, chat_id, role, content) VALUES ('turn-plain', ?, 'user', 'Bygg')").run(chatId);
 
 beforeEach(() => {
   vi.stubEnv("QUICK_KOSTNADSFRI", "1");
   vi.stubEnv("KOSTNADSFRI_PASSWORD_SEED", "quick-start-test-only");
+  resetChatGenerationLocksForTests();
+  turnCount = 0;
   fixture = createFixture();
   effects.transaction.mockReset().mockImplementation(fixture.transaction);
   effects.select.mockReset().mockImplementation((...args: Parameters<typeof fixture.writer.select>) => fixture.writer.select(...args));
@@ -148,6 +169,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  resetChatGenerationLocksForTests();
   fixture.db.close();
   vi.unstubAllEnvs();
 });
@@ -159,11 +181,11 @@ describe("consumeQuickStart", () => {
     expect(storedRecord()?.consumedAt).toBeNull();
     expect(events()).toEqual([]);
     expect(await consume()).toMatchObject({ status: "started" });
-    // Taken, but nothing reached the server yet: still ready. Once the turn is in, it is taken.
+    // Taken, but nothing reached the server yet: still ready. Once the start's turn is in, it is taken.
     expect(await consume({ checkOnly: true })).toMatchObject({ status: "ready" });
-    customerTurn();
-    expect(await consume({ checkOnly: true })).toMatchObject({ status: "unavailable", reason: "consumed" });
     expect(events()).toEqual([]);
+    expect(await addTurn()).toBe("added");
+    expect(await consume({ checkOnly: true })).toMatchObject({ status: "unavailable", reason: "consumed" });
   });
 
   it("releases the composed prompt without writing byggstart, and refuses it once the build reached the server", async () => {
@@ -184,13 +206,28 @@ describe("consumeQuickStart", () => {
     expect(fixture.locks).toContain("kostnadsfri_pages");
     expect(storedRecord()?.consumedAt).toEqual(expect.any(Number));
     expect(storedRecord()?.answers).toEqual(record.answers);
-    // `byggstart` belongs to the build route (recordQuickStartReceived), not to the trade.
+    // `byggstart` belongs to the build route (addFirstBuildTurn), not to the trade.
     expect(events()).toEqual([]);
     expect(storedRecord()).not.toHaveProperty("firstConsumedAt");
+    expect(storedRecord()).not.toHaveProperty("sentAt");
 
-    customerTurn();
+    expect(await addTurn()).toBe("added");
     expect(await consume()).toMatchObject({ status: "unavailable", reason: "consumed", httpStatus: 409 });
     expect(QUICK_START_MESSAGES.consumed).toBe("Bygget har redan startats. Följ det i chatten här i byggaren.");
+  });
+
+  // A failed build's turn stays in the chat; only a turn carrying the start since it was handed back counts.
+  it("does not count a customer turn written without the start", async () => {
+    expect(await consume()).toMatchObject({ status: "started" });
+    customerTurn();
+    expect(await consume()).toMatchObject({ status: "started" });
+  });
+
+  it("counts any customer turn for a start taken before 2026-12-12 (firstConsumedAt), whose builder sent no id", async () => {
+    fixture.db.prepare("UPDATE kostnadsfri_pages SET extra_data = json_set(extra_data, '$.quickStart.firstConsumedAt', 5, '$.quickStart.consumedAt', 5)").run();
+    expect(await consume()).toMatchObject({ status: "started" });
+    customerTurn();
+    expect(await consume()).toMatchObject({ status: "unavailable", reason: "consumed" });
   });
 
   // Fel 1: the answer with the prompt was lost (or the page reloaded) before the send.
@@ -204,15 +241,24 @@ describe("consumeQuickStart", () => {
     expect(events()).toEqual([]);
   });
 
-  it("refuses a taken start while a build holds the chat's lock, before asking the policy", async () => {
+  // Fynd 2: a held lock (a build's brief, a crashed build's TTL, a writer's short
+  // claim) or an unreadable one does not prove a build of the start: nothing is decided.
+  it("answers busy, not consumed, for a taken start while the chat's lock is held or cannot be read", async () => {
     expect(await consume()).toMatchObject({ status: "started" });
     effects.policy.mockClear();
-    // Tab A's send reached the server and holds the lock (or the lock cannot be read).
     effects.lockHeld.mockResolvedValue(true);
-    expect(await consume()).toMatchObject({ status: "unavailable", reason: "consumed", httpStatus: 409 });
-    expect(await consume({ checkOnly: true })).toMatchObject({ status: "unavailable", reason: "consumed" });
+    const busy = { status: "busy", reason: "chat_busy", message: QUICK_START_BUSY_MESSAGE, httpStatus: 503 };
+    expect(await consume()).toEqual(busy);
+    expect(await consume({ checkOnly: true })).toEqual(busy);
     expect(effects.policy).not.toHaveBeenCalled();
     expect(effects.lockHeld).toHaveBeenCalledWith(chatId);
+    // The id stays usable: once the lock is free the start is handed out again.
+    effects.lockHeld.mockResolvedValue(false);
+    expect(await consume()).toMatchObject({ status: "started" });
+    // What is known wins over the lock: the start's turn is in.
+    effects.lockHeld.mockResolvedValue(true);
+    expect(await addTurn()).toBe("added");
+    expect(await consume()).toMatchObject({ status: "unavailable", reason: "consumed" });
   });
 
   it("answers moved_on for a taken start once the chat has a later version", async () => {
@@ -233,14 +279,14 @@ describe("consumeQuickStart", () => {
     await expect(consume()).rejects.toBeInstanceOf(QuickStartDenied);
   });
 
-  // Two tabs both get the prompt; the build route's chat lock and stale-base gate let one build through.
+  // Two tabs both get the prompt; the build route admits one turn per start (scenarios below).
   it("gives both of two concurrent tabs the prompt while nothing reached the server, and neither once a build did", async () => {
     const results = await Promise.all([consume(), consume()]);
     expect(results.map((result) => result.status)).toEqual(["started", "started"]);
-    customerTurn();
+    expect(events()).toEqual([]);
+    expect(await addTurn()).toBe("added");
     const later = await Promise.all([consume(), consume()]);
     expect(later.map((result) => result.status === "unavailable" && result.reason)).toEqual(["consumed", "consumed"]);
-    expect(events()).toEqual([]);
   });
 
   it("refuses another account, a claimed account and a non-owner without consuming", async () => {
@@ -307,12 +353,20 @@ describe("consumeQuickStart", () => {
 describe("releaseQuickStart", () => {
   it("hands a consumed start back after a failed send, so it can start again", async () => {
     expect(await consume()).toMatchObject({ status: "started" });
+    // The build failed after the route wrote the start's turn.
+    expect(await addTurn()).toBe("added");
+    expect(await admit()).toBe("taken");
     expect(await release()).toEqual({ status: "released", httpStatus: 200 });
     expect(storedRecord()).toMatchObject({ consumedAt: null, answers: record.answers });
+    expect(storedRecord()).not.toHaveProperty("sentAt");
 
-    // A failed build wrote the customer's turn: the open start still runs (the builder's «Försök igen»).
-    customerTurn();
+    // The builder's «Försök igen»: the open start runs again, and the route admits its next turn.
     expect(await consume()).toMatchObject({ status: "started" });
+    expect(await admit()).toBe("open");
+    expect(await addTurn()).toBe("added");
+    expect(turns()).toHaveLength(2);
+    // `byggstart` stays one row per start.
+    expect(events()).toHaveLength(1);
   });
 
   it("changes nothing once the build has made a new version", async () => {
@@ -334,29 +388,164 @@ describe("releaseQuickStart", () => {
   });
 });
 
-// Fel 2: `byggstart` says a build reached the server, not that a page got the prompt.
-describe("recordQuickStartReceived", () => {
-  it("writes byggstart once, when the build route takes the first build, with the correlation stored at bygge", async () => {
+describe("admitQuickStartTurn", () => {
+  it("admits the start's first turn and refuses the next one, a later version and another start", async () => {
     expect(await consume()).toMatchObject({ status: "started" });
-    expect(events()).toEqual([]);
-    await receive();
-    expect(events()).toEqual([{ path: `/kostnadsfri/${slug}/byggstart`, user_id: ownerId, referrer: correlation }]);
-    expect(storedRecord()?.receivedAt).toEqual(expect.any(Number));
-    expect(fixture.locks).toContain("kostnadsfri_pages");
-    // A second turn (a retry after a failed build, a later change) writes nothing.
-    await receive();
-    expect(events()).toHaveLength(1);
-    expect(storedRecord()?.consumedAt).toEqual(expect.any(Number));
+    expect(await admit()).toBe("open");
+    expect(await admit({ id: "00000000-0000-4000-8000-000000000000" })).toBe("not_found");
+    expect(await admit({ chatId: "other-chat" })).toBe("not_found");
+    expect(await admit({ projectId: "other-project" })).toBe("not_found");
+    expect(await addTurn()).toBe("added");
+    expect(await admit()).toBe("taken");
   });
 
-  it("writes nothing for another chat or project, or for a start that already got its row at the consume", async () => {
-    await receive({ chatId: "other-chat" });
-    await receive({ projectId: "other-project" });
+  it("refuses a turn once the chat has a version after the draft, even without the start's turn", async () => {
+    expect(await consume()).toMatchObject({ status: "started" });
+    laterVersion();
+    expect(await admit()).toBe("taken");
+    expect(await addTurn()).toBe("taken");
+    expect(turns()).toEqual([]);
+  });
+});
+
+// Fel 2 and fynd 3: `byggstart` says a build reached the server, and it cannot part from the turn.
+describe("addFirstBuildTurn", () => {
+  const byggstart = { path: `/kostnadsfri/${slug}/byggstart`, user_id: ownerId, referrer: correlation };
+
+  it("writes the turn, sentAt, receivedAt and byggstart together, once, under the invitation's row lock", async () => {
+    expect(await consume()).toMatchObject({ status: "started" });
     expect(events()).toEqual([]);
-    fixture.db.prepare("UPDATE kostnadsfri_pages SET extra_data = json_set(extra_data, '$.quickStart.firstConsumedAt', 5)").run();
-    await receive();
+    expect(await addTurn()).toBe("added");
+    expect(turns()).toHaveLength(1);
+    expect(storedRecord()).toMatchObject({ consumedAt: expect.any(Number), sentAt: expect.any(Number), receivedAt: expect.any(Number) });
+    expect(events()).toEqual([byggstart]);
+    expect(fixture.locks).toContain("kostnadsfri_pages");
+    // A second turn of the start writes nothing; a later change in the chat writes only its turn.
+    expect(await addTurn()).toBe("taken");
+    expect(await addTurn({ quickStartId: null })).toBe("added");
+    expect(turns()).toHaveLength(2);
+    expect(events()).toHaveLength(1);
+  });
+
+  it("writes byggstart for a campaign first build typed in the chat, without taking the start", async () => {
+    expect(await addTurn({ quickStartId: null })).toBe("added");
+    expect(storedRecord()).toMatchObject({ consumedAt: null, receivedAt: expect.any(Number) });
+    expect(storedRecord()).not.toHaveProperty("sentAt");
+    expect(events()).toEqual([byggstart]);
+  });
+
+  it("writes neither the turn nor the start when the step row fails, and both on the next attempt", async () => {
+    expect(await consume()).toMatchObject({ status: "started" });
+    fixture.db.exec("ALTER TABLE page_views RENAME TO page_views_away");
+    await expect(addTurn()).rejects.toThrow();
+    expect(turns()).toEqual([]);
+    expect(storedRecord()).not.toHaveProperty("sentAt");
+    expect(storedRecord()).not.toHaveProperty("receivedAt");
+    fixture.db.exec("ALTER TABLE page_views_away RENAME TO page_views");
+    // The failed turn never built, so the start is still open, and the retry writes both.
+    expect(await admit()).toBe("open");
+    expect(await consume()).toMatchObject({ status: "started" });
+    expect(await addTurn()).toBe("added");
+    expect(turns()).toHaveLength(1);
+    expect(events()).toEqual([byggstart]);
+  });
+
+  it("writes the turn as it is in a chat no invitation points at, and refuses the start's id there", async () => {
+    expect(await addTurn({ chatId: "other-chat", quickStartId: null })).toBe("added");
+    expect(await addTurn({ projectId: "other-project", quickStartId: null })).toBe("added");
+    expect(await addTurn({ chatId: "other-chat" })).toBe("taken");
+    expect(turns()).toHaveLength(2);
     expect(events()).toEqual([]);
     expect(storedRecord()).not.toHaveProperty("receivedAt");
+  });
+
+  it("writes no byggstart for a start that got its row at the consume (firstConsumedAt)", async () => {
+    fixture.db.prepare("UPDATE kostnadsfri_pages SET extra_data = json_set(extra_data, '$.quickStart.firstConsumedAt', 5)").run();
+    expect(await addTurn({ quickStartId: null })).toBe("added");
+    expect(events()).toEqual([]);
+    expect(storedRecord()).not.toHaveProperty("receivedAt");
+  });
+});
+
+// Fynd 1: the build route's order for a turn carrying the start, with the real
+// chat lock (memory): lock, admission (before the credit gate), the turn, the build.
+describe("one build per start", () => {
+  let builds: string[];
+
+  beforeEach(async () => {
+    builds = [];
+    const actual = await vi.importActual<typeof import("@/lib/gen/stream/generation-lock")>("@/lib/gen/stream/generation-lock");
+    effects.lockHeld.mockImplementation(actual.isChatGenerationLockHeld);
+  });
+
+  async function routeTurn(tab: string, during: { beforeTurn?: () => Promise<void>; afterTurn?: () => Promise<void> } = {}) {
+    const locked = await acquireChatGenerationLock(chatId);
+    if (locked.status !== "acquired") return "generation_in_progress";
+    try {
+      if (await admit() !== "open") return "quick_start_taken";
+      // The credit gate runs here; the free slot is settled with the version below.
+      await during.beforeTurn?.();
+      if (await addTurn() === "taken") return "quick_start_taken";
+      await during.afterTurn?.();
+      builds.push(tab);
+      laterVersion();
+      return "built";
+    } finally {
+      await releaseChatGenerationLock(locked.lock);
+    }
+  }
+
+  it("steps 1–4: two tabs with the prompt give one turn, one byggstart and one build", async () => {
+    // 1. Both tabs open the mail link and trade the id: both get the prompt.
+    const traded = await Promise.all([consume(), consume()]);
+    expect(traded.map((result) => result.status)).toEqual(["started", "started"]);
+    const seen: Record<string, unknown> = {};
+    // 2. Tab A's send takes the chat's lock and is admitted.
+    const a = await routeTurn("A", {
+      // While A's brief runs, B asks again: nothing is decided yet.
+      beforeTurn: async () => {
+        seen.consumeDuringBrief = (await consume()).status;
+      },
+      // 3. Tab B's send arrives while A builds: the lock refuses it, and B's next ask hears `consumed`.
+      afterTurn: async () => {
+        seen.sendDuringBuild = await routeTurn("B");
+        const asked = await consume();
+        seen.consumeDuringBuild = asked.status === "unavailable" ? asked.reason : asked.status;
+      },
+    });
+    expect(a).toBe("built");
+    expect(seen).toEqual({ consumeDuringBrief: "busy", sendDuringBuild: "generation_in_progress", consumeDuringBuild: "consumed" });
+    // 4. Tab B sends again once A's lock is free: refused before the credit gate.
+    expect(await routeTurn("B")).toBe("quick_start_taken");
+    expect(builds).toEqual(["A"]);
+    expect(turns()).toHaveLength(1);
+    expect(events()).toHaveLength(1);
+  });
+
+  it("step 5: a frozen tab that wakes after the build, or after a build that died, builds nothing", async () => {
+    expect((await Promise.all([consume(), consume()])).map((result) => result.status)).toEqual(["started", "started"]);
+    // A's build died after its turn was written (no version); its lock is gone.
+    const locked = await acquireChatGenerationLock(chatId);
+    if (locked.status !== "acquired") throw new Error("unreachable");
+    expect(await admit()).toBe("open");
+    expect(await addTurn()).toBe("added");
+    await releaseChatGenerationLock(locked.lock);
+    // B wakes and sends its old prompt.
+    expect(await routeTurn("B")).toBe("quick_start_taken");
+    // Or A's build finished first.
+    laterVersion();
+    expect(await routeTurn("B")).toBe("quick_start_taken");
+    expect(await consume()).toMatchObject({ status: "unavailable", reason: "moved_on" });
+    expect(builds).toEqual([]);
+    expect(turns()).toHaveLength(1);
+    expect(events()).toHaveLength(1);
+  });
+
+  it("answers busy while a writer's short claim holds the chat", async () => {
+    expect(await consume()).toMatchObject({ status: "started" });
+    const during = await withChatWriteLock(chatId, () => consume());
+    expect(during).toMatchObject({ status: "written", value: { status: "busy", httpStatus: 503 } });
+    expect(await consume()).toMatchObject({ status: "started" });
   });
 });
 

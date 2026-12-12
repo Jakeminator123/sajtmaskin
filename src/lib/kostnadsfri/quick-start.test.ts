@@ -60,6 +60,11 @@ describe("quick start record", () => {
     const received = { ...record, consumedAt: 1_700_000_100_000, receivedAt: 1_700_000_200_000, firstConsumedAt: 1_700_000_050_000 };
     expect(readQuickStartRecord({ quickStart: received })).toEqual(received);
     expect(readQuickStartRecord({ quickStart: { ...record, receivedAt: "nu" } })).toBeNull();
+    // When the build route took a turn carrying the start (`addFirstBuildTurn`).
+    const sent = { ...received, sentAt: 1_700_000_200_000 };
+    expect(readQuickStartRecord({ quickStart: sent })).toEqual(sent);
+    expect(readQuickStartRecord({ quickStart: { ...record, sentAt: "nu" } })).toBeNull();
+    expect(readQuickStartRecord({ quickStart: { ...record, sentAt: 1.5 } })).toBeNull();
     // The draft's look picked on the cube (`draft-look.ts`), the first of the six included.
     for (const look of [0, 5]) {
       const looked = { ...onePage, look };

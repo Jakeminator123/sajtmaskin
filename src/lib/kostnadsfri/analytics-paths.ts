@@ -124,7 +124,7 @@ export function isServerOnlyKostnadsfriPath(path: string): boolean {
 /**
  * Steps of the direct-link flow with Alina. Server-only: the demo route writes
  * `alina`, the question outcomes and `bygge`; the build route writes
- * `byggstart` once it has taken the first build (`recordQuickStartReceived`).
+ * `byggstart` with the first build's customer turn (`addFirstBuildTurn`).
  * They live beside the quick events on purpose, outside
  * `KostnadsfriAnalyticsEvent`, so the admin funnel types and the register
  * shape do not move until the read side counts them.

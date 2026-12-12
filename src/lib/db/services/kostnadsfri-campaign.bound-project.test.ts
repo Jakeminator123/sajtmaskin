@@ -123,15 +123,30 @@ describe("hasKostnadsfriQuickBuild", () => {
     expect(rows.selects).toBe(0);
   });
 
-  it("is true while the first build runs: the build route has taken the customer's turn", async () => {
-    // No later version; then the marker chat's turn.
-    rows.queue = [[], [], [{ id: "turn-1" }]];
-    await expect(hasKostnadsfriQuickBuild(pageWith({ quickBuilder: marker, quickStart: start({ consumedAt: 2 }) }))).resolves.toBe(true);
-    expect(params()).toEqual(expect.arrayContaining(["chat_a", "user"]));
+  it("is true while the first build runs: the build route took a turn carrying the start (sentAt)", async () => {
+    await expect(hasKostnadsfriQuickBuild(pageWith({ quickBuilder: marker, quickStart: start({ consumedAt: 2, sentAt: 3 }) })))
+      .resolves.toBe(true);
+    // The two version reads only: no turn read, no lock.
+    expect(rows.selects).toBe(2);
     expect(lock.held).not.toHaveBeenCalled();
   });
 
-  it("is true while a build holds the marker chat's lock before its turn is written", async () => {
+  it("counts any customer turn for a start taken before 2026-12-12 (firstConsumedAt), and none for a newer one", async () => {
+    // No later version; then the marker chat's turn.
+    rows.queue = [[], [], [{ id: "turn-1" }]];
+    await expect(hasKostnadsfriQuickBuild(pageWith({ quickBuilder: marker, quickStart: start({ consumedAt: 2, firstConsumedAt: 2 }) })))
+      .resolves.toBe(true);
+    expect(params()).toEqual(expect.arrayContaining(["chat_a", "user"]));
+    expect(lock.held).not.toHaveBeenCalled();
+    // A newer start without `sentAt`: a turn in the chat (a failed build's) is not read at all.
+    rows.queue = [[], [], [{ id: "turn-1" }]];
+    rows.selects = 0;
+    await expect(hasKostnadsfriQuickBuild(pageWith({ quickBuilder: marker, quickStart: start({ consumedAt: 2 }) }))).resolves.toBe(false);
+    expect(rows.selects).toBe(2);
+  });
+
+  // `busy`: the builder gets the start and waits, instead of the page claiming a build.
+  it("is true while the marker chat's lock is held or cannot be read before the start's turn is in", async () => {
     lock.held.mockResolvedValue(true);
     await expect(hasKostnadsfriQuickBuild(pageWith({ quickBuilder: marker, quickStart: start({ consumedAt: 2 }) }))).resolves.toBe(true);
     expect(lock.held).toHaveBeenCalledWith("chat_a");

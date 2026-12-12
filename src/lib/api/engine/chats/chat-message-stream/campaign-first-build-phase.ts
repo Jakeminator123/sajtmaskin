@@ -28,7 +28,7 @@ import {
   type ServerAutoBriefMissing,
 } from "@/lib/builder/server-auto-brief-policy";
 import { tryGenerateServerAutoBrief } from "@/lib/builder/site-brief-generation";
-import { readCampaignFirstBuildInput, recordQuickStartReceived } from "@/lib/db/services/kostnadsfri-quick-start";
+import { readCampaignFirstBuildInput } from "@/lib/db/services/kostnadsfri-quick-start";
 import { isTransientDbError, TRANSIENT_DB_RETRY_AFTER_SECONDS } from "@/lib/db/transient-error";
 import { CAMPAIGN_DRAFT_REFERENCE_PURPOSE, type RequestAttachment } from "@/lib/gen/request-metadata";
 import { generationAbortSignal } from "@/lib/gen/stream/generation-work";
@@ -156,28 +156,6 @@ export async function campaignDraftReferenceImage(site: QuickSite, signal: Abort
       error instanceof Error ? error.message : String(error),
     );
     return null;
-  }
-}
-
-/**
- * The funnel's `byggstart` (`recordQuickStartReceived`), once the turn this
- * phase prepared has been taken: the handler calls it right after it writes the
- * customer's turn. Never throws; the build goes on without the step row.
- */
-export async function recordCampaignFirstBuildReceived(input: {
-  projectId: string;
-  chatId: string;
-  userId: string;
-  sessionId?: string;
-  userAgent?: string;
-}): Promise<void> {
-  try {
-    await recordQuickStartReceived(input);
-  } catch (error) {
-    console.error(
-      `[campaign-first-build] byggstart could not be recorded (chatId=${input.chatId}):`,
-      error instanceof Error ? error.name : "unknown",
-    );
   }
 }
 

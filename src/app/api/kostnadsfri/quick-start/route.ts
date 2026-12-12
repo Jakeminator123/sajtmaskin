@@ -4,14 +4,15 @@ import { readRequestTextWithLimit } from "@/lib/api/read-limited-body";
 import { getCurrentUser } from "@/lib/auth/auth";
 import { consumeQuickStart, QuickStartDenied, releaseQuickStart } from "@/lib/db/services/kostnadsfri-quick-start";
 import { quickEnabled } from "@/lib/kostnadsfri/quick-access";
-import { QUICK_START_ID_PATTERN } from "@/lib/kostnadsfri/quick-start";
+import { QUICK_START_BUSY_RETRY_AFTER_SECONDS, QUICK_START_ID_PATTERN } from "@/lib/kostnadsfri/quick-start";
 import { withRateLimit } from "@/lib/rate-limit";
 
 /**
  * Builder side of the Alina start: releases the server-composed first prompt,
  * again only while nothing of its build has reached the server
  * (`consumeQuickStart`). The URL only ever carried the opaque id; nothing here
- * trusts the page.
+ * trusts the page. `busy` (503 with `Retry-After`) decides nothing: the chat's
+ * lock is held or unreadable, so the builder keeps the id and asks again.
  * `action: "release"` hands a consumed start back when the builder's send did
  * not get going, so the customer can try again.
  */
@@ -25,6 +26,14 @@ const requestSchema = z.object({
 
 function reply(data: object, status = 200) {
   return NextResponse.json(data, { status, headers });
+}
+
+/** `busy` (503): the chat's lock is held or unreadable, nothing is decided, and the builder asks again. */
+function replyBusy(data: object) {
+  return NextResponse.json(data, {
+    status: 503,
+    headers: { ...headers, "Retry-After": String(QUICK_START_BUSY_RETRY_AFTER_SECONDS) },
+  });
 }
 
 export async function POST(request: NextRequest) {
@@ -48,7 +57,7 @@ export async function POST(request: NextRequest) {
       }
       // No step row here: `byggstart` is written by the build route once the build reaches it.
       const { httpStatus, ...result } = await consumeQuickStart({ ...start, checkOnly: action === "check", user });
-      return reply(result, httpStatus);
+      return result.status === "busy" ? replyBusy(result) : reply(result, httpStatus);
     } catch (error) {
       if (error instanceof QuickStartDenied) return reply({ error: error.message }, 403);
       console.error("[kostnadsfri/quick-start] Starten kunde inte lämnas ut", error instanceof Error ? error.name : "unknown");
