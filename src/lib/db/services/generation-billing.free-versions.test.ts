@@ -35,6 +35,8 @@ const state = {
   billings: new Map<string, Row>(),
   usage: [] as Row[],
   transactions: [] as Row[],
+  /** engine_versions, nyckel id: bara kvalitetsgrindens läge (D04). */
+  versions: new Map<string, Row>(),
   locks: new Map<string, Promise<void>>(),
   /** Ordningen för lås och räkning per transaktion, för ordningstestet. */
   trace: [] as string[],
@@ -84,7 +86,27 @@ function createScope(txId: number) {
       return row ? [project(row, projection)] : [];
     }
     if (table === "llm_usage") return state.usage.filter((row) => row.version_id === params[0]);
+    if (table === "engine_versions") {
+      const row = state.versions.get(String(params[0]));
+      return row && row.chat_id === params[1] ? [project(row, projection)] : [];
+    }
+    // The classic campaign's entitlement and chat; no test here grants one.
+    if (table === "kostnadsfri_campaign_entitlements" || table === "engine_chats") return [];
     if (table === "generation_billings") {
+      if (projection && "waived" in projection) {
+        // D04: the account's other rejection waivers since the window start.
+        const since = new Date(params[2] as string | Date).getTime();
+        const waived = [...state.billings.keys()]
+          .map((key) => view("generation_billings", key)!)
+          .filter(
+            (row) =>
+              row.user_id === params[0] &&
+              row.version_id !== params[1] &&
+              new Date(row.created_at as string | Date).getTime() > since &&
+              (row.price_breakdown as Row | null)?.qualityGateRejected === true,
+          ).length;
+        return [{ waived }];
+      }
       if (projection && "used" in projection) {
         state.trace.push(`count:${txId}`);
         const excluded = sql.includes("<>") ? params[2] : undefined;
@@ -114,10 +136,9 @@ function createScope(txId: number) {
               await tick();
               return read(name, projection, condition);
             };
-            return {
+            const query = {
               then: (resolve: (rows: Row[]) => unknown, reject?: (error: unknown) => unknown) =>
                 run().then(resolve, reject),
-              limit: () => run(),
               for: async () => {
                 await tick();
                 const key = render(condition).params[0];
@@ -126,6 +147,7 @@ function createScope(txId: number) {
                 return read(name, projection, condition);
               },
             };
+            return { ...query, limit: () => query };
           },
         };
       },
@@ -233,6 +255,7 @@ function seedVersion(versionId: string, overrides: Row = {}) {
     llm_calls: 0,
     price_breakdown: null,
     transaction_ids: [],
+    created_at: new Date(),
     ...overrides,
   });
   state.usage.push({
@@ -272,6 +295,7 @@ function resetState() {
   state.billings.clear();
   state.usage = [];
   state.transactions = [];
+  state.versions.clear();
   state.locks.clear();
   state.trace = [];
   txSeq = 0;
@@ -1047,5 +1071,322 @@ describe("snabbkampanjens plats för en version som vårt fel bröt", () => {
     expect(state.billings.get("whole")).toMatchObject({ campaign_entitlement_id: null, campaign_phase: null });
     expect(state.billings.get("whole")?.price_breakdown).not.toHaveProperty("quickBuilderInterruptedByOurFault");
     expect(state.transactions).toEqual([]);
+  });
+});
+
+// D04 (beslutsdokument 05, 2026-12-12; granskarens beslut på Jakobs
+// uttryckliga delegation, antaget av Jakob samma dag): en version som den
+// obligatoriska kvalitetsgrinden slutligt underkänner kostar 0 credits och tar
+// ingen gratisversion. Leverantörskostnaden står kvar som vår egen kostnad.
+describe("D04: en version som kvalitetsgrinden slutligt underkänner", () => {
+  const REJECTED = billing.QUALITY_GATE_REJECTED_UNBILLED_STATUS;
+  /** The verification owner's settlement after its run ended in a final stop. */
+  const settleFinal = (versionId: string) =>
+    billing.settleGenerationBilling({ chatId: CHAT, versionId, userId: USER, isTest: false, qualityGateFinalStop: true });
+  const gateRow = (versionId: string, verification_state: string, release_state = "draft") =>
+    state.versions.set(versionId, { id: versionId, chat_id: CHAT, verification_state, release_state });
+  const refunds = () => state.transactions.filter((row) => row.type === "generation_usage_refund");
+  const providerCost = calculateCustomerCharge({ providerCostMicroUsd: COST_MICRO_USD, ...PRICING });
+  const hoursAgo = (hours: number) => new Date(Date.now() - hours * 60 * 60 * 1000);
+
+  it("ger tillbaka det som debiterades medan kontrollen pågick, och vår kostnad står kvar i usage och på markören", async () => {
+    seedUser({ diamonds: 100, free_generation_available: false });
+    seedVersion("v1");
+    gateRow("v1", "verifying");
+    // Finalize settles while the check is still running: charged as today.
+    expect(await settle("v1")).toMatchObject({ status: "charged", creditsCharged: EXPECTED_CHARGE });
+    const usageBefore = structuredClone(state.usage);
+
+    gateRow("v1", "failed");
+    expect(await settleFinal("v1")).toMatchObject({
+      status: REJECTED,
+      creditsCharged: 0,
+      creditsAddedThisRun: 0,
+      creditsRefundedThisRun: EXPECTED_CHARGE,
+      balanceAfter: 100,
+      providerCostMicroUsd: COST_MICRO_USD,
+      freeGenerationApplied: false,
+    });
+    expect(user()).toMatchObject({ diamonds: 100, free_generation_available: false });
+    expect(state.billings.get("v1")).toMatchObject({
+      credits_charged: 0,
+      provider_cost_microusd: COST_MICRO_USD,
+      provider_cost_ore: providerCost.providerCostOre,
+      free_generation_applied: false,
+      price_breakdown: expect.objectContaining({ qualityGateRejected: true }),
+    });
+    expect(state.transactions).toEqual([
+      expect.objectContaining({ type: "generation_usage", amount: -EXPECTED_CHARGE }),
+      expect.objectContaining({ type: "generation_usage_refund", amount: EXPECTED_CHARGE, balance_after: 100 }),
+    ]);
+    // The provider cost is journalled once, in llm_usage; settlement never writes it.
+    expect(state.usage).toEqual(usageBefore);
+  });
+
+  it("släpper exakt en gång när utslaget kommer två gånger samtidigt och när versionen avräknas igen", async () => {
+    seedUser({ diamonds: 100, free_generation_available: false });
+    seedVersion("v1");
+    await settle("v1");
+    gateRow("v1", "failed");
+
+    await Promise.all([settleFinal("v1"), settleFinal("v1")]);
+    await settleFinal("v1");
+    // Later settlements without the final stop: late usage, reconciliation.
+    await settle("v1");
+    await billing.settleExistingGenerationBillingIfPresent({ chatId: CHAT, versionId: "v1", userId: USER });
+
+    expect(refunds()).toHaveLength(1);
+    expect(state.transactions).toHaveLength(2);
+    expect(user()).toMatchObject({ diamonds: 100 });
+    expect(state.billings.get("v1")).toMatchObject({ status: REJECTED, credits_charged: 0 });
+  });
+
+  it("ger tillbaka gratisversionen och öppnar flaggan igen när den stängdes av versionen", async () => {
+    seedUser({ diamonds: 0 });
+    for (const id of ["v1", "v2", "v3"]) seedVersion(id);
+    for (const id of ["v1", "v2", "v3"]) await settle(id);
+    expect(user()).toMatchObject({ free_generation_available: false, free_generation_claimed_version_id: "v3" });
+
+    gateRow("v3", "failed");
+    expect(await settleFinal("v3")).toMatchObject({
+      status: REJECTED, creditsCharged: 0, balanceAfter: 0, freeGenerationApplied: false,
+    });
+    expect(user()).toMatchObject({ diamonds: 0, free_generation_available: true });
+    expect(await remaining()).toBe(1);
+    expect(state.transactions).toEqual([]);
+
+    // The next finished version takes the third free version.
+    seedVersion("v4");
+    expect(await settle("v4")).toMatchObject({ status: "free_generation", freeGenerationApplied: true });
+    expect(user()).toMatchObject({ free_generation_available: false, free_generation_claimed_version_id: "v4" });
+    expect(freeRows().map((row) => row.version_id).sort()).toEqual(["v1", "v2", "v4"]);
+  });
+
+  it("öppnar flaggan också när en tidigare version underkänns efter att en senare tog sista platsen", async () => {
+    seedUser({ diamonds: 0 });
+    for (const id of ["v1", "v2", "v3"]) seedVersion(id);
+    for (const id of ["v1", "v2", "v3"]) await settle(id);
+
+    gateRow("v2", "failed");
+    expect(await settleFinal("v2")).toMatchObject({ status: REJECTED, freeGenerationApplied: false });
+    expect(user()).toMatchObject({ free_generation_available: true });
+    expect(await remaining()).toBe(1);
+  });
+
+  it.each(["pending", "verifying", "repairing", "repair_available", "superseded"])(
+    "debiterar som i dag när raden är %s, också med ett slutligt stopp (avstängd grind, ej konfigurerad, pågående)",
+    async (verificationState) => {
+      seedUser({ diamonds: 100, free_generation_available: false });
+      seedVersion("v1");
+      gateRow("v1", verificationState);
+      expect(await settleFinal("v1")).toMatchObject({ status: "charged", creditsCharged: EXPECTED_CHARGE });
+      expect(state.billings.get("v1")?.price_breakdown).not.toHaveProperty("qualityGateRejected");
+      expect(refunds()).toEqual([]);
+    },
+  );
+
+  it("debiterar som i dag när versionsraden saknas", async () => {
+    seedUser({ diamonds: 100, free_generation_available: false });
+    seedVersion("v1");
+    expect(await settleFinal("v1")).toMatchObject({ status: "charged", creditsCharged: EXPECTED_CHARGE });
+  });
+
+  it("debiterar som i dag när raden är failed men ingen ägare av verifieringen gav ett slutligt stopp", async () => {
+    seedUser({ diamonds: 100, free_generation_available: false });
+    seedVersion("v1");
+    gateRow("v1", "failed");
+    expect(await settle("v1")).toMatchObject({ status: "charged", creditsCharged: EXPECTED_CHARGE });
+    expect(
+      await billing.settleExistingGenerationBillingIfPresent({ chatId: CHAT, versionId: "v1", userId: USER }),
+    ).toMatchObject({ status: "charged", creditsCharged: EXPECTED_CHARGE });
+    expect(state.billings.get("v1")?.price_breakdown).not.toHaveProperty("qualityGateRejected");
+  });
+
+  it("debiterar en godkänd version som i dag och undantar den aldrig senare", async () => {
+    seedUser({ diamonds: 100, free_generation_available: false });
+    seedVersion("v1");
+    gateRow("v1", "passed", "promoted");
+    expect(await settleFinal("v1")).toMatchObject({ status: "charged", creditsCharged: EXPECTED_CHARGE });
+    expect(state.billings.get("v1")?.price_breakdown).toMatchObject({ qualityGateApproved: true });
+
+    // A later run on the delivered version ends red: it stays charged.
+    gateRow("v1", "failed");
+    expect(await settleFinal("v1")).toMatchObject({
+      status: "charged", creditsCharged: EXPECTED_CHARGE, creditsRefundedThisRun: 0,
+    });
+    expect(state.transactions).toHaveLength(1);
+  });
+
+  it("låter undantaget falla när en reparation senare godkänns: versionen debiteras som en godkänd", async () => {
+    seedUser({ diamonds: 100, free_generation_available: false });
+    seedVersion("v1");
+    await settle("v1");
+    gateRow("v1", "failed");
+    await settleFinal("v1");
+    expect(user()).toMatchObject({ diamonds: 100 });
+
+    // The accepted repair approves the version (`accept-repair`).
+    gateRow("v1", "passed", "promoted");
+    await billing.settleGenerationBillingAfterVerification({ chatId: CHAT, versionId: "v1", userId: USER, ordinaryOnly: true });
+
+    expect(state.billings.get("v1")).toMatchObject({
+      status: "charged",
+      credits_charged: EXPECTED_CHARGE,
+      price_breakdown: expect.objectContaining({ qualityGateApproved: true }),
+    });
+    expect(state.billings.get("v1")?.price_breakdown).not.toHaveProperty("qualityGateRejected");
+    expect(user()).toMatchObject({ diamonds: 100 - EXPECTED_CHARGE });
+  });
+
+  it("håller de gratis reparationerna gratis när den underkända versionen sedan godkänns", async () => {
+    seedUser({ diamonds: 100, free_generation_available: false });
+    seedVersion("v1");
+    gateRow("v1", "failed");
+    await settleFinal("v1");
+    for (const claimKey of ["r1", "r2"]) {
+      expect(await billing.bookStreamInterruptionRepair({ versionId: "v1", chatId: CHAT, claimKey })).toBe("free");
+      state.usage.push({
+        ...state.usage.find((row) => row.version_id === "v1")!,
+        id: `usage_repair_${claimKey}`,
+        phase: "repair",
+        meta: { claimKey },
+      });
+    }
+
+    // The second free repair passes the gate: only the original build is charged.
+    gateRow("v1", "passed", "promoted");
+    expect(await settle("v1")).toMatchObject({
+      status: "charged", creditsCharged: EXPECTED_CHARGE, providerCostMicroUsd: 3 * COST_MICRO_USD,
+    });
+    expect(state.billings.get("v1")?.price_breakdown).toMatchObject({
+      qualityGateApproved: true,
+      streamInterruptionRepairs: { free: ["r1", "r2"], paid: [] },
+    });
+    // Settling again keeps the free repairs out.
+    expect(await settle("v1")).toMatchObject({ creditsCharged: EXPECTED_CHARGE, creditsAddedThisRun: 0 });
+    expect(user()).toMatchObject({ diamonds: 100 - EXPECTED_CHARGE });
+  });
+
+  it("tar en ledig gratisversion när en underkänd version senare godkänns", async () => {
+    seedUser({ diamonds: 0 });
+    seedVersion("v1");
+    await settle("v1");
+    gateRow("v1", "failed");
+    await settleFinal("v1");
+    expect(await remaining()).toBe(3);
+
+    gateRow("v1", "passed", "promoted");
+    expect(await settle("v1")).toMatchObject({ status: "free_generation", freeGenerationApplied: true });
+    expect(await remaining()).toBe(2);
+    expect(state.transactions).toEqual([]);
+  });
+
+  it("undantar högst tre underkända versioner per konto och dygn, också när de avräknas samtidigt", async () => {
+    expect(billing.QUALITY_GATE_REJECTION_WAIVERS_PER_DAY).toBe(3);
+    seedUser({ diamonds: 100, free_generation_available: false });
+    const ids = ["r1", "r2", "r3", "r4"];
+    for (const id of ids) {
+      seedVersion(id);
+      gateRow(id, "failed");
+    }
+
+    const results = await Promise.all(ids.map((id) => settleFinal(id)));
+
+    expect(results.filter((result) => result.status === REJECTED)).toHaveLength(3);
+    expect(results.filter((result) => result.status === "charged")).toEqual([
+      expect.objectContaining({ creditsCharged: EXPECTED_CHARGE }),
+    ]);
+    expect(user()).toMatchObject({ diamonds: 100 - EXPECTED_CHARGE });
+  });
+
+  it("räknar bara undantag från det senaste dygnet och undantar ingen markör äldre än ett dygn", async () => {
+    seedUser({ diamonds: 100, free_generation_available: false });
+    for (const id of ["old1", "old2", "old3"]) {
+      seedVersion(id, { created_at: hoursAgo(25), price_breakdown: { qualityGateRejected: true } });
+    }
+    seedVersion("fresh");
+    gateRow("fresh", "failed");
+    expect(await settleFinal("fresh")).toMatchObject({ status: REJECTED, creditsCharged: 0 });
+
+    seedVersion("stale", { created_at: hoursAgo(25) });
+    gateRow("stale", "failed");
+    expect(await settleFinal("stale")).toMatchObject({ status: "charged", creditsCharged: EXPECTED_CHARGE });
+  });
+
+  it("lämnar kampanjens markörer, testkonton och en version som vårt fel bröt som förut", async () => {
+    seedUser({ diamonds: 0 });
+    // Quick builder slot: the campaign decides; no rejection waiver.
+    seedVersion("quick", { free_generation_eligible: false, campaign_entitlement_id: "entitlement-1", campaign_phase: "quick_followup_1" });
+    gateRow("quick", "failed");
+    quickSlot.mockResolvedValue({ phase: null, outcome: "unapproved" });
+    expect(await settleFinal("quick")).toMatchObject({ status: "campaign_verification_unapproved", creditsCharged: 0 });
+    expect(state.billings.get("quick")?.price_breakdown).not.toHaveProperty("qualityGateRejected");
+
+    // Classic campaign marker: settled exactly as without the final stop.
+    seedUser({ diamonds: 100, free_generation_available: false });
+    seedVersion("classic", { free_generation_eligible: false, campaign_entitlement_id: "entitlement-2", campaign_phase: "initial" });
+    gateRow("classic", "failed");
+    expect(await settleFinal("classic")).toMatchObject({ status: "charged", creditsCharged: EXPECTED_CHARGE });
+    expect(state.billings.get("classic")?.price_breakdown).not.toHaveProperty("qualityGateRejected");
+
+    // Test account.
+    seedVersion("test");
+    gateRow("test", "failed");
+    expect(
+      await billing.settleGenerationBilling({ chatId: CHAT, versionId: "test", userId: USER, isTest: true, qualityGateFinalStop: true }),
+    ).toMatchObject({ status: "test", creditsCharged: 0 });
+    expect(state.billings.get("test")?.price_breakdown).not.toHaveProperty("qualityGateRejected");
+
+    // Stream waiver: keeps its own status.
+    seedVersion("recovered", { free_generation_eligible: false, price_breakdown: { streamInterruptionWaived: true } });
+    gateRow("recovered", "failed");
+    expect(await settleFinal("recovered")).toMatchObject({ status: billing.STREAM_INTERRUPTED_UNBILLED_STATUS });
+    expect(state.billings.get("recovered")?.price_breakdown).not.toHaveProperty("qualityGateRejected");
+  });
+
+  it("ger två gratis reparationer och debiterar en tredje betald på dess egen usage", async () => {
+    seedUser({ diamonds: 100, free_generation_available: false });
+    seedVersion("v1");
+    gateRow("v1", "failed");
+    await settleFinal("v1");
+    const book = (claimKey: string, acceptPaid?: boolean) =>
+      billing.bookStreamInterruptionRepair({ versionId: "v1", chatId: CHAT, claimKey, ...(acceptPaid && { acceptPaid }) });
+
+    expect(await book("r1")).toBe("free");
+    expect(await book("r2")).toBe("free");
+    expect(await book("r3")).toBe("cap_reached");
+    expect(await book("r3", true)).toBe("paid");
+    for (const claimKey of ["r1", "r2", "r3"]) {
+      state.usage.push({
+        ...state.usage.find((row) => row.version_id === "v1")!,
+        id: `usage_repair_${claimKey}`,
+        phase: "repair",
+        meta: { claimKey },
+      });
+    }
+
+    // The repairs failed too: the version stays rejected, the paid one is charged.
+    expect(await settleFinal("v1")).toMatchObject({
+      status: "charged", creditsCharged: EXPECTED_CHARGE, providerCostMicroUsd: 4 * COST_MICRO_USD,
+    });
+    expect(state.billings.get("v1")?.price_breakdown).toMatchObject({
+      qualityGateRejected: true,
+      streamInterruptionRepairs: { free: ["r1", "r2"], paid: ["r3"] },
+    });
+  });
+
+  it("efter verifieringen: en vanlig markör avräknas, en klassisk kampanjmarkör lämnas orörd", async () => {
+    seedUser({ diamonds: 100, free_generation_available: false });
+    seedVersion("v1");
+    await settle("v1");
+    gateRow("v1", "failed");
+    await billing.settleGenerationBillingAfterVerification({
+      chatId: CHAT, versionId: "v1", userId: USER, qualityGateFinalStop: true,
+    });
+    expect(state.billings.get("v1")).toMatchObject({ status: REJECTED, credits_charged: 0 });
+
+    seedVersion("classic", { free_generation_eligible: false, campaign_entitlement_id: "entitlement-2", campaign_phase: "initial" });
+    await billing.settleGenerationBillingAfterVerification({ chatId: CHAT, versionId: "classic", userId: USER });
+    expect(state.billings.get("classic")).toMatchObject({ status: "pending", credits_charged: 0 });
   });
 });

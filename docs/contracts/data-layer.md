@@ -195,8 +195,22 @@ versionen till 0 credits. Status blir `stream_interrupted_unbilled` när priset
 är komplett; annars står den diagnostiska statusen kvar, fortfarande på 0
 credits, så avstämningen körs. `provider_cost_*` och `billable_ore` står kvar.
 
+`generation_billings.price_breakdown.qualityGateRejected = true` markerar en
+vanlig version som den obligatoriska kvalitetsgrinden slutligt underkänt (D04):
+verifieringens ägare gav ett slutligt stopp (`qualityGateFinalStop`) och
+`engine_versions.verification_state` var `failed` när settlement läste raden.
+Settlement avräknar den till 0 credits under markörens radlås, sätter
+`free_generation_applied = false` och status `quality_gate_rejected_unbilled`
+när priset är komplett; `provider_cost_*` står kvar. Flaggan faller när en
+senare settlement ser raden `promoted` eller `passed`, och då skrivs
+`qualityGateApproved = true`, som spärrar ett senare undantag på samma markör.
+Bokningslistan nedan står kvar, och usage för nycklarna i `free` räknas då inte
+med i debiteringen.
+Högst tre markörer per konto med flaggan skapade det senaste dygnet; gränserna
+står i [LLM-pipelinen](../architecture/llm-pipeline.md#fel-avbrott-och-debitering-per-händelse).
+
 `generation_billings.price_breakdown.streamInterruptionRepairs = { free, paid }`
-finns bara på en markör med flaggan ovan och listar reparationernas
+finns bara på en markör med någon av flaggorna ovan och listar reparationernas
 requestnycklar (`llm_usage.meta.claimKey`), vem som än startade dem: den
 manuella reparationsrutten och autofix-strömmen (Fixa-knappen, Alinas
 `request_repair`, automatisk autofix) bokar på samma lista.

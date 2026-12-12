@@ -15,6 +15,7 @@ import {
   establishGenerationBilling,
   getGenerationBillingMarkerPolicy,
   isGenerationBillingMarkerFreeForRepair,
+  isRepairBookedOnWaivedVersion,
   releaseStreamInterruptionRepair,
   STREAM_INTERRUPTION_REPAIR_CAP_SV,
 } from "@/lib/db/services/generation-billing";
@@ -337,9 +338,9 @@ async function handlePOST(req: Request, ctx: { params: Promise<{ chatId: string 
       // gets two free repairs, counted with the autofix stream's repairs of
       // the same version. One booking under the marker's lock answers free
       // or paid, and that answer is used. Any other free marker stays free.
+      // D04: a version the quality gate finally rejected is booked the same way.
       const booked =
-        billingMarker?.streamInterruptionWaived === true &&
-        !isGenerationBillingMarkerFreeForRepair({ ...billingMarker, streamInterruptionWaived: false })
+        billingMarker && isRepairBookedOnWaivedVersion(billingMarker)
           ? await bookStreamInterruptionRepair({
               versionId: internalVersionId,
               chatId,
@@ -352,7 +353,9 @@ async function handlePOST(req: Request, ctx: { params: Promise<{ chatId: string 
       const repairBooking = booked === "free" || booked === "paid" ? booked : null;
       if (repairBooking && claimKey) bookedRepair = { claimKey, paid: repairBooking === "paid" };
       if (repairBooking === "paid") repairCapNotice = STREAM_INTERRUPTION_REPAIR_CAP_SV;
-      const freeRepair = repairBooking === null ? markerIsFree : repairBooking === "free";
+      // A booking that found no waiver (a rejection lifted by an approval in
+      // the meantime) leaves the repair an ordinary paid one.
+      const freeRepair = repairBooking === null ? markerIsFree && booked !== "not_waived" : repairBooking === "free";
       if (!billingMarker || !freeRepair) {
         const creditCheck = await prepareCredits(
           req,

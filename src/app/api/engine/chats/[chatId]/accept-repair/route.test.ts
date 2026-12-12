@@ -5,6 +5,11 @@ const acceptRepair = vi.hoisted(() => vi.fn());
 const getLatestVersion = vi.hoisted(() => vi.fn());
 const hasActiveVersionLease = vi.hoisted(() => vi.fn());
 const createEngineVersionErrorLogs = vi.hoisted(() => vi.fn());
+const settleGenerationBillingAfterVerification = vi.hoisted(() => vi.fn());
+
+vi.mock("@/lib/db/services/generation-billing", () => ({
+  settleGenerationBillingAfterVerification,
+}));
 
 vi.mock("@/lib/tenant", () => ({
   getEngineVersionForChatByIdForRequest,
@@ -160,6 +165,49 @@ describe("POST /accept-repair — lease fail-closed (L4)", () => {
     expect(body.code).toBe("version_busy");
     expect(res.headers.get("Retry-After")).toBeNull();
     expect(acceptRepair).not.toHaveBeenCalled();
+    expect(settleGenerationBillingAfterVerification).not.toHaveBeenCalled();
+  });
+});
+
+// D04: an accepted repair approves the version, so the settlement lifts a
+// waiver for a final quality-gate rejection right away.
+describe("POST /accept-repair settles the approved version", () => {
+  const send = () => POST(req({ versionId: "ver-1" }), {
+    params: Promise.resolve({ chatId: "chat-1" }),
+  });
+  beforeEach(() => {
+    vi.clearAllMocks();
+    resetChatGenerationLocksForTests();
+    getEngineVersionForChatByIdForRequest.mockResolvedValue(scoped);
+    getLatestVersion.mockResolvedValue({ id: "ver-1" });
+    hasActiveVersionLease.mockResolvedValue(false);
+    createEngineVersionErrorLogs.mockResolvedValue(undefined);
+    acceptRepair.mockResolvedValue({
+      id: "ver-1", preview_url: null, release_state: "promoted", verification_state: "passed",
+      verification_summary: null, promoted_at: null,
+    });
+  });
+  afterEach(() => resetChatGenerationLocksForTests());
+
+  it("settles the ordinary marker of the accepted version once", async () => {
+    expect((await send()).status).toBe(200);
+    expect(settleGenerationBillingAfterVerification).toHaveBeenCalledOnce();
+    expect(settleGenerationBillingAfterVerification).toHaveBeenCalledWith({
+      chatId: "chat-1", versionId: "ver-1", ordinaryOnly: true,
+    });
+  });
+
+  it("still answers the accepted repair when the settlement fails", async () => {
+    settleGenerationBillingAfterVerification.mockRejectedValueOnce(new Error("db down"));
+    const res = await send();
+    expect(res.status).toBe(200);
+    expect(await res.json()).toMatchObject({ success: true, versionId: "ver-1" });
+  });
+
+  it("settles nothing when no repair was pending", async () => {
+    acceptRepair.mockResolvedValue(null);
+    expect((await send()).status).toBe(409);
+    expect(settleGenerationBillingAfterVerification).not.toHaveBeenCalled();
   });
 });
 

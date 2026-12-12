@@ -10,12 +10,16 @@ const {
   billedOreTowardAdminRevenue,
   buildGenerationQuote,
   isGenerationBillingMarkerFreeForRepair,
+  isRepairBookedOnWaivedVersion,
   mapGenerationBillingUserSummary,
+  QUALITY_GATE_REJECTED_UNBILLED_STATUS,
+  readQualityGateRejected,
   readStreamInterruptionRepairs,
   readStreamInterruptionWaived,
   readWrittenOffCredits,
   resolveGenerationChargeDecision,
   resolveSettlementBalanceChange,
+  resolveVersionGateState,
   STREAM_INTERRUPTED_UNBILLED_STATUS,
   STREAM_INTERRUPTION_FREE_REPAIRS,
   STREAM_INTERRUPTION_REPAIR_CAP_SV,
@@ -629,6 +633,85 @@ describe("resolveGenerationChargeDecision", () => {
       });
     });
   });
+
+  // D04: a version the mandatory quality gate finally rejected costs 0 and
+  // consumes none of the account's free versions.
+  describe("with a final quality-gate rejection", () => {
+    const rejected = { ...complete, qualityGateRejected: true };
+
+    it.each([
+      ["has a free version left", {}],
+      ["has no free version left", { freeGenerationAvailable: false }],
+    ])("charges nothing and takes no free version when the account %s", (_label, account) => {
+      expect(resolveGenerationChargeDecision({ ...rejected, ...account })).toEqual({
+        desiredCredits: 0,
+        status: QUALITY_GATE_REJECTED_UNBILLED_STATUS,
+        freeGenerationApplied: false,
+        shouldClaimFreeGeneration: false,
+        freeGenerationExhausted: false,
+        campaignFreeApplied: false,
+        shouldClaimCampaignFree: false,
+      });
+    });
+
+    it("gives back the free version the version took at finalize, and refunds what it was charged", () => {
+      expect(
+        resolveGenerationChargeDecision({ ...rejected, existingFreeGenerationApplied: true }),
+      ).toMatchObject({ desiredCredits: 0, freeGenerationApplied: false, shouldClaimFreeGeneration: false });
+      expect(
+        resolveGenerationChargeDecision({ ...rejected, freeGenerationAvailable: false, lockedCredits: 7 }),
+      ).toMatchObject({ desiredCredits: 0, status: QUALITY_GATE_REJECTED_UNBILLED_STATUS });
+    });
+
+    it("charges only paid repairs past the free ones, on their own usage", () => {
+      expect(
+        resolveGenerationChargeDecision({
+          ...rejected,
+          streamInterruptionPaidRepairs: { hasCompletePrice: true, hasEstimatedPrice: false, calculatedCredits: 3 },
+        }),
+      ).toMatchObject({ desiredCredits: 3, status: "charged", freeGenerationApplied: false });
+    });
+
+    it("keeps the stream waiver's own status when both apply", () => {
+      expect(
+        resolveGenerationChargeDecision({ ...rejected, streamInterruptionWaived: true }),
+      ).toMatchObject({ desiredCredits: 0, status: STREAM_INTERRUPTED_UNBILLED_STATUS });
+    });
+
+    it("leaves test accounts and the campaign slot exactly as before", () => {
+      expect(resolveGenerationChargeDecision({ ...rejected, ownerIsTest: true })).toMatchObject({ status: "test" });
+      expect(
+        resolveGenerationChargeDecision({ ...rejected, campaignFreeEligible: true }),
+      ).toMatchObject({ status: "campaign_free_generation", shouldClaimCampaignFree: true });
+    });
+  });
+});
+
+describe("resolveVersionGateState (D04)", () => {
+  it.each([
+    [{ verificationState: "passed", releaseState: "promoted" }, "approved"],
+    [{ verificationState: "passed", releaseState: "draft" }, "approved"],
+    // An advisory warning promotes; a promoted row stays approved.
+    [{ verificationState: "failed", releaseState: "promoted" }, "approved"],
+    [{ verificationState: "failed", releaseState: "draft" }, "failed"],
+    // A gate switched off, unavailable or not configured leaves the row pending.
+    [{ verificationState: "pending", releaseState: "draft" }, "open"],
+    [{ verificationState: "verifying", releaseState: "draft" }, "open"],
+    [{ verificationState: "repairing", releaseState: "draft" }, "open"],
+    [{ verificationState: "repair_available", releaseState: "draft" }, "open"],
+    [{ verificationState: "superseded", releaseState: "draft" }, "open"],
+  ] as const)("reads %o as %s", (row, state) => {
+    expect(resolveVersionGateState(row)).toBe(state);
+  });
+});
+
+describe("readQualityGateRejected", () => {
+  it("reads only an explicit true flag on the marker's price breakdown", () => {
+    expect(readQualityGateRejected({ qualityGateRejected: true, calls: [] })).toBe(true);
+    expect(readQualityGateRejected({ qualityGateRejected: "true" })).toBe(false);
+    expect(readQualityGateRejected({ streamInterruptionWaived: true })).toBe(false);
+    expect(readQualityGateRejected(null)).toBe(false);
+  });
 });
 
 describe("readStreamInterruptionWaived", () => {
@@ -719,6 +802,34 @@ describe("isGenerationBillingMarkerFreeForRepair", () => {
         streamInterruptionWaived: true,
       }),
     ).toBe(true);
+  });
+
+  it("treats a version the quality gate finally rejected as free, like the stream waiver (D04)", () => {
+    expect(isGenerationBillingMarkerFreeForRepair({ ...paid, qualityGateRejected: true })).toBe(true);
+  });
+});
+
+describe("isRepairBookedOnWaivedVersion (D04)", () => {
+  const paid = {
+    freeGenerationEligible: true,
+    freeGenerationApplied: false,
+    campaignFreeApplied: false,
+    campaignEntitlementId: null,
+    campaignPhase: null,
+  };
+
+  it("books repairs on a waived version, whichever waiver it has", () => {
+    expect(isRepairBookedOnWaivedVersion({ ...paid, streamInterruptionWaived: true })).toBe(true);
+    expect(isRepairBookedOnWaivedVersion({ ...paid, qualityGateRejected: true })).toBe(true);
+  });
+
+  it("books nothing on an ordinary marker or one free for another reason", () => {
+    expect(isRepairBookedOnWaivedVersion(paid)).toBe(false);
+    expect(isRepairBookedOnWaivedVersion({ ...paid, qualityGateRejected: true, freeGenerationApplied: true })).toBe(false);
+    expect(isRepairBookedOnWaivedVersion({ ...paid, qualityGateRejected: true, quickVerificationAttempt: true })).toBe(false);
+    expect(
+      isRepairBookedOnWaivedVersion({ ...paid, qualityGateRejected: true, campaignEntitlementId: "c", campaignPhase: "initial" }),
+    ).toBe(false);
   });
 });
 

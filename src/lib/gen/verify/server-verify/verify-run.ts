@@ -509,7 +509,9 @@ export async function runVersionPostchecks(input: VersionPostchecksInput): Promi
         return outcome;
       } finally {
         await flushPendingUsageWrites();
-        if (target.hasBilling && !target.quickCampaign) await settleExistingGenerationBillingIfPresent({ chatId: input.chatId, versionId: input.versionId, userId: target.userId }).catch(error => {
+        // D04: a final stop lets settlement waive a version whose row ended `failed`.
+        if (target.hasBilling && !target.quickCampaign) await settleExistingGenerationBillingIfPresent({ chatId: input.chatId, versionId: input.versionId, userId: target.userId,
+          ...(quickVerification.terminalRevision !== undefined && { qualityGateFinalStop: true }) }).catch(error => {
           warnLog("engine", "Postchecks billing settlement deferred", { error: String(error) });
         });
       }

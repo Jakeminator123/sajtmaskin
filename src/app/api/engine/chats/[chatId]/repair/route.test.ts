@@ -845,6 +845,56 @@ describe("POST repair — lease before snapshot (Codex P2)", () => {
       expect(appendGenerationBillingClaimKey).toHaveBeenCalledOnce();
     });
   });
+
+  // D04: a version the quality gate finally rejected costs 0 and books its
+  // repairs like a version waived after our fault: two free, then paid ones.
+  describe("on a version the quality gate finally rejected", () => {
+    const REJECTED_MARKER = { ...WAIVED_MARKER, streamInterruptionWaived: undefined, qualityGateRejected: true };
+    const post = (body: Record<string, unknown> = {}) =>
+      POST(req({ versionId: "ver-1", repairContext: {}, ...body }), { params: Promise.resolve({ chatId: "chat-1" }) });
+
+    beforeEach(() => {
+      getGenerationBillingMarkerPolicy.mockResolvedValue(REJECTED_MARKER);
+      getVersionFilesSnapshot.mockResolvedValue({ files: [], filesJson: "[]" });
+    });
+
+    it("books one of the two free repairs instead of the credit gate", async () => {
+      expect((await post()).status).toBe(404);
+      expect(bookStreamInterruptionRepair).toHaveBeenCalledExactlyOnceWith({
+        versionId: "ver-1", chatId: "chat-1", claimKey: expect.any(String), acceptPaid: false,
+      });
+      expect(prepareCredits).not.toHaveBeenCalled();
+    });
+
+    it("refuses the third repair before any work until the caller agrees to pay", async () => {
+      bookStreamInterruptionRepair.mockResolvedValueOnce("cap_reached");
+
+      const res = await post();
+
+      expect(res.status).toBe(409);
+      expect(await res.json()).toMatchObject({ code: "repair_cap_reached", paidRepairOffer: true });
+      expect(prepareCredits).not.toHaveBeenCalled();
+      expect(acquireVersionLease).not.toHaveBeenCalled();
+    });
+
+    it("runs the repair as an ordinary paid one when the booking finds the waiver lifted", async () => {
+      bookStreamInterruptionRepair.mockResolvedValueOnce("not_waived");
+
+      expect((await post()).status).toBe(404);
+      expect(prepareCredits).toHaveBeenCalledWith(
+        expect.any(Request), "prompt.refine", expect.any(Object), { allowFreeGeneration: false });
+      expect(appendGenerationBillingClaimKey).toHaveBeenCalledOnce();
+    });
+
+    it("leaves a rejected marker that is free for another reason without a booking", async () => {
+      getGenerationBillingMarkerPolicy.mockResolvedValue({ ...REJECTED_MARKER, campaignFreeApplied: true });
+
+      await post();
+
+      expect(bookStreamInterruptionRepair).not.toHaveBeenCalled();
+      expect(prepareCredits).not.toHaveBeenCalled();
+    });
+  });
 });
 
 describe("POST repair — stale-base no-op must not fail the user's newer edit (#260 P2)", () => {

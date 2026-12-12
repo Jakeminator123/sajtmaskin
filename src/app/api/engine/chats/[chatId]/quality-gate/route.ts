@@ -99,12 +99,14 @@ async function handlePOST(req: Request, ctx: { params: Promise<{ chatId: string 
       const outcome = await runVersionQualityGateUnderLease({ chatId, versionId: internalVersionId,
         holderRunId: lease.runId, snapshot, gate });
       try {
-        const { settleQuickBuilderBillingAfterVerification } = await import("@/lib/db/services/generation-billing");
-        await settleQuickBuilderBillingAfterVerification({ chatId, versionId: internalVersionId, userId: usageOwnerId,
+        const { settleGenerationBillingAfterVerification } = await import("@/lib/db/services/generation-billing");
+        await settleGenerationBillingAfterVerification({ chatId, versionId: internalVersionId, userId: usageOwnerId,
           quickVerificationTerminal: ["failed", "promotion_blocked", "superseded"].includes(outcome.kind),
-          quickVerificationRevision: snapshot.filesRevision });
+          quickVerificationRevision: snapshot.filesRevision,
+          // D04: the gate's final verdict, settled while this route still holds the lease.
+          ...(["failed", "promotion_blocked"].includes(outcome.kind) && { qualityGateFinalStop: true }) });
       } catch (error) {
-        console.warn("[quality-gate] Quick builder billing settlement deferred:", error instanceof Error ? error.message : String(error));
+        console.warn("[quality-gate] Billing settlement deferred:", error instanceof Error ? error.message : String(error));
       }
       const http = qualityGateHttpResponse(outcome);
       return NextResponse.json(http.body, { status: http.status });

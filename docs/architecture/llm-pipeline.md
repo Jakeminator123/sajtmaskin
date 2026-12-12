@@ -409,7 +409,9 @@ med status `stream_interrupted_unbilled` när priset är komplett;
 leverantörskostnaden står kvar på raden. Högst två reparationer av en sådan
 version är gratis, vem som än startar dem; den tredje och följande körs bara
 när kunden valt att betala, och går då genom startkravet och debiteras på sin
-egen usage (tabellen nedan). Avbryt, en klient som lämnar ett
+egen usage (tabellen nedan). En version som den obligatoriska kvalitetsgrinden
+slutligt underkänner tar heller ingen plats och kostar 0 credits (D04, se
+«Slutligt underkänd» nedan). Avbryt, en klient som lämnar ett
 bygge som inte körs klart, ett avklippt svar och ett okänt fel debiterar den
 återställda versionen som förut. Ett bygge som fortsätter utan klienten och
 där vårt fel sedan bryter strömmen omfattas av undantaget. Ett 402-svar i byggaren öppnar modalen med «Köp credits»
@@ -438,7 +440,11 @@ Att en gratis reparation alltid kostar 0 och att vårt fel inte förbrukar
 kundens kampanjförsök är granskarbeslut 2026-12-12 på Jakobs uttryckliga
 delegation, antagna av Jakob samma dag. Att taket gäller alla ingångar, att
 den tredje reparationen kräver kundens val och när en gratisbokning lämnas
-tillbaka är samordnarens beslut; genomförandet är agentens.
+tillbaka är samordnarens beslut; genomförandet är agentens. Att en version som
+den obligatoriska kvalitetsgrinden slutligt underkänner kostar 0 och inte
+förbrukar någon gratisversion är D04 (beslutsdokument 05, 2026-12-12,
+granskarens beslut på Jakobs uttryckliga delegation, antaget av Jakob samma
+dag); gränserna i stycket «Slutligt underkänd» är agentens genomförande.
 
 | Händelse | Credits | Gratisplats | Räknat kampanjförsök | Reparation |
 | --- | --- | --- | --- | --- |
@@ -446,6 +452,10 @@ tillbaka är samordnarens beslut; genomförandet är agentens.
 | Infrastrukturfel utan version (vår databas eller vårt nätverk) | Fast pris som förut; kontots gratisläge och kampanjen drar inget | Ingen | Nej: raden dras av | Ingen version |
 | Ofullständig leverantörsström utan version (`provider_stream_incomplete`) | Inga | Ingen | Nej: raden dras av | Ingen version |
 | Delversion efter vårt fel: återställd, eller sparad efter ofullständig ström | 0 (`stream_interrupted_unbilled`), också för sen usage | Ingen | Nej. Återställd: raden dras av. Sparad efter ofullständig ström: ingen egen rad; snabbkampanjens markör bär `quickBuilderInterruptedByOurFault`, så platsen räknas inte, varken behållen eller släppt av verifieringen | Två gratis, sedan vanliga (raderna nedan) |
+| Version som kvalitetsgrinden slutligt underkänner (D04, definitionen nedan) | 0 (`quality_gate_rejected_unbilled`), också för sen usage; det som drogs vid finalize medan kontrollen pågick går tillbaka, en gång | Ingen; en plats som togs vid finalize lämnas tillbaka | Kampanjens markörer följer sina egna regler (oförändrat) | Två gratis, sedan vanliga (samma räknare som raderna nedan) |
+| Kontrollen pågår, grinden avstängd, inte konfigurerad eller otillgänglig, rådgivande varning, ersatt av en nyare version, reparation som väntar på kundens val | Som förut | Som förut | Som förut | Versionens vanliga regel |
+| Underkänd version som senare godkänns (accepterad reparation, ny körning som går igenom) | Undantaget faller: versionen debiteras som en godkänd; gratis reparationer (1–2) räknas inte med | Tar en ledig plats som en godkänd version | Oförändrat | Versionens vanliga regel |
+| Fjärde underkännandet för samma konto inom ett dygn, eller underkänd markör äldre än ett dygn | Som förut | Som förut | Oförändrat | Versionens vanliga regel |
 | Samma delversion när kunden trycker Avbryt eller lämnar ett bygge som inte körs klart | Versionens usage som förut | Som en vanlig version | Ja, om inget fel från oss kom före avbrottet | Versionens vanliga regel |
 | Avklippt svar (längdtak, `output_truncated`) | Som förut: versionens usage, utan version fast pris | Som en vanlig version | Ja | Versionens vanliga regel |
 | Dubbla callbacks (två `done`, ny avräkning, sen usage) | En gång: `createCommitCreditsOnce` släpper bara det första anropet, och settlement är idempotent under markörens radlås | Högst en per version | En tur per kundrad | Oförändrad |
@@ -458,6 +468,83 @@ tillbaka är samordnarens beslut; genomförandet är agentens.
 
 En runda som slutar med en fråga till kunden debiteras som vanligt, även efter
 ett leverantörsfel tidigare i rundan (ägarbeslut 2026-07-30).
+
+**Slutligt underkänd (D04).** En version är slutligt underkänd när två saker
+gäller samtidigt: verifieringens ägare avslutade sin körning med ett slutligt
+stopp som inte går att försöka om, och versionsraden har
+`verification_state = 'failed'`. Ägarna är efterkontrollkedjan, som avräknar
+medan den ännu håller versionslåset
+([verify-run.ts](../../src/lib/gen/verify/server-verify/verify-run.ts),
+`runVersionPostchecks`: stoppet sätts där `quickVerification.terminalRevision`
+sätts och skickas som `qualityGateFinalStop` till avräkningen), och rutten
+[quality-gate/route.ts](../../src/app/api/engine/chats/[chatId]/quality-gate/route.ts)
+(utfallen `failed` och `promotion_blocked`). Raden blir `failed` bara där
+grinden fäller versionen (`failVersionVerification` i
+[quality-gate-run.ts](../../src/lib/gen/verify/server-verify/quality-gate-run.ts),
+`decidePromotion`). Avräkningen läser raden i
+[generation-billing.ts](../../src/lib/db/services/generation-billing.ts)
+(`resolveVersionGateState`): `promoted` eller `passed` är godkänd, `failed` är
+underkänd och allt annat är öppet. Därför räknas detta inte som underkänt: en
+grind som är avstängd (`SAJTMASKIN_DISABLE_QUALITY_GATE`; kedjans stopp
+`quality_gate_disabled` är slutligt men raden står kvar `pending`), inte
+konfigurerad eller otillgänglig (raden återställs till `pending`), en
+rådgivande varning (versionen befordras), en kontroll som pågår, ett stopp som
+går att försöka om, en reparation som väntar på kundens val
+(`repair_available`) och en version som en nyare ersatt. En sen avräkning, en
+avstämning eller en avräkning från någon annan än ägaren skapar aldrig ett
+undantag; den behåller bara ett som redan finns.
+
+Under kontrollen debiteras versionen som förut vid finalize (eller tar en
+gratisplats). Ägarens avräkning under låset reglerar sedan under markörens
+radlås: 0 credits, återbetalning av det som drogs och tillbakalämnad
+gratisplats, en gång. Stängdes `free_generation_available` av den platsen, eller
+av en senare version, öppnas flaggan igen så länge kontots övriga
+gratisversioner är färre än tre. Ett nytt utslag, sen usage och en avstämning
+ändrar inget mer. Leverantörskostnaden står kvar i `llm_usage` och på markören.
+Markören bär `qualityGateRejected`; en avräkning som sett versionen godkänd
+skriver `qualityGateApproved`, och en sådan version undantas aldrig senare.
+
+Gränserna är agentens genomförande, så att underkända versioner inte blir
+obegränsat gratis modellarbete (koden i en underkänd version går att ladda ned
+och snabbredigera):
+
+- Högst tre undantag per konto under ett rullande dygn
+  (`QUALITY_GATE_REJECTION_WAIVERS_PER_DAY`), räknade under användarens
+  radlås. Det fjärde debiteras som förut.
+- Bara en markör som är högst ett dygn gammal kan få undantaget.
+- Bara ett vanligt kontos markör: kampanjens markörer (snabbstarten och den
+  klassiska kampanjen), testkonton och en version som redan har undantaget för
+  vårt fel följer sina egna regler.
+- Undantaget faller när versionen senare godkänns, till exempel när kunden
+  accepterar en reparation (`accept-repair` avräknar direkt) eller en ny körning
+  går igenom. Versionen debiteras då som en godkänd version, också för den
+  underkända byggkörningen, och tar en ledig gratisplats som vilken godkänd
+  version som helst. Annars kunde ett dyrt bygge som underkänns lagas för
+  priset av en reparation. De gratis reparationerna förblir gratis: deras usage
+  räknas inte med (bokningslistan står kvar på markören).
+- Reparationer av en underkänd version bokas på samma räknare som undantaget
+  för vårt fel: två gratis och utan startkrav, sedan bara efter kundens val och
+  på reparationens egen usage. «En beställning som slutligt misslyckas utan
+  levererad version kostar 0» gäller alltså reparation 1–2; den tredje och
+  följande kostar som en vanlig reparation även om den misslyckas.
+
+Med saldo X och Y gratisversioner kvar får ett konto därmed högst tre
+underkända versioner per dygn utan kostnad, oavsett X och Y, och högst två
+gratis reparationer av var och en. För att starta bygget gäller startkravet som
+förut: utan saldo och utan gratisversion startar inget bygge.
+
+Kända begränsningar: en version som godkändes före den här ändringen, eller
+vars avräkning efter godkännandet misslyckades, saknar `qualityGateApproved`.
+Körs grinden om på den och fäller den (`failVersionVerification` sätter då
+raden till `failed` och `draft`), kan den få undantaget inom gränserna ovan.
+En version som vakthunden fäller utan lås
+([settle-stale-verification.ts](../../src/lib/gen/verify/settle-stale-verification.ts),
+[build-error-trigger.ts](../../src/lib/gen/verify/server-verify/build-error-trigger.ts))
+får inget undantag, eftersom ingen ägare gav ett slutligt stopp; den debiteras
+som förut. Har kunden använt de återbetalade credits innan versionen godkänns,
+kan avräkningen dra kontot till övertrasseringsgränsen och skriva av resten,
+som vid andra byggen. Avstämningen i admin utvidgas inte. SM-178 (snabbstartens
+försök när grinden är avstängd) är en annan mekanism och ändras inte här.
 
 **Taket för reparationer.** Kort: högst två gratis reparationer per version
 med undantag, alltså för den felkedja undantaget täcker (reparationerna skriver
@@ -543,7 +630,7 @@ versionen som helst, på vilken nivå som helst. Gränsen på två per version
 står kvar, och en tur som slutar utan version av annat skäl än vårt fel
 förbrukar sin plats.
 
-Bara versioner med undantag har taket. Kontots gratisversioner, kampanjens
+Bara versioner med undantag (vårt fel eller slutligt underkänd) har taket. Kontots gratisversioner, kampanjens
 versioner och vanliga betalda versioner bokar inget och följer sina regler
 utan tak. På en version med undantag bokar serverns verifierings- och
 reparationsslinga under finalize inget. Dess usage bär samma claim key som

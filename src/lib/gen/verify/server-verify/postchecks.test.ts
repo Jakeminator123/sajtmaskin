@@ -539,6 +539,30 @@ describe("ONE generation/cron postchecks core", () => {
     expect(vi.mocked(lease.releaseVerifyLease).mock.invocationCallOrder[0]).toBeLessThan(
       vi.mocked(billing.settleExistingGenerationBillingIfPresent).mock.invocationCallOrder[0]!);
   });
+  // D04: an ordinary version's settlement, still under the lease, learns of the
+  // final stop; whether the version is waived is read from its row there.
+  it.each([true, false])("tells an ordinary version's settlement of a final gate stop, under the lease (pass=%s)", async passed => {
+    policy.postChecks.willRunQualityGate = true;
+    const check = { check: "build", passed, exitCode: passed ? 0 : 1, output: "", durationMs: 1 };
+    vi.mocked(gate.runQualityGateOnExportable).mockResolvedValue({ results: [check], verifyLaneDurationMs: 1,
+      firstFailureCheck: passed ? null : "build", jobStartedAt: null, jobFinishedAt: null });
+    vi.mocked(promoteGuard.assertPromoteAllowed).mockResolvedValue({ allowed: true });
+    vi.mocked(repo.promoteVersion).mockResolvedValue(target.version);
+    const outcome = await runVersionPostchecks(input);
+    expect(outcome).toMatchObject(passed ? { kind: "continue", promoted: true }
+      : { kind: "stop", reason: "quality_gate_failed", retryable: false });
+    expect(billing.settleExistingGenerationBillingIfPresent).toHaveBeenCalledExactlyOnceWith({
+      chatId: "c", versionId: "v", userId: "u", ...(!passed && { qualityGateFinalStop: true }),
+    });
+    expect(vi.mocked(billing.settleExistingGenerationBillingIfPresent).mock.invocationCallOrder[0]).toBeLessThan(
+      vi.mocked(lease.releaseVerifyLease).mock.invocationCallOrder[0]!);
+  });
+  it("a retryable stop is no final stop for the settlement", async () => {
+    vi.mocked(preview.persistVersionPreviewOutcome).mockResolvedValueOnce(false);
+    expect(await runVersionPostchecks(input)).toMatchObject({ kind: "stop", reason: "preview_persist_failed", retryable: true });
+    expect(billing.settleExistingGenerationBillingIfPresent).toHaveBeenCalledExactlyOnceWith({
+      chatId: "c", versionId: "v", userId: "u" });
+  });
   it.each(["image", "preview", "persist", "product", "renew"])("original deadline exhausted during %s stops before another phase/model/gate", async phase => {
     const expire = () => vi.mocked(Date.now).mockReturnValue(deadline);
     if (phase === "image") vi.mocked(images.prepareVersionImages).mockImplementationOnce(async () => { expire(); return { kind: "stopped", persisted: false } as never; });
