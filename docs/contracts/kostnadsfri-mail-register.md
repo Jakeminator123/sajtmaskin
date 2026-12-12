@@ -495,6 +495,12 @@ se om en utgången inbjudan har ett byggt osparat projekt, eftersom sidan då vi
 kodrutan i stället för «Länken har gått ut» och verify svarar 401 på fel kod i
 stället för 403.
 
+Byggaren väntar tills chattens sparade modellnivå är inläst. Behövs ett
+nivåbyte kontrollerar `POST /api/kostnadsfri/quick-start` med `action: "check"`
+ägare, byggrätt och skiss utan att lämna ut prompten, förbruka starten eller
+registrera `byggstart`. Start-id finns då kvar vid omladdning. När nivån är
+klar gör servern alla kontroller igen innan den lämnar ut prompten en gång.
+
 Återbesök (ägarbeslut 2026-12-10): har inbjudans första riktiga bygge börjat
 eller är det klart, går mejlets korta länk direkt till byggaren med den byggda
 sajten, utan skissen och Alinas frågor. Servern läser det bara ur inbjudans egen

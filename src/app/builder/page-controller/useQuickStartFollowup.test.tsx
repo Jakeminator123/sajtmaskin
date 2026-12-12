@@ -60,10 +60,11 @@ function mockConsume(body: unknown, status = 200) {
   return fetchMock;
 }
 
-/** Consume answers `consumeBody`; a release answers `{ status: "released" }`. */
+/** A tier check never returns a prompt or consumes the start. */
 function mockConsumeAndRelease(consumeBody: unknown = STARTED) {
   const fetchMock = vi.fn(async (_url: string, init?: RequestInit) => {
     const body = JSON.parse(String(init?.body)) as { action?: string };
+    if (body.action === "check") return Response.json({ status: "ready", baseVersionId: "version_1" });
     return Response.json(body.action === "release" ? { status: "released" } : consumeBody);
   });
   vi.stubGlobal("fetch", fetchMock);
@@ -158,6 +159,24 @@ describe("useQuickStartFollowup", () => {
     expect(props.sendMessage).not.toHaveBeenCalled();
   });
 
+  it("survives a reload while the chat's tier is loading without spending the one-time start", async () => {
+    const fetchMock = mockConsume(STARTED);
+    const props = baseProps({ isModelTierReady: () => false });
+    const first = renderHook(useQuickStartFollowup, { initialProps: props });
+    await flush();
+    first.unmount();
+
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(new URLSearchParams(window.location.search).get("quickStart")).toBe(QUICK_START_ID);
+    expect(props.sendMessage).not.toHaveBeenCalled();
+
+    const afterReload = baseProps();
+    renderHook(useQuickStartFollowup, { initialProps: afterReload });
+    await waitFor(() => expect(afterReload.sendMessage).toHaveBeenCalledExactlyOnceWith(PROMPT));
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(bodies(fetchMock)[0]).toMatchObject({ id: QUICK_START_ID, chatId: "chat_marker" });
+  });
+
   it("does nothing without a quick start id", async () => {
     setUrl("?project=project_1&chatId=chat_marker");
     const fetchMock = mockConsume(STARTED);
@@ -204,7 +223,7 @@ describe("useQuickStartFollowup", () => {
   });
 
   it("selects Hög once the stored tier is applied and sends only in a later render", async () => {
-    mockConsume(STARTED);
+    const fetchMock = mockConsumeAndRelease();
     let ready = false;
     const setSelectedModelTier = vi.fn();
     const sendMessage = vi.fn(async (): Promise<SendMessageOutcome> => ({ status: "started", via: "stream" }));
@@ -222,11 +241,36 @@ describe("useQuickStartFollowup", () => {
 
     ready = true;
     rerender({ ...props });
-    expect(setSelectedModelTier).toHaveBeenCalledWith("premium");
+    await waitFor(() => expect(setSelectedModelTier).toHaveBeenCalledWith("premium"));
     expect(sendMessage).not.toHaveBeenCalled();
+    expect(bodies(fetchMock).map((body) => body.action)).toEqual(["check"]);
+    expect(new URLSearchParams(window.location.search).get("quickStart")).toBe(QUICK_START_ID);
 
     rerender({ ...props, selectedModelTier: "premium" });
     await waitFor(() => expect(sendMessage).toHaveBeenCalledExactlyOnceWith(PROMPT));
+    expect(bodies(fetchMock).map((body) => body.action ?? "consume")).toEqual(["check", "consume"]);
+  });
+
+  it("can reload during a tier switch and consume once, without returning another tab's start", async () => {
+    const fetchMock = mockConsumeAndRelease();
+    const props = baseProps({ selectedModelTier: "max" });
+    const first = renderHook(useQuickStartFollowup, { initialProps: props });
+    await waitFor(() => expect(props.setSelectedModelTier).toHaveBeenCalledWith("premium"));
+    first.unmount();
+    const next = baseProps();
+    renderHook(useQuickStartFollowup, { initialProps: next });
+    await waitFor(() => expect(next.sendMessage).toHaveBeenCalledExactlyOnceWith(PROMPT));
+    expect(props.sendMessage).not.toHaveBeenCalled();
+    expect(bodies(fetchMock).map((body) => body.action ?? "consume")).toEqual(["check", "consume"]);
+  });
+
+  it("does not change tier or send if the id is refused", async () => {
+    mockConsume({ status: "unavailable", reason: "not_found", message: "Saknas" }, 404);
+    const props = baseProps({ selectedModelTier: "max" });
+    renderHook(useQuickStartFollowup, { initialProps: props });
+    await flush();
+    expect(props.setSelectedModelTier).not.toHaveBeenCalled();
+    expect(props.sendMessage).not.toHaveBeenCalled();
   });
 
   it("keeps the start and shows a calm message that stays until it is closed when the daily cap is hit", async () => {
@@ -438,9 +482,10 @@ describe("useQuickStartFollowup", () => {
 
   it("does not build on a newer version that came while the send waited", async () => {
     const fetchMock = mockConsumeAndRelease();
-    let ready = false;
+    let ready = true;
     const props = baseProps({ isModelTierReady: () => ready });
     const { rerender } = renderHook(useQuickStartFollowup, { initialProps: props });
+    ready = false; // settings change while the consume is in flight
     await flush();
     // A build that ran on after the customer left is followed in the chat, and ends in version 2.
     rerender({ ...props, isStreaming: true });
@@ -505,7 +550,7 @@ describe("useQuickStartFollowup", () => {
     expect(bodies(fetchMock).at(-1)).toMatchObject({ action: "release" });
   });
 
-  it("hands the start back instead of building on another tier when the tier keeps changing back", async () => {
+  it("offers a retry without consuming or releasing if the tier keeps changing back", async () => {
     const fetchMock = mockConsumeAndRelease();
     const setSelectedModelTier = vi.fn();
     const props = baseProps({ selectedModelTier: "max", setSelectedModelTier });
@@ -517,14 +562,16 @@ describe("useQuickStartFollowup", () => {
     expect(setSelectedModelTier).toHaveBeenCalledTimes(3);
     expect(props.sendMessage).not.toHaveBeenCalled();
     await waitFor(() => expect(retryToast()).toBeDefined());
-    expect(bodies(fetchMock).at(-1)).toMatchObject({ action: "release" });
+    expect(bodies(fetchMock).map((body) => body.action)).toEqual(["check"]);
+    expect(new URLSearchParams(window.location.search).get("quickStart")).toBe(QUICK_START_ID);
   });
 
   it("hands the start back quietly when the customer opened another chat first", async () => {
     const fetchMock = mockConsumeAndRelease();
-    let ready = false;
+    let ready = true;
     const props = baseProps({ isModelTierReady: () => ready });
     const { rerender } = renderHook(useQuickStartFollowup, { initialProps: props });
+    ready = false;
     await flush();
     ready = true;
     rerender({ ...props, chatId: "chat_other" });

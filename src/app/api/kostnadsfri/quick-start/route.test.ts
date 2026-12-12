@@ -34,6 +34,15 @@ beforeEach(() => {
 afterEach(() => vi.unstubAllEnvs());
 
 describe("POST /api/kostnadsfri/quick-start", () => {
+  it("allows a private readiness check without a release or a prompt", async () => {
+    api.consume.mockResolvedValue({ status: "ready", baseVersionId: "v1", httpStatus: 200 });
+    const response = await send({ ...body, action: "check" });
+    expect(response.headers.get("Cache-Control")).toBe("private, no-store");
+    expect(await response.json()).toEqual({ status: "ready", baseVersionId: "v1" });
+    expect(api.consume).toHaveBeenCalledWith(expect.objectContaining({ ...body, user, checkOnly: true }));
+    expect(api.release).not.toHaveBeenCalled();
+  });
+
   it("returns the started prompt privately to the signed-in owner", async () => {
     api.consume.mockResolvedValue({ status: "started", prompt: "Bygg vidare", modelTier: "premium", baseVersionId: "v1", httpStatus: 200 });
     const response = await send();

@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { CodeFile } from "../parser";
 import blobManifest from "../../templates/template-blob-manifest.json";
 import boldStartup from "../../../../config/scaffold-variants/landing-page/bold-startup.json";
+import editorialLux from "../../../../config/scaffold-variants/landing-page/editorial-lux.json";
 import warmLocal from "../../../../config/scaffold-variants/landing-page/warm-local.json";
 import eveningVenue from "../../../../config/scaffold-variants/landing-page/evening-venue.json";
 import heroFullbleedBg from "../../../../config/scaffold-variants/landing-page/hero-fullbleed-bg.json";
@@ -156,6 +157,35 @@ describe("selectVariantTemplateReference", () => {
 
     expect(selected?.templateId).toBe("XOMN4texeRO");
     expect(selected?.selectionReason).toMatch(/^brief-ranked:candidates=2;matches=/);
+  });
+
+  it.each([false, true])("keeps image content separate from template style (catalog=%s)", (searchCatalog) => {
+    const choose = (imagery: Record<string, unknown>) => decideVariantTemplateReference(editorialLux, {
+      searchCatalog,
+      selectionContext: { prompt: "En redaktionell vinsajt", brief: { imagery } },
+    }).reference?.templateId;
+
+    const baseline = choose({});
+    expect(baseline).not.toBe("ezmvVsZJxz8");
+    expect(choose({ suggestedSubjects: ["Rödvin i glas och druvor"] })).toBe(baseline);
+    expect(choose({ openingPhotoQuery: "red wine glass and grapes" })).toBe(baseline);
+    expect(choose({ altTextRules: ["Beskriv glas och druvor"] })).toBe(baseline);
+    expect(choose({ styleKeywords: ["Frostat glas"] })).toBe("ezmvVsZJxz8");
+  });
+
+  it.each([false, true])("requires a design cue for Swedish glass motifs (catalog=%s)", (searchCatalog) => {
+    const choose = (prompt: string) => decideVariantTemplateReference(editorialLux, {
+      selectionContext: { prompt },
+      searchCatalog,
+    }).reference?.templateId;
+
+    expect(choose("En redaktionell vinsajt med foto på rödvin i glas och druvor")).not.toBe("ezmvVsZJxz8");
+    expect(choose("En hemsida för en glassbar")).not.toBe("ezmvVsZJxz8");
+    expect(choose("En vinsajt med frostat glas")).toBe("ezmvVsZJxz8");
+    expect(choose("En vinsajt med glaseffekt")).toBe("ezmvVsZJxz8");
+    expect(choose("En vinsajt med glaseffekt. Undvik glas.")).not.toBe("ezmvVsZJxz8");
+    expect(choose("En vinsajt med glasmorfism")).toBe("ezmvVsZJxz8");
+    expect(choose("En vinsajt med glaseffekt. Undvik glassmorphic look.")).not.toBe("ezmvVsZJxz8");
   });
 
   it("does not treat Deep Brief avoid values as positive match signals", () => {

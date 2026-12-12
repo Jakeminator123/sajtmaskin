@@ -139,6 +139,16 @@ afterEach(() => {
 });
 
 describe("consumeQuickStart", () => {
+  it("checks the owner and base without disclosing the prompt or taking the start", async () => {
+    await expect(consume({ checkOnly: true, user: { ...owner, id: "another" } })).rejects.toBeInstanceOf(QuickStartDenied);
+    expect(await consume({ checkOnly: true })).toEqual({ status: "ready", baseVersionId: versionId, httpStatus: 200 });
+    expect(storedRecord()?.consumedAt).toBeNull();
+    expect(events()).toEqual([]);
+    expect(await consume()).toMatchObject({ status: "started" });
+    expect(await consume({ checkOnly: true })).toMatchObject({ status: "unavailable", reason: "consumed" });
+    expect(events()).toHaveLength(1);
+  });
+
   it("releases the composed prompt exactly once and records byggstart in the same transaction", async () => {
     const first = await consume();
     // The first build runs on the new-build default Hög (owner decision 2026-12-11).
