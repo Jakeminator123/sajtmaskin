@@ -22,7 +22,7 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import { randomUUID } from "node:crypto";
 import { after } from "next/server";
-import { priceServiceTier, type ServiceTierPricing } from "@/lib/billing/model-cost";
+import { calculateModelCost, priceServiceTier, type ServiceTierPricing } from "@/lib/billing/model-cost";
 import { resolveConfiguredDbEnv } from "@/lib/db/env";
 import type { CreateLlmUsageRecord } from "@/lib/db/services/llm-usage";
 
@@ -41,6 +41,8 @@ export const LLM_PHASES = [
   "audit",
   "analyze",
   "image",
+  /** Our own measurement calls (F30); never a customer's cost, see `customerBillable`. */
+  "shadow",
 ] as const;
 export type LlmPhase = (typeof LLM_PHASES)[number];
 
@@ -294,6 +296,16 @@ export type RecordLlmUsageInput = {
   providerMetadata?: unknown;
   /** The raw `service_tier` from a response made with the OpenAI SDK directly. */
   serviceTier?: string | null;
+  /**
+   * `false`: Sajtmaskin's own cost, never the customer's (F30, the shadow
+   * calls). The row keeps its run (`run_id`), chat, session and owner, but
+   * never gets a `version_id` (every row with the version's id is in its
+   * settlement) and has no `meta.claimKey` (the billing recovery attaches
+   * unversioned rows to a version by that key). It is written once per call,
+   * also without token counts, and a cost that cannot be priced says
+   * `costStatus: "unknown"` instead of looking like zero.
+   */
+  customerBillable?: false;
 } & LlmUsageContext;
 
 /** `providerMetadata.openai.serviceTier`, or null when the response said nothing. */
@@ -364,13 +376,21 @@ function dbEnvPresent(): boolean {
 export function buildLlmUsageRecord(input: RecordLlmUsageInput): CreateLlmUsageRecord | null {
   const usage = normalizeUsage(input.usage);
   const failed = input.ok === false;
+  const ownCost = input.customerBillable === false;
   // Failures explain missing usage. Successful calls without counts only need a
-  // row when the caller uses it to record another measurement.
-  if (usageIsEmpty(usage) && !failed && !input.retainWithoutTokens) return null;
+  // row when the caller uses it to record another measurement. Our own cost is
+  // one row per call, so a call without counts is still written (as unknown).
+  if (usageIsEmpty(usage) && !failed && !input.retainWithoutTokens && !ownCost) return null;
 
   const context = getLlmUsageContext();
   const { provider, model } = splitModelId(input.model);
   const tierPricing = servedTierPricing(input, model, usage);
+  const meta = buildUsageMeta(
+    input.meta,
+    input.errorMessage,
+    ownCost ? null : context.claimKey,
+    serviceTierMeta(tierPricing),
+  );
   return {
     phase: String(input.phase),
     model,
@@ -381,7 +401,7 @@ export function buildLlmUsageRecord(input: RecordLlmUsageInput): CreateLlmUsageR
     workload: input.workload ?? null,
     runId: input.runId ?? context.runId ?? context.claimKey ?? null,
     chatId: input.chatId ?? context.chatId ?? null,
-    versionId: input.versionId ?? context.versionId ?? null,
+    versionId: ownCost ? null : input.versionId ?? context.versionId ?? null,
     userId: input.userId ?? context.userId ?? null,
     sessionId: input.sessionId ?? context.sessionId ?? null,
     modelTier: input.modelTier ?? context.modelTier ?? null,
@@ -393,8 +413,21 @@ export function buildLlmUsageRecord(input: RecordLlmUsageInput): CreateLlmUsageR
     durationMs: input.durationMs ?? null,
     ok: !failed,
     errorCode: input.errorCode ?? null,
-    meta: buildUsageMeta(input.meta, input.errorMessage, context.claimKey, serviceTierMeta(tierPricing)),
+    meta: ownCost
+      ? {
+          ...meta,
+          customerBillable: false,
+          ...(ownCostIsUnknown(input, model, usage) ? { costStatus: "unknown" } : {}),
+        }
+      : meta,
   };
+}
+
+/** No token counts, or a model without a price: the row's cost is unknown, not zero. */
+function ownCostIsUnknown(input: RecordLlmUsageInput, model: string, usage: NormalizedUsage): boolean {
+  if (input.costMicroUsd != null) return false;
+  if (usageIsEmpty(usage)) return true;
+  return calculateModelCost(input.priceModel || model, usage) === null;
 }
 
 function buildUsageMeta(

@@ -5,6 +5,11 @@ import { InsufficientCreditsError } from "@/lib/db/services/transactions";
 import { withRateLimit } from "@/lib/rate-limit";
 import { resolveFileContext } from "@/lib/openclaw/resolve-file-context";
 import { postOpenClawChatCompletion } from "@/lib/openclaw/gateway-client";
+import {
+  gatewayJsonUsage,
+  recordOpenClawChatTurn,
+  type OpenClawChatTurn,
+} from "@/lib/openclaw/gateway-usage";
 import { resolveOpenClawModelRoute } from "@/lib/openclaw/model-routing";
 import { getOpenClawSurfaceStatus } from "@/lib/openclaw/status";
 import {
@@ -226,6 +231,7 @@ export async function POST(req: NextRequest) {
     const tipChatId = typeof context.chatId === "string" ? context.chatId : "";
     const tipVersionId =
       typeof context.activeVersionId === "string" ? context.activeVersionId : "";
+    let ownedVersionId: string | null = null;
     if (tipChatId) {
       const scopedVersion = tipVersionId
         ? await getEngineVersionForChatByIdForRequest(req, tipChatId, tipVersionId).catch(
@@ -238,6 +244,7 @@ export async function POST(req: NextRequest) {
           { status: 404 },
         );
       }
+      ownedVersionId = scopedVersion.version.id;
       const fc = await resolveFileContext(tipChatId, scopedVersion.version.id, {
         includeFullText: false,
         maxManifestFiles: 14,
@@ -247,12 +254,24 @@ export async function POST(req: NextRequest) {
       }
     }
 
+    const modelRoute = resolveOpenClawModelRoute({
+      enabled: OPENCLAW.modelRoutingEnabled,
+      surface: "tips",
+      routingIntent: "general",
+    });
+    // F30: the gateway call is our own cost, one `llm_usage` row, never in a
+    // version's billing; the tip's fixed price above is unchanged.
+    const usageTurn: OpenClawChatTurn = {
+      route: modelRoute,
+      userId: creditCheck.user?.id ?? null,
+      guest: false,
+      fastMode: false,
+      startedAt: Date.now(),
+      chatId: ownedVersionId ? tipChatId : null,
+      versionId: ownedVersionId,
+      workload: "openclaw_tips",
+    };
     try {
-      const modelRoute = resolveOpenClawModelRoute({
-        enabled: OPENCLAW.modelRoutingEnabled,
-        surface: "tips",
-        routingIntent: "general",
-      });
       const { response: upstream, route: effectiveRoute } = await postOpenClawChatCompletion({
         gatewayUrl,
         gatewayToken,
@@ -268,8 +287,10 @@ export async function POST(req: NextRequest) {
         },
         timeoutMs: 45_000,
       });
+      usageTurn.route = effectiveRoute;
 
       if (!upstream.ok) {
+        recordOpenClawChatTurn(usageTurn, { ok: false, errorCode: `gateway_status_${upstream.status}` });
         console.warn(
           `[openclaw/tips] gateway status=${upstream.status} lane=${effectiveRoute.lane}`,
         );
@@ -280,6 +301,7 @@ export async function POST(req: NextRequest) {
       }
 
       const payload = (await upstream.json().catch(() => null)) as unknown;
+      recordOpenClawChatTurn(usageTurn, { ok: true, usage: gatewayJsonUsage(payload) });
       const tipText = normalizeTipText(extractAssistantText(payload)).slice(0, 700);
       if (!tipText) {
         return NextResponse.json(
@@ -313,6 +335,8 @@ export async function POST(req: NextRequest) {
         cost: creditCheck.cost,
       });
     } catch (error) {
+      // No-op when the call already has its row (the turn records once).
+      recordOpenClawChatTurn(usageTurn, { ok: false, errorCode: "gateway_unreachable" });
       console.warn("[openclaw/tips] gateway unreachable:", error);
       return NextResponse.json(
         {

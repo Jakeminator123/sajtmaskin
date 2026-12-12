@@ -48,15 +48,11 @@ if (!target.url) {
 
 describe.skipIf(!target.url)("schemalagd återupptagning mot riktig Postgres (F23)", () => {
   const projectId = `proj_schedtest_${randomUUID()}`;
-  const chatId = `chat_schedtest_${randomUUID()}`;
-  const versionId = `ver_schedtest_${randomUUID()}`;
-  const scope = { chatId, versionId };
   const deadline = () => Date.now() + 60_000;
 
   let pool: Pool;
   let repo: typeof import("@/lib/db/chat-repository-pg");
   let budget: typeof import("@/lib/db/services/server-repair-budget");
-  let filesRevision: string;
 
   beforeAll(async () => {
     pool = new Pool({ connectionString: target.url!, ssl: resolveSslConfig(target.url!), max: 4 });
@@ -65,14 +61,6 @@ describe.skipIf(!target.url)("schemalagd återupptagning mot riktig Postgres (F2
 
     await pool.query("insert into app_projects (id, session_id, name) values ($1, $2, 'schematest')",
       [projectId, `sess_schedtest_${randomUUID()}`]);
-    await pool.query("insert into engine_chats (id, project_id) values ($1, $2)", [chatId, projectId]);
-    // An existing, interrupted import postcheck: draft, pending, design, older than the 90 s floor.
-    const inserted = await pool.query<{ files_revision: string }>(
-      `insert into engine_versions (id, chat_id, version_number, files_json, edit_kind, created_at)
-       values ($1, $2, 1, $3, 'imported_repo', now() - interval '10 minutes') returning files_revision`,
-      [versionId, chatId, '[{"path":"app/page.tsx","content":"x"}]'],
-    );
-    filesRevision = inserted.rows[0].files_revision;
   }, 60_000);
 
   afterAll(async () => {
@@ -81,13 +69,28 @@ describe.skipIf(!target.url)("schemalagd återupptagning mot riktig Postgres (F2
     await pool.end().catch(() => null);
   }, 60_000);
 
-  const resumeTarget = (runId: string) => ({ chatId, versionId, filesRevision, runId });
+  /** Each test owns one chat with one existing, interrupted import postcheck: draft, pending, design, past the 90 s floor. */
+  async function seedVersion() {
+    const chatId = `chat_schedtest_${randomUUID()}`;
+    const versionId = `ver_schedtest_${randomUUID()}`;
+    await pool.query("insert into engine_chats (id, project_id) values ($1, $2)", [chatId, projectId]);
+    const inserted = await pool.query<{ files_revision: string }>(
+      `insert into engine_versions (id, chat_id, version_number, files_json, edit_kind, created_at)
+       values ($1, $2, 1, $3, 'imported_repo', now() - interval '10 minutes') returning files_revision`,
+      [versionId, chatId, '[{"path":"app/page.tsx","content":"x"}]'],
+    );
+    const filesRevision = inserted.rows[0].files_revision;
+    return { versionId, scope: { chatId, versionId },
+      resumeTarget: (runId: string) => ({ chatId, versionId, filesRevision, runId }) };
+  }
 
   it("väljer den befintliga väntande versionen", async () => {
+    const { scope } = await seedVersion();
     expect(await repo.listServerPostcheckCandidates(2, deadline(), scope)).toEqual([scope]);
   });
 
   it("två samtidiga körningar: en tar jobbet, den andra varken väljer eller reserverar det", async () => {
+    const { versionId, scope, resumeTarget } = await seedVersion();
     const [a, b] = await Promise.all([
       repo.acquireVersionLease(versionId, "server_verify"),
       repo.acquireVersionLease(versionId, "server_verify"),
@@ -111,7 +114,8 @@ describe.skipIf(!target.url)("schemalagd återupptagning mot riktig Postgres (F2
   });
 
   it("försökstaket: efter tre förbrukade försök väljs och reserveras versionen inte igen", async () => {
-    for (const attemptId of [2, 3]) {
+    const { versionId, scope, resumeTarget } = await seedVersion();
+    for (const attemptId of [1, 2, 3]) {
       await new Promise(resolve => setTimeout(resolve, 5));
       expect(await repo.listServerPostcheckCandidates(2, deadline(), scope)).toEqual([scope]);
       const lease = await repo.acquireVersionLease(versionId, "server_verify");

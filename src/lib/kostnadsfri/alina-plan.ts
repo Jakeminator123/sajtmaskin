@@ -311,6 +311,33 @@ export function alinaPlanPageTopics(
     }));
 }
 
+/** The parts whose deselection is a building block's: the engine must not install it. */
+const PART_CAPABILITY: Partial<Record<SectionId, string>> = { bokning: "booking" };
+
+/**
+ * The capabilities of the parts the cube preselected and the visitor unticked
+ * (dokument 05 B4, F17): the build excludes their block, whatever the message's
+ * words say (`campaign-first-build-phase.ts`). A part that was never
+ * preselected and stayed so is no deselection: an explicit order in the
+ * visitor's own words can still choose its block. `site` must be the plan as
+ * the cube showed it (`alinaPlanSiteFor`), so the sketch's parts count as
+ * preselected. Empty without a choice, and for a stored choice the plan no
+ * longer matches, as `alinaPlanBuildHints`.
+ */
+export function alinaPlanUntickedCapabilities(
+  site: AlinaPlanSite,
+  answers: ReadonlyArray<AlinaPlanAnswer>,
+  ids: ReadonlyArray<string>,
+): string[] {
+  if (ids.length === 0) return [];
+  const plan = buildAlinaPlan(site, answers);
+  if (ids.some((id) => !plan.some((section) => section.id === id))) return [];
+  const picked = new Set(ids);
+  return plan
+    .filter((section) => section.selected && !picked.has(section.id))
+    .flatMap((section) => PART_CAPABILITY[section.id as SectionId] ?? []);
+}
+
 /** «Startsida, Tjänster, Tidigare jobb och Kontakt». */
 export function alinaPlanLabels(site: AlinaPlanSite, answers: ReadonlyArray<AlinaPlanAnswer>, ids: ReadonlyArray<string>): string {
   const labels = alinaPlanBuildHints(site, answers, ids).map((section) => section.label);
