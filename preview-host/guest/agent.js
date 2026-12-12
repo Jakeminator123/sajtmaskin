@@ -29,6 +29,7 @@ const {
   isValidWorkspaceName,
   patchWorkspace,
   readDependencyState,
+  readManifestFiles,
   readWorkspaceFile,
   removeWorkspace,
   workspaceDirFor,
@@ -38,6 +39,15 @@ const {
 const { childEnv, createDevProcessManager, runCommand } = require("./lib/process.js");
 const { resolveWarmBaseDeltaFromDisk } = require("./lib/warm-base.js");
 const { isDirectoryLink, takeOverWarmBaseline, warmInPlaceRefusal } = require("./lib/warm-in-place.js");
+const {
+  isLinkedTreeWorkspace,
+  linkLiveTree,
+  linkRefusal,
+  linkedExecRefusal,
+  linkedRunStable,
+  stampLiveTree,
+  touchesNodeModules,
+} = require("./lib/linked-tree.js");
 const { RELEASE_FILE_NAME, readGuestRelease } = require("./lib/release.js");
 
 const AGENT_NAME = "sajtmaskin-preview-guest";
@@ -134,6 +144,23 @@ async function readJsonBody(req) {
 
 function createAgent(config) {
   const devProcess = createDevProcessManager();
+  // Live's installed tree as stamped after its last checked install, and how
+  // many commands run in live now. Every change to the tree drops the stamp; a
+  // verify workspace may link to the tree only while a stamp holds
+  // (lib/linked-tree.js). Memory only: a restarted agent links nothing.
+  const liveTree = { stamp: null, busy: 0 };
+  const dropLiveStamp = () => {
+    liveTree.stamp = null;
+  };
+  const restampLive = (fingerprint, { usedFallback = false } = {}) => {
+    liveTree.stamp = liveTree.busy > 0 ? null : stampLiveTree({ liveDir: workspaceDir("live"), fingerprint, usedFallback });
+  };
+  const liveFacts = () => ({
+    liveDir: workspaceDir("live"),
+    liveFingerprint: readDependencyState(workspaceDir("live"))?.fingerprint ?? null,
+    stamp: liveTree.stamp,
+    liveBusy: liveTree.busy > 0,
+  });
   // The image is immutable, so its identity is read once.
   const release = config.releaseFile ? readGuestRelease(config.releaseFile) : null;
   const proxy = httpProxy.createProxyServer({
@@ -245,16 +272,22 @@ function createAgent(config) {
       const dir = workspaceDir(name);
       if (sub === "" && method === "PUT") {
         const body = await readJsonBody(req);
+        // A full snapshot also removes what the previous one wrote.
+        if (name === "live" && touchesNodeModules([...Object.keys(body.files ?? {}), ...readManifestFiles(dir)])) dropLiveStamp();
         const result = writeWorkspaceSnapshot(dir, body.files);
         return json(res, 200, { ok: true, workspace: name, ...result });
       }
       if (sub === "" && method === "PATCH") {
         const body = await readJsonBody(req);
+        if (name === "live" && touchesNodeModules([...Object.keys(body.files ?? {}), ...(body.removedPaths ?? [])])) dropLiveStamp();
         const result = patchWorkspace(dir, body.files ?? {}, body.removedPaths ?? []);
         return json(res, 200, { ok: true, workspace: name, ...result });
       }
       if (sub === "" && method === "DELETE") {
-        if (name === "live") await devProcess.stop({ drainMs: 2000 });
+        if (name === "live") {
+          dropLiveStamp();
+          await devProcess.stop({ drainMs: 2000 });
+        }
         removeWorkspace(dir);
         return json(res, 200, { ok: true, workspace: name, removed: true });
       }
@@ -286,6 +319,9 @@ function createAgent(config) {
           return json(res, 400, { error: "invalid_fingerprint" });
         }
         writeDependencyState(dir, body.fingerprint.toLowerCase());
+        // The host stamps live only after a checked install: that tree may be
+        // linked, unless that install needed the fallback command.
+        if (name === "live") restampLive(body.fingerprint, { usedFallback: body.usedFallback === true });
         return json(res, 200, { ok: true });
       }
       if (sub === "seed-node-modules" && method === "POST") {
@@ -297,6 +333,21 @@ function createAgent(config) {
         const refuse = (reason) => json(res, 200, { ok: true, seeded: false, reason });
         const failed = (error) => refuse(`share_failed:${error instanceof Error ? error.message : "unknown"}`);
         const startedAtMs = Date.now();
+        if (from === "live" && body.mode === "link") {
+          // Typecheck only: node_modules becomes a link to live's stamped tree (lib/linked-tree.js).
+          const refusal = linkRefusal({ workspaceName: name, workspaceDir: dir, fingerprint, ...liveFacts() });
+          if (refusal) return refuse(refusal);
+          try {
+            clearDependencyState(dir);
+            linkLiveTree({ workspaceDir: dir, stamp: liveTree.stamp });
+          } catch (error) {
+            return refuse(`link_failed:${error?.code ?? (error instanceof Error ? error.message : "unknown")}`);
+          }
+          writeDependencyState(dir, fingerprint);
+          return json(res, 200, { ok: true, seeded: true, method: "link", from, mode: "exact", durationMs: Date.now() - startedAtMs });
+        }
+        // Any other seed into live replaces its tree.
+        if (name === "live") dropLiveStamp();
         if (from === "live") {
           const liveDir = workspaceDir("live");
           const liveState = readDependencyState(liveDir);
@@ -306,6 +357,8 @@ function createAgent(config) {
           if (isDirectoryLink(liveDir)) return refuse("live_uses_warm_in_place");
           const sourceDir = path.join(liveDir, "node_modules");
           if (!fs.existsSync(sourceDir)) return refuse("source_node_modules_missing");
+          // Never copy over a link to live's tree: the copy would start by removing it.
+          if (isLinkedTreeWorkspace(dir)) return refuse("workspace_has_node_modules");
           try {
             // The tree is about to be replaced: an older stamp must not survive a
             // failed or partial seed and later read as "fingerprint unchanged".
@@ -343,7 +396,10 @@ function createAgent(config) {
         }
         // A base seed is incomplete until the caller has installed the delta and
         // checked it; the caller stamps the fingerprint then (`deps-state`).
-        if (exact) writeDependencyState(dir, fingerprint);
+        if (exact) {
+          writeDependencyState(dir, fingerprint);
+          if (name === "live") restampLive(fingerprint);
+        }
         return json(res, 200, {
           ok: true,
           seeded: true,
@@ -363,13 +419,43 @@ function createAgent(config) {
           Number.isFinite(body.timeoutMs) && body.timeoutMs > 0 ? body.timeoutMs : EXEC_TIMEOUT_MAX_MS,
           EXEC_TIMEOUT_MAX_MS,
         );
+        // A workspace linked to live's tree runs the host's typecheck and nothing
+        // else, and only while live's tree is the stamped one (lib/linked-tree.js).
+        const linked = name !== "live" && isLinkedTreeWorkspace(dir);
+        const stampAtStart = linked ? liveTree.stamp : null;
+        if (linked) {
+          const refusal = linkedExecRefusal({
+            command: body.command,
+            workspaceDir: dir,
+            fingerprint: readDependencyState(dir)?.fingerprint ?? null,
+            ...liveFacts(),
+          });
+          if (refusal) return json(res, 409, { error: "linked_tree_refused", reason: refusal, message: `Linked workspace: ${refusal}.` });
+        }
         require("node:fs").mkdirSync(dir, { recursive: true });
-        const result = await runCommand(body.command, {
-          cwd: dir,
-          env: childEnv(body.env),
-          timeoutMs,
+        // A command in live may change its tree: no stamp while it runs, or after.
+        const inLive = name === "live";
+        if (inLive) {
+          liveTree.busy += 1;
+          dropLiveStamp();
+        }
+        let result;
+        try {
+          result = await runCommand(body.command, {
+            cwd: dir,
+            env: childEnv(body.env),
+            timeoutMs,
+          });
+        } finally {
+          if (inLive) liveTree.busy -= 1;
+        }
+        if (!linked) return json(res, 200, { ok: true, ...result });
+        const stable = linkedRunStable({ stampAtStart, stampNow: liveTree.stamp, liveBusy: liveTree.busy > 0 });
+        return json(res, 200, {
+          ok: true,
+          ...result,
+          linkedTree: stable ? { stable: true } : { stable: false, reason: "live_changed_during_run" },
         });
-        return json(res, 200, { ok: true, ...result });
       }
       return json(res, 404, { error: "not_found" });
     }

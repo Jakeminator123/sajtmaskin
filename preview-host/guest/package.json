@@ -8,7 +8,7 @@
   },
   "scripts": {
     "start": "node agent.js",
-    "check": "node --check agent.js && node --check lib/workspace.js && node --check lib/process.js && node --check lib/warm-base.js && node --check lib/warm-in-place.js && node --check lib/release.js && node --check scripts/write-warm-state.cjs && node --check scripts/fill-warm-cache.cjs && node --check scripts/write-guest-release.cjs && node --check scripts/selftest.cjs"
+    "check": "node --check agent.js && node --check lib/workspace.js && node --check lib/process.js && node --check lib/warm-base.js && node --check lib/warm-in-place.js && node --check lib/linked-tree.js && node --check lib/release.js && node --check scripts/write-warm-state.cjs && node --check scripts/fill-warm-cache.cjs && node --check scripts/write-guest-release.cjs && node --check scripts/selftest.cjs"
   },
   "dependencies": {
     "http-proxy": "^1.18.1"
