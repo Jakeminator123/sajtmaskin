@@ -430,8 +430,10 @@ const CITY_MAX_CHARS = 40;
  * hälften och sju av tio av de godkända adresserna är också en
  * styrelseledamots egen adress (mätt på lokala leads 2026-12-12). Därför är
  * den bara underlag för analys: den förifylls inte, är ingen besöksadress och
- * når ingen sajt av sig själv; om Alina skriver ut den styrs av regeln i
- * hennes kontext, inte av en spärr i koden.
+ * når ingen sajt av sig själv. Om Alina nämner den i chatten styrs av regeln i
+ * hennes kontext; hennes byggkommando, reparation och snabbändring med gatan
+ * stoppas av servern tills kunden bekräftat den i Företagsuppgifter, medan
+ * kundens egna ord går igenom (`kostnadsfri/register-address-guard.ts`).
  */
 export function registerAddressForAnalysis(
   profile: KostnadsfriCompanyProfile | null | undefined,

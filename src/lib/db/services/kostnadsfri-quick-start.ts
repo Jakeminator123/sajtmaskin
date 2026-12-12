@@ -437,7 +437,11 @@ export async function readCampaignFirstBuildInput(input: {
  * the flag on, the company not opted out, the invitation not closed by hand),
  * and only in the form `registerAddressForAnalysis` accepts. The caller has
  * verified that the requester owns the chat; the address never comes from the
- * client.
+ * client. The binding (`user_id`) is the owner check: it is the campaign
+ * account until the company saves it, and the company's own account after
+ * (`transferKostnadsfriCampaignAccount` moves it with the projects), so the
+ * analysis keeps its source across the takeover (dokument 06 §3). Any other
+ * account gets `null`.
  */
 export async function readCampaignRegisterAddress(input: {
   projectId: string;

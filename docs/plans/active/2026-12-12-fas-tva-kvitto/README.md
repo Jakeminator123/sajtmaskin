@@ -2,7 +2,7 @@
 
 Status: active (delstatus, fas två är inte stängd)
 Skrivet 2026-12-12 från `preview` `d6658bfc7` (efter #2207); omskrivet samma
-dag från `preview` `6bfe336e9` (efter #2210).
+dag från `preview` `a55cb1adb` (efter #2216).
 
 Det här är ett kvitto, ingen plan. Planen är ägarens dokument 02 (kriterierna
 B1–B10 och K1–K6), 05 (beslut och arbetsordning) och 06 (avslut av fas två) i
@@ -37,7 +37,7 @@ statusen `buggranskning` var `success` på PR:ns head (oberoende granskning).
 
 | Kriterium (dokument 02) | Beslutat | Implementerat | Mergat | Driftsatt | Provat | Kvar |
 |---|---|---|---|---|---|---|
-| **B1** Alla nya mejlkunder får samma överlämning: samma fakta, svar, plan och bilder ger samma initbeslut | Ja (02, 05 §3B) | Delvis: en start som aldrig nådde servern lämnas ut igen (#2200); kundens val styr första mejlbygget (#2207); byggval och nivå överlever inloggning, omladdning och återbesök (#2213) | #2200 `9d9f3edd3`, #2207 `d6658bfc7`, #2213 `2480d6411` | Vercel `success` | Tester, typecheck, granskat; riktigt bygge nej | Serverstyrd överföring av bekräftade fakta (PR #2216, öppen vid skrivningen: MERGE-verdikt från granskaren på `63b01b27c`, nytt head `d63c122fa` (ren merge av preview, `buggranskning` `success`), tung CI kör) |
+| **B1** Alla nya mejlkunder får samma överlämning: samma fakta, svar, plan och bilder ger samma initbeslut | Ja (02, 05 §3B) | Delvis: en start som aldrig nådde servern lämnas ut igen (#2200); kundens val styr första mejlbygget (#2207); byggval och nivå överlever inloggning, omladdning och återbesök (#2213); bekräftade fakta når första bygget från servern (#2216) | #2200 `9d9f3edd3`, #2207 `d6658bfc7`, #2213 `2480d6411`, #2216 `a55cb1adb` | Vercel `success` | Tester, typecheck, granskat; riktigt bygge nej | Spår D:s uppföljning efter #2216 (B9-raden) |
 | **B2** Kortlänk, reservlänk och kod provas med samma syntetiska företag | Ja (D01) | Provrecept per mejlväg skrivna ([`provrecept-mejlvagar.md`](../../../runbooks/provrecept-mejlvagar.md), #2214) | #2214 `81321c271` | Vercel `success` | Nej | Jakob kör acceptansbyggena; inget är kört |
 | **B3** Skiss, svar, init, sparad version och användbar sida är skilda händelser; import räknas inte som AI-bygge | Ja (02) | Delvis: trattsteget «byggstart» räknas när bygget tagits emot (#2200); avbruten ström har egen felkod (#2192); «version sparad» och «sida användbar» är skilda steg, och en importerad skiss räknas inte som AI-bygge i registrets `generation.state` (#2223) | #2200 `9d9f3edd3`, #2192 `ec020451d`, #2223 `aceb4ebfe` | Vercel `success` | Tester, typecheck, granskat; riktigt bygge nej | `in-progress` kan bli stående (`SM-187`); «användbar» räknar befordrad, inte verifierad (`SM-188`); JakobScrapes `README.md` och `SAJTMASKIN_HANDOFF.md` beskriver den gamla betydelsen (samordnarens uppgift, inte verifierat här) |
 | **B4** Kundens krav följer UI → sparad start → brief → sida; tomma svar, bortval och ändrade svar hanteras | Ja (02, 05 §3B–§3C) | Delvis: bolagets bekräftade omfattning styr första mejlbygget (#2207); byggval över inloggning (#2213); en urkryssad förvald del på kuben når motorn som bortval (#2219) | #2207 `d6658bfc7`, #2213 `2480d6411`, #2219 `0e19c4fa9` | Vercel `success` | Tester, typecheck, granskat; riktigt bygge nej | Plan-läget efter 401/402 (`SM-182`); grindutkastet (`SM-183`); hela kedjan inte provad |
@@ -45,7 +45,7 @@ statusen `buggranskning` var `success` på PR:ns head (oberoende granskning).
 | **B6** Känd, okänd, saknad och Övrigt-bransch har samma förväntan och kontraktstest i båda repon | Ja (05 §3B) | Ja: gemensam branschfixtur och test i båda repona (#2215; JakobScrape #40, bara test och fixtur) | #2215 `da6889b65`; JakobScrape #40 `14bdc4c9` till `jakob-branch` | Vercel `success`; dashen: Render-deploy `dep-dcenjq95efls73928p60` live 2026-12-12 16:47 UTC (avläst) | Tester, granskat | JakobScrape har ingen CI, så testet där körs bara för hand |
 | **B7** En uttrycklig funktion («Boka ett möte») blir en synlig, fungerande demofunktion | Ja (05 §3B, F04, F14) | Delvis: kubens «Boka ett möte» blir en bokningsförfrågan i demoläge och väljer inte Cal.com (#2219); Sajtagenten får ta med flera kompatibla funktioner i samma bygge (#2221); beställda publika sidor länkas i menyn vid bygget, delvis (#2218) | #2219 `0e19c4fa9`, #2221 `083b04915`, #2218 `954d7a9c4` | Vercel `success`; gatewayns `TOOLS.md` först vid release från `master` | Tester, typecheck, granskat; riktigt bygge nej | Kontroll att vald del finns i byggt resultat saknas; F14: menylänkarna läggs bara till i 3 av 11 riktiga headers i evalfixturerna (samordnarens uppgift, inte verifierat här), och F14 som promptregel är inte påbörjad; bokningsord (`SM-185`); «åt gången» (`SM-189`) |
 | **B8** En sida är förval; valda delar blir sektioner; tre sidor är ett tak, inget löfte | Ja (D02, 05 §3C) | Ja: Auto, 1, 2 eller 3 sidor och en sida som förval (fanns före); inga universella mängdkrav i första mejlbygget (#2207) | #2207 `d6658bfc7` | Vercel `success` | Tester; riktigt bygge nej | Att en tunn första sajt räcker syns bara i Jakobs prov |
-| **B9** Verifierade kontaktuppgifter enligt policy, utan påhittade uppgifter och utan hela registret till modellen | Ja (F25, 06 §3) | Delvis: registrets adress är källmärkt underlag för Alina i byggaren, inte på sajten (#2205) | #2205 `2b5bdfc3c` | Vercel `success` | Tester och tung CI; riktigt bygge nej | Serverstyrd överföring av bekräftade fakta: PR #2216, öppen vid skrivningen: MERGE-verdikt från granskaren på `63b01b27c`, nytt head `d63c122fa` (ren merge av preview, `buggranskning` `success`), tung CI kör. Uppföljning efter #2216 (spår D, ingen PR än): Alinas ifyllning med bilder, inspect-punkt eller Figma-länk tappar spärrens kännetecken, och råkoden `unconfirmed_register_address` syns på Alinas byggkort (samordnarens uppgift, inte verifierat här) |
+| **B9** Verifierade kontaktuppgifter enligt policy, utan påhittade uppgifter och utan hela registret till modellen | Ja (F25, 06 §3) | Delvis: registrets adress är källmärkt underlag för Alina i byggaren, inte på sajten (#2205); bekräftade fakta når kampanjens första bygge bara från bolagets Företagsuppgifter, och en spärr stoppar registrets obekräftade gata i Alinas byggorder, reparation och snabbändring (#2216) | #2205 `2b5bdfc3c`, #2216 `a55cb1adb` | Vercel `success` | Tester, granskat (MERGE-verdikt på `63b01b27c` enligt samordnaren); riktigt bygge nej | `SM-190`, `SM-191`. Uppföljning efter #2216 (spår D, ingen PR än): Alinas ifyllning med bilder, inspect-punkt eller Figma-länk tappar spärrens kännetecken, och råkoden `unconfirmed_register_address` syns på Alinas byggkort (samordnarens uppgift, inte verifierat här) |
 | **B10** Varje kvalitets- och retryfall har test och dokumenterad debitering och kvot, också en delvis sparad version | Ja (D04, 05 §3D, F07) | Delvis: avbruten ström (#2192, #2201), återställd version (#2197), högst två gratis reparationer (#2201); en slutligt stoppad version kostar 0 och tar ingen gratisplats, och tre underkännanden per konto och dygn spärrar nya byggstarter (#2210) | #2192 `ec020451d`, #2197 `87950dc85`, #2201 `fafb99939`, #2210 `6bfe336e9` | Vercel `success` | Tester och tung CI; riktigt bygge nej | F07 (avsnitt 6, punkt 1); `SM-178`; `SM-180` |
 | **K1** Ett körnings-id följer Alina, brief, kodgenerering, verifiering, reparation, shadow och media | Ja (02) | Delvis: Alinas turer får chatt, session och gäst; finalize skriver körningens eget `run_id` (#2202); shadow-raderna har `run_id` (#2217) | #2202 `e2845b9cd`, #2217 `eeea0a887` | Vercel `success` | Tester; riktigt bygge nej | Kedjan inte mätt |
 | **K2** Egenkostnad skild från kunddebiterbar kostnad; betalda fel och shadow syns; okänd kostnad är inte noll | Ja (D04, F30) | Delvis: Alinas turer som egenkostnad (#2202); shadow-anropen och Alinas tips- och demoanrop journalförs som egenkostnad med `customerBillable: false`, och okänd kostnad blir `NULL` med `costStatus` `unknown` (#2217) | #2202 `e2845b9cd`, #2217 `eeea0a887` | Vercel `success` | Tester, typecheck, granskat; avräkningens SQL inte körd mot en shadow-rad | `SM-170`; `SM-175`; källanalys och webbsökning utan märkning (`SM-184`) |
@@ -64,7 +64,7 @@ ett Postgres-test för claim och försökstak, `41bbdb9f0`) och #2224 (F23: hög
 sex schemalagda omstarter per version i `starting` eller `superseded`, med
 fördubblad väntan, `a42aa5e1b`). F23 är förberett, inte påslaget (avsnitt 6).
 
-#2210 (D04 med ägarens preciseringar A–D) är mergad, `6bfe336e9`. Öppna PR:er vid skrivningen: #2216 (B9, öppen vid skrivningen: MERGE-verdikt från granskaren på `63b01b27c`, nytt head `d63c122fa` (ren merge av preview, `buggranskning` `success`), tung CI kör) och #2226 (F14 som regel till modellen, utkast, head `d4044cd53`, under granskning enligt samordnaren).
+#2210 (D04 med ägarens preciseringar A–D) är mergad, `6bfe336e9`. #2216 (B9) är mergad, `a55cb1adb`. Öppna PR:er vid skrivningen: #2226 (F14 som regel till modellen, utkast, head `d4044cd53`, under granskning enligt samordnaren).
 
 ## 3. Dokument 06 §3: de åtta områdena
 
@@ -76,14 +76,14 @@ fördubblad väntan, `a42aa5e1b`). F23 är förberett, inte påslaget (avsnitt 6
 | 4. Projektgräns före brief | Genomfört och mergat (#2212 `bbd61d949`), preview | – | B5, K2 |
 | 5. Val över inloggning | Genomfört och mergat (#2213 `2480d6411`), preview | `SM-182`; `SM-183` | B4, B5 |
 | 6. Första mejlbyggets omfattning | Genomfört och mergat (#2207 `d6658bfc7`), preview | Inget provbygge kört | B4, B8 |
-| 7. Adress och bekräftade fakta | Delvis: underlag för Alina (#2205 `2b5bdfc3c`); den serverstyrda överföringen: PR #2216, öppen vid skrivningen: MERGE-verdikt från granskaren på `63b01b27c`, nytt head `d63c122fa` (ren merge av preview, `buggranskning` `success`), tung CI kör | Uppföljnings-PR för granskningens fynd 1 och 3 (spår D) | B9 |
+| 7. Adress och bekräftade fakta | Delvis: underlag för Alina (#2205 `2b5bdfc3c`); den serverstyrda överföringen av bekräftade fakta (#2216 `a55cb1adb`) | Uppföljnings-PR för granskningens fynd 1 och 3 (spår D); `SM-190`, `SM-191` | B9 |
 | 8. Mejllänkar och bransch | Genomfört: JakobScrape #39 och #40 mergade, gemensamt kontraktsprov i båda repona (#2215 `da6889b65`) | JakobScrape saknar CI | B1, B6 |
 
 ## 4. Driftsatt i dag
 
 | Tjänst | Release | Bevis | Inte provat | Återställning |
 |---|---|---|---|---|
-| Vercel preview | Grenen `preview` står på `6bfe336e98e700e7fdf116c5e3420e0ba192338b` (#2210). Vercels commitstatus: `a42aa5e1b` (#2224) `success` 18:10 UTC, `6bfe336e9` (#2210) `success` 18:13 UTC, 2026-12-12 (avläst). Att `preview.sajtmaskin.se` pekar på en viss deploy är inte avläst här | GitHubs commitstatus | Ett riktigt bygge | Vercels rollback till föregående deploy |
+| Vercel preview | Grenen `preview` står på `a55cb1adb61a66d8680cd20180cebdf16362763f` (#2216). Vercels commitstatus: `a42aa5e1b` (#2224) `success` 18:10 UTC, `6bfe336e9` (#2210) `success` 18:13 UTC, `a55cb1adb` (#2216) `success` 18:24 UTC, 2026-12-12 (avläst). Att `preview.sajtmaskin.se` pekar på en viss deploy är inte avläst här | GitHubs commitstatus | Ett riktigt bygge | Vercels rollback till föregående deploy |
 | Fly `vm-fly-jakem` (preview-host och gästbild, delas av dev, preview och master) | Release `b62229329a4ce46c70752cc73c0af2bb4c5e283d`, gästbild `g19360c424d30-b62229329` (#2203) | Health godkänd, rökprov 17,4 s (samordnarens rapport) | `guest-verify-deps` i ett riktigt bygge | Föregående gästbild `gafe1951ba2b3-350d2909c` |
 | Render `openclaw-sajtagenten` (Alinas gateway, delad med produktionen) | Deploy `dep-dcegtr8jo6nc73c1ii3g`, live 2026-12-12 09:11 UTC, från master (#2208: #2147 plockad på master, utan #2109). #2221:s ändring i `TOOLS.md` är inte med; den når gatewayn vid nästa release från `master` | Bootlogg: `dreaming=off`, tio oanvända plugins av, `http server listening (4 plugins: anthropic, device-pair, memory-core, openai)`; `GET https://sajtmaskin.se/api/openclaw/health` gav 200 och `readiness: "ready"` | En riktig chattur och en `alina-init`-tur | Render-rollback till `dep-dcbbd1s0916s73el4q7g` |
 | Render `sajtmaskin-dash` (JakobScrape) | Deploy `dep-dcenjq95efls73928p60` från `jakob-branch` `14bdc4c9` (JakobScrape #40), live 2026-12-12 16:47 UTC | Renders deploylista (avläst) | – (bara test och fixtur) | Render-rollback till `dep-dcefu7e8bjmc7381f43g` (#39) |
@@ -114,7 +114,7 @@ fördubblad väntan, `a42aa5e1b`). F23 är förberett, inte påslaget (avsnitt 6
    ett senare godkännande) är mergad, `6bfe336e9`. Kvar enligt samordnaren
    (inte verifierat här): R1, R2 och R3, F2-vägarna, att Deep Brief går förbi
    byggspärren, och att en schemalagd reparation debiterar kunden (punkt 5 b).
-2. B9: PR #2216, öppen vid skrivningen: MERGE-verdikt från granskaren på `63b01b27c`, nytt head `d63c122fa` (ren merge av preview, `buggranskning` `success`), tung CI kör. Därefter spår D:s uppföljnings-PR (B9-raden i avsnitt 2) och
+2. B9: #2216 mergad, `a55cb1adb` (Vercel `success` 18:24 UTC). Kvar: spår D:s uppföljnings-PR (B9-raden i avsnitt 2) och
    bugglistans `SM-190` och `SM-191`.
 3. Kostnadsjournalens rester: `SM-170`, `SM-175`, `SM-184`.
 4. F14: menylänkarna är delvis gjorda (#2218 `954d7a9c4`); F14 som promptregel är inte påbörjad.
@@ -136,7 +136,7 @@ fördubblad väntan, `a42aa5e1b`). F23 är förberett, inte påslaget (avsnitt 6
      (50 USD);
    - (d) om schemats anrop tar sig förbi Vercel Authentication på preview är
      inte prövat.
-6. Bugglistans rader från dagens granskningar: `SM-182`–`SM-189`, och de äldre
+6. Bugglistans rader från dagens granskningar: `SM-182`–`SM-191`, och de äldre
    `SM-178`, `SM-180` och `SM-181`.
 7. Jakobs acceptansprov enligt provrecepten (B2) och mätningarna i avsnitt 5.
 8. F22: kontrollera prewarm-flaggan i Vercel och stäng av den.

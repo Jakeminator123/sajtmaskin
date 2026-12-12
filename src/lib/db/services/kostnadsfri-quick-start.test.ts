@@ -636,6 +636,21 @@ describe("readCampaignRegisterAddress", () => {
     expect(await read()).toBeNull();
   });
 
+  // Dokument 06 §3: the owner check and the continuity hold when the company
+  // saves the campaign account. The real transfer moves the binding and the
+  // project (same id, so Företagsuppgifter on `project_data` stay with it).
+  it("follows the binding to the company's own account when the campaign account is saved", async () => {
+    const { transferKostnadsfriCampaignAccount } = await import("./kostnadsfri-account");
+    for (const table of ["prompt_handoffs", "media_library"]) fixture.db.exec(`CREATE TABLE IF NOT EXISTS "${table}" ("id" TEXT, "user_id" TEXT)`);
+    fixture.db.prepare("INSERT INTO users (id, email, provider) VALUES ('company-own', 'agare@kafe.se', 'email')").run();
+    expect(await transferKostnadsfriCampaignAccount({ campaignUserId: ownerId, targetUserId: "company-own" }))
+      .toEqual({ status: "transferred", projects: 1 });
+    expect(fixture.db.prepare("SELECT id, user_id FROM app_projects").all()).toEqual([{ id: projectId, user_id: "company-own" }]);
+    expect(await read({ userId: "company-own" })).toEqual({ street: "Kafégatan 1", postalCode: "411 01", city: "Göteborg" });
+    // The saved campaign account no longer signs in, and its id reads nothing.
+    expect(await read()).toBeNull();
+  });
+
   it("answers null for a c/o address and for an incomplete one", async () => {
     setProfile({ streetAddress: "c/o Revisor AB, Kafégatan 1", postalCode: "41101", city: "Göteborg" });
     expect(await read()).toBeNull();

@@ -63,7 +63,7 @@ type CanvasData = {
 const DATA: CanvasData = {
   "meta": {
     "repo": "Jakeminator123/sajtmaskin",
-    "commit": "170135145",
+    "commit": "925434c42",
     "commitDate": "2026-12-12",
     "sinceDays": 14
   },
@@ -72,7 +72,7 @@ const DATA: CanvasData = {
     "openP0": 0,
     "openP1": 0,
     "openP2": 5,
-    "openP3": 26,
+    "openP3": 28,
     "blocked": 3,
     "shaky": 3,
     "evalExactHitPct": null
@@ -142,7 +142,7 @@ const DATA: CanvasData = {
         "P3": 0,
         "other": 0
       },
-      "churn": 53,
+      "churn": 54,
       "summary": "Modellregister och LLM-kedja: byggprofiler, prompt assist, brief/defaults, phase-routing för planner/fixer/verifier, repair-passgränser, tokenbudgetar, route-timeouts och placehold",
       "note": "1 oppna backlog-rader (P0:0 P1:0 P2:1 P3:0)"
     },
@@ -185,15 +185,15 @@ const DATA: CanvasData = {
       "status": "blocked",
       "statusLabel": "Blockerat",
       "tone": "danger",
-      "openBugs": 31,
+      "openBugs": 33,
       "openByPrio": {
         "P0": 0,
         "P1": 0,
         "P2": 5,
-        "P3": 26,
+        "P3": 28,
         "other": 0
       },
-      "churn": 35,
+      "churn": 36,
       "summary": "Tier-2 VM-preview, F2/F3-livscykel (`engine_versions.lifecycle_stage`), repair/promotion, prompt-dumps och logg/telemetri för buildern. `done` kan bära `previewPending` och `previe",
       "note": "BLOCKER: `SM-189` Sajtagentens prompt säger att motorn bygger in en lösning per funktionstyp «åt g…"
     },

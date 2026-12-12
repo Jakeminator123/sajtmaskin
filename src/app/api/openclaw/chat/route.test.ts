@@ -1138,12 +1138,28 @@ describe("Alinas kostnadsskydd (H04, ägarbeslut 2026-12-06)", () => {
       expect(mocks.buildContext).toHaveBeenLastCalledWith(expect.objectContaining({ registerAddress: registered }));
     });
 
-    it("makes no read for an ordinary account, an unowned chat or the voice track, and never takes the client's address", async () => {
-      // An ordinary signed-in account: no extra query on its turns.
+    // Dokument 06 §3: continuity when the company saves the campaign account. The
+    // binding moves to the company's own account, which the server read checks.
+    it("keeps reading it for the company's own account after the campaign account is saved", async () => {
+      const ownAccount = { id: "company-own", provider: "email" } as Awaited<ReturnType<typeof getCurrentUser>>;
+      vi.mocked(getCurrentUser).mockResolvedValueOnce(ownAccount);
       mocks.latestVersion.mockResolvedValueOnce(campaignVersion);
-      await turn({ context: { chatId: "my-chat", page: "builder", registerAddress: registered, streetAddress: "Kistagången 12" } });
-      expect(mocks.buildContext).toHaveBeenLastCalledWith(expect.objectContaining({ registerAddress: null }));
+      mocks.registerAddress.mockResolvedValueOnce(registered);
+      await turn();
+      expect(mocks.registerAddress).toHaveBeenCalledWith({ projectId: "proj-c", chatId: "my-chat", userId: "company-own" });
+      expect(mocks.buildContext).toHaveBeenLastCalledWith(expect.objectContaining({ registerAddress: registered }));
+    });
 
+    it("gives an account without the invitation's binding nothing, and never takes the client's address", async () => {
+      // An ordinary signed-in account: the server's read answers null for it.
+      mocks.latestVersion.mockResolvedValueOnce(campaignVersion);
+      mocks.registerAddress.mockResolvedValueOnce(null);
+      await turn({ context: { chatId: "my-chat", page: "builder", registerAddress: registered, streetAddress: "Kistagången 12" } });
+      expect(mocks.registerAddress).toHaveBeenCalledWith({ projectId: "proj-c", chatId: "my-chat", userId: "reader" });
+      expect(mocks.buildContext).toHaveBeenLastCalledWith(expect.objectContaining({ registerAddress: null }));
+    });
+
+    it("makes no read for an unowned chat or the voice track", async () => {
       // The campaign account names a chat it does not own: the tenant check fails first.
       vi.mocked(getCurrentUser).mockResolvedValueOnce(campaignAccount);
       mocks.latestVersion.mockResolvedValueOnce(null);

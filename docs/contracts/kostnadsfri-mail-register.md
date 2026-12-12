@@ -181,6 +181,52 @@ Reglerna står först i underlaget, så en längdgräns aldrig klipper bort dem.
 Källa:
 `src/lib/kostnadsfri/campaign-first-build.ts` och
 `src/lib/api/engine/chats/chat-message-stream/campaign-first-build-phase.ts`.
+
+Bekräftade kontaktuppgifter (B9, dokument 06 §3, F25): telefon, e-post,
+adress, öppettider och org.nr på sajten kommer bara från bolagets egna
+Företagsuppgifter (`project_data.meta.business`), som projektets ägare sparar
+genom `PATCH /api/projects/[id]/preferences`. Registret är aldrig en sådan
+källa, och klientens text blir aldrig bekräftad fakta. Servern läser
+uppgifterna för projektet i första bygget (`loadBusinessFactsForProject`) och
+ger dem till briefen (märkta som bekräftade) och till underlaget, där
+`confirmedFactsRule` bara namnger de bekräftade fälten: de ersätter delarnas
+platshållare för samma fält, och som kodgenereringens block och briefen
+lämnar regeln bort en kontaktuppgift eller öppettider som inte är bekräftade,
+utan platshållare; utan bekräftad adress blir det ingen gatuadress och ingen
+kartnål. Fasen läser uppgifterna en gång och ger samma värde till
+kodgenereringens eget block, som också får modulen `lib/business-facts.ts`
+som publiceringen skriver om från Företagsuppgifter. Har bolaget inget bekräftat
+står regeln mot påhittade uppgifter och delarnas platshållare kvar som förut.
+Registrets gata från Alina (samordnarens beslut 2026-12-12 på ägarens
+delegation): spärren gäller det Alina för in, inte det kunden skriver. Den
+prövar Alinas byggkommando (oredigerad ifyllning, `promptSource:
+"openclaw-prepared"`, eller hennes byggorder `meta.buildOrder`), hennes
+`request_repair` och reparation efter bygget (följdflödet) och hennes
+snabbändring `apply_quick_edit` (`origin: "agent"` till `/quick-edit`).
+Ursprunget kommer från klientens meta; det räcker, eftersom den enda som kan
+förfalska det är kunden själv, vars egna ord ändå är tillåtna. Servern jämför
+texten med exakt den gata den gav Alina för chatten
+(`readCampaignRegisterAddress`), efter normalisering av skiftläge, blanksteg
+och skiljetecken (å, ä och ö står kvar) och som hela ord. Står gatan där, har
+kunden inte själv skrivit den i samma beställning (`originalCustomerPrompt`)
+och har bolaget inte bekräftat samma gata i Företagsuppgifter, stoppas turen
+med 409 `unconfirmed_register_address` före lås, krediter och generering
+(snabbändringen före sparandet). Klienten avslutar beställningen utan spökrad
+och visar beskedet: bekräfta adressen under Företagsuppgifter i projektet,
+eller skriv adressen själv i chatten. Kundens egna turer, också första
+bygget med kubens fritextsvar, går igenom. Vid ett läsfel (registret eller
+Företagsuppgifter, `readBusinessFactsForProject` kastar) går turen igenom,
+med en loggrad. En omskriven gata (en förkortning, ett annat nummer) känns
+inte igen. Källa: `src/lib/kostnadsfri/register-address-guard.ts`,
+`src/lib/api/engine/chats/chat-message-stream/handler.ts` och
+`src/app/api/engine/chats/[chatId]/quick-edit/route.ts`.
+H09 (`checkUnconfirmedContactFacts`) rapporterar telefon och e-post i första
+byggets filer som varken står i beställningen eller i Företagsuppgifter; den
+är rådgivande och känner inte igen gatuadresser. Uppgifterna ligger på
+projektet, så de följer med när kunden sparar kampanjkontot (projektet byter
+ägare men behåller sitt id). Källa: `src/lib/kostnadsfri/campaign-first-build.ts`
+(`confirmedFactsRule`), `src/lib/projects/business-facts-loader.ts` och
+`src/lib/gen/system-prompt/sections/business-facts.ts`.
 Kan inbjudans skiss inte läsas (ett databasfel, eller en sparad skiss som inte
 går att läsa eller beskriva) stoppas turen innan kundens meddelande sparas: 503
 med `Retry-After` vid ett tillfälligt fel, annars 500, båda med
@@ -451,9 +497,14 @@ Källa: `alinaContactFirstName` i `src/lib/kostnadsfri/alina-questions.ts`.
 Registrets adress (ägarbeslut 2026-12-12) är källmärkt underlag för Alinas
 analys i byggarens chatt och når ingen sajt, skiss eller hälsning av sig själv.
 Servern läser gata, postnummer och ort ur inbjudans profil för den
-ägarverifierade chatt som byggarmarkören pekar på, bara när inbjudans osparade
-kampanjkonto frågar och under samma villkor som skissen läses, aldrig ur
-klientens kontext (`readCampaignRegisterAddress`). Det gäller hur inbjudans
+ägarverifierade chatt som byggarmarkören pekar på, bara för kontot som inbjudan
+är bunden till och under samma villkor som skissen läses, aldrig ur
+klientens kontext (`readCampaignRegisterAddress`). Bindningen är kampanjkontot
+tills bolaget sparar det och bolagets eget konto efter, eftersom sparandet
+flyttar den med projekten; läsningen fortsätter alltså efter sparandet
+(dokument 06 §3, kontinuitet; agentens val 2026-12-12, se beslutsregistret).
+Varje inloggad ägares tur prövar därför bindningen med en indexerad fråga, och
+ett konto utan bindning får ingen adress. Det gäller hur inbjudans
 byggare än öppnades: med mejlets länk eller den klassiska vägen med lång nyckel
 eller lösenord (markören utan `origin`), eftersom det är samma inbjudan, samma
 registeruppgifter och samma kontobindning (samordnarens beslut 2026-12-12).
@@ -465,12 +516,15 @@ formerna går att känna igen (`registerAddressForAnalysis`). Filtret känner ig
 former, inte hem: mellan ungefär hälften och sju av tio av de godkända
 adresserna är också en styrelseledamots egen adress (mätt på lokala leads
 2026-12-12). Därför är adressen bara underlag för analys. Ändringen lägger den
-inte på någon sajt av sig själv; om Alina skriver ut den styrs av regeln nedan,
-inte av en spärr i koden. Alina får den som bolagets registrerade adress, inte bekräftad
-av bolaget, inte en besöksadress och möjligen ägarens bostad, med regeln att
-hon inte lägger den på sajten eller som kartmål, i ett byggkommando eller i ett
-förslag om inte kunden själv ber om det eller bekräftar den
-(`openClawRegisterAddressLine`).
+inte på någon sajt av sig själv; vad Alina säger om den styrs av regeln nedan,
+och Alinas byggkommando, reparation och snabbändring med gatan stoppas av
+servern tills bolaget bekräftat den i Företagsuppgifter, medan kundens egna
+ord går igenom (se Registrets gata från Alina ovan). Alina
+får den som bolagets registrerade adress, inte bekräftad av bolaget, inte en
+besöksadress och möjligen ägarens bostad, med regeln att hon inte lägger den på
+sajten eller som kartmål, i ett byggkommando eller i ett förslag, och att hon
+ber kunden bekräfta besöksadressen under Företagsuppgifter, eller skriva
+adressen själv, om kunden vill visa den (`openClawRegisterAddressLine`).
 Röstspåret får den inte, och telefon och e-post följer inte med. Textspåret
 skickar ingen samtalsnyckel, men varje anrop körs som en vanlig agentkörning,
 och gatewayns konfiguration behåller sessionstranskript i upp till 14 dagar
