@@ -1045,7 +1045,7 @@ export function ChatInterface({
 
   const sendMessagePayload = async (
     baseMessage: string,
-    options: { clearDraft?: boolean; planMode?: boolean; promptSourceMeta?: PromptSourceMeta; userBuild?: boolean; mayQueue?: boolean; versionId?: string } = {},
+    options: { clearDraft?: boolean; planMode?: boolean; promptSourceMeta?: PromptSourceMeta; userBuild?: boolean; mayQueue?: boolean; versionId?: string; agentAuthored?: boolean } = {},
   ) => {
     // Inputen hålls öppen under ett bygge för Sajtagentens skull; byggvägen
     // (plan, textuppladdning, vanligt utskick) väntar tills turen är klar.
@@ -1093,7 +1093,8 @@ export function ChatInterface({
       // customer edit to the text drops it.
       const fillValue = openClawState.preparedFill?.target === OPENCLAW_BUILDER_CHAT_TARGET
         ? openClawState.preparedFill.value.trim() : "";
-      const agentAuthored = Boolean(fillValue) && baseMessage.trim() === fillValue;
+      const agentAuthored = options.agentAuthored === true ||
+        (Boolean(fillValue) && baseMessage.trim() === fillValue);
       const msgOpts: MessageOptions = {
         attachments: payload.finalAttachments,
         attachmentPrompt: payload.attachmentPrompt,
@@ -1373,8 +1374,10 @@ export function ChatInterface({
         return;
       }
       if (proposalReference && acceptsProposalDirectly && allowBuild) {
+        // B9: the message is Alina's point, not the customer's words; the
+        // reference grammar lets no free customer text through with it.
         await sendMessagePayload(proposalReference.instruction, {
-          userBuild: true, versionId: proposalReference.builderTarget.versionId,
+          userBuild: true, versionId: proposalReference.builderTarget.versionId, agentAuthored: true,
         });
         return;
       }

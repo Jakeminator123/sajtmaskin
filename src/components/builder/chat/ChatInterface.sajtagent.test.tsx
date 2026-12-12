@@ -596,6 +596,49 @@ describe("ChatInterface — Alina i samma input", () => {
     expect(build).toHaveBeenCalledExactlyOnceWith("Flytta menyn.", expect.any(Object));
     expect(sajtagent.value.send).not.toHaveBeenCalled();
   });
+
+  // B9: a yes builds Alina's point, so the send carries her mark for the
+  // register-address guard. The customer's own free text never does.
+  describe("Alina's mark on a yes to her proposal (B9)", () => {
+    const target = { chatId: "chat_1", versionId: "v1" };
+    const advise = (content: string) => {
+      window.__SITEMASKIN_CONTEXT = { page: "builder", chatId: target.chatId, activeVersionId: target.versionId } as typeof window.__SITEMASKIN_CONTEXT;
+      useOpenClawStore.setState({ messages: [{ id: "advice", role: "assistant", timestamp: 1, delivery: "complete", builderTarget: target, content }] });
+    };
+
+    it("marks a yes to a proposal with the register street", async () => {
+      advise("1. Lägg till besöksadressen Kafégatan 1 i sidfoten.");
+      sajtagent.value = makeAgent();
+      const build = vi.fn().mockResolvedValue({ status: "settled" });
+      render(<ComposerUnderTest chatId="chat_1" welcomeConversation onSendMessage={build} />);
+      await typeAndSend("Ja");
+      expect(build).toHaveBeenCalledExactlyOnceWith("Lägg till besöksadressen Kafégatan 1 i sidfoten.", expect.objectContaining({ agentAuthored: true }));
+      expect(sajtagent.value.send).not.toHaveBeenCalled();
+    });
+
+    it("marks a chosen point", async () => {
+      advise("1. Byt rubriken.\n2. Flytta menyn.");
+      sajtagent.value = makeAgent();
+      const build = vi.fn().mockResolvedValue({ status: "settled" });
+      render(<ComposerUnderTest chatId="chat_1" welcomeConversation onSendMessage={build} />);
+      await typeAndSend("Gör punkt 2");
+      expect(build).toHaveBeenCalledExactlyOnceWith("Flytta menyn.", expect.objectContaining({ agentAuthored: true }));
+    });
+
+    it("leaves the customer's free text in the same box unmarked", async () => {
+      advise("1. Lägg till besöksadressen Kafégatan 1 i sidfoten.");
+      const agent = makeAgent();
+      sajtagent.value = agent;
+      const build = vi.fn().mockResolvedValue({ status: "settled" });
+      render(<ComposerUnderTest chatId="chat_1" welcomeConversation onSendMessage={build} />);
+      await typeAndSend("Ja, och skriv Kafégatan 1, 411 01 Göteborg som vår adress i sidfoten.");
+      // Not a yes in the reference grammar: the customer's words go to Alina
+      // as they are, and her order later carries them as originalCustomerPrompt.
+      await waitFor(() => expect(agent.send).toHaveBeenCalledOnce());
+      expect(vi.mocked(agent.send).mock.calls[0][0]).toBe("Ja, och skriv Kafégatan 1, 411 01 Göteborg som vår adress i sidfoten.");
+      expect(build).not.toHaveBeenCalled();
+    });
+  });
   it.each([
     ["Auto", SCREENSHOT_QUESTION],
     ["Fråga", SCREENSHOT_QUESTION],

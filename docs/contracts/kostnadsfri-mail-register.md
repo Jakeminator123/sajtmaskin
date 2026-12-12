@@ -204,7 +204,10 @@ prövar Alinas byggkommando (oredigerad ifyllning, `promptSource:
 oredigerade text när bilder, en inspect-punkt eller en Figma-länk följer med
 och de två kännetecknen faller bort (`meta.agentAuthored`: komposern sätter det
 när rutan har exakt Alinas ifyllning kvar, bryggan för hennes kort och förslag
-alltid, också `start_build` utan byggorder), hennes
+alltid, också `start_build` utan byggorder), kundens ja på hennes förslag i
+komposern (ett ja eller «gör punkt 2» bygger hennes punkt med
+`meta.agentAuthored`; grammatiken släpper ingen fri kundtext med, och fri
+text går till Alina som vanligt), hennes
 `request_repair` och reparation efter bygget (följdflödet) och hennes
 snabbändring `apply_quick_edit` (`origin: "agent"` till `/quick-edit`).
 Ursprunget kommer från klientens meta; det räcker, eftersom den enda som kan
@@ -220,8 +223,11 @@ och visar beskedet: bekräfta adressen under Företagsuppgifter i projektet,
 eller skriv adressen själv i chatten. Alinas byggkort visar samma klartext,
 från samma källa (`UNCONFIRMED_REGISTER_ADDRESS_MESSAGE`). Kundens egna turer,
 också en ifyllning kunden har ändrat och första bygget med kubens
-fritextsvar, går igenom. Utan byggorder följer kundens ord i Alinas chatt inte
-med, så hennes text med gatan stoppas då även om kunden nämnt den för henne. Vid ett läsfel (registret eller
+fritextsvar, går igenom. Kvarvarande begränsning (granskarens fynd 2): när
+en bild, en inspect-punkt eller en Figma-länk följer med en ifyllning, och när
+turen saknar byggorder (också ja-svaret på ett förslag), saknas
+`customerText`. Då stoppas Alinas text med gatan även om kunden nämnt gatan
+för henne; kunden får beskedet och kan skicka adressen med egna ord. Vid ett läsfel (registret eller
 Företagsuppgifter, `readBusinessFactsForProject` kastar) går turen igenom,
 med en loggrad. En omskriven gata (en förkortning, ett annat nummer) känns
 inte igen. Källa: `src/lib/kostnadsfri/register-address-guard.ts`,
