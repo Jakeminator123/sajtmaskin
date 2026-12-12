@@ -36,8 +36,10 @@ import type {
 } from "@/lib/kostnadsfri/step-funnel-contract";
 import {
   readKostnadsfriBuildLogs,
+  readKostnadsfriBuildVersions,
   readKostnadsfriFunnelFacts,
   type KostnadsfriBuildLog,
+  type KostnadsfriBuildVersion,
   type KostnadsfriFunnelFact,
 } from "./kostnadsfri-funnel-events";
 import type { KostnadsfriPage } from "./shared";
@@ -384,6 +386,8 @@ export type KostnadsfriFunnelDetailInput = {
   facts: { facts: readonly KostnadsfriFunnelFact[]; complete: boolean } | null;
   /** Genereringsloggen per byggarchatt; null när den inte kunde läsas. */
   buildLogs: ReadonlyMap<string, readonly KostnadsfriBuildLog[]> | null;
+  /** Byggarchattens versioner (sparad version och användbar sida); null eller utelämnad när de inte kunde läsas. */
+  buildVersions?: ReadonlyMap<string, readonly KostnadsfriBuildVersion[]> | null;
 };
 
 /**
@@ -506,6 +510,7 @@ export function buildKostnadsfriStepFunnel(input: {
           return [m.messageId, outcome];
         })),
         buildLogs: input.detail.buildLogs,
+        buildVersions: input.detail.buildVersions ?? null,
         pages: pagesBySlug,
       }),
     } : {}),
@@ -566,12 +571,13 @@ export async function getKostnadsfriStepFunnel(input: {
   const chatIds = attributed.flatMap((m) => readQuickBuilderCampaignMarker(pagesBySlug.get(m.slug)?.extra_data)?.chatId ?? []);
   const slugByEmail = new Map(input.pages.map((page) => [kostnadsfriCampaignEmail(page.slug), page.slug]));
   // Trattloggen, genereringsloggen och registreringen är tillägg: ett fel där fäller aldrig stegtratten.
-  const [claimedBySlug, funnelFacts, buildLogs, registration] = await Promise.all([
+  const [claimedBySlug, funnelFacts, buildLogs, buildVersions, registration] = await Promise.all([
     attributedSlugs.length > 0
       ? getKostnadsfriAccountSavedBySlug(attributedSlugs).catch(() => null)
       : Promise.resolve(new Map<string, boolean>()),
     readKostnadsfriFunnelFacts({ days: input.days }).catch(() => null),
     chatIds.length > 0 ? readKostnadsfriBuildLogs(chatIds).catch(() => null) : Promise.resolve(new Map()),
+    chatIds.length > 0 ? readKostnadsfriBuildVersions(chatIds).catch(() => null) : Promise.resolve(new Map()),
     input.pages.length > 0
       ? readCampaignRegisterFacts({ days: input.days, slugByEmail }).catch(() => null)
       : Promise.resolve({ facts: [], complete: true }),
@@ -579,7 +585,7 @@ export async function getKostnadsfriStepFunnel(input: {
   return buildKostnadsfriStepFunnel({
     days: input.days, checkedAt: input.checkedAt, facts, complete, acceptedFirstMails,
     pages: input.pages, quickBuilders: input.quickBuilders, claimedBySlug,
-    detail: { facts: funnelFacts, buildLogs },
+    detail: { facts: funnelFacts, buildLogs, buildVersions },
     registration,
   });
 }
