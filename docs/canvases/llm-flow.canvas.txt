@@ -63,7 +63,7 @@ type CanvasData = {
 const DATA: CanvasData = {
   "meta": {
     "repo": "Jakeminator123/sajtmaskin",
-    "commit": "c53f92584",
+    "commit": "3212af87d",
     "commitDate": "2026-12-12",
     "sinceDays": 14
   },
@@ -159,7 +159,7 @@ const DATA: CanvasData = {
         "P3": 4,
         "other": 0
       },
-      "churn": 20,
+      "churn": 21,
       "summary": "Samlad scaffold-vy (konsoliderad 2026-07-21 från Runtime scaffolds + Scaffolds + Mental modell): dynamiska filträd direkt från respektive scaffold-rot, kopiering till webbläsarens ",
       "note": "BLOCKER: `SM-189` Sajtagentens prompt säger att motorn bygger in en lösning per funktionstyp «åt g…"
     },
@@ -176,7 +176,7 @@ const DATA: CanvasData = {
         "P3": 2,
         "other": 0
       },
-      "churn": 33,
+      "churn": 34,
       "summary": "Backoffice-yta för runtime-scaffolds och deras scaffold-variants: tradvy scaffold -> varianter, create scaffold-shell via kloning av befintlig scaffold, CRUD för variant-JSON, bero",
       "note": "2 oppna backlog-rader (P0:0 P1:0 P2:0 P3:2)"
     },
@@ -223,13 +223,13 @@ const DATA: CanvasData = {
       "reason": "BLOCKER: `SM-189` Sajtagentens prompt säger att motorn bygger in en lösning per funktionstyp «åt g…"
     },
     {
-      "name": "Codegen core",
+      "name": "Scaffolds: titta & justera",
       "statusLabel": "Blockerat",
       "tone": "danger",
       "reason": "BLOCKER: `SM-189` Sajtagentens prompt säger att motorn bygger in en lösning per funktionstyp «åt g…"
     },
     {
-      "name": "Scaffolds: titta & justera",
+      "name": "Codegen core",
       "statusLabel": "Blockerat",
       "tone": "danger",
       "reason": "BLOCKER: `SM-189` Sajtagentens prompt säger att motorn bygger in en lösning per funktionstyp «åt g…"
