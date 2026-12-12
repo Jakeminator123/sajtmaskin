@@ -17,18 +17,23 @@ import type { BuildSpec } from "../../build-spec";
 import { renderRecurringFailuresBlockLines } from "../recurring-failures";
 
 /**
- * F14 (dokument 05): ordered pages must be reachable, so the model links every
- * planned page one level below `/` from the main menu. The menu form is the
- * one the deterministic nav-sync can extend (`sync-nav-from-route-plan.ts`);
- * that sync stays a safety net. Thank-you, legal, account, login and checkout
- * pages match its technical list and stay out of the main menu.
+ * F14 (dokument 05): ordered pages must be reachable, so on the first build
+ * the model links every planned page one level below `/` from the main menu
+ * or the footer. The menu form is the one the deterministic nav-sync can
+ * extend (`sync-nav-from-route-plan.ts`); that sync stays a safety net and
+ * also accepts a footer link. The technical page groups named here are the
+ * groups of the sync's technical list (`TECHNICAL_COMPOUND_PARTS`,
+ * `TECHNICAL_WHOLE_WORDS`); error and unsubscribe pages are never planned
+ * menu pages, so the prompt leaves them out. First build only: a redesign
+ * follow-up carries every existing page in its route plan and must not write
+ * back a link the user removed (the same freeze as the sync).
  */
 export const PLANNED_PAGE_MENU_LINK_RULE =
-  "- Every planned page one level below `/` (no `[param]`) that gets a page file needs a link in the site's main menu, unless the user asked to keep it out. Write the menu as one array of items whose `label` and `href` are plain strings: no `as const` with derived types, no lookup table keyed by fixed paths. An anchor (`#id`) links a section, never stands in for a planned page. Thank-you, legal, account, login and checkout pages stay out of the main menu.";
+  "- Every planned page one level below `/` (no `[param]`) that gets a page file must be reachable from the main menu or the footer, the most important ones from the main menu. Write the menu as one array of items whose `label` and `href` are plain strings: no `as const` with derived types, no lookup table keyed by fixed paths. An anchor (`#id`) links a section, never stands in for a built page. Thank-you, legal, login/account, cart/checkout, search and admin pages stay out of the main menu. The user's explicit wishes about the menu win.";
 
 /** F14 follow-up: a page added later is reachable the same way. */
 export const NEW_PAGE_MENU_LINK_RULE =
-  "- Give a new page a link in the site's main menu, unless the user asked to keep it out or to remove that link.";
+  "- Give a new page a link in the site's main menu or footer, unless the user asked otherwise.";
 
 /**
  * Follow-up only: render the routes that ALREADY exist in the previous
@@ -263,7 +268,7 @@ export function renderRoutePlanBlock(params: {
     "",
     "Hard rules for navigation expressions:",
     "- Never invent paths that are not in the list above.",
-    PLANNED_PAGE_MENU_LINK_RULE,
+    ...(isFollowUp ? [] : [PLANNED_PAGE_MENU_LINK_RULE]),
     "- For slug-based detail pages, reuse the listing route's path as prefix (e.g. if `/blogg` is listed, use `\\`/blogg/${slug}\\`` — never `\\`/blog/${slug}\\``).",
     "- The finalize preflight runs a deterministic href ↔ route cross-check; mismatches surface as warnings in the version error log and may block future builds.",
     "- Sub-routes (anything other than `/`) MUST NOT auto-redirect back to `/`. Even when the scaffold is one-page-marketing, sub-routes are intentional and must render their own content. NEVER emit `router.push('/')`, `redirect('/')`, or `window.location.href = '/'` inside a sub-route page, layout, or client component on mount. The only legitimate redirect-on-mount target from a sub-route is to a sibling sub-route after a real user action (e.g. successful form submit) — never the root.",
