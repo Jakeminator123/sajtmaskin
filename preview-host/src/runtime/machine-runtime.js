@@ -339,7 +339,7 @@ async function installInGuest({
       `Dependency postcondition failed after install: missing ${postcondition.missing.join(", ")} (checked via ${postcondition.checkedWith}).`,
     );
   }
-  await guest.writeDepsState(workspace, fingerprint);
+  await guest.writeDepsState(workspace, fingerprint, { usedFallback: Boolean(installResult.usedFallback) });
   await emit(
     installResult.usedFallback
       ? `${install.logLabel} fell back to ${install.fallbackLogLabel} in guest and succeeded.`

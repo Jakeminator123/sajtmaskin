@@ -308,6 +308,26 @@ function checkSelftestReport(report) {
     const missing = SELFTEST_STEPS.filter((name) => byName.get(name)?.ok !== true);
     if (missing.length > 0) problems.push(`the self-test reports ok without passing ${missing.join(", ")}`);
   }
+  // A skipped check is never a pass: the real image has everything every check needs.
+  for (const entry of Array.isArray(report?.skipped) ? report.skipped : []) {
+    problems.push(`the self-test skipped ${entry?.check ?? "a check"} in ${entry?.step ?? "a step"}: ${entry?.reason ?? "no reason given"}`);
+  }
+  // The linked typecheck (guest/lib/linked-tree.js) must give both verdicts and keep live's tree clean.
+  const link = byName.get("second-workspace")?.detail?.link;
+  if (byName.get("second-workspace")?.ok === true) {
+    const typecheck = link?.typecheck;
+    if (
+      typecheck?.skipped !== false ||
+      typecheck.passExitCode !== 0 ||
+      !Number.isInteger(typecheck.failExitCode) ||
+      typecheck.failExitCode === 0 ||
+      typecheck.buildInfoInVerify !== true ||
+      !Array.isArray(link.buildInfoInLive) ||
+      link.buildInfoInLive.length > 0
+    ) {
+      problems.push(`the self-test did not show a linked typecheck that passes a correct file and fails a wrong one (${JSON.stringify(link ?? null)})`);
+    }
+  }
   const seed = byName.get("seed");
   const limit = Number.isFinite(report?.limits?.maxSeedMs) ? Math.min(report.limits.maxSeedMs, SELFTEST_MAX_SEED_MS) : SELFTEST_MAX_SEED_MS;
   if (seed?.ok === true && (seed.detail?.method !== "in-place" || !Number.isFinite(seed.ms) || seed.ms > limit)) {
@@ -317,6 +337,7 @@ function checkSelftestReport(report) {
   if (seed) parts.push(`seed ${seed.detail?.method ?? "?"} ${seconds(seed.ms)} (limit ${seconds(limit)})`);
   if (byName.get("first-page")) parts.push(`first page ${seconds(byName.get("first-page").ms)}`);
   if (byName.get("add-package")) parts.push(`${typeof report?.package === "string" ? report.package : "a cached package"} added in ${seconds(byName.get("add-package").ms)}`);
+  if (Number.isFinite(link?.typecheck?.passMs)) parts.push(`linked typecheck ${seconds(link.typecheck.passMs)}`);
   parts.push(`total ${seconds(report?.totalMs)}`);
   return { problems, summary: parts.join(", ") };
 }

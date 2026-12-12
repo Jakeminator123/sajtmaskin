@@ -110,8 +110,11 @@ function createGuestClient({ baseUrl, token, fetchImpl = globalThis.fetch }) {
         query: probes.length > 0 ? { probe: probes.join(",") } : undefined,
       });
     },
-    writeDepsState(name, fingerprint) {
-      return request("POST", `${ws(name)}/deps-state`, { body: { fingerprint } });
+    // `usedFallback`: the checked install needed the fallback command (for
+    // example --legacy-peer-deps), so a typecheck must not borrow this tree
+    // (guest/lib/linked-tree.js); its own install reports the fallback.
+    writeDepsState(name, fingerprint, { usedFallback = false } = {}) {
+      return request("POST", `${ws(name)}/deps-state`, { body: { fingerprint, ...(usedFallback ? { usedFallback: true } : {}) } });
     },
     // `mode: "base"` asks for the warm baseline even when the fingerprint
     // differs; the guest answers `mode: "base"` and the caller installs the rest.

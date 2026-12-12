@@ -152,18 +152,48 @@ let verifyCommandRunner = runShellCommand;
 /** Replaces the whole job inside the queue so guards can observe scheduling. */
 let verifyJobRunnerForTesting = null;
 
+// A typecheck-only job may read the live workspace's installed tree through a
+// link instead of installing (guest/lib/linked-tree.js); anything with lint or
+// build installs as before. PREVIEW_GUEST_VERIFY_LINK=0 turns the link off.
+const VERIFY_LINK_CHECKS = new Set(["typecheck"]);
+
+/** Why this job does not ask for a link to live's tree, or null when it does. */
+function verifyLinkRefusal(checks, env = process.env) {
+  if (env.PREVIEW_GUEST_VERIFY_LINK?.trim() === "0") return "link_disabled";
+  if (!Array.isArray(checks) || checks.length === 0 || !checks.every((check) => VERIFY_LINK_CHECKS.has(check))) {
+    return "checks_not_typecheck_only";
+  }
+  return null;
+}
+
 /**
- * SM-080: the same verify job executed inside the chat's own guest machine.
- * Same result shape and classification as the host path; only the execution
- * site differs. Verify and boot never share a mutable workspace: the guest
- * keeps `live` and `verify-<id>` apart and the verify workspace is removed
- * when the job ends.
+ * One host log line (Fly logs) per verify job in a guest, next to H22's
+ * `guest-install`: how the verify workspace got node_modules (`link`, `copy`
+ * or `install`), why it was not a link, whether a linked typecheck was
+ * discarded and rerun, and how long the dependency step took. No chat id,
+ * file, package name or output.
  */
-async function runVerifyJobInMachine(params) {
-  const { verifyId, chatId, versionId, filesJson, checks } = params;
-  const workspace = `verify-${verifyId.replace(/[^A-Za-z0-9_-]/g, "")}`.slice(0, 87);
-  const startedAt = Date.now();
-  const jobStartedAtIso = new Date(startedAt).toISOString();
+function guestVerifyDepsLogLine({ path, linkReason = null, rerun = false, durationMs = null }) {
+  return `[preview-host] guest-verify-deps ${JSON.stringify({
+    path,
+    linkReason: typeof linkReason === "string" ? linkReason : null,
+    rerun: rerun === true,
+    durationMs: Number.isFinite(durationMs) ? Math.round(durationMs) : null,
+  })}`;
+}
+
+function writeGuestVerifyDepsLogLine(line) {
+  console.log(line);
+}
+
+/**
+ * The checks of one verify job in one guest workspace (put, node_modules,
+ * checks, delete). `link: true` asks the guest to link live's tree; when the
+ * guest refuses, the workspace installs as before. A linked typecheck that the
+ * guest cannot vouch for (live's tree changed, tool missing, exec refused)
+ * returns `invalidated` and its results must be thrown away.
+ */
+async function runVerifyAttemptInGuest({ guest, workspace, filesJson, checks, link, linkReason, rerun }) {
   let firstFailureCheck = null;
   const results = [];
   const pushResult = (entry) => {
@@ -174,49 +204,73 @@ async function runVerifyJobInMachine(params) {
     results.push(normalized);
     return normalized;
   };
-  const finish = () => ({
-    verifyId,
-    versionId,
-    durationMs: Date.now() - startedAt,
-    jobStartedAt: jobStartedAtIso,
-    jobFinishedAt: new Date().toISOString(),
-    firstFailureCheck,
-    results,
-  });
-
-  // Never replace the machine from here: it may be serving the live preview.
-  const { guest } = await ensureProjectMachine(chatId, { allowReplace: false });
+  let depsPath = "install";
+  let depsDurationMs = null;
+  const done = (invalidated = null) => ({ results, firstFailureCheck, invalidated, depsPath, depsDurationMs, linkReason });
   try {
     await guest.putWorkspace(workspace, prepareGuestFiles(filesJson));
     const install = resolveInstallCommand(filesJson);
     const fingerprint = dependencyFingerprint(filesJson);
     const installStartedAtMs = Date.now();
     let shared = { reused: false, reason: "lockfile_stale" };
+    // Said before the reuse result, so the log shows why the link was not used.
+    let linkNote = rerun ? `Discarded the linked typecheck (${linkReason}); reran with its own node_modules. ` : "";
     if (!install.lockfileStale) {
-      const seeded = await guest
-        .seedNodeModules(workspace, { fingerprint, from: "live" })
-        .catch((error) => ({ seeded: false, reason: `share_failed:${error.message}` }));
-      shared = seeded?.seeded
-        ? { reused: true, method: seeded.method ?? "copy" }
-        : { reused: false, reason: seeded?.reason ?? "fingerprint_mismatch" };
+      if (link) {
+        const linked = await guest
+          .seedNodeModules(workspace, { fingerprint, from: "live", mode: "link" })
+          .catch((error) => ({ seeded: false, reason: `link_failed:${error.message}` }));
+        if (linked?.seeded === true && linked.method === "link") {
+          shared = { reused: true, method: "link" };
+        } else if (linked?.seeded === true) {
+          // A guest image from before the link ignores `mode` and copies, as it did before.
+          shared = { reused: true, method: linked.method ?? "copy" };
+        } else {
+          linkReason = linked?.reason ?? "link_refused";
+          linkNote = `Skipped node_modules link: ${linkReason}. `;
+        }
+      }
+      if (!shared.reused) {
+        const seeded = await guest
+          .seedNodeModules(workspace, { fingerprint, from: "live" })
+          .catch((error) => ({ seeded: false, reason: `share_failed:${error.message}` }));
+        shared = seeded?.seeded
+          ? { reused: true, method: seeded.method ?? "copy" }
+          : { reused: false, reason: seeded?.reason ?? "fingerprint_mismatch" };
+      }
+    } else if (link) {
+      linkReason = "lockfile_stale";
     }
+    const linkedTree = shared.reused && shared.method === "link";
     if (shared.reused) {
       pushResult({
         check: "install-cache-share",
         passed: true,
         exitCode: 0,
-        output: `Reused node_modules from live guest workspace via ${shared.method}.`,
+        output: linkedTree
+          ? "Linked node_modules from live guest workspace (read-only, typecheck only)."
+          : `${linkNote}Reused node_modules from live guest workspace via ${shared.method}.`,
       });
     } else if (shared.reason !== "missing_fingerprint") {
       pushResult({
         check: "install-cache-share",
         passed: true,
         exitCode: 0,
-        output: `Skipped node_modules reuse: ${shared.reason}.`,
+        output: `${linkNote}Skipped node_modules reuse: ${shared.reason}.`,
       });
     }
     let installResult;
-    if (shared.reused) {
+    if (linkedTree) {
+      installResult = {
+        passed: true,
+        exitCode: 0,
+        // seededFrom tells the stored verify rows the link from the copy ("live").
+        ...installMetrics("workspace-reuse", installStartedAtMs, "live-link"),
+        output: "Dependency fingerprint matched; linked the live workspace's node_modules read-only for the typecheck and skipped install.",
+        usedFallback: false,
+        peerConflictDetected: false,
+      };
+    } else if (shared.reused) {
       installResult = {
         passed: true,
         exitCode: 0,
@@ -267,7 +321,9 @@ async function runVerifyJobInMachine(params) {
         ? installResult.output || install.successLabel
         : installResult.output || `(No install output captured; exit ${installResult.exitCode ?? "unknown"}).`,
     });
-    if (!installResult.passed) return finish();
+    depsPath = linkedTree ? "link" : shared.reused ? "copy" : "install";
+    depsDurationMs = installResult.durationMs;
+    if (!installResult.passed) return done();
     if (installResult.usedFallback && installResult.peerConflictDetected) {
       pushResult({
         check: "install-peer-fallback",
@@ -296,6 +352,8 @@ async function runVerifyJobInMachine(params) {
       if (!toolingError && localToolPath) {
         const probe = `node_modules/${localToolPath.join("/")}`;
         if (state?.probes?.[probe] !== true) {
+          // Live's tree lacks the tool: let an install decide, not the link.
+          if (linkedTree) return done("linked_tree_missing_tool");
           toolingError = `installed project is missing ${probe}`;
         }
       }
@@ -315,7 +373,19 @@ async function runVerifyJobInMachine(params) {
       }
       const command = VERIFY_COMMANDS[check];
       if (!command) continue;
-      const result = await guest.exec(workspace, { command, timeoutMs: VERIFY_CHECK_TIMEOUT_MS });
+      let result;
+      try {
+        result = await guest.exec(workspace, { command, timeoutMs: VERIFY_CHECK_TIMEOUT_MS });
+      } catch (error) {
+        if (linkedTree && error?.status === 409 && error?.body?.error === "linked_tree_refused") {
+          return done(typeof error.body.reason === "string" ? error.body.reason : "linked_tree_refused");
+        }
+        throw error;
+      }
+      // Only a run the guest vouches for counts: live's tree the same before and after.
+      if (linkedTree && result?.linkedTree?.stable !== true) {
+        return done(typeof result?.linkedTree?.reason === "string" ? result.linkedTree.reason : "linked_tree_unconfirmed");
+      }
       const output = clipVerifyOutput(check, result.output);
       const lintClassification = check === "lint" ? classifyLintResult(result) : null;
       const passed = lintClassification?.passed ?? result.exitCode === 0;
@@ -332,9 +402,67 @@ async function runVerifyJobInMachine(params) {
         output: passed || output ? output : `(No ${check} output captured; exit ${result.exitCode}).`,
       });
     }
-    return finish();
+    return done();
   } finally {
+    // The guest removes a node_modules link by itself, never what it points to.
     await guest.deleteWorkspace(workspace).catch(() => {});
+  }
+}
+
+/**
+ * A verify job's checks in the chat's guest. A typecheck-only job first tries
+ * the link to live's tree; a linked run the guest does not vouch for is thrown
+ * away and the job runs again in a fresh workspace with its own node_modules,
+ * so a link can make the gate faster but never change its verdict.
+ */
+async function runVerifyChecksInGuest({ guest, workspace, filesJson, checks, env = process.env, writeLogLine = writeGuestVerifyDepsLogLine }) {
+  const linkReason = verifyLinkRefusal(checks, env);
+  let attempt = await runVerifyAttemptInGuest({ guest, workspace, filesJson, checks, link: linkReason === null, linkReason, rerun: false });
+  const rerun = attempt.invalidated !== null;
+  if (rerun) {
+    attempt = await runVerifyAttemptInGuest({
+      guest,
+      // A new name: the first workspace may still hold the link if its delete failed.
+      workspace: `${workspace.slice(0, 85)}-r`,
+      filesJson,
+      checks,
+      link: false,
+      linkReason: attempt.invalidated,
+      rerun: true,
+    });
+  }
+  writeLogLine(guestVerifyDepsLogLine({ path: attempt.depsPath, linkReason: attempt.linkReason, rerun, durationMs: attempt.depsDurationMs }));
+  return { results: attempt.results, firstFailureCheck: attempt.firstFailureCheck, depsPath: attempt.depsPath, rerun };
+}
+
+/**
+ * SM-080: the same verify job executed inside the chat's own guest machine.
+ * Same result shape and classification as the host path; only the execution
+ * site differs. Verify and boot never share a mutable workspace: the guest
+ * keeps `live` and `verify-<id>` apart and the verify workspace is removed
+ * when the job ends. A typecheck-only job may read live's installed tree
+ * through a read-only link (`runVerifyChecksInGuest`).
+ */
+async function runVerifyJobInMachine(params) {
+  const { verifyId, chatId, versionId, filesJson, checks } = params;
+  const workspace = `verify-${verifyId.replace(/[^A-Za-z0-9_-]/g, "")}`.slice(0, 87);
+  const startedAt = Date.now();
+  const jobStartedAtIso = new Date(startedAt).toISOString();
+
+  // Never replace the machine from here: it may be serving the live preview.
+  const { guest } = await ensureProjectMachine(chatId, { allowReplace: false });
+  try {
+    const { results, firstFailureCheck } = await runVerifyChecksInGuest({ guest, workspace, filesJson, checks });
+    return {
+      verifyId,
+      versionId,
+      durationMs: Date.now() - startedAt,
+      jobStartedAt: jobStartedAtIso,
+      jobFinishedAt: new Date().toISOString(),
+      firstFailureCheck,
+      results,
+    };
+  } finally {
     // The guest stays up; its idle clock restarts now and the idle sweep
     // destroys it after PREVIEW_GUEST_IDLE_DESTROY_MS without activity.
     noteGuestActivity(chatId);
@@ -640,6 +768,9 @@ function setVerifyRunnersForTesting(params = {}) {
 
 module.exports = {
   VERIFY_COMMANDS,
+  guestVerifyDepsLogLine,
+  runVerifyChecksInGuest,
+  verifyLinkRefusal,
   inspectProjectLintSetup,
   projectOwnsLintSetup,
   classifyLintResult,
