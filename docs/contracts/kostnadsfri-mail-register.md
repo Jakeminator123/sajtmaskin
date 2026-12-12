@@ -137,7 +137,8 @@ verksamhetstext och registreringsår (uppgifterna utkastet är gjort av), svaren
 de delar kunden valde i Alinas plan, och utkastets tema, rubrik, inledning,
 erbjudande och färger (också för de tre fotomallarna). All företags- och
 kundtext står citerad som data. Org.nr, e-post, telefon, kontaktperson, adress
-och webbplats följer aldrig med. Står en kontaktuppgift i registrets fria
+och webbplats följer aldrig med (registrets adress är bara underlag för Alinas
+analys i byggarens chatt, se «Registrets adress» nedan). Står en kontaktuppgift i registrets fria
 verksamhetstext (e-post, webbadress, telefon, organisations- och personnummer,
 gatu- eller boxadress) tas hela meningen med uppgiften bort, så varken en
 etikett, ett namn eller en halv parentes intill den blir kvar. Står uppgiften i
@@ -397,6 +398,39 @@ platshållare när registret inget säger.
 Kontaktpersonens förnamn används bara i Alinas hälsning på mejllänkens sida när
 `ALINA_AVATAR_AUDIENCE` innehåller `campaign` (H30 PR B), aldrig i byggprompten.
 Källa: `alinaContactFirstName` i `src/lib/kostnadsfri/alina-questions.ts`.
+
+Registrets adress (ägarbeslut 2026-12-12) är källmärkt underlag för Alinas
+analys i byggarens chatt och når ingen sajt, skiss eller hälsning av sig själv.
+Servern läser gata, postnummer och ort ur inbjudans profil för den
+ägarverifierade chatt som byggarmarkören pekar på, bara när inbjudans osparade
+kampanjkonto frågar och under samma villkor som skissen läses, aldrig ur
+klientens kontext (`readCampaignRegisterAddress`). Det gäller hur inbjudans
+byggare än öppnades: med mejlets länk eller den klassiska vägen med lång nyckel
+eller lösenord (markören utan `origin`), eftersom det är samma inbjudan, samma
+registeruppgifter och samma kontobindning (samordnarens beslut 2026-12-12).
+Den klassiska lösenordssidan själv är oförändrad. Ingen adress vid c/o, box
+eller postlåda, lägenhetsnummer (också fyra siffror efter gatunumret), våning,
+en gata där delen före första kommat saknar siffra (ett namn som c/o utan
+markör), en saknad del, en gata utan nummer eller ett felformat värde, så långt
+formerna går att känna igen (`registerAddressForAnalysis`). Filtret känner igen
+former, inte hem: mellan ungefär hälften och sju av tio av de godkända
+adresserna är också en styrelseledamots egen adress (mätt på lokala leads
+2026-12-12). Därför är adressen bara underlag för analys. Ändringen lägger den
+inte på någon sajt av sig själv; om Alina skriver ut den styrs av regeln nedan,
+inte av en spärr i koden. Alina får den som bolagets registrerade adress, inte bekräftad
+av bolaget, inte en besöksadress och möjligen ägarens bostad, med regeln att
+hon inte lägger den på sajten eller som kartmål, i ett byggkommando eller i ett
+förslag om inte kunden själv ber om det eller bekräftar den
+(`openClawRegisterAddressLine`).
+Röstspåret får den inte, och telefon och e-post följer inte med. Textspåret
+skickar ingen samtalsnyckel, men varje anrop körs som en vanlig agentkörning,
+och gatewayns konfiguration behåller sessionstranskript i upp till 14 dagar
+eller 500 poster (`session.maintenance` i `infra/openclaw/generate-config.mjs`),
+så adressraden ligger troligen på gatewayns disk lika länge som annan kontext i
+turen; det är inte kontrollerat på disken. Källa:
+`src/lib/kostnadsfri/company-profile.ts`,
+`src/lib/db/services/kostnadsfri-quick-start.ts` och
+`src/lib/openclaw/server-context.ts`.
 
 Kostnadsskydd (beslut D5): gäller byggare som öppnats med mejlets egen
 direktlänk. Gratisbyggen stoppas efter tre misslyckade gratisförsök per

@@ -6,6 +6,11 @@ import { buildAlinaBuildGuide } from "@/lib/kostnadsfri/alina-build-guide";
 import { alinaCompanyFacts, composeAlinaStartPrompt } from "@/lib/kostnadsfri/alina-start-prompt";
 import { isUnclaimedCampaignAccount } from "@/lib/kostnadsfri/campaign-account";
 import { kostnadsfriCampaignEmail } from "@/lib/kostnadsfri/campaign-account-ticket";
+import {
+  extractKostnadsfriCompanyProfile,
+  registerAddressForAnalysis,
+  type KostnadsfriRegisterAddress,
+} from "@/lib/kostnadsfri/company-profile";
 import { sameKostnadsfriPageId } from "@/lib/kostnadsfri/page-id";
 import type { CampaignFirstBuildInput } from "@/lib/kostnadsfri/campaign-first-build";
 import { alinaPlanSiteFor } from "@/lib/kostnadsfri/draft-floor";
@@ -422,4 +427,38 @@ export async function readCampaignFirstBuildInput(input: {
     ...(record?.look !== undefined ? { look: record.look } : {}),
     ...(record?.onePage ? { onePage: true as const } : {}),
   };
+}
+
+/**
+ * The register's address for Alina's analysis (owner decision 2026-12-12), for
+ * the chat the invitation's builder marker points at, or `null`. One read: the
+ * project's invitation, bound to this account, joined to its page. Read under
+ * the same conditions as the first build's draft (`readQuickDemoForReentry`:
+ * the flag on, the company not opted out, the invitation not closed by hand),
+ * and only in the form `registerAddressForAnalysis` accepts. The caller has
+ * verified that the requester owns the chat; the address never comes from the
+ * client.
+ */
+export async function readCampaignRegisterAddress(input: {
+  projectId: string;
+  chatId: string;
+  userId: string;
+}): Promise<KostnadsfriRegisterAddress | null> {
+  assertDbConfigured();
+  const [row] = await db
+    .select({ page: kostnadsfriPages, invitationSlug: kostnadsfriCampaignEntitlements.invitation_slug })
+    .from(kostnadsfriCampaignEntitlements)
+    .innerJoin(kostnadsfriPages, eq(kostnadsfriPages.id, kostnadsfriCampaignEntitlements.kostnadsfri_page_id))
+    .where(and(
+      eq(kostnadsfriCampaignEntitlements.project_id, input.projectId),
+      eq(kostnadsfriCampaignEntitlements.user_id, input.userId),
+    ))
+    .limit(1);
+  const page = row && row.page.slug === row.invitationSlug ? row.page : null;
+  const marker = page && readQuickBuilderCampaignMarker(page.extra_data);
+  if (!page || marker?.projectId !== input.projectId || marker.chatId !== input.chatId) return null;
+  if (!readQuickDemoForReentry(page)) return null;
+  return registerAddressForAnalysis(
+    extractKostnadsfriCompanyProfile(page.extra_data as Record<string, unknown> | null),
+  );
 }

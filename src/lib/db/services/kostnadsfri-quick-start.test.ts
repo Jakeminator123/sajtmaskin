@@ -16,7 +16,8 @@ import {
 } from "@/lib/gen/stream/generation-lock";
 import { QUICK_START_BUSY_MESSAGE, readQuickStartRecord, type QuickStartRecord } from "@/lib/kostnadsfri/quick-start";
 import {
-  addFirstBuildTurn, admitQuickStartTurn, consumeQuickStart, QUICK_START_MESSAGES, QuickStartDenied, readCampaignFirstBuildInput, releaseQuickStart,
+  addFirstBuildTurn, admitQuickStartTurn, consumeQuickStart, QUICK_START_MESSAGES, QuickStartDenied, readCampaignFirstBuildInput,
+  readCampaignRegisterAddress, releaseQuickStart,
 } from "./kostnadsfri-quick-start";
 
 const effects = vi.hoisted(() => ({
@@ -590,6 +591,67 @@ describe("readCampaignFirstBuildInput", () => {
     expect(await read()).toBe("unreadable_draft");
     // Still «gäller inte» for another chat, or a draft the policy keeps closed.
     expect(await read({ chatId: "other-chat" })).toBeNull();
+    fixture.db.prepare("UPDATE kostnadsfri_pages SET status = 'expired'").run();
+    expect(await read()).toBeNull();
+  });
+});
+
+// Owner decision 2026-12-12: the register's address is Alina's analysis basis,
+// read on the server for the invitation's own chat and account only.
+describe("readCampaignRegisterAddress", () => {
+  const read = (overrides: Partial<Parameters<typeof readCampaignRegisterAddress>[0]> = {}) =>
+    readCampaignRegisterAddress({ projectId, chatId, userId: ownerId, ...overrides });
+  const setProfile = (profile: Record<string, unknown>) => {
+    const extra = JSON.parse(String(fixture.db.prepare("SELECT extra_data FROM kostnadsfri_pages").get()?.extra_data)) as Record<string, unknown>;
+    fixture.db.prepare("UPDATE kostnadsfri_pages SET extra_data = ?").run(JSON.stringify({ ...extra, profile }));
+  };
+  beforeEach(() => setProfile({ streetAddress: "Kafégatan 1", postalCode: "41101", city: "Göteborg", orgNumber: "556000-0000" }));
+
+  it("reads the address for the chat the invitation's builder points at, in one query", async () => {
+    effects.select.mockClear();
+    expect(await read()).toEqual({ street: "Kafégatan 1", postalCode: "411 01", city: "Göteborg" });
+    expect(effects.select).toHaveBeenCalledTimes(1);
+  });
+
+  // Coordinator's decision 2026-12-12: same invitation, same register data and
+  // the same account binding, whether the builder came from the mail's link or
+  // the classic key or password (a marker without `origin`).
+  it("reads the address whichever way the invitation's builder was opened", async () => {
+    const marker = () => (JSON.parse(String(fixture.db.prepare("SELECT extra_data FROM kostnadsfri_pages").get()?.extra_data)) as
+      { quickBuilder: Record<string, unknown> }).quickBuilder;
+    expect(marker()).not.toHaveProperty("origin");
+    expect(await read()).toEqual({ street: "Kafégatan 1", postalCode: "411 01", city: "Göteborg" });
+    const extra = JSON.parse(String(fixture.db.prepare("SELECT extra_data FROM kostnadsfri_pages").get()?.extra_data)) as Record<string, unknown>;
+    fixture.db.prepare("UPDATE kostnadsfri_pages SET extra_data = ?")
+      .run(JSON.stringify({ ...extra, quickBuilder: { ...(extra.quickBuilder as object), origin: "mail" } }));
+    expect(marker()).toHaveProperty("origin", "mail");
+    expect(await read()).toEqual({ street: "Kafégatan 1", postalCode: "411 01", city: "Göteborg" });
+  });
+
+  it("answers null for another chat, project or account, or an invitation bound elsewhere", async () => {
+    expect(await read({ chatId: "other-chat" })).toBeNull();
+    expect(await read({ projectId: "other-project" })).toBeNull();
+    expect(await read({ userId: "someone-else" })).toBeNull();
+    fixture.db.prepare("UPDATE kostnadsfri_campaign_entitlements SET invitation_slug = 'annan-inbjudan'").run();
+    expect(await read()).toBeNull();
+  });
+
+  it("answers null for a c/o address and for an incomplete one", async () => {
+    setProfile({ streetAddress: "c/o Revisor AB, Kafégatan 1", postalCode: "41101", city: "Göteborg" });
+    expect(await read()).toBeNull();
+    setProfile({ streetAddress: "Kafégatan 1", city: "Göteborg" });
+    expect(await read()).toBeNull();
+  });
+
+  it("answers null where the draft may not be read: flag off, opted out, closed by hand", async () => {
+    vi.stubEnv("QUICK_KOSTNADSFRI", "0");
+    expect(await read()).toBeNull();
+    vi.stubEnv("QUICK_KOSTNADSFRI", "1");
+    const extra = JSON.parse(String(fixture.db.prepare("SELECT extra_data FROM kostnadsfri_pages").get()?.extra_data)) as Record<string, unknown>;
+    fixture.db.prepare("UPDATE kostnadsfri_pages SET extra_data = ?").run(JSON.stringify({ ...extra, unsubscribedAt: new Date().toISOString() }));
+    expect(await read()).toBeNull();
+    fixture.db.prepare("UPDATE kostnadsfri_pages SET extra_data = ?").run(JSON.stringify(extra));
+    expect(await read()).not.toBeNull();
     fixture.db.prepare("UPDATE kostnadsfri_pages SET status = 'expired'").run();
     expect(await read()).toBeNull();
   });
