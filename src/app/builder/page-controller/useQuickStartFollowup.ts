@@ -107,10 +107,17 @@ function isFinalRefusal(httpStatus: number): boolean {
  * on the seeded marker chat. If a tier change is needed, a read-only check
  * validates the start before switching. The hook then trades the id for
  * the server-composed prompt (`POST /api/kostnadsfri/quick-start`, once per
- * mount; the server releases it once in total) and sends it as an ordinary
- * follow-up on that chat at the default tier (Hög). The server picks the free quick slot itself, and
- * the existing generation overlay shows the base page with the shimmer while the
- * first real version is built.
+ * mount and one request at a time) and sends it as an ordinary follow-up on
+ * that chat at the default tier (Hög). The server picks the free quick slot
+ * itself, and the existing generation overlay shows the base page with the
+ * shimmer while the first real version is built.
+ *
+ * The id stays in the address until the send leaves: a lost answer or a reload
+ * before the send trades it again, and the server hands the prompt out again
+ * only while nothing of the build has reached it. Two tabs holding the prompt
+ * can both send; the build route lets one build through (chat lock, stale-base
+ * gate). A start whose build already reached the server answers `consumed`,
+ * which is told, as is `no_free_build`; `moved_on` and `not_found` say nothing.
  *
  * When the send does not get going (refused, failed, stopped with Avbryt, the
  * tier keeps changing back, or the client stands on another base), the hook
@@ -150,6 +157,8 @@ export function useQuickStartFollowup({
   const hydrationPromptParamRef = useRef<string | null>(searchParams?.get("prompt") ?? null);
 
   const consumeStartedRef = useRef(false);
+  /** One trade at a time: a second click or a racing effect waits for the answer. */
+  const consumeInFlightRef = useRef(false);
   const sentRef = useRef(false);
   const tierRequestsRef = useRef(0);
   const mountedRef = useRef(true);
@@ -220,7 +229,7 @@ export function useQuickStartFollowup({
       offerRetry(request);
     };
 
-    consumeRef.current = async (request) => {
+    const trade = async (request: StartRequest) => {
       const checkOnly = selectedModelTier !== QUICK_START_MODEL_TIER || !isModelTierReady();
       const result = await postQuickStart(checkOnly ? { ...request, action: "check" } : request);
       const payload = result?.payload;
@@ -256,13 +265,15 @@ export function useQuickStartFollowup({
         return;
       }
 
-      stripQuickStartParam();
-
       if (payload.status === "unavailable") {
-        if (payload.reason === "no_free_build") toast(payload.message);
+        stripQuickStartParam();
+        // `consumed`: the build already reached the server; the message says where to follow it.
+        if (payload.reason === "no_free_build" || payload.reason === "consumed") toast(payload.message);
         return;
       }
 
+      // The id stays in the address until the send leaves (phase 2): a reload
+      // before it trades the id again instead of losing the start.
       if (payload.baseVersionId !== latestVersionIdRef.current) {
         // The client stands on another version than the server's seeded one:
         // do not build on the wrong base. Hand the start back.
@@ -284,10 +295,20 @@ export function useQuickStartFollowup({
         guide: readAlinaBuildGuide((payload as { guide?: unknown }).guide),
       });
     };
+
+    consumeRef.current = async (request) => {
+      if (consumeInFlightRef.current) return;
+      consumeInFlightRef.current = true;
+      try {
+        await trade(request);
+      } finally {
+        consumeInFlightRef.current = false;
+      }
+    };
   });
 
-  // The trade is single-use. A reload during settings hydration must still
-  // have the id and an unconsumed start, not just an in-memory pendingSend.
+  // The first trade runs once per mount. A reload during settings hydration
+  // must still have the id, not just an in-memory pendingSend.
   // Readiness lives in a ref, so check it after every commit until ready.
   useEffect(() => {
     if (consumeStartedRef.current || !isModelTierReady()) return;
@@ -362,6 +383,8 @@ export function useQuickStartFollowup({
       return;
     }
     if (guide) showAlinaBuildGuide({ chatId: request.chatId, baseVersionId, guide });
+    // From here the build may reach the server; a reload while it runs would only hear `consumed`.
+    stripQuickStartParam();
     void sendMessage(prompt)
       .then((outcome) => {
         // The turn ran: the card shows the next step once the new version is there.

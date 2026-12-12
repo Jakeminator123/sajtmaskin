@@ -19,7 +19,7 @@ import {
 } from "@/lib/kostnadsfri/quick-start";
 import { DEFAULT_MODEL_ID } from "@/lib/models/catalog";
 import { recordPageView } from "./analytics";
-import { activeQuickBuilderCampaignMarker, getKostnadsfriCampaignPolicy } from "./kostnadsfri-campaign";
+import { activeQuickBuilderCampaignMarker, getKostnadsfriCampaignPolicy, readQuickStartChatTaken } from "./kostnadsfri-campaign";
 import { assertDbConfigured, type KostnadsfriPage } from "./shared";
 
 /** The signed-in account is not the invitation's unclaimed campaign owner. */
@@ -38,7 +38,8 @@ export const QUICK_START_MESSAGES = {
   daily_cap: "Skissen är sparad. Det första bygget kan inte starta just nu, men det väntar på er. Öppna länken från mejlet igen i morgon så startar det härifrån.",
   disabled: "Skissen är sparad. Det första bygget är pausat just nu, men det väntar på er. Öppna länken från mejlet igen senare så startar det härifrån.",
   not_found: "Starten hittades inte. Skissen finns kvar här i byggaren.",
-  consumed: "Bygget har redan startats.",
+  // The build reached the server (a turn in the chat, or one running now): the chat shows how it goes.
+  consumed: "Bygget har redan startats. Följ det i chatten här i byggaren.",
   moved_on: "Sajten har redan ändrats efter skissen, så den första starten behövs inte längre.",
   // No free change is left (or a cost guard applies): no hint that writing in the chat is free.
   no_free_build: "Bygget kunde inte starta av sig självt. Skissen finns kvar här i byggaren.",
@@ -55,9 +56,18 @@ function matches(record: QuickStartRecord | null, input: { id: string; projectId
 }
 
 /**
- * Releases a pending Alina start exactly once, to the signed-in unclaimed
- * campaign account that owns the project, and only while the chat still
- * stands on its seeded first version. A capped day consumes nothing.
+ * Releases a pending Alina start to the signed-in unclaimed campaign account
+ * that owns the project, only while the chat still stands on its seeded first
+ * version, and under the free-build guards. A capped day consumes nothing.
+ *
+ * A start the builder already took is handed out again only while nothing of
+ * its build has reached the server (`readQuickStartChatTaken`: no customer
+ * turn, no later version, no build holding the chat's lock), so a lost answer
+ * or a reload before the send does not strand the company on its draft. Two
+ * holders of the prompt (two tabs) can then both send; the build route lets
+ * only one build through: the chat's build lock refuses the second while the
+ * first runs (409 `generation_in_progress`), and once the first has saved a
+ * version the stale-base gate refuses a send made for the draft.
  */
 export async function consumeQuickStart(input: {
   checkOnly?: boolean;
@@ -65,8 +75,6 @@ export async function consumeQuickStart(input: {
   projectId: string;
   chatId: string;
   user: { id: string; email: string; provider?: string | null };
-  sessionId?: string;
-  userAgent?: string;
 }): Promise<QuickStartConsumeResult> {
   assertDbConfigured();
   const [entitlement] = await db
@@ -83,7 +91,11 @@ export async function consumeQuickStart(input: {
   if (input.user.email !== kostnadsfriCampaignEmail(page.slug) || !isUnclaimedCampaignAccount(input.user)) {
     throw new QuickStartDenied();
   }
-  if (record.consumedAt !== null) return unavailable("consumed");
+  // Before the policy: a build already under way must not read as «no free build».
+  if (record.consumedAt !== null) {
+    const taken = await readQuickStartChatTaken(db, input.chatId);
+    if (taken) return unavailable(taken);
+  }
 
   const policy = await getKostnadsfriCampaignPolicy({
     projectId: input.projectId,
@@ -101,7 +113,6 @@ export async function consumeQuickStart(input: {
     const [locked] = await tx.select().from(kostnadsfriPages).where(eq(kostnadsfriPages.id, page.id)).for("update");
     const current = locked ? readQuickStartRecord(locked.extra_data) : null;
     if (!locked || !matches(current, input)) return unavailable("not_found");
-    if (current.consumedAt !== null) return unavailable("consumed");
     const [binding] = await tx
       .select()
       .from(kostnadsfriCampaignEntitlements)
@@ -137,26 +148,18 @@ export async function consumeQuickStart(input: {
       .where(and(eq(engineVersions.chatId, input.chatId), gt(engineVersions.versionNumber, 1)))
       .limit(1);
     if (!seeded || later) return unavailable("moved_on");
+    // Taken before: again, under the row lock, only while nothing of its build reached the server.
+    if (current.consumedAt !== null) {
+      const taken = await readQuickStartChatTaken(tx, input.chatId);
+      if (taken) return unavailable(taken);
+    }
     // Validate before the builder switches tier. This is not a reservation:
     // the eventual consume repeats every guard under the same row lock.
     if (input.checkOnly) return { status: "ready", baseVersionId: marker.initialVersionId, httpStatus: 200 };
 
-    const now = Date.now();
-    const consumed: QuickStartRecord = { ...current, consumedAt: now, firstConsumedAt: current.firstConsumedAt ?? now };
     // Same jsonb merge form as openQuickBuilder: only the quickStart key changes, under the row lock.
-    await writeQuickStart(tx, locked.id, consumed);
-    // A start handed back after a failed send and consumed again is still one first build.
-    if (current.firstConsumedAt === undefined) {
-      await recordPageView(
-        kostnadsfriStepEventPath(locked.slug, "byggstart"),
-        input.sessionId,
-        input.user.id,
-        undefined,
-        input.userAgent,
-        current.correlation,
-        tx,
-      );
-    }
+    // No `byggstart` here: the build route writes it once the build reaches it (`recordQuickStartReceived`).
+    await writeQuickStart(tx, locked.id, { ...current, consumedAt: Date.now() });
     const prompt = composeAlinaStartPrompt({
       site: draft.site,
       facts: alinaCompanyFacts(locked, draft.site),
@@ -182,6 +185,51 @@ async function writeQuickStart(tx: QuickStartTransaction, pageId: KostnadsfriPag
       updated_at: new Date(),
     })
     .where(eq(kostnadsfriPages.id, pageId));
+}
+
+/**
+ * `byggstart` (D6): the build route has taken the invitation's first build in
+ * the builder's marker chat, that is written the customer's turn. Called by the
+ * route right after that row, so the funnel counts builds that reached the
+ * server, not prompts handed to a page. Written once per start, under the
+ * page's row lock and with the correlation stored at `bygge`; a later turn in
+ * the chat writes nothing. A start taken before 2026-12-12 (`firstConsumedAt`)
+ * got its row at the consume and gets none here.
+ */
+export async function recordQuickStartReceived(input: {
+  projectId: string;
+  chatId: string;
+  userId: string;
+  sessionId?: string;
+  userAgent?: string;
+}): Promise<void> {
+  assertDbConfigured();
+  const [entitlement] = await db
+    .select({ pageId: kostnadsfriCampaignEntitlements.kostnadsfri_page_id, slug: kostnadsfriCampaignEntitlements.invitation_slug })
+    .from(kostnadsfriCampaignEntitlements)
+    .where(eq(kostnadsfriCampaignEntitlements.project_id, input.projectId))
+    .limit(1);
+  const pageId = entitlement?.pageId;
+  if (!pageId) return;
+  await db.transaction(async (tx) => {
+    const [locked] = await tx.select().from(kostnadsfriPages).where(eq(kostnadsfriPages.id, pageId)).for("update");
+    if (!locked || locked.slug !== entitlement.slug) return;
+    const record = readQuickStartRecord(locked.extra_data);
+    const marker = readQuickBuilderCampaignMarker(locked.extra_data);
+    if (!record || record.projectId !== input.projectId || record.chatId !== input.chatId ||
+        marker?.projectId !== input.projectId || marker.chatId !== input.chatId) return;
+    if (record.receivedAt !== undefined || record.firstConsumedAt !== undefined) return;
+    await writeQuickStart(tx, locked.id, { ...record, receivedAt: Date.now() });
+    await recordPageView(
+      kostnadsfriStepEventPath(locked.slug, "byggstart"),
+      input.sessionId,
+      input.userId,
+      undefined,
+      input.userAgent,
+      record.correlation,
+      tx,
+    );
+  });
 }
 
 export type QuickStartReleaseResult = QuickStartReleaseResponse & { httpStatus: number };

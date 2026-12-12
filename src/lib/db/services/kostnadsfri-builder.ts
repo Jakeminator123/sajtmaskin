@@ -51,6 +51,7 @@ import {
 } from "@/lib/templates/imported-repo-initialization";
 import { createGenerationTelemetryRecord } from "./generation-telemetry";
 import { recordPageView } from "./analytics";
+import { readQuickStartChatTaken } from "./kostnadsfri-campaign";
 import { allocateProjectId } from "./projects";
 
 export class QuickBuilderUnavailable extends Error {
@@ -78,10 +79,19 @@ type Input = {
   start?: { answers: NormalizedAlinaAnswer[]; sections?: string[]; style?: AlinaStyleId; look?: DraftLookId; onePage?: true };
 };
 
-/** The existing pending start, if it is still unconsumed and belongs to this chat. */
-function openQuickStartId(extra: unknown, chatId: string): string | null {
+type BuilderTransaction = Parameters<Parameters<typeof db.transaction>[0]>[0];
+
+/**
+ * This chat's start, to run in the builder: one still unconsumed, or one the
+ * builder took whose build never reached the server (a lost answer, a reload
+ * before the send; `readQuickStartChatTaken`). `consumeQuickStart` decides
+ * again under the page's row lock when the builder trades the id.
+ */
+async function openQuickStartId(tx: BuilderTransaction, extra: unknown, chatId: string): Promise<string | null> {
   const record = readQuickStartRecord(extra);
-  return record && record.consumedAt === null && record.chatId === chatId ? record.id : null;
+  if (!record || record.chatId !== chatId) return null;
+  if (record.consumedAt === null) return record.id;
+  return (await readQuickStartChatTaken(tx, chatId)) === null ? record.id : null;
 }
 
 /** A single invitation can create only one ordinary project and one baseline version. */
@@ -151,10 +161,11 @@ export async function openQuickBuilder(input: Input) {
             ),
           );
         if (owned) {
-          // A later call never overwrites a pending start; it only hands back the open one,
-          // and only while the proposal lasts (its free first build ends with it).
+          // A later call never overwrites a pending start; it only hands back the open one
+          // (or one taken but never sent), and only while the proposal lasts (its free
+          // first build ends with it).
           return { marker, draft, created: false as const,
-            quickStartId: live ? openQuickStartId(page.extra_data, marker.chatId) : null };
+            quickStartId: live ? await openQuickStartId(tx, page.extra_data, marker.chatId) : null };
         }
       }
       throw new QuickBuilderUnavailable(

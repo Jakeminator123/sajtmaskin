@@ -56,6 +56,10 @@ describe("quick start record", () => {
     expect(readQuickStartRecord({ quickStart: styled })).toEqual(styled);
     const onePage = { ...styled, onePage: true };
     expect(readQuickStartRecord({ quickStart: onePage })).toEqual(onePage);
+    // When the build route took the first build (`byggstart`), and a start's legacy first consume.
+    const received = { ...record, consumedAt: 1_700_000_100_000, receivedAt: 1_700_000_200_000, firstConsumedAt: 1_700_000_050_000 };
+    expect(readQuickStartRecord({ quickStart: received })).toEqual(received);
+    expect(readQuickStartRecord({ quickStart: { ...record, receivedAt: "nu" } })).toBeNull();
     // The draft's look picked on the cube (`draft-look.ts`), the first of the six included.
     for (const look of [0, 5]) {
       const looked = { ...onePage, look };

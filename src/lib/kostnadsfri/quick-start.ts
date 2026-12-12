@@ -1,7 +1,8 @@
 /**
  * Engångsstarten från Alinas frågor på förslagssidan till byggarens första
  * uppföljning. Adressen bär bara ett opakt id; prompten finns på servern och
- * lämnas ut en gång, till det inloggade kampanjkontot som äger projektet.
+ * lämnas bara ut till det inloggade kampanjkontot som äger projektet, igen
+ * bara så länge inget bygge har nått servern.
  *
  * Client-safe: no Node imports (the builder bundles this file).
  */
@@ -52,9 +53,15 @@ export type QuickStartRecord = {
   /** Referrer form `kostnadsfri-klick/<variant>/<mailId>`. */
   correlation?: string;
   createdAt: number;
+  /** The latest time the builder took the prompt. Proves no build: the answer can be lost before the send. */
   consumedAt: number | null;
-  /** The first consume. Kept when a start is handed back, so `byggstart` is written once. */
+  /**
+   * Only on starts taken before 2026-12-12, when `byggstart` was written at the
+   * consume: such a start already has its row, so `receivedAt` writes none.
+   */
   firstConsumedAt?: number;
+  /** When the build route first took the invitation's first build in this chat; `byggstart` is written with it. */
+  receivedAt?: number;
 };
 
 const CHOICE_ID = /^[a-z0-9-]{1,60}$/;
@@ -101,6 +108,8 @@ export function readQuickStartRecord(extra: unknown): QuickStartRecord | null {
       !(record.consumedAt === null || (typeof record.consumedAt === "number" && Number.isSafeInteger(record.consumedAt))) ||
       (record.firstConsumedAt !== undefined &&
         (typeof record.firstConsumedAt !== "number" || !Number.isSafeInteger(record.firstConsumedAt))) ||
+      (record.receivedAt !== undefined &&
+        (typeof record.receivedAt !== "number" || !Number.isSafeInteger(record.receivedAt))) ||
       (record.correlation !== undefined && !isText(record.correlation, 120)) ||
       (record.sections !== undefined && (!Array.isArray(record.sections) || record.sections.length > 20 ||
         record.sections.some((id) => typeof id !== "string" || !SECTION_ID.test(id)))) ||
@@ -128,5 +137,6 @@ export function readQuickStartRecord(extra: unknown): QuickStartRecord | null {
     createdAt: record.createdAt,
     consumedAt: record.consumedAt,
     ...(record.firstConsumedAt !== undefined ? { firstConsumedAt: record.firstConsumedAt } : {}),
+    ...(record.receivedAt !== undefined ? { receivedAt: record.receivedAt } : {}),
   };
 }

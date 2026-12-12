@@ -159,6 +159,79 @@ describe("useQuickStartFollowup", () => {
     expect(props.sendMessage).not.toHaveBeenCalled();
   });
 
+  // Fel 1: the start was traded but the page reloaded before the send left.
+  it("keeps the id until the send leaves, so a reload before it trades the start again and sends once", async () => {
+    const first = mockConsume(STARTED);
+    const waiting = baseProps({ isStreaming: false });
+    const tab = renderHook(useQuickStartFollowup, { initialProps: waiting });
+    // The answer arrives while something else streams in the chat: the send waits.
+    tab.rerender({ ...waiting, isStreaming: true });
+    await flush();
+    expect(first).toHaveBeenCalledTimes(1);
+    expect(waiting.sendMessage).not.toHaveBeenCalled();
+    expect(new URLSearchParams(window.location.search).get("quickStart")).toBe(QUICK_START_ID);
+    tab.unmount();
+
+    // The server hands a start that never reached it out again.
+    const again = mockConsume(STARTED);
+    const afterReload = baseProps();
+    renderHook(useQuickStartFollowup, { initialProps: afterReload });
+    await waitFor(() => expect(afterReload.sendMessage).toHaveBeenCalledExactlyOnceWith(PROMPT));
+    expect(again).toHaveBeenCalledTimes(1);
+    expect(waiting.sendMessage).not.toHaveBeenCalled();
+    expect(new URLSearchParams(window.location.search).get("quickStart")).toBeNull();
+  });
+
+  it("returns from the sign-in and trades the start once the visitor is signed in", async () => {
+    const fetchMock = mockConsume(STARTED);
+    const props = baseProps({ isAuthenticated: false });
+    const { rerender } = renderHook(useQuickStartFollowup, { initialProps: props });
+    await flush();
+    expect(fetchMock).not.toHaveBeenCalled();
+
+    rerender({ ...props, isAuthenticated: true });
+    await waitFor(() => expect(props.sendMessage).toHaveBeenCalledExactlyOnceWith(PROMPT));
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  // Goal 4: a start that cannot be handed out again is told, not dropped in silence.
+  it("tells the customer when the build already reached the server, and sends nothing", async () => {
+    const message = "Bygget har redan startats. Följ det i chatten här i byggaren.";
+    mockConsume({ status: "unavailable", reason: "consumed", message } satisfies QuickStartConsumeResponse, 409);
+    const props = baseProps();
+    renderHook(useQuickStartFollowup, { initialProps: props });
+    await flush();
+
+    expect(mocks.toast).toHaveBeenCalledExactlyOnceWith(message);
+    expect(props.sendMessage).not.toHaveBeenCalled();
+    expect(new URLSearchParams(window.location.search).get("quickStart")).toBeNull();
+  });
+
+  it("trades one request at a time when «Försök igen» is pressed twice", async () => {
+    let answer: (response: Response) => void = () => undefined;
+    let calls = 0;
+    const fetchMock = vi.fn(async () => {
+      calls += 1;
+      if (calls === 1) throw new TypeError("Failed to fetch");
+      return new Promise<Response>((resolve) => { answer = resolve; });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    const props = baseProps();
+    const { rerender } = renderHook(useQuickStartFollowup, { initialProps: props });
+    await flush();
+    await waitFor(() => expect(retryToast()).toBeDefined());
+
+    await act(async () => {
+      retryToast()!.onClick();
+      retryToast()!.onClick();
+    });
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    await act(async () => answer(Response.json(STARTED)));
+    rerender({ ...props });
+    await waitFor(() => expect(props.sendMessage).toHaveBeenCalledExactlyOnceWith(PROMPT));
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
   it("survives a reload while the chat's tier is loading without spending the one-time start", async () => {
     const fetchMock = mockConsume(STARTED);
     const props = baseProps({ isModelTierReady: () => false });

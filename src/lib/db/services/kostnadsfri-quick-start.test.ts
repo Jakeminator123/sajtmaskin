@@ -5,24 +5,32 @@ import { getTableColumns, getTableName } from "drizzle-orm";
 import type { PgTable } from "drizzle-orm/pg-core";
 import { drizzle } from "drizzle-orm/pg-proxy";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { appProjects, engineVersions, kostnadsfriCampaignEntitlements, kostnadsfriPages, pageViews, users } from "@/lib/db/schema";
+import { appProjects, engineMessages, engineVersions, kostnadsfriCampaignEntitlements, kostnadsfriPages, pageViews, users } from "@/lib/db/schema";
 import { buildAlinaQuestions } from "@/lib/kostnadsfri/alina-questions";
 import { KOSTNADSFRI_CAMPAIGN_CLAIMED_PROVIDER, KOSTNADSFRI_CAMPAIGN_PROVIDER } from "@/lib/kostnadsfri/campaign-account";
 import { kostnadsfriCampaignEmail } from "@/lib/kostnadsfri/campaign-account-ticket";
 import { newQuickDemo } from "@/lib/kostnadsfri/quick-access";
 import { prepareQuickSite } from "@/lib/kostnadsfri/quick-site";
 import { readQuickStartRecord, type QuickStartRecord } from "@/lib/kostnadsfri/quick-start";
-import { consumeQuickStart, QUICK_START_MESSAGES, QuickStartDenied, readCampaignFirstBuildInput, releaseQuickStart } from "./kostnadsfri-quick-start";
+import {
+  consumeQuickStart, QUICK_START_MESSAGES, QuickStartDenied, readCampaignFirstBuildInput, recordQuickStartReceived, releaseQuickStart,
+} from "./kostnadsfri-quick-start";
 
 const effects = vi.hoisted(() => ({
   transaction: vi.fn(),
   select: vi.fn(),
   policy: vi.fn(),
+  lockHeld: vi.fn(),
 }));
 vi.mock("@/lib/db/client", () => ({ db: { transaction: effects.transaction, select: effects.select }, dbConfigured: true }));
 vi.mock("./kostnadsfri-campaign", async (original) => ({
   ...await original<typeof import("./kostnadsfri-campaign")>(),
   getKostnadsfriCampaignPolicy: effects.policy,
+}));
+// The chat's build lock, read when a taken start is asked for again.
+vi.mock("@/lib/gen/stream/generation-lock", async (original) => ({
+  ...await original<typeof import("@/lib/gen/stream/generation-lock")>(),
+  isChatGenerationLockHeld: effects.lockHeld,
 }));
 
 // In-memory adapter in the style of kostnadsfri-builder.test.ts: real Drizzle SQL
@@ -33,7 +41,7 @@ function createFixture() {
   db.function("md5", { deterministic: true }, (value) => createHash("md5").update(String(value)).digest("hex"));
   db.function("jsonb_concat", (left, right) => JSON.stringify({ ...JSON.parse(String(left)), ...JSON.parse(String(right)) }));
   const tables: Array<[PgTable, string?]> = [
-    [appProjects, "PRIMARY KEY (id)"], [engineVersions, "PRIMARY KEY (id), UNIQUE (chat_id, version_number)"],
+    [appProjects, "PRIMARY KEY (id)"], [engineMessages, "PRIMARY KEY (id)"], [engineVersions, "PRIMARY KEY (id), UNIQUE (chat_id, version_number)"],
     [kostnadsfriCampaignEntitlements, "PRIMARY KEY (id), UNIQUE (project_id), UNIQUE (invitation_slug)"],
     [kostnadsfriPages, "PRIMARY KEY (id), UNIQUE (slug)"], [pageViews], [users, "PRIMARY KEY (id), UNIQUE (email)"],
   ];
@@ -96,7 +104,12 @@ const events = () => fixture.db.prepare("SELECT path, user_id, referrer FROM pag
 const release = (overrides: Partial<Parameters<typeof releaseQuickStart>[0]> = {}) =>
   releaseQuickStart({ id: startId, projectId, chatId, user: owner, ...overrides });
 const consume = (overrides: Partial<Parameters<typeof consumeQuickStart>[0]> = {}) =>
-  consumeQuickStart({ id: startId, projectId, chatId, user: owner, sessionId: "guest", userAgent: "test", ...overrides });
+  consumeQuickStart({ id: startId, projectId, chatId, user: owner, ...overrides });
+const receive = (overrides: Partial<Parameters<typeof recordQuickStartReceived>[0]> = {}) =>
+  recordQuickStartReceived({ projectId, chatId, userId: ownerId, sessionId: "guest", userAgent: "test", ...overrides });
+/** The build route has written the customer's turn: the build reached the server. */
+const customerTurn = () =>
+  fixture.db.prepare("INSERT INTO engine_messages (id, chat_id, role, content) VALUES ('turn-1', ?, 'user', 'Bygg')").run(chatId);
 
 beforeEach(() => {
   vi.stubEnv("QUICK_KOSTNADSFRI", "1");
@@ -104,6 +117,7 @@ beforeEach(() => {
   fixture = createFixture();
   effects.transaction.mockReset().mockImplementation(fixture.transaction);
   effects.select.mockReset().mockImplementation((...args: Parameters<typeof fixture.writer.select>) => fixture.writer.select(...args));
+  effects.lockHeld.mockReset().mockResolvedValue(false);
   effects.policy.mockReset().mockResolvedValue({ entitlementId: "entitlement", quickRemaining: 3, quickVerifying: 0,
     benefit: { entitlementId: "entitlement", phase: "quick_followup_1" } });
   const site = prepareQuickSite({ companyName: "Provekafé AB", industry: "Restaurang/Café", businessDescription: "Kafé med kaffe och bakverk." })!;
@@ -145,11 +159,14 @@ describe("consumeQuickStart", () => {
     expect(storedRecord()?.consumedAt).toBeNull();
     expect(events()).toEqual([]);
     expect(await consume()).toMatchObject({ status: "started" });
+    // Taken, but nothing reached the server yet: still ready. Once the turn is in, it is taken.
+    expect(await consume({ checkOnly: true })).toMatchObject({ status: "ready" });
+    customerTurn();
     expect(await consume({ checkOnly: true })).toMatchObject({ status: "unavailable", reason: "consumed" });
-    expect(events()).toHaveLength(1);
+    expect(events()).toEqual([]);
   });
 
-  it("releases the composed prompt exactly once and records byggstart in the same transaction", async () => {
+  it("releases the composed prompt without writing byggstart, and refuses it once the build reached the server", async () => {
     const first = await consume();
     // The first build runs on the new-build default Hög (owner decision 2026-12-11).
     expect(first).toMatchObject({ status: "started", modelTier: "premium", baseVersionId: versionId, httpStatus: 200 });
@@ -167,17 +184,63 @@ describe("consumeQuickStart", () => {
     expect(fixture.locks).toContain("kostnadsfri_pages");
     expect(storedRecord()?.consumedAt).toEqual(expect.any(Number));
     expect(storedRecord()?.answers).toEqual(record.answers);
-    expect(events()).toEqual([{ path: `/kostnadsfri/${slug}/byggstart`, user_id: ownerId, referrer: correlation }]);
+    // `byggstart` belongs to the build route (recordQuickStartReceived), not to the trade.
+    expect(events()).toEqual([]);
+    expect(storedRecord()).not.toHaveProperty("firstConsumedAt");
 
+    customerTurn();
     expect(await consume()).toMatchObject({ status: "unavailable", reason: "consumed", httpStatus: 409 });
-    expect(events()).toHaveLength(1);
+    expect(QUICK_START_MESSAGES.consumed).toBe("Bygget har redan startats. Följ det i chatten här i byggaren.");
   });
 
-  it("gives one start to two concurrent tabs", async () => {
+  // Fel 1: the answer with the prompt was lost (or the page reloaded) before the send.
+  it("hands a taken start out again while nothing of its build reached the server", async () => {
+    const first = await consume();
+    const takenAt = storedRecord()?.consumedAt;
+    const again = await consume();
+    expect(again).toEqual(first);
+    expect(storedRecord()?.consumedAt).toBeGreaterThanOrEqual(takenAt!);
+    expect(effects.policy).toHaveBeenCalledTimes(2);
+    expect(events()).toEqual([]);
+  });
+
+  it("refuses a taken start while a build holds the chat's lock, before asking the policy", async () => {
+    expect(await consume()).toMatchObject({ status: "started" });
+    effects.policy.mockClear();
+    // Tab A's send reached the server and holds the lock (or the lock cannot be read).
+    effects.lockHeld.mockResolvedValue(true);
+    expect(await consume()).toMatchObject({ status: "unavailable", reason: "consumed", httpStatus: 409 });
+    expect(await consume({ checkOnly: true })).toMatchObject({ status: "unavailable", reason: "consumed" });
+    expect(effects.policy).not.toHaveBeenCalled();
+    expect(effects.lockHeld).toHaveBeenCalledWith(chatId);
+  });
+
+  it("answers moved_on for a taken start once the chat has a later version", async () => {
+    expect(await consume()).toMatchObject({ status: "started" });
+    fixture.db.prepare("INSERT INTO engine_versions (id, chat_id, version_number, files_json) VALUES ('v2', ?, 2, '[]')").run(chatId);
+    expect(await consume()).toMatchObject({ status: "unavailable", reason: "moved_on", httpStatus: 409 });
+  });
+
+  it("keeps the owner check and the free-build guards on a start handed out again", async () => {
+    expect(await consume()).toMatchObject({ status: "started" });
+    await expect(consume({ user: { id: "intruder", email: "someone@example.com", provider: "email" } })).rejects.toBeInstanceOf(QuickStartDenied);
+    await expect(consume({ user: { ...owner, provider: KOSTNADSFRI_CAMPAIGN_CLAIMED_PROVIDER } })).rejects.toBeInstanceOf(QuickStartDenied);
+    effects.policy.mockResolvedValueOnce({ entitlementId: "entitlement", quickRemaining: 3, quickVerifying: 0, benefit: null, quickBlocked: "daily_cap" });
+    expect(await consume()).toMatchObject({ status: "capped", reason: "daily_cap" });
+    effects.policy.mockResolvedValueOnce({ entitlementId: "entitlement", quickRemaining: 0, benefit: null });
+    expect(await consume()).toMatchObject({ status: "unavailable", reason: "no_free_build" });
+    effects.policy.mockResolvedValueOnce(null);
+    await expect(consume()).rejects.toBeInstanceOf(QuickStartDenied);
+  });
+
+  // Two tabs both get the prompt; the build route's chat lock and stale-base gate let one build through.
+  it("gives both of two concurrent tabs the prompt while nothing reached the server, and neither once a build did", async () => {
     const results = await Promise.all([consume(), consume()]);
-    expect(results.map((result) => result.status).sort()).toEqual(["started", "unavailable"]);
-    expect(results.find((result) => result.status === "unavailable")).toMatchObject({ reason: "consumed" });
-    expect(events()).toHaveLength(1);
+    expect(results.map((result) => result.status)).toEqual(["started", "started"]);
+    customerTurn();
+    const later = await Promise.all([consume(), consume()]);
+    expect(later.map((result) => result.status === "unavailable" && result.reason)).toEqual(["consumed", "consumed"]);
+    expect(events()).toEqual([]);
   });
 
   it("refuses another account, a claimed account and a non-owner without consuming", async () => {
@@ -242,17 +305,14 @@ describe("consumeQuickStart", () => {
 });
 
 describe("releaseQuickStart", () => {
-  it("hands a consumed start back after a failed send, so it can start again, and counts byggstart once", async () => {
+  it("hands a consumed start back after a failed send, so it can start again", async () => {
     expect(await consume()).toMatchObject({ status: "started" });
-    const firstConsumedAt = storedRecord()?.firstConsumedAt;
-    expect(firstConsumedAt).toEqual(expect.any(Number));
-
     expect(await release()).toEqual({ status: "released", httpStatus: 200 });
-    expect(storedRecord()).toMatchObject({ consumedAt: null, firstConsumedAt, answers: record.answers });
+    expect(storedRecord()).toMatchObject({ consumedAt: null, answers: record.answers });
 
+    // A failed build wrote the customer's turn: the open start still runs (the builder's «Försök igen»).
+    customerTurn();
     expect(await consume()).toMatchObject({ status: "started" });
-    expect(storedRecord()?.firstConsumedAt).toBe(firstConsumedAt);
-    expect(events()).toEqual([{ path: `/kostnadsfri/${slug}/byggstart`, user_id: ownerId, referrer: correlation }]);
   });
 
   it("changes nothing once the build has made a new version", async () => {
@@ -271,6 +331,32 @@ describe("releaseQuickStart", () => {
     expect(await release({ id: "00000000-0000-4000-8000-000000000000" })).toMatchObject({ status: "unavailable", reason: "not_found" });
     expect(await release({ chatId: "other-chat" })).toMatchObject({ status: "unavailable", reason: "not_found" });
     expect(storedRecord()?.consumedAt).toEqual(expect.any(Number));
+  });
+});
+
+// Fel 2: `byggstart` says a build reached the server, not that a page got the prompt.
+describe("recordQuickStartReceived", () => {
+  it("writes byggstart once, when the build route takes the first build, with the correlation stored at bygge", async () => {
+    expect(await consume()).toMatchObject({ status: "started" });
+    expect(events()).toEqual([]);
+    await receive();
+    expect(events()).toEqual([{ path: `/kostnadsfri/${slug}/byggstart`, user_id: ownerId, referrer: correlation }]);
+    expect(storedRecord()?.receivedAt).toEqual(expect.any(Number));
+    expect(fixture.locks).toContain("kostnadsfri_pages");
+    // A second turn (a retry after a failed build, a later change) writes nothing.
+    await receive();
+    expect(events()).toHaveLength(1);
+    expect(storedRecord()?.consumedAt).toEqual(expect.any(Number));
+  });
+
+  it("writes nothing for another chat or project, or for a start that already got its row at the consume", async () => {
+    await receive({ chatId: "other-chat" });
+    await receive({ projectId: "other-project" });
+    expect(events()).toEqual([]);
+    fixture.db.prepare("UPDATE kostnadsfri_pages SET extra_data = json_set(extra_data, '$.quickStart.firstConsumedAt', 5)").run();
+    await receive();
+    expect(events()).toEqual([]);
+    expect(storedRecord()).not.toHaveProperty("receivedAt");
   });
 });
 

@@ -95,7 +95,7 @@ import { tryGenerateCustomerIntent } from "@/lib/builder/site-brief-generation";
 import type { OrchestrationInput } from "@/lib/gen/orchestrate";
 import { skipsCustomerInterpretation } from "@/lib/gen/orchestrate/interpretation";
 import { runCodegenTurn } from "./codegen-turn";
-import { runCampaignFirstBuildPhase } from "./campaign-first-build-phase";
+import { recordCampaignFirstBuildReceived, runCampaignFirstBuildPhase } from "./campaign-first-build-phase";
 import { runClearRedesignDeltaBriefPhase } from "./delta-brief-phase";
 import {
   consumeF3MarkerPhaseB,
@@ -1117,6 +1117,16 @@ export async function handleMessageStreamRequest(
               ]
             : parsedMeta.buildOrder ? [agentBuildOrderPart(parsedMeta.buildOrder)] : undefined;
         await chatRepo.addMessage(engineChat.id, "user", message, undefined, userUiParts);
+        // The campaign's first build has now reached the server: its `byggstart`.
+        if (campaignFirstBuild && engineChat.project_id) {
+          await recordCampaignFirstBuildReceived({
+            projectId: engineChat.project_id,
+            chatId,
+            userId: usageOwnerId,
+            sessionId,
+            userAgent: req.headers.get("user-agent") ?? undefined,
+          });
+        }
 
         // PHASE B — atomic F3-marker consume at the persistence boundary
         // (see `consumeF3MarkerPhaseB` for the full contract). True when this

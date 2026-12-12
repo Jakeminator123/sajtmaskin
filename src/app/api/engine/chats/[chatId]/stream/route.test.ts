@@ -56,7 +56,11 @@ vi.mock("@/lib/db/services/guided-chat-order", () => ({ getGuidedChoicesForFirst
 const kostnadsfriQuickTierLocked = vi.hoisted(() => vi.fn(async () => false));
 vi.mock("@/lib/db/services/kostnadsfri-campaign", () => ({ kostnadsfriQuickTierLocked }));
 const runCampaignFirstBuildPhase = vi.hoisted(() => vi.fn(async (..._args: unknown[]): Promise<unknown> => null));
-vi.mock("@/lib/api/engine/chats/chat-message-stream/campaign-first-build-phase", () => ({ runCampaignFirstBuildPhase }));
+const recordCampaignFirstBuildReceived = vi.hoisted(() => vi.fn(async (..._args: unknown[]) => undefined));
+vi.mock("@/lib/api/engine/chats/chat-message-stream/campaign-first-build-phase", () => ({
+  runCampaignFirstBuildPhase,
+  recordCampaignFirstBuildReceived,
+}));
 const getChatByV0ChatIdForRequest = vi.hoisted(() => vi.fn());
 const resolveFollowUpPreviousFiles = vi.hoisted(() => vi.fn());
 const resolveFollowUpPreviousBase = vi.hoisted(() => vi.fn());
@@ -2482,6 +2486,12 @@ describe("POST /api/engine/chats/[chatId]/stream own-engine follow-up route (mig
       expect(prompt).toContain("CAMPAIGN_CONTEXT_SENTINEL");
       // The draft is not handed over as files to edit.
       expect(buildFileContext).not.toHaveBeenCalled();
+      // Fel 2: `byggstart` is written once the customer's turn is in, not when the prompt was handed out.
+      expect(recordCampaignFirstBuildReceived).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+        projectId: "app_proj_1", chatId: "chat_1", sessionId: "sess_1",
+      }));
+      const userRow = addMessage.mock.invocationCallOrder[addMessage.mock.calls.findIndex(([, role]) => role === "user")];
+      expect(userRow).toBeLessThan(recordCampaignFirstBuildReceived.mock.invocationCallOrder[0]);
     });
 
     it("reads the interpretation from the campaign brief instead of making a call of its own", async () => {
@@ -2571,6 +2581,7 @@ describe("POST /api/engine/chats/[chatId]/stream own-engine follow-up route (mig
       expect(prompt).not.toContain("First build for an invited company");
       const followUpLog = createPromptLog.mock.calls.find(([entry]) => (entry as { event?: string }).event === "follow_up")?.[0] as { meta?: unknown };
       expect(followUpLog?.meta).not.toHaveProperty("campaignBrief");
+      expect(recordCampaignFirstBuildReceived).not.toHaveBeenCalled();
     });
 
     it("stops before the user row and the generation when the invitation's draft cannot be read", async () => {
@@ -2589,6 +2600,7 @@ describe("POST /api/engine/chats/[chatId]/stream own-engine follow-up route (mig
       expect(await response.json()).toMatchObject({ code: "campaign_draft_unavailable" });
       expect(addMessage).not.toHaveBeenCalled();
       expect(createGenerationPipeline).not.toHaveBeenCalled();
+      expect(recordCampaignFirstBuildReceived).not.toHaveBeenCalled();
     });
 
     it("leaves later turns alone once a real build is the base", async () => {

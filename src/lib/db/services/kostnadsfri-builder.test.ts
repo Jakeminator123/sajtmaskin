@@ -24,9 +24,13 @@ import type { KostnadsfriPage } from "./shared";
 import { openQuickBuilder } from "./kostnadsfri-builder";
 import { readCampaignFirstBuildInput } from "./kostnadsfri-quick-start";
 
-const effects = vi.hoisted(() => ({ invalidate: vi.fn(), transaction: vi.fn(), select: vi.fn() }));
+const effects = vi.hoisted(() => ({ invalidate: vi.fn(), transaction: vi.fn(), select: vi.fn(), lockHeld: vi.fn(async () => false) }));
 vi.mock("@/lib/db/client", () => ({ db: { transaction: effects.transaction, select: effects.select }, dbConfigured: true }));
 vi.mock("@/lib/projects/project-list-cache", () => ({ invalidateProjectListCache: effects.invalidate }));
+vi.mock("@/lib/gen/stream/generation-lock", async (original) => ({
+  ...await original<typeof import("@/lib/gen/stream/generation-lock")>(),
+  isChatGenerationLockHeld: effects.lockHeld,
+}));
 
 // The real service, repositories and Drizzle SQL run through an in-memory
 // adapter. The FIFO models write transactions and actual SQLite savepoints
@@ -351,9 +355,21 @@ describe("openQuickBuilder transaction", () => {
       expect(readQuickStartRecord(storedExtra())).toEqual(record);
       expect(persistedRows().events).toHaveLength(6);
 
-      // Once consumed, a later open no longer hands out the id.
+      // Taken by the builder, but its build never reached the server (a lost answer,
+      // a reload before the send): a later open hands the same id out again.
       fixture.db.prepare("UPDATE kostnadsfri_pages SET extra_data = json_set(extra_data, '$.quickStart.consumedAt', ?)").run(Date.now());
-      expect((await openQuickBuilder({ slug, sessionId, userId: ownerId, viewKey: mailToken })).quickStartId).toBeNull();
+      const reopen = () => openQuickBuilder({ slug, sessionId, userId: ownerId, viewKey: mailToken });
+      expect((await reopen()).quickStartId).toBe(opened.quickStartId);
+      // A build holding the chat's lock, the customer's turn, or a later version: no id.
+      effects.lockHeld.mockResolvedValueOnce(true);
+      expect((await reopen()).quickStartId).toBeNull();
+      expect(effects.lockHeld).toHaveBeenCalledWith(opened.marker.chatId);
+      fixture.db.prepare("INSERT INTO engine_messages (id, chat_id, role, content) VALUES ('turn-1', ?, 'user', 'Bygg')").run(opened.marker.chatId);
+      expect((await reopen()).quickStartId).toBeNull();
+      fixture.db.prepare("DELETE FROM engine_messages WHERE id = 'turn-1'").run();
+      fixture.db.prepare("INSERT INTO engine_versions (id, chat_id, version_number, files_json) VALUES ('v2', ?, 2, '[]')").run(opened.marker.chatId);
+      expect((await reopen()).quickStartId).toBeNull();
+      expect(persistedRows().projects).toHaveLength(1);
     });
 
     it("stores the draft's look picked on the cube with the start, and the first build reads it as its reference", async () => {
