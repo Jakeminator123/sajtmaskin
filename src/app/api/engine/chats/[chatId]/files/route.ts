@@ -104,6 +104,8 @@ async function loadOwnEngineFilesForChat(req: Request, chatId: string, versionId
 async function saveOwnEngineFiles(chatId: string, versionId: string, files: CodeFile[]) {
   return withChatWriteLock(chatId, () => updateVersionFiles(versionId, JSON.stringify(files), {
     invalidateVerification: true,
+    // F07 (R1): the customer's own change closes an open build order.
+    customerEdit: true,
   }));
 }
 

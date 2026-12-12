@@ -258,6 +258,12 @@ export async function settleStaleVerificationIfNeeded(
   ).catch(() => null);
 
   if (timedOutVersion?.applied) {
+    // F07, point D: the verification never finished, so the order failed by
+    // our fault. An open order costs 0 and never counts toward the build
+    // block; an approved or already stopped one is left as it is.
+    const { settleFailedOrder } = await import("@/lib/db/services/generation-billing");
+    await settleFailedOrder({ chatId: version.chat_id, versionId: version.id, verdict: "our_fault",
+      source: "stale_verification_watchdog" });
     return { version: timedOutVersion.version, failed: true };
   }
   return { version, failed: false };

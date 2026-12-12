@@ -1,5 +1,5 @@
 import type { prepareCredits } from "@/lib/credits/server";
-import type { SettlementResult } from "@/lib/db/services/generation-billing";
+import type { QualityGateStopVerdict, SettlementResult } from "@/lib/db/services/generation-billing";
 import { isQuickBuilderCampaignPhase } from "@/lib/kostnadsfri/quick-builder-campaign";
 
 type CreditCheck = Awaited<ReturnType<typeof prepareCredits>> & { ok: true };
@@ -18,6 +18,13 @@ export type GenerationChargeTarget = {
    * the customer's failed one.
    */
   interruptedByOurFault?: boolean;
+  /**
+   * F07: finalize already failed the version for good (preflight hard errors,
+   * `runner.ts`), so the order has no delivered version. Recorded on the
+   * marker right after it is written, before the usage is attached; the
+   * settlement then charges 0 and takes no free version (D04, point A).
+   */
+  qualityGateVerdict?: QualityGateStopVerdict;
 };
 
 /**
@@ -98,8 +105,9 @@ export function createCommitCreditsOnce(
     if (target) {
       const { attachVersionToPendingUsageAsync, getLlmUsageContext } =
         await import("@/lib/observability/llm-usage");
+      const billingService = await import("@/lib/db/services/generation-billing");
       const { establishGenerationBilling, reattributeGenerationBillingUsage, settleGenerationBilling } =
-        await import("@/lib/db/services/generation-billing");
+        billingService;
       const claimKey = getLlmUsageContext().claimKey;
       const briefClaimKey = options.briefUsageClaimKey?.trim();
 
@@ -142,6 +150,15 @@ export function createCommitCreditsOnce(
       if (markerError) {
         console.error("[generation-billing] Kunde inte spara completion-markören:", markerError);
         throw markerError;
+      }
+      // F07: never throws; a refused or failed record leaves the marker as it is.
+      // Read from the module only here, on the one path that records a verdict.
+      if (target.qualityGateVerdict && !target.interruptedByOurFault) {
+        await billingService.recordQualityGateStopWithRetries({
+          chatId: target.chatId,
+          versionId: target.versionId,
+          verdict: target.qualityGateVerdict,
+        });
       }
       if (target.interruptedByOurFault && hooks.onStreamInterruptionWaiver) {
         try {

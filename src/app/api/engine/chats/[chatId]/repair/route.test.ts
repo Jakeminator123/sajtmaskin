@@ -25,6 +25,7 @@ const establishGenerationBilling = vi.hoisted(() => vi.fn());
 const appendGenerationBillingClaimKey = vi.hoisted(() => vi.fn());
 const bookStreamInterruptionRepair = vi.hoisted(() => vi.fn());
 const releaseStreamInterruptionRepair = vi.hoisted(() => vi.fn());
+const settleFailedOrder = vi.hoisted(() => vi.fn());
 const prepareCredits = vi.hoisted(() => vi.fn());
 const runRepairLoop = vi.hoisted(() => vi.fn());
 const shouldPromoteAfterRepair = vi.hoisted(() => vi.fn());
@@ -69,6 +70,7 @@ vi.mock("@/lib/db/services/generation-billing", async (importOriginal) => {
     appendGenerationBillingClaimKey,
     bookStreamInterruptionRepair,
     releaseStreamInterruptionRepair,
+    settleFailedOrder,
   };
 });
 vi.mock("@/lib/credits/server", () => ({ prepareCredits }));
@@ -188,6 +190,7 @@ beforeEach(() => {
   appendGenerationBillingClaimKey.mockReset().mockResolvedValue(undefined);
   bookStreamInterruptionRepair.mockReset().mockResolvedValue("free");
   releaseStreamInterruptionRepair.mockReset().mockResolvedValue(undefined);
+  settleFailedOrder.mockReset().mockResolvedValue(undefined);
   prepareCredits.mockReset().mockResolvedValue({
     ok: true,
     user: { id: "user-1" },
@@ -1445,6 +1448,29 @@ describe("POST repair — non-promoted repair re-checks base before failing (#26
     expect(body.status).toBe("completed");
     // No stale-base recovery scheduled when nothing advanced.
     expect(afterCallbacks.value).toHaveLength(0);
+    // F07: the code still fails the gate after the repair; an open order is stopped as rejected.
+    expect(settleFailedOrder).toHaveBeenCalledExactlyOnceWith({ chatId: "chat-1", versionId: "ver-1",
+      verdict: "rejected", source: "repair_route" });
+  });
+
+  it("F07: gives no verdict when this run did not own the fail and the unleased fallback matched no row", async () => {
+    getVersionFilesSnapshot.mockReset();
+    getVersionFilesSnapshot.mockResolvedValue({
+      files: [{ path: "app/page.tsx", content: "A" }],
+      filesJson: '[{"path":"app/page.tsx","content":"A"}]',
+    });
+    failVersionVerification.mockResolvedValue(null);
+    failVersionVerificationIfUnleased.mockResolvedValue({ applied: false, reason: "cas_miss" });
+
+    await POST(
+      req({
+        versionId: "ver-1",
+        repairContext: { qualityGate: [{ check: "typecheck", exitCode: 1, output: "boom" }] },
+      }),
+      { params: Promise.resolve({ chatId: "chat-1" }) },
+    );
+
+    expect(settleFailedOrder).not.toHaveBeenCalled();
   });
 });
 
@@ -1586,6 +1612,9 @@ describe("POST repair — catch re-reads base when the crash precedes staleBaseN
       "run-1",
     );
     expect(afterCallbacks.value).toHaveLength(0);
+    // F07: our own crash; an open order is stopped as our fault.
+    expect(settleFailedOrder).toHaveBeenCalledExactlyOnceWith({ chatId: "chat-1", versionId: "ver-1",
+      verdict: "our_fault", source: "repair_route" });
   });
 
   it("binds the unleased fail CAS to the post-lease snapshot revision, not the pre-lease tenant read (L5)", async () => {

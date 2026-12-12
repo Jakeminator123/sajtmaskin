@@ -14,7 +14,7 @@ import {
 import { completeServerPostchecks, isTerminalServerResumeFailureForRevision, readServerRepairBudget, readServerResumeControl, recordServerResumeHold,
   reserveServerResumeAttempt, settleServerResumeAttempt, type ServerResumeControlSnapshot, type ServerResumeHold,
   type ServerRepairBudgetSnapshot } from "@/lib/db/services/server-repair-budget";
-import { settleExistingGenerationBillingIfPresent, type QualityGateStopVerdict } from "@/lib/db/services/generation-billing";
+import { settleExistingGenerationBillingIfPresent, settleFailedOrder, type QualityGateStopVerdict } from "@/lib/db/services/generation-billing";
 import { flushPendingUsageWrites, runWithLlmUsageContext } from "@/lib/observability/llm-usage";
 import { prepareVersionImages } from "../version-image-validation";
 import { ensureVersionPreview, persistVersionPreviewOutcome, type VersionPreviewReceipt } from "@/lib/gen/preview/ensure-version-preview";
@@ -211,7 +211,15 @@ export async function triggerServerVerification(params: ServerVerificationInput)
   try {
     const snapshot = await getVersionFilesSnapshot(params.versionId);
     if (!snapshot?.files.length) return { kind: "stop", reason: "no_files", retryable: false };
-    return await verifyVersionUnderLease({ ...params, holderRunId: lease.runId, snapshot });
+    const outcome = await verifyVersionUnderLease({ ...params, holderRunId: lease.runId, snapshot });
+    // F07: this run (the repair route's re-verification) is outside the
+    // postchecks chain, which records the verdict itself. A version it failed
+    // for good gets the verdict here; only an open order is stopped.
+    if (outcome.kind === "stop" && !outcome.retryable && outcome.gateVerdict) {
+      await settleFailedOrder({ chatId: params.chatId, versionId: params.versionId, verdict: outcome.gateVerdict,
+        source: "server_reverification" });
+    }
+    return outcome;
   } finally {
     await releaseVerifyLease(params.versionId, lease.runId);
     inflight.delete(params.versionId);
@@ -507,8 +515,9 @@ export async function runVersionPostchecks(input: VersionPostchecksInput): Promi
               // lease is released (see the outer `finally`).
               backgroundTypecheck.pending = gate.kind === "disabled_by_env" ? { snapshot, imported: target.imported === true } : null;
               // The HTTP projection rides along unread: `GET /api/engine/postchecks`
-              // serializes this object into `results[].outcome` and that shape is
-              // kept as is until its removal is decided (postchecks.test.ts).
+              // answers with a bounded status (counts per kind and stop reason,
+              // F24) and never serializes this object. The shape stays until its
+              // removal is decided (postchecks.test.ts locks it).
               outcome = { ...qualityGateHttpResponse(gate), ...verificationOutcomeFromQualityGate(gate) };
               laneVerdict = qualityGateStopVerdict(gate);
             } else outcome = { kind: "continue", filesRevision: revision!, vmGatePassed: false, promoted: false, advisory: false };
@@ -541,6 +550,12 @@ export async function runVersionPostchecks(input: VersionPostchecksInput): Promi
           quickVerification.terminalRevision = revision;
         }
         return outcome;
+      } catch (error) {
+        // F07 (`postchecks_unavailable`): our own crash. If it left the row
+        // failed, the order is stopped as our fault; a row left verifying is
+        // failed later by the watchdog, which gives the same verdict.
+        billingStop.verdict ??= "our_fault";
+        throw error;
       } finally {
         await flushPendingUsageWrites();
         // D04: the verdict is recorded on the marker before settling, so a

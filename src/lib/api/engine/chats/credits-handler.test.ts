@@ -5,6 +5,7 @@ const getLlmUsageContext = vi.hoisted(() => vi.fn(() => ({ claimKey: "claim_1" }
 const establishGenerationBilling = vi.hoisted(() => vi.fn());
 const settleGenerationBilling = vi.hoisted(() => vi.fn());
 const reattributeGenerationBillingUsage = vi.hoisted(() => vi.fn());
+const recordQualityGateStopWithRetries = vi.hoisted(() => vi.fn());
 
 vi.mock("@/lib/observability/llm-usage", () => ({
   attachVersionToPendingUsageAsync,
@@ -14,6 +15,7 @@ vi.mock("@/lib/db/services/generation-billing", () => ({
   establishGenerationBilling,
   settleGenerationBilling,
   reattributeGenerationBillingUsage,
+  recordQualityGateStopWithRetries,
 }));
 vi.mock("@/lib/db/services/transactions", () => ({
   InsufficientCreditsError: class InsufficientCreditsError extends Error {
@@ -72,6 +74,27 @@ describe("createCommitCreditsOnce", () => {
     expect(attachVersionToPendingUsageAsync.mock.invocationCallOrder[0]).toBeLessThan(reattributeGenerationBillingUsage.mock.invocationCallOrder[0]!);
     expect(reattributeGenerationBillingUsage.mock.invocationCallOrder[0]).toBeLessThan(settleGenerationBilling.mock.invocationCallOrder[0]!);
     expect(check.commit).not.toHaveBeenCalled();
+  });
+
+  it("F07: records finalize's verdict on the marker before the usage is attached, so a failed attachment keeps it", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+    recordQualityGateStopWithRetries.mockResolvedValue(true);
+    attachVersionToPendingUsageAsync.mockRejectedValue(new Error("usage store unavailable"));
+    await createCommitCreditsOnce(creditCheck() as never)({ chatId: "chat_1", versionId: "version_1",
+      qualityGateVerdict: "rejected" });
+    expect(recordQualityGateStopWithRetries).toHaveBeenCalledExactlyOnceWith({ chatId: "chat_1", versionId: "version_1",
+      verdict: "rejected" });
+    expect(establishGenerationBilling.mock.invocationCallOrder[0]).toBeLessThan(recordQualityGateStopWithRetries.mock.invocationCallOrder[0]!);
+    expect(recordQualityGateStopWithRetries.mock.invocationCallOrder[0]).toBeLessThan(attachVersionToPendingUsageAsync.mock.invocationCallOrder[0]!);
+    expect(settleGenerationBilling).not.toHaveBeenCalled();
+  });
+
+  it("F07: records no verdict without one, nor on a version our own interruption already waived", async () => {
+    await createCommitCreditsOnce(creditCheck() as never)({ chatId: "chat_1", versionId: "version_1" });
+    await createCommitCreditsOnce(creditCheck() as never)({ chatId: "chat_1", versionId: "version_2",
+      interruptedByOurFault: true, qualityGateVerdict: "rejected" });
+    expect(recordQualityGateStopWithRetries).not.toHaveBeenCalled();
+    expect(settleGenerationBilling).toHaveBeenCalledTimes(2);
   });
 
   it("does not settle a partial bill if the separate brief attachment fails", async () => {

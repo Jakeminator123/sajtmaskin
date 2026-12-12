@@ -17,6 +17,8 @@ import {
   isGenerationBillingMarkerFreeForRepair,
   isRepairBookedOnWaivedVersion,
   releaseStreamInterruptionRepair,
+  settleFailedOrder,
+  type QualityGateStopVerdict,
   STREAM_INTERRUPTION_REPAIR_CAP_SV,
 } from "@/lib/db/services/generation-billing";
 import {
@@ -244,21 +246,37 @@ async function handlePOST(req: Request, ctx: { params: Promise<{ chatId: string 
   // is accurate. Returns true when THIS run still owned the write; false when
   // ownership was lost (then only the unleased watchdog may finalize it, and a
   // genuine takeover keeps its own state).
-  const failAfterRepair = async (versionId: string, summary: string): Promise<boolean> => {
+  // F07: the version this route failed for good gets the run's verdict; only
+  // an open order is stopped (an order is open when it was never approved,
+  // edited by the customer or stopped before). Never throws.
+  const settleFailedVersion = async (versionId: string, verdict: QualityGateStopVerdict) => {
+    if (!resolvedChatId) return;
+    await settleFailedOrder({ chatId: resolvedChatId, versionId, verdict, source: "repair_route" });
+  };
+  const failAfterRepair = async (
+    versionId: string,
+    summary: string,
+    verdict: QualityGateStopVerdict,
+  ): Promise<boolean> => {
     const owned = await failVersionVerification(versionId, summary, leaseRunId).catch((err) => {
       console.warn("[repair] Failed to mark version failed after repair:", err);
       return null;
     });
-    if (owned) return true;
+    if (owned) {
+      await settleFailedVersion(versionId, verdict);
+      return true;
+    }
     // L5: bind the unleased fallback to the post-lease snapshot this repair
     // actually worked on. Do NOT re-read the row at fail time (A1 / #1251:
     // that would CAS against a concurrent promote/edit and clobber it).
     if (repairCasExpected) {
-      await failVersionVerificationIfUnleased(versionId, summary, repairCasExpected).catch(
+      const unleased = await failVersionVerificationIfUnleased(versionId, summary, repairCasExpected).catch(
         (err) => {
           console.warn("[repair] Unleased fail fallback errored:", err);
+          return null;
         },
       );
+      if (unleased?.applied) await settleFailedVersion(versionId, verdict);
     }
     return false;
   };
@@ -796,13 +814,16 @@ async function handlePOST(req: Request, ctx: { params: Promise<{ chatId: string 
           staleBaseNoOp = true;
           return;
         }
-        await failVersionVerification(
+        const failedNoContext = await failVersionVerification(
           currentVersionId,
           "Repair attempted but no actionable error context available.",
           leaseRunId,
         ).catch((err) => {
           console.warn("[repair] Failed to mark version failed (no context):", err);
+          return null;
         });
+        // F07: we could not tell what failed, so the stop is ours (point D).
+        if (failedNoContext) await settleFailedVersion(currentVersionId, "our_fault");
         // NB: `loopResult` is in TDZ here — this callback fires from inside
         // the awaited `runRepairLoop(...)` call below, so the outer
         // `const loopResult = ...` binding is not yet assigned. Use the
@@ -918,7 +939,10 @@ async function handlePOST(req: Request, ctx: { params: Promise<{ chatId: string 
           : loopResult.remainingErrors === 0
             ? `Server repair could not resolve the quality gate after ${llmPasses} attempt(s): code is syntactically valid but typecheck/build still fails${stopSuffix}.`
             : `Server repair incomplete after ${llmPasses} attempt(s): ${loopResult.remainingErrors} syntax error(s) remain${stopSuffix}.`;
-      ownershipLost = !(await failAfterRepair(currentVersionId, failSummary));
+      // The code still fails the gate after the repair: a rejection. Our own
+      // time budget running out is our fault (point D).
+      ownershipLost = !(await failAfterRepair(currentVersionId, failSummary,
+        !missingProtectedGate.block && loopResult.earlyStopReason === "time_budget_exceeded" ? "our_fault" : "rejected"));
     } else if (staleBaseNoOp) {
       // #260 Codex P2: skip failing the version — a concurrent user edit
       // advanced files_json past the repaired-from snapshot, so finalizing it
@@ -1031,7 +1055,7 @@ async function handlePOST(req: Request, ctx: { params: Promise<{ chatId: string 
       );
     }
     if (dbConfigured && internalVersionId && !staleBaseNoOp) {
-      await failAfterRepair(internalVersionId, "Repair crashed unexpectedly.");
+      await failAfterRepair(internalVersionId, "Repair crashed unexpectedly.", "our_fault");
     }
     return NextResponse.json({ error: "Repair failed" }, { status: 500 });
   } finally {

@@ -12,6 +12,14 @@ import {
   versionWriteWhere,
 } from "./internal";
 import { leaseTableExists } from "./leases";
+import { markQualityGateOrderEdited } from "../services/quality-gate-order";
+
+/** The locked row's `verification_state` from a raw `execute` (rows array or `{ rows }`). */
+function readLockedVerificationState(result: unknown): string | null {
+  const rows = Array.isArray(result) ? result : (result as { rows?: unknown[] } | null)?.rows;
+  const row = rows?.[0] as { verification_state?: unknown } | undefined;
+  return typeof row?.verification_state === "string" ? row.verification_state : null;
+}
 
 export async function updateVersionFiles(
   versionId: string,
@@ -80,6 +88,15 @@ export async function updateVersionFiles(
      */
     expectedVerificationState?: EngineVersionVerificationState;
     expectedReleaseState?: EngineVersionReleaseState;
+    /**
+     * F07 (R1): the customer's own save (`/files`). In the save's transaction
+     * an open build order on the version is closed as `edited`, so a later
+     * rejection of the changed files gives nothing back
+     * ({@link markQualityGateOrderEdited}). A row that had failed before the
+     * save keeps its order open: that order failed before the change. Not
+     * on the lock-timeout heal path.
+     */
+    customerEdit?: boolean;
   },
 ): Promise<boolean> {
   const baseValues = {
@@ -235,8 +252,18 @@ export async function updateVersionFiles(
       await tx.execute(
         sql`SELECT set_config('lock_timeout', ${String(LEASE_LOCK_TIMEOUT_MS)}, true)`,
       );
-      await tx.execute(sql`SELECT 1 FROM engine_versions WHERE id = ${versionId} FOR UPDATE`);
-      return await tx.update(engineVersions).set(setValues).where(where);
+      if (!options?.customerEdit) {
+        await tx.execute(sql`SELECT 1 FROM engine_versions WHERE id = ${versionId} FOR UPDATE`);
+        return await tx.update(engineVersions).set(setValues).where(where);
+      }
+      const locked = await tx.execute(
+        sql`SELECT verification_state FROM engine_versions WHERE id = ${versionId} FOR UPDATE`,
+      );
+      const written = await tx.update(engineVersions).set(setValues).where(where);
+      if ((written.rowCount ?? 0) > 0 && readLockedVerificationState(locked) !== "failed") {
+        await markQualityGateOrderEdited(tx, versionId, new Date());
+      }
+      return written;
     });
   } catch (err) {
     if (!holderRunId && isLockTimeoutError(err)) {

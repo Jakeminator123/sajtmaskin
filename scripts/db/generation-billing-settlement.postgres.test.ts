@@ -1271,4 +1271,91 @@ describe.skipIf(!target.url)("generationsdebitering mot riktig Postgres", () => 
       );
     }
   }, 60_000);
+
+  // F07: a path outside the verification chain (watchdog, repair route,
+  // deploy repair) stops an open order exactly once, and the customer's own
+  // save closes an open order in the save's transaction (R1).
+  it("F07: en väg utanför kedjan stoppar en öppen beställning en gång, och kundens egen ändring stänger den i riktig Postgres", async () => {
+    const { updateVersionFiles } = await import("../../src/lib/db/chat-repository/version-files");
+    const settings = await billing.getGenerationBillingSettings();
+    const expectedCharge = calculateCustomerCharge({
+      providerCostMicroUsd: frozenCostMicroUsd,
+      usdToSekOre: settings.usdToSekOre,
+      markupBasisPoints: settings.markupBasisPoints,
+      sekPerCreditOre: settings.sekPerCreditOre,
+    });
+    const edited = firstVersionId;
+    const watchdogFailed = secondVersionId;
+    const both = [edited, watchdogFailed];
+    await pool.query("update users set free_generation_available = false where id = $1", [userId]);
+    try {
+      for (const versionId of both) {
+        await billing.establishGenerationBilling({ chatId, versionId, userId, claimKey: `claim-f07-${versionId}` });
+        await billing.settleGenerationBilling({ chatId, versionId, userId });
+      }
+      await pool.query(
+        "update engine_versions set verification_state = 'passed', release_state = 'draft' where id = $1",
+        [edited],
+      );
+      // The customer's own save, through the real writer: the version row is
+      // locked and written, then the open order is closed, in one transaction.
+      await expect(
+        updateVersionFiles(edited, JSON.stringify([{ path: "app/page.tsx", content: "kundens ändring" }]), {
+          invalidateVerification: true,
+          customerEdit: true,
+        }),
+      ).resolves.toBe(true);
+
+      await pool.query(
+        "update engine_versions set verification_state = 'failed', release_state = 'draft' where id = any($1::text[])",
+        [both],
+      );
+      // Two paths fail each version at the same moment; each records at most once.
+      await Promise.all(
+        both.flatMap((versionId) => [
+          billing.settleFailedOrder({ chatId, versionId, userId, verdict: "our_fault", source: "watchdog" }),
+          billing.settleFailedOrder({ chatId, versionId, userId, verdict: "rejected", source: "repair_route" }),
+        ]),
+      );
+
+      const { rows } = await pool.query<{
+        version_id: string;
+        status: string;
+        credits_charged: number;
+        order_state: string | null;
+        stop: string | null;
+        edited_at: string | null;
+      }>(
+        `select version_id, status, credits_charged,
+                price_breakdown ->> 'qualityGateOrder' as order_state,
+                price_breakdown ->> 'qualityGateStop' as stop,
+                price_breakdown ->> 'qualityGateEditedAt' as edited_at
+           from generation_billings
+          where version_id = any($1::text[])`,
+        [both],
+      );
+      const byVersion = Object.fromEntries(rows.map((row) => [row.version_id, row]));
+      expect(byVersion[edited]).toMatchObject({
+        status: "charged",
+        credits_charged: expectedCharge.credits,
+        order_state: "edited",
+        stop: null,
+        edited_at: expect.any(String),
+      });
+      expect(byVersion[watchdogFailed]).toMatchObject({ credits_charged: 0, order_state: "stopped" });
+      expect(["our_fault", "rejected"]).toContain(byVersion[watchdogFailed]?.stop);
+      const { rows: refundRows } = await pool.query<{ amount: number }>(
+        "select amount from transactions where user_id = $1 and type = 'generation_usage_refund'",
+        [userId],
+      );
+      expect(refundRows).toEqual([{ amount: expectedCharge.credits }]);
+      const { rows: userRows } = await pool.query<{ diamonds: number }>("select diamonds from users where id = $1", [userId]);
+      expect(userRows[0]?.diamonds).toBe(initialBalance - expectedCharge.credits);
+    } finally {
+      await pool.query(
+        "update engine_versions set verification_state = 'pending', release_state = 'draft' where id = any($1::text[])",
+        [both],
+      );
+    }
+  }, 60_000);
 });

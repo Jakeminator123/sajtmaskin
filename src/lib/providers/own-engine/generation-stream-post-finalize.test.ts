@@ -283,6 +283,51 @@ describe("runOwnEngineStreamPostFinalize (stream recovery)", () => {
       : []);
   });
 
+  // F07: finalize failed the version on preflight hard errors, so the order
+  // has no delivered version; the commit records the rejection. A version our
+  // own interruption waived is already free and gets no verdict.
+  // A recovered version the stream failed (Avbryt, a cut answer) is not judged.
+  it.each([
+    { label: "an ordinary build", ourFault: false, recovered: false, verdict: true },
+    { label: "a version our interruption waived", ourFault: true, recovered: false, verdict: false },
+    { label: "a recovered version the stream failed", ourFault: false, recovered: true, verdict: false },
+  ])("passes the preflight rejection to the charge for $label", async ({ ourFault, recovered, verdict }) => {
+    const commitCredits = vi.fn(async () => undefined);
+    await runOwnEngineStreamPostFinalize({
+      sse: { enc: new TextEncoder(), safeEnqueue: () => {} },
+      chatId: "chat_1",
+      finalized: { ...finalized, version: { ...finalized.version, verification_state: "failed" } } as never,
+      accumulatedContent: "prefix",
+      toolSignaledProviders: new Set(),
+      engineStartedAt: Date.now(),
+      requestDeadlineEpochMs: 1_700_000_900_000,
+      commitCredits,
+      buildSpec: billingOrderBuildSpec,
+      interruptedByOurFault: ourFault,
+      recoveredAfterStreamAbort: recovered,
+    });
+    const [target] = commitCredits.mock.calls[0] as unknown as [Record<string, unknown>];
+    if (verdict) expect(target).toMatchObject({ versionId: "ver_1", qualityGateVerdict: "rejected" });
+    else expect(target).not.toHaveProperty("qualityGateVerdict");
+  });
+
+  it("passes no verdict for a version finalize did not fail", async () => {
+    const commitCredits = vi.fn(async () => undefined);
+    await runOwnEngineStreamPostFinalize({
+      sse: { enc: new TextEncoder(), safeEnqueue: () => {} },
+      chatId: "chat_1",
+      finalized: finalized as never,
+      accumulatedContent: "prefix",
+      toolSignaledProviders: new Set(),
+      engineStartedAt: Date.now(),
+      requestDeadlineEpochMs: 1_700_000_900_000,
+      commitCredits,
+      buildSpec: billingOrderBuildSpec,
+    });
+    const [target] = commitCredits.mock.calls[0] as unknown as [Record<string, unknown>];
+    expect(target).not.toHaveProperty("qualityGateVerdict");
+  });
+
   // Granskningsfynd på #2201: a repair in place of a version that already has
   // a marker, and a campaign marker, get no waiver, so they get no line.
   it.each([

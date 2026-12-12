@@ -11,22 +11,33 @@ import { sql, type SQL } from "drizzle-orm";
  *   ({@link markQualityGateOrderApproved}, in the promotion's transaction).
  * - `stopped`: the quality gate finally stopped the order
  *   (`recordQualityGateStop` in generation-billing).
+ * - `edited`: the customer saved their own change to the files of an open
+ *   order that had not failed ({@link markQualityGateOrderEdited}, F07 R1).
  *
  * Only an `open` order can be stopped (point A covers a finally rejected
  * order). An approved order is delivered: a later rejection, after the
- * customer's own change or an in-place autofix, gives nothing back. A marker
+ * customer's own change or an in-place autofix, gives nothing back, and an
+ * edited order is treated the same way (samordnarbeslut 2026-12-12). A marker
  * written before this key existed has none and is never stopped either.
  */
 export const QUALITY_GATE_ORDER_FIELD = "qualityGateOrder";
 /** `price_breakdown` key: when the order was approved (ISO 8601, UTC). */
 export const QUALITY_GATE_APPROVED_AT_FIELD = "qualityGateApprovedAt";
+/** `price_breakdown` key: when the customer's own change closed the open order (ISO 8601, UTC). */
+export const QUALITY_GATE_EDITED_AT_FIELD = "qualityGateEditedAt";
+/** The order's keys, carried through every settlement's rewrite of `price_breakdown`. */
+export const QUALITY_GATE_ORDER_FIELDS = [
+  QUALITY_GATE_ORDER_FIELD,
+  QUALITY_GATE_APPROVED_AT_FIELD,
+  QUALITY_GATE_EDITED_AT_FIELD,
+] as const;
 
-export type QualityGateOrderState = "open" | "approved" | "stopped";
+export type QualityGateOrderState = "open" | "approved" | "stopped" | "edited";
 
 export function readQualityGateOrder(priceBreakdown: unknown): QualityGateOrderState | null {
   if (!priceBreakdown || typeof priceBreakdown !== "object" || Array.isArray(priceBreakdown)) return null;
   const value = (priceBreakdown as Record<string, unknown>)[QUALITY_GATE_ORDER_FIELD];
-  return value === "open" || value === "approved" || value === "stopped" ? value : null;
+  return value === "open" || value === "approved" || value === "stopped" || value === "edited" ? value : null;
 }
 
 /**
@@ -50,6 +61,35 @@ export async function markQualityGateOrderApproved(
     SET price_breakdown = price_breakdown || jsonb_build_object(
           ${orderField}, 'approved',
           ${approvedAtField}, ${approvedAt.toISOString()}::text
+        ),
+        updated_at = NOW()
+    WHERE version_id = ${versionId}
+      AND price_breakdown ->> ${orderField} = 'open'
+  `);
+}
+
+/**
+ * F07 (R1): the customer saved their own change to the version's files, so
+ * an open order is closed as `edited`: a later rejection of the changed files
+ * gives nothing back, as for an approved order. Run it in the save's
+ * transaction, after the version row is locked and written, so the two commit
+ * together (lock order version → marker, as for an approval). The caller
+ * skips it when the row had failed before the save: that order failed before
+ * the customer's change, so it stays open and its verdict still counts. No
+ * marker, or one that is not open, is left as it is.
+ */
+export async function markQualityGateOrderEdited(
+  executor: { execute: (query: SQL) => PromiseLike<unknown> },
+  versionId: string,
+  editedAt: Date,
+): Promise<void> {
+  const orderField = sql.raw(`'${QUALITY_GATE_ORDER_FIELD}'`);
+  const editedAtField = sql.raw(`'${QUALITY_GATE_EDITED_AT_FIELD}'`);
+  await executor.execute(sql`
+    UPDATE generation_billings
+    SET price_breakdown = price_breakdown || jsonb_build_object(
+          ${orderField}, 'edited',
+          ${editedAtField}, ${editedAt.toISOString()}::text
         ),
         updated_at = NOW()
     WHERE version_id = ${versionId}

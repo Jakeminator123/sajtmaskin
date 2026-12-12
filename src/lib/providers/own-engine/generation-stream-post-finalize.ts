@@ -182,9 +182,17 @@ export async function runOwnEngineStreamPostFinalize(params: {
       repairOfExistingVersion: repairPassIndex > 0,
     });
   };
+  // F07: finalize fails a version only for preflight hard errors (syntax,
+  // parse, merge; `runner.ts`). The postchecks then stop on the failed row
+  // before any settlement, so the commit records the order's verdict itself.
+  // A recovered version is failed by the stream, not judged: Avbryt, a client
+  // that left, a cut answer or an unknown error is charged as before.
+  const preflightRejected = !interruptedByOurFault && !recoveredAfterStreamAbort &&
+    finalized.version.verification_state === "failed";
   await commitCredits({ chatId, versionId: finalized.version.id,
     campaignGenerationEligible: !recoveredAfterStreamAbort && !previewBlockedState.previewBlocked,
-    ...(interruptedByOurFault && { interruptedByOurFault: true }) },
+    ...(interruptedByOurFault && { interruptedByOurFault: true }),
+    ...(preflightRejected && { qualityGateVerdict: "rejected" as const }) },
   {
     onSettlementNotice: (notice) => { settlement.notice = notice; },
     ...(interruptedByOurFault && { onStreamInterruptionWaiver: logWaiver }),

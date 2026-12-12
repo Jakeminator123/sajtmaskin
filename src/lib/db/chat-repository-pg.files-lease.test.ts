@@ -22,6 +22,10 @@ const regclassThrows = vi.hoisted(() => ({ value: false }));
 // Non-empty = the version row EXISTS, so the 0-row can only mean the lease
 // blocked the write (exact classification, no lease re-probe race).
 const probeRows = vi.hoisted(() => ({ value: [] as unknown[] }));
+// F07 (R1): statements run inside the save's transaction, in order, and the
+// locked row's verification_state the customer-edit lock reads.
+const txStatements = vi.hoisted(() => ({ value: [] as unknown[] }));
+const lockedState = vi.hoisted(() => ({ value: "passed" as string }));
 // getStoredVersion is not exercised (we assert on the boolean/throw), but keep
 // the select chain alive for any incidental read.
 
@@ -56,8 +60,14 @@ vi.mock("@/lib/db/client", () => {
             }),
       transaction: async (fn: (tx: unknown) => unknown) =>
         fn({
-          execute: () => Promise.resolve({ rows: [] }),
-          update: () => runUpdate,
+          execute: (statement: unknown) => {
+            txStatements.value.push(statement);
+            return Promise.resolve({ rows: [{ verification_state: lockedState.value }] });
+          },
+          update: () => {
+            txStatements.value.push("files_update");
+            return runUpdate;
+          },
         }),
     },
   };
@@ -86,6 +96,8 @@ describe("updateVersionFiles — version-lease guard (P1 files_json false-green-
     regclassOid.value = "12345"; // lease table exists by default
     regclassThrows.value = false;
     probeRows.value = [];
+    txStatements.value = [];
+    lockedState.value = "passed";
   });
 
   it("(a) blocks a user edit while a FOREIGN lease is active — throws version_busy, WHERE guards on NOT EXISTS lease", async () => {
@@ -285,5 +297,52 @@ describe("updateVersionFiles — compare-and-swap på basen (expectedFilesJson)"
     });
 
     expect(wrote).toBe(false);
+  });
+});
+
+// F07 (R1): the customer's own save closes an open build order in the same
+// transaction, after the version row is locked and written (version → marker).
+describe("updateVersionFiles — the customer's own save closes an open order (F07 R1)", () => {
+  const rendered = () =>
+    txStatements.value.map((statement) =>
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      typeof statement === "string" ? statement : new PgDialect().sqlToQuery(statement as any).sql.toLowerCase(),
+    );
+  beforeEach(() => {
+    vi.clearAllMocks();
+    updateRowCount.value = 1;
+    regclassOid.value = "12345";
+    regclassThrows.value = false;
+    probeRows.value = [];
+    txStatements.value = [];
+    lockedState.value = "passed";
+  });
+
+  it("marks the open order edited after the version write, in the same transaction", async () => {
+    await expect(updateVersionFiles("ver-1", FILES, { invalidateVerification: true, customerEdit: true })).resolves.toBe(true);
+    const statements = rendered();
+    const lock = statements.findIndex((s) => s.includes("select verification_state from engine_versions") && s.includes("for update"));
+    const write = statements.indexOf("files_update");
+    const edited = statements.findIndex((s) => s.includes("update generation_billings") && s.includes("'edited'"));
+    expect(lock).toBeGreaterThanOrEqual(0);
+    expect(write).toBeGreaterThan(lock);
+    expect(edited).toBeGreaterThan(write);
+    expect(statements[edited]).toContain("->> 'qualitygateorder' = 'open'");
+  });
+
+  it("keeps the order open when the row had failed before the save: that order failed before the change", async () => {
+    lockedState.value = "failed";
+    await updateVersionFiles("ver-1", FILES, { invalidateVerification: true, customerEdit: true });
+    expect(rendered().some((s) => s.includes("generation_billings"))).toBe(false);
+  });
+
+  it("closes nothing when the save matched no row, nor for a write that is not the customer's", async () => {
+    updateRowCount.value = 0;
+    await updateVersionFiles("ver-1", FILES, { invalidateVerification: true, customerEdit: true });
+    updateRowCount.value = 1;
+    await updateVersionFiles("ver-1", FILES, { invalidateVerification: true });
+    const statements = rendered();
+    expect(statements.some((s) => s.includes("generation_billings"))).toBe(false);
+    expect(statements.some((s) => s.includes("select 1 from engine_versions"))).toBe(true);
   });
 });

@@ -42,8 +42,8 @@ import {
 } from "@/lib/kostnadsfri/quick-builder-campaign";
 import { settleQuickBuilderCampaignSlot, shouldWriteQuickBuilderCampaignMarker } from "./kostnadsfri-campaign";
 import {
-  QUALITY_GATE_APPROVED_AT_FIELD,
   QUALITY_GATE_ORDER_FIELD,
+  QUALITY_GATE_ORDER_FIELDS,
   readQualityGateOrder,
 } from "./quality-gate-order";
 import { isTestUser } from "./users";
@@ -359,7 +359,7 @@ function carryQualityGateFields(priceBreakdown: unknown): Record<string, unknown
   const record = readPriceBreakdownRecord(priceBreakdown);
   if (!record) return {};
   const fields = [
-    ...(readQualityGateOrder(record) ? [QUALITY_GATE_ORDER_FIELD, QUALITY_GATE_APPROVED_AT_FIELD] : []),
+    ...(readQualityGateOrder(record) ? QUALITY_GATE_ORDER_FIELDS : []),
     ...(readQualityGateStop(record) ? QUALITY_GATE_STOP_FIELDS : []),
   ];
   return Object.fromEntries(fields.filter((field) => record[field] !== undefined).map((field) => [field, record[field]]));
@@ -1785,6 +1785,71 @@ export async function settleGenerationBillingAfterVerification(
   }
   if (marker.campaignEntitlementId || marker.campaignPhase) return;
   if (qualityGateVerdict) await settleGenerationBilling({ ...target, qualityGateVerdict });
+}
+
+/**
+ * F07: records a verdict on the version's marker with the settlement's
+ * retries, for a caller that settles later itself (finalize's commit records
+ * it before the usage is attached, so a failed attachment still leaves the
+ * stop for the next settlement or the catch-up). True when this call stopped
+ * the order. Never throws: a refusal is false, and a failure of every attempt
+ * is logged and false.
+ */
+export async function recordQualityGateStopWithRetries(input: {
+  chatId: string;
+  versionId: string;
+  verdict: QualityGateStopVerdict;
+}): Promise<boolean> {
+  try {
+    return await withQualityGateStopRetries(() => recordQualityGateStop(input));
+  } catch (error) {
+    console.error("[generation-billing] Quality-gate stop could not be recorded:", {
+      versionId: input.versionId,
+      verdict: input.verdict,
+      error: error instanceof Error ? error.message : String(error),
+    });
+    return false;
+  }
+}
+
+/**
+ * F07: a path outside the verification chain failed the version for good and
+ * knows why: the watchdog, the repair route, a deploy repair, the repair
+ * route's re-verification, or a chain that crashed. Records the verdict on
+ * the order's marker and settles it, the two steps the chain takes
+ * ({@link settleGenerationBilling}), so an order without a delivered version
+ * costs 0 and gives back its free version, exactly once. Only an open order
+ * is stopped ({@link recordQualityGateStop}): an approved, edited or already
+ * stopped order, and a version without a marker, are left as they are.
+ * Campaign markers (quick and classic) are not touched: these paths have no
+ * campaign verdict to give, so their slots follow their own rules. Never
+ * throws: a failure is logged, and a recorded stop is settled by the next
+ * settlement or the catch-up at the account's next build start.
+ */
+export async function settleFailedOrder(input: {
+  chatId: string;
+  versionId: string;
+  userId?: string | null;
+  verdict: QualityGateStopVerdict;
+  /** Which path failed the version, for the log line. */
+  source: string;
+}): Promise<void> {
+  try {
+    await settleGenerationBillingAfterVerification({
+      chatId: input.chatId,
+      versionId: input.versionId,
+      userId: input.userId ?? null,
+      qualityGateVerdict: input.verdict,
+      ordinaryOnly: true,
+    });
+  } catch (error) {
+    console.error("[generation-billing] Failed order could not be settled:", {
+      versionId: input.versionId,
+      source: input.source,
+      verdict: input.verdict,
+      error: error instanceof Error ? error.message : String(error),
+    });
+  }
 }
 
 /** How many of an account's unsettled stops one build start settles at most (D04, F5a). */
