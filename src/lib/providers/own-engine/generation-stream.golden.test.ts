@@ -1640,6 +1640,60 @@ describe("createOwnEngineGenerationStream (golden SSE)", () => {
     });
   });
 
+  // Samordnarens beslut 2026-12-12: a free repair of a waived version goes
+  // back only when our fault stopped it (`waived-version-repair.ts`). The
+  // stream tells the caller exactly when it files the our-fault row above;
+  // every other turn without a version used the free slot.
+  describe("tells the caller when the turn failed because of us", () => {
+    const fetchFailed = () => new TypeError("fetch failed", {
+      cause: Object.assign(new Error("read ECONNRESET"), { code: "ECONNRESET" }),
+    });
+    const stopped = new AbortController();
+    stopped.abort();
+    it.each([
+      ["a provider fault without a version", true, (chatId: string) =>
+        providerFaultParams(chatId, { message: "Quota", code: "insufficient_quota", providerFault: true })],
+      ["our network failing in the stream", true, (chatId: string) => ({
+        ...providerFaultParams(chatId, {}),
+        pipelineStream: new ReadableStream<Uint8Array>({ start(controller) { controller.error(fetchFailed()); } }),
+      })],
+      ["the customer's Avbryt before any code", false, (chatId: string) => ({
+        ...providerFaultParams(chatId, {}),
+        abortSignal: stopped.signal,
+        pipelineStream: pipelineStreamFromSsePayload(""),
+      })],
+      ["an empty answer", false, (chatId: string) =>
+        providerFaultParams(chatId, { message: "Model produced no text events (silent output)." })],
+      ["a truncated answer", false, (chatId: string) =>
+        providerFaultParams(chatId, { message: "Svaret blev för långt.", code: "output_truncated", finishReason: "length" })],
+    ])("%s: %s", async (_label, ours, params) => {
+      const onOurFault = vi.fn();
+      await collectSseEvents(createOwnEngineGenerationStream({ ...params("chat_fault_signal"), onOurFault }));
+      expect(finalizeAndSaveVersionMock).not.toHaveBeenCalled();
+      expect(onOurFault).toHaveBeenCalledTimes(ours ? 1 : 0);
+    });
+
+    it("not for a question to the customer after a fault the run survived", async () => {
+      const { EmptyGenerationError } = await import("@/lib/gen/stream/finalize-version");
+      finalizeAndSaveVersionMock.mockRejectedValueOnce(new EmptyGenerationError("chat_fault_question", null));
+      const onOurFault = vi.fn();
+      const events = await collectSseEvents(createOwnEngineGenerationStream({
+        ...providerFaultParams("chat_fault_question", {}),
+        onOurFault,
+        pipelineStream: pipelineStreamFromSsePayload(
+          formatSSEEvent("error", { message: "Överbelastad.", code: "rate_limit_exceeded", providerFault: true }) +
+            formatSSEEvent("tool-call", {
+              toolName: "suggestIntegration",
+              args: { provider: "stripe", name: "Stripe", envVars: ["STRIPE_SECRET_KEY"] },
+            }) +
+            formatSSEEvent("done", { promptTokens: 2, completionTokens: 1 }),
+        ),
+      }));
+      expect(events.find((event) => event.event === "done")?.data).toMatchObject({ versionId: null, awaitingInput: true });
+      expect(onOurFault).not.toHaveBeenCalled();
+    });
+  });
+
   it("does not expose raw pipeline diagnostics in public SSE or dev logs", async () => {
     const events = await collectSseEvents(createOwnEngineGenerationStream(
       providerFaultParams("chat_private_error", { message: "Failed query: secret-prompt sk-proj-secret0123456789" }),

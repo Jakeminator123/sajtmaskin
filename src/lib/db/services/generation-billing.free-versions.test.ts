@@ -782,22 +782,44 @@ describe("en återställd version efter vårt fel", () => {
     // dess bevakade debitering och avslut mot de riktiga bokning-, återlämnings-
     // och avräkningsfunktionerna.
     describe("autofix på en version med undantag", () => {
-      type Outcome = "wrote" | "nothing" | "our_fault";
+      /**
+       * How the autofix stream ends (`generation-stream.ts`):
+       * - `wrote`: the repair wrote the version; the charge settles it.
+       * - `our_fault`: our fault cut the stream after a partial version.
+       * - `customer_end`: no version for the customer's reason (Avbryt, a
+       *   question, an empty or truncated answer): the fixed charge (H20).
+       * - `change_not_applied`: the guards reverted the change; no charge.
+       * - `provider_fault`: no version, the provider failed: no charge, our-fault row.
+       * - `infrastructure_fault`: no version, our network or database failed:
+       *   the fixed charge as before, and the our-fault row.
+       * - `not_started`: refused or answered before the build started.
+       */
+      type Outcome =
+        | "wrote" | "our_fault" | "customer_end" | "change_not_applied"
+        | "provider_fault" | "infrastructure_fault" | "not_started";
+      let fixedCharges: string[] = [];
+      beforeEach(() => {
+        fixedCharges = [];
+      });
       const autofix = async (claimKey: string, outcome: Outcome, acceptPaid = false) => {
         const booking = await waivedRepair.bookWaivedVersionRepair({
           chatId: CHAT, versionId: "recovered", claimKey, acceptPaid,
         });
         if (booking.kind !== "booked") return booking;
         // The stream's charge: finalize attached the request's usage to the
-        // version, then settlement runs (`credits-handler.ts`).
+        // version, then settlement runs (`credits-handler.ts`). Without a
+        // version it is the fixed price, which never goes below zero.
         const commit = booking.repair.wrapCommit(async (target) => {
           if (target) await settle(target.versionId);
+          else fixedCharges.push(claimKey);
         });
-        repairUsage(claimKey);
-        if (outcome !== "nothing") {
-          await commit({ chatId: CHAT, versionId: "recovered", ...(outcome === "our_fault" && { interruptedByOurFault: true }) });
-        }
-        await booking.repair.finish();
+        const version = { chatId: CHAT, versionId: "recovered" };
+        if (outcome !== "not_started") repairUsage(claimKey);
+        if (outcome === "wrote") await commit(version);
+        if (outcome === "our_fault") await commit({ ...version, interruptedByOurFault: true });
+        if (outcome === "provider_fault" || outcome === "infrastructure_fault") booking.repair.noteOurFault();
+        if (outcome === "customer_end" || outcome === "infrastructure_fault") await commit();
+        await booking.repair.finish({ started: outcome !== "not_started" });
         return booking;
       };
 
@@ -847,19 +869,81 @@ describe("en återställd version efter vårt fel", () => {
         ]);
       });
 
-      it("lämnar tillbaka bokningen när autofixen inte skrev versionen eller när vi bröt strömmen", async () => {
+      it("lämnar tillbaka bokningen bara när vårt fel stoppade reparationen eller den aldrig startade", async () => {
         seedUser({ diamonds: 0 });
         seedRecovered("recovered");
-        await autofix("a1", "nothing");
-        await autofix("a2", "our_fault");
+        await autofix("a1", "provider_fault");
+        await autofix("a2", "infrastructure_fault");
+        await autofix("a3", "our_fault");
+        await autofix("a4", "not_started");
         expect(ledger()).toEqual({ free: [], paid: [] });
 
-        // The two that delivered nothing did not count: two free ones are left.
-        expect(await autofix("a3", "wrote")).toMatchObject({ kind: "booked" });
-        expect(await autofix("a4", "wrote")).toMatchObject({ kind: "booked" });
-        expect((await autofix("a5", "wrote")).kind).toBe("refused");
+        // None of them counted: two free ones are left.
+        expect(await autofix("a5", "wrote")).toMatchObject({ kind: "booked" });
+        expect(await autofix("a6", "wrote")).toMatchObject({ kind: "booked" });
+        expect((await autofix("a7", "wrote")).kind).toBe("refused");
         expect(state.billings.get("recovered")).toMatchObject({ credits_charged: 0 });
         expect(state.transactions).toEqual([]);
+      });
+
+      // Granskning P2-1 (samordnarens beslut 2026-12-12): a free repair skips
+      // the start requirement, so one that ends without a version for the
+      // customer's reason uses its slot. Otherwise a customer at 0 credits
+      // could repeat it without end while the fixed charge is refused.
+      it("förbrukar gratisplatsen när en kund med saldo 0 avbryter och sedan får ett tomt svar, och erbjuder den tredje", async () => {
+        seedUser({ diamonds: 0 });
+        seedRecovered("recovered");
+
+        // Avbryt, then an empty answer: both end without a version.
+        expect(await autofix("a1", "customer_end")).toMatchObject({ kind: "booked", repair: { paid: false } });
+        expect(await autofix("a2", "customer_end")).toMatchObject({ kind: "booked", repair: { paid: false } });
+        const third = await autofix("a3", "customer_end");
+
+        expect(third.kind).toBe("refused");
+        const response = (third as { response: Response }).response;
+        expect(response.status).toBe(409);
+        expect(await response.json()).toMatchObject({
+          reason: billing.STREAM_INTERRUPTION_REPAIR_CAP_CODE,
+          error: billing.STREAM_INTERRUPTION_REPAIR_OFFER_SV,
+          paidRepairOffer: true,
+        });
+        expect(ledger()).toEqual({ free: ["a1", "a2"], paid: [] });
+        // The fixed charge was met each time (H20); on 0 credits it draws nothing.
+        expect(fixedCharges).toEqual(["a1", "a2"]);
+        expect(state.billings.get("recovered")).toMatchObject({ credits_charged: 0 });
+        expect(user()).toMatchObject({ diamonds: 0 });
+        expect(state.transactions).toEqual([]);
+      });
+
+      it("förbrukar gratisplatsen också när vakterna backade hela ändringen", async () => {
+        seedUser({ diamonds: 0 });
+        seedRecovered("recovered");
+        await autofix("a1", "change_not_applied");
+        await autofix("a2", "customer_end");
+        expect((await autofix("a3", "wrote")).kind).toBe("refused");
+        expect(ledger()).toEqual({ free: ["a1", "a2"], paid: [] });
+      });
+
+      it("ett leverantörsfel lämnar fortfarande tillbaka platsen, en avbruten reparation gör det inte", async () => {
+        seedUser({ diamonds: 0 });
+        seedRecovered("recovered");
+        await autofix("a1", "customer_end");
+        await autofix("a2", "provider_fault");
+        expect(ledger()).toEqual({ free: ["a1"], paid: [] });
+
+        expect(await autofix("a3", "wrote")).toMatchObject({ kind: "booked", repair: { paid: false } });
+        expect((await autofix("a4", "wrote")).kind).toBe("refused");
+        expect(ledger()).toEqual({ free: ["a1", "a3"], paid: [] });
+      });
+
+      it("lämnar tillbaka en betald bokning som inte skrev versionen, som förut", async () => {
+        seedUser({ diamonds: 100 });
+        seedRecovered("recovered");
+        await autofix("a1", "wrote");
+        await autofix("a2", "wrote");
+        await autofix("a3", "customer_end", true);
+        expect(ledger()).toEqual({ free: ["a1", "a2"], paid: [] });
+        expect(fixedCharges).toEqual(["a3"]);
       });
 
       it("debiterar inte en betald autofix som vi bröt", async () => {

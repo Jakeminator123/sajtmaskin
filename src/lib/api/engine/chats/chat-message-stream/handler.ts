@@ -141,16 +141,17 @@ export async function handleMessageStreamRequest(
     // our fault is one of its two free repairs, or a paid one the customer
     // agreed to (`waived-version-repair.ts`).
     let waivedRepair: WaivedVersionRepair | null = null;
-    // The booking is kept only when this repair wrote the version. A refusal,
-    // an early answer or a stream that saved nothing gives it back, after the
-    // build's own work (finalize and charge) when it started.
+    // A refusal or an early answer gives the booking back. Once the build
+    // started, a free booking goes back only when our fault stopped it (the
+    // stream's `onOurFault`), after the build's own work (finalize and charge).
     const finishWaivedRepair = async () => {
       const repair = waivedRepair;
       waivedRepair = null;
       if (!repair) return;
-      const work = generationStarted ? generationComplete() : undefined;
-      if (work) keepGenerationCleanupAlive(work.then(() => repair.finish()));
-      else await repair.finish();
+      const started = generationStarted;
+      const work = started ? generationComplete() : undefined;
+      if (work) keepGenerationCleanupAlive(work.then(() => repair.finish({ started })));
+      else await repair.finish({ started });
     };
     try {
       const response = await runWithLlmUsageContext({ sessionId }, async () => {
@@ -1195,6 +1196,7 @@ export async function handleMessageStreamRequest(
 
         return await runCodegenTurn({
           onGenerationStarted: () => { generationStarted = true; },
+          ...(waivedRepair && { onOurFault: waivedRepair.noteOurFault }),
           onConfirmedNoArtifact: () => failBuildRequest(acceptedBuildRequest),
           onCompleted: (versionId) => completeBuildRequest(acceptedBuildRequest, versionId),
           acceptedRegistryBlock,

@@ -56,8 +56,21 @@ export type WaivedVersionRepair = {
   wrapCommit<Rest extends unknown[]>(
     commit: (target?: GenerationChargeTarget, ...rest: Rest) => Promise<void>,
   ): (target?: GenerationChargeTarget, ...rest: Rest) => Promise<void>;
-  /** After the request's work ended: gives the booking back unless the repair wrote the version. */
-  finish(): Promise<void>;
+  /**
+   * The stream ended the turn without a version because our provider or
+   * infrastructure failed (`recordOurFault` in `generation-stream.ts`).
+   */
+  noteOurFault(): void;
+  /**
+   * After the request's work ended. A repair that wrote the version keeps
+   * its booking; a paid one that did not gives it back. A free booking goes
+   * back only when the run never started or our fault stopped it. A free
+   * repair that ended without a version for any other reason (Avbryt, a
+   * question, an empty or truncated answer) used its slot, so at most two
+   * turns per version skip the start requirement (samordnarens beslut
+   * 2026-12-12).
+   */
+  finish(outcome: { started: boolean }): Promise<void>;
 };
 
 export type WaivedVersionRepairBooking =
@@ -105,7 +118,9 @@ export async function bookWaivedVersionRepair(input: {
 
   const { versionId } = input;
   const claimKey = input.claimKey ?? null;
+  const paid = booking === "paid";
   let wroteVersion = false;
+  let ourFault = false;
   let released = false;
   const release = async () => {
     if (released) return;
@@ -118,7 +133,7 @@ export async function bookWaivedVersionRepair(input: {
     kind: "booked",
     repair: {
       versionId,
-      paid: booking === "paid",
+      paid,
       wrapCommit: (commit) => async (target, ...rest) => {
         if (target?.versionId === versionId) {
           if (target.interruptedByOurFault) await release();
@@ -126,8 +141,12 @@ export async function bookWaivedVersionRepair(input: {
         }
         return commit(target, ...rest);
       },
-      finish: async () => {
-        if (!wroteVersion) await release();
+      noteOurFault: () => {
+        ourFault = true;
+      },
+      finish: async ({ started }) => {
+        if (wroteVersion) return;
+        if (paid || !started || ourFault) await release();
       },
     },
   };

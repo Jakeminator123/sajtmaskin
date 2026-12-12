@@ -172,6 +172,12 @@ export interface GenerationStreamParams {
   resolvedScaffold: ScaffoldManifest | null;
   urlMap: UrlMap;
   commitCredits: (target?: GenerationChargeTarget) => Promise<void>;
+  /**
+   * Told when the turn failed because of our provider or infrastructure
+   * (`recordOurFault`). A free repair booking on a waived version goes back
+   * only then (`waived-version-repair.ts`).
+   */
+  onOurFault?: () => void;
   /** Durable receipt update, owned by execution rather than by delivery of SSE frames. */
   onConfirmedNoArtifact?: () => Promise<void>;
   onCompleted?: (versionId?: string) => Promise<void>;
@@ -450,6 +456,14 @@ export function createOwnEngineGenerationStream(
       const recordOurFault = async (fault: { message: string; code: string | null }) => {
         if (ourFaultRecorded) return;
         ourFaultRecorded = true;
+        try {
+          params.onOurFault?.();
+        } catch (error) {
+          warnLog("engine", "Could not report our fault to the caller", {
+            chatId,
+            error: error instanceof Error ? error.message : String(error),
+          });
+        }
         await chatRepo
           .logGeneration(
             chatId,

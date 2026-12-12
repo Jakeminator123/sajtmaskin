@@ -67,6 +67,8 @@ export async function runCodegenTurn(params: {
   confirmedHeroOrder?: ConfirmedHeroOrder;
   req: Request;
   onGenerationStarted?: () => void;
+  /** The turn failed because of our provider or infrastructure (`generation-stream.ts`). */
+  onOurFault?: () => void;
   onConfirmedNoArtifact?: () => Promise<void>;
   onCompleted?: (versionId?: string) => Promise<void>;
   chatId: string;
@@ -585,6 +587,7 @@ export async function runCodegenTurn(params: {
   }
   const engineStream = createOwnEnginePipelineAndGenerationStream({
     onGenerationStarted: params.onGenerationStarted,
+    onOurFault: params.onOurFault,
     onConfirmedNoArtifact: params.onConfirmedNoArtifact,
     onCompleted: params.onCompleted,
     requestDeadlineEpochMs: promptStartedAt + Math.min(

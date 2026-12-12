@@ -448,7 +448,8 @@ samordnarens beslut; genomförandet är agentens.
 | Dubbla callbacks (två `done`, ny avräkning, sen usage) | En gång: `createCommitCreditsOnce` släpper bara det första anropet, och settlement är idempotent under markörens radlås | Högst en per version | En tur per kundrad | Oförändrad |
 | Återanslutning med samma begäran (samma beställnings-id) | Inget nytt drag: en pågående beställning svarar 409, och det fasta priset har beställningens id som idempotensnyckel | Ingen ny | Ingen ny tur | Oförändrad |
 | Reparation 1–2 på en version med undantag (Fixa-knappen, Alinas `request_repair`, automatisk autofix, manuella rutten) som skriver versionen | 0, också för sen usage | Ingen | Nej (ingen kundtur) | Gratis och utan startkrav (inget saldo krävs); bokad under markörens radlås |
-| Reparation 1–2 i autofix-strömmen som slutar utan version av annat skäl än ett leverantörsfel (Avbryt, en fråga, tomt eller avklippt svar, vårt infrastrukturfel) | Det fasta priset `prompt.refine` som förut (H20), om saldot räcker; fasta drag går aldrig under noll | Ingen | Nej (ingen kundtur) | Bokningen lämnas tillbaka. Manuella rutten drar inget fast pris |
+| Reparation 1–2 i autofix-strömmen som slutar utan version av kundens skäl (Avbryt, en fråga, tomt eller avklippt svar som inte är leverantörsfel, en ändring som vakterna backade) | Det fasta priset `prompt.refine` som förut (H20), om saldot räcker; fasta drag går aldrig under noll; en backad ändring drar inget | Ingen | Nej (ingen kundtur) | Gratisplatsen är förbrukad och räknas mot taket |
+| Reparation 1–2 som uteblir av vårt fel (leverantörsfel, vår databas eller vårt nätverk, `version_busy`, `lease_unavailable`, 404 utan filer, `quality_gate_unavailable`, 500) eller som nekas innan bygget startar | Som raderna för leverantörs- och infrastrukturfel ovan; ett avslag före start drar inget | Ingen | Nej | Bokningen lämnas tillbaka |
 | Reparation 3+ utan kundens val | Inga: servern svarar 409 `repair_cap_reached` innan något körs | Ingen | Nej | Ingen körning; kunden får erbjudandet «Reparera för credits» |
 | Reparation 3+ efter kundens val (`acceptPaidRepair`) | Reparationens egen usage, också finalize-passens; utan version det fasta priset som ovan | Ingen | Nej (ingen kundtur) | Startkrav som en vanlig reparation (`prompt.refine`); 402 bär `notice`; vårt fel under reparationen ger 0 |
 
@@ -480,26 +481,42 @@ skickar om samma reparation med `acceptPaidRepair`. En automatisk autofix som
 fått svaret försöker inte igen på den versionen; bara kundens klick startar
 den betalda reparationen.
 
-En gratisbokning lämnas tillbaka när reparationen inte levererade något. I
-manuella rutten: upptagen version (409), saknad lease, 404 utan filer, inget
-reparationsunderlag (`noContext`), 503 `quality_gate_unavailable` och 500. I
-autofix-strömmen: allt som slutar utan att strömmen skrev versionen, och en
-skrivning som vårt fel avbröt. Att bokningen lämnas tillbaka gäller platsen,
-inte priset: en körning i autofix-strömmen som slutar utan version av annat
-skäl än ett leverantörsfel drar det fasta priset `prompt.refine` som alla
-sådana körningar (H20, `commitCreditsUnlessProviderFault` i
-[generation-stream.ts](../../src/lib/providers/own-engine/generation-stream.ts)),
-också en gratis reparation. Draget går aldrig under noll, så en kund utan
-saldo betalar inget. En betald bokning lämnas tillbaka när
-kreditgrinden nekar, och i autofix-strömmen också när inget skrevs eller vårt
-fel avbröt skrivningen; då debiteras inte reparationens usage. I manuella
-rutten står en betald bokning kvar efter 404, `noContext`, 503 och 500 och
-debiteras som en vanlig reparation.
+En gratisbokning lämnas tillbaka bara när reparationen uteblev på grund av oss
+eller aldrig startade (samordnarens beslut 2026-12-12). I manuella rutten:
+upptagen version (409), saknad lease, 404 utan filer, inget
+reparationsunderlag (`noContext`, ingen fixer kördes), 503
+`quality_gate_unavailable` och 500; en reparation som körde klart står kvar
+som förbrukad, lyckad eller inte. I autofix-strömmen: ett avslag eller tidigt
+svar innan bygget startade, en skrivning som vårt fel avbröt, och en tur utan
+version där strömmen skrev raden för vårt fel (`recordOurFault`, leverantörsfel
+eller vår databas och vårt nätverk; signalen `onOurFault` i
+[generation-stream.ts](../../src/lib/providers/own-engine/generation-stream.ts)).
+Slutar en gratis reparation utan version av något annat skäl (kundens Avbryt,
+en fråga, ett tomt eller avklippt svar som inte är leverantörsfel, en ändring
+som vakterna backade) är platsen förbrukad. Därför hoppar högst två turer per
+version över startkravet, vad de än slutar med. En sådan tur drar dessutom
+det fasta priset `prompt.refine` som alla körningar utan version (H20,
+`commitCreditsUnlessProviderFault`). Draget går aldrig under noll, så en kund
+utan saldo betalar inget, men platsen är ändå förbrukad. En betald bokning
+lämnas tillbaka när kreditgrinden nekar, och i autofix-strömmen också när
+inget skrevs eller vårt fel avbröt skrivningen; då debiteras inte
+reparationens usage. I manuella rutten står en betald bokning kvar efter 404,
+`noContext`, 503 och 500 och debiteras som en vanlig reparation.
 
 Känd begränsning: kraschar processen mellan bokningen och tillbakalämningen
 (autofix-strömmens `finish()`, eller ruttens släpp vid fel) står en
-gratisbokning kvar fast reparationen inte levererade något. Kunden förlorar då
-en av de två gratisplatserna, högst två per version; inget debiteras för det.
+gratisbokning kvar fast vårt fel stoppade reparationen. Likaså när vår kod
+kastar efter att bygget startat men utanför strömmen, så att ingen signal för
+vårt fel kommer. Kunden förlorar då en av de två gratisplatserna, högst två
+per version; inget debiteras för det.
+
+Känd begränsning (genomförandets, agentens ord): en reparation i
+autofix-strömmen känns igen på klientens märkning `promptSourceKind:
+"autofix"` och basversionen, och texten och modellnivån kommer också från
+klienten. De två gratis reparationerna kan därför vara vilken ändring av
+versionen som helst, på vilken nivå som helst. Gränsen på två per version
+står kvar, och en tur som slutar utan version av annat skäl än vårt fel
+förbrukar sin plats.
 
 Bara versioner med undantag har taket. Kontots gratisversioner, kampanjens
 versioner och vanliga betalda versioner bokar inget och följer sina regler

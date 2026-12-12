@@ -3336,7 +3336,8 @@ describe("POST /api/engine/chats/[chatId]/stream own-engine follow-up route (mig
         versionId: "ver_built",
         paid,
         wrapCommit: vi.fn((commit: unknown) => commit),
-        finish: vi.fn(async () => {}),
+        noteOurFault: vi.fn(),
+        finish: vi.fn(async (_outcome: { started: boolean }) => {}),
       };
       bookWaivedVersionRepair.mockResolvedValueOnce({ kind: "booked", repair });
       return repair;
@@ -3402,6 +3403,7 @@ describe("POST /api/engine/chats/[chatId]/stream own-engine follow-up route (mig
       release();
       await response.text();
       await vi.waitFor(() => expect(repair.finish).toHaveBeenCalledOnce());
+      expect(repair.finish).toHaveBeenCalledWith({ started: true });
       expect(commit).toHaveBeenCalledOnce();
       expect(commit.mock.invocationCallOrder[0]).toBeLessThan(workEnded.mock.invocationCallOrder[0]!);
       expect(workEnded.mock.invocationCallOrder[0]).toBeLessThan(repair.finish.mock.invocationCallOrder[0]!);
@@ -3423,8 +3425,30 @@ describe("POST /api/engine/chats/[chatId]/stream own-engine follow-up route (mig
         notice: STREAM_INTERRUPTION_REPAIR_CAP_SV,
         insufficientCredits: true,
       });
-      expect(repair.finish).toHaveBeenCalledOnce();
+      expect(repair.finish).toHaveBeenCalledExactlyOnceWith({ started: false });
       expect(createGenerationPipeline).not.toHaveBeenCalled();
+    });
+
+    // Samordnarens beslut 2026-12-12: once the build started, a free booking
+    // goes back only when the stream says our fault stopped it.
+    it("hands the stream the booking's fault signal, and nothing without a booking", async () => {
+      autofix();
+      const repair = booked(false);
+      pipeline();
+      const response = await post();
+      await response.text();
+      expect(response.status).toBe(200);
+
+      const [input] = vi.mocked(createOwnEnginePipelineAndGenerationStream).mock.calls.at(-1)!;
+      expect((input as { onOurFault?: () => void }).onOurFault).toBe(repair.noteOurFault);
+      await vi.waitFor(() => expect(repair.finish).toHaveBeenCalledExactlyOnceWith({ started: true }));
+
+      resetChatGenerationLocksForTests();
+      getVersionsByChat.mockResolvedValueOnce([{ id: "ver_built", edit_kind: null }]);
+      pipeline();
+      expect((await post()).status).toBe(200);
+      const [plain] = vi.mocked(createOwnEnginePipelineAndGenerationStream).mock.calls.at(-1)!;
+      expect((plain as { onOurFault?: () => void }).onOurFault).toBeUndefined();
     });
 
     it("books nothing for a turn that is not an autofix", async () => {
@@ -3479,7 +3503,7 @@ describe("POST /api/engine/chats/[chatId]/stream own-engine follow-up route (mig
       const afterClick = await post();
       expect(afterClick.status).toBe(402);
       expect(await afterClick.json()).toMatchObject({ notice: STREAM_INTERRUPTION_REPAIR_CAP_SV, insufficientCredits: true });
-      expect(paid.finish).toHaveBeenCalledOnce();
+      expect(paid.finish).toHaveBeenCalledExactlyOnceWith({ started: false });
 
       // Admission reads the gate twice per admitted request (generation-admission.ts):
       // the free repairs ran without the requirement, the paid one met it.
