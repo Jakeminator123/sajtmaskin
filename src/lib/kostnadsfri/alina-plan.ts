@@ -50,9 +50,10 @@ const NO_INVENTION = "Never invent company-specific facts; where the company mus
 
 /**
  * Each part's instruction says what the section is built of (ägarbeslut
- * 2026-12-10, SKISSGOLV: far deeper than the sketch): a component with real
- * structure, never one or two sentences. The depth comes from structure and
- * function; each part's rule against invented facts stands as before.
+ * 2026-12-10, SKISSGOLV; dokument 05 §3C): a component with real structure,
+ * never one or two sentences. The first build's size follows the chosen parts,
+ * not a count; the depth comes from structure and function, and each part's
+ * rule against invented facts stands as before.
  */
 const CATALOG = {
   start: {

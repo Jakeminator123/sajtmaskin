@@ -201,8 +201,9 @@ export async function runCampaignFirstBuildPhase(params: {
   parsedMeta.buildMethod = "kostnadsfri";
   parsedMeta.buildIntent = "website";
   // SKISSGOLV (ägarbeslut 2026-12-10): the start page carries the draft's
-  // sections and more, each in a component of its own, so this build gets a
-  // larger file surface than other builds (`renderFileSurfaceBudgetBlock`).
+  // sections and the chosen parts, each in a component file of its own, so this
+  // build gets a higher file ceiling than other builds, a ceiling and not a
+  // target (dokument 05 §3C, `renderFileSurfaceBudgetBlock`).
   parsedMeta.campaignFirstBuild = true;
   // An older client's tick for one page is the builder's own strict page count 1,
   // read by the brief and the route plan; it plans the same pages as the default.

@@ -166,6 +166,8 @@ export type StartPageSection = {
   part?: AlinaPlanPartId;
   /** The part's label as the company saw it on the cube, when its plan has the part. */
   label?: string;
+  /** A part every plan includes (locked on the cube: the start page and contact), not one the company picked. */
+  always?: true;
   /** The server's instruction for the section. */
   hint: string;
 };
@@ -238,8 +240,11 @@ export function alinaPlanSiteFor(site: QuickSite): AlinaPlanSite {
 /**
  * The start page's sections for the campaign's first build. `chosen` is the
  * stored choice (`CampaignFirstBuildInput.sections`); a choice the plan no
- * longer accepts counts as no choice (`alinaPlanBuildHints`), and without a
- * choice nothing is taken out and nothing is added: the draft alone is the floor.
+ * longer accepts counts as no choice (`alinaPlanBuildHints`). Without a choice
+ * nothing is taken out, and the plan's locked parts (the start page and
+ * contact) stand as they do in every choice (`normalizeAlinaPlan`): a photo
+ * draft, which has no contact section, gets contact as a part (dokument 05 §3C,
+ * 2026-12-12: the change must not drop important sections).
  */
 export function startPageFloor(
   site: QuickSite,
@@ -249,8 +254,11 @@ export function startPageFloor(
   // The plan as the cube showed it: a part the draft has is preselected, so unticking it takes it out.
   const planSite = alinaPlanSiteFor(site);
   const plan = buildAlinaPlan(planSite, answers);
-  const picked = alinaPlanBuildHints(planSite, answers, chosen).map((part) => part.id);
-  const choiceMade = picked.length > 0;
+  const chosenIds = alinaPlanBuildHints(planSite, answers, chosen).map((part) => part.id);
+  const choiceMade = chosenIds.length > 0;
+  const locked = new Set(plan.filter((part) => part.locked).map((part) => part.id));
+  // The same mechanism as a choice: the locked parts are in every accepted choice, and in no choice too.
+  const picked = choiceMade ? chosenIds : [...locked];
   const pickedSet = new Set(picked);
   const removedParts = new Set(choiceMade
     ? plan.filter((part) => part.selected && !pickedSet.has(part.id)).map((part) => part.id)
@@ -277,7 +285,10 @@ export function startPageFloor(
     if (draftParts.has(part)) continue;
     const zone = PART_ZONE[part];
     const at = sections.findIndex((section) => section.zone > zone);
-    const entry = { source: "part" as const, part, label: labels.get(part), hint: alinaPlanPartHint(part), zone };
+    const entry = {
+      source: "part" as const, part, label: labels.get(part), hint: alinaPlanPartHint(part), zone,
+      ...(locked.has(part) && { always: true as const }),
+    };
     if (at === -1) sections.push(entry);
     else sections.splice(at, 0, entry);
   }
