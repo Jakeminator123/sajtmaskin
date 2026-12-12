@@ -337,18 +337,50 @@ export function resolveOpenClawChatModelRoute(input: {
 export const ALINA_VOICE_SMALL_TALK_MAX_WORDS = 8;
 
 /**
- * Röstspåret (ägarbeslut 2026-12-12): hälsning, småprat eller en kort
- * bekräftelse. Kort ({@link ALINA_VOICE_SMALL_TALK_MAX_WORDS} ord), en vanlig
- * tur (`simple`), inget problem och ingen fråga utom en hälsning («Hur mår
- * du?»). En fråga om sajten är aldrig småprat.
+ * Röstspårets småprat, positivt definierat (granskningen av #2220): hälsning,
+ * tack, medhåll och beröm. Minst ett av dessa ord måste finnas med.
+ * Avsiktligt utan «ja», «kör» och «gör»: en bekräftelse som startar något
+ * («Ja, kör», «Gör det») är inte småprat.
+ */
+const SMALL_TALK_WORDS: ReadonlySet<string> = new Set([
+  // hälsning
+  "hej", "hejsan", "hallå", "tjena", "tjenare", "morsning", "god", "morgon", "dag", "kväll", "natt",
+  "hi", "hello", "hey", "morning", "evening",
+  // tack
+  "tack", "tackar", "tusen", "thanks", "thank", "thx",
+  // medhåll
+  "okej", "ok", "okay", "japp", "jaha", "aha", "mm", "mhm", "precis", "absolut", "visst", "självklart",
+  "sure", "alright", "right",
+  // beröm
+  "bra", "jättebra", "superbra", "snyggt", "snygg", "fint", "fin", "toppen", "perfekt", "härligt",
+  "underbart", "grymt", "kanon", "utmärkt", "jobbat", "gjort",
+  "good", "great", "nice", "cool", "perfect", "awesome", "lovely", "excellent",
+]);
+
+/** Utfyllnadsord som får stå bredvid småpratsorden. Inga negationer. */
+const SMALL_TALK_FILLER: ReadonlySet<string> = new Set([
+  "alina", "så", "mycket", "verkligen", "riktigt", "väldigt", "helt", "vad", "det", "är", "ser", "ut",
+  "låter", "blev", "du", "dig", "och", "nu", "ju", "då", "oj", "wow", "åh", "ha", "haha", "en", "ett",
+  "much", "very", "really", "you", "so", "that", "it", "is", "looks", "sounds", "job", "work", "a",
+]);
+
+/**
+ * Röstspåret (ägarbeslut 2026-12-12): hälsning, tack, medhåll eller beröm.
+ * Kort ({@link ALINA_VOICE_SMALL_TALK_MAX_WORDS} ord), en vanlig tur
+ * (`simple`), inget problem, och varje ord ur {@link SMALL_TALK_WORDS} eller
+ * {@link SMALL_TALK_FILLER}, eller en hälsning som «Hur mår du?». Allt annat,
+ * också ett kort påstående som «Loggan är borta», är inte småprat.
  */
 export function isAlinaVoiceSmallTalk(input: Parameters<typeof decideOpenClawTurnNeed>[0]): boolean {
   const text = latestOpenClawCustomerTurn(input.messages).trim();
   if (!text || isOpenClawProblemTurn(text)) return false;
-  if (text.split(/\s+/u).length > ALINA_VOICE_SMALL_TALK_MAX_WORDS) return false;
+  const words = text.toLocaleLowerCase("sv").match(/[\p{L}\p{N}]+/gu) ?? [];
+  if (words.length === 0 || words.length > ALINA_VOICE_SMALL_TALK_MAX_WORDS) return false;
   if (decideOpenClawTurnNeed(input) !== "simple") return false;
-  const greeting = decideOpenClawRoutingIntent({ messages: [{ role: "user", content: text }] }) === "greeting";
-  return greeting || !/[?？]/u.test(text);
+  if (decideOpenClawRoutingIntent({ messages: [{ role: "user", content: text }] }) === "greeting") return true;
+  if (/[?？]/u.test(text)) return false;
+  return words.some((word) => SMALL_TALK_WORDS.has(word)) &&
+    words.every((word) => SMALL_TALK_WORDS.has(word) || SMALL_TALK_FILLER.has(word));
 }
 
 /**

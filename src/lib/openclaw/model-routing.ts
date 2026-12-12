@@ -116,7 +116,7 @@ const LANE_RANK: Readonly<Record<OpenClawModelLane, number>> = { fast: 0, balanc
  * 1. textchattens starka spår, eller ett problem (problemord eller öppna fynd,
  *    `turn.problem`): Alinas egen profil `alina-init`, som har
  *    byggvägledningen och samtalsminnet;
- * 2. småprat (hälsning, kort bekräftelse, `turn.smallTalk`) utan kod,
+ * 2. småprat (hälsning, tack, medhåll, beröm, `turn.smallTalk`) utan kod,
  *    uppslag eller bilaga (`openClawRouteAllowsFast`): snabbspåret;
  * 3. allt annat: textchattens spår, men minst mellanspåret, så en fråga som
  *    inte är småprat aldrig går snabbt.

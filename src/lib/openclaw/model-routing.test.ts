@@ -214,7 +214,19 @@ describe("resolveAlinaVoiceChatRoute (röstspåret, 2026-12-12)", () => {
     "Varför får jag 404?",
     "Hur fixar jag buggen?",
   ];
-  const SMALL_TALK = ["Hej!", "Hej Alina!", "Hur mår du?", "Tack, vad bra!", "Okej, låter bra", "Ja, kör", "Snyggt!"];
+  // Positiv-listan: hälsning, tack, medhåll, beröm. Det enda tillåtna
+  // undantaget från invarianten nedan.
+  const SMALL_TALK = [
+    "Hej!", "Hej Alina!", "Hur mår du?", "God morgon", "Tack!", "Tack, vad bra!", "Okej", "Okej, låter bra",
+    "Snyggt!", "Bra jobbat", "Toppen", "Perfekt, tack så mycket", "Thanks, looks great",
+  ];
+  // Granskningens deltaprov: korta påståenden och bekräftelser som startar något.
+  const STATEMENTS = [
+    "Loggan är borta", "Inget händer", "Kontaktformuläret är borta", "Länken går ingenstans",
+    "Knappen är osynlig", "Den ligger snett", "Nej, det blev inte rätt", "Hmm, det stämmer inte",
+    "Sidan är långsam", "Det ser inte bra ut", "Jag ser inget", "Bilden är suddig",
+  ];
+  const CONFIRMATIONS = ["Ja, kör", "Gör det", "Kör på", "Ja tack, bygg det"];
   const OTHER = [
     "Byt rubriken till Välkommen",
     "Gör bakgrunden blå",
@@ -235,15 +247,30 @@ describe("resolveAlinaVoiceChatRoute (röstspåret, 2026-12-12)", () => {
     expect(turn(content).voice).toMatchObject({ lane: "fast", agentId: "sajtagenten-fast" });
   });
 
-  // Invariant: utom småprat hamnar rösten aldrig lägre än textchatten.
-  it.each([...PROBLEMS, ...OTHER].flatMap((content) => [[content, false], [content, true]] as const))(
-    "never below the text chat's lane: «%s» (powers %s)",
-    (content, canAct) => {
-      const { text, voice } = turn(content, { canAct });
+  it.each(SMALL_TALK)("small talk goes fast with open findings too: «%s»", (content) => {
+    expect(turn(content, { hasOpenFindings: true }).voice.agentId).toBe("sajtagenten-fast");
+  });
+
+  // Invariant: utom positiv-listan hamnar rösten aldrig lägre än textchatten,
+  // och aldrig på snabbspåret. Med och utan befogenhet och med öppna fynd.
+  const VARIANTS = [
+    ["plain", {}],
+    ["powers", { canAct: true }],
+    ["open findings", { hasOpenFindings: true }],
+  ] as const;
+  it.each([...PROBLEMS, ...OTHER, ...STATEMENTS, ...CONFIRMATIONS].flatMap((content) =>
+    VARIANTS.map(([label, options]) => [content, label, options] as const)))(
+    "never below the text chat's lane: «%s» (%s)",
+    (content, _label, options) => {
+      const { text, voice } = turn(content, options);
       expect(openClawLaneRank(voice.lane)).toBeGreaterThanOrEqual(openClawLaneRank(text.lane));
       expect(voice.lane).not.toBe("fast");
     },
   );
+
+  it.each(STATEMENTS)("a short complaint with open findings goes to alina-init: «%s»", (content) => {
+    expect(turn(content, { hasOpenFindings: true }).voice).toMatchObject({ agentId: "alina-init", reason: "voice_problem" });
+  });
 
   it("keeps a long question without a problem word off the fast lane, also in a chat without a version", () => {
     const content = OTHER.at(-1)!;

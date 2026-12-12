@@ -912,7 +912,9 @@ export async function POST(req: NextRequest) {
         const headerLane = modelRoute.agentId === ALINA_INIT_ROUTE.agentId
           ? modelRoute.lane
           : (await dispatched.catch(() => null))?.route.lane ?? modelRoute.lane;
-        // Send the route decision before the gateway has produced its first token.
+        // On `alina-init` the route decision goes out at once, before the
+        // gateway answers; on a light lane after the gateway's headers (above).
+        // Either way it precedes the first token.
         const encoder = new TextEncoder();
         let reader: ReadableStreamDefaultReader<Uint8Array> | undefined;
         let cancelled = false;
