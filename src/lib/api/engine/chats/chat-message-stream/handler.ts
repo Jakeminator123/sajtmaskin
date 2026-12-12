@@ -258,7 +258,9 @@ export async function handleMessageStreamRequest(
         // B9 (dokument 06 §3): registrets gatuadress är Alinas analysunderlag,
         // ingen besöksadress. Spärren gäller bara turer från Alina: hennes
         // oredigerade ifyllning (`promptSource: "openclaw-prepared"`), hennes
-        // byggorder (`meta.buildOrder`, också i `request_repair`) och hennes
+        // byggorder (`meta.buildOrder`, också i `request_repair`), hennes
+        // oredigerade text när bilder, en inspect-punkt eller en Figma-länk
+        // följer med (`meta.agentAuthored`) och hennes
         // reparation efter bygget (`meta.postBuildRepairExecution`). Kundens
         // egna ord är kundens bekräftelse och går igenom, också i Alinas
         // beställning (`originalCustomerPrompt`). Ursprunget kommer från
@@ -269,7 +271,7 @@ export async function handleMessageStreamRequest(
         // Vid ett läsfel går turen igenom.
         const agentOrder = autofixOrder ?? parsedMeta.buildOrder;
         const agentTurn = promptSource === OPENCLAW_PREPARED_PROMPT_SOURCE || Boolean(agentOrder) ||
-          Boolean(meta?.postBuildRepairExecution);
+          meta?.agentAuthored === true || Boolean(meta?.postBuildRepairExecution);
         const registerProjectId = engineChat.project_id;
         if (agentTurn && registerProjectId && await turnHasUnconfirmedRegisterStreet({
           text: collectTurnText([message, system, meta]).join("\n"),
