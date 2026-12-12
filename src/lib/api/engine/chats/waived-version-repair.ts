@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { dbConfigured } from "@/lib/db/client";
 import {
   bookStreamInterruptionRepair,
+  noteOrdinaryRepairRequest,
   releaseStreamInterruptionRepair,
   STREAM_INTERRUPTION_REPAIR_CAP_CODE,
   STREAM_INTERRUPTION_REPAIR_CAP_SV,
@@ -83,9 +84,12 @@ export type WaivedVersionRepairBooking =
 
 /**
  * Books an autofix on the version it overwrites. `none` leaves every other
- * version on its old path, without a cap. `refused` is answered before any
- * work: past the free ones without the customer's yes (`acceptPaid`), or when
- * the booking cannot be written (untracked work is never started).
+ * version on its old path, without a cap; on an ordinary version the request
+ * is noted on the marker first (F07 step 2, R2: `noteOrdinaryRepairRequest`),
+ * so a final verdict on its result costs the customer 0 for it. `refused` is
+ * answered before any work: past the free ones without the customer's yes
+ * (`acceptPaid`), or when the booking or the note cannot be written
+ * (untracked work is never started).
  */
 export async function bookWaivedVersionRepair(input: {
   chatId: string;
@@ -102,6 +106,9 @@ export async function bookWaivedVersionRepair(input: {
       claimKey: input.claimKey,
       acceptPaid: input.acceptPaid,
     });
+    if (booking === "not_waived") {
+      await noteOrdinaryRepairRequest({ versionId: input.versionId, chatId: input.chatId, claimKey: input.claimKey });
+    }
   } catch (error) {
     console.error("[autofix] Repair booking unavailable; refusing untracked work:", error);
     return {

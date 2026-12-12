@@ -415,6 +415,23 @@ export async function getKostnadsfriBoundProjectIdForOwner(
 }
 
 /**
+ * F07 step 2: true when the project has a free-build invitation that is this
+ * account's or not yet claimed. Read only, never claims or locks: the Deep
+ * Brief uses it to leave the build block to the build start, which decides
+ * whether the campaign benefit applies (`getKostnadsfriCampaignPolicy`).
+ */
+export async function hasKostnadsfriCampaignEntitlement(projectId: string, userId: string): Promise<boolean> {
+  assertDbConfigured();
+  const rows = await db
+    .select({ userId: kostnadsfriCampaignEntitlements.user_id })
+    .from(kostnadsfriCampaignEntitlements)
+    .where(eq(kostnadsfriCampaignEntitlements.project_id, projectId))
+    .limit(1);
+  const row = rows[0];
+  return Boolean(row && (row.userId === null || row.userId === userId));
+}
+
+/**
  * Redeems a password verification for one project. The signed receipt is
  * scoped to the anonymous session; source/slug values from the browser never
  * create an entitlement on their own.

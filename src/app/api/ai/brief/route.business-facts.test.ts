@@ -15,6 +15,7 @@ vi.mock("@/lib/tenant", () => ({ getRequestUserId: async () => "user-1", getAppP
 // SM-156: the project cap has its own test (route.project-cap.test.ts).
 vi.mock("@/lib/auth/auth", () => ({ getCurrentUser: async () => ({ id: "user-1", diamonds: 0 }) }));
 vi.mock("@/lib/projects/project-cap", () => ({ checkProjectCapForFirstChat: async () => ({ allowed: true }) }));
+vi.mock("@/lib/credits/brief-build-block", () => ({ readBriefQualityGateBuildBlock: async () => null, qualityGateBuildBlockResponse: vi.fn() }));
 vi.mock("@/lib/projects/business-facts-loader", () => ({ loadBusinessFactsForProject }));
 vi.mock("@/lib/config", () => ({ FEATURES: { useRedisCache: false } }));
 vi.mock("@/lib/utils/debug", () => ({ debugLog: vi.fn(), errorLog: vi.fn() }));

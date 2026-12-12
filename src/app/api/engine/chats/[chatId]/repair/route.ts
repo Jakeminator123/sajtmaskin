@@ -17,6 +17,8 @@ import {
   isGenerationBillingMarkerFreeForRepair,
   isRepairBookedOnWaivedVersion,
   releaseStreamInterruptionRepair,
+  settleFailedOrder,
+  type QualityGateStopVerdict,
   STREAM_INTERRUPTION_REPAIR_CAP_SV,
 } from "@/lib/db/services/generation-billing";
 import {
@@ -244,21 +246,61 @@ async function handlePOST(req: Request, ctx: { params: Promise<{ chatId: string 
   // is accurate. Returns true when THIS run still owned the write; false when
   // ownership was lost (then only the unleased watchdog may finalize it, and a
   // genuine takeover keeps its own state).
-  const failAfterRepair = async (versionId: string, summary: string): Promise<boolean> => {
+  // F07: the version this route failed for good gets the run's verdict; only
+  // an open order is stopped (an order is open when it was never approved,
+  // edited by the customer or stopped before). Never throws.
+  //
+  // N1 on #2230: the route runs on the caller's own request and context, so
+  // it never gives `our_fault`. The caller can bring about an empty context, a
+  // long run (a large context makes every fixer pass slower) or, as far as we
+  // can tell, a crash. The route gives `rejected` only when its own checks
+  // refused the code in this run (the post-repair gate failed a check, a
+  // protected file is missing, or the server's syntax check found errors);
+  // otherwise no verdict, and the order stays open and is charged as before.
+  // The account is the chat's (settlement resolves it from the chat's project),
+  // never the caller's id: the refund goes to the account that paid.
+  let routeGateRefused = false;
+  const routeVerdict = (syntaxErrorsRemain = false): QualityGateStopVerdict | null =>
+    routeGateRefused || missingProtectedGate.block || syntaxErrorsRemain ? "rejected" : null;
+  // F07 step 2 (R2): this request's key when it runs as a paid repair (the
+  // credit gate let it in). A paid repair is its own order (point C): when
+  // the verdict can no longer stop the version's order, it stops this
+  // request, which then costs 0 (point A). A free repair has nothing to give back.
+  let paidRepairClaimKey: string | null = null;
+  const settleFailedVersion = async (versionId: string, verdict: QualityGateStopVerdict | null) => {
+    if (!resolvedChatId || !verdict) return;
+    await settleFailedOrder({
+      chatId: resolvedChatId,
+      versionId,
+      verdict,
+      source: "repair_route",
+      ...(paidRepairClaimKey && { repairRequest: { claimKey: paidRepairClaimKey, ordinaryPaid: true } }),
+    });
+  };
+  const failAfterRepair = async (
+    versionId: string,
+    summary: string,
+    verdict: QualityGateStopVerdict | null,
+  ): Promise<boolean> => {
     const owned = await failVersionVerification(versionId, summary, leaseRunId).catch((err) => {
       console.warn("[repair] Failed to mark version failed after repair:", err);
       return null;
     });
-    if (owned) return true;
+    if (owned) {
+      await settleFailedVersion(versionId, verdict);
+      return true;
+    }
     // L5: bind the unleased fallback to the post-lease snapshot this repair
     // actually worked on. Do NOT re-read the row at fail time (A1 / #1251:
     // that would CAS against a concurrent promote/edit and clobber it).
     if (repairCasExpected) {
-      await failVersionVerificationIfUnleased(versionId, summary, repairCasExpected).catch(
+      const unleased = await failVersionVerificationIfUnleased(versionId, summary, repairCasExpected).catch(
         (err) => {
           console.warn("[repair] Unleased fail fallback errored:", err);
+          return null;
         },
       );
+      if (unleased?.applied) await settleFailedVersion(versionId, verdict);
     }
     return false;
   };
@@ -385,6 +427,7 @@ async function handlePOST(req: Request, ctx: { params: Promise<{ chatId: string 
           // A paid booking already carries the request key.
           await appendGenerationBillingClaimKey({ versionId: internalVersionId, claimKey });
         }
+        paidRepairClaimKey = claimKey ?? null;
       } else if (repairBooking === null) {
         // The original generation remains free even when a failed version is
         // repaired, but persist its request key so late usage is recoverable.
@@ -611,6 +654,9 @@ async function handlePOST(req: Request, ctx: { params: Promise<{ chatId: string 
         }),
         verifyDeadlineEpochMs,
       });
+      // N1: a refusal is a check the gate ran and saw fail (`results` is null
+      // when the gate could not run, which is no refusal).
+      if (!decision.promote && decision.results?.some((result) => !result.passed)) routeGateRefused = true;
       const visualQA = maybeAnalyzeVisualQAForPassedExportable({
         exportable,
         results: decision.results,
@@ -796,13 +842,18 @@ async function handlePOST(req: Request, ctx: { params: Promise<{ chatId: string 
           staleBaseNoOp = true;
           return;
         }
-        await failVersionVerification(
+        const failedNoContext = await failVersionVerification(
           currentVersionId,
           "Repair attempted but no actionable error context available.",
           leaseRunId,
         ).catch((err) => {
           console.warn("[repair] Failed to mark version failed (no context):", err);
+          return null;
         });
+        // F07 (N1 on #2230): the caller chose the context, so this is never
+        // our fault. `rejected` when the route's gate failed the code, else no
+        // verdict (the gate could not run, or it passed and the save failed).
+        if (failedNoContext) await settleFailedVersion(currentVersionId, routeVerdict());
         // NB: `loopResult` is in TDZ here — this callback fires from inside
         // the awaited `runRepairLoop(...)` call below, so the outer
         // `const loopResult = ...` binding is not yet assigned. Use the
@@ -918,7 +969,15 @@ async function handlePOST(req: Request, ctx: { params: Promise<{ chatId: string 
           : loopResult.remainingErrors === 0
             ? `Server repair could not resolve the quality gate after ${llmPasses} attempt(s): code is syntactically valid but typecheck/build still fails${stopSuffix}.`
             : `Server repair incomplete after ${llmPasses} attempt(s): ${loopResult.remainingErrors} syntax error(s) remain${stopSuffix}.`;
-      ownershipLost = !(await failAfterRepair(currentVersionId, failSummary));
+      // F07 (N1 on #2230): the version keeps the code it had, and a rejection
+      // needs the route's own checks to have refused that code in this run: the
+      // gate failed it, a protected file is missing, or the server's syntax
+      // check found errors (still there, or fixed only in the unsaved
+      // candidate). The time budget is no fault of ours here, since a large
+      // context from the caller makes every pass slower; without such a
+      // refusal there is no verdict.
+      ownershipLost = !(await failAfterRepair(currentVersionId, failSummary,
+        routeVerdict(loopResult.remainingErrors > 0 || loopResult.improvedSyntax)));
     } else if (staleBaseNoOp) {
       // #260 Codex P2: skip failing the version — a concurrent user edit
       // advanced files_json past the repaired-from snapshot, so finalizing it
@@ -1031,7 +1090,10 @@ async function handlePOST(req: Request, ctx: { params: Promise<{ chatId: string 
       );
     }
     if (dbConfigured && internalVersionId && !staleBaseNoOp) {
-      await failAfterRepair(internalVersionId, "Repair crashed unexpectedly.");
+      // F07 (N1 on #2230): a crash in a run the caller started and fed cannot
+      // be shown to be ours, so never `our_fault`: `rejected` only when the
+      // route's checks had already failed the code, else no verdict.
+      await failAfterRepair(internalVersionId, "Repair crashed unexpectedly.", routeVerdict());
     }
     return NextResponse.json({ error: "Repair failed" }, { status: 500 });
   } finally {

@@ -14,8 +14,8 @@ import {
 import { completeServerPostchecks, isTerminalServerResumeFailureForRevision, readServerRepairBudget, readServerResumeControl, recordServerResumeHold,
   reserveServerResumeAttempt, settleServerResumeAttempt, type ServerResumeControlSnapshot, type ServerResumeHold,
   type ServerRepairBudgetSnapshot } from "@/lib/db/services/server-repair-budget";
-import { settleExistingGenerationBillingIfPresent, type QualityGateStopVerdict } from "@/lib/db/services/generation-billing";
-import { flushPendingUsageWrites, runWithLlmUsageContext } from "@/lib/observability/llm-usage";
+import { settleExistingGenerationBillingIfPresent, settleFailedOrder, type QualityGateStopVerdict } from "@/lib/db/services/generation-billing";
+import { flushPendingUsageWrites, getLlmUsageContext, runWithLlmUsageContext } from "@/lib/observability/llm-usage";
 import { prepareVersionImages } from "../version-image-validation";
 import { ensureVersionPreview, persistVersionPreviewOutcome, type VersionPreviewReceipt } from "@/lib/gen/preview/ensure-version-preview";
 import type { PreviewSessionError } from "@/lib/gen/preview/preview-session";
@@ -211,7 +211,15 @@ export async function triggerServerVerification(params: ServerVerificationInput)
   try {
     const snapshot = await getVersionFilesSnapshot(params.versionId);
     if (!snapshot?.files.length) return { kind: "stop", reason: "no_files", retryable: false };
-    return await verifyVersionUnderLease({ ...params, holderRunId: lease.runId, snapshot });
+    const outcome = await verifyVersionUnderLease({ ...params, holderRunId: lease.runId, snapshot });
+    // F07: this run (the repair route's re-verification) is outside the
+    // postchecks chain, which records the verdict itself. A version it failed
+    // for good gets the verdict here; only an open order is stopped.
+    if (outcome.kind === "stop" && !outcome.retryable && outcome.gateVerdict) {
+      await settleFailedOrder({ chatId: params.chatId, versionId: params.versionId, verdict: outcome.gateVerdict,
+        source: "server_reverification" });
+    }
+    return outcome;
   } finally {
     await releaseVerifyLease(params.versionId, lease.runId);
     inflight.delete(params.versionId);
@@ -334,8 +342,12 @@ export async function runVersionPostchecks(input: VersionPostchecksInput): Promi
         fresh.version.edit_kind === target.version.edit_kind && !isCurrentIntegrationMigrationHold(fresh.version);
     };
     if (!(await current())) return stop("lease_or_context_lost");
+    // F07 step 2: a run the schedule starts is work the customer never
+    // ordered, so its model calls (verification, repair, images) are our own
+    // cost and never reach the version's settlement.
     return await runWithLlmUsageContext({ chatId: input.chatId, versionId: input.versionId, runId,
-      userId: target.userId, sessionId: target.sessionId }, async () => {
+      userId: target.userId, sessionId: target.sessionId,
+      ...(input.trigger === "schedule" && { customerBillable: false as const }) }, async () => {
       try {
         if (input.entry === "resume") {
           const control = await readServerResumeControl(budgetTarget());
@@ -507,8 +519,9 @@ export async function runVersionPostchecks(input: VersionPostchecksInput): Promi
               // lease is released (see the outer `finally`).
               backgroundTypecheck.pending = gate.kind === "disabled_by_env" ? { snapshot, imported: target.imported === true } : null;
               // The HTTP projection rides along unread: `GET /api/engine/postchecks`
-              // serializes this object into `results[].outcome` and that shape is
-              // kept as is until its removal is decided (postchecks.test.ts).
+              // answers with a bounded status (counts per kind and stop reason,
+              // F24) and never serializes this object. The shape stays until its
+              // removal is decided (postchecks.test.ts locks it).
               outcome = { ...qualityGateHttpResponse(gate), ...verificationOutcomeFromQualityGate(gate) };
               laneVerdict = qualityGateStopVerdict(gate);
             } else outcome = { kind: "continue", filesRevision: revision!, vmGatePassed: false, promoted: false, advisory: false };
@@ -541,12 +554,24 @@ export async function runVersionPostchecks(input: VersionPostchecksInput): Promi
           quickVerification.terminalRevision = revision;
         }
         return outcome;
+      } catch (error) {
+        // F07 (`postchecks_unavailable`): our own crash. If it left the row
+        // failed, the order is stopped as our fault; a row left verifying is
+        // failed later by the watchdog, which gives the same verdict.
+        billingStop.verdict ??= "our_fault";
+        throw error;
       } finally {
         await flushPendingUsageWrites();
         // D04: the verdict is recorded on the marker before settling, so a
-        // failed settlement still leaves the waiver for the next one.
+        // failed settlement still leaves the waiver for the next one. F07
+        // step 2 (R2): the request this chain runs in (an autofix that
+        // overwrote the version) is named, so a paid autofix (a paid booking
+        // on a waived version, or an ordinary one the stream noted) is
+        // stopped on its own when the order can no longer be.
+        const requestKey = getLlmUsageContext().claimKey;
         if (target.hasBilling && !target.quickCampaign) await settleExistingGenerationBillingIfPresent({ chatId: input.chatId, versionId: input.versionId, userId: target.userId,
-          ...(billingStop.verdict && { qualityGateVerdict: billingStop.verdict }) }).catch(error => {
+          ...(billingStop.verdict && { qualityGateVerdict: billingStop.verdict }),
+          ...(billingStop.verdict && requestKey && { repairRequest: { claimKey: requestKey } }) }).catch(error => {
           warnLog("engine", "Postchecks billing settlement deferred", { error: String(error), qualityGateVerdict: billingStop.verdict });
         });
       }

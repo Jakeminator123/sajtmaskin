@@ -41,6 +41,11 @@ const state = {
   deployments: [] as Row[],
   /** Så många avräkningar (låset på hela markören) faller innan nästa går igenom (D04, fynd 5). */
   failSettlementLocks: 0,
+  /**
+   * Kontot som chattens projekt pekar på (chatt → projekt → användare), när
+   * avräkningen inte fått något konto (F07, N5 på #2230). Null: projektet saknar användare.
+   */
+  chatOwner: null as string | null,
   locks: new Map<string, Promise<void>>(),
   /** Ordningen för lås och räkning per transaktion, för ordningstestet. */
   trace: [] as string[],
@@ -72,7 +77,11 @@ function createScope(txId: number) {
       .reduce<Row>((row, write) => ({ ...row, ...write.changes }), { ...base });
   };
 
+  const heldKeys = new Set<string>();
   const lock = async (key: string) => {
+    // A row lock the transaction already holds is held again at once, as in Postgres.
+    if (heldKeys.has(key)) return;
+    heldKeys.add(key);
     const prior = state.locks.get(key) ?? Promise.resolve();
     let release!: () => void;
     const mine = new Promise<void>((resolve) => {
@@ -93,6 +102,11 @@ function createScope(txId: number) {
     if (table === "engine_versions") {
       const row = state.versions.get(String(params[0]));
       return row && row.chat_id === params[1] ? [project(row, projection)] : [];
+    }
+    // The settlement's account without a named one: chat → project → user (N5).
+    if (table === "engine_chats" && projection && "user" in projection) {
+      const owner = state.chatOwner ? view("users", state.chatOwner) : undefined;
+      return owner ? [{ user: owner }] : [];
     }
     // The classic campaign's entitlement and chat; no test here grants one.
     if (table === "kostnadsfri_campaign_entitlements" || table === "engine_chats") return [];
@@ -122,17 +136,30 @@ function createScope(txId: number) {
           })
           .map((row) => ({ id: row.id, priceBreakdown: row.price_breakdown, stoppedAt: breakdownOf(row).qualityGateStoppedAt }));
       }
+      if (projection && "repairStopBreakdown" in projection) {
+        // F07 step 2 (R2): the account's markers with stopped paid repairs.
+        if (!(sql.includes("'qualityGateRepairStops'") && sql.includes("IS NOT NULL"))) {
+          throw new Error(`unexpected repair-stop query: ${sql}`);
+        }
+        return [...state.billings.keys()]
+          .map((key) => view("generation_billings", key)!)
+          .filter((row) => row.user_id === params[0] &&
+            ((row.price_breakdown as Row | null) ?? {}).qualityGateRepairStops != null)
+          .map((row) => project(row, projection));
+      }
       if (projection && "versionId" in projection && "chatId" in projection) {
-        // D04, fynd F5a: the account's stops whose settlement never finished.
-        if (!(sql.includes("'qualityGateStop'") && sql.includes("IS NOT NULL"))) {
+        // D04, fynd F5a: the account's stops whose settlement never finished,
+        // a stopped order or a stopped paid repair (F07 step 2, R2).
+        if (!(sql.includes("'qualityGateStop'") && sql.includes("'qualityGateRepairStops'") && sql.includes("IS NOT NULL"))) {
           throw new Error(`unexpected catch-up query: ${sql}`);
         }
         return [...state.billings.keys()]
           .map((key) => view("generation_billings", key)!)
-          .filter((row) =>
-            row.user_id === params[0] &&
-            row.status === params[1] &&
-            ((row.price_breakdown as Row | null) ?? {}).qualityGateStop != null)
+          .filter((row) => {
+            const breakdown = (row.price_breakdown as Row | null) ?? {};
+            return row.user_id === params[0] && row.status === params[1] &&
+              (breakdown.qualityGateStop != null || breakdown.qualityGateRepairStops != null);
+          })
           .map((row) => project(row, projection));
       }
       if (projection && "used" in projection) {
@@ -158,7 +185,9 @@ function createScope(txId: number) {
     select: (projection?: Record<string, unknown>) => ({
       from: (table: Table) => {
         const name = getTableName(table);
-        return {
+        // The owner lookup joins the project and the user onto the chat.
+        const joined = {
+          leftJoin: () => joined,
           where: (condition: SQL) => {
             const run = async () => {
               await tick();
@@ -182,6 +211,7 @@ function createScope(txId: number) {
             return { ...query, limit: () => query };
           },
         };
+        return joined;
       },
     }),
     update: (table: Table) => ({
@@ -219,7 +249,9 @@ function createScope(txId: number) {
       if (!(sql.includes("UPDATE generation_billings") && sql.includes("->> 'qualityGateOrder' = 'open'"))) {
         throw new Error(`unexpected statement: ${sql}`);
       }
-      const [approvedAt, versionId] = params.map(String);
+      // F07 (R1): the customer's own save closes the open order the same way.
+      const edited = sql.includes("'edited'");
+      const [at, versionId] = params.map(String);
       state.trace.push(`lock:generation_billings:${txId}`);
       await lock(`generation_billings:${versionId}`);
       const row = view("generation_billings", versionId!);
@@ -228,7 +260,11 @@ function createScope(txId: number) {
       writes.push({
         table: "generation_billings",
         key: versionId!,
-        changes: { price_breakdown: { ...breakdown, qualityGateOrder: "approved", qualityGateApprovedAt: approvedAt } },
+        changes: {
+          price_breakdown: edited
+            ? { ...breakdown, qualityGateOrder: "edited", qualityGateEditedAt: at }
+            : { ...breakdown, qualityGateOrder: "approved", qualityGateApprovedAt: at },
+        },
       });
       return { rowCount: 1 };
     },
@@ -360,6 +396,7 @@ function resetState() {
   state.versions.clear();
   state.deployments = [];
   state.failSettlementLocks = 0;
+  state.chatOwner = null;
   state.locks.clear();
   state.trace = [];
   txSeq = 0;
@@ -1080,13 +1117,13 @@ describe("en återställd version efter vårt fel", () => {
         expect(ledger()).toEqual({ free: ["route-1", "a1"], paid: [] });
       });
 
-      it("lämnar vanliga versioner utan bokning och utan tak", async () => {
+      it("lämnar vanliga versioner utan bokning och utan tak, och noterar bara autofixen (F07 steg 2, R2)", async () => {
         seedUser({ diamonds: 100, free_generation_available: false });
         seedVersion("recovered");
         for (const key of ["a1", "a2", "a3"]) {
           expect(await autofix(key, "wrote")).toEqual({ kind: "none" });
         }
-        expect(state.billings.get("recovered")?.price_breakdown).toBeNull();
+        expect(state.billings.get("recovered")?.price_breakdown).toEqual({ qualityGateRepairRequests: ["a1", "a2", "a3"] });
       });
     });
   });
@@ -1760,5 +1797,437 @@ describe("D04: en version som kvalitetsgrinden slutligt stoppar", () => {
       expect(user()).toMatchObject({ free_generation_available: false });
       expect(await remaining()).toBe(0);
     });
+  });
+
+  // F07: an accepted order without a delivered version costs 0 also when a
+  // path outside the verification chain failed it (finalize's preflight, the
+  // watchdog, the repair route, a deploy repair, a crashed chain).
+  describe("F07: en beställning utan levererad version, fälld utanför efterkontrollkedjan", () => {
+    type OrderTx = { execute: (query: SQL) => Promise<unknown> };
+    /** The customer's own save (`/files`): it closes an open order (R1). */
+    const edit = (versionId: string) =>
+      (fake.db as { transaction: (fn: (tx: OrderTx) => Promise<unknown>) => Promise<unknown> }).transaction(
+        (tx) => order.markQualityGateOrderEdited(tx, versionId, new Date()),
+      );
+    const failedOutside = (versionId: string, verdict: "rejected" | "our_fault") =>
+      billing.settleFailedOrder({ chatId: CHAT, versionId, userId: USER, verdict, source: "test" });
+
+    it("ger en öppen gratisversion som vakthunden fällt 0 kr och platsen tillbaka, och vårt fel räknas inte i spärren", async () => {
+      seedUser({ diamonds: 0 });
+      seedOrder("v1");
+      expect(await settle("v1")).toMatchObject({ status: "free_generation", freeGenerationApplied: true });
+      expect(await remaining()).toBe(2);
+      gateRow("v1", "failed");
+      await failedOutside("v1", "our_fault");
+      expect(state.billings.get("v1")).toMatchObject({ status: OUR_FAULT, credits_charged: 0, free_generation_applied: false });
+      expect(breakdown("v1")).toMatchObject({ qualityGateOrder: "stopped", qualityGateStop: "our_fault" });
+      expect(await remaining()).toBe(3);
+      // A second path that fails the same version changes nothing: exactly once.
+      await failedOutside("v1", "rejected");
+      expect(breakdown("v1").qualityGateStop).toBe("our_fault");
+      expect(await billing.getQualityGateBuildBlock(USER)).toEqual({ blocked: false });
+    });
+
+    it("återbetalar en betald order som en väg utanför kedjan underkänt en gång, och räknar den i spärren", async () => {
+      seedUser({ diamonds: 100, free_generation_available: false });
+      for (const id of ["p1", "p2", "p3"]) {
+        seedOrder(id);
+        await settle(id);
+        gateRow(id, "failed");
+        await failedOutside(id, "rejected");
+        await failedOutside(id, "rejected");
+        expect(state.billings.get(id)).toMatchObject({ status: REJECTED, credits_charged: 0 });
+      }
+      expect(refunds()).toHaveLength(3);
+      expect(user()).toMatchObject({ diamonds: 100 });
+      expect(await billing.getQualityGateBuildBlock(USER)).toMatchObject({ blocked: true, rejections: 3 });
+    });
+
+    it("lämnar en version som inte är fälld, en godkänd beställning och en version utan markör som de är", async () => {
+      seedUser({ diamonds: 100, free_generation_available: false });
+      seedOrder("pending");
+      await settle("pending");
+      gateRow("pending", "pending");
+      await failedOutside("pending", "our_fault");
+      expect(breakdown("pending").qualityGateOrder).toBe("open");
+
+      seedOrder("approved");
+      await settle("approved");
+      gateRow("approved", "passed", "promoted");
+      await (fake.db as { transaction: (fn: (tx: OrderTx) => Promise<unknown>) => Promise<unknown> }).transaction(
+        (tx) => order.markQualityGateOrderApproved(tx, "approved", new Date()),
+      );
+      gateRow("approved", "failed");
+      await failedOutside("approved", "rejected");
+      expect(breakdown("approved").qualityGateOrder).toBe("approved");
+
+      await expect(failedOutside("no_marker", "our_fault")).resolves.toBeUndefined();
+      expect(refunds()).toEqual([]);
+      expect(user()).toMatchObject({ diamonds: 100 - 2 * EXPECTED_CHARGE });
+    });
+
+    it("lämnar kampanjens markörer orörda: vägarna utanför kedjan har inget kampanjutslag att ge", async () => {
+      quickSlot.mockClear();
+      seedUser({ diamonds: 0 });
+      seedOrder("quick", { free_generation_eligible: false, campaign_entitlement_id: "entitlement-1", campaign_phase: "quick_followup_1" });
+      seedOrder("classic", { free_generation_eligible: false, campaign_entitlement_id: "entitlement-2", campaign_phase: "initial" });
+      for (const id of ["quick", "classic"]) {
+        gateRow(id, "failed");
+        await failedOutside(id, "our_fault");
+        expect(state.billings.get(id)).toMatchObject({ status: "pending", credits_charged: 0 });
+        expect(breakdown(id)).not.toHaveProperty("qualityGateStop");
+      }
+      expect(quickSlot).not.toHaveBeenCalled();
+    });
+
+    it("kastar aldrig när utslaget inte går att skriva, och loggar det", async () => {
+      seedUser({ diamonds: 100, free_generation_available: false });
+      seedOrder("v1");
+      await settle("v1");
+      gateRow("v1", "failed");
+      const errors = vi.spyOn(console, "error").mockImplementation(() => undefined);
+      const down = vi.spyOn(fake.db as { transaction: () => Promise<unknown> }, "transaction")
+        .mockRejectedValue(new Error("connection terminated unexpectedly"));
+      await expect(failedOutside("v1", "rejected")).resolves.toBeUndefined();
+      await expect(billing.recordQualityGateStopWithRetries({ chatId: CHAT, versionId: "v1", verdict: "rejected" }))
+        .resolves.toBe(false);
+      down.mockRestore();
+      expect(errors).toHaveBeenCalled();
+      errors.mockRestore();
+      expect(state.billings.get("v1")).toMatchObject({ status: "charged", credits_charged: EXPECTED_CHARGE });
+      expect(breakdown("v1").qualityGateOrder).toBe("open");
+      // The database is back: the same order still gets its verdict, once.
+      expect(await billing.recordQualityGateStopWithRetries({ chatId: CHAT, versionId: "v1", verdict: "rejected" })).toBe(true);
+      expect(await billing.recordQualityGateStopWithRetries({ chatId: CHAT, versionId: "v1", verdict: "rejected" })).toBe(false);
+    }, 10_000);
+
+    it("ger ingen återbetalning när kunden ändrat en öppen beställning och grinden sedan fäller den (R1)", async () => {
+      seedUser({ diamonds: 100, free_generation_available: false });
+      seedOrder("e");
+      await settle("e");
+      await edit("e");
+      expect(breakdown("e")).toMatchObject({ qualityGateOrder: "edited", qualityGateEditedAt: expect.any(String) });
+      gateRow("e", "failed");
+      await billing.settleGenerationBillingAfterVerification({ chatId: CHAT, versionId: "e", userId: USER, qualityGateVerdict: "rejected" });
+      await failedOutside("e", "rejected");
+      expect(state.billings.get("e")).toMatchObject({ status: "charged", credits_charged: EXPECTED_CHARGE });
+      expect(breakdown("e")).not.toHaveProperty("qualityGateStop");
+      // Every settlement keeps the edited order and its time.
+      expect(breakdown("e")).toMatchObject({ qualityGateOrder: "edited", qualityGateEditedAt: expect.any(String) });
+      expect(refunds()).toEqual([]);
+      expect(await billing.getQualityGateBuildBlock(USER)).toEqual({ blocked: false });
+
+      // A save changes nothing on an order that is no longer open.
+      seedOrder("s");
+      await settle("s");
+      gateRow("s", "failed");
+      await failedOutside("s", "rejected");
+      await edit("s");
+      expect(breakdown("s")).toMatchObject({ qualityGateOrder: "stopped", qualityGateStop: "rejected" });
+      expect(breakdown("s")).not.toHaveProperty("qualityGateEditedAt");
+    });
+
+    // N2 on #2230: the stream closed the order of a version it saved and failed
+    // after the customer's own stop (Avbryt, a client that left, a cut answer,
+    // an unknown error). Such a build is charged as before: neither the
+    // quality-gate route nor the repair route gives it back.
+    it("ger ingen återbetalning för en version som strömmen fällde efter kundens eget avbrott (N2)", async () => {
+      seedUser({ diamonds: 100, free_generation_available: true });
+      const recovered = { qualityGateOrder: "recovered", qualityGateRecoveredAt: "2026-12-12T20:00:00.000Z" };
+      seedVersion("free", { price_breakdown: recovered });
+      seedVersion("paid", { price_breakdown: recovered, free_generation_eligible: false });
+      expect(await settle("free")).toMatchObject({ status: "free_generation", freeGenerationApplied: true });
+      await settle("paid");
+      for (const id of ["free", "paid"]) {
+        gateRow(id, "failed");
+        // The quality-gate route's settlement, then the repair route's.
+        await billing.settleGenerationBillingAfterVerification({ chatId: CHAT, versionId: id, userId: USER, qualityGateVerdict: "rejected" });
+        await failedOutside(id, "rejected");
+        await failedOutside(id, "our_fault");
+        expect(await billing.recordQualityGateStop({ chatId: CHAT, versionId: id, verdict: "rejected" })).toBe(false);
+        expect(breakdown(id)).not.toHaveProperty("qualityGateStop");
+        // Every settlement keeps the closed order and its time.
+        expect(breakdown(id)).toMatchObject(recovered);
+      }
+      expect(state.billings.get("free")).toMatchObject({ status: "free_generation", free_generation_applied: true });
+      expect(state.billings.get("paid")).toMatchObject({ status: "charged", credits_charged: EXPECTED_CHARGE });
+      expect(await remaining()).toBe(2);
+      expect(refunds()).toEqual([]);
+      expect(user()).toMatchObject({ diamonds: 100 - EXPECTED_CHARGE });
+      expect(await billing.getQualityGateBuildBlock(USER)).toEqual({ blocked: false });
+      // A customer's save and a promotion leave a recovered order as it is.
+      await edit("paid");
+      await (fake.db as { transaction: (fn: (tx: OrderTx) => Promise<unknown>) => Promise<unknown> }).transaction(
+        (tx) => order.markQualityGateOrderApproved(tx, "paid", new Date()),
+      );
+      expect(breakdown("paid")).toMatchObject(recovered);
+      expect(order.readQualityGateOrder(breakdown("paid"))).toBe("recovered");
+    });
+
+    // N5 on #2230: the production paths name no account, so the settlement
+    // finds it through the chat's project.
+    const failedOutsideUnnamed = (versionId: string, verdict: "rejected" | "our_fault") =>
+      billing.settleFailedOrder({ chatId: CHAT, versionId, verdict, source: "test" });
+
+    it("hittar kontot via chattens projekt när vägen inte namnger något, och återbetalar en gång (N5)", async () => {
+      seedUser({ diamonds: 100 });
+      state.chatOwner = USER;
+      seedOrder("free");
+      seedOrder("paid", { free_generation_eligible: false });
+      await settle("free");
+      await settle("paid");
+      expect(await remaining()).toBe(2);
+      for (const id of ["free", "paid"]) {
+        gateRow(id, "failed");
+        await failedOutsideUnnamed(id, "rejected");
+        await failedOutsideUnnamed(id, "rejected");
+      }
+      expect(state.billings.get("free")).toMatchObject({ status: REJECTED, credits_charged: 0, free_generation_applied: false });
+      expect(state.billings.get("paid")).toMatchObject({ status: REJECTED, credits_charged: 0, user_id: USER });
+      expect(refunds()).toEqual([expect.objectContaining({ user_id: USER, amount: EXPECTED_CHARGE })]);
+      expect(user()).toMatchObject({ diamonds: 100 });
+      expect(await remaining()).toBe(3);
+    });
+
+    it("lämnar markören orörd när projektet saknar konto, och ikappkörningen återbetalar sedan en gång (N5)", async () => {
+      seedUser({ diamonds: 100 });
+      seedOrder("free");
+      seedOrder("paid", { free_generation_eligible: false });
+      await settle("free");
+      await settle("paid");
+      const errors = vi.spyOn(console, "error").mockImplementation(() => undefined);
+      for (const id of ["free", "paid"]) {
+        gateRow(id, "failed");
+        await failedOutsideUnnamed(id, "rejected");
+      }
+      expect(errors).toHaveBeenCalledWith(
+        "[generation-billing] No account for a settlement that gives back; marker left for the catch-up:",
+        expect.objectContaining({ versionId: "paid", creditsCharged: EXPECTED_CHARGE, desiredCredits: 0 }),
+      );
+      errors.mockRestore();
+      // The stop is recorded, nothing else moved: no charge dropped, no slot lost.
+      expect(state.billings.get("free")).toMatchObject({ status: "pending", free_generation_applied: true });
+      expect(state.billings.get("paid")).toMatchObject({ status: "pending", credits_charged: EXPECTED_CHARGE });
+      for (const id of ["free", "paid"]) expect(breakdown(id)).toMatchObject({ qualityGateOrder: "stopped", qualityGateStop: "rejected" });
+      expect(refunds()).toEqual([]);
+      expect(user()).toMatchObject({ diamonds: 100 - EXPECTED_CHARGE });
+
+      // The account's next build start settles both, once.
+      expect(await billing.settlePendingQualityGateStops(USER)).toBe(2);
+      expect(await billing.settlePendingQualityGateStops(USER)).toBe(0);
+      expect(state.billings.get("free")).toMatchObject({ status: REJECTED, free_generation_applied: false });
+      expect(state.billings.get("paid")).toMatchObject({ status: REJECTED, credits_charged: 0 });
+      expect(refunds()).toEqual([expect.objectContaining({ amount: EXPECTED_CHARGE })]);
+      expect(user()).toMatchObject({ diamonds: 100 });
+      expect(await remaining()).toBe(3);
+    });
+  });
+
+  // F07 steg 2 (R2): en betald reparation är en egen order (punkt C). Fälls
+  // den när versionens order inte längre kan stoppas, stoppas begäran själv:
+  // dess usage lämnar kundens debitering (punkt A), exakt en gång, och ett
+  // `rejected` räknas i spärren (punkt B).
+  describe("F07 steg 2 (R2): en betald reparation som fälls kostar 0", () => {
+    const repairFailed = (versionId: string, claimKey: string, options: { ordinaryPaid?: boolean; verdict?: "rejected" | "our_fault" } = {}) =>
+      billing.settleFailedOrder({
+        chatId: CHAT, versionId, userId: USER, verdict: options.verdict ?? "rejected", source: "test",
+        repairRequest: { claimKey, ...(options.ordinaryPaid && { ordinaryPaid: true }) },
+      });
+    const twoRowsCharge = calculateCustomerCharge({ providerCostMicroUsd: 2 * COST_MICRO_USD, ...PRICING }).credits;
+    /** A stopped version whose two free repairs are used and whose third, r3, was paid and charged. */
+    const paidRepairOnStoppedVersion = async (versionId = "v") => {
+      seedUser({ diamonds: 100 });
+      await stopped(versionId);
+      await book(versionId, "r1");
+      await book(versionId, "r2");
+      expect(await book(versionId, "r3", true)).toBe("paid");
+      for (const key of ["r1", "r2", "r3"]) repairUsage(versionId, key);
+      await settle(versionId);
+      expect(user()).toMatchObject({ diamonds: 100 - EXPECTED_CHARGE });
+    };
+
+    it("ger tillbaka den betalda reparationen på en stoppad version, en gång, och räknar den i spärren", async () => {
+      await paidRepairOnStoppedVersion();
+
+      await repairFailed("v", "r3");
+      await repairFailed("v", "r3");
+
+      expect(breakdown("v")).toMatchObject({
+        qualityGateOrder: "stopped",
+        qualityGateStop: "rejected",
+        qualityGateRepairStops: [{ claimKey: "r3", verdict: "rejected", stoppedAt: expect.any(String) }],
+      });
+      expect(state.billings.get("v")).toMatchObject({ status: REJECTED, credits_charged: 0 });
+      expect(refunds()).toEqual([expect.objectContaining({ amount: EXPECTED_CHARGE })]);
+      expect(user()).toMatchObject({ diamonds: 100 });
+      // Every later settlement keeps the stop and charges nothing back.
+      repairUsage("v", "late");
+      await settle("v");
+      expect(billing.readQualityGateRepairStops(breakdown("v"))).toHaveLength(1);
+      expect(user()).toMatchObject({ diamonds: 100 });
+      // The version's own stop and the repair's: two of three.
+      expect(await billing.getQualityGateBuildBlock(USER)).toEqual({ blocked: false });
+      await stopped("w");
+      expect(await billing.getQualityGateBuildBlock(USER)).toMatchObject({ blocked: true, rejections: 3 });
+    });
+
+    it("ger tillbaka vårt eget fel på en betald reparation utan att räkna det i spärren", async () => {
+      await paidRepairOnStoppedVersion();
+      await repairFailed("v", "r3", { verdict: "our_fault" });
+      expect(billing.readQualityGateRepairStops(breakdown("v"))).toEqual([expect.objectContaining({ verdict: "our_fault" })]);
+      expect(user()).toMatchObject({ diamonds: 100 });
+      await stopped("w");
+      expect(await billing.getQualityGateBuildBlock(USER)).toEqual({ blocked: false });
+    });
+
+    it("stoppar aldrig en gratis reparation, en begäran utan markörens nyckel eller en version som inte är fälld", async () => {
+      await paidRepairOnStoppedVersion();
+      await repairFailed("v", "r1");
+      await repairFailed("v", "unknown", { ordinaryPaid: true });
+      gateRow("v", "verifying");
+      await repairFailed("v", "r3");
+      expect(breakdown("v")).not.toHaveProperty("qualityGateRepairStops");
+      expect(refunds()).toEqual([]);
+      expect(user()).toMatchObject({ diamonds: 100 - EXPECTED_CHARGE });
+    });
+
+    it("ger tillbaka en vanlig betald reparation på en godkänd order bara när vägen säger att den var betald", async () => {
+      seedUser({ diamonds: 100 });
+      seedOrder("a", { free_generation_eligible: false, claim_keys: ["rep"], price_breakdown: { qualityGateOrder: "approved" } });
+      repairUsage("a", "rep");
+      await settle("a");
+      expect(state.billings.get("a")).toMatchObject({ credits_charged: twoRowsCharge });
+      gateRow("a", "failed");
+
+      // The chain's or the stream's verdict names no ordinary repair: the order is delivered.
+      await repairFailed("a", "rep");
+      expect(breakdown("a")).not.toHaveProperty("qualityGateRepairStops");
+      // The repair route's does: only the repair's own usage goes back.
+      await repairFailed("a", "rep", { ordinaryPaid: true });
+      await repairFailed("a", "rep", { ordinaryPaid: true });
+
+      expect(breakdown("a")).toMatchObject({ qualityGateOrder: "approved", qualityGateRepairStops: [expect.objectContaining({ claimKey: "rep" })] });
+      expect(breakdown("a")).not.toHaveProperty("qualityGateStop");
+      expect(state.billings.get("a")).toMatchObject({ credits_charged: EXPECTED_CHARGE, provider_cost_microusd: 2 * COST_MICRO_USD });
+      expect(refunds()).toEqual([expect.objectContaining({ amount: twoRowsCharge - EXPECTED_CHARGE })]);
+      expect(user()).toMatchObject({ diamonds: 100 - EXPECTED_CHARGE });
+    });
+
+    it("ger tillbaka en vanlig autofix på plats som strömmen noterat, utan att vägen behöver säga något", async () => {
+      seedUser({ diamonds: 100 });
+      seedOrder("a", { free_generation_eligible: false, claim_keys: ["base"], price_breakdown: { qualityGateOrder: "approved" } });
+      await expect(billing.noteOrdinaryRepairRequest({ versionId: "a", chatId: CHAT, claimKey: "fix" })).resolves.toBe(true);
+      await expect(billing.noteOrdinaryRepairRequest({ versionId: "a", chatId: CHAT, claimKey: "fix" })).resolves.toBe(true);
+      expect(breakdown("a")).toMatchObject({ qualityGateRepairRequests: ["fix"] });
+      repairUsage("a", "fix");
+      await settle("a");
+      // The settlement's rewrite of the breakdown keeps the note.
+      expect(billing.readQualityGateRepairRequests(breakdown("a"))).toEqual(["fix"]);
+      expect(state.billings.get("a")).toMatchObject({ credits_charged: twoRowsCharge });
+      gateRow("a", "failed");
+
+      // A key the stream never noted stays charged; the noted one is stopped once.
+      await repairFailed("a", "other");
+      expect(breakdown("a")).not.toHaveProperty("qualityGateRepairStops");
+      await Promise.all([repairFailed("a", "fix"), repairFailed("a", "fix")]);
+
+      expect(breakdown("a")).toMatchObject({
+        qualityGateOrder: "approved",
+        qualityGateRepairStops: [expect.objectContaining({ claimKey: "fix", verdict: "rejected" })],
+      });
+      expect(state.billings.get("a")).toMatchObject({ credits_charged: EXPECTED_CHARGE });
+      expect(refunds()).toEqual([expect.objectContaining({ amount: twoRowsCharge - EXPECTED_CHARGE })]);
+      expect(user()).toMatchObject({ diamonds: 100 - EXPECTED_CHARGE });
+    });
+
+    it("noterar aldrig en autofix på en version med undantag, en kampanjplats, en annan chatt eller utan markör", async () => {
+      seedUser({ diamonds: 100 });
+      await stopped("v");
+      seedOrder("c", { campaign_entitlement_id: "ent_1", campaign_phase: "continuation" });
+      seedOrder("o");
+      const note = (versionId: string, chatId = CHAT) =>
+        billing.noteOrdinaryRepairRequest({ versionId, chatId, claimKey: "fix" });
+      await expect(note("v")).resolves.toBe(false);
+      await expect(note("c")).resolves.toBe(false);
+      await expect(note("o", "another-chat")).resolves.toBe(false);
+      await expect(note("missing")).resolves.toBe(false);
+      await expect(billing.noteOrdinaryRepairRequest({ versionId: "o", chatId: CHAT, claimKey: "  " })).resolves.toBe(false);
+      for (const versionId of ["v", "c", "o"]) expect(breakdown(versionId)).not.toHaveProperty("qualityGateRepairRequests");
+    });
+
+    it("stoppar ingen reparation på en version som tog en gratisplats: den kostade inget", async () => {
+      seedUser({ diamonds: 100 });
+      seedOrder("f", { claim_keys: ["rep"], price_breakdown: { qualityGateOrder: "approved" } });
+      repairUsage("f", "rep");
+      await settle("f");
+      expect(state.billings.get("f")).toMatchObject({ free_generation_applied: true, credits_charged: 0 });
+      gateRow("f", "failed");
+      await repairFailed("f", "rep", { ordinaryPaid: true });
+      expect(breakdown("f")).not.toHaveProperty("qualityGateRepairStops");
+      expect(await billing.getQualityGateBuildBlock(USER)).toEqual({ blocked: false });
+    });
+
+    it("öppnas av admin som andra stopp, och en ny betald reparation räknas igen", async () => {
+      await paidRepairOnStoppedVersion();
+      await repairFailed("v", "r3");
+      await stopped("w");
+      expect(await billing.getQualityGateBuildBlock(USER)).toMatchObject({ blocked: true, rejections: 3 });
+
+      expect(await billing.reopenQualityGateBuildBlock({ userId: USER, actorId: "admin-1" })).toEqual({ released: 3 });
+      expect(await billing.getQualityGateBuildBlock(USER)).toEqual({ blocked: false });
+      expect(breakdown("v")).toMatchObject({
+        qualityGateBlockReleasedAt: expect.any(String),
+        qualityGateRepairStopsReleasedAt: expect.any(String),
+      });
+
+      await new Promise((resolve) => setTimeout(resolve, 2));
+      expect(await book("v", "r4", true)).toBe("paid");
+      repairUsage("v", "r4");
+      await settle("v");
+      await repairFailed("v", "r4");
+      await stopped("x");
+      await stopped("y");
+      expect(await billing.getQualityGateBuildBlock(USER)).toMatchObject({ blocked: true, rejections: 3 });
+      expect(user()).toMatchObject({ diamonds: 100 });
+    });
+
+    it("lämnar stoppet till ikappkörningen när avräkningen faller, som återbetalar en gång", async () => {
+      await paidRepairOnStoppedVersion();
+      const errors = vi.spyOn(console, "error").mockImplementation(() => undefined);
+      state.failSettlementLocks = 10;
+      await repairFailed("v", "r3");
+      state.failSettlementLocks = 0;
+      errors.mockRestore();
+      expect(state.billings.get("v")).toMatchObject({ status: "pending", credits_charged: EXPECTED_CHARGE });
+      expect(billing.readQualityGateRepairStops(breakdown("v"))).toHaveLength(1);
+
+      expect(await billing.settlePendingQualityGateStops(USER)).toBe(1);
+      expect(await billing.settlePendingQualityGateStops(USER)).toBe(0);
+      expect(refunds()).toEqual([expect.objectContaining({ amount: EXPECTED_CHARGE })]);
+      expect(user()).toMatchObject({ diamonds: 100 });
+    });
+
+    it("ger varje samtidig begäran om samma stopp en enda återbetalning", async () => {
+      await paidRepairOnStoppedVersion();
+      await Promise.all([repairFailed("v", "r3"), repairFailed("v", "r3"), repairFailed("v", "r3")]);
+      expect(billing.readQualityGateRepairStops(breakdown("v"))).toHaveLength(1);
+      expect(refunds()).toEqual([expect.objectContaining({ amount: EXPECTED_CHARGE })]);
+      expect(user()).toMatchObject({ diamonds: 100 });
+    });
+  });
+
+  // R3: the catch-up's «never throws» covers its own read too.
+  it("låter ikappkörningen svara 0 utan att kasta när kontots utslag inte går att läsa (R3)", async () => {
+    const errors = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const down = vi.spyOn(fake.db as { select: () => unknown }, "select").mockImplementation(() => {
+      throw new Error("connection terminated unexpectedly");
+    });
+    await expect(billing.settlePendingQualityGateStops(USER)).resolves.toBe(0);
+    down.mockRestore();
+    expect(errors).toHaveBeenCalledWith(
+      "[generation-billing] Unsettled quality-gate stops unreadable:",
+      "connection terminated unexpectedly",
+    );
+    errors.mockRestore();
   });
 });
