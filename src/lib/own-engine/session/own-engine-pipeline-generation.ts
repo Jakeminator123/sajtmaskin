@@ -43,6 +43,8 @@ export type OwnEnginePipelineAndGenerationInput = {
   generationInput: GenerationFinalizeInput & Pick<Partial<GenerationInputPackage>, "uiRecipes" | "sources" | "uiRecipeDiscovery">;
   urlMap: Record<string, string>;
   commitCredits: () => Promise<void>;
+  /** See `GenerationStreamParams.onOurFault`. */
+  onOurFault?: () => void;
   onGenerationStarted?: () => void;
   onConfirmedNoArtifact?: () => Promise<void>;
   onCompleted?: (versionId?: string) => Promise<void>;
@@ -136,6 +138,7 @@ export function createOwnEnginePipelineAndGenerationStream(
       resolvedScaffold: input.generationInput.resolvedScaffold,
       urlMap: input.urlMap,
       commitCredits: input.commitCredits,
+      onOurFault: input.onOurFault,
       previousFiles: input.previousFiles,
       previousVersionId: input.previousVersionId,
       previousFilesRevision: input.previousFilesRevision,

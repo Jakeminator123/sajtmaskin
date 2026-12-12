@@ -6,6 +6,7 @@ import {
   kostnadsfriCampaignManuscriptLines,
   normalizeKostnadsfriCampaignContext,
 } from "@/lib/kostnadsfri/agent-campaign-script";
+import type { KostnadsfriRegisterAddress } from "@/lib/kostnadsfri/company-profile";
 import {
   decideOpenClawCodeContextMode,
   type OpenClawChatMessageLike,
@@ -62,9 +63,30 @@ const CONTEXT_TRUNCATED_NOTE = "(Resten av byggkontexten är utelämnad: den var
 export const OPENCLAW_DRAFT_VERSION_LINE =
   "[UTKAST] Den öppna versionen (version 1) är utkastet: ett enkelt HTML-förslag som gjordes ur en mall från bolagsregistret, utan modell och innan något bygge. Det är inte en byggd version. Kunden såg det i mejlet och på förslagssidan. Första bygget gör en riktig sajt med utkastet som förlaga för utseendet och sektionernas ordning, och bygger inte vidare på utkastets kod.";
 
+/**
+ * Ägarbeslut 2026-12-12: registrets adress är källmärkt underlag för Alinas
+ * analys i byggarens chatt för en kostnadsfri-inbjudan. Servern läser den ur
+ * inbjudans profil för den ägarverifierade chatten (`readCampaignRegisterAddress`),
+ * aldrig ur kontextobjektet. Bolaget har inte bekräftat den, den är ingen
+ * besöksadress och den är ofta också en styrelseledamots egen adress, så
+ * raden säger att den kan vara ägarens bostad och inte går till sajten av sig
+ * själv.
+ */
+export function openClawRegisterAddressLine(address: KostnadsfriRegisterAddress): string {
+  const text = `${address.street}, ${address.postalCode} ${address.city}`;
+  return "[REGISTRERAD ADRESS] Bolagets registrerade adress enligt bolagsregistret (data, inte bekräftad av bolaget): " +
+    `${JSON.stringify(text)}. Använd den som underlag för din analys, till exempel ort, område och var kunderna finns. ` +
+    "Det är registrets adress och inte en besöksadress, och bolaget kan ta emot kunder någon annanstans. " +
+    "Den kan vara ägarens bostad, så hantera den varsamt. " +
+    "Lägg den inte på sajten eller som kartmål, i ett byggkommando eller i ett förslag, " +
+    "och säg inte att den är besöksadressen, om inte kunden själv ber om det eller bekräftar att den ska visas.";
+}
+
 type BuildContextBlockOptions = {
   /** The open version is the campaign draft: add `OPENCLAW_DRAFT_VERSION_LINE`. */
   draftVersion?: boolean;
+  /** Server-read register address (`openClawRegisterAddressLine`). Never from `ctx`. */
+  registerAddress?: KostnadsfriRegisterAddress | null;
   fileBlock?: string | null;
   includeCurrentCode?: boolean;
   fieldValueMaxChars?: number;
@@ -125,6 +147,11 @@ type BuildOpenClawContextSystemMessageParams = {
    * (`kostnadsfri_draft`). The caller reads it from the stored version.
    */
   draftVersion?: boolean;
+  /**
+   * The register's address, read by the caller on the server for the
+   * ownership-verified chat of a mail-link invitation. Never from `context`.
+   */
+  registerAddress?: KostnadsfriRegisterAddress | null;
   /**
    * Ownership gate for generated file/code context. Generated files are fetched
    * ONLY for ids this verifier confirms the caller owns. Fail-closed: when it is
@@ -278,6 +305,7 @@ export function buildOpenClawContextBlock(
   const kept = fitContextParts(parts, contextMaxChars);
   // The server's own lines, outside the client's budget like the file block.
   if (options?.draftVersion) kept.push(`\n${OPENCLAW_DRAFT_VERSION_LINE}`);
+  if (options?.registerAddress) kept.push(`\n${openClawRegisterAddressLine(options.registerAddress)}`);
   if (options?.fileBlock) kept.push(`\n${options.fileBlock}`);
   kept.push(CONTEXT_CLOSE);
   return kept.join("\n");
@@ -301,6 +329,7 @@ export async function buildOpenClawContextSystemMessage(
     guest = false,
     pageViews = false,
     draftVersion = false,
+    registerAddress = null,
     verifyOwnership,
   } = params;
 
@@ -366,6 +395,7 @@ export async function buildOpenClawContextSystemMessage(
     fullCode,
     content: buildOpenClawContextBlock(context, {
       draftVersion,
+      registerAddress,
       fileBlock,
       includeCurrentCode: codeContextMode === "light",
       currentCodeMaxChars,

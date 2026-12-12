@@ -7,6 +7,8 @@ import type { BuildSpec } from "@/lib/gen/build-spec";
 import type { VersionPostchecksInput } from "@/lib/gen/verify/server-verify/verify-run";
 import type { VersionPreviewReceipt } from "@/lib/gen/preview/ensure-version-preview";
 import { buildTurnSummaryReceipt, composePersistedAssistantContent } from "@/lib/gen/stream/turn-summary";
+import { warnLog } from "@/lib/utils/debug";
+import type { GenerationChargeHooks } from "@/lib/api/engine/chats/credits-handler";
 const emitBusEvent = vi.hoisted(() => vi.fn());
 vi.mock("@/lib/logging/event-bus", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/lib/logging/event-bus")>();
@@ -222,14 +224,20 @@ describe("runOwnEngineStreamPostFinalize (stream recovery)", () => {
     { label: "ordinary generation", blocked: false, recovered: false, ourFault: false, eligible: true, waived: false },
     { label: "preview blocker", blocked: true, recovered: false, ourFault: false, eligible: false, waived: false },
     { label: "stream recovery", blocked: false, recovered: true, ourFault: false, eligible: false, waived: false },
-    // Ägarbeslut 2026-12-12: only a recovered version carries the waiver.
+    // Ägarbeslut 2026-12-12: the stream decides the waiver; post-finalize
+    // forwards it for a recovered version and for a version saved after the
+    // provider's stream stopped early, and leaves campaign eligibility alone.
     { label: "stream recovery after our fault", blocked: false, recovered: true, ourFault: true, eligible: false, waived: true },
-    { label: "a normal done with a stray fault flag", blocked: false, recovered: false, ourFault: true, eligible: true, waived: false },
+    { label: "a done after an interrupted provider stream", blocked: false, recovered: false, ourFault: true, eligible: true, waived: true },
+    { label: "a blocked done after an interrupted provider stream", blocked: true, recovered: false, ourFault: true, eligible: false, waived: true },
   ])("establishes durable billing before emitting done for $label", async ({ blocked, recovered, ourFault, eligible, waived }) => {
+    vi.mocked(warnLog).mockClear();
     const onDoneEmitted = vi.fn();
-    const commitCredits = vi.fn(async () => {
+    const commitCredits = vi.fn(async (_target?: unknown, hooks?: GenerationChargeHooks) => {
       expect(formatSSEEventMock.mock.calls.some(([event]) => event === "done")).toBe(false);
       expect(onDoneEmitted).not.toHaveBeenCalled();
+      // The charge wrote a fresh marker with the waiver.
+      hooks?.onStreamInterruptionWaiver?.(true);
     });
 
     await runOwnEngineStreamPostFinalize({
@@ -254,10 +262,54 @@ describe("runOwnEngineStreamPostFinalize (stream recovery)", () => {
         campaignGenerationEligible: eligible,
         ...(waived && { interruptedByOurFault: true }),
       },
-      { onSettlementNotice: expect.any(Function) },
+      {
+        onSettlementNotice: expect.any(Function),
+        ...(waived && { onStreamInterruptionWaiver: expect.any(Function) }),
+      },
     );
     expect(formatSSEEventMock.mock.calls.some(([event]) => event === "done")).toBe(true);
     expect(onDoneEmitted).toHaveBeenCalledTimes(1);
+    // The waiver does not check completeness; one line per waived version
+    // tells its kind, so the share of each can be measured.
+    const waiverLines = vi.mocked(warnLog).mock.calls.filter(([, message]) => message === "Version waived after our fault");
+    expect(waiverLines).toEqual(waived
+      ? [["engine", "Version waived after our fault", {
+          chatId: "chat_1",
+          versionId: "ver_1",
+          waiver: recovered ? "recovered_partial" : "saved_after_incomplete_stream",
+          previewBlocked: blocked,
+          repairOfExistingVersion: false,
+        }]]
+      : []);
+  });
+
+  // Granskningsfynd på #2201: a repair in place of a version that already has
+  // a marker, and a campaign marker, get no waiver, so they get no line.
+  it.each([
+    { label: "a repair in place of a version with a marker", repairPassIndex: 1 },
+    { label: "a campaign marker", repairPassIndex: 0 },
+  ])("writes no waiver line when the charge wrote no waiver: $label", async ({ repairPassIndex }) => {
+    vi.mocked(warnLog).mockClear();
+    const commitCredits = vi.fn(async (_target?: unknown, hooks?: GenerationChargeHooks) => {
+      hooks?.onStreamInterruptionWaiver?.(false);
+    });
+
+    await runOwnEngineStreamPostFinalize({
+      sse: { enc: new TextEncoder(), safeEnqueue: () => {} },
+      chatId: "chat_1",
+      finalized: finalized as never,
+      accumulatedContent: "prefix",
+      toolSignaledProviders: new Set(),
+      engineStartedAt: Date.now(),
+      requestDeadlineEpochMs: 1_700_000_900_000,
+      commitCredits,
+      buildSpec: billingOrderBuildSpec,
+      interruptedByOurFault: true,
+      repairPassIndex,
+    });
+
+    expect(commitCredits).toHaveBeenCalledOnce();
+    expect(vi.mocked(warnLog).mock.calls.filter(([, message]) => message === "Version waived after our fault")).toEqual([]);
   });
 
   it("H03: carries the settlement's balance notice on done, and omits it when there is none", async () => {

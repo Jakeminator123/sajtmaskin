@@ -17,6 +17,7 @@
  * wizarden — därför är listan en allowlist och personnummer dessutom
  * hårdspärrade av `findPersonalIdentityViolations`.
  */
+import { addressSchema, type BusinessAddress } from "@/lib/projects/business-facts-schema";
 
 export interface KostnadsfriCompanyProfile {
   /** Organisationsnummer, `NNNNNN-NNNN`. Vanligt i svensk sidfot. */
@@ -28,9 +29,15 @@ export interface KostnadsfriCompanyProfile {
   /** Postnummer, t.ex. "164 40". */
   postalCode?: string;
   /**
-   * Bolagets registrerade gatuadress. Ofta en c/o-adress hos revisor eller
-   * annat bolag. Lagras men förifylls inte som besöksadress — bekräftelse
-   * senare, inte auto-publicera.
+   * Bolagets registrerade gatuadress, ofta en c/o-adress hos revisor eller
+   * annat bolag. Av dem som `registerAddressForAnalysis` godtar är mellan
+   * ungefär hälften och sju av tio också en styrelseledamots egen adress
+   * (mätt på lokala leads 2026-12-12); filtret tar bara bort former det känner
+   * igen (c/o, box, lägenhet, våning) och gator där delen före första kommat
+   * saknar siffra, vilket också fäller «Storgatan, 12». Ägarbeslut 2026-12-12:
+   * den får läsas som källmärkt underlag för Alinas analys. Den förifylls inte
+   * som besöksadress och når ingen sajt av sig själv; om Alina skriver ut den
+   * styrs av regeln i hennes kontext, inte av en spärr i koden.
    */
   streetAddress?: string;
   /**
@@ -375,6 +382,82 @@ export function extractKostnadsfriCompanyProfile(
 ): KostnadsfriCompanyProfile | null {
   if (!extraData) return null;
   return normalizeKostnadsfriCompanyProfile(extraData.profile);
+}
+
+/** Registrets adress i formen `addressSchema` lagrar: gata, `NNN NN`, ort. */
+export type KostnadsfriRegisterAddress = BusinessAddress;
+
+/**
+ * Formerna nedan prövas mot NFKC-formen, så att helbreddsformer («ＬＧＨ») och
+ * «℅» känns igen. Svaret och teckenkontrollerna använder NFC-formen.
+ *
+ * c/o: «c/o», «C/O», «c / o», «c.o», «c:o», «℅», «care of» och ett fristående
+ * «co» («co Andersson», «co. Berg», «Storgatan 1, co Andersson»).
+ */
+const CARE_OF_RE = /(?<!\p{L})c\s*[/\\.:]\s*o(?!\p{L})|℅|(?<!\p{L})care\s+of(?!\p{L})|(?<!\p{L})co(?:[.:]|\s)/iu;
+/** «Box 123», «Postbox 5», «Postfack», «Postlåda», «PL 123»; inte «Boxholm» eller «Boxvägen». */
+const POST_BOX_RE = /(?<!\p{L})(?:(?:post)?box|postfack|postlåda|pl)(?!\p{L})/iu;
+/** «lgh 1102», «Lgh.1001», «lght», «lgnh», «lägh», «lägenhet», «lägenhetsnr». */
+const APARTMENT_RE = /(?<!\p{L})(?:lgh|lght|lgnh|lägh|lägenh\p{L}*)(?!\p{L})/iu;
+/**
+ * Lantmäteriets lägenhetsnummer utan «lgh»: fyra siffror (våning och lägenhet)
+ * efter gatunumret, med komma, bindestreck eller mellanslag: «Gata 12, 1102»,
+ * «Gata 12 A 1102», «Gata 12 - 1102». Ett intervall som «Gata 4-6» står kvar.
+ */
+const TRAILING_APARTMENT_RE = /\d\s*\p{L}?\s*(?:[,\-–]\s*|\s+)\d{4}(?!\d)/u;
+/** Våning i ett flerbostadshus kan vara ett hem: «2 tr», «tr 2», «vån 3», «våning 3». */
+const FLOOR_RE = /(?<!\p{L})(?:tr|trp|trappa|trappor|vån|våning|vaning)(?!\p{L})/iu;
+/** Gatan: bokstäver, gatunummer och vanliga skiljetecken i en adress. */
+const STREET_CHARS_RE = /^(?=.*\p{L})(?=.*\d)[\p{L}\d .,'’:&()\-–]+$/u;
+/** Orten: bokstäver, mellanslag och bindestreck. */
+const CITY_CHARS_RE = /^\p{L}[\p{L} .'’\-–]*$/u;
+/**
+ * Snävare än `addressSchema` (120/80): profilen klipper långa värden vid 160
+ * och 80 tecken, och ett klippt värde ska inte se ut som en hel adress.
+ */
+const STREET_MAX_CHARS = 80;
+const CITY_MAX_CHARS = 40;
+
+/**
+ * Registrets adress som underlag för Alinas analys (ägarbeslut 2026-12-12:
+ * «Adress får läsas av från leads-källan - absolut»), eller `null`.
+ *
+ * Bara en hel, välformad adress: gata med nummer, postnummer och ort,
+ * validerade med `addressSchema`. Ingen adress för c/o, box, lägenhetsnummer,
+ * våning eller ett namn före första kommat, så långt formerna går att känna
+ * igen: en mätning i produktionen 2026-12-10 gav 29 % c/o och 5 %
+ * lägenhetsnummer. Filtret känner igen former, inte hem: mellan ungefär
+ * hälften och sju av tio av de godkända adresserna är också en
+ * styrelseledamots egen adress (mätt på lokala leads 2026-12-12). Därför är
+ * den bara underlag för analys: den förifylls inte, är ingen besöksadress och
+ * når ingen sajt av sig själv; om Alina skriver ut den styrs av regeln i
+ * hennes kontext, inte av en spärr i koden.
+ */
+export function registerAddressForAnalysis(
+  profile: KostnadsfriCompanyProfile | null | undefined,
+): KostnadsfriRegisterAddress | null {
+  if (!profile?.streetAddress || !profile.postalCode || !profile.city) return null;
+  // NFC först: «å» i NFD (a + ring) är ingen `\p{L}` och fälldes förut.
+  const parsed = addressSchema.safeParse({
+    street: profile.streetAddress.normalize("NFC"),
+    postalCode: profile.postalCode,
+    city: profile.city.normalize("NFC"),
+  });
+  if (!parsed.success) return null;
+  const { street, postalCode, city } = parsed.data;
+  if (street.length > STREET_MAX_CHARS || city.length > CITY_MAX_CHARS) return null;
+  const whole = `${street} ${city}`;
+  const probe = whole.normalize("NFKC");
+  if ([CARE_OF_RE, POST_BOX_RE, APARTMENT_RE, FLOOR_RE].some((pattern) => pattern.test(probe))) return null;
+  const streetProbe = street.normalize("NFKC");
+  if (TRAILING_APARTMENT_RE.test(streetProbe)) return null;
+  // c/o utan markör: «Anna Andersson, Gata 9» eller «Firma AB, Gata 9». En del
+  // före första kommat utan siffra är oftast ett namn, inte gatan. Regeln fäller
+  // också «Storgatan, 12», vilket är åt det ofarliga hållet.
+  if (streetProbe.includes(",") && !/\d/.test(streetProbe.split(",")[0]!)) return null;
+  if (!STREET_CHARS_RE.test(street) || !CITY_CHARS_RE.test(city) || postalCode.startsWith("0")) return null;
+  if (textHasPersonalIdentityForm(whole)) return null;
+  return { street, postalCode, city };
 }
 
 /**

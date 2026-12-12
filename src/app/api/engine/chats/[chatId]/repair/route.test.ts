@@ -23,6 +23,8 @@ const createEngineVersionErrorLogs = vi.hoisted(() => vi.fn());
 const getGenerationBillingMarkerPolicy = vi.hoisted(() => vi.fn());
 const establishGenerationBilling = vi.hoisted(() => vi.fn());
 const appendGenerationBillingClaimKey = vi.hoisted(() => vi.fn());
+const bookStreamInterruptionRepair = vi.hoisted(() => vi.fn());
+const releaseStreamInterruptionRepair = vi.hoisted(() => vi.fn());
 const prepareCredits = vi.hoisted(() => vi.fn());
 const runRepairLoop = vi.hoisted(() => vi.fn());
 const shouldPromoteAfterRepair = vi.hoisted(() => vi.fn());
@@ -65,6 +67,8 @@ vi.mock("@/lib/db/services/generation-billing", async (importOriginal) => {
     getGenerationBillingMarkerPolicy,
     establishGenerationBilling,
     appendGenerationBillingClaimKey,
+    bookStreamInterruptionRepair,
+    releaseStreamInterruptionRepair,
   };
 });
 vi.mock("@/lib/credits/server", () => ({ prepareCredits }));
@@ -145,8 +149,22 @@ vi.mock("next/server", async (importOriginal) => {
 vi.mock("@/lib/gen/verify/server-verify", () => ({ triggerServerVerification }));
 
 import { type CreditAction, getCreditStartRequirement } from "@/lib/credits/pricing";
+import {
+  STREAM_INTERRUPTION_REPAIR_CAP_SV,
+  STREAM_INTERRUPTION_REPAIR_OFFER_SV,
+} from "@/lib/db/services/generation-billing";
 import { resolvePhaseModel } from "@/lib/models/phase-routing";
 import { POST } from "./route";
+
+/** The marker of a version waived after our fault (ägarbeslut 2026-12-12). */
+const WAIVED_MARKER = {
+  freeGenerationEligible: false,
+  freeGenerationApplied: false,
+  campaignFreeApplied: false,
+  campaignEntitlementId: null,
+  campaignPhase: null,
+  streamInterruptionWaived: true,
+};
 
 function req(body: unknown) {
   return new Request("http://localhost/api/engine/chats/chat-1/repair", {
@@ -168,6 +186,8 @@ beforeEach(() => {
   });
   establishGenerationBilling.mockReset().mockResolvedValue(undefined);
   appendGenerationBillingClaimKey.mockReset().mockResolvedValue(undefined);
+  bookStreamInterruptionRepair.mockReset().mockResolvedValue("free");
+  releaseStreamInterruptionRepair.mockReset().mockResolvedValue(undefined);
   prepareCredits.mockReset().mockResolvedValue({
     ok: true,
     user: { id: "user-1" },
@@ -658,6 +678,173 @@ describe("POST repair — lease before snapshot (Codex P2)", () => {
     expect(appendGenerationBillingClaimKey).not.toHaveBeenCalled();
     expect(acquireVersionLease).not.toHaveBeenCalled();
   });
+
+  // Ägarbeslut 2026-12-12 («Ska gratis reparationer på en version med undantag
+  // ha ett tak?» «ja 2»): two free repairs, then ordinary paid ones that the
+  // caller must agree to before anything runs (samordnarens beslut).
+  describe("on a version waived after our fault", () => {
+    const post = (body: Record<string, unknown> = {}) =>
+      POST(req({ versionId: "ver-1", repairContext: {}, ...body }), { params: Promise.resolve({ chatId: "chat-1" }) });
+    const bookedClaimKey = () =>
+      (bookStreamInterruptionRepair.mock.calls[0]?.[0] as { claimKey: string }).claimKey;
+
+    beforeEach(() => {
+      getGenerationBillingMarkerPolicy.mockResolvedValue(WAIVED_MARKER);
+      getVersionFilesSnapshot.mockResolvedValue({ files: [], filesJson: "[]" });
+    });
+
+    it("books one of the two free repairs instead of the credit gate, and gives it back when the version has no files", async () => {
+      const res = await post();
+
+      expect(res.status).toBe(404);
+      expect(bookStreamInterruptionRepair).toHaveBeenCalledOnce();
+      expect(bookStreamInterruptionRepair).toHaveBeenCalledWith({
+        versionId: "ver-1", chatId: "chat-1", claimKey: expect.any(String), acceptPaid: false,
+      });
+      expect(prepareCredits).not.toHaveBeenCalled();
+      expect(appendGenerationBillingClaimKey).not.toHaveBeenCalled();
+      expect(establishGenerationBilling).not.toHaveBeenCalled();
+      expect(bookStreamInterruptionRepair.mock.invocationCallOrder[0]).toBeLessThan(
+        acquireVersionLease.mock.invocationCallOrder[0],
+      );
+      // No files: the repair never ran, so the free repair goes back.
+      expect(releaseStreamInterruptionRepair).toHaveBeenCalledWith({ versionId: "ver-1", claimKey: bookedClaimKey() });
+    });
+
+    it("refuses the third repair before any work until the caller agrees to pay", async () => {
+      bookStreamInterruptionRepair.mockResolvedValueOnce("cap_reached");
+
+      const res = await post();
+
+      expect(res.status).toBe(409);
+      expect(await res.json()).toEqual({
+        error: STREAM_INTERRUPTION_REPAIR_OFFER_SV,
+        code: "repair_cap_reached",
+        reason: "repair_cap_reached",
+        notice: STREAM_INTERRUPTION_REPAIR_CAP_SV,
+        paidRepairOffer: true,
+      });
+      expect(bookStreamInterruptionRepair).toHaveBeenCalledOnce();
+      expect(prepareCredits).not.toHaveBeenCalled();
+      expect(acquireVersionLease).not.toHaveBeenCalled();
+      expect(releaseStreamInterruptionRepair).not.toHaveBeenCalled();
+    });
+
+    it("runs a paid repair the caller agreed to: one booking answers paid, then the credit gate", async () => {
+      bookStreamInterruptionRepair.mockResolvedValueOnce("paid");
+
+      const res = await post({ acceptPaidRepair: true });
+
+      expect(res.status).toBe(404);
+      expect(bookStreamInterruptionRepair).toHaveBeenCalledOnce();
+      expect(bookStreamInterruptionRepair).toHaveBeenCalledWith({
+        versionId: "ver-1", chatId: "chat-1", claimKey: expect.any(String), acceptPaid: true,
+      });
+      expect(prepareCredits).toHaveBeenCalledWith(
+        expect.any(Request),
+        "prompt.refine",
+        expect.any(Object),
+        { allowFreeGeneration: false },
+      );
+      expect(bookStreamInterruptionRepair.mock.invocationCallOrder[0]).toBeLessThan(
+        prepareCredits.mock.invocationCallOrder[0],
+      );
+      expect(prepareCredits.mock.invocationCallOrder[0]).toBeLessThan(
+        acquireVersionLease.mock.invocationCallOrder[0],
+      );
+      expect(appendGenerationBillingClaimKey).not.toHaveBeenCalled();
+      // An ordinary repair: the paid booking is never given back for a missing file set.
+      expect(releaseStreamInterruptionRepair).not.toHaveBeenCalled();
+    });
+
+    it("uses a free repair when the one booking finds a free slot, even with the caller's yes", async () => {
+      const res = await post({ acceptPaidRepair: true });
+
+      expect(res.status).toBe(404);
+      expect(bookStreamInterruptionRepair).toHaveBeenCalledWith(expect.objectContaining({ acceptPaid: true }));
+      expect(prepareCredits).not.toHaveBeenCalled();
+    });
+
+    it("says why when the paid repair lacks credits, gives the booking back and starts nothing", async () => {
+      bookStreamInterruptionRepair.mockResolvedValueOnce("paid");
+      prepareCredits.mockResolvedValue({
+        ok: false,
+        response: new Response(JSON.stringify({ error: "Du har för få credits.", insufficientCredits: true, required: 5 }), {
+          status: 402,
+          headers: { "Content-Type": "application/json" },
+        }),
+      });
+
+      const res = await post({ acceptPaidRepair: true });
+      const body = await res.json();
+
+      expect(res.status).toBe(402);
+      expect(body).toMatchObject({
+        error: `${STREAM_INTERRUPTION_REPAIR_CAP_SV} Du har för få credits.`,
+        notice: STREAM_INTERRUPTION_REPAIR_CAP_SV,
+        insufficientCredits: true,
+        required: 5,
+      });
+      expect(bookStreamInterruptionRepair).toHaveBeenCalledOnce();
+      expect(releaseStreamInterruptionRepair).toHaveBeenCalledWith({
+        versionId: "ver-1", claimKey: bookedClaimKey(), includePaid: true,
+      });
+      expect(acquireVersionLease).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      ["another job holds the version", () => acquireVersionLease.mockResolvedValue(null), 409],
+      ["the lease cannot be read", () => acquireVersionLease.mockRejectedValue(new Error("db down")), 503],
+    ])("gives the free repair back when %s", async (_label, arrange, status) => {
+      arrange();
+
+      const res = await post();
+
+      expect(res.status).toBe(status);
+      expect(releaseStreamInterruptionRepair).toHaveBeenCalledWith({ versionId: "ver-1", claimKey: bookedClaimKey() });
+    });
+
+    it("keeps a paid repair booked when another job holds the version", async () => {
+      bookStreamInterruptionRepair.mockResolvedValueOnce("paid");
+      acquireVersionLease.mockResolvedValue(null);
+
+      expect((await post({ acceptPaidRepair: true })).status).toBe(409);
+      expect(releaseStreamInterruptionRepair).not.toHaveBeenCalled();
+    });
+
+    it("books nothing while the version is not ready for a repair", async () => {
+      getEngineVersionForChatByIdForRequest.mockResolvedValue({
+        chat: { id: "chat-1", model: "pro" },
+        version: { id: "ver-1", verification_state: "passed" },
+      });
+
+      const res = await post();
+
+      expect(res.status).toBe(409);
+      expect(await res.json()).toMatchObject({ code: "generation_not_finalized" });
+      expect(bookStreamInterruptionRepair).not.toHaveBeenCalled();
+    });
+
+    it("refuses untracked work when the booking cannot be written", async () => {
+      bookStreamInterruptionRepair.mockRejectedValueOnce(new Error("db down"));
+
+      const res = await post();
+
+      expect(res.status).toBe(503);
+      expect(await res.json()).toMatchObject({ code: "billing_preflight_unavailable" });
+      expect(acquireVersionLease).not.toHaveBeenCalled();
+    });
+
+    it("leaves other free markers on their old path without a booking", async () => {
+      getGenerationBillingMarkerPolicy.mockResolvedValue({ ...WAIVED_MARKER, streamInterruptionWaived: false,
+        freeGenerationEligible: true, freeGenerationApplied: true });
+
+      await post();
+
+      expect(bookStreamInterruptionRepair).not.toHaveBeenCalled();
+      expect(appendGenerationBillingClaimKey).toHaveBeenCalledOnce();
+    });
+  });
 });
 
 describe("POST repair — stale-base no-op must not fail the user's newer edit (#260 P2)", () => {
@@ -753,6 +940,32 @@ describe("POST repair — stale-base no-op must not fail the user's newer edit (
     expect(triggerServerVerification).toHaveBeenCalledWith(
       expect.objectContaining({ chatId: "chat-1", versionId: "ver-1" }),
     );
+  });
+
+  // Ägarbeslut 2026-12-12: the customer learns why a repair past the two free
+  // ones on a waived version costs credits.
+  it.each([
+    ["past the free ones, with the caller's yes", "paid", true, STREAM_INTERRUPTION_REPAIR_CAP_SV],
+    ["within the free ones", "free", false, undefined],
+  ])("answers a repair on a waived version %s with the right notice", async (_label, booking, acceptPaidRepair, notice) => {
+    getGenerationBillingMarkerPolicy.mockResolvedValue(WAIVED_MARKER);
+    getEngineVersionForChatByIdForRequest.mockResolvedValue({
+      chat: { id: "chat-1" },
+      version: { id: "ver-1", verification_state: "failed" },
+    });
+    bookStreamInterruptionRepair.mockResolvedValueOnce(booking);
+
+    const res = await POST(req({
+      versionId: "ver-1",
+      repairContext: { qualityGate: [{ check: "typecheck", exitCode: 1, output: "boom" }] },
+      acceptPaidRepair,
+    }), { params: Promise.resolve({ chatId: "chat-1" }) });
+    const body = await res.json();
+
+    expect(res.status).toBe(200);
+    expect(body.status).toBe("superseded");
+    expect(body.notice).toBe(notice);
+    expect(prepareCredits).toHaveBeenCalledTimes(notice ? 1 : 0);
   });
 
   it.each([
@@ -1661,5 +1874,119 @@ describe("POST repair — stillMissing protected path must not persist (SM-034)"
       expect.stringContaining("app/api/placeholder/route.ts"),
       "run-1",
     );
+  });
+});
+
+// Ägarbeslut 2026-12-12 («ja 2»): a free repair on a waived version goes back
+// when the repair delivered nothing, also after the lease was taken. A repair
+// that ran and finished keeps its slot, and a paid one is charged as usual.
+describe("POST repair — gives a free repair back when it delivered nothing", () => {
+  type LoopOptions = {
+    onAttemptPromotion: (
+      content: string,
+      method: "deterministic" | "llm",
+    ) => Promise<{ promoted: boolean; payload: { newVersionId: string | null } }>;
+    onNoContext?: () => Promise<void> | void;
+  };
+  const loopResult = (overrides: Record<string, unknown> = {}) => ({
+    promoted: false,
+    remainingErrors: 0,
+    llmPasses: 1,
+    method: "llm",
+    payload: { newVersionId: null },
+    earlyStopReason: null,
+    improvedSyntax: false,
+    noContext: false,
+    errorManifest: null,
+    ...overrides,
+  });
+  const post = (body: Record<string, unknown> = {}) => POST(req({
+    versionId: "ver-1",
+    repairContext: { qualityGate: [{ check: "typecheck", exitCode: 1, output: "boom" }] },
+    ...body,
+  }), { params: Promise.resolve({ chatId: "chat-1" }) });
+  const bookedClaimKey = () =>
+    (bookStreamInterruptionRepair.mock.calls[0]?.[0] as { claimKey: string }).claimKey;
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    getRequestUserId.mockResolvedValue("user-1");
+    getGenerationBillingMarkerPolicy.mockResolvedValue(WAIVED_MARKER);
+    getEngineVersionForChatByIdForRequest.mockResolvedValue({
+      chat: { id: "chat-1" },
+      version: { id: "ver-1", verification_state: "failed" },
+    });
+    acquireVersionLease.mockResolvedValue({ runId: "run-1" });
+    releaseVersionLease.mockResolvedValue(undefined);
+    renewVersionLease.mockResolvedValue(undefined);
+    markVersionRepairing.mockResolvedValue(undefined);
+    createEngineVersionErrorLogs.mockResolvedValue([]);
+    getChat.mockResolvedValue(undefined);
+    afterCallbacks.value = [];
+    getVersionFilesSnapshot.mockReset().mockResolvedValue({
+      files: [{ path: "app/page.tsx", content: "A" }],
+      filesJson: '[{"path":"app/page.tsx","content":"A"}]',
+    });
+    failVersionVerification.mockResolvedValue({ id: "ver-1" });
+    resetVersionVerificationToPending.mockResolvedValue({ id: "ver-1" });
+  });
+
+  it("when there was nothing to repair (no context)", async () => {
+    runRepairLoop.mockImplementation(async (opts: LoopOptions) => {
+      await opts.onNoContext?.();
+      return loopResult({ llmPasses: 0, noContext: true });
+    });
+
+    const res = await post();
+
+    expect(res.status).toBe(200);
+    expect(releaseStreamInterruptionRepair).toHaveBeenCalledWith({ versionId: "ver-1", claimKey: bookedClaimKey() });
+  });
+
+  it("when the verify lane was unreachable (503 quality_gate_unavailable)", async () => {
+    shouldPromoteAfterRepair.mockRejectedValue(new QualityGateUnavailableError("fetch failed", true));
+    runRepairLoop.mockImplementation(async (opts: LoopOptions) => {
+      await opts.onAttemptPromotion('```tsx file="app/page.tsx"\nx\n```', "deterministic");
+      throw new Error("unreachable");
+    });
+
+    const res = await post();
+
+    expect(res.status).toBe(503);
+    expect(await res.json()).toMatchObject({ code: "quality_gate_unavailable" });
+    expect(releaseStreamInterruptionRepair).toHaveBeenCalledWith({ versionId: "ver-1", claimKey: bookedClaimKey() });
+  });
+
+  it("when the repair crashed (500)", async () => {
+    runRepairLoop.mockImplementation(async () => {
+      throw new Error("boom");
+    });
+
+    const res = await post();
+
+    expect(res.status).toBe(500);
+    expect(releaseStreamInterruptionRepair).toHaveBeenCalledWith({ versionId: "ver-1", claimKey: bookedClaimKey() });
+  });
+
+  it("but keeps it when the repair ran and finished without a fix", async () => {
+    runRepairLoop.mockResolvedValue(loopResult());
+
+    const res = await post();
+
+    expect(res.status).toBe(200);
+    expect((await res.json()).status).toBe("completed");
+    expect(releaseStreamInterruptionRepair).not.toHaveBeenCalled();
+  });
+
+  it("and keeps a paid repair after a crash: it is charged like any ordinary repair", async () => {
+    bookStreamInterruptionRepair.mockResolvedValueOnce("paid");
+    runRepairLoop.mockImplementation(async () => {
+      throw new Error("boom");
+    });
+
+    const res = await post({ acceptPaidRepair: true });
+
+    expect(res.status).toBe(500);
+    expect(releaseStreamInterruptionRepair).not.toHaveBeenCalled();
   });
 });

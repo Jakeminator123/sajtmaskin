@@ -63,9 +63,12 @@ export const OUTPUT_TRUNCATED_SV =
 
 /**
  * The model's last step ended without the provider's final event and wrote
- * no code (`stream-format.ts`; bygge B2 on preview 2026-12-11). The text
- * promises nothing about credits: the run is still charged like a silent
- * model.
+ * no code (`stream-format.ts`; bygge B2 on preview 2026-12-11). A provider
+ * fault (ägarbeslut 2026-12-12: «Ska en avbruten leverantörsström räknas som
+ * vårt fel, alltså gratis för kunden?» «ja»): a run without a version charges
+ * nothing and is ours for the campaign guard, and a version saved from the
+ * steps before it is waived (`generation-stream.ts`). The text promises
+ * nothing about credits, like the other provider-fault texts.
  */
 export const STREAM_INCOMPLETE_CODE = "provider_stream_incomplete";
 export const STREAM_INCOMPLETE_SV =
@@ -84,9 +87,8 @@ const CODE_TO_USER_MESSAGE: Record<string, Mapping> = {
   server_error: { sv: OUR_FAULT_TRANSIENT_SV, permanent: false, providerFault: true },
   service_unavailable: { sv: OUR_FAULT_TRANSIENT_SV, permanent: false, providerFault: true },
   output_truncated: { sv: OUTPUT_TRUNCATED_SV, permanent: false },
-  // Charged as before (the owner decides otherwise). `providerFault: true`
-  // here stops the charge and keeps the turn out of the campaign guard.
-  [STREAM_INCOMPLETE_CODE]: { sv: STREAM_INCOMPLETE_SV, permanent: false },
+  // Ägarbeslut 2026-12-12: an interrupted provider stream is our fault.
+  [STREAM_INCOMPLETE_CODE]: { sv: STREAM_INCOMPLETE_SV, permanent: false, providerFault: true },
 };
 
 const STATUS_TO_USER_MESSAGE: Record<number, Mapping> = {

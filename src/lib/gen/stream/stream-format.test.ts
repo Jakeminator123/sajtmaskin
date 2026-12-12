@@ -977,16 +977,33 @@ describe("createCodeGenSSEStream recognizes a stream that stopped before the fin
   const errorsOf = (events: Array<{ event: string; data: unknown }>) =>
     events.filter((event) => event.event === "error").map((event) => event.data as Record<string, unknown>);
 
+  // Ägarbeslut 2026-12-12: an interrupted provider stream is our fault, so
+  // the payload carries the catalog's `providerFault`, like any provider error.
+  const incomplete = { code: STREAM_INCOMPLETE_CODE, message: STREAM_INCOMPLETE_SV, providerFault: true };
+
   it("sends its own code and the Swedish text after tool calls, and still ends with done", async () => {
     const events = await runCodegen([toolStep(), interruptedStep()]);
-    expect(errorsOf(events)).toEqual([{ code: STREAM_INCOMPLETE_CODE, message: STREAM_INCOMPLETE_SV }]);
-    // No fault flag: the run is charged like a silent model.
+    expect(errorsOf(events)).toEqual([incomplete]);
+    expect(events.at(-1)?.event).toBe("done");
+  });
+
+  it("still ends with done after a step that wrote code, so finalize can save it", async () => {
+    const codeStep = () => modelStep([
+      { type: "text-start", id: "t1" },
+      { type: "text-delta", id: "t1", delta: '```tsx file="app/page.tsx"\nexport default function Page(){return <main>Hej</main>}\n```' },
+      { type: "text-end", id: "t1" },
+      { type: "tool-call", toolCallId: "call_1", toolName: "browseUiRecipes", input: "{}" },
+      { type: "finish", finishReason: { unified: "tool-calls", raw: "tool_calls" }, usage: v3Usage(900, 40) },
+    ]);
+    const events = await runCodegen([codeStep(), interruptedStep()]);
+    expect(events.some((event) => event.event === "content")).toBe(true);
+    expect(errorsOf(events)).toEqual([incomplete]);
     expect(events.at(-1)?.event).toBe("done");
   });
 
   it("replaces the English silent-output text when no tool was called", async () => {
     const events = await runCodegen([interruptedStep()]);
-    expect(errorsOf(events)).toEqual([{ code: STREAM_INCOMPLETE_CODE, message: STREAM_INCOMPLETE_SV }]);
+    expect(errorsOf(events)).toEqual([incomplete]);
     expect(JSON.stringify(events)).not.toMatch(/Model produced no text events/);
   });
 

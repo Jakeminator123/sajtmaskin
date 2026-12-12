@@ -186,12 +186,40 @@ av utan att ta någon av kontots kostnadsfria versioner.
 
 `generation_billings.price_breakdown.streamInterruptionWaived = true` markerar
 en version som återställts efter att vår leverantör eller infrastruktur bröt
-strömmen (ägarbeslut 2026-12-12). Flaggan skrivs bara när markören skapas,
-aldrig för en kampanjmarkör, tillsammans med `free_generation_eligible = false`.
-Varje settlement bevarar den och avräknar versionen till 0 credits. Status blir
-`stream_interrupted_unbilled` när priset är komplett; annars står den
-diagnostiska statusen kvar, fortfarande på 0 credits, så avstämningen körs.
-`provider_cost_*` och `billable_ore` står kvar.
+strömmen, eller som sparats efter att leverantörens ström slutade före sitt
+sista besked (`provider_stream_incomplete`; ägarbeslut 2026-12-12). Flaggan
+skrivs bara när markören skapas, aldrig för en kampanjmarkör, tillsammans med
+`free_generation_eligible = false`; `establishGenerationBilling` svarar
+`streamInterruptionWaived: true` bara när just det anropet skrev den. Varje settlement bevarar den och avräknar
+versionen till 0 credits. Status blir `stream_interrupted_unbilled` när priset
+är komplett; annars står den diagnostiska statusen kvar, fortfarande på 0
+credits, så avstämningen körs. `provider_cost_*` och `billable_ore` står kvar.
+
+`generation_billings.price_breakdown.streamInterruptionRepairs = { free, paid }`
+finns bara på en markör med flaggan ovan och listar reparationernas
+requestnycklar (`llm_usage.meta.claimKey`), vem som än startade dem: den
+manuella reparationsrutten och autofix-strömmen (Fixa-knappen, Alinas
+`request_repair`, automatisk autofix) bokar på samma lista.
+`bookStreamInterruptionRepair` tar markörens radlås, samma lås som settlement
+tar, och svarar i ett anrop `free`, `paid`, `cap_reached` eller `not_waived`:
+högst två i `free` (ägarbeslut 2026-12-12, «ja 2»); därefter `paid` bara när
+begäran bär kundens val (`acceptPaidRepair`), annars `cap_reached` utan
+skrivning. `not_waived` gäller utan markör, för en annan chatts markör, utan
+flaggan och för en markör som är gratis av annat skäl; den bokar inget.
+`releaseStreamInterruptionRepair` tar bort nyckeln ur `free`, och ur `paid`
+bara med `includePaid`; requestnyckeln står kvar i `claim_keys`. Settlement
+debiterar bara usage vars `claimKey` står i `paid` och bevarar listorna;
+resten av versionen står kvar på 0 credits. När bokningar lämnas tillbaka:
+[LLM-pipelinen](../architecture/llm-pipeline.md#fel-avbrott-och-debitering-per-händelse).
+
+`generation_billings.price_breakdown.quickBuilderInterruptedByOurFault = true`
+står på en snabbkampanjs markör (`quick_followup_*`) för en version som sparats
+efter att leverantörens ström slutade före sitt sista besked. En kampanjmarkör
+får inget undantag, så märket är det som håller kampanjförsöket utanför de
+misslyckade när verifieringen senare släpper platsen
+(`countFailedQuickFreeAttempts`; granskarbeslut 2026-12-12 på Jakobs
+uttryckliga delegation). Det skrivs bara när markören skapas, och varje
+settlement bevarar det, också när platsen släpps.
 
 `generation_billings.usage_started_at` är en nullable, inklusiv nedre gräns
 för markerens debiterbara `llm_usage`. Normal finalize lämnar den `NULL` och

@@ -28,6 +28,21 @@ export function isQuickBuilderCampaignPhase(phase: unknown): phase is QuickBuild
   return QUICK_BUILDER_CAMPAIGN_PHASES.some((slot) => slot === phase);
 }
 
+/**
+ * `price_breakdown` key on a quick slot's billing marker: the version was saved
+ * after our provider's stream stopped before its final event
+ * (`interruptedByOurFault`). A campaign marker gets no waiver, so this mark is
+ * what keeps the attempt out of the failed ones when verification later
+ * releases the slot (granskarbeslut 2026-12-12 på Jakobs uttryckliga
+ * delegation: vårt fel ska inte förbruka kundens kampanjförsök).
+ */
+export const QUICK_BUILDER_OUR_FAULT_FIELD = "quickBuilderInterruptedByOurFault";
+
+export function readQuickBuilderInterruptedByOurFault(priceBreakdown: unknown): boolean {
+  return Boolean(priceBreakdown && typeof priceBreakdown === "object" && !Array.isArray(priceBreakdown) &&
+    (priceBreakdown as Record<string, unknown>)[QUICK_BUILDER_OUR_FAULT_FIELD] === true);
+}
+
 /** A failed attempt keeps its admission identity after releasing its unique slot. */
 export function readQuickBuilderBillingEntitlementId(input: {
   campaignPhase: unknown;
