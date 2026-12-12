@@ -7,6 +7,7 @@ import { ALINA_STYLES, type AlinaStyleId } from "./alina-style";
 import {
   buildCampaignFirstBuildContext,
   campaignDraftLeads,
+  confirmedFactsRule,
   CONTEXT_MAX,
   type CampaignDraftPhotoRef,
   DRAFT_FLOOR_RULE,
@@ -35,6 +36,24 @@ import { isQuickSite, photoOfferHeading, prepareQuickSite, QUICK_PHOTO_NOTE, ren
 import { isThemedQuickSite, QUICK_LOOK_COUNT, quickDraftSections, quickRenderContext, renderThemedQuickSiteHtml } from "./quick-site-themed";
 import { QUICK_THEMES } from "./quick-site-themes";
 import type { KostnadsfriPage } from "@/lib/db/services/shared";
+import { BUSINESS_FACTS_DEFAULTS, EMPTY_WEEK, type BusinessFactsPersisted } from "@/lib/projects/business-facts-schema";
+
+/** Företagsuppgifter as the server reads them for the project (`loadBusinessFactsForProject`). */
+const PHONE_ONLY: BusinessFactsPersisted = {
+  hours: { mode: "unspecified", week: null },
+  contact: { phone: "070-123 45 67", email: null, orgNumber: null, address: null },
+  lastSetAt: "2026-12-12T10:00:00.000Z",
+};
+const ALL_CONFIRMED: BusinessFactsPersisted = {
+  hours: { mode: "regular", week: EMPTY_WEEK },
+  contact: {
+    phone: "070-123 45 67", email: "info@kafe.se", orgNumber: "556000-0000",
+    address: { street: "Kafégatan 1", postalCode: "411 01", city: "Göteborg" },
+  },
+  lastSetAt: "2026-12-12T10:00:00.000Z",
+};
+/** The longest `confirmedFactsRule`: every field confirmed but the address. */
+const LONGEST_RULE: BusinessFactsPersisted = { ...ALL_CONFIRMED, contact: { ...ALL_CONFIRMED.contact, address: null } };
 
 const profile = {
   companyName: "Norrtälje Snickeri & Bygg AB",
@@ -84,6 +103,43 @@ describe("buildCampaignFirstBuildContext", () => {
     for (const secret of ["556000-0000", "5560000000", "Anna", "anna@example.se", "Hemliga gatan"]) {
       expect(text).not.toContain(secret);
     }
+  });
+
+  // B9 (dokument 02, dokument 06 §3, F25): confirmed facts come only from the
+  // company's own Företagsuppgifter, and the register's address never becomes one.
+  describe("the company's confirmed contact details", () => {
+    const withFacts = (confirmedFacts: BusinessFactsPersisted | null) => buildCampaignFirstBuildContext({
+      site, facts: alinaCompanyFacts(page, site), activity: profile.businessDescription,
+      answers: normalizeAlinaAnswers(site, []), sections: [],
+    }, { confirmedFacts });
+
+    it("names the confirmed fields and lets them replace the parts' placeholders, without the values", () => {
+      const text = withFacts(PHONE_ONLY);
+      expect(text).toContain(confirmedFactsRule(PHONE_ONLY)!);
+      expect(text).toContain("the company confirmed its phone in Företagsuppgifter");
+      expect(text).toContain("also where a part below asks for a placeholder for them");
+      expect(text).not.toContain("070-123 45 67");
+    });
+
+    it("never makes the register's address a confirmed one: no address and no map pin until the company confirms one", () => {
+      const text = withFacts(PHONE_ONLY);
+      expect(text).toContain("no street address and no map pin, since the company has confirmed no address");
+      expect(text).not.toContain("Hemliga gatan");
+      expect(text).not.toMatch(/confirmed its [^;]*address/);
+    });
+
+    it("lets a map point only to the address the company confirmed", () => {
+      expect(confirmedFactsRule(ALL_CONFIRMED)).toContain("the company confirmed its phone, e-mail, address, opening hours, org. number in Företagsuppgifter");
+      expect(confirmedFactsRule(ALL_CONFIRMED)).toContain("a map or map link points to that address only");
+      expect(confirmedFactsRule(ALL_CONFIRMED)).not.toContain("Kafégatan");
+    });
+
+    it("adds nothing when the company has confirmed nothing", () => {
+      expect(confirmedFactsRule(null)).toBeNull();
+      expect(confirmedFactsRule({ ...PHONE_ONLY, contact: { ...PHONE_ONLY.contact, phone: null } })).toBeNull();
+      expect(withFacts(BUSINESS_FACTS_DEFAULTS)).toBe(withFacts(null));
+      expect(withFacts(null)).not.toContain("CONFIRMED CONTACT DETAILS");
+    });
   });
 
   it("lists each answer under the label the customer saw and names the primary action", () => {
@@ -793,7 +849,7 @@ describe("the draft's photographs (FOTO)", () => {
         const text = texts.get(key) ?? buildCampaignFirstBuildContext({
           site: draft, facts, activity: long("Verksamhet"), answers: answerSets[answers], sections: [...sections],
           ...(look !== undefined && { look }), ...(onePage && { onePage: true as const }), ...(style && { style }),
-        }, { photos, ...(draftLeads === false && { draftLeads }) });
+        }, { photos, confirmedFacts: LONGEST_RULE, ...(draftLeads === false && { draftLeads }) });
         texts.set(key, text);
         return text;
       };

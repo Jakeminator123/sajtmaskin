@@ -14,14 +14,20 @@ import { quickSitePhotoNote, type QuickSite } from "./quick-site";
 import { QUICK_THEMES } from "./quick-site-themes";
 import { quickDraftHasDrawnHero, quickDraftSections, type QuickDraftSection, type ThemedQuickSite } from "./quick-site-themed";
 import { grotesk, humanist, mono, poster, rounded, serif } from "./quick-themes/fonts";
+import { hasBusinessFacts, type BusinessFactsPersisted } from "@/lib/projects/business-facts-schema";
+import { BUSINESS_FACTS_BLOCK_TITLE } from "@/lib/gen/system-prompt/sections/business-facts";
+import { BUSINESS_FACTS_IMPORT_SPECIFIER } from "@/lib/projects/business-facts-module";
 
 /**
  * Första bygget efter Alinas frågor (ägarbeslut 2026-12-08): en riktig första
  * generering med brief, scaffold och variant, inte en uppföljning på
  * utkastets markup. Utkastet är en referens för utseendet (`draft-version.ts`).
  *
- * Företagsdata följer D3: namn, bransch, ort, registrerad verksamhet och
- * registreringsår. Aldrig org.nr, e-post, telefon, kontaktperson eller adress.
+ * Företagsdata ur registret följer D3: namn, bransch, ort, registrerad
+ * verksamhet och registreringsår. Aldrig org.nr, e-post, telefon, kontaktperson
+ * eller adress ur registret. Kontaktuppgifter och öppettider på sajten kommer
+ * bara från bolagets egna Företagsuppgifter (`project_data.meta.business`),
+ * som servern läser för projektet (B9, dokument 06 §3): se `confirmedFactsRule`.
  */
 
 export type CampaignFirstBuildInput = {
@@ -53,15 +59,16 @@ const ACTIVITY_MAX = 600;
 /**
  * At least 1 500 characters above the longest context the blocks' own caps
  * allow (samordnarbeslut 2026-12-10), so the cap is a backstop and never cuts a
- * block. Measured worst case 11 535 characters: industri on look 1 with both
- * its own sections, «hitta» chosen for what visitors should do, every part
- * chosen, one page and every field and input at its cap with no space in it;
- * with the draft's photographs 10 546 (wilderness). The test «keeps 1 500
- * characters under the cap» measures every theme, subtype, look, style and
- * photo template. The rules and the draft stand first all the same: whatever
- * is cut is cut from the end.
+ * block. Measured worst case 11 624 characters (2026-12-12): industri on look
+ * 1 with both its own sections, «hitta» chosen for what visitors should do,
+ * every part chosen, one page, every field and input at its cap with no space
+ * in it, and `confirmedFactsRule` at its longest (434 characters: every field
+ * confirmed but the address, B9), which took the cap from 13 100 to 13 200.
+ * The test «keeps 1 500 characters under the cap» measures every theme,
+ * subtype, look, style and photo template with that rule. The rules and the
+ * draft stand first all the same: whatever is cut is cut from the end.
  */
-export const CONTEXT_MAX = 13_100;
+export const CONTEXT_MAX = 13_200;
 
 const PALETTE_ROLES = ["background", "text", "muted text", "line", "deep surface", "accent", "light accent"] as const;
 
@@ -264,6 +271,36 @@ export const FIRST_BUILD_DEPTH_RULES = [
 export const EXTRA_SECTION_RULE =
   "Add a section beyond these only when the company's choices or the business clearly call for it, where it fits before the contact section and working without company facts; never a padding section.";
 
+/** The confirmed fields in a fixed order, under the names the rule uses. */
+const CONFIRMED_FIELDS = [
+  ["phone", (facts: BusinessFactsPersisted) => Boolean(facts.contact.phone)],
+  ["e-mail", (facts: BusinessFactsPersisted) => Boolean(facts.contact.email)],
+  ["address", (facts: BusinessFactsPersisted) => Boolean(facts.contact.address)],
+  ["opening hours", (facts: BusinessFactsPersisted) => facts.hours.mode !== "unspecified"],
+  ["org. number", (facts: BusinessFactsPersisted) => Boolean(facts.contact.orgNumber)],
+] as const;
+
+/**
+ * B9 (dokument 02, dokument 06 §3, F25): the contact details the company
+ * confirmed itself in Företagsuppgifter, which the server read for the project
+ * (`loadBusinessFactsForProject`), never the client's text and never the
+ * register. Only the names of the confirmed fields stand here; the values reach
+ * the brief (`formatBusinessFactsForBrief`) and the code generation's own block
+ * (`renderBusinessFactsBlock`), which hands it the module publish rewrites. The
+ * rule takes precedence over a part's line that asks for a placeholder for the
+ * same field, and keeps everything else a placeholder: the register's address is
+ * never a visiting address or a map pin. `null` when nothing is confirmed: the
+ * rule against invented facts and the parts' placeholders then stand alone.
+ */
+export function confirmedFactsRule(facts: BusinessFactsPersisted | null | undefined): string | null {
+  if (!facts || !hasBusinessFacts(facts)) return null;
+  const confirmed = CONFIRMED_FIELDS.filter(([, has]) => has(facts)).map(([name]) => name);
+  const addressLine = facts.contact.address
+    ? "a map or map link points to that address only"
+    : "no street address and no map pin, since the company has confirmed no address";
+  return `- CONFIRMED CONTACT DETAILS: the company confirmed its ${confirmed.join(", ")} in Företagsuppgifter; the values stand under «${BUSINESS_FACTS_BLOCK_TITLE}». Show exactly those, imported from \`${BUSINESS_FACTS_IMPORT_SPECIFIER}\`, also where a part below asks for a placeholder for them. Everything else stays a clearly marked placeholder; ${addressLine}.`;
+}
+
 /** A photo draft's photograph as the build gets it: the address of its file in the project, and the draft's alt text. */
 export type CampaignDraftPhotoRef = { src: string; alt: string };
 
@@ -326,12 +363,15 @@ function floorLines(input: CampaignFirstBuildInput, site: QuickSite): string[] {
  * request carries, takes the lead from the draft); it defaults to the cube alone.
  * `photos` are the draft's photographs that the build's project carries as
  * files (`quickDraftPhotos`); without them the text names no files.
+ * `confirmedFacts` are the project's Företagsuppgifter as the server read them
+ * (`loadBusinessFactsForProject`); they add `confirmedFactsRule`.
  */
 export function buildCampaignFirstBuildContext(
   input: CampaignFirstBuildInput,
-  { draftLeads = campaignDraftLeads(input), photos = [] }: {
+  { draftLeads = campaignDraftLeads(input), photos = [], confirmedFacts = null }: {
     draftLeads?: boolean;
     photos?: readonly CampaignDraftPhotoRef[];
+    confirmedFacts?: BusinessFactsPersisted | null;
   } = {},
 ): string {
   const { facts } = input;
@@ -365,6 +405,7 @@ export function buildCampaignFirstBuildContext(
   const rules = [
     "- Write all visible copy in plain, concrete Swedish.",
     "- Never invent facts about the company: no prices, reviews, opening hours, staff, history, phone numbers, e-mail addresses or street addresses. Where the company must fill something in, show a clearly marked placeholder.",
+    confirmedFactsRule(confirmedFacts),
     style
       ? `- The company chose the style «${style.cue}» (shown to them as «${style.label}»). Let it lead layout, typography, spacing and mood. Keep the draft's colour family only where it suits that style, keep the start page's sections and their order as listed below, and do not copy the draft's markup: build proper sections, real layout depth and imagery from the scaffold.`
       : draftLeads

@@ -157,6 +157,27 @@ Reglerna står först i underlaget, så en längdgräns aldrig klipper bort dem.
 Källa:
 `src/lib/kostnadsfri/campaign-first-build.ts` och
 `src/lib/api/engine/chats/chat-message-stream/campaign-first-build-phase.ts`.
+
+Bekräftade kontaktuppgifter (B9, dokument 06 §3, F25): telefon, e-post,
+adress, öppettider och org.nr på sajten kommer bara från bolagets egna
+Företagsuppgifter (`project_data.meta.business`), som projektets ägare sparar
+genom `PATCH /api/projects/[id]/preferences`. Registret är aldrig en sådan
+källa, och klientens text blir aldrig bekräftad fakta. Servern läser
+uppgifterna för projektet i första bygget (`loadBusinessFactsForProject`) och
+ger dem till briefen (märkta som bekräftade) och till underlaget, där
+`confirmedFactsRule` bara namnger de bekräftade fälten: de ersätter delarnas
+platshållare för samma fält, allt annat förblir platshållare, och utan bekräftad
+adress blir det ingen gatuadress och ingen kartnål. Kodgenereringen läser samma
+lagring för sitt eget block och får modulen `lib/business-facts.ts`, som
+publiceringen skriver om från Företagsuppgifter. Har bolaget inget bekräftat
+står regeln mot påhittade uppgifter och delarnas platshållare kvar som förut.
+H09 (`checkUnconfirmedContactFacts`) rapporterar telefon och e-post i första
+byggets filer som varken står i beställningen eller i Företagsuppgifter; den
+är rådgivande och känner inte igen gatuadresser. Uppgifterna ligger på
+projektet, så de följer med när kunden sparar kampanjkontot (projektet byter
+ägare men behåller sitt id). Källa: `src/lib/kostnadsfri/campaign-first-build.ts`
+(`confirmedFactsRule`), `src/lib/projects/business-facts-loader.ts` och
+`src/lib/gen/system-prompt/sections/business-facts.ts`.
 Kan inbjudans skiss inte läsas (ett databasfel, eller en sparad skiss som inte
 går att läsa eller beskriva) stoppas turen innan kundens meddelande sparas: 503
 med `Retry-After` vid ett tillfälligt fel, annars 500, båda med
@@ -413,9 +434,14 @@ Källa: `alinaContactFirstName` i `src/lib/kostnadsfri/alina-questions.ts`.
 Registrets adress (ägarbeslut 2026-12-12) är källmärkt underlag för Alinas
 analys i byggarens chatt och når ingen sajt, skiss eller hälsning av sig själv.
 Servern läser gata, postnummer och ort ur inbjudans profil för den
-ägarverifierade chatt som byggarmarkören pekar på, bara när inbjudans osparade
-kampanjkonto frågar och under samma villkor som skissen läses, aldrig ur
-klientens kontext (`readCampaignRegisterAddress`). Det gäller hur inbjudans
+ägarverifierade chatt som byggarmarkören pekar på, bara för kontot som inbjudan
+är bunden till och under samma villkor som skissen läses, aldrig ur
+klientens kontext (`readCampaignRegisterAddress`). Bindningen är kampanjkontot
+tills bolaget sparar det och bolagets eget konto efter, eftersom sparandet
+flyttar den med projekten; läsningen fortsätter alltså efter sparandet
+(dokument 06 §3, kontinuitet; agentens val 2026-12-12, se beslutsregistret).
+Varje inloggad ägares tur prövar därför bindningen med en indexerad fråga, och
+ett konto utan bindning får ingen adress. Det gäller hur inbjudans
 byggare än öppnades: med mejlets länk eller den klassiska vägen med lång nyckel
 eller lösenord (markören utan `origin`), eftersom det är samma inbjudan, samma
 registeruppgifter och samma kontobindning (samordnarens beslut 2026-12-12).
