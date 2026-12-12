@@ -410,13 +410,14 @@ eller lösenord (markören utan `origin`), eftersom det är samma inbjudan, samm
 registeruppgifter och samma kontobindning (samordnarens beslut 2026-12-12).
 Den klassiska lösenordssidan själv är oförändrad. Ingen adress vid c/o, box
 eller postlåda, lägenhetsnummer (också fyra siffror efter gatunumret), våning,
-ett namn före första kommat, en saknad del, en gata utan nummer eller ett
-felformat värde, så långt formerna går att känna igen
-(`registerAddressForAnalysis`). Filtret känner igen former, inte hem: en
-mätning 2026-12-12 på cirka 6 800 lokala leads visade att ungefär två
-tredjedelar av de godkända adresserna också är en styrelseledamots egen adress.
-Därför är adressen bara underlag för analys och visas aldrig innan bolaget har
-bekräftat den. Alina får den som bolagets registrerade adress, inte bekräftad
+en gata där delen före första kommat saknar siffra (ett namn som c/o utan
+markör), en saknad del, en gata utan nummer eller ett felformat värde, så långt
+formerna går att känna igen (`registerAddressForAnalysis`). Filtret känner igen
+former, inte hem: mellan ungefär hälften och sju av tio av de godkända
+adresserna är också en styrelseledamots egen adress (mätt på lokala leads
+2026-12-12). Därför är adressen bara underlag för analys. Ändringen lägger den
+inte på någon sajt av sig själv; om Alina skriver ut den styrs av regeln nedan,
+inte av en spärr i koden. Alina får den som bolagets registrerade adress, inte bekräftad
 av bolaget, inte en besöksadress och möjligen ägarens bostad, med regeln att
 hon inte lägger den på sajten eller som kartmål, i ett byggkommando eller i ett
 förslag om inte kunden själv ber om det eller bekräftar den

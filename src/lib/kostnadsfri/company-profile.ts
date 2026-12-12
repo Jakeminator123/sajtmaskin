@@ -30,12 +30,14 @@ export interface KostnadsfriCompanyProfile {
   postalCode?: string;
   /**
    * Bolagets registrerade gatuadress, ofta en c/o-adress hos revisor eller
-   * annat bolag. Av dem som `registerAddressForAnalysis` godtar är de flesta
-   * också en styrelseledamots egen adress (mätt 2026-12-12 på cirka 6 800
-   * lokala leads: ungefär två tredjedelar); filtret tar bara bort former det
-   * känner igen (c/o, box, lägenhet, våning). Ägarbeslut 2026-12-12: den får
-   * läsas som källmärkt underlag för Alinas analys och visas aldrig innan
-   * bolaget har bekräftat den. Den förifylls inte som besöksadress.
+   * annat bolag. Av dem som `registerAddressForAnalysis` godtar är mellan
+   * ungefär hälften och sju av tio också en styrelseledamots egen adress
+   * (mätt på lokala leads 2026-12-12); filtret tar bara bort former det känner
+   * igen (c/o, box, lägenhet, våning) och gator där delen före första kommat
+   * saknar siffra, vilket också fäller «Storgatan, 12». Ägarbeslut 2026-12-12:
+   * den får läsas som källmärkt underlag för Alinas analys. Den förifylls inte
+   * som besöksadress och når ingen sajt av sig själv; om Alina skriver ut den
+   * styrs av regeln i hennes kontext, inte av en spärr i koden.
    */
   streetAddress?: string;
   /**
@@ -424,11 +426,12 @@ const CITY_MAX_CHARS = 40;
  * validerade med `addressSchema`. Ingen adress för c/o, box, lägenhetsnummer,
  * våning eller ett namn före första kommat, så långt formerna går att känna
  * igen: en mätning i produktionen 2026-12-10 gav 29 % c/o och 5 %
- * lägenhetsnummer. Filtret känner igen former, inte hem: en mätning
- * 2026-12-12 på cirka 6 800 lokala leads visade att ungefär två tredjedelar
- * av de godkända adresserna också är en styrelseledamots egen adress. Därför
- * är den bara underlag för analys: den förifylls inte, är ingen besöksadress
- * och når ingen sajt innan bolaget har bekräftat den.
+ * lägenhetsnummer. Filtret känner igen former, inte hem: mellan ungefär
+ * hälften och sju av tio av de godkända adresserna är också en
+ * styrelseledamots egen adress (mätt på lokala leads 2026-12-12). Därför är
+ * den bara underlag för analys: den förifylls inte, är ingen besöksadress och
+ * når ingen sajt av sig själv; om Alina skriver ut den styrs av regeln i
+ * hennes kontext, inte av en spärr i koden.
  */
 export function registerAddressForAnalysis(
   profile: KostnadsfriCompanyProfile | null | undefined,
@@ -449,7 +452,8 @@ export function registerAddressForAnalysis(
   const streetProbe = street.normalize("NFKC");
   if (TRAILING_APARTMENT_RE.test(streetProbe)) return null;
   // c/o utan markör: «Anna Andersson, Gata 9» eller «Firma AB, Gata 9». En del
-  // före första kommat utan siffra är ett namn, inte gatan.
+  // före första kommat utan siffra är oftast ett namn, inte gatan. Regeln fäller
+  // också «Storgatan, 12», vilket är åt det ofarliga hållet.
   if (streetProbe.includes(",") && !/\d/.test(streetProbe.split(",")[0]!)) return null;
   if (!STREET_CHARS_RE.test(street) || !CITY_CHARS_RE.test(city) || postalCode.startsWith("0")) return null;
   if (textHasPersonalIdentityForm(whole)) return null;

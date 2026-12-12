@@ -68,7 +68,7 @@ export const OPENCLAW_DRAFT_VERSION_LINE =
  * analys i byggarens chatt för en kostnadsfri-inbjudan. Servern läser den ur
  * inbjudans profil för den ägarverifierade chatten (`readCampaignRegisterAddress`),
  * aldrig ur kontextobjektet. Bolaget har inte bekräftat den, den är ingen
- * besöksadress och den är oftast också en styrelseledamots egen adress, så
+ * besöksadress och den är ofta också en styrelseledamots egen adress, så
  * raden säger att den kan vara ägarens bostad och inte går till sajten av sig
  * själv.
  */
