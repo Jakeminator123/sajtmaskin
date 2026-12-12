@@ -1705,8 +1705,12 @@ describe("agent workflow repository contract", () => {
     expect(evaluateRetiredBugIdFloor(source.replace('  "SM-172",\n', ""))).toEqual([
       expect.stringContaining("historical SM ids must never become reusable"),
     ]);
-    // The last id in the ledger (fixed by #2202).
+    // Fixed by #2202.
     expect(evaluateRetiredBugIdFloor(source.replace('  "SM-174",\n', ""))).toEqual([
+      expect.stringContaining("historical SM ids must never become reusable"),
+    ]);
+    // The last id in the ledger (the project cap before the brief).
+    expect(evaluateRetiredBugIdFloor(source.replace('  "SM-156",\n', ""))).toEqual([
       expect.stringContaining("historical SM ids must never become reusable"),
     ]);
   });

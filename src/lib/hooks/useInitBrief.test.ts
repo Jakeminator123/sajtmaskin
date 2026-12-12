@@ -26,7 +26,7 @@ vi.mock("@/lib/utils/debug", () => ({
 }));
 
 import { toast } from "sonner";
-import { BuilderAuthRequiredError } from "./chat/helpers-errors";
+import { BuilderAuthRequiredError, ProjectLimitRefusalError } from "./chat/helpers-errors";
 import { INIT_BRIEF_STATUS_EVENT, useInitBrief, type InitBriefStatusDetail } from "./useInitBrief";
 
 beforeEach(() => {
@@ -191,6 +191,21 @@ describe("useInitBrief — B1: returnerar briefen, ingen addendum-sträng", () =
     try {
       await expect(result.current.generateDynamicInstructions("hej", { forceDeepBrief: true })).rejects.toThrow("Kostnadskvitto saknas");
       expect(fetch).toHaveBeenCalledTimes(1);
+    } finally { vi.unstubAllGlobals(); }
+  });
+
+  it("SM-156: stops the start with the build start's project cap message when the brief is refused", async () => {
+    const { result } = renderHook(() => useInitBrief({ model: "openai/gpt-4.1", deep: true, imageGenerations: false, appProjectId: "proj_empty" }));
+    const reason = "Du har nått maxgränsen för gratiskonton (8 projekt). Ta bort ett projekt eller uppgradera för att bygga fler.";
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response(JSON.stringify({
+      success: false, error: reason, limitReached: true, current: 8, limit: 8,
+    }), { status: 403 })));
+    try {
+      const refusal = result.current.generateDynamicInstructions("En sajt för Eriks Bygg", { forceDeepBrief: true });
+      await expect(refusal).rejects.toBeInstanceOf(ProjectLimitRefusalError);
+      await expect(refusal).rejects.toThrow(reason);
+      expect(fetch).toHaveBeenCalledTimes(1);
+      expect(toast.error).not.toHaveBeenCalled();
     } finally { vi.unstubAllGlobals(); }
   });
 

@@ -18,7 +18,10 @@ import type { PromptAssistConfig, InitBriefOptions } from "./prompt-assist-types
 import {
   BuilderAuthRequiredError,
     BriefUsageReceiptError,
+  buildApiErrorMessage,
   isBriefRouteAuthRefusal,
+  isProjectLimitRefusal,
+  ProjectLimitRefusalError,
   readAuthRequiredMessage,
 } from "./chat/helpers-errors";
 import {
@@ -140,6 +143,12 @@ export function useInitBrief(params: PromptAssistConfig) {
           if (isBriefRouteAuthRefusal(res.status, err)) {
             throw new BuilderAuthRequiredError(readAuthRequiredMessage(err));
           }
+          // SM-156: projekttaket nekade starten före briefens modellanrop.
+          if (isProjectLimitRefusal(res.status, err)) {
+            throw new ProjectLimitRefusalError(
+              buildApiErrorMessage({ response: res, errorData: err, fallbackMessage: "Projektgränsen har nåtts." }),
+            );
+          }
           if (err?.code === "brief_schema_unavailable") {
             toast("Briefsteget är tillfälligt otillgängligt. Bygget fortsätter med din beskrivning.", {
               id: "sajtmaskin:dynamic-instructions",
@@ -163,7 +172,11 @@ export function useInitBrief(params: PromptAssistConfig) {
         const usageClaimKey = res.headers?.get("X-Brief-Usage-Claim-Key")?.trim();
         return usageClaimKey ? { ...brief, usageClaimKey } : brief;
       } catch (err) {
-        if (err instanceof BuilderAuthRequiredError || err instanceof BriefUsageReceiptError) throw err;
+        if (
+          err instanceof BuilderAuthRequiredError ||
+          err instanceof BriefUsageReceiptError ||
+          err instanceof ProjectLimitRefusalError
+        ) throw err;
         const rawMessage = err instanceof Error ? err.message : "Dynamic instructions failed";
         const isAbort = isAbortError(err);
         const normalizedMessage = rawMessage.toLowerCase();

@@ -221,6 +221,8 @@ const RETIRED_ID_LEDGER = Object.freeze([
   "SM-171",
   "SM-173",
   "SM-174",
+  // Samma dag: briefrutten provar projekttaket fore modellanropet.
+  "SM-156",
 ]);
 
 /**
