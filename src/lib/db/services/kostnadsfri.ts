@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, gt, inArray, isNull, like, notInArray, or, sql } from "drizzle-orm";
+import { and, asc, desc, eq, gt, inArray, isNotNull, isNull, like, notInArray, or, sql } from "drizzle-orm";
 import { db } from "@/lib/db/client";
 import {
   engineChats,
@@ -867,27 +867,34 @@ export async function getKostnadsfriGenerationBySlug(
   // Kriterium B3 (2026-12-12): a bound initial version that is imported HTML
   // (the quick builder's draft or an imported repo) is not an AI build. Those
   // chats need their first AI version and whether a customer turn reached them.
+  // Imported means a provenance mark (`edit_kind`); a bound unmarked version
+  // keeps the earlier projection.
   const importedChatIds = [...new Set(entitlements.flatMap((row) => {
     const version = row.initial_version_id ? versionById.get(row.initial_version_id) : undefined;
-    return row.initial_chat_id && version && !isAiGeneratedVersion(version.editKind) ? [row.initial_chat_id] : [];
+    return row.initial_chat_id && version && version.editKind != null ? [row.initial_chat_id] : [];
   }))];
   const importedChatSet = new Set(importedChatIds);
   const [importedChatVersions, importedChatTurns] =
     importedChatIds.length > 0
       ? await Promise.all([
           db
-            .select({ chatId: engineVersions.chatId, createdAt: engineVersions.createdAt, editKind: engineVersions.editKind })
+            .select({
+              chatId: engineVersions.chatId, createdAt: engineVersions.createdAt,
+              editKind: engineVersions.editKind, messageId: engineVersions.messageId,
+            })
             .from(engineVersions)
-            .where(and(inArray(engineVersions.chatId, importedChatIds), isNull(engineVersions.editKind))),
+            // The F3 exact-file copy has no edit_kind but no message either: no AI ran.
+            .where(and(inArray(engineVersions.chatId, importedChatIds), isNull(engineVersions.editKind),
+              isNotNull(engineVersions.messageId))),
           db
-            .select({ chatId: engineMessages.chatId })
+            .selectDistinct({ chatId: engineMessages.chatId })
             .from(engineMessages)
             .where(and(inArray(engineMessages.chatId, importedChatIds), eq(engineMessages.role, "user"))),
         ])
       : [[], []];
   const firstAiVersionAt = new Map<string, Date>();
   for (const version of importedChatVersions) {
-    if (!importedChatSet.has(version.chatId) || !isAiGeneratedVersion(version.editKind)) continue;
+    if (!importedChatSet.has(version.chatId) || !isAiGeneratedVersion(version)) continue;
     const at = new Date(version.createdAt);
     const earlier = firstAiVersionAt.get(version.chatId);
     if (!earlier || at.getTime() < earlier.getTime()) firstAiVersionAt.set(version.chatId, at);

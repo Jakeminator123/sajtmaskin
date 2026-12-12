@@ -782,10 +782,12 @@ Livscykelns händelser är skilda (kriterium B3, 2026-12-12): skiss skapad
 `bygge`), frågor besvarade (`fragaN-*`), init startat (`byggstart`), version
 sparad och sida användbar. Förut var de två sista ett
 steg, «första bygget klart» (`buildDone`), som blandade dem. Bara en version utan
-`edit_kind` i byggarchatten räknas som AI-bygge (`isAiGeneratedVersion` i
-`src/lib/kostnadsfri/draft-version.ts`); skissen (`kostnadsfri_draft`), ett
-importerat repo (`imported_repo`), en snabbändring (`quick_edit`) och en
-återställd kopia (`restore`) räknas aldrig.
+`edit_kind` och med `message_id` i byggarchatten räknas som AI-bygge
+(`isAiGeneratedVersion` i `src/lib/kostnadsfri/draft-version.ts`, samma regel
+som `add-generation-billing.sql`); skissen (`kostnadsfri_draft`), ett
+importerat repo (`imported_repo`), en snabbändring (`quick_edit`), en
+återställd kopia (`restore`) och integrationsbyggets rena filkopia (utan
+meddelande, `finalize-design`) räknas aldrig.
 
 | Steg (`detail.overall.reached`) | Räknas när |
 |---|---|
@@ -958,9 +960,10 @@ prompt-handoff skapades, inte att en sajt genererades.
 räknas inte (kriterium B3, 2026-12-12): är inbjudans bundna grundversion
 importerad, som snabbspårets skiss (`kostnadsfri_draft`) eller ett importerat
 repo (`imported_repo`), är läget `succeeded` först när chatten har en
-AI-genererad version (utan `edit_kind`), och `completedAt` är den versionens
-tid. Utan en sådan version är läget `failed` när chattens senaste genereringslogg
-misslyckades, `in-progress` när en kundtur har nått chatten och annars
+AI-genererad version (utan `edit_kind` och med `message_id`; integrationsbyggets
+rena filkopia räknas inte), och `completedAt` är den versionens tid. Utan en
+sådan version är läget `failed` när chattens senaste genereringslogg
+misslyckades, `in-progress` när en kundtur (`role = 'user'`) har nått chatten och annars
 `not-started`. Förut gav en importerad grundversion `succeeded` med
 aktiveringens tid. Fältets form och värden är desamma; att grundversionen finns
 står i `quickBuilder.activated`.

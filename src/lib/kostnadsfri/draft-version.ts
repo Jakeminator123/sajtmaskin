@@ -11,12 +11,18 @@ export const KOSTNADSFRI_DRAFT_EDIT_KIND = "kostnadsfri_draft";
 
 /**
  * Livscykelns händelser (kriterium B3, 2026-12-12): bara en version utan
- * `edit_kind` kommer från en AI-generering. Skissen (`kostnadsfri_draft`),
- * importerad HTML (`imported_repo`), en snabbändring (`quick_edit`) och en
- * återställd kopia (`restore`) är sparade versioner men inga lyckade AI-byggen.
+ * `edit_kind` och med `message_id` kommer från en AI-generering (samma regel
+ * som `add-generation-billing.sql`). Skissen (`kostnadsfri_draft`), importerad
+ * HTML (`imported_repo`), en snabbändring (`quick_edit`), en återställd kopia
+ * (`restore`) och integrationsbyggets rena filkopia (F3, utan `message_id`,
+ * `finalize-design`) är sparade versioner men inga lyckade AI-byggen.
  */
-export function isAiGeneratedVersion(editKind: string | null | undefined): boolean {
-  return editKind === null || editKind === undefined;
+export function isAiGeneratedVersion(version: {
+  editKind: string | null | undefined;
+  messageId: string | null | undefined;
+}): boolean {
+  return (version.editKind === null || version.editKind === undefined) &&
+    typeof version.messageId === "string" && version.messageId.length > 0;
 }
 
 /**

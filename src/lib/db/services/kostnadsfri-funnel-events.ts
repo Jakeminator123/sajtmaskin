@@ -172,12 +172,13 @@ export async function readKostnadsfriBuildLogs(chatIds: readonly string[]): Prom
 }
 
 /**
- * En version i byggarchatten (kriterium B3). `editKind` skiljer AI-byggen
- * (`null`) från skissen och annan importerad eller handgjord version;
- * `usable` är att versionen klarade verifieringen och befordrades
+ * En version i byggarchatten (kriterium B3). `editKind` och `messageId`
+ * skiljer AI-byggen (`isAiGeneratedVersion`) från skissen, annan importerad
+ * eller handgjord version och integrationsbyggets rena filkopia; `usable` är
+ * att versionen klarade verifieringen och befordrades
  * (`release_state = 'promoted'`), alltså att sidan går att använda.
  */
-export type KostnadsfriBuildVersion = { at: Date; editKind: string | null; usable: boolean };
+export type KostnadsfriBuildVersion = { at: Date; editKind: string | null; messageId: string | null; usable: boolean };
 
 /** Versioner för de givna chattarna, äldst först. Kastar vid DB-fel. */
 export async function readKostnadsfriBuildVersions(
@@ -192,6 +193,7 @@ export async function readKostnadsfriBuildVersions(
         chatId: engineVersions.chatId,
         createdAt: engineVersions.createdAt,
         editKind: engineVersions.editKind,
+        messageId: engineVersions.messageId,
         releaseState: engineVersions.releaseState,
       })
       .from(engineVersions)
@@ -202,6 +204,7 @@ export async function readKostnadsfriBuildVersions(
       list.push({
         at: new Date(row.createdAt),
         editKind: row.editKind ?? null,
+        messageId: row.messageId ?? null,
         usable: row.releaseState === "promoted",
       });
       result.set(row.chatId, list);

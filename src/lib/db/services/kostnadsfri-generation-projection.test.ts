@@ -1,26 +1,40 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import type { SQL } from "drizzle-orm";
 import type { PgTable } from "drizzle-orm/pg-core";
 
 const rowsByTable = vi.hoisted(() => new Map<unknown, Record<string, unknown>[]>());
 
 vi.mock("./shared", () => ({ assertDbConfigured: vi.fn() }));
-vi.mock("@/lib/db/client", () => {
-  type Chain = Promise<Record<string, unknown>[]> & {
-    where: () => Chain;
+vi.mock("@/lib/db/client", async () => {
+  const { PgDialect } = await import("drizzle-orm/pg-core");
+  const dialect = new PgDialect();
+  type Row = Record<string, unknown>;
+  type Chain = Promise<Row[]> & {
+    where: (condition?: SQL) => Chain;
     orderBy: () => Chain;
     limit: () => Chain;
   };
-  const query = (rows: Record<string, unknown>[]): Chain => {
+  // Honours the conditions the B3 projection relies on (role, edit_kind, message_id);
+  // every other condition (ids, chats) is left to the rows each test sets.
+  const filtered = (rows: Row[], condition?: SQL): Row[] => {
+    if (!condition) return rows;
+    const { sql, params } = dialect.sqlToQuery(condition);
+    const role = /"role" = \$(\d+)/.exec(sql);
+    return rows.filter((row) =>
+      (!role || row.role === params[Number(role[1]) - 1]) &&
+      (!/"edit_kind" is null/.test(sql) || row.editKind == null) &&
+      (!/"message_id" is not null/.test(sql) || row.messageId != null));
+  };
+  const query = (rows: Row[]): Chain => {
     const chain: Chain = Object.assign(Promise.resolve(rows), {
-      where: () => chain,
+      where: (condition?: SQL) => query(filtered(rows, condition)),
       orderBy: () => chain,
       limit: () => chain,
     });
     return chain;
   };
-  return {
-    db: { select: () => ({ from: (table: PgTable) => query(rowsByTable.get(table) ?? []) }) },
-  };
+  const select = () => ({ from: (table: PgTable) => query(rowsByTable.get(table) ?? []) });
+  return { db: { select, selectDistinct: select } };
 });
 
 import {
@@ -134,8 +148,13 @@ describe("getKostnadsfriGenerationBySlug with an imported initial version", () =
     initial_version_id: "ver_draft",
     initial_claimed_at: new Date("2026-12-12T08:00:00Z"),
   };
-  const draft = { id: "ver_draft", chatId: "chat_q", createdAt: new Date("2026-12-12T08:00:00Z"), editKind: "kostnadsfri_draft" };
-  const aiVersion = { id: "ver_ai", chatId: "chat_q", createdAt: new Date("2026-12-12T08:09:00Z"), editKind: null };
+  const draft = {
+    id: "ver_draft", chatId: "chat_q", createdAt: new Date("2026-12-12T08:00:00Z"), editKind: "kostnadsfri_draft", messageId: "msg_intro",
+  };
+  const aiVersion = { id: "ver_ai", chatId: "chat_q", createdAt: new Date("2026-12-12T08:09:00Z"), editKind: null, messageId: "msg_ai" };
+  // Every builder chat opens with Alina's assistant message next to the draft; only a customer turn starts a build.
+  const intro = { chatId: "chat_q", role: "assistant" };
+  const customerTurn = { chatId: "chat_q", role: "user" };
 
   beforeEach(() => {
     rowsByTable.set(kostnadsfriCampaignEntitlements, [bound]);
@@ -144,13 +163,14 @@ describe("getKostnadsfriGenerationBySlug with an imported initial version", () =
 
   it("does not count the quick builder's draft as a succeeded generation", async () => {
     rowsByTable.set(engineVersions, [draft]);
+    rowsByTable.set(engineMessages, [intro]);
 
     expect((await getKostnadsfriGenerationBySlug(["acme-ab"])).get("acme-ab")).toEqual(notStarted);
   });
 
   it("does not count an imported repo either, and is in progress once a customer turn reached the chat", async () => {
     rowsByTable.set(engineVersions, [{ ...draft, editKind: "imported_repo" }]);
-    rowsByTable.set(engineMessages, [{ chatId: "chat_q" }]);
+    rowsByTable.set(engineMessages, [intro, customerTurn]);
 
     expect((await getKostnadsfriGenerationBySlug(["acme-ab"])).get("acme-ab")).toEqual({
       state: "in-progress", completedAt: null, siteId: null,
@@ -159,7 +179,21 @@ describe("getKostnadsfriGenerationBySlug with an imported initial version", () =
 
   it("reports a failed first build from the latest generation log", async () => {
     rowsByTable.set(engineVersions, [draft]);
-    rowsByTable.set(engineMessages, [{ chatId: "chat_q" }]);
+    rowsByTable.set(engineMessages, [intro, customerTurn]);
+    rowsByTable.set(engineGenerationLogs, [
+      { chatId: "chat_q", success: false, createdAt: new Date("2026-12-12T08:05:00Z") },
+    ]);
+
+    expect((await getKostnadsfriGenerationBySlug(["acme-ab"])).get("acme-ab")).toEqual({
+      state: "failed", completedAt: null, siteId: null,
+    });
+  });
+
+  it("does not count the integration build's exact-file copy, which has no message, as an AI version", async () => {
+    // finalize-design forks the imported repo into an F3 row without edit_kind and without message_id; the AI build then fails.
+    rowsByTable.set(engineVersions, [{ ...draft, editKind: "imported_repo" },
+      { id: "ver_f3", chatId: "chat_q", createdAt: new Date("2026-12-12T08:03:00Z"), editKind: null, messageId: null }]);
+    rowsByTable.set(engineMessages, [intro, customerTurn]);
     rowsByTable.set(engineGenerationLogs, [
       { chatId: "chat_q", success: false, createdAt: new Date("2026-12-12T08:05:00Z") },
     ]);
@@ -171,7 +205,7 @@ describe("getKostnadsfriGenerationBySlug with an imported initial version", () =
 
   it("reports the chat's first AI version as the succeeded generation", async () => {
     rowsByTable.set(engineVersions, [draft, aiVersion]);
-    rowsByTable.set(engineMessages, [{ chatId: "chat_q" }]);
+    rowsByTable.set(engineMessages, [intro, customerTurn]);
 
     expect((await getKostnadsfriGenerationBySlug(["acme-ab"])).get("acme-ab")).toEqual({
       state: "succeeded", completedAt: "2026-12-12T08:09:00.000Z", siteId: "proj_1",

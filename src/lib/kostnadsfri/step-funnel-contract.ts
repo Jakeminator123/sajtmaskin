@@ -113,7 +113,7 @@ export const KOSTNADSFRI_DETAIL_STAGES = [
   "pressedBuild", // `bygg-klick` eller stegraden `bygge`
   "buildStarted", // stegraden `byggstart`
   // Livscykelns två sista händelser (kriterium B3, 2026-12-12), skilda åt. Skissen och annan importerad HTML räknas aldrig.
-  "versionSaved", // AI-bygget sparade en version: en version utan `edit_kind` i byggarchatten efter starten, en lyckad körning i genereringsloggen efter starten, eller pageUsable
+  "versionSaved", // AI-bygget sparade en version: en version utan `edit_kind` och med `message_id` i byggarchatten efter starten, en lyckad körning i genereringsloggen efter starten, eller pageUsable
   "pageUsable", // sidan går att använda: en sådan version klarade verifieringen och befordrades (`release_state = 'promoted'`), eller completedEdits >= 1
   "registerOpened", // tryckte på Ladda ner, GitHub eller Publicera: registreringsrutan öppnades (`/registrering-kampanj/visad/*`)
   "accountSaved", // kampanjkontot sparat (samma regel som ovan)

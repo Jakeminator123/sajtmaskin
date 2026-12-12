@@ -120,29 +120,31 @@ describe("buildKostnadsfriFunnelDetail", () => {
       pages: new Map(),
     });
     // Skissen är chattens första version och befordrad redan före byggstarten.
-    const draft: KostnadsfriBuildVersion = { at: at(5), editKind: "kostnadsfri_draft", usable: true };
+    const draft: KostnadsfriBuildVersion = { at: at(5), editKind: "kostnadsfri_draft", messageId: "m-skiss", usable: true };
 
     it("ger sparad men inte användbar när AI-versionen inte klarat granskningen", () => {
-      const detail = run([draft, { at: at(14), editKind: null, usable: false }]);
+      const detail = run([draft, { at: at(14), editKind: null, messageId: "m-1", usable: false }]);
       expect(detail.overall.reached).toMatchObject({ buildStarted: 1, versionSaved: 1, pageUsable: 0 });
       expect(detail.stoppedAt).toMatchObject({ versionSaved: 1, pageUsable: 0 });
       expect(detail.engagement.buildVersionsAvailable).toBe(true);
     });
 
     it("ger både sparad och användbar när AI-versionen befordrats", () => {
-      const detail = run([draft, { at: at(14), editKind: null, usable: true }]);
+      const detail = run([draft, { at: at(14), editKind: null, messageId: "m-1", usable: true }]);
       expect(detail.overall.reached).toMatchObject({ versionSaved: 1, pageUsable: 1 });
       expect(detail.stoppedAt).toMatchObject({ versionSaved: 0, pageUsable: 1 });
       expect(kostnadsfriDetailPreviousStage("pageUsable")).toBe("versionSaved");
       expect(kostnadsfriDetailPreviousStage("versionSaved")).toBe("buildStarted");
     });
 
-    it("räknar inte importerad HTML som ett AI-bygge, inte ens befordrad efter starten", () => {
+    it("räknar inte importerad HTML eller en filkopia utan meddelande som ett AI-bygge, inte ens befordrad efter starten", () => {
       const detail = run([
         draft,
-        { at: at(14), editKind: "restore", usable: true },
-        { at: at(15), editKind: "imported_repo", usable: true },
-        { at: at(16), editKind: "quick_edit", usable: true },
+        { at: at(14), editKind: "restore", messageId: "m-2", usable: true },
+        { at: at(15), editKind: "imported_repo", messageId: "m-3", usable: true },
+        { at: at(16), editKind: "quick_edit", messageId: null, usable: true },
+        // Integrationsbyggets rena filkopia (finalize-design): ingen edit_kind, men inget meddelande, alltså ingen AI.
+        { at: at(17), editKind: null, messageId: null, usable: true },
       ]);
       expect(detail.overall.reached).toMatchObject({ buildStarted: 1, versionSaved: 0, pageUsable: 0 });
       expect(detail.stoppedAt).toMatchObject({ buildStarted: 1 });

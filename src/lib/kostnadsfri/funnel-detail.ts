@@ -152,7 +152,7 @@ export function buildKostnadsfriFunnelDetail(input: {
     const startedAt = input.stepFirstAt(id, "byggstart");
     if (!buildVersions || !outcome?.startedAttributed || !outcome.chatId || !startedAt) return [];
     return (buildVersions.get(outcome.chatId) ?? []).filter((version) =>
-      isAiGeneratedVersion(version.editKind) && version.at.getTime() >= startedAt.getTime());
+      isAiGeneratedVersion(version) && version.at.getTime() >= startedAt.getTime());
   };
 
   const reachedOf = (id: string): Record<KostnadsfriDetailStage, boolean> => {
