@@ -45,6 +45,7 @@ import { ENGINE_CHATS_API_PREFIX } from "@/lib/api/engine-chats-path";
 import { resolveInboundPreviewUrl } from "@/lib/api/preview-url-contract";
 import {
   clearPendingBuilderDraft,
+  pendingInitDraftChoices,
   savePendingBuilderDraft,
   serializeAttachmentUrls,
 } from "@/lib/builder/pending-builder-draft";
@@ -71,6 +72,7 @@ export function useCreateChat(
     appProjectId,
     linkedProjectId,
     selectedModelTier,
+    customerModelTier,
     enableImageGenerations,
     enableImageMaterialization = false,
     blobMediaPreference,
@@ -138,6 +140,7 @@ export function useCreateChat(
         savePendingBuilderDraft({
           text: initialMessage,
           attachmentUrls: serializeAttachmentUrls(options.attachments),
+          ...pendingInitDraftChoices(customerModelTier),
         });
         onAuthRequired?.("generation");
         return false;
@@ -749,6 +752,7 @@ export function useCreateChat(
             savePendingBuilderDraft({
               text: initialMessage,
               attachmentUrls: serializeAttachmentUrls(options.attachments),
+              ...pendingInitDraftChoices(customerModelTier),
             });
             onAuthRequired?.("generation");
             setMessages([]);
@@ -761,6 +765,7 @@ export function useCreateChat(
             savePendingBuilderDraft({
               text: initialMessage,
               attachmentUrls: serializeAttachmentUrls(options.attachments),
+              ...pendingInitDraftChoices(customerModelTier),
             });
             toast.error(
               buildApiErrorMessage({
@@ -938,6 +943,7 @@ export function useCreateChat(
       isCreatingChat,
       resetBeforeCreateChat,
       selectedModelTier,
+      customerModelTier,
       enableImageGenerations,
       enableImageMaterialization,
       blobMediaPreference,

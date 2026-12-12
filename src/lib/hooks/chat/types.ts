@@ -333,6 +333,8 @@ export type ChatMessagingParams = {
   /** Maps to API `projectId` / legacy `v0ProjectId` in responses. */
   linkedProjectId?: string | null;
   selectedModelTier: ModelTier;
+  /** SM-144: the new build's level when the customer chose it; `null` for the default. */
+  customerModelTier?: ModelTier | null;
   isModelTierReady?: () => boolean;
   enableImageGenerations: boolean;
   enableImageMaterialization?: boolean;

@@ -5,7 +5,7 @@ import { useEffect, useState } from "react";
 import type { ReadonlyURLSearchParams } from "next/navigation";
 import { toast } from "sonner";
 import { normalizeBuildIntent, type BuildIntent, type BuildMethod } from "@/lib/builder/build-intent";
-import { resetInitBuildChoices, setCurrentInitBuildChoices } from "@/lib/builder/init-build-choices";
+import { hydrateGuidedInitBuildChoices, resetInitBuildChoices } from "@/lib/builder/init-build-choices";
 import { GUIDED_BUILD_SOURCE, readGuidedChoices } from "@/lib/builder/guided-build-choices";
 import type { ChatMessage } from "@/lib/builder/types";
 import { debugLog } from "@/lib/utils/debug";
@@ -160,7 +160,7 @@ export function useBuilderEntryHydration({
             router.replace(`/builder?${params.toString()}`);
             return;
           }
-          setCurrentInitBuildChoices(choices, { source: "hydration" });
+          hydrateGuidedInitBuildChoices(choices);
         }
         setEntryIntentActive(true);
         setResolvedPrompt(data.prompt);
