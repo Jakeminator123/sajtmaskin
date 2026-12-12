@@ -1242,6 +1242,38 @@ export default function Page() {
     expect(updateChatOrchestrationSnapshot).not.toHaveBeenCalled();
   });
 
+  // SM-173: `llm_usage.run_id` was the fixed text `root` for every first pass.
+  it("gives each run's usage rows the run's own id, not the fixed text root", async () => {
+    const { finalizeUsageRunId, getLlmUsageContext, runWithLlmUsageContext } =
+      await import("@/lib/observability/llm-usage");
+    const finalizeRun = (repairPassIndex: number) =>
+      runWithLlmUsageContext({}, async () => {
+        await finalizeAndSaveVersion({
+          accumulatedContent:
+            '```tsx file="src/app/page.tsx"\nexport default function Page() { return (<main><h1>Hello from Acme</h1><p>Welcome to Acme — modern infrastructure, careful onboarding, friendly support every day, and a dedicated success manager who actually picks up the phone within seconds of dialing</p></main>); }\n```',
+          chatId: "chat_1",
+          model: "gpt-5.4",
+          resolvedScaffold: null,
+          urlMap: {},
+          startedAt: Date.now() - 500,
+          repairPassIndex,
+        });
+        const { runId, claimKey } = getLlmUsageContext();
+        return { runId, claimKey };
+      });
+
+    const first = await finalizeRun(0);
+    const second = await finalizeRun(0);
+    const repair = await finalizeRun(1);
+    expect(first.runId).toBe(first.claimKey);
+    expect(second.runId).toBe(second.claimKey);
+    expect(first.runId).not.toBe(second.runId);
+    expect([first.runId, second.runId]).not.toContain("root");
+    expect(repair.runId).toBe(`${repair.claimKey}:repair-1`);
+    // Outside a usage scope there is no run to name.
+    expect(finalizeUsageRunId(0)).toBeUndefined();
+  });
+
   it("persists orchestration snapshot when orchestrationStreamMeta is provided", async () => {
     await finalizeAndSaveVersion({
       accumulatedContent:

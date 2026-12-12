@@ -161,6 +161,15 @@ export async function createLlmUsageRecord(record: CreateLlmUsageRecord): Promis
 }
 
 /**
+ * Alinas rader (fas `openclaw`) bär sin chatt och session från början (K2,
+ * SM-171) men hör aldrig till ett bygge: en `version_id` skulle lägga turen i
+ * versionens debitering (`buildGenerationQuote`), och chatten är gratis för
+ * kunden. Därför efterstämplas de aldrig, inte heller på den gamla vägen utan
+ * `claimKey` som annars tar varje ostämplad rad i chatten.
+ */
+const notAlinaTurn = sql`${llmUsage.phase} <> 'openclaw'`;
+
+/**
  * Stämpla `chat_id` på sessionens rader som saknar det.
  *
  * På init körs Deep Brief och scaffold-embeddings INNAN chatten existerar, så
@@ -190,6 +199,7 @@ export async function attachChatToUnassignedLlmUsage(
       and(
         eq(llmUsage.session_id, sessionId),
         sql`${llmUsage.chat_id} IS NULL`,
+        notAlinaTurn,
         gt(llmUsage.created_at, sql`now() - (${String(maxAgeMinutes)} || ' minutes')::interval`),
         ...(claimKey ? [sql`${llmUsage.meta} ->> 'claimKey' = ${claimKey}`] : []),
       ),
@@ -236,6 +246,7 @@ export async function attachVersionToUnassignedLlmUsage(
       and(
         eq(llmUsage.chat_id, chatId),
         sql`${llmUsage.version_id} IS NULL`,
+        notAlinaTurn,
         ...(claimKey ? [sql`${llmUsage.meta} ->> 'claimKey' = ${claimKey}`] : []),
         gt(llmUsage.created_at, sql`now() - (${String(maxAgeMinutes)} || ' minutes')::interval`),
         ...(!claimKey
