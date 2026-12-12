@@ -168,12 +168,14 @@ describe.skipIf(!target.url)("schemalagd återupptagning mot riktig Postgres (F2
       }
       offset += 24 * 60 * 60_000;
       expect(await repo.listServerPostcheckCandidates(2, deadline(), scope, { scheduled: true })).toEqual([]);
+      // The customer's open builder tab still selects it (scoped, unscheduled). Selection
+      // skips any version under a live lease, so this runs before the lease below.
+      expect(await repo.listServerPostcheckCandidates(1, deadline(), scope)).toEqual([scope]);
       const lease = await repo.acquireVersionLease(versionId, "server_verify");
       try {
         expect(await budget.reserveServerResumeAttempt(resumeTarget(lease!.runId), { scheduled: true })).toMatchObject({
           status: "scheduled_restarts_exhausted", snapshot: { scheduledRestarts: 6, scheduledRestartGate: "exhausted" } });
-        // The customer's open builder tab still wakes it (scoped selection, unscheduled reservation).
-        expect(await repo.listServerPostcheckCandidates(1, deadline(), scope)).toEqual([scope]);
+        // ...and its unscheduled reservation is not stopped by the scheduled cap.
         expect(await budget.reserveServerResumeAttempt(resumeTarget(lease!.runId)))
           .toMatchObject({ status: "resume_reserved", attemptId: 7 });
       } finally {
