@@ -171,6 +171,34 @@ får aldrig skriva över persisterade env-bytes. Modell-emissioner och
 deterministiska tillskott hålls isär. Ägare: [fast-path.ts](../../src/lib/gen/stream/finalize-version/fast-path.ts)
 och [verifier-phase.ts](../../src/lib/gen/stream/finalize-version/verifier-phase.ts).
 
+Beställda publika sidor ska gå att nå (F14). På första bygget lägger
+[nav-synken](../../src/lib/gen/scaffolds/sync-nav-from-route-plan.ts) till en
+menylänk för varje planerad sida på första nivån som har sin sidfil men saknar
+länk i header, sidfot eller meny. Länken skrivs i scaffoldens `navSurface`-fil,
+och bara om en annan fil importerar den. Menyn ska vara en enda array som
+renderas med `.map(`, med poster av exakt `{ label|name|title, href }` som
+strängar, i valfri ordning och med eller utan `as const`/`satisfies`. Menyn
+måste ha minst en intern länk och får inte heta som en lista med sociala
+länkar eller språk. Typerna prövas strikt, eftersom en ny sökväg annars kan
+ge typfel i kundens sajt. Förekommer `typeof <menynamn>` i headern eller i en
+fil som importerar den läggs ingen länk till, inte heller när det är en
+prop-annotering. Har menyn en typannotering eller `satisfies` måste
+elementtypen uttryckligen säga `href: string` och `string` för textfältet,
+direkt eller i en `type`/`interface` i samma fil. En ren `as const` utan
+`typeof` ändras. Finns en
+post med samma text redan (till exempel ankaret `Om oss → /#om`) läggs ingen
+ny till. Menytexten är svensk: planens namn, vanliga engelska namn översatta,
+annars slugen som text. Dynamiska sidor, undersidor och tekniska sidor (tack,
+villkor och policyer, inloggning, konto, kassa, sök) tvingas inte in i menyn.
+Ingen sida raderas. En meny i annan form, till exempel `{ id, label }` som
+renderas som `#${id}`, eller med typer som inte klarar prövningen ändras
+inte. Då står en icke-blockerande varning kvar från
+[preflight-passet](../../src/lib/gen/stream/finalize-preflight/passes.ts).
+I byggkvalitetsfixturerna läggs länken till i 3 av 11 headers (Lyktrutan).
+Linje typar en prop med `typeof` och lämnas; Tenn och Runa har formen
+`{ id, label }`. Saknas menyfil helt
+prövas länkarna mot alla filer i stället för att passet tiger.
+
 Verifiern får veta vilket läge bygget är i. I designläget räcker lokal
 bekräftelse för ett formulär märkt `data-demo-only`. Verifiern kan stryka ett
 fynd om utebliven leverans när fyndets källposition matchar ett märkt formulär

@@ -399,4 +399,39 @@ describe("runFinalizePreflightAll reverse nav gate", () => {
       ]),
     );
   });
+
+  it("is not silent without a nav file: warns for planned pages no href reaches (F14)", () => {
+    const result = runFinalizePreflightAll({
+      files: [
+        file("app/page.tsx", `export default function Home() { return <a href="/priser">Priser</a>; }`),
+        file("app/om-oss/page.tsx", `export default function Om() { return null; }`),
+        file("app/priser/page.tsx", `export default function Priser() { return null; }`),
+      ],
+      actualRoutes: ["/", "/om-oss", "/priser"],
+      plannedRoutePaths: ["/", "/om-oss", "/priser"],
+    });
+    // `/` is the entry point; `/priser` is linked from the start page.
+    expect(result.unlinkedPlannedRoutes.map((entry) => entry.path)).toEqual(["/om-oss"]);
+    const message = formatUnlinkedRouteMessage({ path: "/om-oss" }, { navFileFound: false });
+    expect(message).toContain("no navigation file");
+    expect(result.issues).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          file: "/om-oss",
+          severity: "warning",
+          message,
+          category: "non_blocking_quality_warning",
+        }),
+      ]),
+    );
+  });
+
+  it("stays quiet without a nav file when only the start page is planned", () => {
+    const result = runFinalizePreflightAll({
+      files: [file("app/page.tsx", `export default function Home() { return null; }`)],
+      actualRoutes: ["/"],
+      plannedRoutePaths: ["/"],
+    });
+    expect(result.unlinkedPlannedRoutes).toEqual([]);
+  });
 });
