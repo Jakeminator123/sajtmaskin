@@ -650,6 +650,33 @@ describe.skipIf(!target.url)("generationsdebitering mot riktig Postgres", () => 
     );
   }, 60_000);
 
+  // Ägarbeslut 2026-12-12 och granskningsfynd på #2201: undantaget skrivs bara
+  // när markören skapas, och svaret säger om just det här anropet skrev det
+  // (`xmax = 0` i RETURNING), så körloggens rad räknar rätt versioner.
+  it("skriver undantaget bara när markören skapas och svarar om det skrevs", async () => {
+    const waivedVersionId = `ver_gbtest_waived_${runTag}`;
+    const target = {
+      chatId: historicalChatId,
+      versionId: waivedVersionId,
+      userId: historicalUserId,
+      claimKey: `claim-waived-${runTag}`,
+      interruptedByOurFault: true,
+    };
+    try {
+      await expect(billing.establishGenerationBilling(target)).resolves.toEqual({ streamInterruptionWaived: true });
+      await expect(
+        billing.establishGenerationBilling({ ...target, claimKey: `claim-waived-retry-${runTag}` }),
+      ).resolves.toEqual({ streamInterruptionWaived: false });
+      const { rows } = await pool.query<{ price_breakdown: Record<string, unknown> | null }>(
+        "select price_breakdown from generation_billings where version_id = $1",
+        [waivedVersionId],
+      );
+      expect(rows[0]?.price_breakdown).toMatchObject({ streamInterruptionWaived: true });
+    } finally {
+      await pool.query("delete from generation_billings where version_id = $1", [waivedVersionId]);
+    }
+  }, 60_000);
+
   it("H03/H25: låter den fjärde av fyra parallella nollsaldo-generationer gå högst 10 credits under noll och skriver av resten", async () => {
     const settings = await billing.getGenerationBillingSettings();
     const expectedCharge = calculateCustomerCharge({

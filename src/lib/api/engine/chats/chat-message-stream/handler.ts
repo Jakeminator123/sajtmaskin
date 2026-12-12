@@ -74,8 +74,10 @@ import {
   shouldIgnorePersistedScaffoldForMatch,
 } from "@/lib/providers/own-engine/follow-up-clarification";
 import { classifyFollowUpIntentWithStrategy } from "@/lib/providers/own-engine/follow-up-intent-router";
+import { classifyProviderError, isOurFault } from "@/lib/providers/own-engine/provider-error-messages";
 import { withRateLimit } from "@/lib/rate-limit";
 import {
+  getLlmUsageContext,
   runWithLlmUsageContext,
   safeUsageOwnerId,
   setLlmUsageContext,
@@ -88,6 +90,11 @@ import {
 import { debugLog } from "@/lib/utils/debug";
 import { sendMessageSchema } from "@/lib/validations/chat-schemas";
 import { createCommitCreditsOnce } from "../credits-handler";
+import {
+  bookWaivedVersionRepair,
+  withStreamInterruptionRepairCapNotice,
+  type WaivedVersionRepair,
+} from "../waived-version-repair";
 import { buildFollowUpFileContextDecision } from "../follow-up-file-context";
 import { parseChatRequestMeta } from "../parse-chat-request-meta";
 import { buildStreamErrorResponse } from "../stream-error-response";
@@ -133,6 +140,27 @@ export async function handleMessageStreamRequest(
     let acquiredUserGenerationLock: ChatGenerationLock | null = null;
     let acceptedBuildRequest: BuildRequest | null = null;
     let generationStarted = false;
+    // Ägarbeslut 2026-12-12 («ja 2»): an autofix on a version waived after
+    // our fault is one of its two free repairs, or a paid one the customer
+    // agreed to (`waived-version-repair.ts`).
+    let waivedRepair: WaivedVersionRepair | null = null;
+    // Set once the credit gate let the turn in and its build order was
+    // accepted. Before that no model work can have run.
+    let admitted = false;
+    // A refusal before admission gives the booking back. Once admitted, a free
+    // booking goes back only when our fault stopped the turn (the stream's
+    // `onOurFault`, or the catch below), after the build's own work (finalize
+    // and charge). An answer instead of a build uses the slot (granskningsfynd
+    // F1 på #2201).
+    const finishWaivedRepair = async () => {
+      const repair = waivedRepair;
+      waivedRepair = null;
+      if (!repair) return;
+      const outcome = { admitted };
+      const work = generationStarted ? generationComplete() : undefined;
+      if (work) keepGenerationCleanupAlive(work.then(() => repair.finish(outcome)));
+      else await repair.finish(outcome);
+    };
     try {
       const response = await runWithLlmUsageContext({ sessionId }, async () => {
         const promptStartedAt = Date.now();
@@ -690,6 +718,20 @@ export async function handleMessageStreamRequest(
         if (f3GateResult instanceof Response) {
           return f3GateResult;
         }
+        // The autofix overwrites its base version. On a version waived after
+        // our fault, book the repair before the credit gate: past the two
+        // free ones it is refused here, before any work, until the customer
+        // agrees to pay (`acceptPaidRepair`); then it is an ordinary repair.
+        if (!metaPlanMode && metaPromptSourceKind === "autofix" && metaEngineBaseVersionId) {
+          const booking = await bookWaivedVersionRepair({
+            chatId,
+            versionId: metaEngineBaseVersionId,
+            claimKey: getLlmUsageContext().claimKey,
+            acceptPaid: meta?.acceptPaidRepair === true,
+          });
+          if (booking.kind === "refused") return attachSessionCookie(booking.response);
+          if (booking.kind === "booked") waivedRepair = booking.repair;
+        }
         const creditContext = {
           modelId: resolvedModelId,
           thinking: resolvedThinking,
@@ -715,6 +757,10 @@ export async function handleMessageStreamRequest(
           // kampanjen, men ett kreditavslag i ett kampanjprojekt ska visas som
           // före H25: kampanjkontot kan inte köpa. Bara för fältet i 402-svaret.
           campaignRefusalProjectId: metaPlanMode || campaignTierLocked ? engineChat.project_id : null,
+          // One of the two free repairs of a waived version needs no balance,
+          // as on the manual repair route. Only that booking: a paid one, an
+          // unbooked autofix and every other run keep the start requirement.
+          ...(waivedRepair && !waivedRepair.paid && { startRequirementWaived: true }),
         });
         if (!creditCheck.ok) {
           // Grinden ligger före prompt-loggen och före user-raden, så ett avslag
@@ -732,6 +778,11 @@ export async function handleMessageStreamRequest(
               promptChars: message.length,
             });
           }
+          // A paid repair the customer agreed to: say why it is not free.
+          // Its booking goes back below, since nothing started.
+          if (waivedRepair?.paid) {
+            return attachSessionCookie(await withStreamInterruptionRepairCapNotice(creditCheck.response));
+          }
           return attachSessionCookie(creditCheck.response);
         }
         acquiredUserGenerationLock = creditCheck.generationLock;
@@ -740,6 +791,7 @@ export async function handleMessageStreamRequest(
         });
         if (accepted) return attachSessionCookie(accepted);
         acceptedBuildRequest = buildRequest;
+        admitted = true;
         // H24: the build runs on when the customer leaves; Avbryt reaches it through the receipt.
         if (buildRequest) watchGenerationStop(buildRequest.id, () => readBuildStopRequested(buildRequest));
         const { fileDerivedTier3BuildSpec, f3ResolvedBaseVersionId } = f3GateResult;
@@ -1009,11 +1061,12 @@ export async function handleMessageStreamRequest(
           requestAttachments,
           promptOrchestration,
         });
-        const commitCreditsOnce = createCommitCreditsOnce(creditCheck, {
+        const chargeOnce = createCommitCreditsOnce(creditCheck, {
           rejectIfNegativeFixedCommit: Boolean(metaPlanMode),
           // A charge without a version is found again by its order (H20).
           ...(buildRequest && { fixedChargeKey: buildRequest.id }),
         });
+        const commitCreditsOnce = waivedRepair ? waivedRepair.wrapCommit(chargeOnce) : chargeOnce;
 
         const persistedScaffoldId = engineChat.scaffold_id;
         const ignorePersistedScaffoldForMatch = shouldIgnorePersistedScaffoldForMatch({
@@ -1181,6 +1234,7 @@ export async function handleMessageStreamRequest(
 
         return await runCodegenTurn({
           onGenerationStarted: () => { generationStarted = true; },
+          ...(waivedRepair && { onOurFault: waivedRepair.noteOurFault }),
           onConfirmedNoArtifact: () => failBuildRequest(acceptedBuildRequest),
           onCompleted: (versionId) => completeBuildRequest(acceptedBuildRequest, versionId),
           acceptedRegistryBlock,
@@ -1250,6 +1304,17 @@ export async function handleMessageStreamRequest(
           existingVersionsForChat,
         });
       } catch (err) {
+        // Granskningsfynd F2 på #2201: an error of ours that ends an admitted
+        // turn before the stream took over gives a free repair back, like the
+        // stream's own signal. After the build started only our wiring runs
+        // here (image prefetch, pipeline, stream), so anything but the
+        // customer's stop is ours; before it, the stream's rule decides
+        // (`isOurFault`: provider, database, network), since a plain error
+        // there can be the model's empty answer to a question.
+        if (waivedRepair && admitted && generationAbortSignal(req)?.aborted !== true &&
+            (generationStarted || isOurFault(err, classifyProviderError(err)))) {
+          waivedRepair.noteOurFault();
+        }
         return buildStreamErrorResponse({
           err,
           req,
@@ -1264,6 +1329,7 @@ export async function handleMessageStreamRequest(
       }
     });
       if (!response.ok && !generationStarted) await failBuildRequest(acceptedBuildRequest).catch(() => {});
+      await finishWaivedRepair();
       if (acceptedBuildRequest) {
         const work = generationComplete();
         // Settle after the build's own cleanup, even when the client has left.
@@ -1279,6 +1345,7 @@ export async function handleMessageStreamRequest(
         generationComplete(),
       ));
     } catch (err) {
+      await finishWaivedRepair();
       if (acquiredGenerationLock) {
         await releaseChatGenerationLock(acquiredGenerationLock).catch(() => {});
       }

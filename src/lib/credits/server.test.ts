@@ -677,6 +677,59 @@ describe("H03: startkrav, negativt saldo och gratisnivåer", () => {
     expect(createTransaction).not.toHaveBeenCalled();
   });
 
+  // Ägarbeslut 2026-12-12 («ja 2»): one of the two booked free repairs of a
+  // version waived after our fault needs no balance, as on the manual repair
+  // route. Nothing else gets past the requirement.
+  it.each([0, -4])("lets a booked free repair through on a balance of %d, and nothing else", async (diamonds) => {
+    getCurrentUser.mockResolvedValue(account({ diamonds, free_generation_available: false }));
+    const request = new Request("https://example.test");
+
+    const free = await prepareCredits(request, "prompt.refine", { modelId: "premium" }, {
+      allowFreeGeneration: true,
+      startRequirementWaived: true,
+    });
+    expect(free).toMatchObject({ ok: true, usingFreeGeneration: false });
+
+    const ordinary = await prepareCredits(request, "prompt.refine", { modelId: "premium" }, { allowFreeGeneration: true });
+    expect(ordinary.ok).toBe(false);
+    if (!ordinary.ok) {
+      expect(ordinary.response.status).toBe(402);
+      await expect(ordinary.response.json()).resolves.toMatchObject({ insufficientCredits: true, current: diamonds });
+    }
+  });
+
+  // Granskarbeslut 2026-12-12 på Jakobs uttryckliga delegation, antaget av
+  // Jakob samma dag: a booked free repair always costs 0, also when it ends
+  // without a version. The old fixed `prompt.refine` rule (H20) does not
+  // override that promise; a paid repair and every other run keep it.
+  it("never charges a booked free repair the fixed price, while the same run without the booking pays it", async () => {
+    getCurrentUser.mockResolvedValue(account({ diamonds: 500, free_generation_available: false }));
+    const request = new Request("https://example.test");
+    const free = await prepareCredits(request, "prompt.refine", { modelId: "premium" }, {
+      startRequirementWaived: true,
+    });
+    expect(free.ok).toBe(true);
+    if (!free.ok) return;
+    expect(free.cost).toBeGreaterThan(0);
+    await free.commit({ rejectIfNegative: true, idempotencyKey: "order-1" });
+    await free.refund();
+    expect(createTransaction).not.toHaveBeenCalled();
+
+    const paid = await prepareCredits(request, "prompt.refine", { modelId: "premium" });
+    expect(paid.ok).toBe(true);
+    if (!paid.ok) return;
+    await paid.commit({ rejectIfNegative: true });
+    expect(createTransaction).toHaveBeenCalledExactlyOnceWith(
+      "user_1",
+      "prompt_refine",
+      -paid.cost,
+      expect.any(String),
+      undefined,
+      undefined,
+      { rejectIfNegative: true, idempotencyKey: undefined },
+    );
+  });
+
   it("still lets a test account and an already-paid retry through on a negative balance", async () => {
     isTestUser.mockReturnValue(true);
     getCurrentUser.mockResolvedValue(account({ diamonds: -4 }));

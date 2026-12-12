@@ -8,6 +8,8 @@ import {
   classifyProviderError,
   isInfrastructureError,
   isOurFault,
+  OUR_FAULT_PERMANENT_SV,
+  OUR_FAULT_TRANSIENT_SV,
   OUTPUT_TRUNCATED_SV,
   PROVIDER_ERROR_CATALOG,
   STREAM_INCOMPLETE_CODE,
@@ -266,9 +268,10 @@ describe("customer text for a provider fault", () => {
 
   // Mergvakten 2026-12-09 (F1): the same text reaches a run that still saves
   // and charges a partial version, so it may promise nothing about credits.
+  // Three texts since the interrupted stream became a provider fault (2026-12-12).
   it("promises nothing about charges in any provider-fault text", () => {
     const texts = new Set(PROVIDER_ERROR_CATALOG.filter((row) => row.providerFault === true).map((row) => row.sv));
-    expect(texts.size).toBe(2);
+    expect(texts).toEqual(new Set([OUR_FAULT_PERMANENT_SV, OUR_FAULT_TRANSIENT_SV, STREAM_INCOMPLETE_SV]));
     for (const text of texts) expect(text).not.toMatch(CREDIT_PROMISE);
   });
 
@@ -307,17 +310,24 @@ describe("an interrupted model stream", () => {
     expect(STREAM_INCOMPLETE_SV).not.toMatch(/kredit|credit|drar inget|kostar inget|debiter/i);
   });
 
-  // The run is charged like a silent model (owner's call). Flipping the row to
-  // `providerFault: true` is the switch; this test then has to change with it.
-  it("is no provider fault and not ours, so the run is charged as before", () => {
+  // Ägarbeslut 2026-12-12: «Ska en avbruten leverantörsström räknas som vårt
+  // fel, alltså gratis för kunden?» «ja». The catalog row is the switch.
+  it("is a passing provider fault and ours, so the run charges nothing", () => {
     expect(classifyProviderError({ code: STREAM_INCOMPLETE_CODE })).toEqual({
       userMessage: STREAM_INCOMPLETE_SV,
       code: STREAM_INCOMPLETE_CODE,
       permanent: false,
-      providerFault: false,
+      providerFault: true,
     });
     expect(isOurFault({ code: STREAM_INCOMPLETE_CODE }, classifyProviderError({ code: STREAM_INCOMPLETE_CODE })))
-      .toBe(false);
+      .toBe(true);
+    // Its public text read back downstream keeps the verdict.
+    expect(classifyProviderError({ message: STREAM_INCOMPLETE_SV }).providerFault).toBe(true);
+  });
+
+  it("leaves a truncated answer the customer's turn", () => {
+    expect(classifyProviderError({ code: "output_truncated" }).providerFault).toBe(false);
+    expect(isOurFault({ code: "output_truncated" }, classifyProviderError({ code: "output_truncated" }))).toBe(false);
   });
 });
 

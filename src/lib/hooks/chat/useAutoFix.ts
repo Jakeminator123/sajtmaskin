@@ -522,6 +522,10 @@ export function useAutoFix(
   // (in-flight gate set, timer not yet armed) can detect a superseding user
   // prompt and bail before it schedules a now-stale fix.
   const autoFixCancelGenerationRef = useRef(0);
+  // Ägarbeslut 2026-12-12: versions whose free repairs are used (the server
+  // answered `repair_cap_reached`). An automatic fix never tries them again;
+  // the paid repair waits for the customer's click on the offer.
+  const capReachedVersionsRef = useRef<Set<string>>(new Set());
 
   /**
    * Drops a scheduled-but-not-yet-sent autofix. Called by the send lane when
@@ -596,6 +600,17 @@ export function useAutoFix(
         try {
           const now = Date.now();
           pruneStale(autoFixAttemptsRef.current, now);
+
+          const versionKey = `${payload.chatId}:${payload.versionId}`;
+          if (!isManual && capReachedVersionsRef.current.has(versionKey)) {
+            if (typeof window !== "undefined") {
+              console.info("[autofix] free repairs used; waiting for the customer", {
+                chatId: payload.chatId,
+                versionId: payload.versionId,
+              });
+            }
+            return;
+          }
 
           const chatKey = makeChatKey(payload.chatId);
           const chatTotal = autoFixAttemptsRef.current[chatKey]?.count ?? 0;
@@ -726,6 +741,9 @@ export function useAutoFix(
                   messageOptions.scaffoldIdOverride = retryScaffoldId;
                 }
                 outcome = await sendMessage(prompt, messageOptions);
+                if (outcome.status === "rejected" && outcome.reason === "repair_cap_reached") {
+                  capReachedVersionsRef.current.add(versionKey);
+                }
               } finally {
                 // The scheduled cycle owns the in-flight gate until its send
                 // resolves/rejects, so a second autofix can't overlap it.

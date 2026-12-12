@@ -6,6 +6,7 @@ import { PgDialect } from "drizzle-orm/pg-core";
 vi.mock("@/lib/db/client", () => ({ db: {}, dbConfigured: false }));
 
 const { OUR_FAULT_LOG_PREFIX } = await import("@/lib/db/chat-repository/generation-logs");
+const { QUICK_BUILDER_OUR_FAULT_FIELD } = await import("@/lib/kostnadsfri/quick-builder-campaign");
 
 const {
   KOSTNADSFRI_DAILY_FREE_BUILDS_DEFAULT,
@@ -244,6 +245,25 @@ describe("admission counters (SQL run against SQLite)", () => {
       message("mail-b", "2026-12-07T07:00:00.000Z"); // first build hit our quota
       failedLog("mail-b", "2026-12-07T07:01:00.000Z", `${OUR_FAULT_LOG_PREFIX}Engine streaming failed`);
       expect(await countFailedQuickFreeAttempts(tx, "mail-b")).toBe(0);
+    });
+
+    // Granskarbeslut 2026-12-12 på Jakobs uttryckliga delegation: vårt fel ska
+    // inte förbruka kundens kampanjförsök. A version saved after our provider's
+    // stream stopped writes no row of ours; its marker carries the mark
+    // instead, and keeps it when verification later releases the slot.
+    it("(e) a version our provider cut short is no failed attempt, also after verification released its slot", async () => {
+      const ours = { [QUICK_BUILDER_OUR_FAULT_FIELD]: true };
+      firstBuild("2026-12-07T07:00:00.000Z"); // saved after our stream stopped, released
+      bill({ chat: "mail-a", breakdown: { quickBuilderEntitlementId: "ent", ...ours } });
+      expect(await countFailedQuickFreeAttempts(tx, "mail-a")).toBe(0);
+
+      message("mail-a", "2026-12-07T07:10:00.000Z"); // the same kind of version, kept: counted once
+      bill({ chat: "mail-a", entitlement: "ent", phase: "quick_followup_1", breakdown: ours });
+      expect(await countFailedQuickFreeAttempts(tx, "mail-a")).toBe(0);
+
+      message("mail-a", "2026-12-07T07:20:00.000Z"); // released without the mark: the customer's
+      bill({ chat: "mail-a", breakdown: { quickBuilderEntitlementId: "ent" } });
+      expect(await countFailedQuickFreeAttempts(tx, "mail-a")).toBe(1);
     });
   });
 

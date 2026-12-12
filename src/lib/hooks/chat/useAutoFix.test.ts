@@ -750,6 +750,35 @@ describe("useAutoFix", () => {
     expect(sendMessage).toHaveBeenCalledTimes(4);
   });
 
+  // Ägarbeslut 2026-12-12 («ja 2»): once the server refused a repair of this
+  // version past the two free ones, no automatic fix sends again (no loop);
+  // a customer-started fix still reaches the server, which offers the paid repair.
+  it("stops automatic fixes of a version the server refused at the free-repair cap", async () => {
+    const REFUSED: SendMessageOutcome = { status: "rejected", reason: "repair_cap_reached", turnRecorded: false };
+    const sendMessage = vi.fn(async (): Promise<SendMessageOutcome> => REFUSED);
+    const { result } = renderHook(() => useAutoFix(sendMessage));
+
+    await act(async () => {
+      result.current.autoFixHandlerRef.current({ chatId: "chat_1", versionId: "ver_failed", reasons: ["build failed"] });
+      await vi.runAllTimersAsync();
+    });
+    expect(sendMessage).toHaveBeenCalledTimes(1);
+
+    await act(async () => {
+      result.current.autoFixHandlerRef.current({ chatId: "chat_1", versionId: "ver_failed", reasons: ["typecheck failed"] });
+      await vi.runAllTimersAsync();
+    });
+    expect(sendMessage).toHaveBeenCalledTimes(1);
+
+    await act(async () => {
+      result.current.autoFixHandlerRef.current({
+        chatId: "chat_1", versionId: "ver_failed", reasons: ["typecheck failed"], manual: true,
+      });
+      await vi.runAllTimersAsync();
+    });
+    expect(sendMessage).toHaveBeenCalledTimes(2);
+  });
+
   it("does not get stuck 'busy' when a pending timer is cancelled by re-render", async () => {
     const sendMessage1 = vi.fn(async () => STARTED);
     const sendMessage2 = vi.fn(async () => STARTED);

@@ -5,10 +5,14 @@ const execute = vi.hoisted(() => vi.fn());
 const insertedValues = vi.hoisted(() => [] as Array<Record<string, unknown>>);
 const conflictConfigs = vi.hoisted(() => [] as Array<Record<string, unknown>>);
 const updatedValues = vi.hoisted(() => [] as Array<Record<string, unknown>>);
+/** What the upsert's RETURNING answers, in call order; the projection is kept for the SQL check. */
+const upsertAnswers = vi.hoisted(() => [] as Array<Array<{ inserted: boolean }>>);
+const returningProjections = vi.hoisted(() => [] as Array<Record<string, unknown>>);
 
-vi.mock("@/lib/db/client", () => ({
-  dbConfigured: true,
-  db: {
+vi.mock("@/lib/db/client", () => {
+  const db: Record<string, unknown> = {
+    // The quick campaign's marker is written inside a transaction on the same client.
+    transaction: (run: (tx: unknown) => Promise<unknown>) => run(db),
     execute,
     insert: () => ({
       values: (values: Record<string, unknown>) => {
@@ -17,7 +21,12 @@ vi.mock("@/lib/db/client", () => ({
           onConflictDoNothing: () => Promise.resolve(),
           onConflictDoUpdate: (config: Record<string, unknown>) => {
             conflictConfigs.push(config);
-            return Promise.resolve();
+            return Object.assign(Promise.resolve(), {
+              returning: (projection: Record<string, unknown>) => {
+                returningProjections.push(projection);
+                return Promise.resolve(upsertAnswers.shift() ?? []);
+              },
+            });
           },
         };
       },
@@ -49,10 +58,16 @@ vi.mock("@/lib/db/client", () => ({
         }),
       }),
     }),
-  },
-}));
+  };
+  return { dbConfigured: true, db };
+});
 
 vi.mock("./shared", () => ({ assertDbConfigured: vi.fn() }));
+// The quick slot is free for this version; its own rules are tested in the campaign's tests.
+vi.mock("./kostnadsfri-campaign", () => ({
+  shouldWriteQuickBuilderCampaignMarker: vi.fn(async () => true),
+  settleQuickBuilderCampaignSlot: vi.fn(),
+}));
 
 import { CREDIT_PACKAGE_SEK_PER_CREDIT_ORE } from "@/lib/billing/credit-packages";
 import {
@@ -76,6 +91,8 @@ describe("generation billing recovery", () => {
     insertedValues.length = 0;
     conflictConfigs.length = 0;
     updatedValues.length = 0;
+    upsertAnswers.length = 0;
+    returningProjections.length = 0;
   });
 
   it("normalizes persisted claim keys to a distinct non-empty list", () => {
@@ -203,16 +220,30 @@ describe("generation billing recovery", () => {
     expect(conflictSet).not.toHaveProperty("free_generation_eligible");
   });
 
+  // Granskningsfynd på #2201: the log line counts waived versions, so the
+  // marker tells whether this call wrote the waiver. Only the insert does.
+  it("answers whether it wrote the waiver: the insert yes, the conflict branch no", async () => {
+    upsertAnswers.push([{ inserted: true }], [{ inserted: false }]);
+    const target = { chatId: "chat-1", versionId: "version-recovered", userId: "user-1", interruptedByOurFault: true };
+
+    expect(await establishGenerationBilling(target)).toEqual({ streamInterruptionWaived: true });
+    expect(await establishGenerationBilling(target)).toEqual({ streamInterruptionWaived: false });
+    expect(returningProjections).toHaveLength(2);
+    expect(renderSql(returningProjections[0]?.inserted).sql).toBe("(xmax = 0)");
+  });
+
   it("keeps campaign and ordinary markers without the waiver", async () => {
-    await establishGenerationBilling({
+    expect(await establishGenerationBilling({
       chatId: "chat-1",
       versionId: "version-campaign",
       userId: "user-1",
       campaignEntitlementId: "campaign-1",
       campaignPhase: "initial",
       interruptedByOurFault: true,
-    });
-    await establishGenerationBilling({ chatId: "chat-1", versionId: "version-ordinary", userId: "user-1" });
+    })).toEqual({ streamInterruptionWaived: false });
+    expect(await establishGenerationBilling({ chatId: "chat-1", versionId: "version-ordinary", userId: "user-1" }))
+      .toEqual({ streamInterruptionWaived: false });
+    expect(returningProjections).toEqual([]);
 
     const markers = insertedValues.filter((values) => "version_id" in values);
     expect(markers.map((values) => values.version_id)).toEqual(["version-campaign", "version-ordinary"]);
@@ -220,6 +251,28 @@ describe("generation billing recovery", () => {
       expect(values).not.toHaveProperty("price_breakdown");
       expect(values).toMatchObject({ free_generation_eligible: true });
     }
+  });
+
+  // Granskarbeslut 2026-12-12 på Jakobs uttryckliga delegation: vårt fel ska
+  // inte förbruka kundens kampanjförsök. A quick slot's marker gets no waiver,
+  // so it carries the mark the campaign guard reads (only on insert, like the waiver).
+  it("marks a quick slot's marker for a version our provider cut short, and no other quick marker", async () => {
+    const quick = { chatId: "chat-1", userId: "user-1", campaignEntitlementId: "entitlement-1", campaignPhase: "quick_followup_1" as const };
+    expect(await establishGenerationBilling({ ...quick, versionId: "version-cut", interruptedByOurFault: true }))
+      .toEqual({ streamInterruptionWaived: false });
+    await establishGenerationBilling({ ...quick, versionId: "version-whole" });
+
+    const [cut, whole] = insertedValues.filter((values) => "version_id" in values);
+    expect(cut).toMatchObject({
+      version_id: "version-cut",
+      campaign_phase: "quick_followup_1",
+      free_generation_eligible: false,
+      price_breakdown: { quickBuilderInterruptedByOurFault: true },
+    });
+    expect(cut?.price_breakdown).not.toHaveProperty("streamInterruptionWaived");
+    expect(whole).toMatchObject({ version_id: "version-whole" });
+    expect(whole).not.toHaveProperty("price_breakdown");
+    expect(conflictConfigs[0]?.set).not.toHaveProperty("price_breakdown");
   });
 
   it("appends to an existing marker without a creation or pricing-reset path", async () => {
