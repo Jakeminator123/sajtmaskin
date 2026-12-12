@@ -6,6 +6,7 @@ import { getCurrentInitBuildChoices, restoreSubmittedInitBuildChoices, storedIni
 import { normalizeDesignTheme, type DesignTheme } from "@/lib/builder/theme-presets";
 import { DEFAULT_SCAFFOLD_ID, DEFAULT_SCAFFOLD_MODE } from "@/lib/builder/defaults";
 import { GENERATION_IN_PROGRESS_MESSAGE } from "./helpers-errors";
+import { UNCONFIRMED_REGISTER_ADDRESS_MESSAGE, UNCONFIRMED_REGISTER_ADDRESS_REASON } from "@/lib/kostnadsfri/register-address-guard";
 
 export type UserVersionSelection = { id: string; versionId: string };
 export type BuildControlRecoveryContext = {
@@ -90,8 +91,11 @@ export function bindPendingBuildChat(scope: string, id: string, chatId: string) 
 /** The server's refusal of a repair past the free ones on a waived version (2026-12-12). */
 export const REPAIR_CAP_REACHED_REASON = "repair_cap_reached";
 
-/** B9: Alinas tur förde in registrets obekräftade gatuadress; servern stoppade den före allt arbete. */
-export const UNCONFIRMED_REGISTER_ADDRESS_REASON = "unconfirmed_register_address";
+/**
+ * B9: Alinas tur förde in registrets obekräftade gatuadress; servern stoppade
+ * den före allt arbete. Koden och klartexten har en källa, spärrens modul.
+ */
+export { UNCONFIRMED_REGISTER_ADDRESS_MESSAGE, UNCONFIRMED_REGISTER_ADDRESS_REASON };
 
 export function isDefiniteBuildRejection(status: number, data: Record<string, unknown> | null) {
   if ([400, 401, 403, 404, 412].includes(status)) return true;

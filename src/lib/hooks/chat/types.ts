@@ -47,6 +47,12 @@ export type MessageOptions = {
    * Distinct from `promptSourceMeta.sourceKind` (prompt-builder envelopes).
    */
   promptSource?: OpenClawPreparedPromptSource;
+  /**
+   * B9: the text is Alina's, unedited by the customer, whatever rides along.
+   * Sent as `meta.agentAuthored` so the server's register-address guard sees
+   * the turn as hers even when `promptSource` and `buildOrder` are absent.
+   */
+  agentAuthored?: boolean;
   scaffoldModeOverride?: ScaffoldMode;
   scaffoldIdOverride?: string | null;
   /** Override the follow-up base version instead of using current builder selection. */

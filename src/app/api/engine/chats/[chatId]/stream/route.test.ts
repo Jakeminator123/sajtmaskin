@@ -983,6 +983,9 @@ describe("POST /api/engine/chats/[chatId]/stream own-engine follow-up route (mig
       ["her build command", () => alina("Lägg besöksadressen Kafégatan 1, 411 01 Göteborg i sidfoten")],
       ["her build command, other case and spacing", () => alina("Hitta hit: KAFÉGATAN  1 i Göteborg")],
       ["her fill without a build order", () => post({ message: "Karta till Kafégatan1.", promptSource: "openclaw-prepared" })],
+      // Pictures, an inspect point or a Figma link drop the fast-lane tag and the order.
+      ["her proposal's point after the customer's yes", () => post({ message: "Lägg till besöksadressen Kafégatan 1 i sidfoten.", meta: { agentAuthored: true } })],
+      ["her unedited text with something riding along", () => post({ message: "Karta till Kafégatan 1.\n\nUse this Figma design as a reference: https://www.figma.com/design/k", meta: { agentAuthored: true } })],
       ["her request_repair", () => post({ message: "Laga sidfoten med Kafégatan 1", meta: { promptSourceKind: "autofix", buildOrder: order("Laga sidfoten") } })],
       ["her repair after the build", () => post({ message: "Laga sidfoten med Kafégatan 1", meta: { promptSourceKind: "autofix", postBuildRepairExecution: { agentCustomerTurnId: "turn_1", agentActionId: "action_2", baseActionId: "action_1", attemptId: "action_2", trigger: "automatic" } } })],
     ])("stops Alina's unconfirmed register street before lock, credits and generation (%s)", async (_label, send) => {
