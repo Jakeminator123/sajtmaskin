@@ -197,17 +197,29 @@ kartnål. Fasen läser uppgifterna en gång och ger samma värde till
 kodgenereringens eget block, som också får modulen `lib/business-facts.ts`
 som publiceringen skriver om från Företagsuppgifter. Har bolaget inget bekräftat
 står regeln mot påhittade uppgifter och delarnas platshållare kvar som förut.
-Registrets gata i en tur: Alinas byggkommandon går som en vanlig tur till
-följdflödet. Där jämför servern turens text (meddelande, system och meta) med
-exakt den gata den gav Alina för chatten (`readCampaignRegisterAddress`),
-efter normalisering av skiftläge, blanksteg, skiljetecken och diakritiska
-tecken och som hela ord. Står gatan där och har bolaget inte bekräftat samma
-gata i Företagsuppgifter stoppas turen med 409 `unconfirmed_register_address`
-före lås, krediter och generering, med beskedet att bekräfta adressen under
-Företagsuppgifter. Vid ett läsfel går turen igenom. En omskriven gata (en
-förkortning, ett annat nummer) känns inte igen, och reparationsvägen
-(`request_repair`) täcks inte. Källa: `src/lib/kostnadsfri/register-address-guard.ts`
-och `src/lib/api/engine/chats/chat-message-stream/handler.ts`.
+Registrets gata från Alina (samordnarens beslut 2026-12-12 på ägarens
+delegation): spärren gäller det Alina för in, inte det kunden skriver. Den
+prövar Alinas byggkommando (oredigerad ifyllning, `promptSource:
+"openclaw-prepared"`, eller hennes byggorder `meta.buildOrder`), hennes
+`request_repair` och reparation efter bygget (följdflödet) och hennes
+snabbändring `apply_quick_edit` (`origin: "agent"` till `/quick-edit`).
+Ursprunget kommer från klientens meta; det räcker, eftersom den enda som kan
+förfalska det är kunden själv, vars egna ord ändå är tillåtna. Servern jämför
+texten med exakt den gata den gav Alina för chatten
+(`readCampaignRegisterAddress`), efter normalisering av skiftläge, blanksteg
+och skiljetecken (å, ä och ö står kvar) och som hela ord. Står gatan där, har
+kunden inte själv skrivit den i samma beställning (`originalCustomerPrompt`)
+och har bolaget inte bekräftat samma gata i Företagsuppgifter, stoppas turen
+med 409 `unconfirmed_register_address` före lås, krediter och generering
+(snabbändringen före sparandet). Klienten avslutar beställningen utan spökrad
+och visar beskedet: bekräfta adressen under Företagsuppgifter i projektet,
+eller skriv adressen själv i chatten. Kundens egna turer, också första
+bygget med kubens fritextsvar, går igenom. Vid ett läsfel (registret eller
+Företagsuppgifter, `readBusinessFactsForProject` kastar) går turen igenom,
+med en loggrad. En omskriven gata (en förkortning, ett annat nummer) känns
+inte igen. Källa: `src/lib/kostnadsfri/register-address-guard.ts`,
+`src/lib/api/engine/chats/chat-message-stream/handler.ts` och
+`src/app/api/engine/chats/[chatId]/quick-edit/route.ts`.
 H09 (`checkUnconfirmedContactFacts`) rapporterar telefon och e-post i första
 byggets filer som varken står i beställningen eller i Företagsuppgifter; den
 är rådgivande och känner inte igen gatuadresser. Uppgifterna ligger på
@@ -505,13 +517,14 @@ former, inte hem: mellan ungefär hälften och sju av tio av de godkända
 adresserna är också en styrelseledamots egen adress (mätt på lokala leads
 2026-12-12). Därför är adressen bara underlag för analys. Ändringen lägger den
 inte på någon sajt av sig själv; vad Alina säger om den styrs av regeln nedan,
-och en tur till genereringen med gatan stoppas av servern tills bolaget
-bekräftat den i Företagsuppgifter (se Bekräftade kontaktuppgifter ovan). Alina
+och Alinas byggkommando, reparation och snabbändring med gatan stoppas av
+servern tills bolaget bekräftat den i Företagsuppgifter, medan kundens egna
+ord går igenom (se Registrets gata från Alina ovan). Alina
 får den som bolagets registrerade adress, inte bekräftad av bolaget, inte en
 besöksadress och möjligen ägarens bostad, med regeln att hon inte lägger den på
 sajten eller som kartmål, i ett byggkommando eller i ett förslag, och att hon
-ber kunden bekräfta besöksadressen under Företagsuppgifter om kunden vill visa
-den (`openClawRegisterAddressLine`).
+ber kunden bekräfta besöksadressen under Företagsuppgifter, eller skriva
+adressen själv, om kunden vill visa den (`openClawRegisterAddressLine`).
 Röstspåret får den inte, och telefon och e-post följer inte med. Textspåret
 skickar ingen samtalsnyckel, men varje anrop körs som en vanlig agentkörning,
 och gatewayns konfiguration behåller sessionstranskript i upp till 14 dagar

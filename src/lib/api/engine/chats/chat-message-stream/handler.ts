@@ -33,8 +33,9 @@ import * as chatRepo from "@/lib/db/chat-repository-pg";
 import { getGuidedChoicesForFirstChat } from "@/lib/db/services/guided-chat-order";
 import { kostnadsfriQuickTierLocked } from "@/lib/db/services/kostnadsfri-campaign";
 import { addFirstBuildTurn, admitQuickStartTurn, readCampaignRegisterAddress } from "@/lib/db/services/kostnadsfri-quick-start";
-import { collectTurnText, turnHasUnconfirmedRegisterStreet, UNCONFIRMED_REGISTER_ADDRESS_MESSAGE } from "@/lib/kostnadsfri/register-address-guard";
-import { loadBusinessFactsForProject } from "@/lib/projects/business-facts-loader";
+import { collectTurnText, turnHasUnconfirmedRegisterStreet, UNCONFIRMED_REGISTER_ADDRESS_MESSAGE, UNCONFIRMED_REGISTER_ADDRESS_REASON } from "@/lib/kostnadsfri/register-address-guard";
+import { OPENCLAW_PREPARED_PROMPT_SOURCE } from "@/lib/openclaw/prepared-prompt";
+import { readBusinessFactsForProject } from "@/lib/projects/business-facts-loader";
 import { getConfirmedHeroSource } from "@/lib/db/services/version-hero-orders";
 import type { ConfirmedHeroOrder } from "@/lib/builder/init-build-choices";
 import { restoreGuidedInit } from "../restore-guided-init";
@@ -255,20 +256,32 @@ export async function handleMessageStreamRequest(
         const replay = await replayBuildRequest(buildRequest);
         if (replay) return attachSessionCookie(replay);
         // B9 (dokument 06 §3): registrets gatuadress är Alinas analysunderlag,
-        // ingen besöksadress. Hennes byggkommandon blir en tur här, så turens
-        // text jämförs med exakt den gata samma server gav henne för chatten.
-        // Obekräftad i Företagsuppgifter stoppas turen före lås och krediter;
-        // spärren släpper igenom vid fel.
+        // ingen besöksadress. Spärren gäller bara turer från Alina: hennes
+        // oredigerade ifyllning (`promptSource: "openclaw-prepared"`), hennes
+        // byggorder (`meta.buildOrder`, också i `request_repair`) och hennes
+        // reparation efter bygget (`meta.postBuildRepairExecution`). Kundens
+        // egna ord är kundens bekräftelse och går igenom, också i Alinas
+        // beställning (`originalCustomerPrompt`). Ursprunget kommer från
+        // klientens meta; det räcker här, eftersom den enda som kan förfalska
+        // det är kunden själv, vars egna ord ändå är tillåtna. Turens text
+        // jämförs med exakt den gata samma server gav Alina för chatten;
+        // obekräftad i Företagsuppgifter stoppas turen före lås och krediter.
+        // Vid ett läsfel går turen igenom.
+        const agentOrder = autofixOrder ?? parsedMeta.buildOrder;
+        const agentTurn = promptSource === OPENCLAW_PREPARED_PROMPT_SOURCE || Boolean(agentOrder) ||
+          Boolean(meta?.postBuildRepairExecution);
         const registerProjectId = engineChat.project_id;
-        if (registerProjectId && await turnHasUnconfirmedRegisterStreet({
+        if (agentTurn && registerProjectId && await turnHasUnconfirmedRegisterStreet({
           text: collectTurnText([message, system, meta]).join("\n"),
+          customerText: agentOrder?.originalCustomerPrompt ?? null,
           readRegisterStreet: async () => (await readCampaignRegisterAddress({
             projectId: registerProjectId, chatId: engineChat.id, userId: usageOwnerId,
           }))?.street ?? null,
-          readConfirmed: async () => (await loadBusinessFactsForProject(registerProjectId))?.contact.address ?? null,
+          readConfirmed: async () => (await readBusinessFactsForProject(registerProjectId))?.contact.address ?? null,
         })) {
           return attachSessionCookie(NextResponse.json({
-            error: "unconfirmed_register_address", message: UNCONFIRMED_REGISTER_ADDRESS_MESSAGE,
+            error: UNCONFIRMED_REGISTER_ADDRESS_REASON, reason: UNCONFIRMED_REGISTER_ADDRESS_REASON,
+            message: UNCONFIRMED_REGISTER_ADDRESS_MESSAGE,
           }, { status: 409 }));
         }
         const generationLockResult = await acquireChatGenerationLock(engineChat.id);
