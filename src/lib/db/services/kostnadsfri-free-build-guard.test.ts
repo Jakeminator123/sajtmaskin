@@ -197,6 +197,56 @@ describe("admission counters (SQL run against SQLite)", () => {
     expect(await countFailedQuickFreeAttempts(tx, "mail-a")).toBe(3);
   });
 
+  // D4 (2026-12-07): första bygget och två ändringar är gratis. Första bygget är
+  // chattens första kundtur och tar `quick_followup_1`; utkastet (version 1) har
+  // bara ett assistentmeddelande och ingen kundtur.
+  describe("the first build after Alina's questions", () => {
+    function firstBuild(at: string) {
+      message("mail-a", at);
+    }
+    function keep(phase: string) {
+      bill({ chat: "mail-a", entitlement: "ent", phase, breakdown: { quickBuilderEntitlementId: "ent" } });
+    }
+
+    it("(a) a kept first build holds slot 1 and is no failed attempt", async () => {
+      message("mail-a", "2026-12-07T06:59:00.000Z", "assistant"); // the seeded draft
+      firstBuild("2026-12-07T07:00:00.000Z");
+      keep("quick_followup_1");
+      expect(await countFailedQuickFreeAttempts(tx, "mail-a")).toBe(0);
+    });
+
+    it("(b) a kept first build and one kept change count nothing", async () => {
+      firstBuild("2026-12-07T07:00:00.000Z");
+      keep("quick_followup_1");
+      message("mail-a", "2026-12-07T07:10:00.000Z");
+      keep("quick_followup_2");
+      expect(await countFailedQuickFreeAttempts(tx, "mail-a")).toBe(0);
+    });
+
+    it("(c) a kept first build and three failed changes block the next free build", async () => {
+      firstBuild("2026-12-07T07:00:00.000Z");
+      keep("quick_followup_1");
+      message("mail-a", "2026-12-07T07:10:00.000Z"); // aborted: no billing row
+      message("mail-a", "2026-12-07T07:20:00.000Z"); // released: slot given back
+      bill({ chat: "mail-a", breakdown: { quickBuilderEntitlementId: "ent" } });
+      message("mail-a", "2026-12-07T07:30:00.000Z"); // failed: the customer's
+      failedLog("mail-a", "2026-12-07T07:31:00.000Z", "Underlaget blev för långt för att bygga på en gång.");
+      const failed = await countFailedQuickFreeAttempts(tx, "mail-a");
+      expect(failed).toBe(3);
+      expect(decideQuickFreeBuildBlock({ limit: 150, usedToday: 4, failedAttempts: failed })).toBe("failed_attempts");
+    });
+
+    it("(d) a first build that kept no slot counts as one failed attempt, unless it failed because of us", async () => {
+      firstBuild("2026-12-07T07:00:00.000Z"); // released: verification failed
+      bill({ chat: "mail-a", breakdown: { quickBuilderEntitlementId: "ent" } });
+      expect(await countFailedQuickFreeAttempts(tx, "mail-a")).toBe(1);
+
+      message("mail-b", "2026-12-07T07:00:00.000Z"); // first build hit our quota
+      failedLog("mail-b", "2026-12-07T07:01:00.000Z", `${OUR_FAULT_LOG_PREFIX}Engine streaming failed`);
+      expect(await countFailedQuickFreeAttempts(tx, "mail-b")).toBe(0);
+    });
+  });
+
   // Jakobs beslut 2026-12-10: bara kundens egna misslyckanden räknas.
   describe("a turn that failed because of us", () => {
     const quota = `${OUR_FAULT_LOG_PREFIX}Något gick fel hos Sajtmaskin, inte hos dig. (insufficient_quota)`;
