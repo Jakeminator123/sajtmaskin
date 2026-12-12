@@ -426,6 +426,8 @@ export async function repairBuildErrorUnderLease(
       }
       return { started, repairAvailable, skippedReason };
     }
+    // D04: the loop settled; when it left the row `failed`, the code was rejected.
+    verification = { kind: "stop", reason: "repair_settled", retryable: false, gateVerdict: "rejected" };
     reverifyCurrent = repairOutcome.reverifyCurrent;
     reverifyFromContextCasMiss = repairOutcome.contextCasMiss === true;
     if (repairOutcome.integrationMigrationStop && !repairOutcome.reverifyCurrent) {
@@ -457,7 +459,8 @@ export async function repairBuildErrorUnderLease(
         // released in `finally` and nothing else settles it, so a non-stale crash
         // left the version stuck there until the readiness watchdog's much later
         // age cutoff. Mirror `triggerServerVerification`'s catch and resolve the
-        // row to a terminal state on this run's own lease.
+        // row to a terminal state on this run's own lease. D04: our own crash.
+        verification = { kind: "stop", reason: "repair_settled", retryable: false, gateVerdict: "our_fault" };
         await failVersionVerification(
           versionId,
           "Server verification could not complete.",

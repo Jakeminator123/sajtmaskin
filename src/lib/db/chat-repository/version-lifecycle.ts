@@ -19,6 +19,7 @@ import {
 } from "./internal";
 import { leaseTableExists } from "./leases";
 import { isTransientDbError } from "../transient-error";
+import { markQualityGateOrderApproved } from "../services/quality-gate-order";
 import { buildIntegrationMigrationHoldSummary } from "@/lib/gen/verify/stale-verification";
 
 type PromotionPhase = "context_read" | "guard" | "update";
@@ -453,7 +454,10 @@ export async function promoteVersion(
           promotedAt,
         })
         .where(and(versionWriteWhere(versionId, runId), promotionContextCas(snapshot)));
-      return (result.rowCount ?? 0) > 0;
+      const promoted = (result.rowCount ?? 0) > 0;
+      // D04: the approval is a lasting fact of the build order, committed with it.
+      if (promoted) await markQualityGateOrderApproved(tx, versionId, promotedAt);
+      return promoted;
     });
   } catch (error) {
     if (isLockTimeoutError(error)) return null;
@@ -744,7 +748,10 @@ export async function promoteVersionIfUnleased(
               : undefined,
           ),
         );
-      return (result.rowCount ?? 0) > 0;
+      const promoted = (result.rowCount ?? 0) > 0;
+      // D04: the approval is a lasting fact of the build order, committed with it.
+      if (promoted) await markQualityGateOrderApproved(tx, versionId, promotedAt);
+      return promoted;
     });
   } catch (err) {
     if (isLockTimeoutError(err)) {

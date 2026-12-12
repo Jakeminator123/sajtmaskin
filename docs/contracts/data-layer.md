@@ -195,8 +195,39 @@ versionen till 0 credits. Status blir `stream_interrupted_unbilled` när priset
 är komplett; annars står den diagnostiska statusen kvar, fortfarande på 0
 credits, så avstämningen körs. `provider_cost_*` och `billable_ore` står kvar.
 
+`generation_billings.price_breakdown.qualityGateStop` är verifieringens ägares
+utslag när den obligatoriska kvalitetsgrinden slutligt stoppat en vanlig
+version (D04): `rejected` (koden underkänd) eller `our_fault` (vår kontroll
+föll). `recordQualityGateStop` skriver det en gång under markörens radlås,
+tillsammans med `qualityGateStoppedAt` (ISO 8601, UTC), `qualityGateOrder =
+'stopped'` och status `pending`, bara när beställningen är öppen
+(`qualityGateOrder = 'open'`), `engine_versions.verification_state` är
+`failed`, versionen saknar en `deployments`-rad med `status = 'ready'` och
+markören inte är en kampanj-, snabbstarts- eller efterbearbetningsmarkör
+(`usage_started_at`) eller redan har `streamInterruptionWaived`. Utslaget tas
+aldrig bort, och varje settlement bevarar nycklarna.
+
+`generation_billings.price_breakdown.qualityGateOrder` är beställningens läge
+mot kvalitetsgrinden (D04, fynd F1 på #2210;
+[quality-gate-order.ts](../../src/lib/db/services/quality-gate-order.ts)):
+`open` skrivs bara av markörens insert för en vanlig beställning (inte kampanj,
+undantag för vårt fel eller efterbearbetning), aldrig av konfliktgrenen.
+`approved` och `qualityGateApprovedAt` (ISO 8601, UTC) skrivs i promotionens
+transaktion (`promoteVersion`, `promoteVersionIfUnleased`, `acceptRepair`) av en
+UPDATE som bara träffar en öppen beställning. En markör utan nyckeln är från
+före införandet och får aldrig ett utslag. Settlement avräknar markören till 0 credits, sätter
+`free_generation_applied = false` och status `quality_gate_rejected_unbilled`
+respektive `verification_failed_unbilled` när priset är komplett;
+`provider_cost_*` står kvar. Ett senare godkännande ändrar inget (Jakobs
+preciseringar 2026-12-12, punkt C): bara betalda reparationer i bokningslistan
+nedan debiteras. `qualityGateBlockReleasedAt` och `qualityGateBlockReleasedBy`
+(admin-id) skrivs när en admin öppnar kontots spärr för nya byggstarter;
+spärren räknar bara `rejected` med `qualityGateStoppedAt` inom det senaste
+dygnet och utan släppmarkering. Regler och gränser står i
+[LLM-pipelinen](../architecture/llm-pipeline.md#fel-avbrott-och-debitering-per-händelse).
+
 `generation_billings.price_breakdown.streamInterruptionRepairs = { free, paid }`
-finns bara på en markör med flaggan ovan och listar reparationernas
+finns bara på en markör med någon av flaggorna ovan och listar reparationernas
 requestnycklar (`llm_usage.meta.claimKey`), vem som än startade dem: den
 manuella reparationsrutten och autofix-strömmen (Fixa-knappen, Alinas
 `request_repair`, automatisk autofix) bokar på samma lista.

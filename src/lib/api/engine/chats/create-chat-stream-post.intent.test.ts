@@ -207,6 +207,13 @@ describe("ordinary initial full-build receipt placement", () => {
     expect(buildOrders.accept).toHaveBeenCalledOnce();
     expect(buildOrders.fail).toHaveBeenCalledOnce();
   });
+  // D04, point B: a new build order is checked against the account's
+  // quality-gate build block under the admission lease.
+  it("asks admission to apply the quality-gate build block to a new build order", async () => {
+    await handleCreateChatStreamPost(request());
+    expect(prepareGenerationCredits).toHaveBeenCalledWith(
+      expect.anything(), expect.anything(), expect.anything(), expect.anything(), { qualityGateBuildBlock: true });
+  });
   it("H20: ties a charge without a version (a plan, a question) to the accepted order", async () => {
     vi.mocked(tryGenerateServerAutoBrief).mockResolvedValueOnce(null as never); // Past the brief boundary.
     await handleCreateChatStreamPost(request());
