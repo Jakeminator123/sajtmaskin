@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { postOpenClawChatCompletion } from "./gateway-client";
-import { resolveOpenClawModelRoute } from "./model-routing";
+import { ALINA_INIT_ROUTE, resolveOpenClawModelRoute } from "./model-routing";
 
 afterEach(() => {
   vi.restoreAllMocks();
@@ -109,6 +109,32 @@ describe("postOpenClawChatCompletion", () => {
       "openclaw:sajtagenten",
     );
     expect(result.fellBackToStrong).toBe(true);
+  });
+
+  // Röstspåret 2026-12-12: saknas det lätta agentmålet svarar `alina-init`
+  // med samtalsnyckeln, som före den dynamiska nivån.
+  it("retries a voice turn on alina-init with its conversation key", async () => {
+    const fetchMock = vi
+      .spyOn(globalThis, "fetch")
+      .mockResolvedValueOnce(new Response("Unknown agent 'sajtagenten-fast'.", { status: 400 }))
+      .mockResolvedValueOnce(new Response("stream", { status: 200 }));
+
+    const result = await postOpenClawChatCompletion({
+      gatewayUrl: "https://gateway.example",
+      gatewayToken: "secret",
+      route: fastRoute,
+      body: { messages: [], stream: true },
+      timeoutMs: 1_000,
+      fallback: { route: ALINA_INIT_ROUTE, body: { user: "alina-abc" } },
+    });
+
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(JSON.parse(String(fetchMock.mock.calls[0]?.[1]?.body))).not.toHaveProperty("user");
+    expect(JSON.parse(String(fetchMock.mock.calls[1]?.[1]?.body))).toMatchObject({
+      model: "openclaw:alina-init",
+      user: "alina-abc",
+    });
+    expect(result.route).toBe(ALINA_INIT_ROUTE);
   });
 
   it.each([401, 429, 500])("does not retry status %s", async (status) => {

@@ -118,7 +118,11 @@ describe("alinaContextModel without words (PR-10, rad 60, 61 och 63)", () => {
     ["consent with a power", { buildConsent: true, canAct: true }, "strong"],
     ["a guest", { guest: true }, OPENCLAW_GUEST_ROUTE.lane],
     ["routing switched off", { routingEnabled: false }, "strong"],
-    ["the voice lane's own agent", { fixedLane: "strong" }, "strong"],
+    // Röstspåret 2026-12-12: samma regel som chat-routen (`resolveAlinaVoiceRoute`).
+    // Utan ord känns småprat inte igen, så rösten stannar på textens golv.
+    ["a short voice turn", { voiceTurn: { fullCode: false, lookup: false, attachment: false } }, "balanced"],
+    ["a voice turn with the whole code", { voiceTurn: { fullCode: true, lookup: false, attachment: false } }, "balanced"],
+    ["a voice turn with open findings", { hasOpenFindings: true, voiceTurn: { fullCode: false, lookup: false, attachment: false } }, "strong"],
   ])("picks the lane from %s", (_label, change, lane) => {
     expect(alinaContextModelWithoutWords({ ...owned, ...change }).lane).toBe(lane);
   });
