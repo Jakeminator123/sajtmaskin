@@ -389,10 +389,13 @@ står kvar tills den tredje är avräknad. Planläge, manuell reparation, mall,
 import, kampanjprojekt och Extra hög tar ingen plats, och ett bygge utan
 färdig version förbrukar inget. En gratisversion förblir gratis vid
 idempotent/sen usage. En version som återställts efter att vår leverantör
-eller infrastruktur bröt strömmen (`interruptedByOurFault`, ägarbeslut
-2026-12-12) tar ingen plats och avräknas till 0 credits, även vid sen usage,
+eller infrastruktur bröt strömmen, eller som sparats efter att leverantörens
+ström slutade före sitt sista besked (`interruptedByOurFault`, ägarbeslut
+2026-12-12), tar ingen plats och avräknas till 0 credits, även vid sen usage,
 med status `stream_interrupted_unbilled` när priset är komplett;
-leverantörskostnaden står kvar på raden. Avbryt, en klient som lämnar ett
+leverantörskostnaden står kvar på raden. Högst två manuella reparationer av en
+sådan version är gratis; den tredje och följande går genom startkravet och
+debiteras på sin egen usage. Avbryt, en klient som lämnar ett
 bygge som inte körs klart, ett avklippt svar och ett okänt fel debiterar den
 återställda versionen som förut. Ett bygge som fortsätter utan klienten och
 där vårt fel sedan bryter strömmen omfattas av undantaget. Ett 402-svar i byggaren öppnar modalen med «Köp credits»
@@ -405,3 +408,31 @@ Durabla pending-rader och claims ger admin en retryväg om attachning bröts.
 Avstämning får också ta upp nya marker-avgränsade usage-rader; saknad billingrad
 infereras aldrig ur usage. Ekonomispåret saknar innehålls-FK och överlever normal
 innehållsstädning. Operatören granskar utfallet i `/admin/genereringar`.
+
+### Fel, avbrott och debitering per händelse
+
+Ägare: [generation-stream.ts](../../src/lib/providers/own-engine/generation-stream.ts)
+(felet och vem det tillhör), [provider-error-messages.ts](../../src/lib/providers/own-engine/provider-error-messages.ts)
+(`providerFault`, `isOurFault`), [generation-billing.ts](../../src/lib/db/services/generation-billing.ts)
+(undantaget och reparationernas tak) och
+[kostnadsfri-free-build-guard.ts](../../src/lib/db/services/kostnadsfri-free-build-guard.ts)
+(kampanjens försök). «Vårt fel» är ägarbeslutet 2026-12-10; undantaget för
+versioner och taket för reparationer är ägarbesluten 2026-12-12.
+
+| Händelse | Credits | Gratisplats | Räknat kampanjförsök | Reparation |
+| --- | --- | --- | --- | --- |
+| Leverantörsfel utan version (kvot, ogiltig nyckel, kapacitet, 5xx) | Inga | Ingen (ingen version) | Nej: raden med `OUR_FAULT_LOG_PREFIX` dras av | Ingen version |
+| Infrastrukturfel utan version (vår databas eller vårt nätverk) | Fast pris som förut; kontots gratisläge och kampanjen drar inget | Ingen | Nej: raden dras av | Ingen version |
+| Ofullständig leverantörsström utan version (`provider_stream_incomplete`) | Inga | Ingen | Nej: raden dras av | Ingen version |
+| Delversion efter vårt fel: återställd, eller sparad efter ofullständig ström | 0 (`stream_interrupted_unbilled`), också för sen usage | Ingen | Återställd: nej, raden dras av. Sparad efter ofullständig ström: ingen egen rad; en behållen plats i snabbkampanjen räknas inte, en släppt räknas | Två gratis, sedan vanliga (raderna nedan) |
+| Samma delversion när kunden trycker Avbryt eller lämnar ett bygge som inte körs klart | Versionens usage som förut | Som en vanlig version | Ja, om inget fel från oss kom före avbrottet | Versionens vanliga regel |
+| Avklippt svar (längdtak, `output_truncated`) | Som förut: versionens usage, utan version fast pris | Som en vanlig version | Ja | Versionens vanliga regel |
+| Dubbla callbacks (två `done`, ny avräkning, sen usage) | En gång: `createCommitCreditsOnce` släpper bara det första anropet, och settlement är idempotent under markörens radlås | Högst en per version | En tur per kundrad | Oförändrad |
+| Återanslutning med samma begäran (samma beställnings-id) | Inget nytt drag: en pågående beställning svarar 409, och det fasta priset har beställningens id som idempotensnyckel | Ingen ny | Ingen ny tur | Oförändrad |
+| Reparation 1–2 på en version med undantag | 0 | Ingen | Nej (ingen kundtur) | Gratis, bokad under markörens radlås; lämnas tillbaka om versionen är upptagen |
+| Reparation 3+ på en version med undantag | Reparationens egen usage | Ingen | Nej (ingen kundtur) | Startkrav som en vanlig reparation (`prompt.refine`); svaret och 402 bär `notice` |
+
+En runda som slutar med en fråga till kunden debiteras som vanligt, även efter
+ett leverantörsfel tidigare i rundan (ägarbeslut 2026-07-30). Taket gäller bara
+den manuella reparationsrutten: autofix på plats och serverns reparationsslinga
+på en version med undantag avräknas till 0 som all annan sen usage.

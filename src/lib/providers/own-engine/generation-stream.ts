@@ -304,15 +304,15 @@ export function createOwnEngineGenerationStream(
       };
       /**
        * For a branch that never wrote the receipt before it marked an
-       * interrupted stream (#2192 F1): a failed receipt write must cost
-       * neither the charge nor `done`. The order then stays unconfirmed, as
-       * it did before.
+       * interrupted stream (#2192 F1): a failed receipt write must skip
+       * neither the charge decision nor `done`. The order then stays
+       * unconfirmed, as it did before.
        */
       const confirmNoArtifactKeepingCharge = async () => {
         try {
           return await confirmNoArtifact();
         } catch (error) {
-          warnLog("engine", "Could not mark the build order failed; charging as before", {
+          warnLog("engine", "Could not mark the build order failed; ending the turn as before", {
             chatId,
             error: error instanceof Error ? error.message : String(error),
           });
@@ -343,7 +343,10 @@ export function createOwnEngineGenerationStream(
        * The model stream stopped before the provider's final event and wrote
        * no code in its last step (`STREAM_INCOMPLETE_CODE`). Held until
        * finalize shows there is no code at all: a run that still saved a
-       * version, or that ends with a question to the customer, reads as before.
+       * version, or that ends with a question to the customer, shows no error.
+       * The code is a provider fault (ägarbeslut 2026-12-12), so a run without
+       * a version charges nothing, and a version saved from the earlier steps
+       * is waived (`waiverForVersionAfterIncompleteStream`).
        */
       let streamIncompleteError: { message: string; code: string } | null = null;
       const suspense = new SuspenseLineProcessor(undefined, { urlMap });
@@ -474,6 +477,18 @@ export function createOwnEngineGenerationStream(
        */
       const interruptedByOurFault = () =>
         Boolean(providerFault ?? internalFault) && abortSignal?.aborted !== true && !cancelledByConsumer;
+      /**
+       * Ägarbeslut 2026-12-12: the provider's stream stopped before its final
+       * event, yet finalize saved the code the earlier steps wrote. The
+       * provider cut that version short just as it cuts a recovered one, so
+       * it gets the same waiver, unless the customer stopped the run. Any
+       * other `done` charges as before, also after a provider fault early in
+       * a run that then finished (ägarbeslut 2026-07-30).
+       */
+      const waiverForVersionAfterIncompleteStream = () =>
+        streamIncompleteError !== null && interruptedByOurFault()
+          ? { interruptedByOurFault: true }
+          : undefined;
 
       /**
        * `endedAsDesigned` marks the terminal states the run CHOSE rather than
@@ -791,8 +806,9 @@ export function createOwnEngineGenerationStream(
         if (toolCalls.length > 0) {
           // An interrupted stream after tool calls used to end here without
           // any error and with an open build order. A question to the
-          // customer stays exactly as before, and so do the charge and
-          // `done` when the receipt write fails.
+          // customer stays exactly as before, and so does `done` when the
+          // receipt write fails. The interruption itself is a provider fault
+          // (ägarbeslut 2026-12-12): no charge, and the turn is ours.
           const interrupted = !sawBlockingToolCall && emitStreamIncompleteError();
           await finishWithoutVersion(reason, {
             awaitingInput: sawBlockingToolCall,
@@ -1106,7 +1122,7 @@ export function createOwnEngineGenerationStream(
                 });
                 if (!finalized) break;
 
-                await emitDoneWithVersion(finalized);
+                await emitDoneWithVersion(finalized, waiverForVersionAfterIncompleteStream());
                 break;
               }
 
@@ -1224,7 +1240,7 @@ export function createOwnEngineGenerationStream(
               if (!bufFinalized) break;
 
               try {
-                await emitDoneWithVersion(bufFinalized);
+                await emitDoneWithVersion(bufFinalized, waiverForVersionAfterIncompleteStream());
               } catch {
                 break;
               }

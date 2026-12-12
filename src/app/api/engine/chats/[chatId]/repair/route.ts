@@ -11,9 +11,12 @@ import { getEngineVersionForChatByIdForRequest, getRequestUserId } from "@/lib/t
 import { createEngineVersionErrorLogs } from "@/lib/db/services/version-errors";
 import {
   appendGenerationBillingClaimKey,
+  bookStreamInterruptionRepair,
   establishGenerationBilling,
   getGenerationBillingMarkerPolicy,
   isGenerationBillingMarkerFreeForRepair,
+  releaseStreamInterruptionFreeRepair,
+  STREAM_INTERRUPTION_REPAIR_CAP_SV,
 } from "@/lib/db/services/generation-billing";
 import { dbConfigured } from "@/lib/db/client";
 import { prepareCredits } from "@/lib/credits/server";
@@ -140,6 +143,18 @@ const requestSchema = z.object({
   repairContext: repairContextSchema,
 });
 
+/** The credit gate's refusal, opened with why this repair is not free (2026-12-12). */
+async function withRepairCapNotice(response: Response): Promise<Response> {
+  const body = (await response.clone().json().catch(() => null)) as Record<string, unknown> | null;
+  const error = typeof body?.error === "string" && body.error.trim()
+    ? `${STREAM_INTERRUPTION_REPAIR_CAP_SV} ${body.error}`
+    : STREAM_INTERRUPTION_REPAIR_CAP_SV;
+  return NextResponse.json(
+    { ...body, error, notice: STREAM_INTERRUPTION_REPAIR_CAP_SV },
+    { status: response.status },
+  );
+}
+
 function filesToCodeProject(files: CodeFile[]): string {
   return files
     .map((f) => {
@@ -200,6 +215,22 @@ async function handlePOST(req: Request, ctx: { params: Promise<{ chatId: string 
   // `baseFilesJson`). Never from the pre-lease tenant read — an edit in that
   // window advances `files_revision` and would CAS-miss or bind the wrong rev.
   let repairCasExpected: WatchdogCasExpected | null = null;
+  // Ägarbeslut 2026-12-12: a free repair booked on a waived version, given
+  // back if another job holds the version, and the notice for a repair past
+  // the free ones, which runs and is charged as an ordinary repair.
+  let bookedFreeRepairClaimKey: string | null = null;
+  let repairCapNotice: string | null = null;
+  const repairResult = (body: Record<string, unknown>) =>
+    NextResponse.json(repairCapNotice ? { ...body, notice: repairCapNotice } : body);
+  const releaseBookedFreeRepair = async () => {
+    if (!bookedFreeRepairClaimKey || !internalVersionId) return;
+    await releaseStreamInterruptionFreeRepair({
+      versionId: internalVersionId,
+      claimKey: bookedFreeRepairClaimKey,
+    }).catch((err) => {
+      console.warn("[repair] Could not give back the free repair:", err);
+    });
+  };
   // Fail a version after an unsuccessful repair, recovering from lease loss.
   // The lease-conditioned write no-ops if this run lost ownership (expired lease
   // or a takeover), which would otherwise strand the row in `repairing` — the
@@ -297,7 +328,18 @@ async function handlePOST(req: Request, ctx: { params: Promise<{ chatId: string 
         );
       }
       const claimKey = getLlmUsageContext().claimKey;
-      if (!billingMarker || !markerIsFree) {
+      // Ägarbeslut 2026-12-12 («ja 2»): a version waived after our fault
+      // gets two free repairs, booked under the marker's lock. Any other
+      // free marker stays free as before.
+      const repairBooking =
+        billingMarker?.streamInterruptionWaived === true &&
+        !isGenerationBillingMarkerFreeForRepair({ ...billingMarker, streamInterruptionWaived: false })
+          ? await bookStreamInterruptionRepair({ versionId: internalVersionId, claimKey })
+          : null;
+      if (repairBooking === "free") bookedFreeRepairClaimKey = claimKey ?? null;
+      const freeRepair = repairBooking === null ? markerIsFree : repairBooking === "free";
+      if (!billingMarker || !freeRepair) {
+        if (repairBooking === "cap_reached") repairCapNotice = STREAM_INTERRUPTION_REPAIR_CAP_SV;
         const creditCheck = await prepareCredits(
           req,
           "prompt.refine",
@@ -305,7 +347,9 @@ async function handlePOST(req: Request, ctx: { params: Promise<{ chatId: string 
           { modelId: resolveRepairTierPlan(scopedVersion.chat).preflightTier },
           { allowFreeGeneration: false },
         );
-        if (!creditCheck.ok) return creditCheck.response;
+        if (!creditCheck.ok) {
+          return repairCapNotice ? await withRepairCapNotice(creditCheck.response) : creditCheck.response;
+        }
         if (!billingMarker) {
           await establishGenerationBilling({
             chatId,
@@ -316,10 +360,13 @@ async function handlePOST(req: Request, ctx: { params: Promise<{ chatId: string 
             freeGenerationEligible: false,
             usageStartsAtNow: true,
           });
+        } else if (repairBooking === "cap_reached") {
+          // An ordinary repair: settlement charges this request's usage.
+          await bookStreamInterruptionRepair({ versionId: internalVersionId, claimKey, paid: true });
         } else {
           await appendGenerationBillingClaimKey({ versionId: internalVersionId, claimKey });
         }
-      } else {
+      } else if (repairBooking === null) {
         // The original generation remains free even when a failed version is
         // repaired, but persist its request key so late usage is recoverable.
         await appendGenerationBillingClaimKey({ versionId: internalVersionId, claimKey });
@@ -346,6 +393,7 @@ async function handlePOST(req: Request, ctx: { params: Promise<{ chatId: string 
       try {
         const lease = await acquireVersionLease(internalVersionId, "manual_repair");
         if (!lease) {
+          await releaseBookedFreeRepair();
           return NextResponse.json(
             {
               error:
@@ -358,6 +406,7 @@ async function handlePOST(req: Request, ctx: { params: Promise<{ chatId: string 
         leaseRunId = lease.runId;
       } catch (err) {
         console.warn("[repair] Lease acquire failed; failing closed (retryable):", err);
+        await releaseBookedFreeRepair();
         return NextResponse.json(
           {
             success: false,
@@ -806,7 +855,7 @@ async function handlePOST(req: Request, ctx: { params: Promise<{ chatId: string 
         ]).catch((err) => {
           console.warn("[repair] Failed to log stale-base skip (no-context):", err);
         });
-        return NextResponse.json({
+        return repairResult({
           repaired: false,
           deterministic: false,
           remainingErrors: loopResult.remainingErrors,
@@ -814,7 +863,7 @@ async function handlePOST(req: Request, ctx: { params: Promise<{ chatId: string 
           reason: "Versionen ändrades under reparationen — den här reparationen sparades inte.",
         });
       }
-      return NextResponse.json({
+      return repairResult({
         repaired: false,
         deterministic: false,
         remainingErrors: loopResult.remainingErrors,
@@ -879,7 +928,7 @@ async function handlePOST(req: Request, ctx: { params: Promise<{ chatId: string 
       loopResult.errorManifest,
     );
 
-    return NextResponse.json({
+    return repairResult({
       repaired: loopResult.promoted,
       deterministic,
       newVersionId,

@@ -148,6 +148,31 @@ describe("createCommitCreditsOnce", () => {
     expect(check.commit).not.toHaveBeenCalled();
   });
 
+  // A version finalize saved after the provider's stream stopped before its
+  // final event keeps its campaign eligibility; the marker writer ignores the
+  // waiver on a campaign marker (`generation-billing.ts`).
+  it.each([
+    ["an ordinary chat", {}],
+    ["a quick builder chat", {
+      campaignBenefit: { entitlementId: "campaign_1", phase: "quick_followup_1" },
+      campaignProject: true,
+    }],
+  ])("forwards the waiver of a version saved after an interrupted stream in %s", async (_label, overrides) => {
+    const check = creditCheck(overrides);
+    await createCommitCreditsOnce(check as never)({
+      chatId: "chat_1",
+      versionId: "version_1",
+      campaignGenerationEligible: true,
+      interruptedByOurFault: true,
+    });
+
+    expect(establishGenerationBilling).toHaveBeenCalledOnce();
+    expect(establishGenerationBilling).toHaveBeenCalledWith(
+      expect.objectContaining({ versionId: "version_1", interruptedByOurFault: true }),
+    );
+    expect(check.commit).not.toHaveBeenCalled();
+  });
+
   it("refuses a quick builder recovered version before any marker, also after our fault", async () => {
     const check = creditCheck({
       campaignBenefit: { entitlementId: "campaign_1", phase: "quick_followup_1" },

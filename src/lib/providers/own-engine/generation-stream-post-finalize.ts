@@ -132,9 +132,10 @@ export async function runOwnEngineStreamPostFinalize(params: {
   /** Stream ended without a normal `done` event; prefer parsing raw accumulated SSE text for preview files. */
   recoveredAfterStreamAbort?: boolean;
   /**
-   * Only with `recoveredAfterStreamAbort`: our provider or infrastructure cut
-   * the stream, not the customer. The version is then not charged
-   * (ägarbeslut 2026-12-12).
+   * Our provider or infrastructure cut the stream, not the customer: a
+   * recovered version (`recoveredAfterStreamAbort`), or a version finalize
+   * saved after the provider's stream stopped before its final event. The
+   * stream decides; the version is then not charged (ägarbeslut 2026-12-12).
    */
   interruptedByOurFault?: boolean;
   /** 0 = first generation, 1+ = quality-gate-triggered repair pass. */
@@ -165,7 +166,7 @@ export async function runOwnEngineStreamPostFinalize(params: {
   const settlement: { notice: CreditSettlementNotice | null } = { notice: null };
   await commitCredits({ chatId, versionId: finalized.version.id,
     campaignGenerationEligible: !recoveredAfterStreamAbort && !previewBlockedState.previewBlocked,
-    ...(recoveredAfterStreamAbort && interruptedByOurFault && { interruptedByOurFault: true }) },
+    ...(interruptedByOurFault && { interruptedByOurFault: true }) },
   { onSettlementNotice: (notice) => { settlement.notice = notice; } });
   const creditNotice = settlement.notice;
 

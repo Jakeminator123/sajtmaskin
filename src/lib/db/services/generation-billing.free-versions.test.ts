@@ -569,6 +569,141 @@ describe("en återställd version efter vårt fel", () => {
     expect(state.transactions).toEqual([]);
   });
 
+  // Ägarbeslut 2026-12-12 («Ska gratis reparationer på en version med
+  // undantag ha ett tak?» «ja 2»): bokningen sker under markörens radlås, samma
+  // lås som avräkningen tar.
+  describe("gratis reparationer har ett tak på två", () => {
+    const book = (claimKey: string, paid?: boolean) =>
+      billing.bookStreamInterruptionRepair({ versionId: "recovered", claimKey, ...(paid && { paid }) });
+    const ledger = () => billing.readStreamInterruptionRepairs(state.billings.get("recovered")?.price_breakdown);
+    const repairUsage = (claimKey: string) => {
+      state.usage.push({
+        ...state.usage.find((row) => row.version_id === "recovered")!,
+        id: `usage_repair_${claimKey}`,
+        phase: "repair",
+        meta: { claimKey },
+        created_at: new Date("2026-12-07T10:10:00.000Z"),
+      });
+    };
+
+    it("ger exakt två gratis och skriver inget för den tredje", async () => {
+      seedUser({ diamonds: 0 });
+      seedRecovered("recovered");
+      expect(billing.STREAM_INTERRUPTION_FREE_REPAIRS).toBe(2);
+
+      expect(await book("r1")).toBe("free");
+      expect(await book("r2")).toBe("free");
+      expect(await book("r3")).toBe("cap_reached");
+      expect(ledger()).toEqual({ free: ["r1", "r2"], paid: [] });
+      expect(state.billings.get("recovered")).toMatchObject({
+        claim_keys: ["r1", "r2"],
+        price_breakdown: expect.objectContaining({ streamInterruptionWaived: true }),
+      });
+    });
+
+    it("låter samma begäran behålla sin bokning", async () => {
+      seedUser();
+      seedRecovered("recovered");
+      expect(await book("r1")).toBe("free");
+      expect(await book("r1")).toBe("free");
+      expect(await book("r2")).toBe("free");
+      expect(await book("r2", true)).toBe("free");
+      expect(ledger()).toEqual({ free: ["r1", "r2"], paid: [] });
+    });
+
+    it("ger den sista gratisplatsen till exakt en av två samtidiga reparationer", async () => {
+      seedUser();
+      seedRecovered("recovered");
+      await book("r1");
+
+      const raced = await Promise.all([book("r2"), book("r3")]);
+
+      expect(raced.sort()).toEqual(["cap_reached", "free"]);
+      expect(ledger().free).toHaveLength(2);
+    });
+
+    it("ger aldrig mer än två gratis när fyra reparationer bokas samtidigt", async () => {
+      seedUser();
+      seedRecovered("recovered");
+      const raced = await Promise.all(["r1", "r2", "r3", "r4"].map((key) => book(key)));
+      expect(raced.filter((booking) => booking === "free")).toHaveLength(2);
+      expect(raced.filter((booking) => booking === "cap_reached")).toHaveLength(2);
+    });
+
+    it("lämnar tillbaka en gratisplats vars reparation aldrig körde", async () => {
+      seedUser();
+      seedRecovered("recovered");
+      await book("r1");
+      await book("r2");
+      await billing.releaseStreamInterruptionFreeRepair({ versionId: "recovered", claimKey: "r2" });
+      expect(ledger()).toEqual({ free: ["r1"], paid: [] });
+      expect(await book("r3")).toBe("free");
+    });
+
+    it("bokar inget på en version utan undantag", async () => {
+      seedUser();
+      seedVersion("recovered");
+      expect(await book("r1")).toBe("not_waived");
+      expect(state.billings.get("recovered")?.price_breakdown).toBeNull();
+    });
+
+    it("debiterar den tredje reparationen på dess egen usage och lämnar resten obetalt", async () => {
+      seedUser({ diamonds: 100 });
+      seedRecovered("recovered");
+      await settle("recovered");
+      await book("r1");
+      await book("r2");
+      expect(await book("r3")).toBe("cap_reached");
+      // The route books it as paid only after the credit gate passed.
+      expect(await book("r3", true)).toBe("paid");
+      for (const key of ["r1", "r2", "r3"]) repairUsage(key);
+
+      const charged = await settle("recovered");
+
+      expect(charged).toMatchObject({
+        status: "charged",
+        creditsCharged: EXPECTED_CHARGE,
+        creditsAddedThisRun: EXPECTED_CHARGE,
+        balanceAfter: 100 - EXPECTED_CHARGE,
+        providerCostMicroUsd: 4 * COST_MICRO_USD,
+        freeGenerationApplied: false,
+      });
+      expect(state.billings.get("recovered")?.price_breakdown).toMatchObject({
+        streamInterruptionWaived: true,
+        streamInterruptionRepairs: { free: ["r1", "r2"], paid: ["r3"] },
+      });
+      expect(user()).toMatchObject({ diamonds: 100 - EXPECTED_CHARGE, free_generation_available: true });
+      expect(state.transactions).toEqual([
+        expect.objectContaining({ type: "generation_usage", amount: -EXPECTED_CHARGE }),
+      ]);
+
+      // Settling again, also from late usage, never charges the repair twice.
+      expect(await settle("recovered")).toMatchObject({ creditsCharged: EXPECTED_CHARGE, creditsAddedThisRun: 0 });
+      expect(
+        await billing.settleExistingGenerationBillingIfPresent({ chatId: CHAT, versionId: "recovered", userId: USER }),
+      ).toMatchObject({ creditsCharged: EXPECTED_CHARGE, creditsAddedThisRun: 0 });
+      expect(state.transactions).toHaveLength(1);
+    });
+
+    it("håller de två gratis reparationerna obetalda", async () => {
+      seedUser({ diamonds: 0 });
+      seedRecovered("recovered");
+      await book("r1");
+      await book("r2");
+      for (const key of ["r1", "r2"]) repairUsage(key);
+
+      expect(await settle("recovered")).toMatchObject({
+        status: billing.STREAM_INTERRUPTED_UNBILLED_STATUS,
+        creditsCharged: 0,
+        balanceAfter: 0,
+      });
+      expect(state.billings.get("recovered")?.price_breakdown).toMatchObject({
+        streamInterruptionRepairs: { free: ["r1", "r2"], paid: [] },
+      });
+      expect(state.transactions).toEqual([]);
+    });
+  });
+
   it("lämnar vanliga versioner som förut, även en icke berättigad på nollsaldo", async () => {
     seedUser({ diamonds: 100, free_generation_available: false });
     seedVersion("ordinary");

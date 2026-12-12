@@ -186,12 +186,21 @@ av utan att ta någon av kontots kostnadsfria versioner.
 
 `generation_billings.price_breakdown.streamInterruptionWaived = true` markerar
 en version som återställts efter att vår leverantör eller infrastruktur bröt
-strömmen (ägarbeslut 2026-12-12). Flaggan skrivs bara när markören skapas,
-aldrig för en kampanjmarkör, tillsammans med `free_generation_eligible = false`.
-Varje settlement bevarar den och avräknar versionen till 0 credits. Status blir
-`stream_interrupted_unbilled` när priset är komplett; annars står den
-diagnostiska statusen kvar, fortfarande på 0 credits, så avstämningen körs.
-`provider_cost_*` och `billable_ore` står kvar.
+strömmen, eller som sparats efter att leverantörens ström slutade före sitt
+sista besked (`provider_stream_incomplete`; ägarbeslut 2026-12-12). Flaggan
+skrivs bara när markören skapas, aldrig för en kampanjmarkör, tillsammans med
+`free_generation_eligible = false`. Varje settlement bevarar den och avräknar
+versionen till 0 credits. Status blir `stream_interrupted_unbilled` när priset
+är komplett; annars står den diagnostiska statusen kvar, fortfarande på 0
+credits, så avstämningen körs. `provider_cost_*` och `billable_ore` står kvar.
+
+`generation_billings.price_breakdown.streamInterruptionRepairs = { free, paid }`
+finns bara på en markör med flaggan ovan och listar de manuella reparationernas
+requestnycklar (`llm_usage.meta.claimKey`). Reparationsrutten bokar varje
+begäran under markörens radlås (`bookStreamInterruptionRepair`), samma lås som
+settlement tar: högst två i `free` (ägarbeslut 2026-12-12, «ja 2»), sedan
+`paid` efter startkravet. Settlement debiterar bara usage vars `claimKey` står
+i `paid` och bevarar listorna; resten av versionen står kvar på 0 credits.
 
 `generation_billings.usage_started_at` är en nullable, inklusiv nedre gräns
 för markerens debiterbara `llm_usage`. Normal finalize lämnar den `NULL` och

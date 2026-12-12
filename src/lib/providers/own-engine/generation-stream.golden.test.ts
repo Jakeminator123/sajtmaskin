@@ -1792,8 +1792,12 @@ describe("createOwnEngineGenerationStream (golden SSE)", () => {
     };
     const errorsOf = (events: Array<{ event: string; data: unknown }>) =>
       events.filter((event) => event.event === "error").map((event) => event.data);
+    const ourFaultRows = () => logGenerationMock.mock.calls
+      .filter((call) => String(call[5] ?? "").startsWith(OUR_FAULT_LOG_PREFIX));
 
-    it("after tool calls: one Swedish error, a failed build order and no our-fault row", async () => {
+    // Ägarbeslut 2026-12-12: an interrupted provider stream is our fault. A
+    // run without a version charges nothing and is ours for the campaign guard.
+    it("after tool calls: one Swedish error, a failed build order, no charge and one our-fault row", async () => {
       const onConfirmedNoArtifact = vi.fn(async () => {});
       const events = await run("chat_b2", [toolStep(), interruptedStep()], { onConfirmedNoArtifact });
       expect(errorsOf(events)).toEqual([{ message: STREAM_INCOMPLETE_SV, code: STREAM_INCOMPLETE_CODE }]);
@@ -1804,13 +1808,16 @@ describe("createOwnEngineGenerationStream (golden SSE)", () => {
         }),
       });
       expect(onConfirmedNoArtifact).toHaveBeenCalledOnce();
-      expect(commitCredits).toHaveBeenCalledTimes(1);
-      expect(logGenerationMock).not.toHaveBeenCalled();
+      expect(commitCredits).not.toHaveBeenCalled();
+      expect(logGenerationMock).toHaveBeenCalledOnce();
+      expect(ourFaultRows()).toHaveLength(1);
+      expect(String(ourFaultRows()[0]?.[5])).toContain(STREAM_INCOMPLETE_CODE);
     });
 
     // Mergvakten F1 on #2192: this branch never wrote the receipt before, so
-    // a failed receipt write must not cost the fixed charge or `done`.
-    it("after tool calls: a failed receipt write still charges as before and sends done", async () => {
+    // a failed receipt write must not cost `done`. Since 2026-12-12 the
+    // interrupted run charges nothing either way.
+    it("after tool calls: a failed receipt write still sends done and charges nothing", async () => {
       const commit = vi.fn(async (_options: unknown) => {});
       const realCommitCredits = createCommitCreditsOnce(
         { ok: true, user: { id: "user_1" }, isTest: false, commit } as never,
@@ -1824,13 +1831,13 @@ describe("createOwnEngineGenerationStream (golden SSE)", () => {
         onConfirmedNoArtifact,
       });
       expect(onConfirmedNoArtifact).toHaveBeenCalledOnce();
-      expect(commit.mock.calls).toEqual([[{ rejectIfNegative: true, idempotencyKey: "order_1" }]]);
+      expect(commit).not.toHaveBeenCalled();
       expect(errorsOf(events)).toEqual([{ message: STREAM_INCOMPLETE_SV, code: STREAM_INCOMPLETE_CODE }]);
       // The order stays unconfirmed, as it was before this branch marked it.
       expect(events.at(-1)?.event).toBe("done");
       expect(events.at(-1)?.data).toMatchObject({ versionId: null, awaitingInput: false, reason: "done_empty_output" });
       expect(events.at(-1)?.data).not.toHaveProperty("buildRequestOutcome");
-      expect(logGenerationMock).not.toHaveBeenCalled();
+      expect(ourFaultRows()).toHaveLength(1);
     });
 
     it("without tool calls: the Swedish error replaces the generic text and the retry line", async () => {
@@ -1840,13 +1847,14 @@ describe("createOwnEngineGenerationStream (golden SSE)", () => {
       expect(events.at(-1)?.data).toMatchObject({ versionId: null, buildRequestOutcome: "failed" });
     });
 
-    // The charge is the owner's call: an interrupted run costs what a silent
-    // model costs (10 credits on Mellan). The switch is the catalog row in
+    // The charge is the owner's call (ägarbeslut 2026-12-12): an interrupted
+    // run is our fault and costs nothing, while a silent model still costs the
+    // fixed price (10 credits on Mellan). The switch is the catalog row in
     // `provider-error-messages.ts`; flipping it turns this test red.
     it.each([
       ["after tool calls", () => [toolStep(), interruptedStep()], () => [toolStep(), cleanEmptyStep()]],
       ["without tool calls", () => [interruptedStep()], () => [cleanEmptyStep()]],
-    ])("charges the fixed price exactly as a silent model does, %s", async (_label, interrupted, silent) => {
+    ])("charges nothing where a silent model pays the fixed price, %s", async (_label, interrupted, silent) => {
       const charges = async (chatId: string, steps: Array<ReturnType<typeof modelStep>>) => {
         const commit = vi.fn(async (_options: unknown) => {});
         const realCommitCredits = createCommitCreditsOnce(
@@ -1857,11 +1865,120 @@ describe("createOwnEngineGenerationStream (golden SSE)", () => {
         return commit.mock.calls;
       };
       const interruptedCharges = await charges("chat_charge_interrupted", interrupted());
+      expect(ourFaultRows()).toHaveLength(1);
       const silentCharges = await charges("chat_charge_silent", silent());
-      expect(interruptedCharges).toEqual([[{ rejectIfNegative: true, idempotencyKey: "order_1" }]]);
-      expect(interruptedCharges).toEqual(silentCharges);
+      expect(interruptedCharges).toEqual([]);
+      expect(silentCharges).toEqual([[{ rejectIfNegative: true, idempotencyKey: "order_1" }]]);
       expect(establishGenerationBillingMock).not.toHaveBeenCalled();
-      expect(logGenerationMock).not.toHaveBeenCalled();
+      expect(ourFaultRows()).toHaveLength(1);
+    });
+
+    // Ägarbeslut 2026-12-12: the earlier steps wrote code, then the provider's
+    // stream stopped before its final event. Finalize saves that version from
+    // the normal `done`; it gets the same waiver as a recovered version and no
+    // our-fault row (the version may hold a quick campaign slot, which the
+    // campaign guard already subtracts).
+    const codeStep = () => modelStep([
+      { type: "text-start", id: "t1" },
+      { type: "text-delta", id: "t1", delta: '```tsx file="app/page.tsx"\nexport default function Page(){return <main>Hej</main>}\n```' },
+      { type: "text-end", id: "t1" },
+      { type: "tool-call", toolCallId: "call_1", toolName: "browseUiRecipes", input: "{}" },
+      { type: "finish", finishReason: { unified: "tool-calls", raw: "tool_calls" }, usage: v3Usage(900, 40) },
+    ]);
+
+    it("waives a version saved from earlier steps and shows no error", async () => {
+      const chatId = "chat_b2_saved";
+      const events = await collectSseEvents(createOwnEngineGenerationStream({
+        ...providerFaultParams(chatId, {}),
+        pipelineStream: codegenStream(chatId, [codeStep(), interruptedStep()]),
+      }));
+      expect(finalizeAndSaveVersionMock).toHaveBeenCalledOnce();
+      expect(errorsOf(events)).toEqual([]);
+      expect(events.at(-1)?.event).toBe("done");
+      expect(events.find((event) => event.event === "done")?.data).toMatchObject({ versionId: "ver_golden_1" });
+      expect(commitCredits).toHaveBeenCalledOnce();
+      expect(commitCredits).toHaveBeenCalledWith(
+        { chatId, versionId: "ver_golden_1", campaignGenerationEligible: true, interruptedByOurFault: true },
+        { onSettlementNotice: expect.any(Function) },
+      );
+      expect(ourFaultRows()).toHaveLength(0);
+    });
+
+    it.each([
+      ["a provider stream that ended cleanly", () => modelStep([
+        { type: "finish", finishReason: { unified: "stop", raw: "stop" }, usage: v3Usage(500, 10) },
+      ])],
+      ["a truncated answer", () => modelStep([
+        { type: "finish", finishReason: { unified: "length", raw: "max_output_tokens" }, usage: v3Usage(500, 10) },
+      ])],
+    ])("charges a version as before after %s", async (_label, lastStep) => {
+      const chatId = "chat_b2_charged";
+      await collectSseEvents(createOwnEngineGenerationStream({
+        ...providerFaultParams(chatId, {}),
+        pipelineStream: codegenStream(chatId, [codeStep(), lastStep()]),
+      }));
+      expect(commitCredits).toHaveBeenCalledOnce();
+      expect(commitCredits.mock.calls[0]?.[0]).toMatchObject({ chatId, versionId: "ver_golden_1" });
+      expect(commitCredits.mock.calls[0]?.[0]).not.toHaveProperty("interruptedByOurFault");
+    });
+
+    it("drops the waiver when the customer stopped the run after the interruption", async () => {
+      const chatId = "chat_b2_stopped";
+      const stop = new AbortController();
+      const incompleteError = formatSSEEvent("error", {
+        code: STREAM_INCOMPLETE_CODE, message: STREAM_INCOMPLETE_SV, providerFault: true,
+      });
+      let pulls = 0;
+      await collectSseEvents(createOwnEngineGenerationStream({
+        ...providerFaultParams(chatId, {}),
+        abortSignal: stop.signal,
+        pipelineStream: new ReadableStream({
+          pull(controller) {
+            if (pulls++ === 0) {
+              controller.enqueue(new TextEncoder().encode(
+                formatSSEEvent("content", { text: '```tsx file="app/page.tsx"\nexport default function Page(){return <main>Hej</main>}\n```' }) +
+                  incompleteError,
+              ));
+              return;
+            }
+            // Avbryt before `done`: the fallback flush saves the partial version.
+            stop.abort();
+            controller.close();
+          },
+        }),
+      }));
+      expect(commitCredits).toHaveBeenCalledOnce();
+      expect(commitCredits).toHaveBeenCalledWith(
+        { chatId, versionId: "ver_golden_1", campaignGenerationEligible: false },
+        { onSettlementNotice: expect.any(Function) },
+      );
+    });
+
+    it("drops the waiver when the customer stopped the run just before done", async () => {
+      const chatId = "chat_b2_stopped_late";
+      const stop = new AbortController();
+      let pulls = 0;
+      await collectSseEvents(createOwnEngineGenerationStream({
+        ...providerFaultParams(chatId, {}),
+        abortSignal: stop.signal,
+        pipelineStream: new ReadableStream({
+          pull(controller) {
+            if (pulls++ === 0) {
+              controller.enqueue(new TextEncoder().encode(
+                formatSSEEvent("content", { text: '```tsx file="app/page.tsx"\nexport default function Page(){return <main>Hej</main>}\n```' }) +
+                  formatSSEEvent("error", { code: STREAM_INCOMPLETE_CODE, message: STREAM_INCOMPLETE_SV, providerFault: true }),
+              ));
+              return;
+            }
+            stop.abort();
+            controller.enqueue(new TextEncoder().encode(formatSSEEvent("done", {})));
+            controller.close();
+          },
+        }),
+      }));
+      expect(commitCredits).toHaveBeenCalledOnce();
+      expect(commitCredits.mock.calls[0]?.[0]).toMatchObject({ chatId, versionId: "ver_golden_1" });
+      expect(commitCredits.mock.calls[0]?.[0]).not.toHaveProperty("interruptedByOurFault");
     });
 
     it("keeps a clean empty ending after tool calls as before", async () => {
@@ -1887,7 +2004,7 @@ describe("createOwnEngineGenerationStream (golden SSE)", () => {
             toolCallId: "q1",
             args: { question: "Vilken färg vill du ha?" },
           }) +
-            formatSSEEvent("error", { code: STREAM_INCOMPLETE_CODE, message: STREAM_INCOMPLETE_SV }) +
+            formatSSEEvent("error", { code: STREAM_INCOMPLETE_CODE, message: STREAM_INCOMPLETE_SV, providerFault: true }) +
             formatSSEEvent("done", {}),
         ),
       }));
@@ -1895,7 +2012,9 @@ describe("createOwnEngineGenerationStream (golden SSE)", () => {
       expect(events.at(-1)?.data).toMatchObject({ versionId: null, awaitingInput: true });
       expect(events.at(-1)?.data).not.toHaveProperty("buildRequestOutcome");
       expect(onConfirmedNoArtifact).not.toHaveBeenCalled();
+      // A question ended the run as designed: charged (ägarbeslut 2026-07-30).
       expect(commitCredits).toHaveBeenCalledTimes(1);
+      expect(ourFaultRows()).toHaveLength(0);
     });
   });
 

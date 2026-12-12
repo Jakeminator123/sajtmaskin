@@ -11,11 +11,14 @@ const {
   buildGenerationQuote,
   isGenerationBillingMarkerFreeForRepair,
   mapGenerationBillingUserSummary,
+  readStreamInterruptionRepairs,
   readStreamInterruptionWaived,
   readWrittenOffCredits,
   resolveGenerationChargeDecision,
   resolveSettlementBalanceChange,
   STREAM_INTERRUPTED_UNBILLED_STATUS,
+  STREAM_INTERRUPTION_FREE_REPAIRS,
+  STREAM_INTERRUPTION_REPAIR_CAP_SV,
   summarizeGenerationBillingRows,
   updateGenerationBillingSettings,
 } = await import("./generation-billing");
@@ -568,6 +571,62 @@ describe("resolveGenerationChargeDecision", () => {
         resolveGenerationChargeDecision({ ...waived, campaignFreeEligible: true }),
       ).toMatchObject({ status: "campaign_free_generation", shouldClaimCampaignFree: true });
     });
+
+    // Ägarbeslut 2026-12-12 («ja 2»): repairs past the two free ones are
+    // ordinary repairs, charged on their own usage only.
+    describe("with paid repairs past the free ones", () => {
+      const paidRepairs = { hasCompletePrice: true, hasEstimatedPrice: false, calculatedCredits: 3 };
+
+      it("charges only the paid repairs' usage and takes no free version", () => {
+        expect(
+          resolveGenerationChargeDecision({ ...waived, streamInterruptionPaidRepairs: paidRepairs }),
+        ).toEqual({
+          desiredCredits: 3,
+          status: "charged",
+          freeGenerationApplied: false,
+          shouldClaimFreeGeneration: false,
+          freeGenerationExhausted: false,
+          campaignFreeApplied: false,
+          shouldClaimCampaignFree: false,
+        });
+      });
+
+      it("labels an estimated price on the paid repairs", () => {
+        expect(
+          resolveGenerationChargeDecision({
+            ...waived,
+            streamInterruptionPaidRepairs: { ...paidRepairs, hasEstimatedPrice: true },
+          }),
+        ).toMatchObject({ desiredCredits: 3, status: "charged_estimated" });
+      });
+
+      it("keeps the credits already charged while the paid repairs' usage is incomplete", () => {
+        expect(
+          resolveGenerationChargeDecision({
+            ...waived,
+            hasCompletePrice: false,
+            hasIncompleteUsage: true,
+            lockedCredits: 2,
+            streamInterruptionPaidRepairs: { ...paidRepairs, hasCompletePrice: false, calculatedCredits: 0 },
+          }),
+        ).toMatchObject({ desiredCredits: 2, status: "needs_reconciliation" });
+      });
+
+      it("stays unbilled while a booked paid repair has no usage yet", () => {
+        expect(
+          resolveGenerationChargeDecision({
+            ...waived,
+            streamInterruptionPaidRepairs: { ...paidRepairs, calculatedCredits: 0 },
+          }),
+        ).toMatchObject({ desiredCredits: 0, status: STREAM_INTERRUPTED_UNBILLED_STATUS });
+      });
+
+      it("never charges a marker without the waiver differently", () => {
+        expect(
+          resolveGenerationChargeDecision({ ...complete, freeGenerationAvailable: false, streamInterruptionPaidRepairs: paidRepairs }),
+        ).toMatchObject({ desiredCredits: 7, status: "charged" });
+      });
+    });
   });
 });
 
@@ -578,6 +637,25 @@ describe("readStreamInterruptionWaived", () => {
     expect(readStreamInterruptionWaived({ calls: [] })).toBe(false);
     expect(readStreamInterruptionWaived(null)).toBe(false);
     expect(readStreamInterruptionWaived([{ streamInterruptionWaived: true }])).toBe(false);
+  });
+});
+
+describe("free repairs on a waived version (ägarbeslut 2026-12-12, «ja 2»)", () => {
+  it("allows exactly two and tells the customer in short Swedish why the next one costs", () => {
+    expect(STREAM_INTERRUPTION_FREE_REPAIRS).toBe(2);
+    expect(STREAM_INTERRUPTION_REPAIR_CAP_SV).toMatch(/två kostnadsfria reparationerna/);
+    expect(STREAM_INTERRUPTION_REPAIR_CAP_SV).toMatch(/credits som vanligt/);
+    expect(STREAM_INTERRUPTION_REPAIR_CAP_SV).not.toMatch(/waiver|claim|marker|stream/i);
+  });
+
+  it("reads the booked repairs by request key and ignores malformed values", () => {
+    expect(readStreamInterruptionRepairs({
+      streamInterruptionWaived: true,
+      streamInterruptionRepairs: { free: ["a", " b ", "a", 3], paid: ["c"] },
+    })).toEqual({ free: ["a", "b"], paid: ["c"] });
+    expect(readStreamInterruptionRepairs({ streamInterruptionRepairs: { free: "a" } })).toEqual({ free: [], paid: [] });
+    expect(readStreamInterruptionRepairs({ streamInterruptionRepairs: [] })).toEqual({ free: [], paid: [] });
+    expect(readStreamInterruptionRepairs(null)).toEqual({ free: [], paid: [] });
   });
 });
 

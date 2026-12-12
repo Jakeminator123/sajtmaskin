@@ -222,9 +222,12 @@ describe("runOwnEngineStreamPostFinalize (stream recovery)", () => {
     { label: "ordinary generation", blocked: false, recovered: false, ourFault: false, eligible: true, waived: false },
     { label: "preview blocker", blocked: true, recovered: false, ourFault: false, eligible: false, waived: false },
     { label: "stream recovery", blocked: false, recovered: true, ourFault: false, eligible: false, waived: false },
-    // Ägarbeslut 2026-12-12: only a recovered version carries the waiver.
+    // Ägarbeslut 2026-12-12: the stream decides the waiver; post-finalize
+    // forwards it for a recovered version and for a version saved after the
+    // provider's stream stopped early, and leaves campaign eligibility alone.
     { label: "stream recovery after our fault", blocked: false, recovered: true, ourFault: true, eligible: false, waived: true },
-    { label: "a normal done with a stray fault flag", blocked: false, recovered: false, ourFault: true, eligible: true, waived: false },
+    { label: "a done after an interrupted provider stream", blocked: false, recovered: false, ourFault: true, eligible: true, waived: true },
+    { label: "a blocked done after an interrupted provider stream", blocked: true, recovered: false, ourFault: true, eligible: false, waived: true },
   ])("establishes durable billing before emitting done for $label", async ({ blocked, recovered, ourFault, eligible, waived }) => {
     const onDoneEmitted = vi.fn();
     const commitCredits = vi.fn(async () => {

@@ -9,9 +9,11 @@ export type GenerationChargeTarget = {
   versionId: string;
   campaignGenerationEligible?: boolean;
   /**
-   * A recovered partial version from a stream our provider or infrastructure
-   * interrupted, never a customer stop (ägarbeslut 2026-12-12). Its marker
-   * takes no free version and charges nothing (`generation-billing.ts`).
+   * A partial version from a stream our provider or infrastructure
+   * interrupted, never a customer stop (ägarbeslut 2026-12-12): recovered
+   * after the stream broke, or saved after the provider's stream stopped
+   * before its final event. Its marker takes no free version and charges
+   * nothing (`generation-billing.ts`).
    */
   interruptedByOurFault?: boolean;
 };
