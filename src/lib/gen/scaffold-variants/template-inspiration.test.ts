@@ -184,6 +184,8 @@ describe("selectVariantTemplateReference", () => {
     expect(choose("En vinsajt med frostat glas")).toBe("ezmvVsZJxz8");
     expect(choose("En vinsajt med glaseffekt")).toBe("ezmvVsZJxz8");
     expect(choose("En vinsajt med glaseffekt. Undvik glas.")).not.toBe("ezmvVsZJxz8");
+    expect(choose("En vinsajt med glasmorfism")).toBe("ezmvVsZJxz8");
+    expect(choose("En vinsajt med glaseffekt. Undvik glassmorphic look.")).not.toBe("ezmvVsZJxz8");
   });
 
   it("does not treat Deep Brief avoid values as positive match signals", () => {

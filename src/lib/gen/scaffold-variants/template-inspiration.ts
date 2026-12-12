@@ -315,7 +315,7 @@ const MOTIF_ALIASES: readonly [RegExp, string][] = [
   [/^(?:sfar(?:er|en)?|klot(?:et)?|globe)$/u, "sphere"],
   [/^(?:skroll\p{L}*|scroll\p{L}*)$/u, "scroll"],
   [/^(?:n[aä]rbild\p{L}*|makrofoto|closeup)$/u, "closeup"],
-  [/^(?:glaseffekt(?:en|er|erna)?|glaspanel(?:en|er|erna)?|glasdesign|glass|glassmorphism)$/u, "glass"],
+  [/^(?:glaseffekt(?:en|er|erna)?|glaspanel(?:en|er|erna)?|glasdesign|glass|glassmorphism|glassmorphic|glassy|glass?morfism\p{L}*)$/u, "glass"],
   [/^(?:skuggprogram|shaders?)$/u, "shader"],
   [/^(?:videor|videoklipp|filmklipp|video)$/u, "video"],
   [/^(?:brutalism|brutalist\p{L}*)$/u, "brutalist"],
@@ -421,7 +421,8 @@ export function decideVariantTemplateReference(
   const avoided = matchTemplateNames(signals.negative, names);
   const wantedMotifs = motifTokens(wanted.tokens);
   const avoidedMotifs = motifTokens(avoided.tokens);
-  if (avoided.tokens.has("glas")) avoidedMotifs.add("glass");
+  // An avoided glass word of any form vetoes the motif: a false veto costs little.
+  if ([...avoided.tokens].some((token) => /^glas\p{L}*$/u.test(token))) avoidedMotifs.add("glass");
   const catalogTokens = [...wanted.tokens].filter(
     (token) => token.length >= 5 && !GENERIC_CATALOG_TERMS.has(token),
   );
