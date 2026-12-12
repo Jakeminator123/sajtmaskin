@@ -703,6 +703,7 @@ export function BuilderShellContent(vm: BuilderViewModel) {
               followUpBaseInfo={followUpBaseInfo}
               selectedModelTier={vm.selectedModelTier}
               onSelectedModelTierChange={vm.setSelectedModelTier}
+              customerModelTier={vm.customerModelTier}
               // I kuben har avataren en egen sida; komposern visar då ingen egen knapp.
               avatarElsewhere={cubeActive}
               // Kubens Verktyg-sida har modellnivån; komposern visar den inte där.

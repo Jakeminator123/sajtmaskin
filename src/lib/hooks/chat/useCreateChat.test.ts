@@ -564,6 +564,25 @@ describe("useCreateChat auth gate", () => {
     expectNoStalledBuildHandling();
   });
 
+  // SM-144: köpsidan är en egen sida; utkastet bär kundens byggval och nivå dit och tillbaka.
+  it.each([
+    ["credit gate's 402", 402, { success: false, error: "Du behöver fler credits.", insufficientCredits: true, required: 67, current: 0 }],
+    ["server's login refusal", 401, { success: false, error: "Logga in.", requiresAuth: true }],
+  ])("SM-144: the draft from the %s keeps the customer's Byggval and level", async (_label, status, body) => {
+    fetchMock.mockResolvedValue(jsonResponse(status, body));
+    setCurrentInitBuildChoices({ ...DEFAULT_INIT_BUILD_CHOICES, pageCount: 2, tone: "playful" });
+    try {
+      const { result } = createHarness({
+        isAuthReady: true, isAuthenticated: true, onAuthRequired: vi.fn(), onCreditsRequired: vi.fn(),
+        selectedModelTier: "pro", customerModelTier: "pro",
+      });
+      expect(await create(result)).toBe(false);
+      expect(readPendingBuilderDraft()).toMatchObject({
+        text: "Bygg en kaffesajt", modelTier: "pro", initBuildChoices: { pageCount: 2, tone: "playful" },
+      });
+    } finally { resetInitBuildChoices(); }
+  });
+
   // H25: i ett kampanjprojekt (Kostnadsfri) ska avslaget se ut som före H25.
   // Kampanjen är jämförelsegrupp i en mätning, och ett osparat kampanjkonto
   // kan inte köpa credits: bara felbeskedet, ingen köpväg, ingen sparad text.

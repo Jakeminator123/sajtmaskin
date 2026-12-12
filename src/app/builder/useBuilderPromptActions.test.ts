@@ -6,7 +6,7 @@ import { revokeOpenClawBuildConsent } from "@/lib/openclaw/openclaw-store";
 import { readPendingBuilderDraft } from "@/lib/builder/pending-builder-draft";
 import { useBuilderPromptActions } from "./useBuilderPromptActions";
 import { buildRequestIntent, pendingBuildRequest } from "@/lib/hooks/chat/build-request";
-import { getCurrentInitBuildChoices, setCurrentInitBuildChoices } from "@/lib/builder/init-build-choices";
+import { getCurrentInitBuildChoices, resetInitBuildChoices, setCurrentInitBuildChoices } from "@/lib/builder/init-build-choices";
 
 vi.mock("sonner", () => ({
   toast: Object.assign(vi.fn(), {
@@ -348,6 +348,35 @@ describe("useBuilderPromptActions", () => {
     expect(generateDynamicInstructions).not.toHaveBeenCalled();
     expect(createNewChat).not.toHaveBeenCalled();
     expect(readPendingBuilderDraft()?.text).toBe("Bygg en pizzeria");
+  });
+
+  it.each([
+    ["the client knows the user is logged out", { isAuthenticated: false }, vi.fn(async () => null)],
+    ["the brief says the session is stale", { isAuthenticated: true }, vi.fn(async () => { throw new BuilderAuthRequiredError("unauthorized"); })],
+  ])("SM-144: the login draft keeps the customer's Byggval and level when %s", async (_label, auth, generateDynamicInstructions) => {
+    const original = getCurrentInitBuildChoices();
+    try {
+      setCurrentInitBuildChoices({ ...original, pageCount: 2, colorMode: "dark" });
+      const { result } = renderHook(() => useBuilderPromptActions(makeArgs({
+        isAuthReady: true, ...auth, customerModelTier: "pro", onAuthRequired: vi.fn(), generateDynamicInstructions,
+      })));
+      await act(async () => { await result.current.requestCreateChat("Bygg en pizzeria"); });
+      expect(readPendingBuilderDraft()).toMatchObject({
+        text: "Bygg en pizzeria", modelTier: "pro", initBuildChoices: { pageCount: 2, colorMode: "dark" },
+      });
+    } finally { setCurrentInitBuildChoices(original, { source: "hydration" }); resetInitBuildChoices(); }
+  });
+
+  it("SM-144: the login draft does not store the default level or untouched choices as the customer's", async () => {
+    resetInitBuildChoices();
+    const { result } = renderHook(() => useBuilderPromptActions(makeArgs({
+      isAuthReady: true, isAuthenticated: false, selectedModelTier: "max", customerModelTier: null, onAuthRequired: vi.fn(),
+    })));
+    await act(async () => { await result.current.requestCreateChat("Bygg en pizzeria"); });
+    const draft = readPendingBuilderDraft();
+    expect(draft?.text).toBe("Bygg en pizzeria");
+    expect(draft).not.toHaveProperty("modelTier");
+    expect(draft).not.toHaveProperty("initBuildChoices");
   });
 
   it("opens generation login on a stale-session brief 401 without creating a chat", async () => {
