@@ -3,8 +3,9 @@
  *
  * A request without `service_tier` is processed on the OpenAI project's own
  * setting (`auto`). That setting is outside the code: it has run on Fast, and
- * Fast costs twice the standard price that `llm_usage.cost_microusd` and the
- * customer markup are built on. So the app always says which tier it wants.
+ * Fast costs twice the standard price. Since 2026-12-11 `llm_usage.cost_microusd`
+ * and the customer markup follow the tier the response reports, so the tier
+ * sets the customer's price too. So the app always says which tier it wants.
  *
  * The tier comes from, in order: `OPENAI_SERVICE_TIER` when it holds a valid
  * value (an override for every call, everywhere), the workload's `serviceTier`

@@ -1203,11 +1203,13 @@ export type ServedTierCost = {
 
 /**
  * Our cost for one version at the tier the provider served (`llm_usage.meta`,
- * #2130), for admin only. The billing snapshot is the standard price, which the
- * customer's price is built on; this adds each priced call's difference to it.
- * `null` when no call in the version recorded a priced tier (every build from
- * before the tier was stored, #2094): the level is unknown, and the standard
- * price may be too low.
+ * #2130). Since ägarbeslut 2026-12-11 a usage row is frozen at its served tier,
+ * so the billing snapshot already is that cost and the difference is 0. A row
+ * frozen earlier stays at the standard price, which the customer was charged
+ * on; this adds each such priced call's difference to it. `null` when no call
+ * in the version recorded a priced tier (every build from before the tier was
+ * stored, #2094): the level is unknown, and the standard price may be too low.
+ * {@link servedCostOreSql} is the same rule for the admin totals.
  */
 export function readServedTierCost(row: {
   providerCostMicroUsd: number;
@@ -1295,6 +1297,44 @@ function chargedCreditValueSql(tableAlias?: "gb") {
   const credits = tableAlias ? sql`gb.credits_charged` : sql`credits_charged`;
   const rate = tableAlias ? sql`gb.sek_per_credit_ore` : sql`sek_per_credit_ore`;
   return sql`COALESCE(SUM(ROUND(${credits} * LEAST(${rate}, ${CREDIT_PACKAGE_SEK_PER_CREDIT_ORE}::integer) * 100.0 / ${ADMIN_REVENUE_GROSS_PERCENT}::numeric)), 0)::integer`;
+}
+
+/**
+ * Our cost at the served service tier for each billing row `gb` (#2130,
+ * llm_usage.meta), as `served.priced_calls`, `served.uncertain_calls` and
+ * `served.delta_microusd`. Same rows as the settlement: this version, from
+ * usage_started_at, ok calls. A row frozen at its served tier (ägarbeslut
+ * 2026-12-11) has tierCostMicroUsd = cost_microusd, so its delta is 0.
+ */
+function servedTierLateralSql() {
+  return sql`LEFT JOIN LATERAL (
+      SELECT
+        COUNT(lu.id) FILTER (WHERE lu.meta->>'priceTierStatus' = 'priced')::integer AS priced_calls,
+        COUNT(lu.id) FILTER (WHERE lu.meta->>'priceTierStatus' IN ('unknown', 'unpriced'))::integer AS uncertain_calls,
+        ROUND(COALESCE(SUM((lu.meta->>'tierCostMicroUsd')::numeric - lu.cost_microusd) FILTER (
+          WHERE lu.meta->>'priceTierStatus' = 'priced'
+            AND jsonb_typeof(lu.meta->'tierCostMicroUsd') = 'number'
+            AND lu.cost_microusd IS NOT NULL
+        ), 0))::bigint AS delta_microusd
+      FROM llm_usage lu
+      WHERE lu.version_id = gb.version_id
+        AND (gb.usage_started_at IS NULL OR lu.created_at >= gb.usage_started_at)
+        AND lu.ok IS NOT FALSE
+    ) served ON true`;
+}
+
+/**
+ * Our cost in öre for one billing row, the SQL side of {@link readServedTierCost}:
+ * at the served tier when a call in the version recorded a priced one, otherwise
+ * the billing snapshot. Admin's Självkostnad and Marginal are built on it, so a
+ * Fast build from before the served tier was billed shows what it cost us.
+ */
+function servedCostOreSql() {
+  return sql`CASE
+      WHEN served.priced_calls > 0
+        THEN ROUND(GREATEST(0, gb.provider_cost_microusd + served.delta_microusd) * gb.usd_to_sek_ore / 1000000.0)
+      ELSE gb.provider_cost_ore
+    END`;
 }
 
 export function mapGenerationBillingUserSummary(row: {
@@ -1390,23 +1430,7 @@ export async function getGenerationBillingAdminData(
       ORDER BY pl.created_at DESC
       LIMIT 1
     ) prompt ON true
-    -- Our cost at the served service tier (#2130, llm_usage.meta). Read for admin
-    -- only; the snapshot above stays at the standard price the customer pays on.
-    -- Same rows as the settlement: this version, from usage_started_at, ok calls.
-    LEFT JOIN LATERAL (
-      SELECT
-        COUNT(lu.id) FILTER (WHERE lu.meta->>'priceTierStatus' = 'priced')::integer AS priced_calls,
-        COUNT(lu.id) FILTER (WHERE lu.meta->>'priceTierStatus' IN ('unknown', 'unpriced'))::integer AS uncertain_calls,
-        ROUND(COALESCE(SUM((lu.meta->>'tierCostMicroUsd')::numeric - lu.cost_microusd) FILTER (
-          WHERE lu.meta->>'priceTierStatus' = 'priced'
-            AND jsonb_typeof(lu.meta->'tierCostMicroUsd') = 'number'
-            AND lu.cost_microusd IS NOT NULL
-        ), 0))::bigint AS delta_microusd
-      FROM llm_usage lu
-      WHERE lu.version_id = gb.version_id
-        AND (gb.usage_started_at IS NULL OR lu.created_at >= gb.usage_started_at)
-        AND lu.ok IS NOT FALSE
-    ) served ON true
+    ${servedTierLateralSql()}
     WHERE gb.created_at >= ${windowStart}
       AND gb.created_at < ${normalizedWindowEnd}
     ORDER BY gb.created_at DESC
@@ -1415,21 +1439,22 @@ export async function getGenerationBillingAdminData(
     db.execute(sql`
       SELECT
         COUNT(*)::integer AS generations,
-        COALESCE(SUM(provider_cost_ore), 0)::integer AS "providerCostOre",
-        ${chargedCreditValueSql()} AS "billableOre",
-        COALESCE(SUM(credits_charged), 0)::integer AS "creditsCharged",
+        COALESCE(SUM(${servedCostOreSql()}), 0)::integer AS "providerCostOre",
+        ${chargedCreditValueSql("gb")} AS "billableOre",
+        COALESCE(SUM(gb.credits_charged), 0)::integer AS "creditsCharged",
         COALESCE(SUM(
           CASE
-            WHEN jsonb_typeof(price_breakdown -> 'writtenOffCredits') = 'number'
-              THEN (price_breakdown ->> 'writtenOffCredits')::numeric
+            WHEN jsonb_typeof(gb.price_breakdown -> 'writtenOffCredits') = 'number'
+              THEN (gb.price_breakdown ->> 'writtenOffCredits')::numeric
             ELSE 0
           END
         ), 0)::integer AS "writtenOffCredits",
-        COUNT(*) FILTER (WHERE free_generation_applied)::integer AS "freeGenerations",
-        COALESCE(SUM(llm_calls), 0)::integer AS "llmCalls"
-      FROM generation_billings
-      WHERE created_at >= ${windowStart}
-        AND created_at < ${normalizedWindowEnd}
+        COUNT(*) FILTER (WHERE gb.free_generation_applied)::integer AS "freeGenerations",
+        COALESCE(SUM(gb.llm_calls), 0)::integer AS "llmCalls"
+      FROM generation_billings gb
+      ${servedTierLateralSql()}
+      WHERE gb.created_at >= ${windowStart}
+        AND gb.created_at < ${normalizedWindowEnd}
     `),
     db.execute(sql`
       SELECT
@@ -1437,16 +1462,17 @@ export async function getGenerationBillingAdminData(
         COALESCE(u.name, u.email, 'Gäst') AS name,
         u.email,
         COUNT(*)::integer AS generations,
-        COALESCE(SUM(gb.provider_cost_ore), 0)::integer AS "providerCostOre",
+        COALESCE(SUM(${servedCostOreSql()}), 0)::integer AS "providerCostOre",
         ${chargedCreditValueSql("gb")} AS "billableOre",
         COALESCE(SUM(gb.credits_charged), 0)::integer AS "creditsCharged",
         COUNT(*) FILTER (WHERE gb.free_generation_applied)::integer AS "freeGenerations"
       FROM generation_billings gb
       LEFT JOIN users u ON u.id = gb.user_id
+      ${servedTierLateralSql()}
       WHERE gb.created_at >= ${windowStart}
         AND gb.created_at < ${normalizedWindowEnd}
       GROUP BY gb.user_id, u.name, u.email
-      ORDER BY COALESCE(SUM(gb.provider_cost_ore), 0) DESC
+      ORDER BY COALESCE(SUM(${servedCostOreSql()}), 0) DESC
     `),
     db.execute(sql`
       SELECT

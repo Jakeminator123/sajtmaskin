@@ -60,17 +60,17 @@ const paidOnly = (diamonds: number): Account => ({ diamonds, freeGenerationAvail
 
 describe("useNewBuildDefaultTier (H19 D3, Hög som förval igen 2026-12-11)", () => {
   it("förväljer Hög när saldot räcker till Högs startkrav", () => {
-    const { result } = renderHook(() => useHarness({ chatId: null, user: paidOnly(60) }));
+    const { result } = renderHook(() => useHarness({ chatId: null, user: paidOnly(125) }));
     expect(result.current.selectedModelTier).toBe("premium");
     expect(result.current.isNewBuildTierReady).toBe(true);
   });
 
   it("sänker till den högsta nivå saldot räcker till: Mellan, sedan Låg", () => {
-    // Startkrav: Hög 60, Mellan 12, Låg 10.
-    const mid = renderHook(() => useHarness({ chatId: null, user: paidOnly(20) }));
+    // Startkrav sedan 2026-12-11 (Fast-pris): Hög 125, Mellan 35, Låg 20.
+    const mid = renderHook(() => useHarness({ chatId: null, user: paidOnly(40) }));
     expect(mid.result.current.selectedModelTier).toBe("max");
     expect(mid.result.current.isNewBuildTierReady).toBe(true);
-    const low = renderHook(() => useHarness({ chatId: null, user: paidOnly(11) }));
+    const low = renderHook(() => useHarness({ chatId: null, user: paidOnly(21) }));
     expect(low.result.current.selectedModelTier).toBe("pro");
   });
 
@@ -92,24 +92,24 @@ describe("useNewBuildDefaultTier (H19 D3, Hög som förval igen 2026-12-11)", ()
   });
 
   it("räknar en mall som fast drag följt av en ändring", () => {
-    // 45 räcker inte till ett nytt bygge på Hög (60) men väl till mallen (10)
-    // och en ändring på Hög (30).
+    // 80 räcker inte till ett nytt bygge på Hög (125) men väl till mallen (10)
+    // och en ändring på Hög (70).
     const template = renderHook(() =>
-      useHarness({ chatId: null, templateId: "tmpl_1", user: paidOnly(45) }),
+      useHarness({ chatId: null, templateId: "tmpl_1", user: paidOnly(80) }),
     );
     expect(template.result.current.selectedModelTier).toBe("premium");
-    const freeform = renderHook(() => useHarness({ chatId: null, user: paidOnly(45) }));
+    const freeform = renderHook(() => useHarness({ chatId: null, user: paidOnly(80) }));
     expect(freeform.result.current.selectedModelTier).toBe("max");
   });
 
   it("använder ett sparat konto direkt men är inte redo förrän kontot är hämtat", () => {
     const { result, rerender } = renderHook((props: Props) => useHarness(props), {
-      initialProps: { chatId: null, user: paidOnly(20), isAuthInitialized: false },
+      initialProps: { chatId: null, user: paidOnly(40), isAuthInitialized: false },
     });
     expect(result.current.selectedModelTier).toBe("max");
     expect(result.current.isNewBuildTierReady).toBe(false);
 
-    rerender({ chatId: null, user: paidOnly(20), isAuthInitialized: true });
+    rerender({ chatId: null, user: paidOnly(40), isAuthInitialized: true });
     expect(result.current.isNewBuildTierReady).toBe(true);
   });
 
@@ -123,7 +123,7 @@ describe("useNewBuildDefaultTier (H19 D3, Hög som förval igen 2026-12-11)", ()
 
   it("ändrar aldrig kundens eget val, inte ens när saldot ändras", () => {
     const { result, rerender } = renderHook((props: Props) => useHarness(props), {
-      initialProps: { chatId: null, user: paidOnly(100) },
+      initialProps: { chatId: null, user: paidOnly(200) },
     });
     expect(result.current.selectedModelTier).toBe("premium");
     act(() => result.current.setCustomerModelTier("ultra"));
@@ -147,15 +147,15 @@ describe("useNewBuildDefaultTier (H19 D3, Hög som förval igen 2026-12-11)", ()
 
   it("glömmer kundens val och sätter förvalet igen när byggaren går till ett nytt bygge", async () => {
     const { result, rerender } = renderHook((props: Props) => useHarness(props), {
-      initialProps: { chatId: null, user: paidOnly(20) } as Props,
+      initialProps: { chatId: null, user: paidOnly(40) } as Props,
     });
     act(() => result.current.setCustomerModelTier("pro"));
-    rerender({ chatId: "chat_1", user: paidOnly(20) });
+    rerender({ chatId: "chat_1", user: paidOnly(40) });
     expect(result.current.selectedModelTier).toBe("pro");
 
     // «Ny chatt» återställer nivån till konstanten (Hög) innan chatten släpps.
     act(() => result.current.setSelectedModelTier("premium"));
-    rerender({ chatId: null, user: paidOnly(20) });
+    rerender({ chatId: null, user: paidOnly(40) });
     await waitFor(() => expect(result.current.selectedModelTier).toBe("max"));
   });
 
@@ -170,7 +170,7 @@ describe("useNewBuildDefaultTier (H19 D3, Hög som förval igen 2026-12-11)", ()
     expect(result.current.selectedModelTier).toBe("premium");
     rerender({ chatId: "chat_1", stale, fresh });
 
-    // «Ny»: utan nyhämtat konto blev förvalet Hög och starten stoppades (60 > 49).
+    // «Ny»: utan nyhämtat konto blev förvalet Hög och starten stoppades (125 > 49).
     rerender({ chatId: null, stale, fresh });
     expect(result.current.isNewBuildTierReady).toBe(false);
     await waitFor(() => expect(result.current.selectedModelTier).toBe("max"));
@@ -218,7 +218,7 @@ describe("useNewBuildDefaultTier med auth-storen (H19, svajigt nät)", () => {
     email: null,
     name: null,
     image: null,
-    diamonds: 20,
+    diamonds: 40,
     freeGenerationAvailable: false,
     provider: "email",
     github_username: null,
@@ -277,7 +277,7 @@ describe("useNewBuildDefaultTier med auth-storen (H19, svajigt nät)", () => {
 
     expect(useAuthStore.getState().user).toEqual(signedIn);
     expect(result.current.user).toEqual(signedIn);
-    // 20 credits räcker till Mellan (12) men inte till Hög (60).
+    // 40 credits räcker till Mellan (35) men inte till Hög (125).
     expect(result.current.selectedModelTier).toBe("max");
   });
 

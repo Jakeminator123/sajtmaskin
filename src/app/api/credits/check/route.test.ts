@@ -41,19 +41,19 @@ describe("H03: /api/credits/check svarar som grinden", () => {
       label: "0 credits with the free generation left, on Extra hög",
       account: { diamonds: 0, free_generation_available: true },
       modelId: "ultra",
-      required: 75,
+      required: 160,
     },
     {
-      label: "8 credits on Låg, below the start requirement 10",
-      account: { diamonds: 8, free_generation_available: false },
+      label: "18 credits on Låg, below the start requirement 20",
+      account: { diamonds: 18, free_generation_available: false },
       modelId: "pro",
-      required: 10,
+      required: 20,
     },
     {
       label: "a negative balance after an overdrawn build",
       account: { diamonds: -4, free_generation_available: true },
       modelId: "pro",
-      required: 10,
+      required: 20,
     },
   ])("denies $label exactly like the gate", async ({ account, modelId, required }) => {
     getCurrentUser.mockResolvedValue({ id: "user-1", email: "user@example.com", ...account });
@@ -131,7 +131,7 @@ describe("H03: /api/credits/check svarar som grinden", () => {
     getCurrentUser.mockResolvedValue({
       id: "user-1",
       email: "user@example.com",
-      diamonds: 10,
+      diamonds: 20,
       free_generation_available: false,
     });
     const body = await (await GET(request("action=generate&modelId=pro&executionMode=codegen"))).json();
@@ -142,7 +142,7 @@ describe("H03: /api/credits/check svarar som grinden", () => {
       { allowFreeGeneration: true },
     );
     expect(gate.ok).toBe(true);
-    expect(body).toMatchObject({ canProceed: true, reason: null, required: 10 });
+    expect(body).toMatchObject({ canProceed: true, reason: null, required: 20 });
   });
 });
 

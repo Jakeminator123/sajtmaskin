@@ -9,13 +9,76 @@ import {
   TYPICAL_GENERATION_CREDITS,
 } from "./pricing";
 import {
+  calculateCustomerCharge,
+  calculateModelCost,
+  costUsdToMicroUsd,
+} from "@/lib/billing/model-cost";
+import {
+  DEFAULT_GENERATION_CHARGE_SETTINGS,
   estimateGenerationCredits,
   estimateTypicalCreditRange,
+  TYPICAL_BUCKET_WORKLOADS,
   TYPICAL_GENERATION_USAGE,
   TYPICAL_TIER_MODELS,
+  typicalBucketServiceTier,
 } from "./typical-generation-cost";
 
 const GROUPS = ["promptCreate", "promptRefine"] as const;
+const roundUpToFive = (credits: number) => Math.ceil(credits / 5) * 5;
+
+describe("ägarbeslut 2026-12-11: förhandsvisningen räknar på den nivå OpenAI tar betalt för", () => {
+  it("prices both parts of a build at Fast, the tier their workloads run on in preview and production", () => {
+    const workloads = manifest.workloads as Array<{ id: string; serviceTier?: string }>;
+    for (const bucket of ["build", "support"] as const) {
+      for (const id of TYPICAL_BUCKET_WORKLOADS[bucket]) {
+        expect({ id, tier: workloads.find((workload) => workload.id === id)?.serviceTier }).toEqual({
+          id,
+          tier: "priority",
+        });
+      }
+      expect(typicalBucketServiceTier(bucket)).toBe("priority");
+    }
+  });
+
+  it("shows Mellan and Hög at the Fast price, twice what the standard price gave", () => {
+    const fastCredits = (tier: "max" | "premium", bound: "low" | "high") => {
+      const { build, support } = TYPICAL_GENERATION_USAGE.promptCreate[tier][bound];
+      const micro = (model: string, tokens: typeof build, rateTier?: string) =>
+        costUsdToMicroUsd(
+          calculateModelCost(model, { ...tokens, cacheWriteTokens: 0 }, rateTier ? { tier: rateTier } : undefined)!.costUsd,
+        );
+      const charge = (rateTier?: string) =>
+        calculateCustomerCharge({
+          providerCostMicroUsd:
+            micro(TYPICAL_TIER_MODELS[tier].build, build, rateTier) +
+            micro(TYPICAL_TIER_MODELS[tier].support, support, rateTier),
+          ...DEFAULT_GENERATION_CHARGE_SETTINGS,
+        }).credits;
+      return { fast: charge("priority"), standard: charge() };
+    };
+    // Before 2026-12-11 the range was the standard price: Mellan 10–21, Hög 30–67.
+    expect(fastCredits("max", "low")).toEqual({ fast: 20, standard: 10 });
+    expect(fastCredits("max", "high")).toEqual({ fast: 42, standard: 21 });
+    expect(fastCredits("premium", "low")).toEqual({ fast: 60, standard: 30 });
+    expect(fastCredits("premium", "high")).toEqual({ fast: 134, standard: 67 });
+    expect(TYPICAL_GENERATION_CREDITS.promptCreate.max).toEqual({ low: 20, high: 42 });
+    expect(TYPICAL_GENERATION_CREDITS.promptCreate.premium).toEqual({ low: 60, high: 134 });
+  });
+
+  it("sets the start requirement of every Fast tier to the typical high minus the overdraft, rounded up to 5", () => {
+    for (const group of GROUPS) {
+      for (const tier of ["pro", "max", "codex", "premium", "ultra"] as const) {
+        expect({ group, tier, start: GENERATION_START_CREDITS[group][tier] }).toEqual({
+          group,
+          tier,
+          start: roundUpToFive(TYPICAL_GENERATION_CREDITS[group][tier].high - GENERATION_OVERDRAFT_CREDITS),
+        });
+      }
+    }
+    expect(GENERATION_START_CREDITS.promptCreate).toMatchObject({ pro: 20, max: 35, premium: 125, ultra: 160 });
+    expect(GENERATION_START_CREDITS.promptRefine).toMatchObject({ pro: 15, max: 15, premium: 70, ultra: 90 });
+  });
+});
 
 describe("H03: startkrav och typisk kostnad följer tarifferna", () => {
   it.each(GROUPS)("recomputes the published typical %s range from the code tariffs", (group) => {
@@ -43,7 +106,6 @@ describe("H03: startkrav och typisk kostnad följer tarifferna", () => {
   );
 
   it("sizes the Super start requirement for a heavy run without cache hits (ägarbeslut 2026-12-08)", () => {
-    const roundUpToFive = (credits: number) => Math.ceil(credits / 5) * 5;
     const withoutCacheHits = Object.fromEntries(
       GROUPS.map((group) => {
         const { build, support } = TYPICAL_GENERATION_USAGE[group].super.high;
@@ -76,8 +138,8 @@ describe("H03: startkrav och typisk kostnad följer tarifferna", () => {
       );
     }
     expect(
-      getCreditStartRequirement("prompt.create", { modelId: "ultra" }, { promptCreate: { ultra: 120 } }),
-    ).toBe(120);
+      getCreditStartRequirement("prompt.create", { modelId: "ultra" }, { promptCreate: { ultra: 200 } }),
+    ).toBe(200);
     expect(getCreditStartRequirement("prompt.template", { modelId: "premium" })).toBe(
       getCreditCost("prompt.template", { modelId: "premium" }),
     );

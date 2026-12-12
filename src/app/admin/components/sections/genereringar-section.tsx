@@ -81,9 +81,10 @@ function BillingStatus({ value }: { value: string }) {
 export const SERVED_TIER_UNKNOWN = "nivå okänd";
 
 /**
- * Our cost at the tier the provider actually served, next to the standard
- * price above it. Fast costs about twice standard, so without it a Fast build
- * looks half as expensive as it was.
+ * Our cost at the tier the provider actually served, next to the cost the
+ * charge was built on above it. Since ägarbeslut 2026-12-11 the two are the
+ * same; a build billed before that was charged on the standard price, and Fast
+ * costs about twice that.
  */
 export function ServedTierCost({ row }: { row: Pick<GenerationBillingRowPayload, "servedTier"> }) {
   const served = row.servedTier;
@@ -196,7 +197,7 @@ export function GenereringarSection() {
         <StatCard
           label="Beräknad självkostnad"
           value={formatSek(data?.summary.providerCostOre ?? 0)}
-          hint="OpenAI + Anthropic"
+          hint="OpenAI + Anthropic, på serverad nivå där den är känd"
           icon={ReceiptText}
         />
         <StatCard
@@ -430,7 +431,7 @@ export function GenereringarSection() {
                 <div className="mt-3 grid gap-2 text-sm sm:grid-cols-4">
                   <div>
                     <span className="text-muted-foreground block text-xs">
-                      Beräknad självkostnad (standardpris)
+                      Självkostnad i debiteringen
                     </span>
                     {formatSek(row.providerCostOre)}
                     <ServedTierCost row={row} />

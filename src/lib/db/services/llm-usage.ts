@@ -6,6 +6,7 @@ import {
   calculateModelCost,
   costUsdToMicroUsd,
   MODEL_PRICE_VERSION,
+  SERVED_TIER_PRICE_VERSION,
 } from "@/lib/billing/model-cost";
 import { assertDbConfigured } from "./shared";
 
@@ -22,6 +23,13 @@ export type CreateLlmUsageRecord = {
   model: string;
   /** Prices the tokens when `model` is an alias without a price (H23); not stored as a column. */
   priceModel?: string | null;
+  /**
+   * The tier OpenAI served the call on, as a key in `pricing.json`, set only
+   * when the response named a tier we have a price for. The row's cost is then
+   * frozen at that tier (ägarbeslut 2026-12-11); without it, at the standard
+   * price. Not stored as a column: `pricing_version` and `cost_breakdown` say it.
+   */
+  priceTier?: string | null;
   runId?: string | null;
   chatId?: string | null;
   versionId?: string | null;
@@ -73,8 +81,14 @@ export async function sumChatImageCostMicroUsd(chatId: string): Promise<number> 
   return Number(rows[0]?.total ?? 0);
 }
 
-export async function createLlmUsageRecord(record: CreateLlmUsageRecord): Promise<LlmUsageRow> {
-  assertDbConfigured();
+/**
+ * The row's frozen cost: at the tier OpenAI served the call on when the record
+ * names a priced one (`priceTier`), otherwise at the standard price. It is
+ * written once here and never updated, so billing (`buildGenerationQuote`)
+ * charges every call at the price it was frozen at, also rows from before the
+ * served tier was billed.
+ */
+function freezeUsageCost(record: CreateLlmUsageRecord) {
   const hasTokenUsage = [
     record.inputTokens,
     record.cachedInputTokens,
@@ -82,22 +96,38 @@ export async function createLlmUsageRecord(record: CreateLlmUsageRecord): Promis
     record.outputTokens,
     record.reasoningTokens,
   ].some((value) => value !== null && value !== undefined);
-  const calculated = hasTokenUsage
-    ? calculateModelCost(record.priceModel || record.model, {
-        inputTokens: record.inputTokens ?? null,
-        cachedInputTokens: record.cachedInputTokens ?? null,
-        cacheWriteTokens: record.cacheWriteTokens ?? null,
-        outputTokens: record.outputTokens ?? null,
-        reasoningTokens: record.reasoningTokens ?? null,
-      })
-    : null;
+  if (!hasTokenUsage) return null;
+  const priceModel = record.priceModel || record.model;
+  const usage = {
+    inputTokens: record.inputTokens ?? null,
+    cachedInputTokens: record.cachedInputTokens ?? null,
+    cacheWriteTokens: record.cacheWriteTokens ?? null,
+    outputTokens: record.outputTokens ?? null,
+    reasoningTokens: record.reasoningTokens ?? null,
+  };
+  const priceTier = record.costMicroUsd == null ? record.priceTier?.trim() || null : null;
+  const served = priceTier ? calculateModelCost(priceModel, usage, { tier: priceTier }) : null;
+  if (served) {
+    return { cost: served, priceVersion: SERVED_TIER_PRICE_VERSION, priceTier };
+  }
+  const standard = calculateModelCost(priceModel, usage);
+  return standard ? { cost: standard, priceVersion: MODEL_PRICE_VERSION, priceTier: null } : null;
+}
+
+export async function createLlmUsageRecord(record: CreateLlmUsageRecord): Promise<LlmUsageRow> {
+  assertDbConfigured();
+  const frozen = freezeUsageCost(record);
   const frozenCostMicroUsd =
-    record.costMicroUsd ?? (calculated ? costUsdToMicroUsd(calculated.costUsd) : null);
-  const frozenPricingVersion = record.pricingVersion ?? (calculated ? MODEL_PRICE_VERSION : null);
+    record.costMicroUsd ?? (frozen ? costUsdToMicroUsd(frozen.cost.costUsd) : null);
+  const frozenPricingVersion = record.pricingVersion ?? frozen?.priceVersion ?? null;
   const frozenCostBreakdown =
     record.costBreakdown ??
-    (calculated
-      ? ({ ...calculated, priceVersion: MODEL_PRICE_VERSION } as Record<string, unknown>)
+    (frozen
+      ? ({
+          ...frozen.cost,
+          priceVersion: frozen.priceVersion,
+          ...(frozen.priceTier ? { priceTier: frozen.priceTier } : {}),
+        } as Record<string, unknown>)
       : null);
   const rows = await db
     .insert(llmUsage)

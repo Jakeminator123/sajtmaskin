@@ -243,4 +243,17 @@ describe("generation-cost served service tier", () => {
     expect(SERVICE_TIER_SELECT).toContain(TIER_UNKNOWN);
     expect(SERVICE_TIER_SELECT).toContain("COALESCE((meta->>'tierCostMicroUsd')::bigint, cost_microusd)");
   });
+
+  it("counts only rows whose ledger is still below their served-tier cost (ägarbeslut 2026-12-11)", () => {
+    // A row written since 2026-12-11 freezes cost_microusd at the served tier, so
+    // a Fast call there is billed in full and needs no caveat.
+    expect(SERVICE_TIER_SELECT).toContain(
+      "meta->>'priceTier' <> 'standard' AND (meta->>'tierCostMicroUsd')::bigint IS DISTINCT FROM cost_microusd)::int AS non_standard_tier_rows",
+    );
+    const caveats = serviceTierCaveats(
+      { tierLedgerUsd: 2.4, nonStandardRows: 1, unpricedRows: 0, unknownRows: 0, uncertainUsd: 0 },
+      { ledgerUsd: 1.2 },
+    );
+    expect(caveats).toEqual([expect.stringContaining("sparades före 2026-12-11 med standardpris")]);
+  });
 });

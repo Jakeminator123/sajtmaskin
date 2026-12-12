@@ -55,9 +55,10 @@ describe("H03: prissidan visar startkrav och typisk kostnad", () => {
   it("follows an admin price that is higher than the start table", () => {
     const rows = generationPriceRows({
       ...DEFAULT_CREDIT_ACTION_PRICES,
-      promptCreate: { ...DEFAULT_CREDIT_ACTION_PRICES.promptCreate, ultra: 140 },
+      promptCreate: { ...DEFAULT_CREDIT_ACTION_PRICES.promptCreate, ultra: 200 },
     });
-    expect(rows.find((row) => row.label === "Generering (Extra hög · Astra)")?.start).toBe(140);
+    expect(GENERATION_START_CREDITS.promptCreate.ultra).toBeLessThan(200);
+    expect(rows.find((row) => row.label === "Generering (Extra hög · Astra)")?.start).toBe(200);
   });
 
   it("names the lowest fixed price for plan mode and clarifying questions", () => {
