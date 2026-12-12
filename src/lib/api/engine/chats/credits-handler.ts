@@ -36,6 +36,13 @@ export type GenerationChargeHooks = {
    * före `done`; ett fel i mottagaren fäller aldrig bygget.
    */
   onSettlementNotice?: (notice: CreditSettlementNotice) => void;
+  /**
+   * Säger om den här avräkningen skrev undantaget för en version som vårt fel
+   * bröt (ägarbeslut 2026-12-12): `true` bara när markören skapades nu med
+   * undantaget, aldrig för en befintlig markör eller en kampanjmarkör.
+   * Anropas en gång när markören finns.
+   */
+  onStreamInterruptionWaiver?: (written: boolean) => void;
 };
 
 /** Beskedet som kunden ser i strömmen, eller null när saldot inte gått under noll. */
@@ -98,9 +105,10 @@ export function createCommitCreditsOnce(
       // billing write that must succeed before the client may see `done`.
       // Attribution and settlement may degrade to the persisted admin retry.
       let markerError: unknown = null;
+      let waiverWritten = false;
       for (let attempt = 1; attempt <= 3; attempt += 1) {
         try {
-          await establishGenerationBilling({
+          const marker = await establishGenerationBilling({
             chatId: target.chatId,
             versionId: target.versionId,
             userId: creditCheck.user.id,
@@ -120,6 +128,9 @@ export function createCommitCreditsOnce(
               : {}),
             ...(target.interruptedByOurFault ? { interruptedByOurFault: true } : {}),
           });
+          // A retry whose earlier attempt wrote the row but lost the answer
+          // meets that row and reads false: such a version goes uncounted.
+          waiverWritten ||= marker?.streamInterruptionWaived === true;
           markerError = null;
           break;
         } catch (error) {
@@ -129,6 +140,13 @@ export function createCommitCreditsOnce(
       if (markerError) {
         console.error("[generation-billing] Kunde inte spara completion-markören:", markerError);
         throw markerError;
+      }
+      if (target.interruptedByOurFault && hooks.onStreamInterruptionWaiver) {
+        try {
+          hooks.onStreamInterruptionWaiver(waiverWritten);
+        } catch (hookError) {
+          console.error("[generation-billing] Kunde inte rapportera undantaget:", hookError);
+        }
       }
 
       try {

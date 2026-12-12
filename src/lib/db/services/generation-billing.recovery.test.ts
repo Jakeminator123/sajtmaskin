@@ -5,6 +5,9 @@ const execute = vi.hoisted(() => vi.fn());
 const insertedValues = vi.hoisted(() => [] as Array<Record<string, unknown>>);
 const conflictConfigs = vi.hoisted(() => [] as Array<Record<string, unknown>>);
 const updatedValues = vi.hoisted(() => [] as Array<Record<string, unknown>>);
+/** What the upsert's RETURNING answers, in call order; the projection is kept for the SQL check. */
+const upsertAnswers = vi.hoisted(() => [] as Array<Array<{ inserted: boolean }>>);
+const returningProjections = vi.hoisted(() => [] as Array<Record<string, unknown>>);
 
 vi.mock("@/lib/db/client", () => ({
   dbConfigured: true,
@@ -17,7 +20,12 @@ vi.mock("@/lib/db/client", () => ({
           onConflictDoNothing: () => Promise.resolve(),
           onConflictDoUpdate: (config: Record<string, unknown>) => {
             conflictConfigs.push(config);
-            return Promise.resolve();
+            return Object.assign(Promise.resolve(), {
+              returning: (projection: Record<string, unknown>) => {
+                returningProjections.push(projection);
+                return Promise.resolve(upsertAnswers.shift() ?? []);
+              },
+            });
           },
         };
       },
@@ -76,6 +84,8 @@ describe("generation billing recovery", () => {
     insertedValues.length = 0;
     conflictConfigs.length = 0;
     updatedValues.length = 0;
+    upsertAnswers.length = 0;
+    returningProjections.length = 0;
   });
 
   it("normalizes persisted claim keys to a distinct non-empty list", () => {
@@ -203,16 +213,30 @@ describe("generation billing recovery", () => {
     expect(conflictSet).not.toHaveProperty("free_generation_eligible");
   });
 
+  // Granskningsfynd på #2201: the log line counts waived versions, so the
+  // marker tells whether this call wrote the waiver. Only the insert does.
+  it("answers whether it wrote the waiver: the insert yes, the conflict branch no", async () => {
+    upsertAnswers.push([{ inserted: true }], [{ inserted: false }]);
+    const target = { chatId: "chat-1", versionId: "version-recovered", userId: "user-1", interruptedByOurFault: true };
+
+    expect(await establishGenerationBilling(target)).toEqual({ streamInterruptionWaived: true });
+    expect(await establishGenerationBilling(target)).toEqual({ streamInterruptionWaived: false });
+    expect(returningProjections).toHaveLength(2);
+    expect(renderSql(returningProjections[0]?.inserted).sql).toBe("(xmax = 0)");
+  });
+
   it("keeps campaign and ordinary markers without the waiver", async () => {
-    await establishGenerationBilling({
+    expect(await establishGenerationBilling({
       chatId: "chat-1",
       versionId: "version-campaign",
       userId: "user-1",
       campaignEntitlementId: "campaign-1",
       campaignPhase: "initial",
       interruptedByOurFault: true,
-    });
-    await establishGenerationBilling({ chatId: "chat-1", versionId: "version-ordinary", userId: "user-1" });
+    })).toEqual({ streamInterruptionWaived: false });
+    expect(await establishGenerationBilling({ chatId: "chat-1", versionId: "version-ordinary", userId: "user-1" }))
+      .toEqual({ streamInterruptionWaived: false });
+    expect(returningProjections).toEqual([]);
 
     const markers = insertedValues.filter((values) => "version_id" in values);
     expect(markers.map((values) => values.version_id)).toEqual(["version-campaign", "version-ordinary"]);

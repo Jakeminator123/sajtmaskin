@@ -677,6 +677,46 @@ describe("H03: startkrav, negativt saldo och gratisnivåer", () => {
     expect(createTransaction).not.toHaveBeenCalled();
   });
 
+  // Ägarbeslut 2026-12-12 («ja 2»): one of the two booked free repairs of a
+  // version waived after our fault needs no balance, as on the manual repair
+  // route. Nothing else gets past the requirement.
+  it.each([0, -4])("lets a booked free repair through on a balance of %d, and nothing else", async (diamonds) => {
+    getCurrentUser.mockResolvedValue(account({ diamonds, free_generation_available: false }));
+    const request = new Request("https://example.test");
+
+    const free = await prepareCredits(request, "prompt.refine", { modelId: "premium" }, {
+      allowFreeGeneration: true,
+      startRequirementWaived: true,
+    });
+    expect(free).toMatchObject({ ok: true, usingFreeGeneration: false });
+
+    const ordinary = await prepareCredits(request, "prompt.refine", { modelId: "premium" }, { allowFreeGeneration: true });
+    expect(ordinary.ok).toBe(false);
+    if (!ordinary.ok) {
+      expect(ordinary.response.status).toBe(402);
+      await expect(ordinary.response.json()).resolves.toMatchObject({ insufficientCredits: true, current: diamonds });
+    }
+  });
+
+  it("H20 stays: a booked free repair that ends without a version still meets the fixed charge", async () => {
+    getCurrentUser.mockResolvedValue(account({ diamonds: 20, free_generation_available: false }));
+    const free = await prepareCredits(new Request("https://example.test"), "prompt.refine", { modelId: "premium" }, {
+      startRequirementWaived: true,
+    });
+    expect(free.ok).toBe(true);
+    if (!free.ok) return;
+    await free.commit({ rejectIfNegative: true });
+    expect(createTransaction).toHaveBeenCalledWith(
+      "user_1",
+      "prompt_refine",
+      -free.cost,
+      expect.any(String),
+      undefined,
+      undefined,
+      { rejectIfNegative: true, idempotencyKey: undefined },
+    );
+  });
+
   it("still lets a test account and an already-paid retry through on a negative balance", async () => {
     isTestUser.mockReturnValue(true);
     getCurrentUser.mockResolvedValue(account({ diamonds: -4 }));

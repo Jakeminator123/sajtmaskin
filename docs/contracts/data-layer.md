@@ -189,7 +189,8 @@ en version som återställts efter att vår leverantör eller infrastruktur brö
 strömmen, eller som sparats efter att leverantörens ström slutade före sitt
 sista besked (`provider_stream_incomplete`; ägarbeslut 2026-12-12). Flaggan
 skrivs bara när markören skapas, aldrig för en kampanjmarkör, tillsammans med
-`free_generation_eligible = false`. Varje settlement bevarar den och avräknar
+`free_generation_eligible = false`; `establishGenerationBilling` svarar
+`streamInterruptionWaived: true` bara när just det anropet skrev den. Varje settlement bevarar den och avräknar
 versionen till 0 credits. Status blir `stream_interrupted_unbilled` när priset
 är komplett; annars står den diagnostiska statusen kvar, fortfarande på 0
 credits, så avstämningen körs. `provider_cost_*` och `billable_ore` står kvar.

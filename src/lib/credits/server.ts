@@ -106,6 +106,14 @@ export async function evaluateCredits(
      * (planläget). Grinden kräver då det fasta priset, inte byggets startkrav.
      */
     fixedPriceOnly?: boolean;
+    /**
+     * Körningen är en av de två bokade gratis reparationerna av en version
+     * med undantag (ägarbeslut 2026-12-12, «ja 2»; bokningen svarade `free`).
+     * Den kräver inget saldo, som i den manuella reparationsrutten.
+     * Inloggning, kontolåset och kampanjens prövning står kvar. Ingen annan
+     * körning får sätta den.
+     */
+    startRequirementWaived?: boolean;
   } = {},
 ): Promise<CreditsEvaluation> {
   const pricing = await resolvePricingSettings();
@@ -159,15 +167,19 @@ export async function evaluateCredits(
       user.free_generation_available;
     // Ett saldo under noll kommer från ett bygge som gick klart över saldot.
     // Inget nytt drag får börja förrän kontot fyllts på; ett återförsök av en
-    // redan betald begäran (idempotensnyckel) räknas inte som nytt.
+    // redan betald begäran (idempotensnyckel) räknas inte som nytt. En bokad
+    // gratis reparation kräver inget saldo, alltså inte heller ett positivt.
+    const startRequirementWaived = options.startRequirementWaived === true;
     const negativeBalance =
       !isTest &&
+      !startRequirementWaived &&
       !usingExistingEntitlement &&
       user.diamonds < 0 &&
       (required > 0 || VERSION_SETTLED_GENERATION_ACTIONS.has(action));
     const canProceed =
       !negativeBalance &&
       (isTest ||
+        startRequirementWaived ||
         Boolean(campaignBenefit) ||
         usingFreeGeneration ||
         usingExistingEntitlement ||
@@ -296,6 +308,8 @@ export async function prepareCredits(
      * körningen får börja eller vad den kostar.
      */
     campaignRefusalProjectId?: string | null;
+    /** Se `evaluateCredits`: bara en bokad gratis reparation av en version med undantag. */
+    startRequirementWaived?: boolean;
   } = {},
 ): Promise<PreparedCredits> {
   const evaluation = await evaluateCredits(req, action, context, options);

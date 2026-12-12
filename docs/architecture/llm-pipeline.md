@@ -447,9 +447,10 @@ samordnarens beslut; genomförandet är agentens.
 | Avklippt svar (längdtak, `output_truncated`) | Som förut: versionens usage, utan version fast pris | Som en vanlig version | Ja | Versionens vanliga regel |
 | Dubbla callbacks (två `done`, ny avräkning, sen usage) | En gång: `createCommitCreditsOnce` släpper bara det första anropet, och settlement är idempotent under markörens radlås | Högst en per version | En tur per kundrad | Oförändrad |
 | Återanslutning med samma begäran (samma beställnings-id) | Inget nytt drag: en pågående beställning svarar 409, och det fasta priset har beställningens id som idempotensnyckel | Ingen ny | Ingen ny tur | Oförändrad |
-| Reparation 1–2 på en version med undantag (Fixa-knappen, Alinas `request_repair`, automatisk autofix, manuella rutten) | 0 | Ingen | Nej (ingen kundtur) | Gratis, bokad under markörens radlås; lämnas tillbaka när den inte levererade något (listan nedan) |
+| Reparation 1–2 på en version med undantag (Fixa-knappen, Alinas `request_repair`, automatisk autofix, manuella rutten) som skriver versionen | 0, också för sen usage | Ingen | Nej (ingen kundtur) | Gratis och utan startkrav (inget saldo krävs); bokad under markörens radlås |
+| Reparation 1–2 i autofix-strömmen som slutar utan version av annat skäl än ett leverantörsfel (Avbryt, en fråga, tomt eller avklippt svar, vårt infrastrukturfel) | Det fasta priset `prompt.refine` som förut (H20), om saldot räcker; fasta drag går aldrig under noll | Ingen | Nej (ingen kundtur) | Bokningen lämnas tillbaka. Manuella rutten drar inget fast pris |
 | Reparation 3+ utan kundens val | Inga: servern svarar 409 `repair_cap_reached` innan något körs | Ingen | Nej | Ingen körning; kunden får erbjudandet «Reparera för credits» |
-| Reparation 3+ efter kundens val (`acceptPaidRepair`) | Reparationens egen usage | Ingen | Nej (ingen kundtur) | Startkrav som en vanlig reparation (`prompt.refine`); 402 bär `notice`; vårt fel under reparationen ger 0 |
+| Reparation 3+ efter kundens val (`acceptPaidRepair`) | Reparationens egen usage, också finalize-passens; utan version det fasta priset som ovan | Ingen | Nej (ingen kundtur) | Startkrav som en vanlig reparation (`prompt.refine`); 402 bär `notice`; vårt fel under reparationen ger 0 |
 
 En runda som slutar med en fråga till kunden debiteras som vanligt, även efter
 ett leverantörsfel tidigare i rundan (ägarbeslut 2026-07-30).
@@ -463,7 +464,13 @@ rutten `/api/engine/chats/[chatId]/repair` bokar i sin preflight. En bokning
 svarar gratis, betald eller `cap_reached` i samma anrop, så två samtidiga
 reparationer tar aldrig samma sista gratisplats. Servern beslutar: klientens
 `promptSourceKind` styr bara vilken väg som bokar, och utan
-`acceptPaidRepair` blir det aldrig en betald bokning. Vid taket svarar båda
+`acceptPaidRepair` blir det aldrig en betald bokning. En gratisbokning slipper
+startkravet på båda vägarna: manuella rutten hoppar över kreditgrinden, och
+autofix-strömmen kör grinden med `startRequirementWaived`
+([server.ts](../../src/lib/credits/server.ts)), så inloggning, kontolåset och
+kampanjens prövning står kvar men inget saldo krävs. Bara bokningen `free`
+sätter den; en betald bokning, en autofix utan bokning och alla andra körningar
+har startkravet kvar. Vid taket svarar båda
 vägarna 409 med `error` «De två kostnadsfria reparationerna av den här
 versionen är använda. En ny reparation kostar credits som vanligt och startar
 först när du väljer det.» och `notice` «De två kostnadsfria reparationerna av
@@ -477,17 +484,32 @@ En gratisbokning lämnas tillbaka när reparationen inte levererade något. I
 manuella rutten: upptagen version (409), saknad lease, 404 utan filer, inget
 reparationsunderlag (`noContext`), 503 `quality_gate_unavailable` och 500. I
 autofix-strömmen: allt som slutar utan att strömmen skrev versionen, och en
-skrivning som vårt fel avbröt. En betald bokning lämnas tillbaka när
+skrivning som vårt fel avbröt. Att bokningen lämnas tillbaka gäller platsen,
+inte priset: en körning i autofix-strömmen som slutar utan version av annat
+skäl än ett leverantörsfel drar det fasta priset `prompt.refine` som alla
+sådana körningar (H20, `commitCreditsUnlessProviderFault` i
+[generation-stream.ts](../../src/lib/providers/own-engine/generation-stream.ts)),
+också en gratis reparation. Draget går aldrig under noll, så en kund utan
+saldo betalar inget. En betald bokning lämnas tillbaka när
 kreditgrinden nekar, och i autofix-strömmen också när inget skrevs eller vårt
-fel avbröt skrivningen; då debiteras den inte. I manuella rutten står en
-betald bokning kvar efter 404, `noContext`, 503 och 500 och debiteras som en
-vanlig reparation.
+fel avbröt skrivningen; då debiteras inte reparationens usage. I manuella
+rutten står en betald bokning kvar efter 404, `noContext`, 503 och 500 och
+debiteras som en vanlig reparation.
+
+Känd begränsning: kraschar processen mellan bokningen och tillbakalämningen
+(autofix-strömmens `finish()`, eller ruttens släpp vid fel) står en
+gratisbokning kvar fast reparationen inte levererade något. Kunden förlorar då
+en av de två gratisplatserna, högst två per version; inget debiteras för det.
 
 Bara versioner med undantag har taket. Kontots gratisversioner, kampanjens
 versioner och vanliga betalda versioner bokar inget och följer sina regler
-utan tak. Serverns verifierings- och reparationsslinga under finalize bokar
-inget; dess usage på en version med undantag avräknas till 0 som annan sen
-usage.
+utan tak. På en version med undantag bokar serverns verifierings- och
+reparationsslinga under finalize inget. Dess usage bär samma claim key som
+begäran som startade den (`setLlmUsageContext` i finalize byter inte nyckeln,
+och ett nästlat `runWithLlmUsageContext` ärver den), så den avräknas som den
+begäran: till 0 i en gratis reparation och för versionen i övrigt, men inne i
+en betald reparation hör finalize-passen till den betalda nyckeln och
+debiteras med reparationen.
 
 **Ofullständig ström i eval.** Felhändelsen för `provider_stream_incomplete`
 bär `providerFault` också när tidigare steg skrev kod och bara det sista,
@@ -502,9 +524,12 @@ från de tidigare stegen finns.
 versionen är fullständig: varje version som sparats efter `provider_stream_incomplete`
 eller återställts efter vårt fel är gratis. Raden «Version waived after our
 fault» i körloggen ([generation-stream-post-finalize.ts](../../src/lib/providers/own-engine/generation-stream-post-finalize.ts))
-skiljer fallen åt per version: `waiver` är `recovered_partial` eller
-`saved_after_incomplete_stream`, och `previewBlocked` och
-`repairOfExistingVersion` följer med. Andelen kompletta versioner som gått
+skrivs bara när avräkningen faktiskt skrev undantaget, alltså när markören
+skapades nu (`establishGenerationBilling` svarar `streamInterruptionWaived`).
+En reparation på plats av en version som redan har en markör och en
+kampanjmarkör får ingen rad. Raden skiljer fallen åt per version: `waiver` är
+`recovered_partial` eller `saved_after_incomplete_stream`, och `previewBlocked`
+och `repairOfExistingVersion` följer med. Andelen kompletta versioner som gått
 gratis går att mäta genom att para raden med versionens senare verifiering.
 I databasen syns undantaget som `streamInterruptionWaived` och status
 `stream_interrupted_unbilled` på markören, utan uppdelning per fall.

@@ -173,6 +173,28 @@ describe("createCommitCreditsOnce", () => {
     expect(check.commit).not.toHaveBeenCalled();
   });
 
+  // Granskningsfynd på #2201: the waiver line counts only versions whose
+  // marker this charge wrote with the waiver.
+  it.each([
+    ["a fresh marker with the waiver", { streamInterruptionWaived: true }, true],
+    ["an existing marker or a campaign marker", { streamInterruptionWaived: false }, false],
+  ])("tells post-finalize whether it wrote the waiver: %s", async (_label, marker, written) => {
+    establishGenerationBilling.mockResolvedValue(marker);
+    const onStreamInterruptionWaiver = vi.fn();
+    const commit = createCommitCreditsOnce(creditCheck() as never);
+
+    await commit({ chatId: "chat_1", versionId: "version_1", interruptedByOurFault: true }, { onStreamInterruptionWaiver });
+
+    expect(onStreamInterruptionWaiver).toHaveBeenCalledExactlyOnceWith(written);
+    expect(establishGenerationBilling.mock.invocationCallOrder[0]).toBeLessThan(onStreamInterruptionWaiver.mock.invocationCallOrder[0]!);
+  });
+
+  it("asks nothing about the waiver for a version our fault did not cut", async () => {
+    const onStreamInterruptionWaiver = vi.fn();
+    await createCommitCreditsOnce(creditCheck() as never)({ chatId: "chat_1", versionId: "version_1" }, { onStreamInterruptionWaiver });
+    expect(onStreamInterruptionWaiver).not.toHaveBeenCalled();
+  });
+
   it("refuses a quick builder recovered version before any marker, also after our fault", async () => {
     const check = creditCheck({
       campaignBenefit: { entitlementId: "campaign_1", phase: "quick_followup_1" },

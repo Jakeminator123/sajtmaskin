@@ -516,7 +516,7 @@ import { buildFollowUpBriefFromSnapshot } from "@/lib/gen/orchestration-snapshot
 import { devLogAppend } from "@/lib/logging/dev-log";
 import { buildF3AwaitingInputUiPart } from "@/lib/gen/stream/f3-continuation";
 import { createOwnEnginePipelineAndGenerationStream } from "@/lib/own-engine/session/own-engine-pipeline-generation";
-import { STREAM_INTERRUPTION_REPAIR_CAP_SV } from "@/lib/db/services/generation-billing";
+import { STREAM_INTERRUPTION_REPAIR_CAP_SV, STREAM_INTERRUPTION_REPAIR_OFFER_SV } from "@/lib/db/services/generation-billing";
 
 import { acquireChatGenerationLock, acquireUserGenerationLock, resetChatGenerationLocksForTests } from "@/lib/gen/stream/generation-lock";
 import { GENERATION_STOP_POLL_MS, GenerationStoppedError, trackGenerationWork } from "@/lib/gen/stream/generation-work";
@@ -3302,11 +3302,6 @@ describe("POST /api/engine/chats/[chatId]/stream own-engine follow-up route (mig
     );
   });
 
-  // Prod chat e8bd3ba6: a follow-up scope clarification threw away the user's
-  // original detailed prompt. The card itself is retired (2026-09-05), but
-  // chats that still have a pending `followUpClarification` marker must be
-  // able to answer it: turn 2 (the quick-reply option) rebuilds the
-  // generation prompt from BOTH the original request and the chosen option.
   // Ägarbeslut 2026-12-12 («ja 2»): the Fixa button, Alina's request_repair
   // and the automatic autofix all send this autofix, which overwrites its base
   // version. On a version waived after our fault it is booked before the
@@ -3370,19 +3365,46 @@ describe("POST /api/engine/chats/[chatId]/stream own-engine follow-up route (mig
       expect(createGenerationPipeline).not.toHaveBeenCalled();
     });
 
-    it("runs a booked repair with its charge watched, and settles the booking after the build's work", async () => {
+    it("runs a booked repair with its charge watched, and settles the booking only after the build's work", async () => {
       autofix({ acceptPaidRepair: true });
       const repair = booked(true);
-      pipeline();
+      // The build's work, charge included, runs on after the response is
+      // returned and waits here until released.
+      let release!: () => void;
+      const gate = new Promise<void>((resolve) => { release = resolve; });
+      const commit = vi.fn(async () => undefined);
+      createCommitCreditsOnce.mockReturnValueOnce(commit);
+      const workEnded = vi.fn();
+      vi.mocked(createOwnEnginePipelineAndGenerationStream).mockImplementationOnce((input) => {
+        input.onGenerationStarted?.();
+        return new ReadableStream<Uint8Array>({
+          start(controller) {
+            void trackGenerationWork(async () => {
+              await gate;
+              await input.commitCredits();
+              workEnded();
+              controller.close();
+            });
+          },
+        });
+      });
 
       const response = await post();
-      await response.text();
 
       expect(response.status).toBe(200);
       expect(bookWaivedVersionRepair).toHaveBeenCalledWith(expect.objectContaining({ acceptPaid: true }));
       expect(bookWaivedVersionRepair.mock.invocationCallOrder[0]).toBeLessThan(prepareCredits.mock.invocationCallOrder[0]);
-      expect(repair.wrapCommit).toHaveBeenCalledWith(createCommitCreditsOnce.mock.results[0]?.value);
+      expect(repair.wrapCommit).toHaveBeenCalledWith(commit);
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      expect(commit).not.toHaveBeenCalled();
+      expect(repair.finish).not.toHaveBeenCalled();
+
+      release();
+      await response.text();
       await vi.waitFor(() => expect(repair.finish).toHaveBeenCalledOnce());
+      expect(commit).toHaveBeenCalledOnce();
+      expect(commit.mock.invocationCallOrder[0]).toBeLessThan(workEnded.mock.invocationCallOrder[0]!);
+      expect(workEnded.mock.invocationCallOrder[0]).toBeLessThan(repair.finish.mock.invocationCallOrder[0]!);
     });
 
     it("says why a paid repair lacks credits, and gives the booking back without starting", async () => {
@@ -3412,8 +3434,76 @@ describe("POST /api/engine/chats/[chatId]/stream own-engine follow-up route (mig
       expect((await post()).status).toBe(200);
       expect(bookWaivedVersionRepair).not.toHaveBeenCalled();
     });
+
+    // The gate itself (a 0-credit account passes only with the waiver) is
+    // proven in `credits/server.test.ts`; here the gate answers as it would.
+    const zeroCreditGate = () => prepareCredits.mockImplementation(
+      async (_req: Request, _action: string, _context: unknown, options?: { startRequirementWaived?: boolean }) =>
+        options?.startRequirementWaived
+          ? { ok: true, user: { id: "user_1" }, commit: commitCredits }
+          : {
+              ok: false,
+              cost: 15,
+              response: Response.json(
+                { error: "Du behöver minst 70 credits för förfining. Du har 0 credits.", insufficientCredits: true, current: 0 },
+                { status: 402 },
+              ),
+            },
+    );
+    const waivedGateReads = () => prepareCredits.mock.calls.map(
+      ([, , , options]) => (options as { startRequirementWaived?: boolean } | undefined)?.startRequirementWaived === true,
+    );
+
+    it("gives a customer with 0 credits repairs 1 and 2 free, offers the third, and gates it after the click", async () => {
+      const { streamInterruptionRepairCapResponse } = await import("@/lib/api/engine/chats/waived-version-repair");
+      zeroCreditGate();
+      for (const repair of [1, 2]) {
+        autofix();
+        booked(false);
+        pipeline();
+        const response = await post();
+        await response.text();
+        resetChatGenerationLocksForTests();
+        expect(response.status, `repair ${repair}`).toBe(200);
+      }
+
+      autofix();
+      bookWaivedVersionRepair.mockResolvedValueOnce({ kind: "refused", response: streamInterruptionRepairCapResponse() });
+      const third = await post();
+      expect(third.status).toBe(409);
+      expect(await third.json()).toMatchObject({ error: STREAM_INTERRUPTION_REPAIR_OFFER_SV, reason: "repair_cap_reached" });
+      resetChatGenerationLocksForTests();
+
+      autofix({ acceptPaidRepair: true });
+      const paid = booked(true);
+      const afterClick = await post();
+      expect(afterClick.status).toBe(402);
+      expect(await afterClick.json()).toMatchObject({ notice: STREAM_INTERRUPTION_REPAIR_CAP_SV, insufficientCredits: true });
+      expect(paid.finish).toHaveBeenCalledOnce();
+
+      // Admission reads the gate twice per admitted request (generation-admission.ts):
+      // the free repairs ran without the requirement, the paid one met it.
+      expect(waivedGateReads()).toEqual([true, true, true, true, false]);
+    });
+
+    it("keeps the start requirement for an autofix on a version without the waiver", async () => {
+      zeroCreditGate();
+      autofix();
+      pipeline();
+
+      const response = await post();
+
+      expect(response.status).toBe(402);
+      expect(bookWaivedVersionRepair).toHaveBeenCalledOnce();
+      expect(waivedGateReads()).toEqual([false]);
+    });
   });
 
+  // Prod chat e8bd3ba6: a follow-up scope clarification threw away the user's
+  // original detailed prompt. The card itself is retired (2026-09-05), but
+  // chats that still have a pending `followUpClarification` marker must be
+  // able to answer it: turn 2 (the quick-reply option) rebuilds the
+  // generation prompt from BOTH the original request and the chosen option.
   describe("legacy follow-up scope clarification answer (prod chat e8bd3ba6)", () => {
     const originalDetailedPrompt =
       "Bygg bort felet där sidan laddas om två gånger vid start på vår sajt. " +

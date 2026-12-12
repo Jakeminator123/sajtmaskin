@@ -1899,7 +1899,7 @@ describe("createOwnEngineGenerationStream (golden SSE)", () => {
       expect(commitCredits).toHaveBeenCalledOnce();
       expect(commitCredits).toHaveBeenCalledWith(
         { chatId, versionId: "ver_golden_1", campaignGenerationEligible: true, interruptedByOurFault: true },
-        { onSettlementNotice: expect.any(Function) },
+        { onSettlementNotice: expect.any(Function), onStreamInterruptionWaiver: expect.any(Function) },
       );
       expect(ourFaultRows()).toHaveLength(0);
     });
@@ -2282,6 +2282,12 @@ describe("createOwnEngineGenerationStream (golden SSE)", () => {
       campaignGenerationEligible: false,
       ...(waived && { interruptedByOurFault: true }),
     });
+    // The waiver's log line hangs on the charge's answer, so only a target
+    // our fault cut carries the hook.
+    const recoveredHooks = (waived: boolean) => ({
+      onSettlementNotice: expect.any(Function),
+      ...(waived && { onStreamInterruptionWaiver: expect.any(Function) }),
+    });
 
     it.each([
       ["a provider fault", providerFaultEvent, true],
@@ -2300,9 +2306,7 @@ describe("createOwnEngineGenerationStream (golden SSE)", () => {
         verificationState: "failed",
       });
       expect(commitCredits).toHaveBeenCalledOnce();
-      expect(commitCredits).toHaveBeenCalledWith(recoveredTarget(chatId, waived), {
-        onSettlementNotice: expect.any(Function),
-      });
+      expect(commitCredits).toHaveBeenCalledWith(recoveredTarget(chatId, waived), recoveredHooks(waived));
     });
 
     it.each([
@@ -2328,9 +2332,10 @@ describe("createOwnEngineGenerationStream (golden SSE)", () => {
       }));
 
       expect(commitCredits).toHaveBeenCalledOnce();
-      expect(commitCredits).toHaveBeenCalledWith(recoveredTarget(chatId, !customerStopped), {
-        onSettlementNotice: expect.any(Function),
-      });
+      expect(commitCredits).toHaveBeenCalledWith(
+        recoveredTarget(chatId, !customerStopped),
+        recoveredHooks(!customerStopped),
+      );
     });
 
     it("drops the waiver when the client cancelled the stream", async () => {
@@ -2359,9 +2364,7 @@ describe("createOwnEngineGenerationStream (golden SSE)", () => {
       });
 
       expect(commitCredits).toHaveBeenCalledOnce();
-      expect(commitCredits).toHaveBeenCalledWith(recoveredTarget(chatId, false), {
-        onSettlementNotice: expect.any(Function),
-      });
+      expect(commitCredits).toHaveBeenCalledWith(recoveredTarget(chatId, false), recoveredHooks(false));
     });
 
     it("carries the waiver on the direct marker write when the verification mark is unconfirmed", async () => {

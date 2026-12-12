@@ -737,6 +737,10 @@ export async function handleMessageStreamRequest(
           // kampanjen, men ett kreditavslag i ett kampanjprojekt ska visas som
           // före H25: kampanjkontot kan inte köpa. Bara för fältet i 402-svaret.
           campaignRefusalProjectId: metaPlanMode || campaignTierLocked ? engineChat.project_id : null,
+          // One of the two free repairs of a waived version needs no balance,
+          // as on the manual repair route. Only that booking: a paid one, an
+          // unbooked autofix and every other run keep the start requirement.
+          ...(waivedRepair && !waivedRepair.paid && { startRequirementWaived: true }),
         });
         if (!creditCheck.ok) {
           // Grinden ligger före prompt-loggen och före user-raden, så ett avslag

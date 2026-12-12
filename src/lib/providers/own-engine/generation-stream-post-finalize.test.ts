@@ -8,6 +8,7 @@ import type { VersionPostchecksInput } from "@/lib/gen/verify/server-verify/veri
 import type { VersionPreviewReceipt } from "@/lib/gen/preview/ensure-version-preview";
 import { buildTurnSummaryReceipt, composePersistedAssistantContent } from "@/lib/gen/stream/turn-summary";
 import { warnLog } from "@/lib/utils/debug";
+import type { GenerationChargeHooks } from "@/lib/api/engine/chats/credits-handler";
 const emitBusEvent = vi.hoisted(() => vi.fn());
 vi.mock("@/lib/logging/event-bus", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/lib/logging/event-bus")>();
@@ -232,9 +233,11 @@ describe("runOwnEngineStreamPostFinalize (stream recovery)", () => {
   ])("establishes durable billing before emitting done for $label", async ({ blocked, recovered, ourFault, eligible, waived }) => {
     vi.mocked(warnLog).mockClear();
     const onDoneEmitted = vi.fn();
-    const commitCredits = vi.fn(async () => {
+    const commitCredits = vi.fn(async (_target?: unknown, hooks?: GenerationChargeHooks) => {
       expect(formatSSEEventMock.mock.calls.some(([event]) => event === "done")).toBe(false);
       expect(onDoneEmitted).not.toHaveBeenCalled();
+      // The charge wrote a fresh marker with the waiver.
+      hooks?.onStreamInterruptionWaiver?.(true);
     });
 
     await runOwnEngineStreamPostFinalize({
@@ -259,7 +262,10 @@ describe("runOwnEngineStreamPostFinalize (stream recovery)", () => {
         campaignGenerationEligible: eligible,
         ...(waived && { interruptedByOurFault: true }),
       },
-      { onSettlementNotice: expect.any(Function) },
+      {
+        onSettlementNotice: expect.any(Function),
+        ...(waived && { onStreamInterruptionWaiver: expect.any(Function) }),
+      },
     );
     expect(formatSSEEventMock.mock.calls.some(([event]) => event === "done")).toBe(true);
     expect(onDoneEmitted).toHaveBeenCalledTimes(1);
@@ -275,6 +281,35 @@ describe("runOwnEngineStreamPostFinalize (stream recovery)", () => {
           repairOfExistingVersion: false,
         }]]
       : []);
+  });
+
+  // Granskningsfynd på #2201: a repair in place of a version that already has
+  // a marker, and a campaign marker, get no waiver, so they get no line.
+  it.each([
+    { label: "a repair in place of a version with a marker", repairPassIndex: 1 },
+    { label: "a campaign marker", repairPassIndex: 0 },
+  ])("writes no waiver line when the charge wrote no waiver: $label", async ({ repairPassIndex }) => {
+    vi.mocked(warnLog).mockClear();
+    const commitCredits = vi.fn(async (_target?: unknown, hooks?: GenerationChargeHooks) => {
+      hooks?.onStreamInterruptionWaiver?.(false);
+    });
+
+    await runOwnEngineStreamPostFinalize({
+      sse: { enc: new TextEncoder(), safeEnqueue: () => {} },
+      chatId: "chat_1",
+      finalized: finalized as never,
+      accumulatedContent: "prefix",
+      toolSignaledProviders: new Set(),
+      engineStartedAt: Date.now(),
+      requestDeadlineEpochMs: 1_700_000_900_000,
+      commitCredits,
+      buildSpec: billingOrderBuildSpec,
+      interruptedByOurFault: true,
+      repairPassIndex,
+    });
+
+    expect(commitCredits).toHaveBeenCalledOnce();
+    expect(vi.mocked(warnLog).mock.calls.filter(([, message]) => message === "Version waived after our fault")).toEqual([]);
   });
 
   it("H03: carries the settlement's balance notice on done, and omits it when there is none", async () => {

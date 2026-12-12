@@ -267,8 +267,15 @@ function readUsageClaimKey(meta: unknown): string | null {
  * This is intentionally separate from usage recording: a version id exists
  * while finalize is still running, so verifier/repair usage must never create
  * the first billing row or claim the free-generation entitlement.
+ *
+ * `streamInterruptionWaived` is true only when this call wrote the waiver
+ * (ägarbeslut 2026-12-12): a fresh marker for a version our fault cut short.
+ * A conflict (retry, a repair in place of a version with a marker) and a
+ * campaign marker never write it, so they answer false.
  */
-export async function establishGenerationBilling(input: GenerationBillingTarget): Promise<void> {
+export async function establishGenerationBilling(
+  input: GenerationBillingTarget,
+): Promise<{ streamInterruptionWaived: boolean }> {
   assertDbConfigured();
   await ensureSettings();
   const settingsRows = await db
@@ -339,9 +346,16 @@ export async function establishGenerationBilling(input: GenerationBillingTarget)
         chatId: input.chatId, versionId: input.versionId, userId: input.userId });
       if (shouldWrite) await writeMarker(tx);
     });
-  } else {
-    await writeMarker(db);
+    return { streamInterruptionWaived: false };
   }
+  if (!streamInterruptionWaived) {
+    await writeMarker(db);
+    return { streamInterruptionWaived: false };
+  }
+  // Only the insert carries the waiver. `xmax = 0` holds for a row this
+  // statement inserted and not for one its conflict branch updated.
+  const written = await writeMarker(db).returning({ inserted: sql<boolean>`(xmax = 0)` });
+  return { streamInterruptionWaived: written[0]?.inserted === true };
 }
 
 /**

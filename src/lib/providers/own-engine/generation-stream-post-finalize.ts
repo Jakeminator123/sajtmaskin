@@ -164,13 +164,16 @@ export async function runOwnEngineStreamPostFinalize(params: {
   const previewBlockedState = resolvePostFinalizePreviewBlockedState({ finalized });
   // Saldobeskedet (H03, E3) åker med i `done` när bygget gick under noll.
   const settlement: { notice: CreditSettlementNotice | null } = { notice: null };
-  if (interruptedByOurFault) {
-    // Ägarbeslut 2026-12-12: the waiver does not check whether the saved
-    // version is complete. This line tells the two waived kinds apart per
-    // version, so their share and later verification can be measured:
-    // `recovered_partial` is a partial recovered after the stream broke,
-    // `saved_after_incomplete_stream` is what finalize saved from the earlier
-    // steps after the provider's last step stopped before its final event.
+  // Ägarbeslut 2026-12-12: the waiver does not check whether the saved
+  // version is complete. This line tells the two waived kinds apart per
+  // version, so their share and later verification can be measured:
+  // `recovered_partial` is a partial recovered after the stream broke,
+  // `saved_after_incomplete_stream` is what finalize saved from the earlier
+  // steps after the provider's last step stopped before its final event.
+  // Written only when this charge wrote the waiver: a repair in place of a
+  // version with a marker and a campaign marker get none.
+  const logWaiver = (written: boolean) => {
+    if (!written) return;
     warnLog("engine", "Version waived after our fault", {
       chatId,
       versionId: finalized.version.id,
@@ -178,11 +181,14 @@ export async function runOwnEngineStreamPostFinalize(params: {
       previewBlocked: previewBlockedState.previewBlocked,
       repairOfExistingVersion: repairPassIndex > 0,
     });
-  }
+  };
   await commitCredits({ chatId, versionId: finalized.version.id,
     campaignGenerationEligible: !recoveredAfterStreamAbort && !previewBlockedState.previewBlocked,
     ...(interruptedByOurFault && { interruptedByOurFault: true }) },
-  { onSettlementNotice: (notice) => { settlement.notice = notice; } });
+  {
+    onSettlementNotice: (notice) => { settlement.notice = notice; },
+    ...(interruptedByOurFault && { onStreamInterruptionWaiver: logWaiver }),
+  });
   const creditNotice = settlement.notice;
 
   const requestedCapabilities = normalizeRequestedCapabilities(
