@@ -213,9 +213,14 @@ export async function triggerServerVerification(params: ServerVerificationInput)
   }
 }
 
+/** Reason code for a scheduled wake after the per-version scheduled-restart cap (server-repair-budget). */
+const SCHEDULED_RESTARTS_EXHAUSTED = "resume_scheduled_restarts_exhausted";
+
 /** Same post-lease raw snapshot throughout. No lease ownership or re-entry here. */
 export type VersionPostchecksInput = {
   chatId: string; versionId: string; entry: "initial" | "resume"; deadlineEpochMs: number;
+  /** Only the scheduled route sets this; it adds the persistent scheduled-restart cap. Builder wakes leave it unset. */
+  trigger?: "schedule";
   /** Notifications carry no policy, ownership or billing authority. */
   notifications?: {
     policy?: (policy: ServerRepairBudgetSnapshot["startPolicy"]) => void;
@@ -250,6 +255,8 @@ export async function runVersionPostchecks(input: VersionPostchecksInput): Promi
       quickVerification.terminalRevision = revision;
     }
   };
+  const scheduledRestartsExhausted = (snapshot?: ServerResumeControlSnapshot) =>
+    input.trigger === "schedule" && snapshot?.scheduledRestartGate === "exhausted";
   const notify = <T>(callback: ((value: T) => void) | undefined, value: T) => {
     try { callback?.(value); } catch (error) { warnLog("engine", "Postcheck notification failed", { error: String(error) }); }
   };
@@ -260,6 +267,7 @@ export async function runVersionPostchecks(input: VersionPostchecksInput): Promi
       observeResumeBudget(recorded.snapshot);
       if (!["resume_held", "resume_settled"].includes(recorded.status)) return stop("resume_receipt_unavailable");
       attemptId = undefined;
+      if (scheduledRestartsExhausted(recorded.snapshot)) return stop(SCHEDULED_RESTARTS_EXHAUSTED, false);
     }
     return stop(reason);
   };
@@ -326,6 +334,11 @@ export async function runVersionPostchecks(input: VersionPostchecksInput): Promi
           const control = await readServerResumeControl(budgetTarget());
           observeResumeBudget(control.snapshot);
           if (control.status !== "resume_control" || control.snapshot.disposition !== "eligible") return stop(`resume_${control.status}`, false);
+          // Scheduled wakes stop before any probe, replay, reservation or preparation once the cap or its wait applies.
+          if (input.trigger === "schedule" && control.snapshot.scheduledRestartGate !== "open") {
+            return stop(control.snapshot.scheduledRestartGate === "exhausted" ? SCHEDULED_RESTARTS_EXHAUSTED : "resume_scheduled_restart_backoff",
+              control.snapshot.scheduledRestartGate !== "exhausted");
+          }
           // Pure runtime/claim replay precedes reservation: no paid work or attempt on a wait tick.
           const probe = await readProductPostcheckPreviewProbe({ chatId: input.chatId,
             expectedVersionId: input.versionId, deadlineEpochMs: input.deadlineEpochMs });
@@ -358,7 +371,8 @@ export async function runVersionPostchecks(input: VersionPostchecksInput): Promi
               }
             }
           }
-          const reserved = await reserveServerResumeAttempt(budgetTarget());
+          const reserved = input.trigger === "schedule"
+            ? await reserveServerResumeAttempt(budgetTarget(), { scheduled: true }) : await reserveServerResumeAttempt(budgetTarget());
           observeResumeBudget(reserved.snapshot);
           if (reserved.status !== "resume_reserved" || reserved.attemptId === undefined) return stop(`resume_${reserved.status}`, false);
           attemptId = reserved.attemptId;
@@ -498,6 +512,9 @@ export async function runVersionPostchecks(input: VersionPostchecksInput): Promi
           attemptId = undefined;
           observeResumeBudget(result.snapshot);
           if (result.status !== "resume_settled") return stop("resume_receipt_unavailable");
+          if (outcome.kind === "superseded" && outcome.cause !== "newer_version" && scheduledRestartsExhausted(result.snapshot)) {
+            return stop(SCHEDULED_RESTARTS_EXHAUSTED, false);
+          }
         } else if (input.entry === "initial" && outcome.kind === "continue" && snapshot?.lifecycleStage === "design") {
           const result = await completeServerPostchecks(budgetTarget());
           if (result.status !== "resume_settled") return stop("resume_receipt_unavailable");

@@ -574,11 +574,16 @@ export async function getServerPostcheckTarget(chatId: string, versionId: string
     ...(quickCampaign && { quickCampaign }) };
 }
 
-/** Latest version_number per chat FIRST. Walk past unknown/not-due rows before filling the small batch. */
+/**
+ * Latest version_number per chat FIRST. Walk past unknown/not-due rows before filling the small batch.
+ * Unscoped selection is the scheduled route and applies its restart gate; a scoped builder wake does not
+ * unless `options.scheduled` says so.
+ */
 export async function listServerPostcheckCandidates(limit: number, deadlineEpochMs: number,
-  scope?: { chatId: string; versionId: string },
+  scope?: { chatId: string; versionId: string }, options?: { scheduled?: boolean },
 ): Promise<Array<{ chatId: string; versionId: string }>> {
   const candidates: Array<{ chatId: string; versionId: string }> = [];
+  const scheduled = options?.scheduled ?? !scope;
   const take = Math.min(2, Math.max(0, Math.floor(limit)));
   if (!Number.isFinite(deadlineEpochMs) || !take) return candidates;
   if (scope && (!scope.chatId.trim() || !scope.versionId.trim())) return candidates;
@@ -610,7 +615,7 @@ export async function listServerPostcheckCandidates(limit: number, deadlineEpoch
       if (!target?.latest || (!target.imported && !target.hasBilling)) continue;
       // A selection hint only. The new holder must CAS and read back pending before r-authority can proceed.
       const resumable = { ...version, verificationState: "pending" };
-      if (isServerPostcheckResumeDue(resumable, receipts.filter(row => row.versionId === version.id), target.imported, Date.now())) {
+      if (isServerPostcheckResumeDue(resumable, receipts.filter(row => row.versionId === version.id), target.imported, Date.now(), scheduled)) {
         candidates.push({ chatId: version.chatId, versionId: version.id });
       }
     }
