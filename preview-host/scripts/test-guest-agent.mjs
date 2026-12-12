@@ -20,13 +20,14 @@
  *      `cold-install`. Nothing is ever linked or copied file by file from the
  *      baseline, and deleting the workspace removes only the link.
  *   7. The image self-test (`guest/scripts/selftest.cjs`) passes against a real
- *      agent with a fake `next` and installer, fails on a used baseline, and
- *      never writes the token.
+ *      agent with a fake `next` and installer and the real tsc (both linked
+ *      verdicts), fails on a used baseline, and never writes the token.
  *   8. A typecheck-only verify links live's installed tree instead of
  *      installing: the real tsc gives the same verdict, writes nothing in live's
  *      node_modules, and every case the guest cannot vouch for (other checks,
- *      other dependencies, a tsconfig that moves tsc's output, a busy or changed
- *      live tree, no links) installs as before with its own reason code.
+ *      other dependencies or install config, a tsconfig that is not plain JSON
+ *      on the allowlist, a busy or changed live tree, no links) installs as
+ *      before with its own reason code.
  *
  * Directory links: Linux CI always has them; on Windows the agent uses a
  * junction, which needs no privilege. Where neither works, the in-place
@@ -123,6 +124,14 @@ const SCAFFOLD_TSCONFIG = (() => {
   try {
     const source = readFileSync(join(process.cwd(), "..", "src", "lib", "gen", "export", "project-scaffold.ts"), "utf8");
     return /const TSCONFIG = `([\s\S]*?)`;/.exec(source)?.[1] ?? null;
+  } catch {
+    return null;
+  }
+})();
+// The real tsc (preview-host devDependency, the image's version) for sections 7 and 8.
+const TYPESCRIPT_DIR = (() => {
+  try {
+    return join(require.resolve("typescript/package.json"), "..");
   } catch {
     return null;
   }
@@ -393,17 +402,88 @@ async function runLinkedTreeSection() {
     "the generated projects' tsconfig (project-scaffold.ts: incremental, no output paths) may link",
     SCAFFOLD_TSCONFIG !== null && /"incremental": true/.test(SCAFFOLD_TSCONFIG) && tsconfigRefusal(SCAFFOLD_TSCONFIG) === null,
   );
+  const scaffoldWith = (compilerOptions, top = {}) => {
+    const parsed = JSON.parse(SCAFFOLD_TSCONFIG);
+    return JSON.stringify({ ...parsed, ...top, compilerOptions: { ...parsed.compilerOptions, ...compilerOptions } }, null, 2);
+  };
   check(
-    "every key that can move tsc's build info is refused",
-    ["tsBuildInfoFile", "outDir", "outFile", "out", "extends"].every(
-      (key) => tsconfigRefusal(`{ "compilerOptions": { "incremental": true }, "${key}": "node_modules/x" }`) === `tsconfig_may_write:${key}`,
-    ),
+    "... also as the merge writes it (mergeTsconfigWithBaseline: JSON.stringify, 2 spaces) and with options a model adds",
+    tsconfigRefusal(scaffoldWith({})) === null &&
+      tsconfigRefusal(scaffoldWith({ baseUrl: ".", forceConsistentCasingInFileNames: true, jsx: "preserve", target: "es5", noUnusedLocals: true })) === null &&
+      tsconfigRefusal(scaffoldWith({ paths: { "@/*": ["./*"], "@components/*": ["./components/*"] } })) === null,
+  );
+  // The reviewer's bypasses of the old text check (tsc 5.9.3 wrote into live's tree with each), and generateTrace.
+  const REVIEWER_TSCONFIGS = {
+    "comment between key and colon": [
+      '{ "compilerOptions": { "incremental": true, "noEmit": true, "tsBuildInfoFile" /* c */ : "node_modules/.probe/a.tsbuildinfo" }, "include": ["*.ts"] }',
+      "tsconfig_not_json",
+    ],
+    "line comment before the colon": [
+      '{ "compilerOptions": { "incremental": true, "outDir" // c\n : "node_modules/.probe/out" }, "include": ["*.ts"] }',
+      "tsconfig_not_json",
+    ],
+    "key spelled with \\x46": [
+      '{ "compilerOptions": { "incremental": true, "tsBuildInfo\\x46ile": "node_modules/.probe/b.tsbuildinfo" }, "include": ["*.ts"] }',
+      "tsconfig_not_json",
+    ],
+    generateTrace: ['{ "compilerOptions": { "generateTrace": "node_modules/.probe/trace" }, "include": ["*.ts"] }', "tsconfig_not_allowed:generateTrace"],
+  };
+  for (const [label, [text, reason]] of Object.entries(REVIEWER_TSCONFIGS)) {
+    check(`a tsconfig with ${label} is refused (${tsconfigRefusal(text)})`, tsconfigRefusal(text) === reason);
+  }
+  check(
+    "anything that is not plain JSON is refused: trailing comma, single quotes, BOM",
+    tsconfigRefusal('{ "compilerOptions": { "strict": true, } }') === "tsconfig_not_json" &&
+      tsconfigRefusal("{ 'compilerOptions': {} }") === "tsconfig_not_json" &&
+      tsconfigRefusal('\uFEFF{ "compilerOptions": {} }') === "tsconfig_not_json" &&
+      tsconfigRefusal("[]") === "tsconfig_not_json",
   );
   check(
-    "... also single-quoted, in another case, or spelled with an escape",
-    tsconfigRefusal("{ compilerOptions: { 'tsBuildInfoFile': 'node_modules/x' } }") === "tsconfig_may_write:tsBuildInfoFile" &&
-      tsconfigRefusal('{ "compilerOptions": { "OutDir": "node_modules" } }') === "tsconfig_may_write:OutDir" &&
-      tsconfigRefusal('{ "compilerOptions": { "tsBuildInfo\\u0046ile": "x" } }') === "tsconfig_may_write:escape",
+    "a \\u escape decodes to the key it spells, which is not allowed",
+    tsconfigRefusal('{ "compilerOptions": { "tsBuildInfo\\u0046ile": "x" } }') === "tsconfig_not_allowed:tsBuildInfoFile",
+  );
+  check(
+    "a key given twice is refused",
+    tsconfigRefusal('{ "compilerOptions": { "strict": true, "strict": false } }') === "tsconfig_duplicate_key" &&
+      tsconfigRefusal('{ "include": ["a.ts"], "include": ["b.ts"] }') === "tsconfig_duplicate_key",
+  );
+  check(
+    "every key that is not on the allowlist is refused, in any case",
+    ["tsBuildInfoFile", "outDir", "outFile", "out", "rootDir", "declarationDir", "composite", "generateCpuProfile", "typeRoots", "types", "OutDir", "Incremental"].every(
+      (key) => tsconfigRefusal(`{ "compilerOptions": { "${key}": "x" } }`) === `tsconfig_not_allowed:${key}`,
+    ) &&
+      ["extends", "references", "watchOptions", "compileOnSave", "__proto__"].every(
+        (key) => tsconfigRefusal(`{ "${key}": [] }`) === `tsconfig_not_allowed:${key === "__proto__" ? "other" : key}`,
+      ),
+  );
+  check(
+    "paths into node_modules or out of the workspace are refused",
+    tsconfigRefusal(scaffoldWith({ baseUrl: "node_modules" })) === "tsconfig_value_not_allowed:baseUrl" &&
+      tsconfigRefusal(scaffoldWith({ baseUrl: ".." })) === "tsconfig_value_not_allowed:baseUrl" &&
+      tsconfigRefusal(scaffoldWith({ paths: { "x/*": ["./node_modules/x/*"] } })) === "tsconfig_value_not_allowed:paths" &&
+      tsconfigRefusal(scaffoldWith({ paths: { "x/*": ["/etc/*"] } })) === "tsconfig_value_not_allowed:paths" &&
+      tsconfigRefusal(scaffoldWith({}, { include: ["../live/**/*.ts"] })) === "tsconfig_value_not_allowed:include" &&
+      tsconfigRefusal(scaffoldWith({}, { files: ["node_modules/x/index.ts"] })) === "tsconfig_value_not_allowed:files" &&
+      tsconfigRefusal(scaffoldWith({}, { include: ["C:/x/*.ts"] })) === "tsconfig_value_not_allowed:include",
+  );
+  check(
+    "values of the wrong shape are refused",
+    tsconfigRefusal(scaffoldWith({ incremental: "yes" })) === "tsconfig_value_not_allowed:incremental" &&
+      tsconfigRefusal(scaffoldWith({ plugins: [{ name: "next", path: "./x" }] })) === "tsconfig_value_not_allowed:plugins" &&
+      tsconfigRefusal(scaffoldWith({ jsxImportSource: "../x" })) === "tsconfig_value_not_allowed:jsxImportSource" &&
+      tsconfigRefusal('{ "compilerOptions": [] }') === "tsconfig_value_not_allowed:compilerOptions",
+  );
+  const configA = join(tmp, "install-config-a");
+  const configB = join(tmp, "install-config-b");
+  mkdirSync(configA, { recursive: true });
+  mkdirSync(configB, { recursive: true });
+  const sameConfigWithout = linkedTree.installConfigSignature(configA) === linkedTree.installConfigSignature(configB);
+  writeFileSync(join(configA, ".npmrc"), "legacy-peer-deps=true\n");
+  const differsWithNpmrc = linkedTree.installConfigSignature(configA) !== linkedTree.installConfigSignature(configB);
+  writeFileSync(join(configB, ".npmrc"), "legacy-peer-deps=true\n");
+  check(
+    "install config (.npmrc and the like) is compared by content",
+    sameConfigWithout && differsWithNpmrc && linkedTree.installConfigSignature(configA) === linkedTree.installConfigSignature(configB),
   );
   check(
     "a write under node_modules counts as a change to the tree, others do not",
@@ -429,15 +509,36 @@ async function runLinkedTreeSection() {
     skipLinks("8b-8e linked verify tree");
     return;
   }
-  const typescriptDir = (() => {
-    try {
-      return join(require.resolve("typescript/package.json"), "..");
-    } catch {
-      return null;
-    }
-  })();
+  const typescriptDir = TYPESCRIPT_DIR;
   check("typescript is installed for the real typecheck (npm ci in preview-host)", typescriptDir !== null);
   if (!typescriptDir) return;
+
+  // The threat the tsconfig rule answers, with the real tsc: through a link,
+  // each of the reviewer's tsconfigs makes tsc write into the linked tree.
+  // A scratch tree, not a guest's: the guest itself never runs these.
+  {
+    const scratch = join(tmp, "tsc-threat");
+    const scratchModules = join(scratch, "live", "node_modules");
+    mkdirSync(scratchModules, { recursive: true });
+    symlinkSync(typescriptDir, join(scratchModules, "typescript"), "junction");
+    const leaksWith = (label, text) => {
+      const ws = join(scratch, `verify-${label.replace(/\W+/g, "-")}`);
+      mkdirSync(ws, { recursive: true });
+      writeFileSync(join(ws, "tsconfig.json"), text);
+      writeFileSync(join(ws, "index.ts"), "export const x: number = 1;\n");
+      symlinkSync(scratchModules, join(ws, "node_modules"), "junction");
+      rmSync(join(scratchModules, ".probe"), { recursive: true, force: true });
+      spawnSync(process.execPath, ["./node_modules/typescript/bin/tsc", "--noEmit"], { cwd: ws, encoding: "utf8", timeout: 120_000 });
+      unlinkSync(join(ws, "node_modules"));
+      const leaked = existsSync(join(scratchModules, ".probe"));
+      rmSync(join(scratchModules, ".probe"), { recursive: true, force: true });
+      return leaked;
+    };
+    for (const [label, [text, reason]] of Object.entries(REVIEWER_TSCONFIGS)) {
+      check(`real tsc writes into a linked tree with "${label}", and the guest refuses that tsconfig (${reason})`, leaksWith(label, text) && tsconfigRefusal(text) === reason);
+    }
+    unlinkSync(join(scratchModules, "typescript"));
+  }
 
   const project = (indexTs, { packageJson = WARM_BASELINE, tsconfig = SCAFFOLD_TSCONFIG } = {}) => ({
     "package.json": packageJson,
@@ -613,16 +714,29 @@ async function runLinkedTreeSection() {
       `other dependencies than live's install (${other.reason}; "${other.run.share[0]?.output}")`,
       other.installed && other.reason === "fingerprint_mismatch" && /^Skipped node_modules link: fingerprint_mismatch\. Skipped node_modules reuse:/.test(other.run.share[0]?.output ?? ""),
     );
-    for (const [key, tsconfig] of [
-      ["outDir", '{ "compilerOptions": { "incremental": true, "outDir": "node_modules/.cache/out" } }'],
-      ["tsBuildInfoFile", '{ "compilerOptions": { "incremental": true, "tsBuildInfoFile": "node_modules/.cache/tsbuildinfo" } }'],
-      ["extends", '{ "extends": "fake-lib/tsconfig.json" }'],
+    for (const [key, tsconfig, reason] of [
+      ["outDir", '{ "compilerOptions": { "incremental": true, "outDir": "node_modules/.cache/out" } }', "tsconfig_not_allowed:outDir"],
+      ["tsBuildInfoFile", '{ "compilerOptions": { "incremental": true, "tsBuildInfoFile": "node_modules/.cache/tsbuildinfo" } }', "tsconfig_not_allowed:tsBuildInfoFile"],
+      ["extends", '{ "extends": "fake-lib/tsconfig.json" }', "tsconfig_not_allowed:extends"],
+      ["references", '{ "references": [{ "path": "./tsconfig.build.json" }] }', "tsconfig_not_allowed:references"],
+      ...Object.entries(REVIEWER_TSCONFIGS).map(([label, [text, why]]) => [label, text, why]),
     ]) {
-      const moved = await reasonOf(`ts-${key}`, fakeGuest, project("export default 1;\n", { tsconfig }));
-      check(`a tsconfig with ${key} installs (${moved.reason})`, moved.installed && moved.reason === `tsconfig_may_write:${key}`);
+      const moved = await reasonOf(`ts-${key.replace(/\W+/g, "-")}`, fakeGuest, project("export default 1;\n", { tsconfig }));
+      check(`a tsconfig with ${key} installs (${moved.reason})`, moved.installed && moved.reason === reason);
     }
     const noTsconfig = await reasonOf("no-tsconfig", fakeGuest, project("export default 1;\n", { tsconfig: null }));
     check(`a project without tsconfig.json installs (${noTsconfig.reason})`, noTsconfig.installed && noTsconfig.reason === "tsconfig_missing");
+    // tsc reads the workspace's tsconfig.json and nothing else: a tsconfig.*.json beside it changes nothing.
+    const beside = await verify(machine.guest, "verify-tsconfig-beside", {
+      ...passing,
+      "tsconfig.build.json": '{ "compilerOptions": { "incremental": true, "tsBuildInfoFile": "node_modules/.beside/x.tsbuildinfo" } }',
+    });
+    check(
+      "a tsconfig.build.json beside tsconfig.json is never read: linked, passes, nothing in live's tree",
+      beside.line?.path === "link" && beside.typecheck?.passed === true && !existsSync(join(liveModules, ".beside")),
+    );
+    const npmrc = await reasonOf("npmrc", fakeGuest, { ...passing, ".npmrc": "legacy-peer-deps=true\n" });
+    check(`an .npmrc that live's install did not have installs (${npmrc.reason})`, npmrc.installed && npmrc.reason === "install_config_differs");
 
     const oldImage = withFakeInstaller(machine, {
       seedNodeModules: (name, { mode: _ignoredByOldImage, ...rest }) => machine.guest.seedNodeModules(name, rest),
@@ -662,7 +776,37 @@ async function runLinkedTreeSection() {
     check(`a command running in live installs (${busy.reason})`, busy.installed && busy.reason === "live_busy");
     const afterCommand = await reasonOf("after-command", fakeGuest, passing);
     check(`after a command in live the tree is not vouched for until the host stamps it (${afterCommand.reason})`, afterCommand.installed && afterCommand.reason === "live_tree_unstamped");
-    await callAt(machine.url, "POST", "/workspaces/live/deps-state", { fingerprint: fingerprintOf(WARM_BASELINE) });
+    await callAt(machine.url, "POST", "/workspaces/live/deps-state", { fingerprint: fingerprintOf(WARM_BASELINE), usedFallback: true });
+    const afterFallback = await reasonOf("after-fallback", fakeGuest, passing);
+    check(
+      `live's install with the fallback command is not borrowed: the job runs its own install (${afterFallback.reason})`,
+      afterFallback.installed && afterFallback.reason === "live_install_used_fallback",
+    );
+    // The host's side: a checked install that needed --legacy-peer-deps says so in deps-state.
+    const stampCalls = [];
+    const fallbackGuest = {
+      ...machine.guest,
+      writeDepsState: async (name, fingerprint, options) => {
+        stampCalls.push({ name, options });
+      },
+      exec: async (name, options) => {
+        if (options.command.startsWith("npm ls")) return { exitCode: 0, durationMs: 1, output: JSON.stringify({ dependencies: { next: { version: "x" } } }) };
+        if (options.command.includes("--legacy-peer-deps")) {
+          mkdirSync(join(machine.root, name, "node_modules", "next"), { recursive: true });
+          writeFileSync(join(machine.root, name, "node_modules", "next", "package.json"), JSON.stringify({ name: "next", version: "0.0.0-installed" }));
+          return { exitCode: 0, signal: null, timedOut: false, durationMs: 1, output: "" };
+        }
+        return { exitCode: 1, signal: null, timedOut: false, durationMs: 1, output: "npm ERR! code ERESOLVE\nnpm ERR! ERESOLVE unable to resolve dependency tree" };
+      },
+    };
+    await putProject(machine, "verify-fallback-stamp", passing);
+    const fallbackOutcome = await installInGuest({ guest: fallbackGuest, workspace: "verify-fallback-stamp", filesJson: passing, log: async () => {}, writeInstallLogLine: () => {} });
+    await callAt(machine.url, "DELETE", "/workspaces/verify-fallback-stamp");
+    check(
+      "the host tells the guest when its checked install needed the fallback command",
+      fallbackOutcome.usedFallback === true && stampCalls.length === 1 && stampCalls[0].options?.usedFallback === true,
+    );
+    await machine.guest.writeDepsState("live", fingerprintOf(WARM_BASELINE));
     const restamped = await verify(machine.guest, "verify-restamped", passing);
     check("the host's stamp after a checked install allows the link again", restamped.line?.path === "link" && restamped.typecheck?.passed === true);
 
@@ -1282,6 +1426,29 @@ try {
       selftest.pickCachePackage({ zod: "1", three: "2" }) === "three" && selftest.pickCachePackage({ b: "1", a: "1" }) === "a" &&
         selftest.pickCachePackage({ a: "1" }, "x") === null,
     );
+    let missingThrew = false;
+    try {
+      selftest.linkedTypecheckSkip(false, selftest.parseArgs([]));
+    } catch {
+      missingThrew = true;
+    }
+    check(
+      "without typescript the image's self-test fails; only a test baseline may skip, and says why",
+      missingThrew && selftest.linkedTypecheckSkip(true, selftest.parseArgs([])) === null &&
+        /typescript is not installed/.test(selftest.linkedTypecheckSkip(false, selftest.parseArgs(["--allow-missing-typescript"])) ?? ""),
+    );
+    check(
+      "a self-test with a skipped check never exits 0",
+      selftest.selftestExitCode({ ok: true, skipped: [] }) === 0 &&
+        selftest.selftestExitCode({ ok: true, skipped: [{ check: "linked-typecheck-verdicts" }] }) === 3 &&
+        selftest.selftestExitCode({ ok: false, skipped: [] }) === 1,
+    );
+    check("the self-test's own tsconfig may link", (() => {
+      const dir = join(tmp, "selftest-tsconfig");
+      mkdirSync(dir, { recursive: true });
+      writeFileSync(join(dir, "tsconfig.json"), selftest.VERIFY_TSCONFIG);
+      return require("../guest/lib/linked-tree.js").tsconfigRefusal(dir) === null;
+    })());
   }
   if (!linksWork) {
     skipLinks("7 image self-test");
@@ -1292,6 +1459,9 @@ try {
       2,
     )}\n`;
     const stWarm = makeWarm("warm-selftest", { packageJson: selftestBaseline, fakeNext: true, cachePackages: { three: "0.185.1", "server-only": "0.0.1" } });
+    // The real tsc in the baseline, as in the image (guest/warm/package.json has typescript).
+    // Without it the self-test skips the linked verdicts, says so and exits 3: printed below as SKIP.
+    if (TYPESCRIPT_DIR) symlinkSync(TYPESCRIPT_DIR, join(stWarm, "project", "node_modules", "typescript"), "junction");
     const stPort = await freePort();
     const stAgent = spawn(process.execPath, [join(process.cwd(), "guest", "agent.js")], {
       env: {
@@ -1334,7 +1504,11 @@ try {
       const selftestPath = join(process.cwd(), "guest", "scripts", "selftest.cjs");
       const stEnv = { ...process.env, SAJTMASKIN_GUEST_TOKEN: token, SAJTMASKIN_GUEST_WARM_DIR: stWarm };
       // Unquoted like the exec guards above: cmd.exe /s /c keeps quotes that node's argv escaping adds.
-      const args = ["--base-url", stBase, "--install-command", `node ${fakeInstall}`, "--page-timeout-ms", "45000"];
+      const withTsc = TYPESCRIPT_DIR !== null;
+      const args = [
+        "--base-url", stBase, "--install-command", `node ${fakeInstall}`, "--page-timeout-ms", "45000",
+        ...(withTsc ? [] : ["--allow-missing-typescript"]),
+      ];
       const outFile = join(tmp, "selftest-out", "result.json");
 
       const detached = spawnSync(process.execPath, [selftestPath, ...args, "--detach", "--out", outFile], { env: stEnv, encoding: "utf8", timeout: 20_000 });
@@ -1356,7 +1530,7 @@ try {
       const steps = (result?.steps ?? []).map((entry) => `${entry.step}:${entry.ok ? "ok" : "FAIL"}`).join(", ");
       check(
         `the self-test passes every step (${steps}${result?.error ? `; ${result.error}` : ""})`,
-        result?.ok === true && result.exitCode === 0 &&
+        result?.ok === true && result.exitCode === (withTsc ? 0 : 3) &&
           (result.steps ?? []).map((entry) => entry.step).join(",") ===
             "preflight,write,seed,dev-start,first-page,add-package,page-after-add,second-workspace,cleanup",
       );
@@ -1365,17 +1539,32 @@ try {
       check("the self-test added three from the cache list", result?.package === "three");
       // The deploy's smoke test reads this same report (H27 D2): its verdict must accept a real passing run.
       const smokeVerdict = require("./lib/guest-deploy.cjs").checkSelftestReport(result);
-      check(
-        `the deploy smoke test accepts the real report (${smokeVerdict.problems.join("; ") || smokeVerdict.summary})`,
-        smokeVerdict.problems.length === 0 && /^seed in-place \d+\.\d s \(limit 20\.0 s\), first page/.test(smokeVerdict.summary),
-      );
       const secondWorkspace = result?.steps?.find((entry) => entry.step === "second-workspace")?.detail;
       check("the self-test saw the second workspace refused", secondWorkspace?.liveReason === "live_uses_warm_in_place");
       check(
-        `the self-test ran a linked typecheck the guest vouched for (${JSON.stringify(secondWorkspace?.link ?? null)})`,
+        `the self-test linked live's tree and the guest refused an install there (${JSON.stringify(secondWorkspace?.link ?? null)})`,
         secondWorkspace?.link?.method === "link" && secondWorkspace.link.stable === true && secondWorkspace.link.installRefused === "command_not_allowed" &&
-          typeof secondWorkspace.link.typecheckExitCode === "number",
+          Array.isArray(secondWorkspace.link.buildInfoInLive) && secondWorkspace.link.buildInfoInLive.length === 0,
       );
+      if (withTsc) {
+        check(
+          `the deploy smoke test accepts the real report (${smokeVerdict.problems.join("; ") || smokeVerdict.summary})`,
+          smokeVerdict.problems.length === 0 && /^seed in-place \d+\.\d s \(limit 20\.0 s\), first page .*, linked typecheck \d+\.\d s, total/.test(smokeVerdict.summary),
+        );
+        const verdicts = secondWorkspace?.link?.typecheck;
+        check(
+          `the linked real tsc passed the correct file, failed the type error and wrote its build info in the verify workspace (${JSON.stringify(verdicts ?? null)})`,
+          verdicts?.skipped === false && verdicts.passExitCode === 0 && verdicts.failExitCode !== 0 && verdicts.buildInfoInVerify === true &&
+            result.skipped.length === 0,
+        );
+      } else {
+        console.log("  SKIP  self-test linked typecheck verdicts: typescript is not installed in preview-host (npm ci); the report says skipped");
+        check(
+          "... and the deploy smoke test rejects that report",
+          result.skipped.length === 1 && result.steps.find((entry) => entry.step === "second-workspace")?.skipped?.[0] === "linked-typecheck-verdicts" &&
+            smokeVerdict.problems.some((problem) => /skipped linked-typecheck-verdicts/.test(problem)),
+        );
+      }
       check(
         "the token is never printed or written",
         !readFileSync(outFile, "utf8").includes(token) && !detached.stdout.includes(token) && !detached.stderr.includes(token),

@@ -279,10 +279,19 @@ try {
   const smokeCalls = ["machine run", "machines list", "machine wait", "machine exec", "machine exec", "machine exec", "machine destroy", "machines list"];
   const selftestSteps = ["preflight", "write", "seed", "dev-start", "first-page", "add-package", "page-after-add", "second-workspace", "cleanup"];
   const stepMs = { seed: 12, "first-page": 17_000, "add-package": 9_000 };
+  const stepDetail = {
+    seed: { method: "in-place", mode: "exact" },
+    "second-workspace": {
+      link: {
+        method: "link", stable: true, installRefused: "command_not_allowed", buildInfoInLive: [],
+        typecheck: { skipped: false, passExitCode: 0, failExitCode: 2, passMs: 3_100, failMs: 2_900, buildInfoInVerify: true },
+      },
+    },
+  };
   const passingSelftest = () => ({
     selftest: "sajtmaskin-preview-guest-selftest", ok: true, running: false, exitCode: 0, error: null,
-    limits: { maxSeedMs: 20_000 }, package: "three", totalMs: 61_234,
-    steps: selftestSteps.map((step) => ({ step, ok: true, ms: stepMs[step] ?? 100, ...(step === "seed" ? { detail: { method: "in-place", mode: "exact" } } : {}) })),
+    limits: { maxSeedMs: 20_000 }, package: "three", totalMs: 61_234, skipped: [],
+    steps: selftestSteps.map((step) => ({ step, ok: true, ms: stepMs[step] ?? 100, ...(stepDetail[step] ? { detail: structuredClone(stepDetail[step]) } : {}) })),
   });
 
   // `fly secrets list --json` as flyctl prints it (internal/command/secrets/list.go).
@@ -507,9 +516,9 @@ try {
     "H27 D2: started detached with the smoke token, a result file and the 20 s seed limit",
   );
   assert.match(fly.selftestOut, /^\/tmp\/sajtmaskin-selftest-[a-f0-9]{8}\.json$/);
-  assert.ok(fly.logs.includes("Smoke test passed: seed in-place 0.0 s (limit 20.0 s), first page 17.0 s, three added in 9.0 s, total 61.2 s."),
+  assert.ok(fly.logs.includes("Smoke test passed: seed in-place 0.0 s (limit 20.0 s), first page 17.0 s, three added in 9.0 s, linked typecheck 3.1 s, total 61.2 s."),
     `H27 D2: the smoke test reports the seed time (${fly.logs.filter((line) => line.startsWith("Smoke test")).join(" | ")})`);
-  assert.ok(fly.events.indexOf("log:Smoke test passed: seed in-place 0.0 s (limit 20.0 s), first page 17.0 s, three added in 9.0 s, total 61.2 s.") < fly.events.indexOf("fly:machine destroy"));
+  assert.ok(fly.events.indexOf("log:Smoke test passed: seed in-place 0.0 s (limit 20.0 s), first page 17.0 s, three added in 9.0 s, linked typecheck 3.1 s, total 61.2 s.") < fly.events.indexOf("fly:machine destroy"));
 
   // H27 D2, the smoke test alone (no Git work per case): the same fake Fly.
   const smokeBuild = { app: "local-test-guests", region: "arn", imageRef: imageRef5, sourceSha: sha5, fingerprint: fingerprint5, shortFingerprint: previewShort };
@@ -996,6 +1005,28 @@ try {
   slowSeed.steps.find((entry) => entry.step === "seed").ms = 46_000;
   assert.match(checkSelftestReport(slowSeed).problems.join(";"), /the seed was in-place in 46\.0 s, expected in-place within 20\.0 s/);
   assert.match(checkSelftestReport(null).problems.join(";"), /the self-test failed: no error reported/);
+  // The linked typecheck must give both verdicts in the image; a skip or a wrong verdict never passes.
+  const linkOf = (report) => report.steps.find((entry) => entry.step === "second-workspace").detail.link;
+  const skippedLink = passingSelftest();
+  skippedLink.skipped = [{ step: "second-workspace", check: "linked-typecheck-verdicts", reason: "typescript is not installed" }];
+  linkOf(skippedLink).typecheck = { skipped: true, reason: "typescript is not installed" };
+  assert.match(checkSelftestReport(skippedLink).problems.join(";"), /the self-test skipped linked-typecheck-verdicts in second-workspace: typescript is not installed/);
+  assert.match(checkSelftestReport(skippedLink).problems.join(";"), /did not show a linked typecheck/);
+  const failedCorrectFile = passingSelftest();
+  linkOf(failedCorrectFile).typecheck.passExitCode = 1;
+  assert.match(checkSelftestReport(failedCorrectFile).problems.join(";"), /did not show a linked typecheck that passes a correct file/);
+  const passedWrongFile = passingSelftest();
+  linkOf(passedWrongFile).typecheck.failExitCode = 0;
+  assert.match(checkSelftestReport(passedWrongFile).problems.join(";"), /did not show a linked typecheck/);
+  const noBuildInfo = passingSelftest();
+  linkOf(noBuildInfo).typecheck.buildInfoInVerify = false;
+  assert.match(checkSelftestReport(noBuildInfo).problems.join(";"), /did not show a linked typecheck/);
+  const leakedBuildInfo = passingSelftest();
+  linkOf(leakedBuildInfo).buildInfoInLive = [".cache/tsconfig.tsbuildinfo"];
+  assert.match(checkSelftestReport(leakedBuildInfo).problems.join(";"), /did not show a linked typecheck/);
+  const noLinkDetail = passingSelftest();
+  delete noLinkDetail.steps.find((entry) => entry.step === "second-workspace").detail;
+  assert.match(checkSelftestReport(noLinkDetail).problems.join(";"), /did not show a linked typecheck/);
 
   console.log("OK guest release (H22): Git fingerprint, baked identity in agent /health, guest-status outcomes, first guest image only on request, deploy guest step with smoke test, cleanup on failure and interrupt, rollback and token redaction");
 } finally {

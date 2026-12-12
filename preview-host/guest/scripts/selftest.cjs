@@ -16,9 +16,11 @@
 //                     host's npm command on top of the baseline (the base-seed install)
 //   page-after-add    the start page still answers
 //   second-workspace  a verify workspace gets neither the baseline nor a copy of live's tree,
-//                     but a typecheck-only verify gets a link to it: tsc runs through the
-//                     link, the guest vouches for the run, refuses an install there, and
-//                     live's node_modules has no new build-info file and an unchanged marker
+//                     but a typecheck-only verify gets a link to it: the linked tsc passes a
+//                     correct file (exit 0) and fails it with a type error (TS2322), the
+//                     guest vouches for both runs, writes the build info in the verify
+//                     workspace, refuses an install there, and live's node_modules has no
+//                     new build-info file and an unchanged marker
 //   cleanup           dev stop and DELETE live; the baseline's node_modules is still there
 //
 // It USES UP the machine's baseline, so it refuses to run when the live
@@ -31,9 +33,12 @@
 // `"running": true` until the result is written; read it afterwards.
 //
 //   node selftest.cjs [--out <file>] [--detach] [--max-seed-ms 20000] [--package <name>] [--force]
-//   Tests only: --base-url <url>, --install-command <cmd>, --page-timeout-ms <ms>
+//   Tests only: --base-url <url>, --install-command <cmd>, --page-timeout-ms <ms>,
+//   --allow-missing-typescript (a baseline without typescript skips the linked
+//   verdicts and says so in `skipped`; the deploy rejects such a report)
 //
-// Exit 0 when every step passed, 1 when a step failed, 2 on a usage error.
+// Exit 0 when every step passed, 1 when a step failed, 2 on a usage error, 3
+// when every step passed but a check was skipped (never a pass).
 
 const fs = require("node:fs");
 const path = require("node:path");
@@ -59,7 +64,9 @@ const INSTALL_ENV = {
 };
 const PREFERRED_PACKAGE = "three";
 const VERIFY_WORKSPACE = "verify-selftest";
-// Incremental like the generated projects' tsconfig, so tsc writes its build info.
+// Incremental like the generated projects' tsconfig, so tsc writes its build
+// info. Only the self-test's own file is checked, so the verdict depends on
+// the linked tsc and nothing else in the site.
 const VERIFY_TSCONFIG = `${JSON.stringify(
   {
     compilerOptions: {
@@ -70,20 +77,62 @@ const VERIFY_TSCONFIG = `${JSON.stringify(
       skipLibCheck: true,
       module: "esnext",
       moduleResolution: "bundler",
-      jsx: "react-jsx",
       incremental: true,
     },
-    include: ["**/*.ts", "**/*.tsx"],
+    include: ["selftest-typecheck/**/*.ts"],
     exclude: ["node_modules"],
   },
   null,
   2,
 )}\n`;
+const TYPECHECK_FILE = "selftest-typecheck/answer.ts";
+const TYPECHECK_PASSING = "export const answer: number = 42;\n";
+const TYPECHECK_FAILING = 'export const answer: number = "forty-two";\n';
+const BUILD_INFO = "tsconfig.tsbuildinfo";
+
+/**
+ * Whether the linked typecheck can give a verdict here. The real image always
+ * has typescript in its baseline (guest/warm/package.json), so a missing tsc
+ * fails the step. Only a local or CI baseline without it may skip, with
+ * --allow-missing-typescript, and the report then says so (`skipped`); the
+ * deploy's smoke test rejects such a report.
+ */
+function linkedTypecheckSkip(tscPresent, options) {
+  if (tscPresent) return null;
+  if (options.allowMissingTypescript) return "typescript is not installed in live's tree (a test baseline without it)";
+  throw new Error("typescript is missing in live's tree; the image cannot show that a linked typecheck gives the right verdict");
+}
+
+/** Relative paths of every .tsbuildinfo under a directory, links not followed. */
+function buildInfoFiles(dir) {
+  const found = [];
+  const walk = (current, rel) => {
+    let entries;
+    try {
+      entries = fs.readdirSync(current, { withFileTypes: true });
+    } catch {
+      return;
+    }
+    for (const entry of entries) {
+      const relPath = rel ? `${rel}/${entry.name}` : entry.name;
+      if (entry.isDirectory()) walk(path.join(current, entry.name), relPath);
+      else if (entry.name.endsWith(".tsbuildinfo")) found.push(relPath);
+    }
+  };
+  walk(dir, "");
+  return found.sort();
+}
 
 class UsageError extends Error {}
 
 function parseArgs(argv) {
-  const options = { detach: false, force: false, maxSeedMs: DEFAULT_MAX_SEED_MS, pageTimeoutMs: DEFAULT_PAGE_TIMEOUT_MS };
+  const options = {
+    detach: false,
+    force: false,
+    allowMissingTypescript: false,
+    maxSeedMs: DEFAULT_MAX_SEED_MS,
+    pageTimeoutMs: DEFAULT_PAGE_TIMEOUT_MS,
+  };
   const takesValue = {
     "--out": "out",
     "--max-seed-ms": "maxSeedMs",
@@ -96,6 +145,7 @@ function parseArgs(argv) {
     const arg = argv[i];
     if (arg === "--detach") options.detach = true;
     else if (arg === "--force") options.force = true;
+    else if (arg === "--allow-missing-typescript") options.allowMissingTypescript = true;
     else if (takesValue[arg]) {
       if (i + 1 >= argv.length) throw new UsageError(`${arg} needs a value`);
       options[takesValue[arg]] = argv[(i += 1)];
@@ -238,13 +288,17 @@ async function runSelftest(options, target) {
     tokenSource: target.tokenSource,
     package: null,
     steps: [],
+    // Checks that could not run here, with the reason; never empty in a passing image.
+    skipped: [],
     error: null,
   };
   const step = async (name, fn) => {
     const at = Date.now();
     try {
       const detail = await fn();
-      report.steps.push({ step: name, ok: true, ms: Date.now() - at, ...(detail ? { detail } : {}) });
+      // A step with a skipped check says so on its own line, not only in `skipped`.
+      const skipped = report.skipped.filter((entry) => entry.step === name).map((entry) => entry.check);
+      report.steps.push({ step: name, ok: true, ...(skipped.length > 0 ? { skipped } : {}), ms: Date.now() - at, ...(detail ? { detail } : {}) });
       return detail;
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
@@ -386,32 +440,70 @@ async function runSelftest(options, target) {
       if (state.hasNodeModules) throw new Error("the verify workspace got a node_modules");
 
       // A typecheck-only gate links live's tree instead (lib/linked-tree.js).
+      // The linked tsc must pass a correct file, fail the same file with a type
+      // error, and write its build info in the verify workspace only.
       const liveModules = path.join(warmProjectDir(target.warmDir), "node_modules");
       const markerBefore = treeSignature(liveModules);
-      const buildInfoIn = (dir) => fs.readdirSync(dir).filter((entry) => entry.endsWith(".tsbuildinfo"));
+      const buildInfoBefore = buildInfoFiles(liveModules);
+      const writeTypecheckFile = async (content) =>
+        expectOk(
+          await call("PATCH", `/workspaces/${VERIFY_WORKSPACE}`, { files: { [TYPECHECK_FILE]: { encoding: "utf8", content } }, removedPaths: [] }),
+          "PATCH verify typecheck file",
+        );
       expectOk(
         await call("PATCH", `/workspaces/${VERIFY_WORKSPACE}`, { files: { "tsconfig.json": { encoding: "utf8", content: VERIFY_TSCONFIG } }, removedPaths: [] }),
         "PATCH verify tsconfig",
       );
+      await writeTypecheckFile(TYPECHECK_PASSING);
       const linked = expectOk(
         await call("POST", `/workspaces/${VERIFY_WORKSPACE}/seed-node-modules`, { fingerprint: extended.fingerprint, from: "live", mode: "link" }),
         "verify link",
       );
       if (linked.seeded !== true || linked.method !== "link") throw new Error(`the typecheck link was refused (${linked.reason ?? linked.method})`);
-      const typecheck = expectOk(
-        await call("POST", `/workspaces/${VERIFY_WORKSPACE}/exec`, { command: LINKED_TREE_COMMAND, timeoutMs: 180_000 }, { timeoutMs: 200_000 }),
-        "linked typecheck",
-      );
-      if (typecheck.linkedTree?.stable !== true) {
-        throw new Error(`the guest did not vouch for the linked typecheck (${typecheck.linkedTree?.reason ?? "no answer"})`);
+      const linkedTypecheck = async (what) => {
+        const run = expectOk(
+          await call("POST", `/workspaces/${VERIFY_WORKSPACE}/exec`, { command: LINKED_TREE_COMMAND, timeoutMs: 180_000 }, { timeoutMs: 200_000 }),
+          what,
+        );
+        if (run.linkedTree?.stable !== true) {
+          throw new Error(`the guest did not vouch for the ${what} (${run.linkedTree?.reason ?? "no answer"})`);
+        }
+        return run;
+      };
+      const skip = linkedTypecheckSkip(fs.existsSync(path.join(liveModules, "typescript", "bin", "tsc")), options);
+      let typecheck;
+      if (skip) {
+        report.skipped.push({ step: "second-workspace", check: "linked-typecheck-verdicts", reason: skip });
+        typecheck = { skipped: true, reason: skip };
+      } else {
+        const passing = await linkedTypecheck("linked typecheck of a correct file");
+        if (passing.exitCode !== 0) {
+          throw new Error(`the linked tsc failed a correct file (exit ${passing.exitCode}): ${String(passing.output ?? "").slice(-800)}`);
+        }
+        const buildInfo = expectOk(await call("GET", `/workspaces/${VERIFY_WORKSPACE}/state?probe=${BUILD_INFO}`), "verify state after typecheck");
+        if (buildInfo.probes?.[BUILD_INFO] !== true) throw new Error(`tsc wrote no ${BUILD_INFO} next to the verify workspace's tsconfig.json`);
+        await writeTypecheckFile(TYPECHECK_FAILING);
+        const failing = await linkedTypecheck("linked typecheck of a file with a type error");
+        if (failing.exitCode === 0 || !/TS2322/.test(String(failing.output ?? ""))) {
+          throw new Error(`the linked tsc did not report the type error (exit ${failing.exitCode}): ${String(failing.output ?? "").slice(-800)}`);
+        }
+        typecheck = {
+          skipped: false,
+          passExitCode: passing.exitCode,
+          failExitCode: failing.exitCode,
+          passMs: passing.durationMs,
+          failMs: failing.durationMs,
+          buildInfoInVerify: true,
+        };
       }
       const install = await call("POST", `/workspaces/${VERIFY_WORKSPACE}/exec`, { command: options.installCommand || INSTALL_COMMAND, env: INSTALL_ENV, timeoutMs: 60_000 });
       if (install.status !== 409) throw new Error(`the linked workspace ran an install (HTTP ${install.status})`);
       if (treeSignature(liveModules) !== markerBefore) throw new Error("live's install marker changed during the linked typecheck");
-      const leaked = buildInfoIn(liveModules);
-      if (leaked.length > 0) throw new Error(`tsc wrote ${leaked.join(", ")} into live's node_modules`);
-      const probe = "tsconfig.tsbuildinfo";
-      const after = expectOk(await call("GET", `/workspaces/${VERIFY_WORKSPACE}/state?probe=${probe}`), "verify state after typecheck");
+      const buildInfoAfter = buildInfoFiles(liveModules);
+      const leaked = buildInfoAfter.filter((entry) => !buildInfoBefore.includes(entry));
+      if (leaked.length > 0 || buildInfoAfter.length !== buildInfoBefore.length) {
+        throw new Error(`tsc build info changed in live's node_modules: ${leaked.join(", ") || "a file disappeared"}`);
+      }
       expectOk(await call("DELETE", `/workspaces/${VERIFY_WORKSPACE}`), "DELETE verify");
       if (!fs.existsSync(path.join(liveModules, "next", "package.json"))) {
         throw new Error("DELETE of the linked verify workspace removed live's node_modules");
@@ -421,11 +513,10 @@ async function runSelftest(options, target) {
         liveReason: fromLive.reason,
         link: {
           method: linked.method,
-          typecheckExitCode: typecheck.exitCode,
-          typecheckMs: typecheck.durationMs,
           stable: true,
           installRefused: install.body?.reason ?? null,
-          buildInfoInVerify: after.probes?.[probe] === true,
+          buildInfoInLive: leaked,
+          typecheck,
         },
       };
     });
@@ -449,6 +540,12 @@ async function runSelftest(options, target) {
   report.finishedAt = new Date().toISOString();
   report.totalMs = Date.now() - startedAtMs;
   return report;
+}
+
+/** 0 every check ran and passed, 1 a step failed, 3 every step passed but a check was skipped. */
+function selftestExitCode(report) {
+  if (report.ok !== true) return 1;
+  return Array.isArray(report.skipped) && report.skipped.length > 0 ? 3 : 0;
 }
 
 function serialize(report, token) {
@@ -487,7 +584,7 @@ async function main(argv) {
     return 0;
   }
   const report = await runSelftest(options, target);
-  report.exitCode = report.ok ? 0 : 1;
+  report.exitCode = selftestExitCode(report);
   const text = serialize(report, target.token);
   if (options.out) writeReport(options.out, text);
   process.stdout.write(text);
@@ -508,7 +605,10 @@ module.exports = {
   DEFAULT_MAX_SEED_MS,
   INSTALL_COMMAND,
   INSTALL_ENV,
+  VERIFY_TSCONFIG,
+  linkedTypecheckSkip,
   parseArgs,
   pickCachePackage,
   seedVerdict,
+  selftestExitCode,
 };

@@ -152,8 +152,8 @@ function createAgent(config) {
   const dropLiveStamp = () => {
     liveTree.stamp = null;
   };
-  const restampLive = (fingerprint) => {
-    liveTree.stamp = liveTree.busy > 0 ? null : stampLiveTree({ liveDir: workspaceDir("live"), fingerprint });
+  const restampLive = (fingerprint, { usedFallback = false } = {}) => {
+    liveTree.stamp = liveTree.busy > 0 ? null : stampLiveTree({ liveDir: workspaceDir("live"), fingerprint, usedFallback });
   };
   const liveFacts = () => ({
     liveDir: workspaceDir("live"),
@@ -319,8 +319,9 @@ function createAgent(config) {
           return json(res, 400, { error: "invalid_fingerprint" });
         }
         writeDependencyState(dir, body.fingerprint.toLowerCase());
-        // The host stamps live only after a checked install: that tree may be linked.
-        if (name === "live") restampLive(body.fingerprint);
+        // The host stamps live only after a checked install: that tree may be
+        // linked, unless that install needed the fallback command.
+        if (name === "live") restampLive(body.fingerprint, { usedFallback: body.usedFallback === true });
         return json(res, 200, { ok: true });
       }
       if (sub === "seed-node-modules" && method === "POST") {

@@ -59,10 +59,12 @@ Gäststeget:
    ska visa rätt `release.fingerprint` och `release.sourceSha`,
    `warm.fingerprint` och `warm.cache.failed: 0`. Sedan körs bildens
    [självtest](#självtest-i-bilden) i maskinen (H27): seed på plats inom 20 s,
-   `next dev`, första sidan och ett paket ur cachen. Kommandot skriver ut tiden
+   `next dev`, första sidan, ett paket ur cachen och grindens länkade
+   typkontroll (rätt fil godkänd, typfel underkänt). Kommandot skriver ut tiden
    per steg, till exempel `Smoke test passed: seed in-place 0.0 s (limit 20.0 s),
-   first page 17.0 s, three added in 9.0 s, total 61.2 s.`, och stannar när
-   självtestet fallerar eller inte är klart efter 72 läsningar av resultatfilen
+   first page 17.0 s, three added in 9.0 s, linked typecheck 3.1 s, total 61.2 s.`,
+   och stannar när självtestet fallerar, hoppar över en kontroll (`skipped`)
+   eller inte är klart efter 72 läsningar av resultatfilen
    med 5 s mellanrum (drygt sex minuter). Maskinen förstörs alltid:
    också när provet fallerar och när kommandot avbryts (Ctrl-C, `kill`,
    stängt terminalfönster). Går den inte att förstöra stannar kommandot med
@@ -349,31 +351,52 @@ gammal bild och okänt.
   Verifyns rader får `installType: "workspace-reuse"` och
   `seededFrom: "live-link"` (en kopia har `"live"`).
 
-  Så skriver tsc aldrig i förhandsvisningens paket: agenten kör ett enda
+  Så skriver tsc inte i förhandsvisningens paket: agenten kör ett enda
   kommando i en länkad arbetsyta, hostens typkontroll
   (`node ./node_modules/typescript/bin/tsc --noEmit`); allt annat, till
-  exempel `npm install`, nekas med 409 `command_not_allowed`. tsc läser bara,
-  och det enda den skriver är byggfilen för `incremental` (projektmallens
-  tsconfig har det), som hamnar bredvid `tsconfig.json` i verify-arbetsytan.
-  En tsconfig med `tsBuildInfoFile`, `outDir`, `outFile`, `out` eller `extends`
-  kan flytta den, även in i `node_modules`, och nekas därför. Path-jailen
-  nekar filanrop genom länken, en kopia ersätter aldrig länken, och `DELETE`
-  tar bort länken för sig innan arbetsytan raderas. Nyare TypeScript lägger
-  sin kompileringscache i systemets temp-katalog.
+  exempel `npm install`, nekas med 409 `command_not_allowed`. Kommandot läser
+  arbetsytans egen `tsconfig.json` och ingen annan (`tsconfig.*.json` läses
+  aldrig; `extends` och `references` nekas). tsc läser, och det enda den
+  skriver är byggfilen för `incremental` (projektmallens tsconfig har det),
+  som hamnar bredvid `tsconfig.json` i verify-arbetsytan. `tsconfig.json`
+  måste vara ren JSON (tsc läser också kommentarer, avslutande kommatecken och
+  `\x`-escapes, som en textkontroll inte kan följa) med bara nycklar och värden
+  på en vitlista: projektmallens alternativ (`TSCONFIG` och
+  `mergeTsconfigWithBaseline` i `src/lib/gen/export/project-scaffold.ts`) och
+  rena kontrollalternativ som en modell brukar lägga till. Allt annat, till
+  exempel `tsBuildInfoFile`, `outDir`, `generateTrace` eller en sökväg i
+  `paths`, `baseUrl`, `include` eller `files` som pekar in i `node_modules`
+  eller ut ur arbetsytan, ger ingen länk. Path-jailen nekar filanrop genom
+  länken, en kopia ersätter aldrig länken, och `DELETE` tar bort länken för
+  sig innan arbetsytan raderas. Nyare TypeScript lägger sin
+  kompileringscache i systemets temp-katalog.
 
-  Så blir utfallet aldrig falskt godkänt: länken får bara göras mot ett träd
-  som `live` stämplat efter sin senaste kontrollerade installation (hostens
+  Vad länken lovar, och inte: länken görs bara mot ett träd som `live`
+  stämplat efter sin senaste kontrollerade installation (hostens
   `deps-state`, eller exakt warm-seed) för samma fingeravtryck, när inget
-  kommando körs i `live` och pakethanterarens markör (`.package-lock.json`,
-  `.modules.yaml`, `.yarn-integrity`, `.yarn-state.yml`) är oförändrad sedan
-  stämpeln. Agenten släpper stämpeln vid varje ändring av trädet: kommando i
-  `live`, seed till `live`, `DELETE` av `live` och skrivning under
-  `node_modules` (en vanlig hot patch av källfiler gör det inte). Stämpeln
-  finns bara i minnet, så en omstartad agent länkar ingenting. Svaret på
-  typkontrollen säger `linkedTree.stable`; har trädet ändrats under körningen
-  slänger hosten resultatet och kör om jobbet i en ny arbetsyta med egen
-  installation. Saknar `live`s träd typescript avgör en installation, inte
-  länken.
+  kommando körs i `live` och pakethanterarens markörfiler
+  (`.package-lock.json`, `.modules.yaml`, `.yarn-integrity`,
+  `.yarn-state.yml`) är oförändrade sedan stämpeln. Versionens
+  installationsinställningar (`.npmrc`, `.yarnrc`, `.yarnrc.yml`,
+  `.pnpmfile.cjs`, `pnpm-workspace.yaml`), som inte ingår i fingeravtrycket,
+  måste vara desamma som när `live` stämplades. Behövde `live`s installation
+  reservkommandot (till exempel `--legacy-peer-deps`) säger hosten det i
+  `deps-state`, och grinden installerar själv och rapporterar
+  `install-peer-fallback` som förut. Agenten släpper stämpeln vid varje
+  ändring som går genom den: kommando i `live`, seed till `live`, `DELETE` av
+  `live` och skrivning under `node_modules` (en vanlig hot patch av källfiler
+  gör det inte). Stämpeln finns bara i minnet, så en omstartad agent länkar
+  ingenting. Svaret på typkontrollen säger `linkedTree.stable`; har stämpeln
+  eller markörerna ändrats under körningen slänger hosten resultatet och kör
+  om jobbet i en ny arbetsyta med egen installation. Saknar `live`s träd
+  typescript avgör en installation, inte länken.
+
+  Det som inte upptäcks: stämpeln bevakar bara markörfilerna. En vanlig
+  skrivning i `live`s träd som inte går genom pakethanteraren (projektets egen
+  kod i `live` kan redan skriva där, och `next dev` kan installera saknade
+  typpaket mitt under grinden) ändrar inte markörerna och syns inte. Den kalla
+  vägen är inte heller helt fri från projektets kod: den kör redan versionens
+  egna installationsskript.
 
   Varje skäl att inte länka ger samma kalla installation som förut, och en rad
   i Fly-loggen per verify-jobb:
@@ -391,7 +414,10 @@ gammal bild och okänt.
   | `live_tree_changed` | Markören eller trädets plats har ändrats sedan stämpeln (till exempel en installation som gästen inte körde) |
   | `live_tree_unverifiable` | Trädet saknar pakethanterarens markör |
   | `source_node_modules_missing`, `workspace_has_node_modules` | Inget träd att länka, eller arbetsytan har redan ett |
-  | `tsconfig_missing`, `tsconfig_may_write:<nyckel>` | Ingen `tsconfig.json`, eller en som kan flytta tsc:s byggfil |
+  | `live_install_used_fallback` | `live`s installation behövde reservkommandot; grinden installerar själv och rapporterar det |
+  | `install_config_differs` | Versionens `.npmrc` (eller annan installationsinställning) skiljer sig från den `live` installerades med |
+  | `tsconfig_missing`, `tsconfig_not_json`, `tsconfig_duplicate_key` | Ingen `tsconfig.json`, eller en som inte är ren JSON eller har en nyckel två gånger |
+  | `tsconfig_not_allowed:<nyckel>`, `tsconfig_value_not_allowed:<nyckel>` | En nyckel utanför vitlistan, eller ett värde av fel slag eller en sökväg in i `node_modules` eller ut ur arbetsytan |
   | `link_failed:<kod>` | Länken gick inte att skapa (plattformen) |
   | `live_uses_warm_in_place` och andra kopieringsskäl | Gästbild från före länken: den bortser från `mode` och svarar som förut |
   | `live_changed_during_run`, `live_tree_unstamped` med `rerun: true` | Typkontrollen kördes eller skulle köras på ett träd som ändrades; resultatet slängdes och jobbet kördes om |
@@ -399,9 +425,10 @@ gammal bild och okänt.
 
   Vägen är byggd för typkontroll. Lint och bygge kör fler verktyg än tsc
   (insticksmoduler, cacher), och vad de skriver är inte genomgånget; de
-  installerar därför alltid själva. En `next dev` som
-  själv installerar saknade typpaket i `live` syns som `live_tree_changed`
-  först när installationen är klar; den sker vid uppstarten, före grinden.
+  installerar därför alltid själva. En `next dev` som själv installerar
+  saknade typpaket i `live` syns som `live_tree_changed` först när npm har
+  skrivit om sin markörfil; sker det mitt under grinden täcks det inte (se
+  ovan).
 - Uppföljningar i `live` (nya paket, ändrade versioner, tillbaka till exakt
   baslinje) kör `npm install` ovanpå trädet på plats; bara filer som ändras
   hamnar i upper. Faller installationen ovanpå baslagret vid en `base-seed`
@@ -451,7 +478,7 @@ miljö, och skrivs aldrig ut.
 | `first-page` | startsidan genom agentens proxy |
 | `add-package` | ett paket ur bildens cachelista (`three` om det finns) med hostens `npm install` ovanpå baslagret, samma installation som en `base-seed` |
 | `page-after-add` | startsidan svarar fortfarande |
-| `second-workspace` | en verify-arbetsyta får varken baslagret eller en kopia av `live`, men en länk till `live`s träd för typkontrollen: tsc körs genom länken och agenten svarar `linkedTree.stable`, en installation där nekas, och `live`s `node_modules` har ingen ny `.tsbuildinfo` och oförändrad markör |
+| `second-workspace` | en verify-arbetsyta får varken baslagret eller en kopia av `live`, men en länk till `live`s träd för typkontrollen. Bildens tsc genom länken ska godkänna en felfri fil (exit 0), underkänna samma fil med ett typfel (`TS2322`) och skriva sin byggfil bredvid verify-arbetsytans `tsconfig.json`; agenten svarar `linkedTree.stable` för båda körningarna, en installation där nekas, och `live`s `node_modules` har oförändrad markör och samma `.tsbuildinfo`-filer som före. Saknas typescript i `live`s träd fallerar steget |
 | `cleanup` | dev stoppas och `live` raderas; baslagrets `node_modules` finns kvar |
 
 `fly machine exec` bryter efter ungefär en minut, så testet startas fristående
@@ -464,9 +491,13 @@ fly machine exec <id> -a sajtmaskin-preview-guests "cat /tmp/selftest.json"
 ```
 
 Filen har `"running": true` tills testet är klart. Därefter: `ok`, `exitCode`
-(0 när alla steg gick igenom, 1 annars), `error` och tid per steg. Ett steg
-som fallerar stoppar resten. Rökprovet godkänner bara en rapport där varje
-steg gick igenom och seedet var `in-place` inom 20 s.
+(0 när alla steg gick igenom, 1 när ett steg fallerade, 3 när en kontroll
+hoppades över), `skipped`, `error` och tid per steg. Ett steg som fallerar
+stoppar resten. Bara lokala tester får hoppa över grindens typkontroll, med
+`--allow-missing-typescript` när deras baslager saknar typescript; rapporten
+säger det då i `skipped` och på stegets rad. Rökprovet godkänner bara en
+rapport där varje steg gick igenom utan överhoppad kontroll, seedet var
+`in-place` inom 20 s och den länkade typkontrollen gav båda svaren.
 
 ## Lokal verifiering
 

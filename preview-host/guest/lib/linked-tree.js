@@ -18,18 +18,30 @@
 //     change to live's tree (exec, seed, DELETE, a write under node_modules);
 //     a restarted agent has none.
 //   - The agent runs exactly one command in a linked workspace: the host's
-//     typecheck. tsc reads; the one file it writes is its build info
-//     (`incremental`), which lands next to tsconfig.json in the verify
-//     workspace unless tsconfig.json moves it (tsBuildInfoFile, outDir,
-//     outFile, out) or inherits a config that might (extends). Such a project
-//     is refused. The compile cache of newer TypeScript goes to the OS temp
-//     directory.
+//     typecheck, which reads the workspace's own tsconfig.json and no other
+//     (no `-p`; `extends` and `references` are refused). tsc reads; the one
+//     file it writes is its build info (`incremental`), next to tsconfig.json
+//     in the verify workspace. tsconfig.json must be plain JSON (tsc also reads
+//     comments, trailing commas and escapes, which a text check cannot follow)
+//     with only allowlisted keys and values: anything that could move a write
+//     (tsBuildInfoFile, outDir, generateTrace, ...) or a path into node_modules
+//     or out of the workspace is refused. The compile cache of newer
+//     TypeScript goes to the OS temp directory.
+//   - Live's install config (.npmrc and the like, outside the dependency
+//     fingerprint) must be the verify workspace's, and live's install must not
+//     have needed the fallback command, such as --legacy-peer-deps (the host
+//     says so in deps-state); the cold path then reports that fallback itself.
 //   - The run counts only when live's stamp is the same object and the marker
 //     unchanged afterwards; otherwise the host discards it and installs.
+//
+// Not covered: a plain write into live's tree by something other than the
+// package manager (the project's own code in live, `next dev`) leaves the
+// markers alone. A cold install runs the version's own install scripts anyway.
 //
 // Every refusal means "install as before". Deleting the workspace removes the
 // link, never what it points to (`removeWorkspace` in workspace.js).
 
+const { createHash } = require("node:crypto");
 const fs = require("node:fs");
 const path = require("node:path");
 
@@ -38,9 +50,79 @@ const path = require("node:path");
 const LINKED_TREE_COMMAND = "node ./node_modules/typescript/bin/tsc --noEmit";
 // Rewritten by the package manager at every install: npm's hidden lockfile, pnpm, yarn classic and berry.
 const TREE_MARKERS = [".package-lock.json", ".modules.yaml", ".yarn-integrity", ".yarn-state.yml"];
-// Keys that can move tsc's build info out of the verify workspace. A text match,
-// so a key in a comment refuses too (an install, never a wrong answer).
-const TSCONFIG_WRITE_KEY_RE = /(?<![\w$])["']?(extends|tsBuildInfoFile|outDir|outFile|out)["']?\s*:/i;
+// Project files that change what an install produces but are not in the dependency fingerprint.
+const INSTALL_CONFIG_FILES = [".npmrc", ".yarnrc", ".yarnrc.yml", ".pnpmfile.cjs", "pnpm-workspace.yaml"];
+
+// tsconfig.json allowlist. Built from the generated projects' tsconfig
+// (TSCONFIG and mergeTsconfigWithBaseline in src/lib/gen/export/project-scaffold.ts)
+// plus options a model commonly adds that only change what tsc reports. An
+// option that names a file or directory tsc writes or reads from is not here,
+// except the path-valued ones checked below.
+const TSCONFIG_TOP_LEVEL = {
+  compilerOptions: "options",
+  include: "paths-in-workspace",
+  files: "paths-in-workspace",
+  exclude: "strings",
+};
+const TSCONFIG_COMPILER_OPTIONS = {
+  // The generated projects' own options.
+  target: "word",
+  lib: "words",
+  allowJs: "boolean",
+  skipLibCheck: "boolean",
+  strict: "boolean",
+  noEmit: "boolean",
+  esModuleInterop: "boolean",
+  module: "word",
+  moduleResolution: "word",
+  resolveJsonModule: "boolean",
+  isolatedModules: "boolean",
+  jsx: "word",
+  incremental: "boolean",
+  plugins: "plugins",
+  paths: "path-map",
+  // Checking options a model adds to a Next.js tsconfig.
+  baseUrl: "path-in-workspace",
+  checkJs: "boolean",
+  skipDefaultLibCheck: "boolean",
+  strictNullChecks: "boolean",
+  strictFunctionTypes: "boolean",
+  strictBindCallApply: "boolean",
+  strictPropertyInitialization: "boolean",
+  strictBuiltinIteratorReturn: "boolean",
+  noImplicitAny: "boolean",
+  noImplicitThis: "boolean",
+  noImplicitReturns: "boolean",
+  noImplicitOverride: "boolean",
+  noUnusedLocals: "boolean",
+  noUnusedParameters: "boolean",
+  noFallthroughCasesInSwitch: "boolean",
+  noUncheckedIndexedAccess: "boolean",
+  noUncheckedSideEffectImports: "boolean",
+  noPropertyAccessFromIndexSignature: "boolean",
+  exactOptionalPropertyTypes: "boolean",
+  alwaysStrict: "boolean",
+  useUnknownInCatchVariables: "boolean",
+  allowSyntheticDefaultImports: "boolean",
+  allowImportingTsExtensions: "boolean",
+  allowArbitraryExtensions: "boolean",
+  allowUnreachableCode: "boolean",
+  allowUnusedLabels: "boolean",
+  forceConsistentCasingInFileNames: "boolean",
+  verbatimModuleSyntax: "boolean",
+  erasableSyntaxOnly: "boolean",
+  moduleDetection: "word",
+  resolvePackageJsonExports: "boolean",
+  resolvePackageJsonImports: "boolean",
+  downlevelIteration: "boolean",
+  experimentalDecorators: "boolean",
+  emitDecoratorMetadata: "boolean",
+  useDefineForClassFields: "boolean",
+  importHelpers: "boolean",
+  jsxImportSource: "package",
+};
+const WORD_RE = /^[A-Za-z0-9][\w.-]{0,63}$/;
+const PACKAGE_RE = /^(@[a-z0-9][\w.-]*\/)?[a-z0-9][\w.-]*$/i;
 
 function nodeModulesOf(dir) {
   return path.join(dir, "node_modules");
@@ -78,7 +160,69 @@ function treeSignature(nodeModulesDir) {
   return parts.length > 0 ? parts.join("|") : null;
 }
 
-/** Why tsc in this workspace could write outside it, or null when it cannot. */
+/** A relative path or glob that stays in the workspace and out of node_modules. */
+function isWorkspacePath(value) {
+  if (typeof value !== "string" || value.length === 0 || value.length > 256 || /[\0-\x1f]/.test(value)) return false;
+  const normalized = value.replace(/\\/g, "/");
+  if (normalized.startsWith("/") || normalized.startsWith("~") || /^[a-z]:/i.test(normalized)) return false;
+  return normalized.split("/").every((segment) => segment !== ".." && segment.toLowerCase() !== "node_modules");
+}
+
+const isPlainObject = (value) => value !== null && typeof value === "object" && !Array.isArray(value);
+
+function valueAllowed(kind, value) {
+  switch (kind) {
+    case "boolean":
+      return typeof value === "boolean";
+    case "word":
+      return typeof value === "string" && WORD_RE.test(value);
+    case "words":
+      return Array.isArray(value) && value.every((entry) => typeof entry === "string" && WORD_RE.test(entry));
+    case "package":
+      return typeof value === "string" && value.length <= 128 && PACKAGE_RE.test(value);
+    case "strings":
+      return Array.isArray(value) && value.every((entry) => typeof entry === "string");
+    case "path-in-workspace":
+      return isWorkspacePath(value);
+    case "paths-in-workspace":
+      return Array.isArray(value) && value.every(isWorkspacePath);
+    case "path-map":
+      return isPlainObject(value) && Object.values(value).every((targets) => Array.isArray(targets) && targets.every(isWorkspacePath));
+    case "plugins":
+      // Language-service plugins: tsc on the command line never loads them.
+      return (
+        Array.isArray(value) &&
+        value.every((entry) => isPlainObject(entry) && Object.keys(entry).length === 1 && typeof entry.name === "string" && PACKAGE_RE.test(entry.name))
+      );
+    default:
+      return false;
+  }
+}
+
+/** A key as it may appear in a reason code (the rest of the file never reaches the log). */
+const keyLabel = (key) => (/^[A-Za-z][\w$-]{0,63}$/.test(key) ? key : "other");
+
+// In valid JSON a string followed by a colon is always an object key. JSON.parse
+// keeps the last of two equal keys; a second one is refused rather than trusted
+// to resolve the same way in tsc.
+function hasDuplicateKey(text, parsed) {
+  let tokens = 0;
+  const stringToken = /"(?:[^"\\]|\\.)*"(\s*:)?/g;
+  let match;
+  while ((match = stringToken.exec(text)) !== null) if (match[1]) tokens += 1;
+  const countKeys = (value) => {
+    if (Array.isArray(value)) return value.reduce((sum, entry) => sum + countKeys(entry), 0);
+    if (isPlainObject(value)) return Object.keys(value).reduce((sum, key) => sum + 1 + countKeys(value[key]), 0);
+    return 0;
+  };
+  return tokens !== countKeys(parsed);
+}
+
+/**
+ * Why tsc in this workspace might write or read outside it through the link,
+ * or null when its tsconfig.json is plain JSON with only allowlisted keys and
+ * values. Anything unknown refuses (an install, never a wrong answer).
+ */
 function tsconfigRefusal(workspaceDir) {
   let text;
   try {
@@ -86,14 +230,54 @@ function tsconfigRefusal(workspaceDir) {
   } catch {
     return "tsconfig_missing";
   }
-  // tsc decodes \u escapes in keys; a key spelled that way is not worth reading.
-  if (/\\u/i.test(text)) return "tsconfig_may_write:escape";
-  const match = TSCONFIG_WRITE_KEY_RE.exec(text);
-  return match ? `tsconfig_may_write:${match[1]}` : null;
+  let parsed;
+  try {
+    parsed = JSON.parse(text);
+  } catch {
+    // Comments, trailing commas, \x escapes, a BOM: tsc reads them, so a check must not guess.
+    return "tsconfig_not_json";
+  }
+  if (!isPlainObject(parsed)) return "tsconfig_not_json";
+  if (hasDuplicateKey(text, parsed)) return "tsconfig_duplicate_key";
+  for (const [key, value] of Object.entries(parsed)) {
+    const kind = Object.hasOwn(TSCONFIG_TOP_LEVEL, key) ? TSCONFIG_TOP_LEVEL[key] : null;
+    if (!kind) return `tsconfig_not_allowed:${keyLabel(key)}`;
+    if (kind === "options") {
+      if (!isPlainObject(value)) return `tsconfig_value_not_allowed:${key}`;
+      for (const [option, optionValue] of Object.entries(value)) {
+        const optionKind = Object.hasOwn(TSCONFIG_COMPILER_OPTIONS, option) ? TSCONFIG_COMPILER_OPTIONS[option] : null;
+        if (!optionKind) return `tsconfig_not_allowed:${keyLabel(option)}`;
+        if (!valueAllowed(optionKind, optionValue)) return `tsconfig_value_not_allowed:${option}`;
+      }
+    } else if (!valueAllowed(kind, value)) {
+      return `tsconfig_value_not_allowed:${key}`;
+    }
+  }
+  return null;
 }
 
-/** What live's tree is right after a checked install, or null when it has none. */
-function stampLiveTree({ liveDir, fingerprint }) {
+/** A hash of the workspace's install config files, or null when one cannot be read. */
+function installConfigSignature(dir) {
+  const hash = createHash("sha256");
+  for (const name of INSTALL_CONFIG_FILES) {
+    let content;
+    try {
+      content = fs.readFileSync(path.join(dir, name));
+    } catch (error) {
+      if (error?.code === "ENOENT") continue;
+      return null;
+    }
+    hash.update(`${name}\n${content.length}\n`);
+    hash.update(content);
+  }
+  return hash.digest("hex");
+}
+
+/**
+ * What live's tree is right after a checked install, or null when it has none.
+ * `usedFallback`: the host's install needed the fallback command.
+ */
+function stampLiveTree({ liveDir, fingerprint, usedFallback = false }) {
   if (typeof fingerprint !== "string" || !fingerprint) return null;
   let nodeModulesDir;
   try {
@@ -101,7 +285,13 @@ function stampLiveTree({ liveDir, fingerprint }) {
   } catch {
     return null;
   }
-  return { fingerprint: fingerprint.toLowerCase(), nodeModulesDir, signature: treeSignature(nodeModulesDir) };
+  return {
+    fingerprint: fingerprint.toLowerCase(),
+    nodeModulesDir,
+    signature: treeSignature(nodeModulesDir),
+    installConfig: installConfigSignature(liveDir),
+    usedFallback: usedFallback === true,
+  };
 }
 
 /** Why live's tree may not be read for this fingerprint now, or null when it may. */
@@ -119,6 +309,8 @@ function liveTreeRefusal({ liveDir, fingerprint, liveFingerprint, stamp, liveBus
   if (stamp.fingerprint !== wanted) return "fingerprint_mismatch";
   if (!stamp.signature) return "live_tree_unverifiable";
   if (current !== stamp.nodeModulesDir || treeSignature(stamp.nodeModulesDir) !== stamp.signature) return "live_tree_changed";
+  // The cold path hits the same fallback and reports it (install-peer-fallback): let it.
+  if (stamp.usedFallback) return "live_install_used_fallback";
   return null;
 }
 
@@ -128,6 +320,8 @@ function linkRefusal({ workspaceName, workspaceDir, ...live }) {
   const refusal = liveTreeRefusal(live);
   if (refusal) return refusal;
   if (pathExists(nodeModulesOf(workspaceDir))) return "workspace_has_node_modules";
+  const installConfig = installConfigSignature(workspaceDir);
+  if (installConfig === null || installConfig !== live.stamp.installConfig) return "install_config_differs";
   return tsconfigRefusal(workspaceDir);
 }
 
@@ -147,6 +341,8 @@ function linkedExecRefusal({ command, workspaceDir, ...live }) {
     return "link_broken";
   }
   if (target !== live.stamp.nodeModulesDir) return "live_tree_changed";
+  const installConfig = installConfigSignature(workspaceDir);
+  if (installConfig === null || installConfig !== live.stamp.installConfig) return "install_config_differs";
   return tsconfigRefusal(workspaceDir);
 }
 
@@ -179,8 +375,10 @@ function touchesNodeModules(paths) {
 }
 
 module.exports = {
+  INSTALL_CONFIG_FILES,
   LINKED_TREE_COMMAND,
   TREE_MARKERS,
+  installConfigSignature,
   isLinkedTreeWorkspace,
   linkLiveTree,
   linkRefusal,
