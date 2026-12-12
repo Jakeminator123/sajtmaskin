@@ -124,6 +124,7 @@ describe("buildOpenClawContextSystemMessage — registrets adress", () => {
     expect(line).toContain('"Kistagången 12, 164 40 Kista"');
     expect(line).toContain("registrerade adress enligt bolagsregistret");
     expect(line).toContain("inte en besöksadress");
+    expect(line).toContain("kan vara ägarens bostad");
     expect(line).toContain("Lägg den inte på sajten eller som kartmål");
     expect(content.indexOf(line)).toBeLessThan(content.indexOf("[/BUILDER-KONTEXT]"));
   });

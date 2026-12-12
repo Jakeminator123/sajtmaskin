@@ -543,6 +543,14 @@ describe("registerAddressForAnalysis", () => {
     },
   );
 
+  // c/o utan markör: en person eller ett bolag före kommat.
+  it.each(["Anna Andersson, Storgatan 9", "Firma Exempel AB, Storgatan 9", "Revisionsbyrån i Kista, Kistagången 12"])(
+    "ger ingen adress när delen före första kommat saknar siffra: %s",
+    (streetAddress) => {
+      expect(address({ streetAddress })).toBeNull();
+    },
+  );
+
   it("ger ingen adress när en del saknas", () => {
     expect(address({ postalCode: undefined })).toBeNull();
     expect(address({ streetAddress: "" })).toBeNull();

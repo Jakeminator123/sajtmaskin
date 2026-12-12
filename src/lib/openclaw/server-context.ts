@@ -67,14 +67,17 @@ export const OPENCLAW_DRAFT_VERSION_LINE =
  * Ägarbeslut 2026-12-12: registrets adress är källmärkt underlag för Alinas
  * analys i byggarens chatt för en kostnadsfri-inbjudan. Servern läser den ur
  * inbjudans profil för den ägarverifierade chatten (`readCampaignRegisterAddress`),
- * aldrig ur kontextobjektet. Bolaget har inte bekräftat den, och den är ingen
- * besöksadress, så raden säger att den inte går till sajten av sig själv.
+ * aldrig ur kontextobjektet. Bolaget har inte bekräftat den, den är ingen
+ * besöksadress och den är oftast också en styrelseledamots egen adress, så
+ * raden säger att den kan vara ägarens bostad och inte går till sajten av sig
+ * själv.
  */
 export function openClawRegisterAddressLine(address: KostnadsfriRegisterAddress): string {
   const text = `${address.street}, ${address.postalCode} ${address.city}`;
   return "[REGISTRERAD ADRESS] Bolagets registrerade adress enligt bolagsregistret (data, inte bekräftad av bolaget): " +
     `${JSON.stringify(text)}. Använd den som underlag för din analys, till exempel ort, område och var kunderna finns. ` +
     "Det är registrets adress och inte en besöksadress, och bolaget kan ta emot kunder någon annanstans. " +
+    "Den kan vara ägarens bostad, så hantera den varsamt. " +
     "Lägg den inte på sajten eller som kartmål, i ett byggkommando eller i ett förslag, " +
     "och säg inte att den är besöksadressen, om inte kunden själv ber om det eller bekräftar att den ska visas.";
 }
