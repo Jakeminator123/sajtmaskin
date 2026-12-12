@@ -652,7 +652,10 @@ stoppas reparationsbegäran själv (`recordQualityGateRepairStop` i
 `price_breakdown.qualityGateRepairStops`, en post per begäran med nyckel,
 utslag och tid, under markörens radlås). Avräkningen lämnar sedan begärans
 usage (`llm_usage.meta.claimKey`) utanför kundens debitering, exakt en gång;
-leverantörskostnaden står kvar på markören. Betald är en betald bokning efter
+leverantörskostnaden står kvar på markören. Om debiteringen är komplett räknas
+på det som debiteras, så en av begärans egna usage-rader som ännu saknar pris
+håller aldrig tillbaka återbetalningen (fynd F3 på #2231); markörens
+`incompleteUsageIds` visar ändå hela underlaget. Betald är en betald bokning efter
 de två gratis på en version med undantag, en vanlig betald reparation i
 reparationsrutten (`ordinaryPaid`: ruttens kreditgrind släppte in den och
 nyckeln står på markören) och en vanlig autofix på plats som strömmen noterat
@@ -663,11 +666,26 @@ på markören innan arbetet började (`noteOrdinaryRepairRequest` via
 autofixen innan något körs. En gratis reparation, en markör som tog en
 gratisplats och kampanjens markörer stoppas aldrig så. Begäran namnges av
 reparationsrutten, av debiteringen vid finalize och av efterkontrollkedjan
-(begäran som kedjan körs i). Ett `rejected` räknas i spärren som en
-beställning, `our_fault` gör det inte, och en admins öppning släpper också dem
-(`qualityGateRepairStopsReleasedAt`). En ofullbordad avräkning tas av
+(begäran som kedjan körs i). Bara ett `rejected` på en betald bokning som
+kunden uttryckligen godkänt («Reparera för credits», `acceptPaid`; posten bär
+`acceptedPaid: true`) räknas i spärren som en beställning. En vanlig reparation
+i reparationsrutten och en autofix som klienten eller Alina startat utan det
+godkännandet räknas aldrig, hur de än fälls, men kostar fortfarande 0
+(samordnarens beslut på fynd F1 i #2231, inte ägarens ord: punkt B talar om
+byggbeställningar och punkt C om en uttryckligen godkänd betald reparation).
+Varje sådan godkänd reparation räknas för sig, utan tak per version: var och
+en är en egen order som kunden sagt ja till och som kostat oss en modellkörning
+(agentens val). `our_fault` räknas aldrig, och en admins öppning släpper de
+räknade (`qualityGateRepairStopsReleasedAt`). En ofullbordad avräkning tas av
 ikappkörningen. En autofix som kunden själv avbröt får inget utslag vid
 finalize (en återställd version prövas inte där) och debiteras som förut.
+
+Kvarvarande risk (`SM-198`): ett utslag utanför reparationens egen begäran
+namnger den inte. En återupptagen efterkontrollkedja kör under en ny nyckel,
+och vakthunden, `/quality-gate` och deployreparationen namnger ingen begäran,
+så en betald reparation som fälls där debiteras ändå (skattning 5–10 % av
+fällda betalda reparationer). Att rätta det kräver en öppen reparationsnyckel
+på markören med egen livscykel.
 
 **Autofix som vårt fel bröt (`SM-180`, F07 steg 2).** Bryter leverantören,
 vår databas eller vårt nätverk en autofix på plats av en version som redan har
@@ -684,7 +702,8 @@ reparation som vårt fel bröt.
 
 **Spärr för nya byggstarter (punkt B).** Tre `rejected` per konto under ett
 rullande dygn (`QUALITY_GATE_BUILD_BLOCK_REJECTIONS`, räknat på
-`qualityGateStoppedAt`) stoppar nya byggbeställningar före modellanrop.
+`qualityGateStoppedAt` och på stoppen av godkända betalda reparationer ovan)
+stoppar nya byggbeställningar före modellanrop.
 `prepareGenerationCredits` i
 [generation-admission.ts](../../src/lib/credits/generation-admission.ts) läser
 spärren under kontots lease och svarar 403 med
@@ -693,27 +712,44 @@ förklaring som byggaren visar där startfel redan visas. Deep Brief
 (`/api/ai/brief`) prövas mot samma spärr före sitt modellanrop och svarar
 samma 403 (`readBriefQualityGateBuildBlock` i
 [brief-build-block.ts](../../src/lib/credits/brief-build-block.ts), F07 steg 2);
-där undantas testkonton och projekt med en kampanjinbjudan. Spärren gäller nya
-byggen och ändringar (create-chat och meddelandeströmmen) och varje betald
-reparation, aldrig planläget, en gratis reparation eller återbetalningen.
+där undantas testkonton och projekt med en kampanjinbjudan som är kontots egen
+eller ännu inte tagen. Om inbjudan är förbrukad eller utgången prövas inte där
+(förenkling: inbjudningsraden har ingen sådan kolumn, platserna står på
+markörerna).
 
-En betald reparation är en ny beställning och nekas med samma 403 och samma
-text som byggstarten, före modellanrop (samordnarens tolkning av ägarens
-punkter B och C 2026-12-12, inte ägarens ord: B stoppar nya byggstarter och
-taket gäller nya beställningar; C gör en ny, uttryckligen godkänd betald
-reparation till en separat beställning). Det gäller alla tre vägarna i R2 ovan:
-en betald bokning på en version med undantag och en autofix på plats på en
-version utan undantag, båda i meddelandeströmmen (`prepareGenerationCredits`
-med `qualityGateBuildBlock`; en efterbyggesreparation vars bevis stämde
-debiteras och prövas, den var undantagen sedan fynd F3 på #2210), och en
-betald reparation i reparationsrutten, som frågar efter kreditgrinden och
-lämnar tillbaka sin betalda bokning (`paidRepairBuildBlockRefusal` i
+Spärren nekar nya byggstarter (create-chat och meddelandeströmmen), Deep Brief
+och en ny betald reparation som kunden uttryckligen godkänt (samordnarens
+beslut 2026-12-12 på fynd F5 i #2231, inte ägarens ord: punkt B stoppar nya
+byggbeställningar och punkt C gör en uttryckligen godkänd betald reparation
+till en separat beställning). Den godkända betalda reparationen är en betald
+bokning på en version med undantag, i meddelandeströmmen
+(`prepareGenerationCredits` med `qualityGateBuildBlock`) och i
+reparationsrutten, som frågar efter kreditgrinden och lämnar tillbaka sin
+betalda bokning (`paidRepairBuildBlockRefusal` i
 [quality-gate-build-block.ts](../../src/lib/credits/quality-gate-build-block.ts)).
-Reparationstakets tillägg (`notice`) läggs inte på spärrens svar. De högst två
-gratis reparationerna per version och felkedja är kundens rätt och prövas
-aldrig: en gratisbokning i strömmen, och reparationsruttens gratis reparation,
-som aldrig når kreditgrinden. `our_fault` räknas inte, och testkonton och
-kampanjförmåner spärras inte. Spärren lyfter när fönstret
+Spärren nekar aldrig planläget, återbetalningen, en av de två gratis
+reparationerna per version och felkedja (kundens rätt), en reparation av en
+version vars egen beställning fortfarande är öppen (`isQualityGateOrderOpen`,
+läst efter noteringen i `bookWaivedVersionRepair`), en efterbyggesreparation
+vars identitet och bevis servern prövat, eller reparationsruttens vanliga
+reparation, som också prövar en fälld kod. En autofix där bara klientens
+metadata säger reparation, på en version vars beställning är stängd, är en
+byggstart och nekas (fynd F3 på #2210). Reparationstakets tillägg (`notice`)
+läggs inte på spärrens svar. `our_fault` räknas inte, och testkonton och
+kampanjförmåner spärras inte.
+
+Texten är sann i varje läge (fynd F4 på #2231). Har någon av de räknade
+stoppade beställningarna en gratis reparation kvar (`freeRepairsLeft` från
+`getQualityGateBuildBlock`) slutar den med «Nya byggen kan startas igen {tid};
+kontakta oss om du behöver bygga tidigare. Stoppade versioner som har
+kostnadsfria reparationer kvar kan fortfarande repareras.» Annars, och alltid
+när en godkänd betald reparation nekas, slutar den med «Nya byggen och betalda
+reparationer är pausade till {tid}; kontakta oss om du behöver bygga
+tidigare.» Båda börjar «Tre av dina beställningar har stoppats av den tekniska
+kvalitetskontrollen det senaste dygnet. De kostade inga credits.»
+(`qualityGateBuildBlockMessage` i
+[generation-billing.ts](../../src/lib/db/services/generation-billing.ts)).
+Spärren lyfter när fönstret
 glidit förbi (`reopensAt`) eller när en admin öppnar den: POST
 `/api/admin/generation-billing` med
 `{ "action": "reopen_quality_gate_block", "userId": "…" }` skriver

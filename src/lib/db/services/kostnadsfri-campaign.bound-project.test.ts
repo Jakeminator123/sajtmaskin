@@ -35,9 +35,12 @@ vi.mock("@/lib/db/client", () => {
 
 vi.mock("@/lib/gen/stream/generation-lock", () => ({ isChatGenerationLockHeld: lock.held }));
 
-const { getKostnadsfriBoundProjectIdForOwner, getKostnadsfriReentryProject, hasKostnadsfriQuickBuild } = await import(
-  "./kostnadsfri-campaign"
-);
+const {
+  getKostnadsfriBoundProjectIdForOwner,
+  getKostnadsfriReentryProject,
+  hasKostnadsfriCampaignEntitlement,
+  hasKostnadsfriQuickBuild,
+} = await import("./kostnadsfri-campaign");
 
 describe("getKostnadsfriBoundProjectIdForOwner", () => {
   beforeEach(() => {
@@ -60,6 +63,29 @@ describe("getKostnadsfriBoundProjectIdForOwner", () => {
 
   it("returns null when the invitation is not bound yet", async () => {
     await expect(getKostnadsfriBoundProjectIdForOwner("zax-2-0-ab", "user_campaign")).resolves.toBeNull();
+  });
+});
+
+// F07 step 2 (fynd F6 on #2231, mutant K1): the Deep Brief leaves the build
+// block to the build start only for this account's invitation or an unclaimed one.
+describe("hasKostnadsfriCampaignEntitlement", () => {
+  const params = () => new PgDialect().sqlToQuery(rows.where.at(-1) as SQL).params;
+
+  beforeEach(() => {
+    rows.value = [];
+    rows.queue = [];
+    rows.where = [];
+  });
+
+  it.each([
+    ["an unclaimed invitation", [{ userId: null }], true],
+    ["this account's invitation", [{ userId: "user_campaign" }], true],
+    ["another account's invitation", [{ userId: "user_other" }], false],
+    ["no invitation", [], false],
+  ])("answers %s", async (_case, answer, expected) => {
+    rows.value = answer;
+    await expect(hasKostnadsfriCampaignEntitlement("proj_a", "user_campaign")).resolves.toBe(expected);
+    expect(params()).toEqual(["proj_a"]);
   });
 });
 

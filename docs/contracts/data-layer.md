@@ -260,9 +260,11 @@ markörens radlås när autofix-strömmen släpps in, före arbetet, bara på en
 vanlig markör i chatten (utan undantag, inte kampanj eller snabbstart); den
 skapar ingen markör och ändrar varken `claim_keys`, status eller
 usage-gränsen. `qualityGateRepairStops` är en lista med
-`{ claimKey, verdict, stoppedAt }` (`verdict` som `qualityGateStop`,
-`stoppedAt` ISO 8601, UTC): betalda reparationsbegäranden som grinden slutligt
-fällt när versionens beställning inte längre kunde stoppas.
+`{ claimKey, verdict, stoppedAt, acceptedPaid? }` (`verdict` som
+`qualityGateStop`, `stoppedAt` ISO 8601, UTC, `acceptedPaid: true` bara på en
+betald bokning på en markör med undantag, alltså en reparation som kunden
+uttryckligen godkänt att betala): betalda reparationsbegäranden som grinden
+slutligt fällt när versionens beställning inte längre kunde stoppas.
 `recordQualityGateRepairStop` skriver en post per nyckel, en gång, under
 markörens radlås och med status `pending`, bara när
 `engine_versions.verification_state` är `failed`, markören inte är kampanj
@@ -275,9 +277,12 @@ att begäran var en vanlig betald reparation. `recordOurFaultRepairInterruption`
 `failed`, när vårt fel bröt en autofix på plats av en version som redan hade
 en markör. Settlement lämnar usage vars
 `claimKey` står i listan utanför kundens debitering och bevarar båda
-listorna. `qualityGateRepairStopsReleasedAt` skrivs när en admin öppnar
-spärren; spärren räknar poster med `rejected` vars `stoppedAt` ligger inom
-det senaste dygnet och efter släppmarkeringen.
+listorna. Om debiteringen är komplett avgörs på usage utanför listan, så en
+stoppad begärans ofullständiga rad håller inte tillbaka återbetalningen.
+`qualityGateRepairStopsReleasedAt` skrivs när en admin öppnar spärren;
+spärren räknar poster med `acceptedPaid: true` och `rejected` vars
+`stoppedAt` ligger inom det senaste dygnet och efter släppmarkeringen. En
+post utan `acceptedPaid` (också en skriven före fältet) räknas aldrig.
 
 `generation_billings.price_breakdown.quickBuilderInterruptedByOurFault = true`
 står på en snabbkampanjs markör (`quick_followup_*`) för en version som sparats

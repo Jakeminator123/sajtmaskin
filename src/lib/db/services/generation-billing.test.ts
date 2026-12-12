@@ -750,15 +750,33 @@ describe("quality-gate build block (D04, point B)", () => {
     expect(QUALITY_GATE_BUILD_BLOCK_CODE).toBe("quality_gate_build_block");
   });
 
-  it("explains in short Swedish why, that it cost nothing, when it lifts and that the stopped versions can still be repaired", () => {
-    const text = qualityGateBuildBlockMessage(new Date("2026-12-13T09:30:00Z"));
-    expect(text).toMatch(/kvalitetskontrollen/);
-    expect(text).toMatch(/kostade inga credits/);
-    expect(text).toContain("2026-12-13 10:30");
-    expect(text).toMatch(/kontakta oss/);
-    // Fynd F3 on #2210: an autofix without a repair the server verified is a build start.
-    expect(text).toMatch(/De stoppade versionerna kan fortfarande repareras/);
+  // Fynd F4 on #2231: the text is true in each state; it promises a repair
+  // only while a stopped version still has a free one.
+  it.each([
+    [
+      "free repairs left",
+      { freeRepairsLeft: true },
+      "Tre av dina beställningar har stoppats av den tekniska kvalitetskontrollen det senaste dygnet. " +
+        "De kostade inga credits. Nya byggen kan startas igen 2026-12-13 10:30; kontakta oss om du behöver bygga tidigare. " +
+        "Stoppade versioner som har kostnadsfria reparationer kvar kan fortfarande repareras.",
+    ],
+    [
+      "free repairs used, or a refused paid repair",
+      { freeRepairsLeft: false },
+      "Tre av dina beställningar har stoppats av den tekniska kvalitetskontrollen det senaste dygnet. " +
+        "De kostade inga credits. Nya byggen och betalda reparationer är pausade till 2026-12-13 10:30; " +
+        "kontakta oss om du behöver bygga tidigare.",
+    ],
+  ])("explains in short Swedish why, that it cost nothing and when it lifts (%s)", (_state, options, expected) => {
+    const text = qualityGateBuildBlockMessage(new Date("2026-12-13T09:30:00Z"), options);
+    expect(text).toBe(expected);
     expect(text).not.toMatch(/waiver|marker|verdict|gate/i);
+  });
+
+  it("promises no repair when nothing says one is left", () => {
+    const text = qualityGateBuildBlockMessage(new Date("2026-12-13T09:30:00Z"));
+    expect(text).toMatch(/betalda reparationer är pausade/);
+    expect(text).not.toMatch(/kan fortfarande repareras/);
   });
 });
 

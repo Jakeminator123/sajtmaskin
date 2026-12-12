@@ -88,7 +88,8 @@ describe.skipIf(!target.url)("generationsdebitering mot riktig Postgres", () => 
   const ordinaryRepairUsageId = `usage_gbtest_r2_ordinary_${runTag}`;
   const waivedRepairUsageId = `usage_gbtest_r2_waived_${runTag}`;
   const autofixRepairUsageId = `usage_gbtest_r2_autofix_${runTag}`;
-  const repairUsageIds = [ordinaryRepairUsageId, waivedRepairUsageId, autofixRepairUsageId];
+  const secondWaivedRepairUsageId = `usage_gbtest_r2_waived_2_${runTag}`;
+  const repairUsageIds = [ordinaryRepairUsageId, waivedRepairUsageId, autofixRepairUsageId, secondWaivedRepairUsageId];
   const historicalUserId = `usr_gbtest_historical_${runTag}`;
   const historicalProjectId = `prj_gbtest_historical_${runTag}`;
   const historicalChatId = `chat_gbtest_historical_${runTag}`;
@@ -1534,8 +1535,9 @@ describe.skipIf(!target.url)("generationsdebitering mot riktig Postgres", () => 
   // the repair route's ordinary paid repair, an autofix in place the stream
   // noted, and a paid booking on a waived version. Its usage leaves the
   // charge exactly once, also when several verdicts on it arrive at the same
-  // moment, and it counts toward the build block next to an order's stop
-  // until an admin reopens the block.
+  // moment. Only a paid booking, which the customer explicitly accepted,
+  // counts toward the build block next to an order's stop (the coordinator's
+  // decision on fynd F1, #2231), until an admin reopens the block.
   it("F07 R2: en betald reparation som fälls kostar 0 en gång, och spärren räknar den i riktig Postgres", async () => {
     const settings = await billing.getGenerationBillingSettings();
     const charge = (providerCostMicroUsd: number) => calculateCustomerCharge({
@@ -1554,6 +1556,7 @@ describe.skipIf(!target.url)("generationsdebitering mot riktig Postgres", () => 
     const ordinaryRepairKey = `claim-r2-ordinary-repair-${runTag}`;
     const autofixKey = `claim-r2-autofix-${runTag}`;
     const waivedRepairKey = `claim-r2-waived-repair-${runTag}`;
+    const secondWaivedRepairKey = `claim-r2-waived-repair-2-${runTag}`;
     const insertRepairUsage = (usageId: string, versionId: string, claimKey: string) => pool.query(
       `insert into llm_usage (
          id, chat_id, version_id, user_id, phase, provider, model,
@@ -1655,7 +1658,7 @@ describe.skipIf(!target.url)("generationsdebitering mot riktig Postgres", () => 
         order_state: string | null;
         stop: string | null;
         repair_requests: string[] | null;
-        repair_stops: Array<{ claimKey: string; verdict: string; stoppedAt: string }> | null;
+        repair_stops: Array<{ claimKey: string; verdict: string; stoppedAt: string; acceptedPaid?: boolean }> | null;
       }>(
         `select version_id, credits_charged,
                 price_breakdown ->> 'qualityGateOrder' as order_state,
@@ -1685,7 +1688,26 @@ describe.skipIf(!target.url)("generationsdebitering mot riktig Postgres", () => 
       expect(byVersion[waivedVersion]).toMatchObject({
         credits_charged: 0,
         stop: null,
-        repair_stops: [{ claimKey: waivedRepairKey, verdict: "rejected", stoppedAt: expect.any(String) }],
+        repair_stops: [{ claimKey: waivedRepairKey, verdict: "rejected", stoppedAt: expect.any(String), acceptedPaid: true }],
+      });
+      // Neither the route's ordinary repair nor the noted autofix had the customer's explicit yes.
+      expect(byVersion[approvedOrder]?.repair_stops?.[0]).not.toHaveProperty("acceptedPaid");
+      expect(byVersion[autofixOrder]?.repair_stops?.[0]).not.toHaveProperty("acceptedPaid");
+
+      // The stopped order and the stopped paid booking: two of three (fynd F1).
+      await expect(billing.getQualityGateBuildBlock(userId)).resolves.toEqual({ blocked: false });
+
+      // A second paid booking the customer accepts, charged, then stopped.
+      await expect(
+        billing.bookStreamInterruptionRepair({ versionId: waivedVersion, chatId, claimKey: secondWaivedRepairKey, acceptPaid: true }),
+      ).resolves.toBe("paid");
+      await insertRepairUsage(secondWaivedRepairUsageId, waivedVersion, secondWaivedRepairKey);
+      await expect(billing.settleGenerationBilling({ chatId, versionId: waivedVersion, userId })).resolves.toMatchObject({
+        creditsCharged: expectedCharge,
+      });
+      await billing.settleFailedOrder({
+        chatId, versionId: waivedVersion, verdict: "rejected", source: "watchdog",
+        repairRequest: { claimKey: secondWaivedRepairKey },
       });
 
       const { rows: refundRows } = await pool.query<{ amount: number }>(
@@ -1693,32 +1715,36 @@ describe.skipIf(!target.url)("generationsdebitering mot riktig Postgres", () => 
         [userId],
       );
       expect(refundRows.map((row) => row.amount)).toEqual(
-        [expectedCharge, withRepairCharge - expectedCharge, withRepairCharge - expectedCharge, expectedCharge]
+        [expectedCharge, withRepairCharge - expectedCharge, withRepairCharge - expectedCharge, expectedCharge, expectedCharge]
           .sort((a, b) => a - b),
       );
       const { rows: userRows } = await pool.query<{ diamonds: number }>("select diamonds from users where id = $1", [userId]);
       expect(userRows[0]?.diamonds).toBe(initialBalance - 2 * expectedCharge);
 
-      // One stopped order and three stopped repairs count toward the block (point B).
-      await expect(billing.getQualityGateBuildBlock(userId)).resolves.toMatchObject({ blocked: true, rejections: 4 });
+      // One stopped order and two stopped paid bookings count toward the block
+      // (point B); the stopped order still has its two free repairs (fynd F4).
+      await expect(billing.getQualityGateBuildBlock(userId)).resolves.toMatchObject({
+        blocked: true, rejections: 3, freeRepairsLeft: true,
+      });
       await expect(
         billing.getQualityGateBuildBlock(userId, new Date(Date.now() + 25 * 60 * 60 * 1000)),
       ).resolves.toEqual({ blocked: false });
       await expect(
         billing.reopenQualityGateBuildBlock({ userId, actorId: `admin_gbtest_r2_${runTag}` }),
-      ).resolves.toEqual({ released: 4 });
+      ).resolves.toEqual({ released: 3 });
       await expect(billing.getQualityGateBuildBlock(userId)).resolves.toEqual({ blocked: false });
-      const { rows: releasedRows } = await pool.query<{ released_at: string | null }>(
-        `select price_breakdown ->> 'qualityGateRepairStopsReleasedAt' as released_at
+      const { rows: releasedRows } = await pool.query<{ version_id: string; released_at: string | null }>(
+        `select version_id, price_breakdown ->> 'qualityGateRepairStopsReleasedAt' as released_at
            from generation_billings
           where version_id = any($1::text[])`,
         [[approvedOrder, autofixOrder, waivedVersion]],
       );
-      expect(releasedRows).toEqual([
-        { released_at: expect.any(String) },
-        { released_at: expect.any(String) },
-        { released_at: expect.any(String) },
-      ]);
+      // Only the marker with counted stops is released.
+      expect(Object.fromEntries(releasedRows.map((row) => [row.version_id, row.released_at]))).toEqual({
+        [approvedOrder]: null,
+        [autofixOrder]: null,
+        [waivedVersion]: expect.any(String),
+      });
     } finally {
       await pool.query("delete from llm_usage where id = any($1::text[])", [repairUsageIds]);
       await pool.query(

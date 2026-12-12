@@ -906,9 +906,11 @@ describe("POST repair — lease before snapshot (Codex P2)", () => {
     });
   });
 
-  // F07 step 2 (the coordinator's reading of points B and C): a paid repair is
-  // a new order, refused with the build start's answer while the account's
-  // build block holds; the two free repairs are the customer's right.
+  // F07 step 2 (the coordinator's reading of points B and C, and its decision
+  // on fynd F5, #2231): a paid repair the customer explicitly accepted is a
+  // new order, refused with the build start's answer while the account's
+  // build block holds. An ordinary repair of the version belongs to its own
+  // order, and the two free repairs are the customer's right.
   describe("while the account's build block holds", () => {
     const reopensAt = new Date("2026-12-13T09:00:00.000Z");
     const post = (body: Record<string, unknown> = {}) =>
@@ -917,7 +919,8 @@ describe("POST repair — lease before snapshot (Codex P2)", () => {
       expect(res.status).toBe(403);
       expect(await res.json()).toEqual({
         success: false,
-        error: qualityGateBuildBlockMessage(reopensAt),
+        // Fynd F4: this repair is refused, so the text never says it can run.
+        error: qualityGateBuildBlockMessage(reopensAt, { freeRepairsLeft: false }),
         code: "quality_gate_build_block",
         limitReached: true,
         reopensAt: reopensAt.toISOString(),
@@ -927,21 +930,24 @@ describe("POST repair — lease before snapshot (Codex P2)", () => {
     };
 
     beforeEach(() => {
-      getQualityGateBuildBlock.mockResolvedValue({ blocked: true, rejections: 3, reopensAt });
+      // Another stopped version still has a free repair; the paid one is refused all the same.
+      getQualityGateBuildBlock.mockResolvedValue({ blocked: true, rejections: 3, reopensAt, freeRepairsLeft: true });
       getVersionFilesSnapshot.mockResolvedValue({ files: [], filesJson: "[]" });
     });
 
-    it("refuses an ordinary paid repair before any model call, and writes no request key", async () => {
-      await expectBlockRefusal(await post());
-      expect(getQualityGateBuildBlock).toHaveBeenCalledExactlyOnceWith("user-1");
-      expect(appendGenerationBillingClaimKey).not.toHaveBeenCalled();
+    it("runs an ordinary paid repair of the version without asking: it repairs the version's own order (fynd F5)", async () => {
+      expect((await post()).status).toBe(404);
+      expect(getQualityGateBuildBlock).not.toHaveBeenCalled();
+      expect(appendGenerationBillingClaimKey).toHaveBeenCalledOnce();
+      expect(acquireVersionLease).toHaveBeenCalledOnce();
     });
 
-    it("refuses a paid booking on a waived version with the same words, and gives the booking back", async () => {
+    it("refuses a paid booking on a waived version before any model call, and gives the booking back", async () => {
       getGenerationBillingMarkerPolicy.mockResolvedValue(WAIVED_MARKER);
       bookStreamInterruptionRepair.mockResolvedValueOnce("paid");
 
       await expectBlockRefusal(await post({ acceptPaidRepair: true }));
+      expect(getQualityGateBuildBlock).toHaveBeenCalledExactlyOnceWith("user-1");
       expect(releaseStreamInterruptionRepair).toHaveBeenCalledWith({
         versionId: "ver-1", claimKey: expect.any(String), includePaid: true,
       });
@@ -964,15 +970,18 @@ describe("POST repair — lease before snapshot (Codex P2)", () => {
       ["a campaign benefit", { isTest: false, campaignBenefit: { entitlementId: "ent-1", phase: "continuation" } }],
     ])("never blocks %s", async (_label, credits) => {
       prepareCredits.mockResolvedValue({ ok: true, user: { id: "user-1" }, ...credits });
-      expect((await post()).status).toBe(404);
+      getGenerationBillingMarkerPolicy.mockResolvedValue(WAIVED_MARKER);
+      bookStreamInterruptionRepair.mockResolvedValueOnce("paid");
+      expect((await post({ acceptPaidRepair: true })).status).toBe(404);
       expect(getQualityGateBuildBlock).not.toHaveBeenCalled();
     });
 
-    it("lets a paid repair run when the account is not blocked", async () => {
+    it("lets a paid booking run when the account is not blocked", async () => {
       getQualityGateBuildBlock.mockResolvedValue({ blocked: false });
-      expect((await post()).status).toBe(404);
+      getGenerationBillingMarkerPolicy.mockResolvedValue(WAIVED_MARKER);
+      bookStreamInterruptionRepair.mockResolvedValueOnce("paid");
+      expect((await post({ acceptPaidRepair: true })).status).toBe(404);
       expect(getQualityGateBuildBlock).toHaveBeenCalledExactlyOnceWith("user-1");
-      expect(appendGenerationBillingClaimKey).toHaveBeenCalledOnce();
       expect(acquireVersionLease).toHaveBeenCalledOnce();
     });
   });

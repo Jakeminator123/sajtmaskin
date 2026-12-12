@@ -414,10 +414,12 @@ async function handlePOST(req: Request, ctx: { params: Promise<{ chatId: string 
             ? await withStreamInterruptionRepairCapNotice(creditCheck.response)
             : creditCheck.response;
         }
-        // F07 step 2: a paid repair is a new order, refused while the
-        // account's build block holds, before any model call. A free repair
-        // never comes here.
-        const blockRefusal = await paidRepairBuildBlockRefusal(creditCheck);
+        // F07 step 2: a paid repair the customer explicitly accepted is a new
+        // order, refused while the account's build block holds, before any
+        // model call. An ordinary repair of the version (its order open or
+        // not) is the original order's repair and runs (the coordinator's
+        // decision on fynd F5, #2231); a free repair never comes here.
+        const blockRefusal = repairBooking === "paid" ? await paidRepairBuildBlockRefusal(creditCheck) : null;
         if (blockRefusal) {
           await releaseBookedRepair({ includePaid: true });
           return blockRefusal;
