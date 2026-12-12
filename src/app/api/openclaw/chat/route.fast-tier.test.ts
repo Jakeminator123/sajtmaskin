@@ -66,6 +66,7 @@ vi.mock("@/lib/tenant", () => ({
   getLatestEngineVersionForChatForRequest: vi.fn().mockResolvedValue(null),
 }));
 
+import { recordLlmUsage } from "@/lib/observability/llm-usage";
 import { POST } from "./route";
 
 const CURRENT_CODE = "export default function Home() {\n  return <main><h1>Välkommen</h1></main>;\n}\n";
@@ -115,6 +116,27 @@ describe("OpenAI Fast through the chat route", () => {
       expect(call.fastMode).toBe(false);
     },
   );
+
+  // SM-174/SM-171: the cost row says what the turn ran on and which chat it belongs to.
+  it.each([
+    ["Vad kostar en egen domän?", "priority"],
+    ["Vad gör koden på startsidan?", null],
+  ])("records %s at tier %s, tied to the owned chat", async (question, tier) => {
+    mocks.gateway.mockResolvedValueOnce({
+      response: new Response(
+        'data: {"choices":[],"usage":{"prompt_tokens":120,"completion_tokens":8,"total_tokens":128}}\n\ndata: [DONE]\n\n',
+      ),
+      route: { lane: "balanced", model: "openclaw:sajtagenten-balanced", agentId: "sajtagenten-balanced", reason: "x" },
+    });
+    const res = await send(question);
+    await res.text();
+    expect(recordLlmUsage).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+      workload: "openclaw_chat",
+      serviceTier: tier,
+      chatId: "my-chat",
+      userId: "owner",
+    }));
+  });
 
   // Fynd 2: utan befogenheter blir en order `change` före `attachment`, och
   // turen hamnar på ett lättare spår. En tur med bilaga är ändå alltid standard.

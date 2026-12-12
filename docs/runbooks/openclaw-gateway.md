@@ -43,8 +43,18 @@ med agent-id som modell, spår, regelns namn (`meta.routeReason`), kodkontext oc
 tokens. Kostnaden räknas mot spårets standardmodell i `generate-config.mjs`
 (`OPENCLAW_LANE_PRICE_MODELS`, låst av ett paritetstest). Överstyr Render
 modellen med `OPENCLAW_MODEL_*` är kostnaden en uppskattning. Turer på OpenAI
-Fast (`meta.fastMode`, bara turer som faktiskt gick på Fast) räknas också med
-standardpris; deras verkliga kostnad kan vara högre.
+Fast (`meta.fastMode`, bara turer som faktiskt gick på Fast) fryses på Fast-pris
+(`meta.serviceTierSource: "fast_route"`, SM-174). Standardvägen skickar nivån i
+Renders `OPENAI_SERVICE_TIER`, som appen inte ser, så de turerna står som
+`priceTierStatus: "unknown"` på standardpris.
+
+Raden bär `user_id` (inloggad, eller `guest:<sessionId>` för en gäst med
+sessionscookie), `session_id` och den ägarverifierade byggarchatten i `chat_id`;
+projekt, öppen version och samtalsnyckeln (`user`-fältet) står i
+`meta.projectId`, `meta.versionId` och `meta.conversationId` (SM-171). Raden får
+aldrig `version_id`: avräkningen tar varje rad med versionens id, och chatten
+med Alina är gratis för kunden. Efterstämplingen av chatt och version hoppar
+därför över fas `openclaw`.
 
 ### Alinas samtal och råd
 

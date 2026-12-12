@@ -91,7 +91,11 @@ import {
   parseTurnSummaryFiles,
 } from "../turn-summary";
 import { VERIFIER_LLM_UNAVAILABLE_FINDING_ID } from "@/lib/gen/verify/verifier-pass";
-import { attachVersionToPendingUsage, setLlmUsageContext } from "@/lib/observability/llm-usage";
+import {
+  attachVersionToPendingUsage,
+  finalizeUsageRunId,
+  setLlmUsageContext,
+} from "@/lib/observability/llm-usage";
 import { buildWarmPassTelemetry } from "./warm-pass-telemetry";
 import type {
   FinalizeParams,
@@ -816,7 +820,8 @@ export async function finalizeAndSaveVersion(
   // Nu finns versionen — knyt resten av körningens LLM-anrop (verifier,
   // RepairGate) till den, och efterstämpla de som redan hunnit köra utan
   // versionsid (brief, scaffold-embeddings, klassificeraren).
-  setLlmUsageContext({ chatId, versionId: version.id, runId: finalizeRunId ?? "root" });
+  // `llm_usage.run_id` is the run's own id (SM-173); `finalizeRunId` stays the bus's pass label.
+  setLlmUsageContext({ chatId, versionId: version.id, runId: finalizeUsageRunId(repairPassIndex) });
   attachVersionToPendingUsage(chatId, version.id);
   devLogAppend("in-progress", {
     type: "version.created",

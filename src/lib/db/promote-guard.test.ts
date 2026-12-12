@@ -174,7 +174,8 @@ describe("assertPromoteAllowed (false-green promotion guard)", () => {
   // (från före en användar-edit) kan false-green:a en promote. Guarden är
   // dock ALLOW-by-default: bara `verifier_failed`/`preflight_failed` blockerar,
   // och `null` är medvetet fail-open (back-compat: template-import, rollback,
-  // äldre rader — se "Väntar på ägarbeslut" i backloggen). En stale `passed` ger
+  // äldre rader; närmaste beslutsrad är 2026-07-30 «Kvalitetsgrind» i
+  // docs/decisions/README.md, och ingen öppen ägarfråga gäller detta). En stale `passed` ger
   // därför INGET som en superseding null-rad inte redan skulle ge — den
   // föreslagna fixen ("skriv en superseding rad") kan inte stänga något hål.
   // Detta test låser fast ekvivalensen så nästa agent inte bygger den fixen.

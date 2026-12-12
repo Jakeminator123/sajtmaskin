@@ -26,6 +26,6 @@ Flytta färdiga planer till `avklarat/` i samma ändring som länkar/README.
 radera detaljfilen (git är arkivet). Behåll egen fil bara om kod/contract
 eller `*.stability.test.ts` citerar den.
 
-Öppna beslut: `BUG-SWARM-BACKLOG.md`. Ratificerade: `docs/decisions/README.md`.
-Buggsanning: backloggens `## Aktiv kö` / `## Arkiv`. `.cursor/bugs/` är lokal
-evidens (gitignored), inte status.
+Ratificerade beslut: `docs/decisions/README.md`. Buggsanning:
+`BUG-SWARM-BACKLOG.md` § Aktiv kö, bara visade fel (inga ägarfrågor sedan
+2026-12-12). `.cursor/bugs/` är lokal evidens (gitignored), inte status.

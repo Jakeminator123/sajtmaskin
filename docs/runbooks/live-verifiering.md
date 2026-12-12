@@ -2,7 +2,9 @@
 
 Status ägs av [`BUG-SWARM-BACKLOG.md`](../../BUG-SWARM-BACKLOG.md). Den här
 runbooken anger bara vilken körning som kan avgöra en rad; kopiera inte
-premisser eller historik hit.
+premisser eller historik hit. De flesta `SM-###` nedan pensionerades
+2026-12-12, när bugglistan bantades till fel som är visade i koden; en körning
+som visar felet ger en ny rad med nytt ID.
 
 Default är `/logg-internet` mot
 [sajtmaskin.vercel.app](https://sajtmaskin.vercel.app/): Fritext, preview och
@@ -41,7 +43,7 @@ uppföljning 2 är antingen quick edit eller annan liten innehållsändring.
 | OpenAI E2E | Spara riktig projektägd `OPENAI_API_KEY`, bygg integrationen exakt en gång, få riktigt providersvar och reloada buildern. |
 | Template-galleri | Kör catalog-/Blob-audit och click-smoke på endast dagens synliga mallar. |
 | DB-pool | Fånga pool `x/3`, idle, waiting och server-headroom under samma prodgenerering. |
-| `SM-007` | Kör inte: `SAJTMASKIN_DOMAIN_PURCHASE` ska förbli av tills hela releasegrinden är stängd. |
+| Domänköp (tidigare `SM-007`) | Kör inte: `SAJTMASKIN_DOMAIN_PURCHASE` ska förbli av tills kraven före aktivering i [MVP-säkerhetsplanen](../plans/active/2026-09-09-mvp-sakerhet/00-master-plan.md) är uppfyllda. |
 
 ## 3. Script eller operatörsyta
 
@@ -52,7 +54,7 @@ uppföljning 2 är antingen quick edit eller annan liten innehållsändring.
 | Eval-syntax | `npm run eval -- --prompts=arcade-with-klarna --dump-files` endast när nycklar, nät och kostnad är godkända. Ett gammalt evalfynd är inte en aktiv buggrad. |
 | OpenClaw skills | Inspektera gatewayns faktiska `tools`, inte dashboardens installerat-antal. |
 | `T3` före första version | Kräver schemaändring och efterföljande prodvalidering; kan inte avgöras i en browsersession. |
-| `T9b` frånkoppling | Samla bevis när en generation faktiskt dör; resume/worker är ett ägarbeslut. |
+| `T9b` frånkoppling | Avgjort av beslutsraden 2026-12-07 «bygget går klart när kunden lämnar (H24)» i [registret](../decisions/README.md): ett bygge med order-id körs klart på servern. Samla bevis bara om en generation ändå dör. |
 | `T11` Log Drain | Ägaren kör den separata, loop-säkra drain-runbooken. Skapa aldrig en drain som del av verifieringen. |
 
 ## 4. Resultatdisciplin
@@ -70,9 +72,10 @@ Se [felsökning av rotabsoluta resurser](../../preview-host/README.md#webbläsar
 
 - Reproducerad defekt: skapa/uppdatera en stabil `SM-###`-rad med kodägare och
   minsta nästa steg.
-- Ingen träff: lämna i `Behöver repro` tills evidensen är tillräckligt färsk för
-  att avfärda raden; skriv inte ”fixad” efter en enda grön körning.
-- Avfärdad eller kodfixad rad: flytta till `Arkiv` med merge-/commitbevis.
+- Ingen träff: ingen rad; bugglistan tar bara fel som är visade i koden.
+  Skriv inte ”fixad” efter en enda grön körning.
+- Avfärdad eller kodfixad rad: ta bort raden och pensionera ID:t enligt
+  bugglistans regler.
 - Hämta drain, capture- eller pooldata bara när browserutfallet kräver det.
 
 ## 5. Avgränsade kvitton 2026-09-17

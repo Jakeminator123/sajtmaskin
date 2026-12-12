@@ -2,7 +2,12 @@ import { createHash } from "node:crypto";
 import { put } from "@vercel/blob";
 import { AI_OPENING_IMAGE_SETTINGS, FEATURES, type AiOpeningImageQuality } from "@/lib/config";
 import { IMAGE_GENERATION_MIME_TYPE, IMAGE_GENERATION_MODEL, type ImageGenerationFormat } from "@/lib/media/image-generation-contract";
-import { generateOpenAiImage, getImageGenerationCredentials, ImageModerationError } from "@/lib/media/image-generation-provider";
+import {
+  generateOpenAiImage,
+  getImageGenerationCredentials,
+  IMAGE_GENERATION_SERVICE_TIER,
+  ImageModerationError,
+} from "@/lib/media/image-generation-provider";
 import { getLlmUsageContext, recordLlmUsage } from "@/lib/observability/llm-usage";
 import { buildBlobPath } from "@/lib/vercel/blob-service";
 import { warnLog } from "@/lib/utils/debug";
@@ -261,6 +266,8 @@ export function createOpeningAiImageSession(input: {
         priceModel: IMAGE_GENERATION_MODEL,
         chatId,
         usage: { inputTokens: image.usage.inputTokens, outputTokens: image.usage.outputTokens },
+        // Images API har bara Standard; samma pris som förut, nu märkt (SM-174).
+        serviceTier: IMAGE_GENERATION_SERVICE_TIER,
         durationMs,
         ...(outcome !== "delivered" && { ok: false, errorCode: outcome }),
         meta: {
