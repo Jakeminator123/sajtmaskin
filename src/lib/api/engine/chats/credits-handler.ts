@@ -8,6 +8,12 @@ export type GenerationChargeTarget = {
   chatId: string;
   versionId: string;
   campaignGenerationEligible?: boolean;
+  /**
+   * A recovered partial version from a stream our provider or infrastructure
+   * interrupted, never a customer stop (ägarbeslut 2026-12-12). Its marker
+   * takes no free version and charges nothing (`generation-billing.ts`).
+   */
+  interruptedByOurFault?: boolean;
 };
 
 /**
@@ -110,6 +116,7 @@ export function createCommitCreditsOnce(
             ...(creditCheck.campaignProject || creditCheck.freeGenerationTierAllowed === false
               ? { freeGenerationEligible: false }
               : {}),
+            ...(target.interruptedByOurFault ? { interruptedByOurFault: true } : {}),
           });
           markerError = null;
           break;

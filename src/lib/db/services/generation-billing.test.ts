@@ -11,9 +11,11 @@ const {
   buildGenerationQuote,
   isGenerationBillingMarkerFreeForRepair,
   mapGenerationBillingUserSummary,
+  readStreamInterruptionWaived,
   readWrittenOffCredits,
   resolveGenerationChargeDecision,
   resolveSettlementBalanceChange,
+  STREAM_INTERRUPTED_UNBILLED_STATUS,
   summarizeGenerationBillingRows,
   updateGenerationBillingSettings,
 } = await import("./generation-billing");
@@ -526,6 +528,57 @@ describe("resolveGenerationChargeDecision", () => {
       shouldClaimFreeGeneration: false,
     });
   });
+
+  // Ägarbeslut 2026-12-12: a version recovered after our fault.
+  describe("with the stream-interruption waiver", () => {
+    const waived = { ...complete, streamInterruptionWaived: true };
+
+    it.each([
+      ["has a free version left", {}],
+      ["has no free version left", { freeGenerationAvailable: false }],
+    ])("charges nothing and takes no free version when the account %s", (_label, account) => {
+      expect(resolveGenerationChargeDecision({ ...waived, ...account })).toEqual({
+        desiredCredits: 0,
+        status: STREAM_INTERRUPTED_UNBILLED_STATUS,
+        freeGenerationApplied: false,
+        shouldClaimFreeGeneration: false,
+        freeGenerationExhausted: false,
+        campaignFreeApplied: false,
+        shouldClaimCampaignFree: false,
+      });
+    });
+
+    it("keeps the reconciliation status while the usage is incomplete, still at zero credits", () => {
+      expect(
+        resolveGenerationChargeDecision({
+          ...waived,
+          hasCompletePrice: false,
+          llmCalls: 1,
+          hasIncompleteUsage: true,
+        }),
+      ).toMatchObject({ desiredCredits: 0, status: "usage_incomplete", shouldClaimFreeGeneration: false });
+    });
+
+    it("leaves test accounts and the campaign slot exactly as before", () => {
+      expect(resolveGenerationChargeDecision({ ...waived, ownerIsTest: true })).toMatchObject({
+        desiredCredits: 0,
+        status: "test",
+      });
+      expect(
+        resolveGenerationChargeDecision({ ...waived, campaignFreeEligible: true }),
+      ).toMatchObject({ status: "campaign_free_generation", shouldClaimCampaignFree: true });
+    });
+  });
+});
+
+describe("readStreamInterruptionWaived", () => {
+  it("reads only an explicit true flag on the marker's price breakdown", () => {
+    expect(readStreamInterruptionWaived({ streamInterruptionWaived: true, calls: [] })).toBe(true);
+    expect(readStreamInterruptionWaived({ streamInterruptionWaived: "true" })).toBe(false);
+    expect(readStreamInterruptionWaived({ calls: [] })).toBe(false);
+    expect(readStreamInterruptionWaived(null)).toBe(false);
+    expect(readStreamInterruptionWaived([{ streamInterruptionWaived: true }])).toBe(false);
+  });
 });
 
 describe("isGenerationBillingMarkerFreeForRepair", () => {
@@ -569,6 +622,16 @@ describe("isGenerationBillingMarkerFreeForRepair", () => {
       isGenerationBillingMarkerFreeForRepair({
         ...paid,
         freeGenerationApplied: true,
+      }),
+    ).toBe(true);
+  });
+
+  it("treats a version recovered after our fault as free, since its usage settles at zero", () => {
+    expect(
+      isGenerationBillingMarkerFreeForRepair({
+        ...paid,
+        freeGenerationEligible: false,
+        streamInterruptionWaived: true,
       }),
     ).toBe(true);
   });

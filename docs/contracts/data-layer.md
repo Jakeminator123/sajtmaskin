@@ -184,6 +184,13 @@ post-processing. Historiska/importerade markerlösa versioner får värdet
 `false` innan manuell LLM-repair, så deras nya usage kan debiteras och stämmas
 av utan att ta någon av kontots kostnadsfria versioner.
 
+`generation_billings.price_breakdown.streamInterruptionWaived = true` markerar
+en version som återställts efter att vår leverantör eller infrastruktur bröt
+strömmen (ägarbeslut 2026-12-12). Flaggan skrivs bara när markören skapas,
+aldrig för en kampanjmarkör, tillsammans med `free_generation_eligible = false`.
+Varje settlement bevarar den och avräknar versionen till 0 credits med status
+`stream_interrupted_unbilled`; `provider_cost_*` och `billable_ore` står kvar.
+
 `generation_billings.usage_started_at` är en nullable, inklusiv nedre gräns
 för markerens debiterbara `llm_usage`. Normal finalize lämnar den `NULL` och
 inkluderar därmed brief/codegen-usage som skrevs före markern. En marker som

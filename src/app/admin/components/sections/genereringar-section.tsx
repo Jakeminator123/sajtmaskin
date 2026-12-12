@@ -63,6 +63,8 @@ const STATUS: Record<string, { label: string; tone: "ok" | "warn" | "error" | "o
   charged_estimated: { label: "Debiterad · prisestimat", tone: "warn" },
   written_off: { label: "Delvis avskriven", tone: "warn" },
   free_generation: { label: "Gratisgenerering", tone: "ok" },
+  // STREAM_INTERRUPTED_UNBILLED_STATUS (`generation-billing.ts`, 2026-12-12).
+  stream_interrupted_unbilled: { label: "Avbruten av oss · ej debiterad", tone: "warn" },
   zero_cost: { label: "0-kostnad", tone: "off" },
   test: { label: "Testkonto", tone: "off" },
   anonymous_unbilled: { label: "Anonym · ej debiterad", tone: "error" },

@@ -125,6 +125,43 @@ describe("createCommitCreditsOnce", () => {
     expect(check.commit).not.toHaveBeenCalled();
   });
 
+  // Ägarbeslut 2026-12-12: the marker of a version recovered after our fault
+  // carries the waiver; every other target keeps the exact marker it had.
+  it("forwards a recovered version's interruption by our fault to its marker", async () => {
+    const check = creditCheck();
+    await createCommitCreditsOnce(check as never)({
+      chatId: "chat_1",
+      versionId: "version_1",
+      campaignGenerationEligible: false,
+      interruptedByOurFault: true,
+    });
+
+    expect(establishGenerationBilling).toHaveBeenCalledExactlyOnceWith({
+      chatId: "chat_1",
+      versionId: "version_1",
+      userId: "user_1",
+      isTest: false,
+      claimKey: "claim_1",
+      interruptedByOurFault: true,
+    });
+    expect(settleGenerationBilling).toHaveBeenCalledOnce();
+    expect(check.commit).not.toHaveBeenCalled();
+  });
+
+  it("refuses a quick builder recovered version before any marker, also after our fault", async () => {
+    const check = creditCheck({
+      campaignBenefit: { entitlementId: "campaign_1", phase: "quick_followup_1" },
+      campaignProject: true,
+    });
+    await expect(createCommitCreditsOnce(check as never)({
+      chatId: "chat_1",
+      versionId: "recovered",
+      campaignGenerationEligible: false,
+      interruptedByOurFault: true,
+    })).rejects.toThrow("Ingen gratistur har förbrukats");
+    expect(establishGenerationBilling).not.toHaveBeenCalled();
+  });
+
   it("settles an account-bound free generation through the same version ledger", async () => {
     const check = creditCheck({ usingFreeGeneration: true });
     const commit = createCommitCreditsOnce(check as never);
