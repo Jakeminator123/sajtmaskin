@@ -220,6 +220,8 @@ describe("OpenClawQuickEditCard — execution", () => {
       baseVersionId: "v-1",
       engineLatestKnownVersionId: "v-1",
       summary: "Byt rubriken",
+      // B9: Alina's edit says it is hers, so the server checks the register's street.
+      origin: "agent",
       ops: [
         { kind: "replace_text", path: "app/page.tsx", find: "Välkomen", replace: "Välkommen" },
         { kind: "delete_file", path: "components/unused.tsx" },

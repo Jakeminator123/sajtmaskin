@@ -1430,6 +1430,31 @@ describe("useSendMessage outcome contract", () => {
     expect(String(toast.error.mock.calls[0]?.[0])).toMatch(/försök igen/i);
   });
 
+  // B9, finding 2 on 0ab75dabb: Alina's turn carried the register's
+  // unconfirmed street. The server stopped it before anything was saved: the
+  // order is finished, no ghost row stays, and the notice says what to do,
+  // without «(HTTP 409)».
+  it("settles a 409 unconfirmed_register_address with the server's notice and no ghost row", async () => {
+    const notice = "Alina ville lägga registrets gatuadress på sajten, men den är inte bekräftad som besöksadress. " +
+      "Bekräfta adressen under Företagsuppgifter i projektet, eller skriv adressen själv i chatten, så kommer den med.";
+    fetchMock.mockResolvedValue(jsonResponse(409, {
+      error: "unconfirmed_register_address", reason: "unconfirmed_register_address", message: notice,
+    }));
+    const { result, messagesBox } = createHarness({ activeVersionId: "ver_old", latestKnownVersionId: "ver_old" });
+
+    expect(await send(result, "Lägg Kafégatan 1 i sidfoten")).toEqual({
+      status: "rejected", reason: "unconfirmed_register_address", turnRecorded: false,
+    });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(handleSseStream).not.toHaveBeenCalled();
+    expect(toast).toHaveBeenCalledExactlyOnceWith(notice);
+    expect(toast.error).not.toHaveBeenCalled();
+    expect(messagesBox.current.filter((m) => m.role === "user")).toEqual([]);
+    const assistant = messagesBox.current.find((m) => m.role === "assistant");
+    expect(assistant).toMatchObject({ content: notice, isStreaming: false });
+    expect(String(assistant?.content)).not.toContain("HTTP 409");
+  });
+
   it("reports rejected/tier3_env_not_ready on a 412 from the F3 stream", async () => {
     fetchMock.mockResolvedValue(
       jsonResponse(412, {

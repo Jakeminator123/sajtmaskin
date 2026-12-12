@@ -12,6 +12,7 @@ import {
   announceStalledBuild,
   dismissBuildRetry,
   REPAIR_CAP_REACHED_REASON,
+  UNCONFIRMED_REGISTER_ADDRESS_REASON,
   resolveStalledBuildRequest,
   requestBuildStop,
   restorePendingBuildChoices,
@@ -812,6 +813,17 @@ export function useSendMessage(
           }
           if (handleStaleBaseVersion(response.status, errorData)) {
             return { status: "rejected", reason: "stale_base_version", turnRecorded: false };
+          }
+          // B9: Alinas tur förde in registrets obekräftade gatuadress. Inget
+          // sparades; beskedet säger vad kunden gör (bekräfta under
+          // Företagsuppgifter eller skriva adressen själv).
+          if (response.status === 409 && errorData?.reason === UNCONFIRMED_REGISTER_ADDRESS_REASON) {
+            const message = typeof errorData.message === "string" && errorData.message.trim()
+              ? errorData.message
+              : "Registrets gatuadress är inte bekräftad. Bekräfta den under Företagsuppgifter i projektet, eller skriv adressen själv i chatten.";
+            toast(message);
+            settleRejectedTurn(message);
+            return { status: "rejected", reason: UNCONFIRMED_REGISTER_ADDRESS_REASON, turnRecorded: false };
           }
           // Ägarbeslut 2026-12-12: a repair past the two free ones on a
           // version waived after our fault. Nothing ran; the offer says what

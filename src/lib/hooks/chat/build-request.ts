@@ -90,10 +90,13 @@ export function bindPendingBuildChat(scope: string, id: string, chatId: string) 
 /** The server's refusal of a repair past the free ones on a waived version (2026-12-12). */
 export const REPAIR_CAP_REACHED_REASON = "repair_cap_reached";
 
+/** B9: Alinas tur förde in registrets obekräftade gatuadress; servern stoppade den före allt arbete. */
+export const UNCONFIRMED_REGISTER_ADDRESS_REASON = "unconfirmed_register_address";
+
 export function isDefiniteBuildRejection(status: number, data: Record<string, unknown> | null) {
   if ([400, 401, 403, 404, 412].includes(status)) return true;
   return status === 409 && ["stale_base_version", "build_request_failed", "draft_needs_first_build",
-    "quick_start_taken", REPAIR_CAP_REACHED_REASON].includes(String(data?.reason));
+    "quick_start_taken", REPAIR_CAP_REACHED_REASON, UNCONFIRMED_REGISTER_ADDRESS_REASON].includes(String(data?.reason));
 }
 
 export function finishBuildRequest(scope: string, id: string) {
