@@ -38,7 +38,7 @@ import {
   type OpenClawCodeContextMode,
 } from "./chat-context-policy";
 import { resolveOpenClawChatModelRouteFromSignals } from "./chat-model-route";
-import type { OpenClawModelLane } from "./model-routing";
+import { resolveAlinaVoiceRoute, type OpenClawModelLane } from "./model-routing";
 
 export interface AlinaInterpretationDeps {
   mode?: (point: MatchPoint) => InterpretationMode;
@@ -138,8 +138,11 @@ export interface AlinaTurnSignals {
   reviewBlock: boolean;
   /** Röstspåret har en ägarverifierad version; faktan följer då alltid med. */
   voiceFactsEligible?: boolean;
-  /** Röstspårets egen agent (`ALINA_INIT_ROUTE`) väljer inte spår per tur. */
-  fixedLane?: OpenClawModelLane;
+  /**
+   * Röstspåret: samma spårregel som i chat-routen (`resolveAlinaVoiceRoute`,
+   * ägarbeslut 2026-12-12), med turens kod, uppslag och bilaga.
+   */
+  voiceTurn?: { fullCode: boolean; lookup: boolean; attachment: boolean };
 }
 
 /** Vad strukturerade signaler ensamma hade valt (rad 60, 61 och 63). */
@@ -153,21 +156,20 @@ export function alinaContextModelWithoutWords(signals: AlinaTurnSignals): AlinaC
     edit: signals.edit,
     navigate: signals.navigate,
   });
-  const lane =
-    signals.fixedLane ??
-    resolveOpenClawChatModelRouteFromSignals({
-      enabled: signals.routingEnabled,
-      guest: signals.guest,
-      messages: signals.messages,
-      codeContextMode: codeContext,
-      debug: signals.debug,
-      canAct: signals.canAct,
-      armedAutonomy: signals.armedAutonomy,
-      buildConsent: signals.buildConsent,
-      repairOnly: signals.repairOnly,
-      hasAttachment: signals.hasAttachment,
-      hasOpenFindings: signals.hasOpenFindings,
-    }).lane;
+  const chatRoute = resolveOpenClawChatModelRouteFromSignals({
+    enabled: signals.routingEnabled,
+    guest: signals.guest,
+    messages: signals.messages,
+    codeContextMode: codeContext,
+    debug: signals.debug,
+    canAct: signals.canAct,
+    armedAutonomy: signals.armedAutonomy,
+    buildConsent: signals.buildConsent,
+    repairOnly: signals.repairOnly,
+    hasAttachment: signals.hasAttachment,
+    hasOpenFindings: signals.hasOpenFindings,
+  });
+  const lane = (signals.voiceTurn ? resolveAlinaVoiceRoute(chatRoute, signals.voiceTurn) : chatRoute).lane;
   return {
     lane,
     codeContext,

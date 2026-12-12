@@ -8,6 +8,7 @@ import {
   OPENCLAW_LANE_PRICE_MODELS,
   openClawRouteAllowsFast,
   resetOpenClawModelRoutingFlagWarning,
+  resolveAlinaVoiceRoute,
   resolveOpenClawModelRoute,
   resolveOpenClawModelRoutingFlag,
 } from "./model-routing";
@@ -164,5 +165,63 @@ describe("openClawRouteAllowsFast (alternativ B, 2026-12-10)", () => {
       enabled: true, guest: false, messages, codeContextMode,
     });
     expect(openClawRouteAllowsFast(route, short)).toBe(allowed);
+  });
+});
+
+// Ägarbeslut 2026-12-12: röstspåret på dyr modell bara för tunga frågor om
+// problem och kod; vardagligt tal går snabbt. Samma klassning som textchatten.
+describe("resolveAlinaVoiceRoute (röstspåret, 2026-12-12)", () => {
+  const short = { fullCode: false, lookup: false, attachment: false };
+  const voiceRoute = (content: string, options: { enabled?: boolean; chatId?: string; canAct?: boolean } = {}) => {
+    const messages = [{ role: "user" as const, content }];
+    const codeContextMode = decideOpenClawCodeContextMode({
+      messages, page: "builder", chatId: options.chatId ?? "chat_1", navigate: true,
+    });
+    const chatRoute = resolveOpenClawChatModelRoute({
+      enabled: options.enabled ?? true, guest: false, messages, codeContextMode, canAct: options.canAct,
+    });
+    return resolveAlinaVoiceRoute(chatRoute, short);
+  };
+
+  it.each([
+    ["Hej!", "fast", "sajtagenten-fast"],
+    ["Tack, vad bra!", "fast", "sajtagenten-fast"],
+    ["Okej, låter bra", "fast", "sajtagenten-fast"],
+    ["Vad kostar en egen domän?", "fast", "sajtagenten-fast"],
+    ["Sidan kraschar när jag öppnar menyn, varför?", "strong", "alina-init"],
+    ["Felsök kontaktformuläret", "strong", "alina-init"],
+    ["Läs koden och säg vad som är fel", "strong", "alina-init"],
+    ["```tsx\nexport default function Page() {}\n```", "strong", "alina-init"],
+  ])("«%s» → %s (%s)", (content, lane, agentId) => {
+    expect(voiceRoute(content)).toMatchObject({ lane, agentId });
+  });
+
+  it("sends a change order to alina-init when an edit power is on", () => {
+    expect(voiceRoute("Byt rubriken till Välkommen", { canAct: true }).agentId).toBe("alina-init");
+  });
+
+  it("keeps a turn with code, a lookup or an attachment on the balanced lane", () => {
+    const messages = [{ role: "user" as const, content: "Vad kostar en egen domän?" }];
+    const chatRoute = resolveOpenClawChatModelRoute({
+      enabled: true, guest: false, messages, codeContextMode: "manifest",
+    });
+    expect(chatRoute.lane).toBe("balanced");
+    for (const turn of [
+      { ...short, fullCode: true },
+      { ...short, lookup: true },
+      { ...short, attachment: true },
+    ]) {
+      expect(resolveAlinaVoiceRoute(chatRoute, turn)).toMatchObject({ lane: "balanced", agentId: "sajtagenten-balanced" });
+    }
+  });
+
+  it("keeps every voice turn on alina-init while routing is off, as before", () => {
+    expect(voiceRoute("Hej!", { enabled: false })).toMatchObject({ lane: "strong", agentId: "alina-init" });
+    expect(voiceRoute("Tack!", { enabled: false })).toEqual({ ...ALINA_INIT_ROUTE, reason: "routing_disabled" });
+  });
+
+  it("names the rule in the strong route's reason", () => {
+    expect(voiceRoute("Felsök kontaktformuläret").reason).toBe("review");
+    expect(voiceRoute("Tack, vad bra!").reason).toBe("voice_short_turn");
   });
 });

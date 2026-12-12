@@ -89,8 +89,8 @@ const FAST_BALANCED_REASONS: ReadonlySet<string> = new Set(["manifest_context"])
  * #2109 F1). Allowed on the light lane and on a balanced turn that only
  * carries the file manifest, which is every short question in a chat with a
  * version. Never on the strong lane (build, change with powers, repair,
- * review, bug hunt, debug, pasted code, «read the code»), on Alina's own
- * profile, while routing is off, when code rides along (the page's excerpt on
+ * review, bug hunt, debug, pasted code, «read the code»), on the voice track
+ * (the chat route never sends a voice turn on Fast), while routing is off, when code rides along (the page's excerpt on
  * `light_context`, or the whole code: a small site's code is attached
  * automatically), on a round with a lookup (files, web, register, domain,
  * block source) or on a turn with an attachment, with or without powers
@@ -103,6 +103,33 @@ export function openClawRouteAllowsFast(
 ): boolean {
   if (turn.fullCode || turn.lookup || turn.attachment) return false;
   return route.lane === "fast" || (route.lane === "balanced" && FAST_BALANCED_REASONS.has(route.reason));
+}
+
+/**
+ * Röstspåret i byggaren (`alinaVoice`). Ägarbeslut 2026-12-12: tunga frågor om
+ * problem och kod får den dyra modellen, vardagligt tal ska gå snabbt. Turen
+ * klassas med samma regel som textchatten (`resolveOpenClawChatModelRoute`):
+ *
+ * - starka spåret går till Alinas egen profil `alina-init`, som har
+ *   byggvägledningen och samtalsminnet;
+ * - en tur som Fast-regeln räknar som fråga eller småprat
+ *   (`openClawRouteAllowsFast`: snabbspåret, eller mellanspåret med bara
+ *   filmanifestet, utan kod, uppslag eller bilaga) går till snabbspåret;
+ * - övrigt (kod i kontexten, uppslag) stannar på mellanspåret.
+ *
+ * Personan och talformatet kommer från appens systemprompt i varje tur, så
+ * Alina låter likadant på alla spår. Routingflaggan av ger starka spåret, alltså
+ * `alina-init` som förut.
+ */
+export function resolveAlinaVoiceRoute(
+  chatRoute: OpenClawModelRoute,
+  turn: { fullCode: boolean; lookup: boolean; attachment: boolean },
+): OpenClawModelRoute {
+  if (chatRoute.lane === "strong") return { ...ALINA_INIT_ROUTE, reason: chatRoute.reason };
+  if (chatRoute.lane === "balanced" && openClawRouteAllowsFast(chatRoute, turn)) {
+    return route("fast", "voice_short_turn");
+  }
+  return chatRoute;
 }
 
 let warnedUnknownRoutingFlag = false;
