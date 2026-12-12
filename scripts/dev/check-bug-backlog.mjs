@@ -3,17 +3,32 @@ import { fileURLToPath } from "node:url";
 
 const FILE = "BUG-SWARM-BACKLOG.md";
 
-/** Sektioner som maste finnas exakt en gang. "Aktiv ko" ar dessutom den enda
- *  sektion canvas-generatorn och den har checken laser som oppen risk. */
-const REQUIRED_SECTIONS = Object.freeze([
-  { label: "Aktiv kö", pattern: /^##\s+Aktiv\s+k/iu },
-  { label: "Behöver repro", pattern: /^##\s+Beh(ö|o)ver\s+repro\b/iu },
-  { label: "Väntar på ägarbeslut", pattern: /^##\s+V(ä|a)ntar\s+p(å|a)\s+(ä|a)garbeslut\b/iu },
-  {
-    label: "Säkerhet, infra och teknisk skuld",
-    pattern: /^##\s+S(ä|a)kerhet,\s+infra\s+och\s+teknisk\s+skuld\b/iu,
-  },
+/** Sektioner som maste finnas exakt en gang. Sedan agarbeslutet 2026-12-12
+ *  bar listan bara visade fel, och "Aktiv ko" ar den enda sektionen. Den ar
+ *  ocksa den sektion canvas-generatorn och den har checken laser som oppen risk. */
+const REQUIRED_SECTIONS = Object.freeze([{ label: "Aktiv kö", pattern: /^##\s+Aktiv\s+k/iu }]);
+
+const TITLE = "# Bug-backlog (konsoliderad)";
+
+/** Vitlista: filen far ha sin titel och `## Aktiv kö`, inga andra rubriker pa
+ *  nagon niva (2026-12-12). Ett fixat fel tas bort och pensioneras; repro,
+ *  agarfragor och skuld hor inte till bugglistan (agarfragor star i
+ *  docs/decisions/README.md § Oppna fragor till agaren). */
+const HEADING_RE = /^(#{1,6})\s+(.+?)\s*#*\s*$/u;
+const ALLOWED_HEADING_RE = /^##\s+Aktiv\s+k(ö|o)$/iu;
+
+/** Avsnitt som togs bort 2026-12-12. Rubriktexten provas oavsett niva och
+ *  andelse, sa `### Arkiv` och `## Arkivet` far samma tydliga besked. */
+const REMOVED_SECTIONS = Object.freeze([
+  { label: "Releaseblockerare bakom avstängd flagga", pattern: /^releaseblockerare/iu },
+  { label: "Behöver repro", pattern: /^beh(ö|o)ver\s+repro/iu },
+  { label: "Väntar på ägarbeslut", pattern: /^v(ä|a)ntar\s+p(å|a)(\s|$)/iu },
+  { label: "Säkerhet, infra och teknisk skuld", pattern: /^s(ä|a)kerhet\b/iu },
+  { label: "Arkiv", pattern: /^arkiv/iu },
 ]);
+
+const RETIRE_HINT =
+  "remove the row and append its id to RETIRED_ID_LEDGER in scripts/dev/check-bug-backlog.mjs";
 
 /** Stale raw-backlog-markorer fran tidigare ohanterade ralistor. */
 const STALE_MARKERS = Object.freeze([
@@ -38,11 +53,12 @@ const MASTER_EVIDENCE_RE =
 const ISSUE_ID_RE = /\bSM-(\d{3})\b/gu;
 const NEXT_ID_RE = /N(ä|a)sta lediga ID (ä|a)r\s+`(SM-\d{3})`/iu;
 
-// Monotont, committat tombstone-ledger. Backloggen haller bara ett tunt arkiv,
-// men ett borttrimmat ID blir aldrig ledigt igen. Nar en kanonisk arkivrad
-// senare trimmas maste dess ID flyttas hit i samma granskade andring. Golvet ar
-// avsiktligt kod, inte redigerbar backloggprosa, sa aterbruk kraver en synlig
-// forsvagning av sjalva grinden.
+// Monotont, committat tombstone-ledger. Backloggen har inget arkiv: nar en rad
+// tas bort (rattad, eller inte langre ett visat fel) flyttas dess ID hit i samma
+// granskade andring och blir aldrig ledigt igen. Nya ID laggs sist. Golvet ar
+// avsiktligt kod, inte redigerbar backloggprosa, och listan ar hashlast i
+// scripts/workflow/check-contract.mjs (retiredBugIdsSha256), sa aterbruk kraver
+// en synlig forsvagning av sjalva grinden.
 const RETIRED_ID_LEDGER = Object.freeze([
   "SM-002",
   "SM-004",
@@ -93,33 +109,131 @@ const RETIRED_ID_LEDGER = Object.freeze([
   "SM-067",
   "SM-068",
   "SM-069",
+  // Pensionerade 2026-12-12: bugglistan bantades till fel som ar visade i koden
+  // (agarbeslut 2026-12-12). Raderna finns i git.
+  "SM-001",
+  "SM-003",
+  "SM-007",
+  "SM-013",
+  "SM-014",
+  "SM-015",
+  "SM-018",
+  "SM-025",
+  "SM-030",
+  "SM-032",
+  "SM-033",
+  "SM-035",
+  "SM-037",
+  "SM-038",
+  "SM-040",
+  "SM-045",
+  "SM-046",
+  "SM-047",
+  "SM-054",
+  "SM-056",
+  "SM-070",
+  "SM-071",
+  "SM-072",
+  "SM-073",
+  "SM-074",
+  "SM-075",
+  "SM-076",
+  "SM-077",
+  "SM-078",
+  "SM-079",
+  "SM-080",
+  "SM-081",
+  "SM-082",
+  "SM-083",
+  "SM-084",
+  "SM-085",
+  "SM-086",
+  "SM-087",
+  "SM-088",
+  "SM-089",
+  "SM-090",
+  "SM-091",
+  "SM-092",
+  "SM-094",
+  "SM-095",
+  "SM-096",
+  "SM-097",
+  "SM-098",
+  "SM-099",
+  "SM-100",
+  "SM-101",
+  "SM-102",
+  "SM-103",
+  "SM-104",
+  "SM-105",
+  "SM-106",
+  "SM-107",
+  "SM-108",
+  "SM-109",
+  "SM-110",
+  "SM-111",
+  "SM-112",
+  "SM-113",
+  "SM-114",
+  "SM-115",
+  "SM-116",
+  "SM-117",
+  "SM-118",
+  "SM-119",
+  "SM-120",
+  "SM-121",
+  "SM-122",
+  "SM-123",
+  "SM-124",
+  "SM-125",
+  "SM-126",
+  "SM-127",
+  "SM-128",
+  "SM-129",
+  "SM-130",
+  "SM-131",
+  "SM-132",
+  "SM-133",
+  "SM-134",
+  "SM-135",
+  "SM-137",
+  "SM-138",
+  "SM-139",
+  "SM-140",
+  "SM-143",
+  "SM-146",
+  "SM-147",
+  "SM-148",
+  "SM-150",
+  "SM-157",
+  "SM-158",
+  "SM-159",
+  "SM-160",
+  "SM-161",
+  "SM-162",
+  "SM-163",
+  "SM-164",
+  // Samma dag: ett medvetet val i koden, inte ett fel; fragan star i
+  // docs/decisions/README.md § Oppna fragor till agaren.
+  "SM-172",
 ]);
 
 /**
- * Kolumnen som DEFINIERAR ett stabilt ID i respektive kanonisk tabell.
- * Avsiktligt ingar inte "Pagaende PR-spar" eller forklarande brodtext: dar
- * forekommer endast referenser till rader som ags av nagon av tabellerna nedan.
+ * Kolumnen som DEFINIERAR ett stabilt ID. Sedan 2026-12-12 finns bara
+ * "Aktiv ko"; en tabellrad med ett ID nagon annanstans ar ett fel i sig
+ * (se validateBacklog), sa ingen annan tabell kan aga ett ID.
  */
 const CANONICAL_ID_SECTIONS = Object.freeze([
   { label: "Aktiv kö", pattern: /^##\s+Aktiv\s+k/iu, column: 3 },
-  {
-    label: "Releaseblockerare bakom avstängd flagga",
-    pattern: /^##\s+Releaseblockerare\s+bakom\s+avst(ä|a)ngd\s+flagga\b/iu,
-    column: 0,
-  },
-  { label: "Behöver repro", pattern: /^##\s+Beh(ö|o)ver\s+repro\b/iu, column: 0 },
-  {
-    label: "Väntar på ägarbeslut",
-    pattern: /^##\s+V(ä|a)ntar\s+p(å|a)\s+(ä|a)garbeslut\b/iu,
-    column: 1,
-  },
-  {
-    label: "Säkerhet, infra och teknisk skuld",
-    pattern: /^##\s+S(ä|a)kerhet,\s+infra\s+och\s+teknisk\s+skuld\b/iu,
-    column: 1,
-  },
-  { label: "Arkiv", pattern: /^##\s+Arkiv\b/iu, column: 1 },
 ]);
+
+/** Ett avsnitt slutar vid nasta rubrik, oavsett niva. */
+const ANY_HEADING_RE = /^#{1,6}\s+/u;
+
+function sectionEnd(lines, heading) {
+  const endRel = lines.slice(heading + 1).findIndex((line) => ANY_HEADING_RE.test(line.trim()));
+  return endRel === -1 ? lines.length : heading + 1 + endRel;
+}
 
 function tableCells(line) {
   const trimmed = line.trim();
@@ -137,8 +251,7 @@ function canonicalIssueIds(lines) {
     for (let heading = 0; heading < lines.length; heading += 1) {
       if (!section.pattern.test(lines[heading].trim())) continue;
 
-      const endRel = lines.slice(heading + 1).findIndex((line) => /^##\s+/u.test(line.trim()));
-      const end = endRel === -1 ? lines.length : heading + 1 + endRel;
+      const end = sectionEnd(lines, heading);
       for (let lineIndex = heading + 1; lineIndex < end; lineIndex += 1) {
         const cells = tableCells(lines[lineIndex]);
         const ownerCell = cells?.[section.column];
@@ -164,7 +277,7 @@ export function validateBacklog(body, { retiredIds = RETIRED_ID_LEDGER } = {}) {
   const lines = body.split(/\r?\n/);
   const failures = [];
 
-  const headings = lines.filter((line) => line.trim() === "# Bug-backlog (konsoliderad)");
+  const headings = lines.filter((line) => line.trim() === TITLE);
   if (headings.length !== 1) {
     failures.push(`expected exactly one consolidated backlog heading, found ${headings.length}`);
   }
@@ -182,11 +295,38 @@ export function validateBacklog(body, { retiredIds = RETIRED_ID_LEDGER } = {}) {
     }
   }
 
+  // Vitlista over rubriker: titeln och "## Aktiv ko", inget annat pa nagon niva.
+  for (const line of lines) {
+    const trimmed = line.trim();
+    const heading = HEADING_RE.exec(trimmed);
+    if (!heading || trimmed === TITLE || ALLOWED_HEADING_RE.test(trimmed)) continue;
+    if (STALE_MARKERS.some((marker) => marker.test(trimmed))) continue; // redan rapporterad
+    const removed = REMOVED_SECTIONS.find(({ pattern }) => pattern.test(heading[2]));
+    failures.push(
+      removed
+        ? `heading "${trimmed}" brings back the section "${removed.label}", removed 2026-12-12: the backlog holds only proven bugs in "## Aktiv kö". A fixed or unproven row: ${RETIRE_HINT}. An owner question goes to docs/decisions/README.md § Öppna frågor till ägaren`
+        : `heading "${trimmed}" is not allowed: the backlog has only its title and "## Aktiv kö" (2026-12-12)`,
+    );
+  }
+
   const aktivIdx = lines.findIndex((line) => REQUIRED_SECTIONS[0].pattern.test(line.trim()));
+  const activeEnd = aktivIdx === -1 ? -1 : sectionEnd(lines, aktivIdx);
+
+  // En tabellrad med ett SM-ID utanfor "## Aktiv ko" ar ett fel: listan har
+  // inget annat stalle dar ett ID kan sta.
+  lines.forEach((line, index) => {
+    if (aktivIdx !== -1 && index > aktivIdx && index < activeEnd) return;
+    if (!tableCells(line)) return;
+    const id = /\bSM-\d{3}\b/u.exec(line)?.[0];
+    if (id) {
+      failures.push(
+        `table row with ${id} outside "## Aktiv kö": a fixed or unproven row: ${RETIRE_HINT}: ${line.trim()}`,
+      );
+    }
+  });
+
   if (aktivIdx !== -1) {
-    const endRel = lines.slice(aktivIdx + 1).findIndex((l) => /^##\s+/u.test(l.trim()));
-    const end = endRel === -1 ? lines.length : aktivIdx + 1 + endRel;
-    const activeLines = lines.slice(aktivIdx + 1, end);
+    const activeLines = lines.slice(aktivIdx + 1, activeEnd);
     const header = activeLines.map(tableCells).find((cells) => cells?.[0] === "Klar");
     if (
       !header ||
@@ -208,10 +348,11 @@ export function validateBacklog(body, { retiredIds = RETIRED_ID_LEDGER } = {}) {
       const [klar, status, , fynd, evidence] = cells;
       const label = fynd || t;
 
-      // 1. Inga avbockade rader i Aktiv ko - fixat ska FLYTTAS till arkivet.
+      // 1. Inga avbockade rader i Aktiv ko - fix-PR:en tar bort raden och
+      //    pensionerar ID:t (det finns inget arkiv sedan 2026-12-12).
       if (klar === "[x]") {
         failures.push(
-          `closed row "[x]" left in Aktiv kö (move it to ## Arkiv in the fix PR; it becomes canonical after merge): ${label}`,
+          `closed row "[x]" left in Aktiv kö (the fix PR must ${RETIRE_HINT}; it takes effect at merge): ${label}`,
         );
         continue;
       }
@@ -220,7 +361,7 @@ export function validateBacklog(body, { retiredIds = RETIRED_ID_LEDGER } = {}) {
       //    pastar att den ar klar (klassisk drift: fix-status men gloomd kryssruta).
       if (/^\[\s*\]$/.test(klar) && RESOLVED_STATUS_RE.test(status)) {
         failures.push(
-          `open row "[ ]" claims resolved status "${status}" — flip to [x] and move to ## Arkiv, or correct the status: ${label}`,
+          `open row "[ ]" claims resolved status "${status}" — if it is fixed, ${RETIRE_HINT}; otherwise correct the status: ${label}`,
         );
       }
 

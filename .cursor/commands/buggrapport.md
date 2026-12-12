@@ -6,30 +6,31 @@ Uppdatera den enda spårade bugglistan, `BUG-SWARM-BACKLOG.md`. Sök först exak
 
 ## Klassificera
 
-- Bekräftad defekt på aktuell `origin/master` → `## Aktiv kö`.
-- Kräver körning/livebevis → `## Behöver repro`, med exakt vad som ska köras.
-- Beteendet är beslutat men ett nytt val behövs → `## Väntar på ägarbeslut`,
-  med beslutsägare och deadline eller trigger.
-- Hardening, testlucka, docs- eller arkitekturskuld → `## Säkerhet, infra och
-  teknisk skuld`.
-- PR-introducerat fynd → fixa i PR:n, ingen backloggrad.
+Listan har ett avsnitt, `## Aktiv kö`, och tar bara fel som är visade i
+nuvarande kod med fil och rad (ägarbeslut 2026-12-12).
 
-Aldrig i Aktiv kö: körningsbrus (nätverksblipp, CORS/CORB, Fast Refresh,
-report-only-CSP), "känns trasigt" utan falsifierbar premiss och ankare,
-önskemål, ett obekräftat Observatörsfynd från `/logg-internet` eller en dublett
-av samma rotorsak (uppdatera befintlig rad).
+- Visad defekt i aktuell kod → `## Aktiv kö`.
+- PR-introducerat fynd → fixa i PR:n, ingen rad.
+- Allt annat får ingen rad: fynd som kräver körning eller livebevis innan de är
+  visade, ägarfrågor, önskemål, mätuppgifter, testluckor och skuld utan känt
+  fel. Säg det i svaret i stället.
+
+Aldrig i listan: körningsbrus (nätverksblipp, CORS/CORB, Fast Refresh,
+report-only-CSP), "känns trasigt" utan falsifierbar premiss och ankare, ett
+obekräftat Observatörsfynd från `/logg-internet` eller en dublett av samma
+rotorsak (uppdatera befintlig rad).
 
 ## Bevis och ID
 
-En aktiv rad kräver bevis från kod på aktuell `origin/master` (utan
-branchbyte: `git show origin/master:<sökväg>`, `git grep <symbol> origin/master`)
-eller konkret produktionsbevis. En draft, ett lokalt fynd-ID eller en agents
-slutsats är inte masterbevis. Evidenscellen anger repo-sökväg/symbol och vad
-koden visar, en mergad PR eller en konkret prod-repro — aldrig `M#`-taggar.
+En rad kräver bevis från kod på aktuell `origin/preview` eller `origin/master`
+(utan branchbyte: `git show origin/preview:<sökväg>`,
+`git grep <symbol> origin/preview`) med fil och rad. En draft, ett lokalt
+fynd-ID eller en agents slutsats är inte bevis. Evidenscellen anger sökväg:rad,
+vad koden visar och gren plus commit — aldrig `M#`-taggar.
 
 Varje rad har ett `SM-###`. Ta det deklarerade nästa numret, uppdatera räknaren
-i samma diff och återanvänd aldrig ett arkiverat eller pensionerat nummer
-(kontrollera även `docs/plans/avklarat/bug-swarm/README.md`).
+i samma diff och återanvänd aldrig ett pensionerat nummer (`RETIRED_ID_LEDGER`
+i `scripts/dev/check-bug-backlog.mjs`).
 
 ## Format
 
@@ -43,13 +44,14 @@ i samma diff och återanvänd aldrig ett arkiverat eller pensionerat nummer
 `P1` kärnflöde utan workaround; `P2` reell bugg med workaround; `P3`
 kosmetiskt/edge. Tom, hypotetisk eller enbart `M#`-baserad evidens är förbjuden.
 
-## Fix och arkiv
+## Fix
 
-PR:en som fixar en aktiv rad flyttar den till `## Arkiv` med PR-länk och ändrad
-kodväg; arkivflytten blir canonical först när PR:n mergas, och en stängd omergad
-PR återställer raden. Längre repro får sparas som
+PR:en som fixar en rad tar bort den, lägger ID:t sist i `RETIRED_ID_LEDGER` och
+uppdaterar `retiredBugIdsSha256` i `scripts/workflow/check-contract.mjs`.
+Borttagningen gäller först när PR:n mergas; en stängd omergad PR lämnar raden.
+Längre repro får sparas som
 `.cursor/bugs/YYYY-MM-DD_HHMM_SM-###_<kort-slug>.md`, men raden bär alltid
 beviset.
 
-Kör `npm run check:bug-backlog`. Rapportera sektion, ID, prio, masterbevis och
-om en dublett uppdaterades. Ändringen persisteras via `pr-workflow`.
+Kör `npm run check:bug-backlog` och `npm run canvas:build`. Rapportera ID, prio,
+bevis och om en dublett uppdaterades. Ändringen persisteras via `pr-workflow`.
