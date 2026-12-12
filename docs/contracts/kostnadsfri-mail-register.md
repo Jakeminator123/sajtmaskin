@@ -80,6 +80,14 @@ Testerna jämför samma kontrollsumma; ändra fixturen bara i båda repona samti
 | Okänd etikett eller tom sträng | Registreringen stoppas (etiketten finns inte i registret) | `original` | Guiden |
 | `Lagerbolag` i etikett eller verksamhet | Väljs bort, planeras aldrig | Inget förslag | Guiden |
 
+Utanför kontraktet: Sajtmaskins fotomallar (kafé, barberare, vildmark) väljs
+före branschtemat ur verksamhetstexten och letar inte efter lagerbolag. En känd
+etikett kan därför ge en fotomall hos Sajtmaskin medan JakobScrape märker
+kampanjen med branschtemat (till exempel `cafe` mot `mat`); fixturen undviker
+de fallen. En rad som redan finns behåller sin sparade bransch också när ett
+nytt mejl skickar en annan etikett. JakobScrape har ingen CI: dess test körs
+med `npm test` för hand.
+
 `GET /api/kostnadsfri` returnerar `pages[].quickBuilder` per företag.
 Fältet kan saknas hos en äldre API-version. Värdet `null` betyder att
 bygguppgifterna saknas eller att projektets bindning inte kan verifieras.
