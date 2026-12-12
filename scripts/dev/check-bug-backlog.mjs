@@ -8,21 +8,23 @@ const FILE = "BUG-SWARM-BACKLOG.md";
  *  ocksa den sektion canvas-generatorn och den har checken laser som oppen risk. */
 const REQUIRED_SECTIONS = Object.freeze([{ label: "Aktiv kö", pattern: /^##\s+Aktiv\s+k/iu }]);
 
-/** Sektioner som togs bort 2026-12-12 och inte far komma tillbaka. Ett fixat
- *  fel tas bort och pensioneras; repro, agarfragor och skuld hor inte till
- *  bugglistan (agarfragor star i docs/decisions/README.md § Oppna fragor). */
+const TITLE = "# Bug-backlog (konsoliderad)";
+
+/** Vitlista: filen far ha sin titel och `## Aktiv kö`, inga andra rubriker pa
+ *  nagon niva (2026-12-12). Ett fixat fel tas bort och pensioneras; repro,
+ *  agarfragor och skuld hor inte till bugglistan (agarfragor star i
+ *  docs/decisions/README.md § Oppna fragor till agaren). */
+const HEADING_RE = /^(#{1,6})\s+(.+?)\s*#*\s*$/u;
+const ALLOWED_HEADING_RE = /^##\s+Aktiv\s+k(ö|o)$/iu;
+
+/** Avsnitt som togs bort 2026-12-12. Rubriktexten provas oavsett niva och
+ *  andelse, sa `### Arkiv` och `## Arkivet` far samma tydliga besked. */
 const REMOVED_SECTIONS = Object.freeze([
-  {
-    label: "Releaseblockerare bakom avstängd flagga",
-    pattern: /^##\s+Releaseblockerare\b/iu,
-  },
-  { label: "Behöver repro", pattern: /^##\s+Beh(ö|o)ver\s+repro\b/iu },
-  { label: "Väntar på ägarbeslut", pattern: /^##\s+V(ä|a)ntar\s+p(å|a)\s+(ä|a)garbeslut\b/iu },
-  {
-    label: "Säkerhet, infra och teknisk skuld",
-    pattern: /^##\s+S(ä|a)kerhet,\s+infra\s+och\s+teknisk\s+skuld\b/iu,
-  },
-  { label: "Arkiv", pattern: /^##\s+Arkiv\b/iu },
+  { label: "Releaseblockerare bakom avstängd flagga", pattern: /^releaseblockerare/iu },
+  { label: "Behöver repro", pattern: /^beh(ö|o)ver\s+repro/iu },
+  { label: "Väntar på ägarbeslut", pattern: /^v(ä|a)ntar\s+p(å|a)(\s|$)/iu },
+  { label: "Säkerhet, infra och teknisk skuld", pattern: /^s(ä|a)kerhet\b/iu },
+  { label: "Arkiv", pattern: /^arkiv/iu },
 ]);
 
 const RETIRE_HINT =
@@ -217,33 +219,21 @@ const RETIRED_ID_LEDGER = Object.freeze([
 ]);
 
 /**
- * Kolumnen som DEFINIERAR ett stabilt ID i respektive kanonisk tabell.
- * Avsiktligt ingar inte "Pagaende PR-spar" eller forklarande brodtext: dar
- * forekommer endast referenser till rader som ags av nagon av tabellerna nedan.
- * Bara "Aktiv ko" finns sedan 2026-12-12; de ovriga nekas av REMOVED_SECTIONS.
- * De stannar kvar har sa att en aterinford sektion dessutom raknas vid
- * kontrollen av dubbletter och pensionerade ID.
+ * Kolumnen som DEFINIERAR ett stabilt ID. Sedan 2026-12-12 finns bara
+ * "Aktiv ko"; en tabellrad med ett ID nagon annanstans ar ett fel i sig
+ * (se validateBacklog), sa ingen annan tabell kan aga ett ID.
  */
 const CANONICAL_ID_SECTIONS = Object.freeze([
   { label: "Aktiv kö", pattern: /^##\s+Aktiv\s+k/iu, column: 3 },
-  {
-    label: "Releaseblockerare bakom avstängd flagga",
-    pattern: /^##\s+Releaseblockerare\s+bakom\s+avst(ä|a)ngd\s+flagga\b/iu,
-    column: 0,
-  },
-  { label: "Behöver repro", pattern: /^##\s+Beh(ö|o)ver\s+repro\b/iu, column: 0 },
-  {
-    label: "Väntar på ägarbeslut",
-    pattern: /^##\s+V(ä|a)ntar\s+p(å|a)\s+(ä|a)garbeslut\b/iu,
-    column: 1,
-  },
-  {
-    label: "Säkerhet, infra och teknisk skuld",
-    pattern: /^##\s+S(ä|a)kerhet,\s+infra\s+och\s+teknisk\s+skuld\b/iu,
-    column: 1,
-  },
-  { label: "Arkiv", pattern: /^##\s+Arkiv\b/iu, column: 1 },
 ]);
+
+/** Ett avsnitt slutar vid nasta rubrik, oavsett niva. */
+const ANY_HEADING_RE = /^#{1,6}\s+/u;
+
+function sectionEnd(lines, heading) {
+  const endRel = lines.slice(heading + 1).findIndex((line) => ANY_HEADING_RE.test(line.trim()));
+  return endRel === -1 ? lines.length : heading + 1 + endRel;
+}
 
 function tableCells(line) {
   const trimmed = line.trim();
@@ -261,8 +251,7 @@ function canonicalIssueIds(lines) {
     for (let heading = 0; heading < lines.length; heading += 1) {
       if (!section.pattern.test(lines[heading].trim())) continue;
 
-      const endRel = lines.slice(heading + 1).findIndex((line) => /^##\s+/u.test(line.trim()));
-      const end = endRel === -1 ? lines.length : heading + 1 + endRel;
+      const end = sectionEnd(lines, heading);
       for (let lineIndex = heading + 1; lineIndex < end; lineIndex += 1) {
         const cells = tableCells(lines[lineIndex]);
         const ownerCell = cells?.[section.column];
@@ -288,7 +277,7 @@ export function validateBacklog(body, { retiredIds = RETIRED_ID_LEDGER } = {}) {
   const lines = body.split(/\r?\n/);
   const failures = [];
 
-  const headings = lines.filter((line) => line.trim() === "# Bug-backlog (konsoliderad)");
+  const headings = lines.filter((line) => line.trim() === TITLE);
   if (headings.length !== 1) {
     failures.push(`expected exactly one consolidated backlog heading, found ${headings.length}`);
   }
@@ -306,19 +295,38 @@ export function validateBacklog(body, { retiredIds = RETIRED_ID_LEDGER } = {}) {
     }
   }
 
-  for (const { label, pattern } of REMOVED_SECTIONS) {
-    if (lines.some((line) => pattern.test(line.trim()))) {
-      failures.push(
-        `section "## ${label}" was removed 2026-12-12 and may not come back: the backlog holds only proven bugs in "## Aktiv kö". A fixed or unproven row: ${RETIRE_HINT}. An owner question goes to docs/decisions/README.md § Öppna frågor till ägaren`,
-      );
-    }
+  // Vitlista over rubriker: titeln och "## Aktiv ko", inget annat pa nagon niva.
+  for (const line of lines) {
+    const trimmed = line.trim();
+    const heading = HEADING_RE.exec(trimmed);
+    if (!heading || trimmed === TITLE || ALLOWED_HEADING_RE.test(trimmed)) continue;
+    if (STALE_MARKERS.some((marker) => marker.test(trimmed))) continue; // redan rapporterad
+    const removed = REMOVED_SECTIONS.find(({ pattern }) => pattern.test(heading[2]));
+    failures.push(
+      removed
+        ? `heading "${trimmed}" brings back the section "${removed.label}", removed 2026-12-12: the backlog holds only proven bugs in "## Aktiv kö". A fixed or unproven row: ${RETIRE_HINT}. An owner question goes to docs/decisions/README.md § Öppna frågor till ägaren`
+        : `heading "${trimmed}" is not allowed: the backlog has only its title and "## Aktiv kö" (2026-12-12)`,
+    );
   }
 
   const aktivIdx = lines.findIndex((line) => REQUIRED_SECTIONS[0].pattern.test(line.trim()));
+  const activeEnd = aktivIdx === -1 ? -1 : sectionEnd(lines, aktivIdx);
+
+  // En tabellrad med ett SM-ID utanfor "## Aktiv ko" ar ett fel: listan har
+  // inget annat stalle dar ett ID kan sta.
+  lines.forEach((line, index) => {
+    if (aktivIdx !== -1 && index > aktivIdx && index < activeEnd) return;
+    if (!tableCells(line)) return;
+    const id = /\bSM-\d{3}\b/u.exec(line)?.[0];
+    if (id) {
+      failures.push(
+        `table row with ${id} outside "## Aktiv kö": a fixed or unproven row: ${RETIRE_HINT}: ${line.trim()}`,
+      );
+    }
+  });
+
   if (aktivIdx !== -1) {
-    const endRel = lines.slice(aktivIdx + 1).findIndex((l) => /^##\s+/u.test(l.trim()));
-    const end = endRel === -1 ? lines.length : aktivIdx + 1 + endRel;
-    const activeLines = lines.slice(aktivIdx + 1, end);
+    const activeLines = lines.slice(aktivIdx + 1, activeEnd);
     const header = activeLines.map(tableCells).find((cells) => cells?.[0] === "Klar");
     if (
       !header ||

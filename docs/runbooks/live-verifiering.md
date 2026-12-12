@@ -54,7 +54,7 @@ uppföljning 2 är antingen quick edit eller annan liten innehållsändring.
 | Eval-syntax | `npm run eval -- --prompts=arcade-with-klarna --dump-files` endast när nycklar, nät och kostnad är godkända. Ett gammalt evalfynd är inte en aktiv buggrad. |
 | OpenClaw skills | Inspektera gatewayns faktiska `tools`, inte dashboardens installerat-antal. |
 | `T3` före första version | Kräver schemaändring och efterföljande prodvalidering; kan inte avgöras i en browsersession. |
-| `T9b` frånkoppling | Samla bevis när en generation faktiskt dör; resume/worker är ett ägarbeslut. |
+| `T9b` frånkoppling | Avgjort av beslutsraden 2026-12-07 «bygget går klart när kunden lämnar (H24)» i [registret](../decisions/README.md): ett bygge med order-id körs klart på servern. Samla bevis bara om en generation ändå dör. |
 | `T11` Log Drain | Ägaren kör den separata, loop-säkra drain-runbooken. Skapa aldrig en drain som del av verifieringen. |
 
 ## 4. Resultatdisciplin

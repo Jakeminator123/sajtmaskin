@@ -78,9 +78,55 @@ describe("check-bug-backlog", () => {
       backlog([OK_ROW], { trailing: [`## ${label}`, "", header, ""] }),
     );
     expect(failures).toHaveLength(1);
-    expect(failures[0]).toContain(`section "## ${label}" was removed 2026-12-12`);
+    expect(failures[0]).toContain(`brings back the section "${label}", removed 2026-12-12`);
     expect(failures[0]).toContain("RETIRED_ID_LEDGER");
     expect(failures[0]).toContain("Öppna frågor till ägaren");
+  });
+
+  // Granskarens fyra exempel (2026-12-12): ingen av dem fick passera, och ett
+  // pensionerat ID i tabellen under dem fick inte heller passera.
+  it.each([
+    ["### Arkiv", "Arkiv"],
+    ["## Arkivet", "Arkiv"],
+    ["## Väntar på beslut", "Väntar på ägarbeslut"],
+    ["# Arkiv", "Arkiv"],
+  ])("rejects the heading %s, also with a retired id in its table", (heading, label) => {
+    const failures = validateBacklogStrict(
+      backlog([OK_ROW], {
+        trailing: [heading, "", "| Klar | Rad |", "| --- | --- |", "| [x] | `SM-002` Fixad. |", ""],
+        nextId: "SM-003",
+      }),
+      { retiredIds: ["SM-002"] },
+    );
+    expect(failures).toHaveLength(2);
+    expect(failures[0]).toContain(`heading "${heading}" brings back the section "${label}"`);
+    expect(failures[1]).toContain('table row with SM-002 outside "## Aktiv kö"');
+  });
+
+  it("rejects any other heading, whatever its level", () => {
+    const failures = validateBacklog(backlog([OK_ROW], { trailing: ["### Anteckningar", ""] }));
+    expect(failures).toEqual([
+      'heading "### Anteckningar" is not allowed: the backlog has only its title and "## Aktiv kö" (2026-12-12)',
+    ]);
+  });
+
+  it("rejects a table row with an id outside Aktiv kö, even without a heading of its own", () => {
+    const body = backlog([OK_ROW]).replace(
+      "## Aktiv kö",
+      "| Rad | Not |\n| --- | --- |\n| `SM-001` | Står ovanför kön. |\n\n## Aktiv kö",
+    );
+    const failures = validateBacklog(body);
+    expect(failures).toHaveLength(1);
+    expect(failures[0]).toContain('table row with SM-001 outside "## Aktiv kö"');
+  });
+
+  it("rejects a queue row whose id is in the retired ledger", () => {
+    const failures = validateBacklogStrict(backlog([OK_ROW], { nextId: "SM-002" }), {
+      retiredIds: ["SM-001"],
+    });
+    expect(failures).toEqual([
+      "retired row id SM-001 may never be reused in a canonical backlog row",
+    ]);
   });
 
   it("rejects a backlog without the Aktiv kö section", () => {
