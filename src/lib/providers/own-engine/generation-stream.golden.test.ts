@@ -2002,8 +2002,9 @@ describe("createOwnEngineGenerationStream (golden SSE)", () => {
         }),
       }));
       expect(commitCredits).toHaveBeenCalledOnce();
+      // N2 on #2230: the customer's stop is charged and closes the order.
       expect(commitCredits).toHaveBeenCalledWith(
-        { chatId, versionId: "ver_golden_1", campaignGenerationEligible: false },
+        { chatId, versionId: "ver_golden_1", campaignGenerationEligible: false, recoveredAfterStreamAbort: true },
         { onSettlementNotice: expect.any(Function) },
       );
     });
@@ -2193,6 +2194,7 @@ describe("createOwnEngineGenerationStream (golden SSE)", () => {
         chatId: "chat_marker_failure",
         versionId: "ver_golden_1",
         campaignGenerationEligible: false,
+        recoveredAfterStreamAbort: true,
       },
       { onSettlementNotice: expect.any(Function) },
     );
@@ -2279,9 +2281,11 @@ describe("createOwnEngineGenerationStream (golden SSE)", () => {
       expect.objectContaining({ recoveredAfterStreamAbort: true }),
     );
     // The SDK's `abort` part follows our own abort signal (a customer stop or
-    // a client that left), so the recovered version is charged as before.
+    // a client that left), so the recovered version is charged as before and
+    // its order is closed (N2 on #2230).
     expect(commitCredits).toHaveBeenCalledWith(
-      { chatId: "chat_provider_abort", versionId: "ver_golden_1", campaignGenerationEligible: false },
+      { chatId: "chat_provider_abort", versionId: "ver_golden_1", campaignGenerationEligible: false,
+        recoveredAfterStreamAbort: true },
       { onSettlementNotice: expect.any(Function) },
     );
 
@@ -2334,7 +2338,8 @@ describe("createOwnEngineGenerationStream (golden SSE)", () => {
       chatId,
       versionId: "ver_golden_1",
       campaignGenerationEligible: false,
-      ...(waived && { interruptedByOurFault: true }),
+      // N2 on #2230: a stop that was not our fault closes the order.
+      ...(waived ? { interruptedByOurFault: true } : { recoveredAfterStreamAbort: true }),
     });
     // The waiver's log line hangs on the charge's answer, so only a target
     // our fault cut carries the hook.
@@ -2496,6 +2501,7 @@ describe("createOwnEngineGenerationStream (golden SSE)", () => {
         chatId,
         versionId: "ver_stale_promoted",
         campaignGenerationEligible: false,
+        recoveredAfterStreamAbort: true,
       });
       expect(runOwnEngineStreamPostFinalize).not.toHaveBeenCalled();
       const logged = vi

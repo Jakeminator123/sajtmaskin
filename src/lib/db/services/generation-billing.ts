@@ -42,8 +42,9 @@ import {
 } from "@/lib/kostnadsfri/quick-builder-campaign";
 import { settleQuickBuilderCampaignSlot, shouldWriteQuickBuilderCampaignMarker } from "./kostnadsfri-campaign";
 import {
-  QUALITY_GATE_APPROVED_AT_FIELD,
   QUALITY_GATE_ORDER_FIELD,
+  QUALITY_GATE_ORDER_FIELDS,
+  QUALITY_GATE_RECOVERED_AT_FIELD,
   readQualityGateOrder,
 } from "./quality-gate-order";
 import { isTestUser } from "./users";
@@ -191,6 +192,16 @@ export type GenerationBillingTarget = {
    * A conflict on an existing marker never adds it.
    */
   interruptedByOurFault?: boolean;
+  /**
+   * F07 (N2 on #2230): the stream saved this version as a partial after a
+   * stop that was not our fault (Avbryt, a client that left, a cut answer, an
+   * unknown error) and failed it. Such a build is charged as before
+   * (ägarbeslut 2026-12-12), so the order is closed as `recovered`
+   * (quality-gate-order.ts): by the insert, and by a conflict on a marker
+   * whose order is still open (a repair in place of a version with a marker).
+   * Ignored with {@link interruptedByOurFault}, whose waiver decides instead.
+   */
+  recoveredAfterStreamAbort?: boolean;
   /**
    * Set only by a verification owner whose run failed the version for good,
    * with the reason: the post-finalize chain under its lease
@@ -359,7 +370,7 @@ function carryQualityGateFields(priceBreakdown: unknown): Record<string, unknown
   const record = readPriceBreakdownRecord(priceBreakdown);
   if (!record) return {};
   const fields = [
-    ...(readQualityGateOrder(record) ? [QUALITY_GATE_ORDER_FIELD, QUALITY_GATE_APPROVED_AT_FIELD] : []),
+    ...(readQualityGateOrder(record) ? QUALITY_GATE_ORDER_FIELDS : []),
     ...(readQualityGateStop(record) ? QUALITY_GATE_STOP_FIELDS : []),
   ];
   return Object.fromEntries(fields.filter((field) => record[field] !== undefined).map((field) => [field, record[field]]));
@@ -444,7 +455,11 @@ export async function establishGenerationBilling(
   // (quality-gate-order.ts). Insert-only like the waiver: a conflict (retry,
   // a repair in place) never reopens an approved or stopped order.
   const qualityGateOrderOpen = !campaignEntitlementId && !streamInterruptionWaived && !input.usageStartsAtNow;
+  // F07 (N2 on #2230): a stream stop that was not our fault closes the order
+  // at the source, so no later verdict on any route gives the charge back.
+  const recoveredByCustomerStop = input.recoveredAfterStreamAbort === true && input.interruptedByOurFault !== true;
   const now = new Date();
+  const recoveredAt = now.toISOString();
 
   const writeMarker = (writer: Pick<typeof db, "insert">) => writer
     .insert(generationBillings)
@@ -471,12 +486,26 @@ export async function establishGenerationBilling(
         price_breakdown: { [QUICK_BUILDER_OUR_FAULT_FIELD]: true },
       }),
       ...(qualityGateOrderOpen && {
-        price_breakdown: { [QUALITY_GATE_ORDER_FIELD]: "open" },
+        price_breakdown: recoveredByCustomerStop
+          ? { [QUALITY_GATE_ORDER_FIELD]: "recovered", [QUALITY_GATE_RECOVERED_AT_FIELD]: recoveredAt }
+          : { [QUALITY_GATE_ORDER_FIELD]: "open" },
       }),
     })
     .onConflictDoUpdate({
       target: generationBillings.version_id,
       set: {
+        // N2: only an order still open is closed; any other marker (approved,
+        // stopped, edited, campaign, waived, keyless) keeps its breakdown.
+        ...(recoveredByCustomerStop && {
+          price_breakdown: sql`CASE
+            WHEN ${generationBillings.price_breakdown} ->> ${sql.raw(`'${QUALITY_GATE_ORDER_FIELD}'`)} = 'open'
+            THEN ${generationBillings.price_breakdown} || jsonb_build_object(
+              ${sql.raw(`'${QUALITY_GATE_ORDER_FIELD}'`)}, 'recovered',
+              ${sql.raw(`'${QUALITY_GATE_RECOVERED_AT_FIELD}'`)}, ${recoveredAt}::text
+            )
+            ELSE ${generationBillings.price_breakdown}
+          END`,
+        }),
         chat_id: input.chatId,
         user_id: sql`COALESCE(${generationBillings.user_id}, ${input.userId ?? null})`,
         status: "pending",
@@ -1472,6 +1501,39 @@ async function settleGenerationBillingOnce(
       }),
     });
     const { desiredCredits, freeGenerationApplied, campaignFreeApplied } = decision;
+    // F07 (N5 on #2230): without a resolvable account (the chat's project has
+    // no user, and the caller named none) a refund or a free version given back
+    // has no one to go to. Writing the lower charge anyway would drop it from
+    // the marker without paying it back, so the marker is left as it is: a
+    // recorded stop stays `pending` for the catch-up at the account's next
+    // build start (`settlePendingQualityGateStops`, which names the account)
+    // or the admin reconciliation.
+    if (
+      !owner &&
+      !ownerIsTest &&
+      !quick &&
+      (locked.credits_charged > desiredCredits || (locked.free_generation_applied && !freeGenerationApplied))
+    ) {
+      console.error("[generation-billing] No account for a settlement that gives back; marker left for the catch-up:", {
+        versionId: input.versionId,
+        chatId: input.chatId,
+        creditsCharged: locked.credits_charged,
+        desiredCredits,
+        qualityGateStop,
+      });
+      return {
+        status: locked.status,
+        creditsCharged: locked.credits_charged,
+        creditsAddedThisRun: 0,
+        creditsRefundedThisRun: 0,
+        creditsWrittenOff: priorWrittenOffCredits,
+        balanceAfter: null,
+        providerCostMicroUsd: locked.provider_cost_microusd,
+        unpricedModels: [],
+        freeGenerationApplied: locked.free_generation_applied,
+        campaignFreeApplied: locked.campaign_free_applied,
+      };
+    }
     if (decision.shouldClaimCampaignFree && campaignEntitlement) {
       await tx
         .update(kostnadsfriCampaignEntitlements)
@@ -1785,6 +1847,71 @@ export async function settleGenerationBillingAfterVerification(
   }
   if (marker.campaignEntitlementId || marker.campaignPhase) return;
   if (qualityGateVerdict) await settleGenerationBilling({ ...target, qualityGateVerdict });
+}
+
+/**
+ * F07: records a verdict on the version's marker with the settlement's
+ * retries, for a caller that settles later itself (finalize's commit records
+ * it before the usage is attached, so a failed attachment still leaves the
+ * stop for the next settlement or the catch-up). True when this call stopped
+ * the order. Never throws: a refusal is false, and a failure of every attempt
+ * is logged and false.
+ */
+export async function recordQualityGateStopWithRetries(input: {
+  chatId: string;
+  versionId: string;
+  verdict: QualityGateStopVerdict;
+}): Promise<boolean> {
+  try {
+    return await withQualityGateStopRetries(() => recordQualityGateStop(input));
+  } catch (error) {
+    console.error("[generation-billing] Quality-gate stop could not be recorded:", {
+      versionId: input.versionId,
+      verdict: input.verdict,
+      error: error instanceof Error ? error.message : String(error),
+    });
+    return false;
+  }
+}
+
+/**
+ * F07: a path outside the verification chain failed the version for good and
+ * knows why: the watchdog, the repair route, a deploy repair, the repair
+ * route's re-verification, or a chain that crashed. Records the verdict on
+ * the order's marker and settles it, the two steps the chain takes
+ * ({@link settleGenerationBilling}), so an order without a delivered version
+ * costs 0 and gives back its free version, exactly once. Only an open order
+ * is stopped ({@link recordQualityGateStop}): an approved, edited or already
+ * stopped order, and a version without a marker, are left as they are.
+ * Campaign markers (quick and classic) are not touched: these paths have no
+ * campaign verdict to give, so their slots follow their own rules. Never
+ * throws: a failure is logged, and a recorded stop is settled by the next
+ * settlement or the catch-up at the account's next build start.
+ */
+export async function settleFailedOrder(input: {
+  chatId: string;
+  versionId: string;
+  userId?: string | null;
+  verdict: QualityGateStopVerdict;
+  /** Which path failed the version, for the log line. */
+  source: string;
+}): Promise<void> {
+  try {
+    await settleGenerationBillingAfterVerification({
+      chatId: input.chatId,
+      versionId: input.versionId,
+      userId: input.userId ?? null,
+      qualityGateVerdict: input.verdict,
+      ordinaryOnly: true,
+    });
+  } catch (error) {
+    console.error("[generation-billing] Failed order could not be settled:", {
+      versionId: input.versionId,
+      source: input.source,
+      verdict: input.verdict,
+      error: error instanceof Error ? error.message : String(error),
+    });
+  }
 }
 
 /** How many of an account's unsettled stops one build start settles at most (D04, F5a). */
