@@ -217,6 +217,29 @@ describe("the draft's sections as the start page's floor", () => {
     expect(Object.keys(PHOTO_OFFER_PART).sort()).toEqual(["barber", "cafe", "wilderness"]);
     expect(draftPlanParts(cafe)).toEqual(["start", "utbud"]);
   });
+
+  // Dokument 05 §3C (2026-12-12): no count, but no important section lost. Without
+  // a choice the plan's locked parts stand, as in every accepted choice.
+  it("gives a list without a choice the plan's locked parts, start and contact, for every draft", () => {
+    const locked = buildAlinaPlan(alinaPlanSiteFor(cafe)).filter((part) => part.locked).map((part) => part.id);
+    expect(locked).toEqual(["start", "kontakt"]);
+    for (const template of ["cafe", "barber", "wilderness"] as const) {
+      const photo = { ...cafe, template } as typeof cafe;
+      const floor = startPageFloor(photo, [], []);
+      expect(floor.sections.map((section) => [section.source, section.part]), template)
+        .toEqual([["draft", "start"], ["draft", PHOTO_OFFER_PART[template]], ["part", "kontakt"]]);
+      expect(floor.sections.at(-1), template).toMatchObject({ label: "Kontakt", hint: alinaPlanPartHint("kontakt"), always: true });
+      expect([floor.removed, floor.unchosen], template).toEqual([[], []]);
+      // The default choice holds the same parts: no choice loses nothing the cube's own plan gives.
+      expect(startPageFloor(photo, [], alinaPlanDefaults(alinaPlanSiteFor(photo))).sections.map((section) => section.part), template)
+        .toEqual(expect.arrayContaining(floor.sections.map((section) => section.part)));
+    }
+    for (const site of everyThemedDraft()) {
+      const parts = startPageFloor(site, [], []).sections.map((section) => section.part);
+      expect(parts.filter((part) => part === "start"), nameOf(site)).toHaveLength(1);
+      expect(parts.filter((part) => part === "kontakt"), nameOf(site)).toHaveLength(1);
+    }
+  });
 });
 
 describe("the table draft section ↔ part, for every theme", () => {

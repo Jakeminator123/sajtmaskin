@@ -235,23 +235,34 @@ export const DRAFT_FLOOR_RULE =
   "- SECTIONS: the draft gives the start page's sections and their order, and the parts the company chose add to them; only a part the company took out on the cube removes the draft's section for it. Build every section listed under «The start page's sections», in that order, whatever the style. A section from the draft keeps the draft's heading, quoted first on its line, word for word; the name of a part on the cube is not a heading.";
 
 /**
- * SKISSGOLV: depth as a measurable floor, for every campaign first build. The
- * rule against invented facts above stands unchanged; depth comes from
- * structure and function. A new section is one that is neither the draft's nor
- * a chosen part (samordnarens beslut 2026-12-10, SKISSGOLV2 T2): a thin draft
- * plus the cube's parts once counted as «beyond the draft» and got nothing new.
+ * A quality floor per section, not a count of sections (samordnarens beslut
+ * 2026-12-12 efter granskningen av #2207): each section that stands is a real
+ * section, so a short list, such as a photo draft without choices, is never thin.
+ */
+export const SECTION_STRUCTURE_RULE =
+  "- Each section that stands on the page is a real section: a heading, a short introduction and a component of its own with real structure, as its line names. One or two sentences is never a section.";
+
+/**
+ * Depth without a count (dokument 05 §3C, granskarbeslut 2026-12-12 på Jakobs
+ * uttryckliga delegation, antaget av Jakob samma dag): the company's confirmed
+ * sections and functions decide the first build's size. The draft's direction
+ * stays, each section gets the content and component its line names, every
+ * ordered function works and the depth is proportionate. The build is still
+ * more worked out than the draft, never a copy of it. The universal counts it
+ * replaces (seven sections, two new ones, two interactive components, 400
+ * words) were the coordinator's reading of «deeper than the sketch». The rule
+ * against invented facts above stands unchanged.
  */
 export const FIRST_BUILD_DEPTH_RULES = [
-  "- DEPTH is measured, because the draft is only a sketch: every section gets a heading, a short introduction and a component of its own with real structure, such as cards that open to show what is included, a numbered step-by-step process, a checklist, a form with choices and validation, tabs or an accordion. One or two sentences is never a section.",
-  "- Add at least two new sections that are neither one of the draft's sections nor a part the company chose, and more when needed so that the start page has at least seven sections, the hero included. A new section must work without company facts: a guide for the visitor, a form with real validation, a gallery of the draft's own photographs where it has them. A section that would mostly be placeholders the company fills in is not a valid new section.",
-  "- Build at least two interactive components besides the contact form (tabs, accordion, filter, stepper, image viewer or similar). The start page carries at least 400 words of visible text.",
+  "- DEPTH follows the company's confirmed choices, not a count: keep the draft's direction, and build each section below with relevant content and the component its line names, so the site is clearly more worked out than the draft and never a copy of it.",
+  SECTION_STRUCTURE_RULE,
+  "- Every function the company ordered, as its section's line names it, must work. Keep the depth proportionate to the business and its choices: no padding sections or filler text, and a larger site only when the choices or the business motivate it.",
   "- The depth comes from structure and function, never from invented facts: where a fact is missing, show a clearly marked placeholder the company fills in, or write what is true without company facts (how an order goes, what the customer should have ready).",
 ].join("\n");
 
-/** New sections the start page gets at least: neither the draft's nor a chosen part (SKISSGOLV2 T2). */
-export const NEW_SECTIONS_MIN = 2;
-/** Sections on the start page at least, the hero included (SKISSGOLV2 T2). */
-export const START_PAGE_SECTIONS_MIN = 7;
+/** The section list's closing line: a section beyond the list only when it is motivated (§3C). */
+export const EXTRA_SECTION_RULE =
+  "Add a section beyond these only when the company's choices or the business clearly call for it, where it fits before the contact section and working without company facts; never a padding section.";
 
 /** A photo draft's photograph as the build gets it: the address of its file in the project, and the draft's alt text. */
 export type CampaignDraftPhotoRef = { src: string; alt: string };
@@ -290,16 +301,15 @@ function floorLines(input: CampaignFirstBuildInput, site: QuickSite): string[] {
     const title = heading
       ?? (section.source === "part" ? quoted(section.label ?? section.part ?? "", 60) : section.kind === "hero" ? "Hero" : "Offer");
     const origin = section.source === "part"
-      ? "a part the company chose that the draft lacks"
+      ? section.always ? "a part every site gets that the draft lacks" : "a part the company chose that the draft lacks"
       : `the draft's ${SECTION_NAMES[section.kind ?? "feature"]}${section.label && section.part !== "start" ? `; the part ${quoted(section.label, 60)}` : ""}`;
     const anchor = section.part && section.part !== "start" ? `, id "${section.part}"` : "";
     return `${index + 1}. ${title} (${origin}${anchor}): ${section.hint}`;
   });
-  const more = Math.max(NEW_SECTIONS_MIN, START_PAGE_SECTIONS_MIN - sections.length);
   return [
-    "The draft's sections are the floor: every one of them stands on the start page, in the draft's order, with the draft's heading, built far deeper than in the draft. The parts the company chose add sections where they belong. Each line is one section and what it must hold.",
+    "The draft's sections are the floor: every one of them stands on the start page, in the draft's order, with the draft's heading, built out beyond the draft as its line says. The parts the company chose add sections where they belong. Each line is one section and what it must hold.",
     ...lines,
-    `Then add at least ${more} new sections that are neither the draft's nor a chosen part, each with a component of its own and working without company facts, where they fit before the contact section. The start page then has at least ${sections.length + more} sections, the hero included.`,
+    EXTRA_SECTION_RULE,
     // SKISSGOLV2 T3: an unticked part is never built, not as one of the new sections either.
     ...(unchosen.length > 0
       ? [`The company left these parts of the cube unticked: ${unchosen.map((label) => quoted(label, 60)).join(", ")}. Add no section for them, not as a new section either.`]

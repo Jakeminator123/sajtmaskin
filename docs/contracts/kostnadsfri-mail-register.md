@@ -216,26 +216,37 @@ valdes; underlaget nämner de urkryssade delarna). Kuben visar det som byggs: en
 del som skissen har en sektion för är förvald (`alinaPlanSiteFor`,
 `AlinaStart.planDraftParts`), och att kryssa ur den tar bort sektionen. Valda
 delar som skissen saknar blir egna sektioner där de hör hemma (efter
-erbjudandet, arbetssättet, platsen eller före kontakten). Kopplingen mellan
+erbjudandet, arbetssättet, platsen eller före kontakten). Utan val på kuben,
+eller med ett sparat val som planen inte längre godtar, står planens låsta
+delar ändå, som i varje val: startsidan och kontakt (`startPageFloor`). En
+fotoskiss saknar kontaktsektion och får därför kontakt som egen sektion sist. Kopplingen mellan
 skissens sektion och planens del är en fast tabell per tema och undertyp i kod,
 utan ordlistor och utan textmatchning, och ingen del får två sektioner
 (`src/lib/kostnadsfri/draft-floor.ts`). Varje sektion ur skissen behåller
 skissens rubrik ordagrant, i alla teman och i fotomallarna. Underlaget räknar
 upp kubens delar som kunden lämnat urkryssade, och bygget lägger inte till dem,
-inte heller som nya sektioner. Bygget lägger till minst två nya sektioner som
-varken finns i skissen eller är en vald del, och fler när det behövs för minst
-sju sektioner med öppningen inräknad (samordnarens beslut 2026-12-10). En ny
-sektion fungerar utan företagsfakta; en sektion som mest vore platshållare
-räknas inte. Bygget har minst två interaktiva delar utöver kontaktformuläret,
-och startsidan bär minst 400 ord.
-Varje sektion får rubrik, inledning och en egen komponent med verklig
-uppbyggnad, och varje dels instruktion säger vilken. Djupet kommer från
+inte heller som nya sektioner. Kundens bekräftade delar och funktioner styr
+omfånget, inget antal (dokument 05 §3C, granskarbeslut 2026-12-12 på Jakobs
+uttryckliga delegation, antaget av Jakob samma dag): underlaget kräver inget
+antal sektioner, nya sektioner, interaktiva komponenter eller ord. Skissens
+riktning står kvar, varje sektion får relevant innehåll och den komponent som
+dess instruktion säger, varje beställd funktion ska fungera och djupet är
+proportionerligt mot verksamheten och valen, så att sajten blir tydligt mer
+utarbetad än skissen men ingen kopia av den. Varje sektion som står är en
+riktig sektion: rubrik, kort inledning och en egen komponent med verklig
+uppbyggnad, aldrig en eller två meningar (`SECTION_STRUCTURE_RULE`, ett golv per
+sektion, inget antal). En sektion utöver listan läggs
+bara till när kundens val eller verksamheten motiverar den, och aldrig som
+utfyllnad (`FIRST_BUILD_DEPTH_RULES`, `EXTRA_SECTION_RULE`). Inget provbygge
+kördes för ändringen; om första sajterna blir för tunna syns först i ett bygge
+som ägaren startar. Djupet kommer från
 uppbyggnad och funktion, aldrig från påhittade uppgifter: reglerna mot
 påhittade fakta står kvar ordagrant, och en saknad uppgift blir en tydligt
 märkt platshållare eller text som är sann utan företagsuppgifter. Första
-bygget i kampanjen får en egen filyta, cirka 20 filer med en komponentfil per
+bygget i kampanjen får ett eget mjukt tak på 20 filer med en komponentfil per
 sektion (`CAMPAIGN_FIRST_BUILD_SURFACE_FILES`, `parsedMeta.campaignFirstBuild`
-som bara fasen sätter); alla andra byggen, uppföljningar och reparationer har
+som bara fasen sätter). Taket är inget mål: filerna följer de sektioner och
+funktioner som behövs. Alla andra byggen, uppföljningar och reparationer har
 dagens filyta.
 
 Skissens öppning leder första bygget (FOTO, ägarbeslut och samordnarbeslut
