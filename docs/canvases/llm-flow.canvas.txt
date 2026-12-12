@@ -63,7 +63,7 @@ type CanvasData = {
 const DATA: CanvasData = {
   "meta": {
     "repo": "Jakeminator123/sajtmaskin",
-    "commit": "fd344284a",
+    "commit": "eae691cdf",
     "commitDate": "2026-12-12",
     "sinceDays": 14
   },
@@ -71,8 +71,8 @@ const DATA: CanvasData = {
     "processes": 8,
     "openP0": 0,
     "openP1": 0,
-    "openP2": 6,
-    "openP3": 21,
+    "openP2": 7,
+    "openP3": 20,
     "blocked": 0,
     "shaky": 6,
     "evalExactHitPct": null
@@ -138,13 +138,13 @@ const DATA: CanvasData = {
       "openByPrio": {
         "P0": 0,
         "P1": 0,
-        "P2": 0,
-        "P3": 2,
+        "P2": 1,
+        "P3": 1,
         "other": 0
       },
       "churn": 51,
       "summary": "Modellregister och LLM-kedja: byggprofiler, prompt assist, brief/defaults, phase-routing för planner/fixer/verifier, repair-passgränser, tokenbudgetar, route-timeouts och placehold",
-      "note": "2 oppna backlog-rader (P0:0 P1:0 P2:0 P3:2)"
+      "note": "2 oppna backlog-rader (P0:0 P1:0 P2:1 P3:1)"
     },
     {
       "name": "Scaffolds: titta & justera",
@@ -189,13 +189,13 @@ const DATA: CanvasData = {
       "openByPrio": {
         "P0": 0,
         "P1": 0,
-        "P2": 6,
-        "P3": 21,
+        "P2": 7,
+        "P3": 20,
         "other": 0
       },
       "churn": 33,
       "summary": "Tier-2 VM-preview, F2/F3-livscykel (`engine_versions.lifecycle_stage`), repair/promotion, prompt-dumps och logg/telemetri för buildern. `done` kan bära `previewPending` och `previe",
-      "note": "27 oppna backlog-rader (P0:0 P1:0 P2:6 P3:21)"
+      "note": "27 oppna backlog-rader (P0:0 P1:0 P2:7 P3:20)"
     },
     {
       "name": "Eval",
@@ -220,13 +220,13 @@ const DATA: CanvasData = {
       "name": "Preview och versioner",
       "statusLabel": "Skakigt",
       "tone": "warning",
-      "reason": "27 oppna backlog-rader (P0:0 P1:0 P2:6 P3:21)"
+      "reason": "27 oppna backlog-rader (P0:0 P1:0 P2:7 P3:20)"
     },
     {
       "name": "ai_models",
       "statusLabel": "Skakigt",
       "tone": "warning",
-      "reason": "2 oppna backlog-rader (P0:0 P1:0 P2:0 P3:2)"
+      "reason": "2 oppna backlog-rader (P0:0 P1:0 P2:1 P3:1)"
     },
     {
       "name": "Scaffolds & varianter: skapa, redigera, klona, ta bort",
@@ -248,6 +248,12 @@ const DATA: CanvasData = {
     }
   ],
   "topOpenRisks": [
+    {
+      "prio": "P2",
+      "blocker": false,
+      "kind": "open",
+      "fynd": "`SM-093` En version kan stå kvar i `pending` i upp till sju dagar när serverns återupptagning gång på gång sl…"
+    },
     {
       "prio": "P2",
       "blocker": false,

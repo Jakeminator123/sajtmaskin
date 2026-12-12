@@ -8,6 +8,26 @@ const FILE = "BUG-SWARM-BACKLOG.md";
  *  ocksa den sektion canvas-generatorn och den har checken laser som oppen risk. */
 const REQUIRED_SECTIONS = Object.freeze([{ label: "Aktiv kö", pattern: /^##\s+Aktiv\s+k/iu }]);
 
+/** Sektioner som togs bort 2026-12-12 och inte far komma tillbaka. Ett fixat
+ *  fel tas bort och pensioneras; repro, agarfragor och skuld hor inte till
+ *  bugglistan (agarfragor star i docs/decisions/README.md § Oppna fragor). */
+const REMOVED_SECTIONS = Object.freeze([
+  {
+    label: "Releaseblockerare bakom avstängd flagga",
+    pattern: /^##\s+Releaseblockerare\b/iu,
+  },
+  { label: "Behöver repro", pattern: /^##\s+Beh(ö|o)ver\s+repro\b/iu },
+  { label: "Väntar på ägarbeslut", pattern: /^##\s+V(ä|a)ntar\s+p(å|a)\s+(ä|a)garbeslut\b/iu },
+  {
+    label: "Säkerhet, infra och teknisk skuld",
+    pattern: /^##\s+S(ä|a)kerhet,\s+infra\s+och\s+teknisk\s+skuld\b/iu,
+  },
+  { label: "Arkiv", pattern: /^##\s+Arkiv\b/iu },
+]);
+
+const RETIRE_HINT =
+  "remove the row and append its id to RETIRED_ID_LEDGER in scripts/dev/check-bug-backlog.mjs";
+
 /** Stale raw-backlog-markorer fran tidigare ohanterade ralistor. */
 const STALE_MARKERS = Object.freeze([
   /^# Bug \/ städ-backlog\b/,
@@ -132,7 +152,6 @@ const RETIRED_ID_LEDGER = Object.freeze([
   "SM-090",
   "SM-091",
   "SM-092",
-  "SM-093",
   "SM-094",
   "SM-095",
   "SM-096",
@@ -192,15 +211,18 @@ const RETIRED_ID_LEDGER = Object.freeze([
   "SM-162",
   "SM-163",
   "SM-164",
+  // Samma dag: ett medvetet val i koden, inte ett fel; fragan star i
+  // docs/decisions/README.md § Oppna fragor till agaren.
+  "SM-172",
 ]);
 
 /**
  * Kolumnen som DEFINIERAR ett stabilt ID i respektive kanonisk tabell.
  * Avsiktligt ingar inte "Pagaende PR-spar" eller forklarande brodtext: dar
  * forekommer endast referenser till rader som ags av nagon av tabellerna nedan.
- * Bara "Aktiv ko" finns sedan 2026-12-12. De ovriga stannar kvar sa att en
- * aterinford sektion fortfarande raknas vid kontrollen av dubbletter och
- * pensionerade ID.
+ * Bara "Aktiv ko" finns sedan 2026-12-12; de ovriga nekas av REMOVED_SECTIONS.
+ * De stannar kvar har sa att en aterinford sektion dessutom raknas vid
+ * kontrollen av dubbletter och pensionerade ID.
  */
 const CANONICAL_ID_SECTIONS = Object.freeze([
   { label: "Aktiv kö", pattern: /^##\s+Aktiv\s+k/iu, column: 3 },
@@ -284,6 +306,14 @@ export function validateBacklog(body, { retiredIds = RETIRED_ID_LEDGER } = {}) {
     }
   }
 
+  for (const { label, pattern } of REMOVED_SECTIONS) {
+    if (lines.some((line) => pattern.test(line.trim()))) {
+      failures.push(
+        `section "## ${label}" was removed 2026-12-12 and may not come back: the backlog holds only proven bugs in "## Aktiv kö". A fixed or unproven row: ${RETIRE_HINT}. An owner question goes to docs/decisions/README.md § Öppna frågor till ägaren`,
+      );
+    }
+  }
+
   const aktivIdx = lines.findIndex((line) => REQUIRED_SECTIONS[0].pattern.test(line.trim()));
   if (aktivIdx !== -1) {
     const endRel = lines.slice(aktivIdx + 1).findIndex((l) => /^##\s+/u.test(l.trim()));
@@ -310,10 +340,11 @@ export function validateBacklog(body, { retiredIds = RETIRED_ID_LEDGER } = {}) {
       const [klar, status, , fynd, evidence] = cells;
       const label = fynd || t;
 
-      // 1. Inga avbockade rader i Aktiv ko - fixat ska FLYTTAS till arkivet.
+      // 1. Inga avbockade rader i Aktiv ko - fix-PR:en tar bort raden och
+      //    pensionerar ID:t (det finns inget arkiv sedan 2026-12-12).
       if (klar === "[x]") {
         failures.push(
-          `closed row "[x]" left in Aktiv kö (move it to ## Arkiv in the fix PR; it becomes canonical after merge): ${label}`,
+          `closed row "[x]" left in Aktiv kö (the fix PR must ${RETIRE_HINT}; it takes effect at merge): ${label}`,
         );
         continue;
       }
@@ -322,7 +353,7 @@ export function validateBacklog(body, { retiredIds = RETIRED_ID_LEDGER } = {}) {
       //    pastar att den ar klar (klassisk drift: fix-status men gloomd kryssruta).
       if (/^\[\s*\]$/.test(klar) && RESOLVED_STATUS_RE.test(status)) {
         failures.push(
-          `open row "[ ]" claims resolved status "${status}" — flip to [x] and move to ## Arkiv, or correct the status: ${label}`,
+          `open row "[ ]" claims resolved status "${status}" — if it is fixed, ${RETIRE_HINT}; otherwise correct the status: ${label}`,
         );
       }
 

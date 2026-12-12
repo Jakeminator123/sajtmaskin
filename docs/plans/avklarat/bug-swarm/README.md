@@ -1,20 +1,15 @@
 # Bug-swarm — tunt historikindex
 
 Full text för arkiv och omstrukturering ligger i **git-historik**. Rör inte
-`BUG-SWARM-BACKLOG.md`s aktiva sektioner härifrån.
+`BUG-SWARM-BACKLOG.md`s `## Aktiv kö` härifrån.
 
-## Högsta förbrukade `SM`-ID
+## Nästa lediga `SM`-ID
 
-**`SM-092`** (2026-09-18, synkat mot `BUG-SWARM-BACKLOG.md`). Nästa nya rad = `SM-093`. Återanvänd aldrig ett nummer —
-räkna även mot git-historiken för raderade arkivfiler om du är osäker.
-`SM-090`–`SM-092` delades ut 2026-09-18 för tre prodsignaler ur en
-7-dygnsläsning av Vercel runtime: Resend-403 på registrering,
-`missing-separator` i systemprompten och 403 vid arkivnedladdning i import.
-
-Den här raden stod på `SM-056` / nästa `SM-057` ända till 2026-08-20, medan
-`SM-057`–`SM-064` redan var förbrukade i kön och arkivet. Räkna alltid mot
-**både** `Aktiv kö`, `## Arkiv` och den här raden — och rätta den här raden i
-samma ändring som du delar ut ett nytt nummer.
+Räknaren står i [`BUG-SWARM-BACKLOG.md`](../../../BUG-SWARM-BACKLOG.md)
+(«Nästa lediga ID är …»), och varje använt nummer finns antingen som rad där
+eller i `RETIRED_ID_LEDGER` i `scripts/dev/check-bug-backlog.mjs`.
+`npm run check:bug-backlog` nekar ett nummer som saknas i båda eller som
+används igen. Återanvänd aldrig ett nummer.
 
 ```powershell
 git log -S 'SM-' --oneline -- docs/plans/avklarat/bug-swarm/ BUG-SWARM-BACKLOG.md
@@ -40,9 +35,12 @@ git show <sha>:docs/plans/avklarat/bug-swarm/backlog-arkiv-2026-07-25.md
 
 ## Nya avslutade rader
 
-När en `SM-###`-rad fixas: **flytta** den till `## Arkiv` i
-[`BUG-SWARM-BACKLOG.md`](../../../BUG-SWARM-BACKLOG.md) som `[x]` med PR/commit-ref.
-Skapa inte nya stora `backlog-arkiv-*.md`-filer.
+Sedan 2026-12-12 finns inget arkiv i
+[`BUG-SWARM-BACKLOG.md`](../../../BUG-SWARM-BACKLOG.md). När en `SM-###`-rad
+fixas tar PR:en bort raden och lägger ID:t sist i `RETIRED_ID_LEDGER`
+(`scripts/dev/check-bug-backlog.mjs`), med ny `retiredBugIdsSha256` i
+`scripts/workflow/check-contract.mjs`; git är arkivet. Skapa inte nya
+`backlog-arkiv-*.md`-filer.
 
 ## Grandmaster B01–B15 (2026-06)
 

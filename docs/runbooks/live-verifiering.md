@@ -43,7 +43,7 @@ uppföljning 2 är antingen quick edit eller annan liten innehållsändring.
 | OpenAI E2E | Spara riktig projektägd `OPENAI_API_KEY`, bygg integrationen exakt en gång, få riktigt providersvar och reloada buildern. |
 | Template-galleri | Kör catalog-/Blob-audit och click-smoke på endast dagens synliga mallar. |
 | DB-pool | Fånga pool `x/3`, idle, waiting och server-headroom under samma prodgenerering. |
-| `SM-007` | Kör inte: `SAJTMASKIN_DOMAIN_PURCHASE` ska förbli av tills hela releasegrinden är stängd. |
+| Domänköp (tidigare `SM-007`) | Kör inte: `SAJTMASKIN_DOMAIN_PURCHASE` ska förbli av tills kraven före aktivering i [MVP-säkerhetsplanen](../plans/active/2026-09-09-mvp-sakerhet/00-master-plan.md) är uppfyllda. |
 
 ## 3. Script eller operatörsyta
 

@@ -6,18 +6,8 @@ import { validateBacklog as validateBacklogStrict } from "./check-bug-backlog.mj
 
 const validateBacklog = (body: string) => validateBacklogStrict(body, { retiredIds: [] });
 
-/** Minsta backlogg som uppfyller kontraktet. */
-function backlog(
-  rows: string[],
-  extra: {
-    repro?: string[];
-    release?: string[];
-    decisions?: string[];
-    debt?: string[];
-    archive?: string[];
-    nextId?: string;
-  } = {},
-): string {
+/** Minsta backlogg som uppfyller kontraktet: sedan 2026-12-12 bara `## Aktiv kö`. */
+function backlog(rows: string[], extra: { nextId?: string; trailing?: string[] } = {}): string {
   return [
     "# Bug-backlog (konsoliderad)",
     "",
@@ -29,36 +19,7 @@ function backlog(
     "| --- | --- | --- | --- | --- | --- |",
     ...rows,
     "",
-    "## Releaseblockerare bakom avstängd flagga",
-    "",
-    "| ID | Prio | Flagga | Kvar före aktivering |",
-    "| --- | --- | --- | --- |",
-    ...(extra.release ?? []),
-    "",
-    "## Behöver repro",
-    "",
-    "| Ref | Osäkerhet | Vad avgör raden |",
-    "| --- | --- | --- |",
-    ...(extra.repro ?? []),
-    "",
-    "## Väntar på ägarbeslut",
-    "",
-    "| Prio | Fråga | Senast när |",
-    "| --- | --- | --- |",
-    ...(extra.decisions ?? []),
-    "",
-    "## Säkerhet, infra och teknisk skuld",
-    "",
-    "| Prio | Klass | Kvarvarande skuld |",
-    "| --- | --- | --- |",
-    ...(extra.debt ?? []),
-    "",
-    "## Arkiv",
-    "",
-    "| Klar | Rad | Status på `master` | Bevis |",
-    "| --- | --- | --- | --- |",
-    ...(extra.archive ?? []),
-    "",
+    ...(extra.trailing ?? []),
   ].join("\n");
 }
 
@@ -70,10 +31,12 @@ describe("check-bug-backlog", () => {
     expect(validateBacklog(backlog([OK_ROW]))).toEqual([]);
   });
 
-  it("rejects a closed row left in Aktiv kö", () => {
+  it("rejects a closed row left in Aktiv kö and says to retire the id", () => {
     const failures = validateBacklog(backlog([OK_ROW.replace("[ ]", "[x]")]));
     expect(failures).toHaveLength(1);
     expect(failures[0]).toContain('closed row "[x]" left in Aktiv kö');
+    expect(failures[0]).toContain("RETIRED_ID_LEDGER");
+    expect(failures[0]).not.toContain("Arkiv");
   });
 
   it("reads the Status cell, not the Prio cell, when spotting resolved-claiming rows", () => {
@@ -82,6 +45,8 @@ describe("check-bug-backlog", () => {
     const failures = validateBacklog(backlog([OK_ROW.replace("Öppen bug", "Fixad i #123")]));
     expect(failures).toHaveLength(1);
     expect(failures[0]).toContain("claims resolved status");
+    expect(failures[0]).toContain("RETIRED_ID_LEDGER");
+    expect(failures[0]).not.toContain("Arkiv");
   });
 
   it("does not mistake a Prio value for a resolved status", () => {
@@ -103,23 +68,31 @@ describe("check-bug-backlog", () => {
   });
 
   it.each([
-    ["releaseblockerare", { release: ["| `SM-001` | P1 | FLAG | Gör klart. |"] }],
-    ["repro", { repro: ["| `SM-001` | Osäkert. | Reproducera. |"] }],
-    ["ägarbeslut", { decisions: ["| P2 | Bestäm kontrakt (`SM-001`). | Nu. |"] }],
-    ["teknisk skuld", { debt: ["| P2 | Config (`SM-001`) | Ta bort drift. |"] }],
-    ["arkiv", { archive: ["| [x] | `SM-001` | Fixad | PR #1. |"] }],
-  ])("rejects an id reused between Aktiv kö and %s", (_label, extra) => {
-    const failures = validateBacklog(backlog([OK_ROW], extra));
+    ["Releaseblockerare bakom avstängd flagga", "| ID | Prio | Flagga | Kvar före aktivering |"],
+    ["Behöver repro", "| Ref | Osäkerhet | Vad avgör raden |"],
+    ["Väntar på ägarbeslut", "| Prio | Fråga | Senast när |"],
+    ["Säkerhet, infra och teknisk skuld", "| Prio | Klass | Kvarvarande skuld |"],
+    ["Arkiv", "| Klar | Rad | Status på `master` | Bevis |"],
+  ])("rejects the removed section ## %s if someone brings it back", (label, header) => {
+    const failures = validateBacklog(
+      backlog([OK_ROW], { trailing: [`## ${label}`, "", header, ""] }),
+    );
     expect(failures).toHaveLength(1);
-    expect(failures[0]).toContain("duplicate row id SM-001");
+    expect(failures[0]).toContain(`section "## ${label}" was removed 2026-12-12`);
+    expect(failures[0]).toContain("RETIRED_ID_LEDGER");
+    expect(failures[0]).toContain("Öppna frågor till ägaren");
+  });
+
+  it("rejects a backlog without the Aktiv kö section", () => {
+    const failures = validateBacklog(
+      ["# Bug-backlog (konsoliderad)", "", "Nästa lediga ID är `SM-001`.", ""].join("\n"),
+    );
+    expect(failures).toEqual(['expected exactly one "## Aktiv kö" section, found 0']);
   });
 
   it("requires the next free id to follow the highest canonical id", () => {
     const failures = validateBacklog(
-      backlog([OK_ROW], {
-        archive: ["| [x] | `SM-009` | Fixad | PR #9. |"],
-        nextId: "SM-009",
-      }),
+      backlog([OK_ROW, OK_ROW.replace("SM-001", "SM-009")], { nextId: "SM-009" }),
     );
     expect(failures).toContain(
       "issued id SM-009 must be below next free id SM-009; allocate only the current next id",
