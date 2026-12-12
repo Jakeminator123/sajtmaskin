@@ -58,6 +58,7 @@ beforeEach(() => {
     drop table if exists users;
     drop table if exists kostnadsfri_funnel_events;
     drop table if exists engine_generation_logs;
+    drop table if exists engine_versions;
     create table page_views (id integer primary key, path text, session_id text, user_id text, ip_address text,
       user_agent text, referrer text, created_at text);
     create table kostnadsfri_mail_events (message_id text primary key, slug text, step text, variant text,
@@ -66,6 +67,7 @@ beforeEach(() => {
     create table kostnadsfri_funnel_events (id integer primary key, slug text, message_id text, visit_id text,
       event text, value integer, env text, created_at text);
     create table engine_generation_logs (id text, chat_id text, success integer, duration_ms integer, created_at text);
+    create table engine_versions (id text, chat_id text, edit_kind text, message_id text, release_state text, created_at text);
   `);
   const mail = sqlite.prepare(`insert into kostnadsfri_mail_events
     (message_id, slug, step, variant, outcome, smtp_accepted_at, flow_id) values (?, ?, ?, ?, ?, ?, 'flode-1')`);
@@ -344,11 +346,11 @@ describe("getKostnadsfriStepFunnel", () => {
     const detail = funnel.detail!;
     expect(detail).toMatchObject({ available: true, complete: true });
     expect(detail.overall.reached).toEqual({
-      accepted: 2, clicked: 2, loaded: 2, answered: 2, pressedBuild: 2, buildStarted: 1, buildDone: 1,
+      accepted: 2, clicked: 2, loaded: 2, answered: 2, pressedBuild: 2, buildStarted: 1, versionSaved: 1, pageUsable: 1,
       registerOpened: 1, accountSaved: 1,
     });
     expect(detail.stoppedAt).toEqual({
-      accepted: 0, clicked: 0, loaded: 0, answered: 0, pressedBuild: 1, buildStarted: 0, buildDone: 0,
+      accepted: 0, clicked: 0, loaded: 0, answered: 0, pressedBuild: 1, buildStarted: 0, versionSaved: 0, pageUsable: 0,
       registerOpened: 0, accountSaved: 1,
     });
     expect(detail.questions).toEqual([
@@ -401,7 +403,7 @@ describe("getKostnadsfriStepFunnel", () => {
     });
     expect(registration.cohort.total).toEqual({ opened: 1, done: 1, resumed: 1 });
     expect(registration.cohort.byIntent.publish).toEqual({ opened: 0, done: 0, resumed: 0 });
-    expect(funnel.detail!.overall.reached).toMatchObject({ buildDone: 1, registerOpened: 1, accountSaved: 1 });
+    expect(funnel.detail!.overall.reached).toMatchObject({ versionSaved: 1, pageUsable: 1, registerOpened: 1, accountSaved: 1 });
   });
 
   it("keeps the step funnel when the registration steps cannot be read", async () => {
@@ -434,8 +436,29 @@ describe("getKostnadsfriStepFunnel", () => {
     expect(funnel.detail).toMatchObject({ available: false, complete: false, engagement: { buildLogAvailable: false } });
     // The page_views steps still fill the detail funnel (a later step counts the click as reached);
     // campaigns fall back to the flow.
-    expect(funnel.detail!.overall.reached).toMatchObject({ accepted: 2, clicked: 2, loaded: 2, pressedBuild: 2, buildDone: 1 });
+    expect(funnel.detail!.overall.reached).toMatchObject({ accepted: 2, clicked: 2, loaded: 2, pressedBuild: 2, versionSaved: 1, pageUsable: 1 });
     expect(funnel.detail!.byCampaign.map((row) => row.key)).toEqual(["flode:flode-1"]);
+  });
+
+  // Kriterium B3 (2026-12-12): byggarchattens versioner skiljer sparad version från användbar sida,
+  // och skissen eller en återställd kopia av den räknas aldrig som AI-bygge.
+  it.each([
+    { name: "a saved AI version that is not verified yet", ai: "draft", reached: { versionSaved: 1, pageUsable: 0 } },
+    { name: "a saved and promoted AI version", ai: "promoted", reached: { versionSaved: 1, pageUsable: 1 } },
+    { name: "only the imported draft, a restored copy and a copy without a message", ai: null, reached: { versionSaved: 0, pageUsable: 0 } },
+  ])("reads the builder chat's versions: $name", async ({ ai, reached }) => {
+    seedJourneys(); // A's byggstart is three days ago, in chat "c".
+    const version = sqlite.prepare("insert into engine_versions values (?, ?, ?, ?, ?, ?)");
+    version.run("v", "c", "kostnadsfri_draft", "m0", "promoted", daysAgo(3.5));
+    version.run("r", "c", "restore", "m1", "promoted", daysAgo(2.5));
+    // An exact-file copy without a message (finalize-design) is no AI version either.
+    version.run("f3", "c", null, null, "promoted", daysAgo(2.2));
+    if (ai) version.run("v2", "c", null, "m2", ai, daysAgo(2));
+    const funnel = await getKostnadsfriStepFunnel({
+      days: 90, pages, checkedAt, quickBuilders: builders({ activated: true, completedEdits: 0, mailMessageId: A }),
+    });
+    expect(funnel.detail!.engagement.buildVersionsAvailable).toBe(true);
+    expect(funnel.detail!.overall.reached).toMatchObject({ buildStarted: 1, ...reached });
   });
 
   it("passes a capped step read on as incomplete", () => {

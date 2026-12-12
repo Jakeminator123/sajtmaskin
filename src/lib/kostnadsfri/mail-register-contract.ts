@@ -50,23 +50,42 @@ export function normalizeKostnadsfriGeneration(value: unknown): KostnadsfriGener
   return parsed.success ? parsed.data : { ...UNKNOWN_KOSTNADSFRI_GENERATION };
 }
 
+function succeededGeneration(projectId: string, completedAtInput: Date | string | null): KostnadsfriGeneration {
+  if (!completedAtInput) return { ...UNKNOWN_KOSTNADSFRI_GENERATION };
+  const completedAt = new Date(completedAtInput);
+  if (Number.isNaN(completedAt.getTime())) return { ...UNKNOWN_KOSTNADSFRI_GENERATION };
+  return {
+    state: "succeeded",
+    completedAt: completedAt.toISOString(),
+    siteId: /^[A-Za-z0-9_-]{1,120}$/.test(projectId) ? projectId : null,
+  };
+}
+
 export function resolveKostnadsfriGenerationProjection(input: {
   projectId: string;
   initialChatId: string | null;
   initialVersionId: string | null;
   completedAt: Date | string | null;
   latestGenerationSucceeded: boolean | null;
+  /**
+   * Kriterium B3 (2026-12-12): the bound initial version is imported HTML (the
+   * draft, `kostnadsfri_draft`, or `imported_repo`), not an AI build. It never
+   * counts as a succeeded generation; the first AI version in the chat does.
+   */
+  initialVersionImported?: boolean;
+  /** When the initial version is imported: the first AI-generated version in the bound chat, else null. */
+  firstAiVersionAt?: Date | string | null;
+  /** When the initial version is imported: a customer turn reached the bound chat (an AI build was asked for). */
+  generationRequested?: boolean;
 }): KostnadsfriGeneration {
-  if (input.initialVersionId) {
-    if (!input.completedAt) return { ...UNKNOWN_KOSTNADSFRI_GENERATION };
-    const completedAt = new Date(input.completedAt);
-    if (Number.isNaN(completedAt.getTime())) return { ...UNKNOWN_KOSTNADSFRI_GENERATION };
-    return {
-      state: "succeeded",
-      completedAt: completedAt.toISOString(),
-      siteId: /^[A-Za-z0-9_-]{1,120}$/.test(input.projectId) ? input.projectId : null,
-    };
+  if (input.initialVersionId && input.initialVersionImported) {
+    if (input.firstAiVersionAt) return succeededGeneration(input.projectId, input.firstAiVersionAt);
+    if (input.latestGenerationSucceeded === false) return { state: "failed", completedAt: null, siteId: null };
+    return input.generationRequested || input.latestGenerationSucceeded === true
+      ? { state: "in-progress", completedAt: null, siteId: null }
+      : { state: "not-started", completedAt: null, siteId: null };
   }
+  if (input.initialVersionId) return succeededGeneration(input.projectId, input.completedAt);
   if (!input.initialChatId) {
     return { state: "not-started", completedAt: null, siteId: null };
   }
