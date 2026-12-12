@@ -231,9 +231,14 @@ antal sektioner, nya sektioner, interaktiva komponenter eller ord. Skissens
 riktning står kvar, varje sektion får relevant innehåll och den komponent som
 dess instruktion säger, varje beställd funktion ska fungera och djupet är
 proportionerligt mot verksamheten och valen, så att sajten blir tydligt mer
-utarbetad än skissen men ingen kopia av den. En sektion utöver listan läggs
+utarbetad än skissen men ingen kopia av den. Varje sektion som står är en
+riktig sektion: rubrik, kort inledning och en egen komponent med verklig
+uppbyggnad, aldrig en eller två meningar (`SECTION_STRUCTURE_RULE`, ett golv per
+sektion, inget antal). En sektion utöver listan läggs
 bara till när kundens val eller verksamheten motiverar den, och aldrig som
-utfyllnad (`FIRST_BUILD_DEPTH_RULES`, `EXTRA_SECTION_RULE`). Djupet kommer från
+utfyllnad (`FIRST_BUILD_DEPTH_RULES`, `EXTRA_SECTION_RULE`). Inget provbygge
+kördes för ändringen; om första sajterna blir för tunna syns först i ett bygge
+som ägaren startar. Djupet kommer från
 uppbyggnad och funktion, aldrig från påhittade uppgifter: reglerna mot
 påhittade fakta står kvar ordagrant, och en saknad uppgift blir en tydligt
 märkt platshållare eller text som är sann utan företagsuppgifter. Första

@@ -235,6 +235,14 @@ export const DRAFT_FLOOR_RULE =
   "- SECTIONS: the draft gives the start page's sections and their order, and the parts the company chose add to them; only a part the company took out on the cube removes the draft's section for it. Build every section listed under «The start page's sections», in that order, whatever the style. A section from the draft keeps the draft's heading, quoted first on its line, word for word; the name of a part on the cube is not a heading.";
 
 /**
+ * A quality floor per section, not a count of sections (samordnarens beslut
+ * 2026-12-12 efter granskningen av #2207): each section that stands is a real
+ * section, so a short list, such as a photo draft without choices, is never thin.
+ */
+export const SECTION_STRUCTURE_RULE =
+  "- Each section that stands on the page is a real section: a heading, a short introduction and a component of its own with real structure, as its line names. One or two sentences is never a section.";
+
+/**
  * Depth without a count (dokument 05 §3C, granskarbeslut 2026-12-12 på Jakobs
  * uttryckliga delegation, antaget av Jakob samma dag): the company's confirmed
  * sections and functions decide the first build's size. The draft's direction
@@ -247,6 +255,7 @@ export const DRAFT_FLOOR_RULE =
  */
 export const FIRST_BUILD_DEPTH_RULES = [
   "- DEPTH follows the company's confirmed choices, not a count: keep the draft's direction, and build each section below with relevant content and the component its line names, so the site is clearly more worked out than the draft and never a copy of it.",
+  SECTION_STRUCTURE_RULE,
   "- Every function the company ordered, as its section's line names it, must work. Keep the depth proportionate to the business and its choices: no padding sections or filler text, and a larger site only when the choices or the business motivate it.",
   "- The depth comes from structure and function, never from invented facts: where a fact is missing, show a clearly marked placeholder the company fills in, or write what is true without company facts (how an order goes, what the customer should have ready).",
 ].join("\n");

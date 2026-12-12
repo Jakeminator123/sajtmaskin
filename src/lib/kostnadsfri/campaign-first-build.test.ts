@@ -16,6 +16,7 @@ import {
   EXTRA_SECTION_RULE,
   FIRST_BUILD_DEPTH_RULES,
   PHOTO_LOOK,
+  SECTION_STRUCTURE_RULE,
 } from "./campaign-first-build";
 import { themedSiteStyles } from "./quick-site-themed-styles";
 import {
@@ -442,6 +443,9 @@ describe("buildCampaignFirstBuildContext", () => {
   // Dokument 05 §3C (2026-12-12): the confirmed choices decide, not a count.
   it("sets depth by the confirmed choices, not by a count: the draft's direction, working functions, proportionate depth", () => {
     expect(FIRST_BUILD_DEPTH_RULES).toContain("- DEPTH follows the company's confirmed choices, not a count: keep the draft's direction, and build each section below with relevant content and the component its line names, so the site is clearly more worked out than the draft and never a copy of it.");
+    // A quality floor per section, not a count (samordnarens beslut 2026-12-12, granskningen av #2207).
+    expect(SECTION_STRUCTURE_RULE).toBe("- Each section that stands on the page is a real section: a heading, a short introduction and a component of its own with real structure, as its line names. One or two sentences is never a section.");
+    expect(FIRST_BUILD_DEPTH_RULES.split("\n")).toContain(SECTION_STRUCTURE_RULE);
     expect(FIRST_BUILD_DEPTH_RULES).toContain("Every function the company ordered, as its section's line names it, must work.");
     expect(FIRST_BUILD_DEPTH_RULES).toContain("Keep the depth proportionate to the business and its choices: no padding sections or filler text, and a larger site only when the choices or the business motivate it.");
     expect(EXTRA_SECTION_RULE).toBe("Add a section beyond these only when the company's choices or the business clearly call for it, where it fits before the contact section and working without company facts; never a padding section.");
@@ -470,6 +474,7 @@ describe("buildCampaignFirstBuildContext", () => {
       expect(text, name).not.toContain("DEPTH is measured");
       expect(text, name).not.toContain("far deeper");
       expect(text, name).toContain(FIRST_BUILD_DEPTH_RULES);
+      expect(text.split("\n"), name).toContain(SECTION_STRUCTURE_RULE);
       expect(text, name).toContain(EXTRA_SECTION_RULE);
       // Every chosen part stands on its own line with its anchor and the server's instruction (the start page is the hero).
       const lines = sectionList(text).split("\n").filter((line) => /^\d+\. /.test(line));
@@ -620,6 +625,8 @@ describe("the draft's sections as the start page's floor, in the context", () =>
         expect(lines.at(-1), template).toContain(`id "kontakt"): ${alinaPlanPartHint("kontakt")}`);
         expect(alinaPlanPartHint("kontakt")).toContain("clearly marked placeholders for phone, e-mail and address");
         expect(text.split("\n"), template).toContain(placeholderRule);
+        // The short list gets the per-section floor: each section a real one, never a line or two.
+        expect(text.split("\n"), template).toContain(SECTION_STRUCTURE_RULE);
         expect(text, template).not.toMatch(/\bat least\b/i);
       }
     }

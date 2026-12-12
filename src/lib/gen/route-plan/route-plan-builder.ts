@@ -280,7 +280,8 @@ export function buildRoutePlan(params: {
   /**
    * The campaign's first build (SKISSGOLV). Without chosen parts its left-out
    * pages are still saved, but never as short teaser sections: the start page
-   * follows the draft and goes deeper (`suggestedPagesSource: "campaign"`).
+   * follows the draft's sections, each built out as the campaign context says
+   * (`suggestedPagesSource: "campaign"`).
    */
   campaignFirstBuild?: boolean;
 }): RoutePlan {
