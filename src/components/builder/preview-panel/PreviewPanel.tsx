@@ -828,6 +828,7 @@ export function PreviewPanel({
     activePreviewSessionId,
     activePreviewLifecycleToken,
     previewLifecycle,
+    isGenerating,
     onSessionSuspect: onPreviewSessionSuspect,
   });
 
