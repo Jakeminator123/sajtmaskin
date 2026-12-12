@@ -126,6 +126,28 @@ const chatTools = {
   deny: ["gateway", "presence"],
 };
 
+// The 2 GiB Render gateway was OOM-killed right after memory-core's nightly
+// dreaming sweep (03:00 UTC) on 2026-12-01, 12-03 and 12-10; every sweep
+// logged candidates=0, applied=0. Customer memory lives in session
+// transcripts, so dreaming stays off. The boot log listed 14 bundled plugins.
+// These ten give the agents nothing: the minimal tool profile above exposes
+// none of their tools, no node host is paired, no model ref uses their
+// providers, and the app only calls /health, /v1/models and chat completions.
+// Kept: openai (models), anthropic (an OPENCLAW_MODEL_* override may name it),
+// device-pair (dashboard login) and memory-core (memory slot).
+const UNUSED_PLUGINS = [
+  "browser",
+  "canvas",
+  "cua-computer",
+  "file-transfer",
+  "geolocation",
+  "github",
+  "linux-node",
+  "ollama",
+  "talk-voice",
+  "xai",
+];
+
 function agent({ id, model, thinkingDefault }) {
   return {
     name: id,
@@ -212,6 +234,12 @@ const config = {
       },
     },
   },
+  plugins: {
+    entries: {
+      "memory-core": { config: { dreaming: { enabled: false } } },
+      ...Object.fromEntries(UNUSED_PLUGINS.map((id) => [id, { enabled: false }])),
+    },
+  },
   session: {
     maintenance: {
       mode: "enforce",
@@ -231,5 +259,7 @@ process.stdout.write(
   `[entrypoint] Config written — agents=${Object.keys(config.agents.entries).join(",")}, ` +
     `models=${strong.primary}|${balanced.primary}|${fast.primary}, ` +
     `heartbeat=${config.agents.defaults.heartbeat.every}, ` +
-    `maxConcurrent=${config.agents.defaults.maxConcurrent}\n`,
+    `maxConcurrent=${config.agents.defaults.maxConcurrent}, ` +
+    `dreaming=${config.plugins.entries["memory-core"].config.dreaming.enabled ? "on" : "off"}, ` +
+    `pluginsOff=${UNUSED_PLUGINS.join(",")}\n`,
 );
