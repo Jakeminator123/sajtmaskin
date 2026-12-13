@@ -1738,6 +1738,52 @@ describe("useSendMessage outcome contract", () => {
   });
 });
 
+// SM-182: in plan mode (the chat exists, no version yet) the gated turn is the
+// first build. Its draft keeps the customer's Byggval; after the first version
+// there are none to keep. The level stays with the chat's own settings.
+describe("gate drafts in plan mode keep the customer's Byggval", () => {
+  const CHOSEN = { ...DEFAULT_INIT_BUILD_CHOICES, pageCount: 3, siteType: "landing" as const, tone: "warm" as const };
+  const gates = {
+    "logged out": { auth: false, response: null },
+    "server 401": { auth: true, response: () => jsonResponse(401, { requiresAuth: true }) },
+    "credit 402": {
+      auth: true,
+      response: () => jsonResponse(402, { success: false, error: "Du behöver fler credits.", insufficientCredits: true }),
+    },
+  } as const;
+
+  afterEach(() => {
+    resetInitBuildChoices();
+    clearPendingBuilderDraft();
+  });
+
+  it.each(Object.keys(gates) as Array<keyof typeof gates>)("%s: saves them with the text before the first version", async (gate) => {
+    const { auth, response } = gates[gate];
+    if (response) fetchMock.mockResolvedValue(response());
+    setCurrentInitBuildChoices(CHOSEN);
+    const { result } = createHarness({ isAuthReady: true, isAuthenticated: auth, onAuthRequired: vi.fn(), onCreditsRequired: vi.fn() });
+
+    expect(await send(result, "Bygg sajten enligt planen")).toMatchObject({ status: "rejected" });
+    const draft = readPendingBuilderDraft();
+    expect(draft).toMatchObject({ text: "Bygg sajten enligt planen", initBuildChoices: { pageCount: 3, siteType: "landing", tone: "warm" } });
+    expect(draft?.modelTier).toBeUndefined();
+  });
+
+  it.each(Object.keys(gates) as Array<keyof typeof gates>)("%s: saves no Byggval once the chat has a version", async (gate) => {
+    const { auth, response } = gates[gate];
+    if (response) fetchMock.mockResolvedValue(response());
+    setCurrentInitBuildChoices(CHOSEN);
+    const { result } = createHarness({
+      activeVersionId: "version_1", isAuthReady: true, isAuthenticated: auth, onAuthRequired: vi.fn(), onCreditsRequired: vi.fn(),
+    });
+
+    expect(await send(result, "Byt rubriken")).toMatchObject({ status: "rejected" });
+    const draft = readPendingBuilderDraft();
+    expect(draft?.text).toBe("Byt rubriken");
+    expect(draft?.initBuildChoices).toBeUndefined();
+  });
+});
+
 
 describe("following a still-running accepted full build", () => {
   it.each([undefined, "saved-by-this-order"])("selects the replayed order's version over an old selection and another run (%s)", async versionId => {
