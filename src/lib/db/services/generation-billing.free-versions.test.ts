@@ -2479,7 +2479,8 @@ describe("D04: en version som kvalitetsgrinden slutligt stoppar", () => {
           reopensAt: reopensAt.toISOString(),
         });
       };
-      const capOf = async (versionId: string, now?: Date) => billing.getQualityGateVersionRepairCap(versionId, now);
+      const capOf = async (versionId: string, now?: Date, chatId = CHAT) =>
+        billing.getQualityGateVersionRepairCap({ versionId, chatId }, now);
       const stopAt = (claimKey: string, hours: number, verdict: "rejected" | "our_fault" = "rejected") =>
         ({ claimKey, verdict, stoppedAt: hoursAgo(hours).toISOString() });
 
@@ -2507,6 +2508,21 @@ describe("D04: en version som kvalitetsgrinden slutligt stoppar", () => {
         await approvedVersion("b");
         await expect(autofixBooking("b", "fixb")).resolves.toEqual({ kind: "none", openOrder: false });
         expect(await capOf("b")).toEqual({ capped: false });
+      });
+
+      // Fynd V2 on #2232: another chat's version id never reads that version's
+      // cap, so its text and `reopensAt` never leak into a foreign chat.
+      it("V2: läser aldrig taket på en annan chatts version", async () => {
+        seedUser({ diamonds: 100, free_generation_available: false });
+        await approvedVersion("a");
+        for (const key of ["fix1", "fix2", "fix3"]) await failedAutofix("a", key);
+        expect(await capOf("a")).toMatchObject({ capped: true });
+
+        expect(await capOf("a", undefined, "another-chat")).toEqual({ capped: false });
+        await expect(waivedRepair.bookWaivedVersionRepair({
+          chatId: "another-chat", versionId: "a", claimKey: "foreign", acceptPaid: false,
+        })).resolves.toEqual({ kind: "none", openOrder: false });
+        expect(billing.readQualityGateRepairRequests(breakdown("a"))).toEqual(["fix1", "fix2", "fix3"]);
       });
 
       it("räknar reparationsruttens vanliga betalda reparationer med strömmens autofixar", async () => {

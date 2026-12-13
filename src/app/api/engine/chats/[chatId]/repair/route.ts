@@ -388,7 +388,7 @@ async function handlePOST(req: Request, ctx: { params: Promise<{ chatId: string 
       // call. Read before the booking, so a capped version is never booked
       // as a paid repair. A markerless version has no stops.
       const versionCap: QualityGateVersionRepairCap = billingMarker
-        ? await getQualityGateVersionRepairCap(internalVersionId)
+        ? await getQualityGateVersionRepairCap({ versionId: internalVersionId, chatId })
         : { capped: false };
       // Ägarbeslut 2026-12-12 («ja 2»): a version waived after our fault
       // gets two free repairs, counted with the autofix stream's repairs of

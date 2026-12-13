@@ -1022,7 +1022,7 @@ describe("POST repair — lease before snapshot (Codex P2)", () => {
 
     it("refuses an ordinary paid repair before the credit gate and any model call", async () => {
       await expectCapRefusal(await post());
-      expect(getQualityGateVersionRepairCap).toHaveBeenCalledExactlyOnceWith("ver-1");
+      expect(getQualityGateVersionRepairCap).toHaveBeenCalledExactlyOnceWith({ versionId: "ver-1", chatId: "chat-1" });
     });
 
     it("never books a paid repair on a waived version, even with the customer's yes, and answers with the cap", async () => {

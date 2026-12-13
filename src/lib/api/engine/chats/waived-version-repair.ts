@@ -130,7 +130,7 @@ export async function bookWaivedVersionRepair(input: {
   try {
     // SM-200: read before the booking, so a capped version is never booked
     // as a paid repair; one of its free repairs still runs.
-    versionCap = await getQualityGateVersionRepairCap(input.versionId);
+    versionCap = await getQualityGateVersionRepairCap({ versionId: input.versionId, chatId: input.chatId });
     booking = await bookStreamInterruptionRepair({
       versionId: input.versionId,
       chatId: input.chatId,

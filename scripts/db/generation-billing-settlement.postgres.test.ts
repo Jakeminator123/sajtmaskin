@@ -1731,7 +1731,7 @@ describe.skipIf(!target.url)("generationsdebitering mot riktig Postgres", () => 
       ).resolves.toEqual({ blocked: false });
       // SM-200: the version cap reads the marker's stops; two rejected repairs
       // of the waived version are still below it.
-      await expect(billing.getQualityGateVersionRepairCap(waivedVersion)).resolves.toEqual({ capped: false });
+      await expect(billing.getQualityGateVersionRepairCap({ versionId: waivedVersion, chatId })).resolves.toEqual({ capped: false });
       await expect(
         billing.reopenQualityGateBuildBlock({ userId, actorId: `admin_gbtest_r2_${runTag}` }),
       ).resolves.toEqual({ released: 3 });

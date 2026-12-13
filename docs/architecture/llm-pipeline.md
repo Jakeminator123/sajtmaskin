@@ -716,6 +716,12 @@ igen {tid}; du kan ändra själv, bygga en ny version eller kontakta oss.»
 Taket läses utan lås: en reparation som fortfarande kör har inget utslag ännu,
 så samtidiga reparationer av samma version kan gå en bit över taket. Kan taket
 inte läsas nekas reparationen med 503, som när bokningen inte kan skrivas.
+Taket läses bara på reparationens egen chatt; en annan chatts version ger
+inget tak. Kvarvarande risk (`SM-202`): taket räknas per markör, och en
+återställning ger en ny version utan markör och därmed ny räkning, så en
+skriptad API-klient kan köra tre fällda reparationer per återställning till
+kostnad 0 utan att kontot spärras. Ingen regression: före taket fanns ingen
+gräns alls.
 
 **Autofix som vårt fel bröt (`SM-180`, F07 steg 2).** Bryter leverantören,
 vår databas eller vårt nätverk en autofix på plats av en version som redan har

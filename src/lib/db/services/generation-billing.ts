@@ -1140,20 +1140,22 @@ export type QualityGateVersionRepairCap =
  * any model call: a repair still running has no verdict yet, so no lock could
  * count it, and the stop it may get is written under the marker's own lock.
  * The cap lifts when enough stops leave the window (`reopensAt`) or an admin
- * reopens the account. No marker, no stops: not capped.
+ * reopens the account. No marker, no stops: not capped. A marker of another
+ * chat is never read (fynd V2 on #2232).
  */
 export async function getQualityGateVersionRepairCap(
-  versionId: string,
+  input: { versionId: string; chatId: string },
   now = new Date(),
 ): Promise<QualityGateVersionRepairCap> {
   assertDbConfigured();
   const since = new Date(now.getTime() - QUALITY_GATE_BUILD_BLOCK_WINDOW_MS).toISOString();
   const rows = await db
-    .select({ priceBreakdown: generationBillings.price_breakdown })
+    .select({ chatId: generationBillings.chat_id, priceBreakdown: generationBillings.price_breakdown })
     .from(generationBillings)
-    .where(eq(generationBillings.version_id, versionId))
+    .where(eq(generationBillings.version_id, input.versionId))
     .limit(1);
-  const stops = rejectedRepairStopTimes(rows[0]?.priceBreakdown, since, { acceptedPaidOnly: false })
+  const marker = rows[0]?.chatId === input.chatId ? rows[0] : undefined;
+  const stops = rejectedRepairStopTimes(marker?.priceBreakdown, since, { acceptedPaidOnly: false })
     .map((stoppedAt) => Date.parse(stoppedAt))
     .filter((time) => Number.isFinite(time))
     .sort((a, b) => a - b);
