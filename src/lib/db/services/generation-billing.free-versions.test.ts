@@ -14,7 +14,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { getTableName, type SQL, type Table } from "drizzle-orm";
 import { PgDialect } from "drizzle-orm/pg-core";
-import { calculateCustomerCharge } from "@/lib/billing/model-cost";
+import { calculateCustomerCharge, MODEL_PRICE_VERSION } from "@/lib/billing/model-cost";
 import { FREE_GENERATION_VERSIONS, GENERATION_OVERDRAFT_CREDITS } from "@/lib/credits/pricing";
 
 type Row = Record<string, unknown>;
@@ -2627,5 +2627,233 @@ describe("D04: en version som kvalitetsgrinden slutligt stoppar", () => {
       "connection terminated unexpectedly",
     );
     errors.mockRestore();
+  });
+});
+
+// SM-170: a failed call that consumed tokens is our provider cost; only a
+// response cut at the length cap is the customer's (the decision on a
+// recovered version: a cut answer charges the version as before).
+describe("SM-170: misslyckade anrop med tokens", () => {
+  const charge = (providerCostMicroUsd: number) => calculateCustomerCharge({ providerCostMicroUsd, ...PRICING });
+  const gateRow = (versionId: string, verification_state: string, release_state = "draft") =>
+    state.versions.set(versionId, { id: versionId, chat_id: CHAT, verification_state, release_state });
+  /** The version's own call, failed with this code after it consumed its tokens. */
+  const failMainCall = (versionId: string, errorCode: string) =>
+    Object.assign(state.usage.find((row) => row.id === `usage_${versionId}`)!, { ok: false, error_code: errorCode });
+  /** One more call on the version, failed with this code after it consumed its tokens. */
+  const failedCall = (versionId: string, errorCode: string) =>
+    state.usage.push({
+      ...state.usage.find((row) => row.id === `usage_${versionId}`)!,
+      id: `usage_${versionId}_${errorCode}`,
+      ok: false,
+      error_code: errorCode,
+    });
+
+  it("debiterar ett avkortat steg i en godkänd version och räknar det i vår kostnad", async () => {
+    seedUser({ diamonds: 100, free_generation_available: false });
+    seedOrder("v1");
+    failedCall("v1", "output_truncated");
+    gateRow("v1", "passed");
+
+    expect(await settle("v1")).toMatchObject({
+      status: "charged",
+      creditsCharged: charge(2 * COST_MICRO_USD).credits,
+      providerCostMicroUsd: 2 * COST_MICRO_USD,
+    });
+    expect(state.billings.get("v1")).toMatchObject({
+      provider_cost_microusd: 2 * COST_MICRO_USD,
+      provider_cost_ore: charge(2 * COST_MICRO_USD).providerCostOre,
+      billable_ore: charge(2 * COST_MICRO_USD).billableOre,
+    });
+  });
+
+  it("debiterar en avkortad återställd version efter kundens eget stopp för sitt huvudsteg", async () => {
+    seedUser({ diamonds: 100, free_generation_available: false });
+    // Finalize's marker for a recovered version that was not our fault: no waiver.
+    seedVersion("cut", { free_generation_eligible: false });
+    failMainCall("cut", "output_truncated");
+
+    expect(await settle("cut")).toMatchObject({
+      status: "charged",
+      creditsCharged: EXPECTED_CHARGE,
+      providerCostMicroUsd: COST_MICRO_USD,
+    });
+    expect(user()).toMatchObject({ diamonds: 100 - EXPECTED_CHARGE });
+    expect(state.billings.get("cut")?.price_breakdown).toMatchObject({
+      calls: [expect.objectContaining({ usageId: "usage_cut", errorCode: "output_truncated" })],
+    });
+  });
+
+  it("lämnar ett strömfel med usage i en återställd version efter vårt fel gratis, men räknar det i vår kostnad", async () => {
+    seedUser({ diamonds: 100, free_generation_available: false });
+    seedVersion("recovered", { free_generation_eligible: false, price_breakdown: { streamInterruptionWaived: true } });
+    failMainCall("recovered", "provider_stream_error");
+
+    expect(await settle("recovered")).toMatchObject({
+      status: billing.STREAM_INTERRUPTED_UNBILLED_STATUS,
+      creditsCharged: 0,
+      providerCostMicroUsd: COST_MICRO_USD,
+    });
+    expect(state.billings.get("recovered")).toMatchObject({
+      provider_cost_microusd: COST_MICRO_USD,
+      provider_cost_ore: charge(COST_MICRO_USD).providerCostOre,
+    });
+    expect(user()).toMatchObject({ diamonds: 100 });
+  });
+
+  it("låter ett leverantörsfel i en version som sedan gick klart stå utanför kundens pris men inte utanför vår kostnad", async () => {
+    seedUser({ diamonds: 100, free_generation_available: false });
+    seedOrder("v1");
+    failedCall("v1", "provider_stream_error");
+    gateRow("v1", "passed");
+
+    expect(await settle("v1")).toMatchObject({
+      status: "charged",
+      creditsCharged: EXPECTED_CHARGE,
+      providerCostMicroUsd: 2 * COST_MICRO_USD,
+    });
+    expect(state.billings.get("v1")).toMatchObject({
+      provider_cost_ore: charge(2 * COST_MICRO_USD).providerCostOre,
+      billable_ore: charge(COST_MICRO_USD).billableOre,
+      price_breakdown: expect.objectContaining({
+        calls: expect.arrayContaining([
+          expect.objectContaining({ usageId: "usage_v1_provider_stream_error", errorCode: "provider_stream_error", customerBillable: false }),
+        ]),
+      }),
+    });
+  });
+
+  it.each(["rejected", "our_fault"] as const)(
+    "lämnar en slutligt stoppad beställning (%s) på 0 och räknar dess misslyckade anrop i vår kostnad",
+    async (verdict) => {
+      seedUser({ diamonds: 100, free_generation_available: false });
+      seedOrder("v1");
+      failedCall("v1", verdict === "rejected" ? "output_truncated" : "provider_stream_error");
+      gateRow("v1", "failed");
+
+      expect(
+        await billing.settleGenerationBilling({ chatId: CHAT, versionId: "v1", userId: USER, isTest: false, qualityGateVerdict: verdict }),
+      ).toMatchObject({ creditsCharged: 0, providerCostMicroUsd: 2 * COST_MICRO_USD });
+      expect(state.billings.get("v1")).toMatchObject({
+        credits_charged: 0,
+        provider_cost_microusd: 2 * COST_MICRO_USD,
+        provider_cost_ore: charge(2 * COST_MICRO_USD).providerCostOre,
+      });
+      expect(user()).toMatchObject({ diamonds: 100 });
+    },
+  );
+
+  it("räknar ett misslyckat anrop utan tokens som förut: ingen kostnad, ingen ofullständig usage", async () => {
+    seedUser({ diamonds: 100, free_generation_available: false });
+    seedOrder("v1");
+    state.usage.push({
+      id: "usage_v1_tokenless",
+      version_id: "v1",
+      chat_id: CHAT,
+      user_id: USER,
+      phase: "codegen",
+      model: "h25-test-model",
+      input_tokens: null,
+      cached_input_tokens: null,
+      cache_write_tokens: null,
+      output_tokens: null,
+      reasoning_tokens: null,
+      cost_microusd: null,
+      cost_breakdown: null,
+      ok: false,
+      error_code: "provider_aborted",
+      created_at: new Date("2026-12-07T10:01:00.000Z"),
+    });
+    expect(await settle("v1")).toMatchObject({ status: "charged", creditsCharged: EXPECTED_CHARGE, providerCostMicroUsd: COST_MICRO_USD });
+  });
+});
+
+// SM-175: a model without a price is alarmed, and the reconciliation leaves the
+// marker alone until new usage or a new price table.
+describe("SM-175: en modell utan pris", () => {
+  const unpricedCall = (versionId: string, overrides: Row = {}) =>
+    Object.assign(state.usage.find((row) => row.id === `usage_${versionId}`)!, {
+      model: "model-without-a-price",
+      cost_microusd: null,
+      pricing_version: null,
+      cost_breakdown: null,
+      ...overrides,
+    });
+
+  it("larmar och märker markören med pristabellens version när kundens pris bara väntar på ett pris", async () => {
+    const errors = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    seedUser({ diamonds: 100, free_generation_available: false });
+    seedOrder("v1");
+    unpricedCall("v1");
+
+    expect(await settle("v1")).toMatchObject({ status: "unpriced", creditsCharged: 0, unpricedModels: ["model-without-a-price"] });
+    expect(state.billings.get("v1")?.price_breakdown).toMatchObject({
+      unpricedModels: ["model-without-a-price"],
+      unpricedAtPriceVersion: MODEL_PRICE_VERSION,
+    });
+    expect(errors).toHaveBeenCalledWith(
+      "[generation-billing] Model without a price in config/ai_models/pricing.json:",
+      expect.objectContaining({ versionId: "v1", chatId: CHAT, unpricedModels: ["model-without-a-price"], ownCostUnpricedModels: [] }),
+    );
+    errors.mockRestore();
+  });
+
+  it("larmar för ett misslyckat anrop utan pris men låter kundens pris och markören vara", async () => {
+    const errors = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    seedUser({ diamonds: 100, free_generation_available: false });
+    seedOrder("v1");
+    state.usage.push({
+      ...state.usage.find((row) => row.id === "usage_v1")!,
+      id: "usage_v1_failed_unpriced",
+      model: "model-without-a-price",
+      cost_microusd: null,
+      pricing_version: null,
+      cost_breakdown: null,
+      ok: false,
+      error_code: "invalid_model_output",
+    });
+
+    expect(await settle("v1")).toMatchObject({ status: "charged", creditsCharged: EXPECTED_CHARGE, unpricedModels: [] });
+    const breakdown = state.billings.get("v1")?.price_breakdown as Row;
+    expect(breakdown).toMatchObject({ unpricedModels: [], ownCostUnpricedModels: ["model-without-a-price"] });
+    expect(breakdown).not.toHaveProperty("unpricedAtPriceVersion");
+    expect(errors).toHaveBeenCalledWith(
+      "[generation-billing] Model without a price in config/ai_models/pricing.json:",
+      expect.objectContaining({ unpricedModels: [], ownCostUnpricedModels: ["model-without-a-price"] }),
+    );
+    errors.mockRestore();
+  });
+
+  it("tar bort märket och larmar inte när priset finns", async () => {
+    const errors = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    seedUser({ diamonds: 100, free_generation_available: false });
+    seedOrder("v1", { price_breakdown: { qualityGateOrder: "open", unpricedAtPriceVersion: "older-table" } });
+
+    expect(await settle("v1")).toMatchObject({ status: "charged", creditsCharged: EXPECTED_CHARGE });
+    expect(state.billings.get("v1")?.price_breakdown).not.toHaveProperty("unpricedAtPriceVersion");
+    expect(errors).not.toHaveBeenCalled();
+    errors.mockRestore();
+  });
+
+  it("märker inte en markör vars usage ännu är ofullständig", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+    seedUser({ diamonds: 100, free_generation_available: false });
+    seedOrder("v1");
+    unpricedCall("v1");
+    state.usage.push({
+      ...state.usage.find((row) => row.id === "usage_v1")!,
+      id: "usage_v1_pending",
+      model: "h25-test-model",
+      input_tokens: null,
+      cached_input_tokens: null,
+      cache_write_tokens: null,
+      output_tokens: null,
+      reasoning_tokens: null,
+      ok: true,
+    });
+
+    expect(await settle("v1")).toMatchObject({ status: "usage_incomplete" });
+    expect(state.billings.get("v1")?.price_breakdown).not.toHaveProperty("unpricedAtPriceVersion");
+    vi.mocked(console.error).mockRestore();
   });
 });

@@ -234,6 +234,12 @@ const RETIRED_ID_LEDGER = Object.freeze([
   // 2026-12-13: reparationer av en version som falls till kostnad 0 har ett
   // internt tak per version (F07 steg 3, samordnarens beslut under policy B).
   "SM-200",
+  // Samma dag: misslyckade anrop med tokens ar var kostnad, och bara ett
+  // avklippt svar ar kundens (kostnadsjournalens rester, fas tva omrade 3).
+  "SM-170",
+  // Samma dag: en modell utan pris larmar, och avstamningen tar upp markoren
+  // igen forst vid ny usage eller ny pristabell.
+  "SM-175",
 ]);
 
 /**

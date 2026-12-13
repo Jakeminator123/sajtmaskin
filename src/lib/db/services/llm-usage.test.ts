@@ -79,7 +79,7 @@ async function recordedRow(input: RecordLlmUsageInput): Promise<Record<string, u
 function customerCharge(rows: unknown[]) {
   const quote = buildGenerationQuote(rows as never);
   return calculateCustomerCharge({
-    providerCostMicroUsd: quote.providerCostMicroUsd,
+    providerCostMicroUsd: quote.customerCostMicroUsd,
     usdToSekOre: DEFAULT_USD_TO_SEK_ORE,
     markupBasisPoints: DEFAULT_MARKUP_BASIS_POINTS,
     sekPerCreditOre: DEFAULT_SEK_PER_CREDIT_ORE,

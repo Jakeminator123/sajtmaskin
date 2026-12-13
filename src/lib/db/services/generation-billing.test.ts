@@ -202,6 +202,49 @@ describe("buildGenerationQuote", () => {
     const quote = buildGenerationQuote([usageRow({ model: "gpt-5.3-codex" }) as never]);
     expect(quote.estimatedModels).toEqual(["gpt-5.3-codex"]);
   });
+
+  // SM-170: a failed call with tokens is our provider cost; only a cut response is the customer's.
+  it("counts a failed call with tokens as our cost and only a cut response as the customer's", () => {
+    const quote = buildGenerationQuote([
+      usageRow({ id: "ok", cost_microusd: 1_000 }),
+      usageRow({ id: "cut", ok: false, error_code: "output_truncated", cost_microusd: 200 }),
+      usageRow({ id: "provider", ok: false, error_code: "provider_stream_error", cost_microusd: 30 }),
+      usageRow({ id: "no-code", ok: false, error_code: null, cost_microusd: 4 }),
+    ] as never);
+
+    expect(quote.providerCostMicroUsd).toBe(1_234);
+    expect(quote.customerCostMicroUsd).toBe(1_200);
+    expect(quote.llmCalls).toBe(4);
+    expect(quote.outputTokens).toBe(400);
+    expect(quote.incompleteUsageIds).toEqual([]);
+    expect(quote.breakdown.map(({ usageId, errorCode, customerBillable }) => ({ usageId, errorCode, customerBillable }))).toEqual([
+      { usageId: "ok", errorCode: undefined, customerBillable: undefined },
+      { usageId: "cut", errorCode: "output_truncated", customerBillable: undefined },
+      { usageId: "provider", errorCode: "provider_stream_error", customerBillable: false },
+      { usageId: "no-code", errorCode: undefined, customerBillable: false },
+    ]);
+  });
+
+  it("keeps a failed call's missing price and estimate out of the customer's price", () => {
+    const quote = buildGenerationQuote([
+      usageRow({ id: "ok" }),
+      usageRow({ id: "failed-unpriced", ok: false, error_code: "invalid_model_output", model: "provider-model-without-price" }),
+      usageRow({ id: "failed-estimated", ok: false, error_code: "review_error", model: "gpt-5.3-codex" }),
+    ] as never);
+
+    expect(quote.unpricedModels).toEqual([]);
+    expect(quote.ownCostUnpricedModels).toEqual(["provider-model-without-price"]);
+    expect(quote.estimatedModels).toEqual([]);
+    expect(quote.providerCostMicroUsd).toBeGreaterThan(quote.customerCostMicroUsd);
+  });
+
+  it("lets a cut response without a price hold back the customer's price", () => {
+    const quote = buildGenerationQuote([
+      usageRow({ id: "cut", ok: false, error_code: "output_truncated", model: "provider-model-without-price" }),
+    ] as never);
+    expect(quote.unpricedModels).toEqual(["provider-model-without-price"]);
+    expect(quote.ownCostUnpricedModels).toEqual([]);
+  });
 });
 
 function decisionFromQuote(

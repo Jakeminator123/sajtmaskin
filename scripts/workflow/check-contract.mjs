@@ -67,8 +67,10 @@ export const POLICY_FLOORS = Object.freeze({
   // SM-174, rättade av #2202, SM-156 (projekttaket före briefen), SM-144
   // (byggvalen över inloggning), SM-177 (slutligt stoppad version kostar 0) och
   // SM-180 (en autofix som vårt fel bröt debiteras inte). 2026-12-13 SM-200
-  // (internt tak per version för reparationer som fälls till kostnad 0).
-  retiredBugIdsSha256: "d14f7767a79d47c15e972b5fe02c8c0285d9db38a9f722dfccd0de1b48ad5d44",
+  // (internt tak per version för reparationer som fälls till kostnad 0),
+  // SM-170 (misslyckade anrop med tokens är vår kostnad) och SM-175 (en modell
+  // utan pris larmar och stoppar avstämningens upprepning).
+  retiredBugIdsSha256: "ec8332a024e0053efcdcbb1475657885086a272e5ab5d432665b19d96175a849",
   // Canonical required PR-head checks and the workflow that may publish them.
   // GitHubs live ruleset is mergeägare; denna karta hindrar namnspoofing.
   requiredCheckOwners: REQUIRED_CHECK_OWNERS,

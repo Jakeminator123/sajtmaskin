@@ -188,7 +188,7 @@ describe("getGenerationBillingAdminData user totals", () => {
     const main = execute.mock.calls.map((call) => renderSql(call[0])).find((sql) => sql.includes("as \"promptexcerpt\""));
     expect(main).toBeDefined();
     const text = main!.replace(/\s+/g, " ");
-    expect(text).toContain("from llm_usage lu where lu.version_id = gb.version_id and (gb.usage_started_at is null or lu.created_at >= gb.usage_started_at) and lu.ok is not false");
+    expect(text).toContain("from llm_usage lu where lu.version_id = gb.version_id and (gb.usage_started_at is null or lu.created_at >= gb.usage_started_at) and ( lu.ok is not false or coalesce(lu.input_tokens, lu.cached_input_tokens, lu.cache_write_tokens, lu.output_tokens, lu.reasoning_tokens) is not null )");
     expect(text).toContain("sum((lu.meta->>'tiercostmicrousd')::numeric - lu.cost_microusd)");
     expect(text).toContain("where lu.meta->>'pricetierstatus' = 'priced'");
   });
@@ -202,7 +202,7 @@ describe("getGenerationBillingAdminData user totals", () => {
       "sum(case when served.priced_calls > 0 then round(greatest(0, gb.provider_cost_microusd + served.delta_microusd) * gb.usd_to_sek_ore / 1000000.0) else gb.provider_cost_ore end)";
     for (const sql of [summary, users]) {
       const text = sql!.replace(/\s+/g, " ");
-      expect(text).toContain("from llm_usage lu where lu.version_id = gb.version_id and (gb.usage_started_at is null or lu.created_at >= gb.usage_started_at) and lu.ok is not false");
+      expect(text).toContain("from llm_usage lu where lu.version_id = gb.version_id and (gb.usage_started_at is null or lu.created_at >= gb.usage_started_at) and ( lu.ok is not false or coalesce(lu.input_tokens, lu.cached_input_tokens, lu.cache_write_tokens, lu.output_tokens, lu.reasoning_tokens) is not null )");
       expect(text).toContain(`coalesce(${servedCost}, 0)::integer as "providercostore"`);
       expect(text).not.toMatch(/sum\((?:gb\.)?provider_cost_ore\)/);
     }

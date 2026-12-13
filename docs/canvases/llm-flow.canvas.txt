@@ -63,7 +63,7 @@ type CanvasData = {
 const DATA: CanvasData = {
   "meta": {
     "repo": "Jakeminator123/sajtmaskin",
-    "commit": "300cc53fd",
+    "commit": "bc645cc53",
     "commitDate": "2026-12-13",
     "sinceDays": 14
   },
@@ -71,8 +71,8 @@ const DATA: CanvasData = {
     "processes": 8,
     "openP0": 0,
     "openP1": 0,
-    "openP2": 5,
-    "openP3": 41,
+    "openP2": 4,
+    "openP3": 40,
     "blocked": 3,
     "shaky": 4,
     "evalExactHitPct": null
@@ -142,7 +142,7 @@ const DATA: CanvasData = {
         "P3": 2,
         "other": 0
       },
-      "churn": 62,
+      "churn": 57,
       "summary": "Modellregister och LLM-kedja: byggprofiler, prompt assist, brief/defaults, phase-routing för planner/fixer/verifier, repair-passgränser, tokenbudgetar, route-timeouts och placehold",
       "note": "3 oppna backlog-rader (P0:0 P1:0 P2:1 P3:2)"
     },
@@ -185,15 +185,15 @@ const DATA: CanvasData = {
       "status": "blocked",
       "statusLabel": "Blockerat",
       "tone": "danger",
-      "openBugs": 42,
+      "openBugs": 40,
       "openByPrio": {
         "P0": 0,
         "P1": 0,
-        "P2": 5,
-        "P3": 37,
+        "P2": 4,
+        "P3": 36,
         "other": 0
       },
-      "churn": 44,
+      "churn": 39,
       "summary": "Tier-2 VM-preview, F2/F3-livscykel (`engine_versions.lifecycle_stage`), repair/promotion, prompt-dumps och logg/telemetri för buildern. `done` kan bära `previewPending` och `previe",
       "note": "BLOCKER: `SM-189` Sajtagentens prompt säger att motorn bygger in en lösning per funktionstyp «åt g…"
     },
@@ -271,12 +271,6 @@ const DATA: CanvasData = {
       "blocker": false,
       "kind": "open",
       "fynd": "`SM-165` Fel före första versionen kan inte loggas: `engine_version_error_logs.version_id` är `NOT NULL`."
-    },
-    {
-      "prio": "P2",
-      "blocker": false,
-      "kind": "open",
-      "fynd": "`SM-170` Misslyckade anrop (`ok: false`) hoppas över i prisberäkningen även när de har tokens. Ett avkortat s…"
     },
     {
       "prio": "P2",
