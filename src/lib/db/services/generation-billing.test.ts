@@ -795,9 +795,11 @@ describe("the repair cap per version (SM-200)", () => {
     expect(text).toBe(
       "Den här versionen har reparerats tre gånger det senaste dygnet utan att klara den tekniska kvalitetskontrollen. " +
         "Reparationerna kostade inga credits. Nya reparationer av versionen kan startas igen 2026-12-13 10:30; " +
-        "du kan ändra själv, bygga en ny version eller kontakta oss.",
+        "du kan ändra själv eller kontakta oss.",
     );
     expect(text).not.toMatch(/waiver|marker|verdict|gate/i);
+    // V3 on #2232: the account block may hold too, so the text never promises a new build.
+    expect(text).not.toMatch(/bygga/i);
   });
 });
 

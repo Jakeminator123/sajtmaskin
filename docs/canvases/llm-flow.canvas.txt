@@ -63,7 +63,7 @@ type CanvasData = {
 const DATA: CanvasData = {
   "meta": {
     "repo": "Jakeminator123/sajtmaskin",
-    "commit": "bb3580802",
+    "commit": "300cc53fd",
     "commitDate": "2026-12-13",
     "sinceDays": 14
   },
@@ -142,7 +142,7 @@ const DATA: CanvasData = {
         "P3": 2,
         "other": 0
       },
-      "churn": 61,
+      "churn": 62,
       "summary": "Modellregister och LLM-kedja: byggprofiler, prompt assist, brief/defaults, phase-routing för planner/fixer/verifier, repair-passgränser, tokenbudgetar, route-timeouts och placehold",
       "note": "3 oppna backlog-rader (P0:0 P1:0 P2:1 P3:2)"
     },
@@ -193,7 +193,7 @@ const DATA: CanvasData = {
         "P3": 37,
         "other": 0
       },
-      "churn": 43,
+      "churn": 44,
       "summary": "Tier-2 VM-preview, F2/F3-livscykel (`engine_versions.lifecycle_stage`), repair/promotion, prompt-dumps och logg/telemetri för buildern. `done` kan bära `previewPending` och `previe",
       "note": "BLOCKER: `SM-189` Sajtagentens prompt säger att motorn bygger in en lösning per funktionstyp «åt g…"
     },

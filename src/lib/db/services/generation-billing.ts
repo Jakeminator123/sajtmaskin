@@ -413,7 +413,7 @@ export function qualityGateVersionRepairCapMessage(reopensAt: Date): string {
     "Den här versionen har reparerats tre gånger det senaste dygnet utan att klara den tekniska kvalitetskontrollen. " +
     "Reparationerna kostade inga credits. " +
     `Nya reparationer av versionen kan startas igen ${formatQualityGateReopenTime(reopensAt)}; ` +
-    "du kan ändra själv, bygga en ny version eller kontakta oss."
+    "du kan ändra själv eller kontakta oss."
   );
 }
 

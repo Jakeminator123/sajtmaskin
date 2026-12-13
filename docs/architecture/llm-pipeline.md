@@ -710,7 +710,8 @@ från taket. Kunden kan fortfarande ändra själv och bygga en ny version. Svare
 `limitReached`, `reopensAt` och texten «Den här versionen har reparerats tre
 gånger det senaste dygnet utan att klara den tekniska kvalitetskontrollen.
 Reparationerna kostade inga credits. Nya reparationer av versionen kan startas
-igen {tid}; du kan ändra själv, bygga en ny version eller kontakta oss.»
+igen {tid}; du kan ändra själv eller kontakta oss.» Texten lovar inget nytt
+bygge, eftersom kontots spärr kan hålla samtidigt.
 (`qualityGateVersionRepairCapResponse` i
 [quality-gate-build-block.ts](../../src/lib/credits/quality-gate-build-block.ts)).
 Taket läses utan lås: en reparation som fortfarande kör har inget utslag ännu,
