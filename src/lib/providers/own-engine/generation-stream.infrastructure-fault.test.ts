@@ -44,6 +44,8 @@ import { createOwnEngineGenerationStream } from "./generation-stream";
 type StreamParams = Parameters<typeof createOwnEngineGenerationStream>[0];
 
 const commitCredits = vi.fn();
+/** F07 step 5: the account's cap hears only a final order at cost 0. */
+const onUnbilled = vi.fn(async (_reason: string) => {});
 
 function streamParams(chatId: string, pipelineStream: ReadableStream<Uint8Array>): StreamParams {
   return {
@@ -80,6 +82,7 @@ function streamParams(chatId: string, pipelineStream: ReadableStream<Uint8Array>
     resolvedScaffold: null,
     urlMap: {},
     commitCredits,
+    onUnbilledWithoutVersion: onUnbilled,
   };
 }
 
@@ -142,6 +145,7 @@ describe("infrastructureFault utan version (granskningen av #2124, k4; F07)", ()
     expect(commitCredits).not.toHaveBeenCalled();
     expect(ourFaultRows()).toHaveLength(1);
     expect(ourFaultRows()[0]?.[0]).toBe("chat_infra_event");
+    expect(onUnbilled).not.toHaveBeenCalled();
   });
 
   it("samma sak när flaggan kommer från pipelinen: ett socketfel mitt i strömmen", async () => {
@@ -166,6 +170,7 @@ describe("infrastructureFault utan version (granskningen av #2124, k4; F07)", ()
 
     expect(commitCredits).not.toHaveBeenCalled();
     expect(ourFaultRows()).toHaveLength(1);
+    expect(onUnbilled).not.toHaveBeenCalled();
   });
 
   it("kontroll: ett leverantörsfel i samma form debiteras inte", async () => {
@@ -175,6 +180,7 @@ describe("infrastructureFault utan version (granskningen av #2124, k4; F07)", ()
 
     expect(commitCredits).not.toHaveBeenCalled();
     expect(ourFaultRows()).toHaveLength(1);
+    expect(onUnbilled).not.toHaveBeenCalled();
   });
 
   // Samordnarens beslut på fynd 3 och 4 i granskningen av #2236 (inte ägarens
@@ -196,6 +202,7 @@ describe("infrastructureFault utan version (granskningen av #2124, k4; F07)", ()
     expect(commitCredits).not.toHaveBeenCalled();
     expect(ourFaultRows()).toHaveLength(1);
     expect(onOurFault).toHaveBeenCalledOnce();
+    expect(onUnbilled).not.toHaveBeenCalled();
   });
 
   it("kontroll: Avbryt utan fel debiteras som förut", async () => {
@@ -207,6 +214,7 @@ describe("infrastructureFault utan version (granskningen av #2124, k4; F07)", ()
 
     expect(commitCredits).toHaveBeenCalledOnce();
     expect(ourFaultRows()).toHaveLength(0);
+    expect(onUnbilled).not.toHaveBeenCalled();
   });
 
   // Samordnarens beslut på fynd 2 (#2236): en halv fil efter vårt fel får
@@ -227,6 +235,7 @@ describe("infrastructureFault utan version (granskningen av #2124, k4; F07)", ()
     expect(commitCredits).not.toHaveBeenCalled();
     expect(ourFaultRows()).toHaveLength(1);
     expect(onOurFault).toHaveBeenCalledOnce();
+    expect(onUnbilled).not.toHaveBeenCalled();
   });
 
   it("kontroll: en halv fil utan vårt fel är kundens tur", async () => {
@@ -243,5 +252,8 @@ describe("infrastructureFault utan version (granskningen av #2124, k4; F07)", ()
     expect(commitCredits).not.toHaveBeenCalled();
     expect(ourFaultRows()).toHaveLength(0);
     expect(onOurFault).not.toHaveBeenCalled();
+    // A final order at cost 0 that was not our fault: counted toward the cap, once.
+    expect(onUnbilled).toHaveBeenCalledOnce();
+    expect(onUnbilled).toHaveBeenCalledWith("partial_file_output");
   });
 });
