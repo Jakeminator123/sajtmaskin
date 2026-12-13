@@ -1,5 +1,8 @@
+import { createHash } from "node:crypto";
+
 import { and, eq, gte, ne, or, sql, type SQL } from "drizzle-orm";
 import { nanoid } from "nanoid";
+import priceTable from "@/../config/ai_models/pricing.json";
 import {
   CREDIT_PACKAGE_SEK_PER_CREDIT_ORE,
   CREDIT_PACKAGE_VAT_PERCENT,
@@ -1287,6 +1290,19 @@ type UsageRow = typeof llmUsage.$inferSelect;
 const UNPRICED_AT_PRICE_VERSION_FIELD = "unpricedAtPriceVersion";
 
 /**
+ * SM-175 (finding F3 on #2235): the version of the price table's models, read
+ * from their content. `MODEL_PRICE_VERSION` (`schemaVersion:verifiedAt`) stays
+ * the same when a missing price is added, so a marker that waits for that
+ * price would never be taken up again; this changes with every edit of a
+ * model or its rates.
+ */
+export function priceTableContentVersion(models: unknown): string {
+  return `models:${createHash("sha256").update(JSON.stringify(models)).digest("hex").slice(0, 16)}`;
+}
+
+export const PRICE_TABLE_CONTENT_VERSION = priceTableContentVersion(priceTable.models);
+
+/**
  * SM-175: a model without a price leaves the customer's price incomplete (or,
  * for a failed call that is only our cost, our own cost too low), so every
  * settlement that meets one says so in the log, the way this module reports
@@ -1302,18 +1318,6 @@ function alarmUnpricedModels(target: { chatId: string; versionId: string }, quot
     priceVersion: MODEL_PRICE_VERSION,
   });
 }
-
-/**
- * SM-170: the failed calls whose tokens are the customer's. A response cut at
- * the length cap is the version's usage: a cut answer charges the version as
- * before, also a recovered one (the decision row 2026-12-12 Prissättning /
- * återställd version efter vårt fel, and the event table in llm-pipeline.md),
- * so its main step is part of the price. Every other failed call that
- * consumed tokens (a provider or stream fault, an image that never reached
- * the page, an internal call that failed, an error we do not recognise) is
- * our provider cost only, and the customer's price stays what it was.
- */
-const CUSTOMER_BILLABLE_FAILED_CALL_CODES: ReadonlySet<string> = new Set(["output_truncated"]);
 
 export type GenerationQuote = {
   llmCalls: number;
@@ -1380,10 +1384,11 @@ export function buildGenerationQuote(rows: UsageRow[]): GenerationQuote {
     if (!hasTokenUsage && !failed) incompleteUsageIds.push(row.id);
     // A failed call without tokens has no cost to count.
     if (failed && !hasTokenUsage) continue;
-    // SM-170: a failed call with tokens is our provider cost. Only a cut
-    // response is the customer's; the rest never touches the customer's
-    // price, its completeness or its estimate flag.
-    const customerBillable = !failed || CUSTOMER_BILLABLE_FAILED_CALL_CODES.has(row.error_code ?? "");
+    // SM-170: a failed call with tokens is our provider cost only, also a
+    // response cut at the length cap. It never touches the customer's price,
+    // its completeness or its estimate flag, so the customer pays what the
+    // version cost before (the coordinator's decision on finding F1 of #2235).
+    const customerBillable = !failed;
 
     const frozenBreakdown =
       row.cost_breakdown &&
@@ -2196,9 +2201,11 @@ async function settleGenerationBillingOnce(
           incompleteUsageIds: quote.incompleteUsageIds,
           // SM-175: the customer's price waits only for a model's price, so
           // the reconciliation leaves the marker until new usage arrives or
-          // the price table changes.
+          // a model or its price in the table changes.
           ...(billedQuote.unpricedModels.length > 0 &&
-            billedQuote.incompleteUsageIds.length === 0 && { [UNPRICED_AT_PRICE_VERSION_FIELD]: MODEL_PRICE_VERSION }),
+            billedQuote.incompleteUsageIds.length === 0 && {
+              [UNPRICED_AT_PRICE_VERSION_FIELD]: PRICE_TABLE_CONTENT_VERSION,
+            }),
           ...(writtenOffCredits > 0 && { writtenOffCredits }),
           ...(quickEntitlementId && { quickBuilderEntitlementId: quickEntitlementId }),
           ...(quick?.revision && { quickBuilderVerifiedRevision: quick.revision }),
@@ -2551,10 +2558,11 @@ export async function reattributeGenerationBillingUsage(input: {
  * for the Postgres lane, which runs it against chosen rows.
  *
  * SM-175: a marker whose customer price waits only for a model's price
- * (`unpricedAtPriceVersion`, written at the current price table) is taken up
- * again only when new usage has arrived since that settlement (a count that
- * no longer matches, or claimed usage not yet attached) or the price table
- * has changed; retrying it otherwise changes nothing.
+ * (`unpricedAtPriceVersion`, written at the price table's content version) is
+ * taken up again only when new usage has arrived since that settlement (a
+ * count that no longer matches, or claimed usage not yet attached) or a model
+ * or its price in the table has changed ({@link PRICE_TABLE_CONTENT_VERSION},
+ * finding F3 on #2235); retrying it otherwise changes nothing.
  */
 export function generationBillingReconciliationCandidateSql(): SQL {
   return sql`(
@@ -2566,7 +2574,7 @@ export function generationBillingReconciliationCandidateSql(): SQL {
     )
     OR (
       gb.status IN ('unpriced', 'needs_reconciliation')
-      AND (gb.price_breakdown ->> ${sql.raw(`'${UNPRICED_AT_PRICE_VERSION_FIELD}'`)}) IS DISTINCT FROM ${MODEL_PRICE_VERSION}::text
+      AND (gb.price_breakdown ->> ${sql.raw(`'${UNPRICED_AT_PRICE_VERSION_FIELD}'`)}) IS DISTINCT FROM ${PRICE_TABLE_CONTENT_VERSION}::text
     )
     OR gb.llm_calls <> (
       SELECT COUNT(*)::integer

@@ -4,9 +4,10 @@
  * the receipt's «Inte visat i koden»):
  *
  * - SM-170: a failed call with tokens is our provider cost on the marker, and
- *   only a cut response is the customer's.
+ *   never the customer's, also a cut response (finding F1 on #2235).
  * - SM-175: a marker that waits only for a model's price is taken up by the
- *   reconciliation again only on new usage or a new price table.
+ *   reconciliation again only on new usage or a changed model in the price
+ *   table, also when `schemaVersion:verifiedAt` stays (finding F3 on #2235).
  * - #2217: the settlement's SQL (the `version_id` filter, and the
  *   `meta.claimKey` requirement in the recovery and the reconciliation) run
  *   against a real shadow row.
@@ -27,6 +28,7 @@ import { PgDialect } from "drizzle-orm/pg-core";
 import { Pool } from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
+import priceTable from "../../config/ai_models/pricing.json";
 import { calculateCustomerCharge, calculateModelCost, MODEL_PRICE_VERSION } from "../../src/lib/billing/model-cost";
 import { checkDbEnvTarget, loadDbTargets, resolveConfiguredDbUrl } from "./check-db-env-target.mjs";
 import { resolveSslConfig } from "./db-ssl.mjs";
@@ -198,7 +200,7 @@ describe.skipIf(!target.url)("kostnadsjournalen mot riktig Postgres", () => {
     await pool.end().catch(() => null);
   }, 60_000);
 
-  it("SM-170: räknar misslyckade anrop med tokens i vår kostnad och bara det avkortade i kundens pris", async () => {
+  it("SM-170: räknar misslyckade anrop med tokens i vår kostnad och inget av dem i kundens pris", async () => {
     const settings = await billing.getGenerationBillingSettings();
     const charge = (providerCostMicroUsd: number) =>
       calculateCustomerCharge({
@@ -214,25 +216,25 @@ describe.skipIf(!target.url)("kostnadsjournalen mot riktig Postgres", () => {
     await insertUsage({ id: `usage_gbjournal_provider_${runTag}`, versionId, ok: false, errorCode: "provider_stream_error" });
 
     const first = await billing.settleGenerationBilling({ chatId, versionId, userId });
-    expect(first).toMatchObject({ creditsCharged: charge(2 * callCost).credits, providerCostMicroUsd: 3 * callCost });
+    expect(first).toMatchObject({ creditsCharged: charge(callCost).credits, providerCostMicroUsd: 3 * callCost });
     // Settled again: nothing more is charged (exactly once).
     await expect(billing.settleGenerationBilling({ chatId, versionId, userId })).resolves.toMatchObject({
-      creditsCharged: charge(2 * callCost).credits,
+      creditsCharged: charge(callCost).credits,
       creditsAddedThisRun: 0,
       creditsRefundedThisRun: 0,
     });
     expect(await marker(versionId)).toMatchObject({
       llm_calls: 3,
-      credits_charged: charge(2 * callCost).credits,
+      credits_charged: charge(callCost).credits,
       provider_cost_microusd: 3 * callCost,
       provider_cost_ore: charge(3 * callCost).providerCostOre,
-      billable_ore: charge(2 * callCost).billableOre,
+      billable_ore: charge(callCost).billableOre,
     });
     const { rows } = await pool.query<{ amount: number }>(
       "select amount from transactions where user_id = $1 and type = 'generation_usage'",
       [userId],
     );
-    expect(rows.map((row) => row.amount)).toEqual([-charge(2 * callCost).credits]);
+    expect(rows.map((row) => row.amount)).toEqual([-charge(callCost).credits]);
     // Admin's served-tier lateral reads the same rows; its SQL must run in Postgres.
     await expect(billing.getGenerationBillingAdminData(1, 5)).resolves.toBeDefined();
   }, 60_000);
@@ -247,17 +249,25 @@ describe.skipIf(!target.url)("kostnadsjournalen mot riktig Postgres", () => {
       creditsCharged: 0,
       unpricedModels: [unpricedModel],
     });
-    expect((await marker(versionId))?.price_breakdown).toMatchObject({ unpricedAtPriceVersion: MODEL_PRICE_VERSION });
+    expect((await marker(versionId))?.price_breakdown).toMatchObject({
+      unpricedAtPriceVersion: billing.PRICE_TABLE_CONTENT_VERSION,
+    });
     expect(await reconciliationCandidates([versionId])).toEqual([]);
 
-    // A new price table takes it up once more.
+    // Finding F3 on #2235: a model got its price in the table, and
+    // `schemaVersion:verifiedAt` stayed. The marker was settled at the table
+    // without that model; the reconciliation takes it up exactly once.
+    const { [Object.keys(priceTable.models)[0]!]: _added, ...modelsBefore } = priceTable.models as Record<string, unknown>;
+    expect(`${priceTable.schemaVersion}:${priceTable.verifiedAt}`).toBe(MODEL_PRICE_VERSION);
     await pool.query(
       `update generation_billings
-          set price_breakdown = price_breakdown || '{"unpricedAtPriceVersion":"an-older-table"}'::jsonb
+          set price_breakdown = price_breakdown || jsonb_build_object('unpricedAtPriceVersion', $2::text)
         where version_id = $1`,
-      [versionId],
+      [versionId, billing.priceTableContentVersion(modelsBefore)],
     );
     expect(await reconciliationCandidates([versionId])).toEqual([versionId]);
+    await billing.settleGenerationBilling({ chatId, versionId, userId });
+    expect(await reconciliationCandidates([versionId])).toEqual([]);
     await billing.settleGenerationBilling({ chatId, versionId, userId });
     expect(await reconciliationCandidates([versionId])).toEqual([]);
 

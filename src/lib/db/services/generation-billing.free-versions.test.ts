@@ -14,6 +14,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { getTableName, type SQL, type Table } from "drizzle-orm";
 import { PgDialect } from "drizzle-orm/pg-core";
+import priceTable from "@/../config/ai_models/pricing.json";
 import { calculateCustomerCharge, MODEL_PRICE_VERSION } from "@/lib/billing/model-cost";
 import { FREE_GENERATION_VERSIONS, GENERATION_OVERDRAFT_CREDITS } from "@/lib/credits/pricing";
 
@@ -2630,9 +2631,9 @@ describe("D04: en version som kvalitetsgrinden slutligt stoppar", () => {
   });
 });
 
-// SM-170: a failed call that consumed tokens is our provider cost; only a
-// response cut at the length cap is the customer's (the decision on a
-// recovered version: a cut answer charges the version as before).
+// SM-170: a failed call that consumed tokens is our provider cost only, also a
+// response cut at the length cap: the customer's price stays what it was (the
+// coordinator's decision on findings F1, F2 and F4 of #2235).
 describe("SM-170: misslyckade anrop med tokens", () => {
   const charge = (providerCostMicroUsd: number) => calculateCustomerCharge({ providerCostMicroUsd, ...PRICING });
   const gateRow = (versionId: string, verification_state: string, release_state = "draft") =>
@@ -2649,7 +2650,7 @@ describe("SM-170: misslyckade anrop med tokens", () => {
       error_code: errorCode,
     });
 
-  it("debiterar ett avkortat steg i en godkänd version och räknar det i vår kostnad", async () => {
+  it("debiterar inte ett avkortat steg i en godkänd version men räknar det i vår kostnad", async () => {
     seedUser({ diamonds: 100, free_generation_available: false });
     seedOrder("v1");
     failedCall("v1", "output_truncated");
@@ -2657,30 +2658,30 @@ describe("SM-170: misslyckade anrop med tokens", () => {
 
     expect(await settle("v1")).toMatchObject({
       status: "charged",
-      creditsCharged: charge(2 * COST_MICRO_USD).credits,
+      creditsCharged: EXPECTED_CHARGE,
       providerCostMicroUsd: 2 * COST_MICRO_USD,
     });
     expect(state.billings.get("v1")).toMatchObject({
       provider_cost_microusd: 2 * COST_MICRO_USD,
       provider_cost_ore: charge(2 * COST_MICRO_USD).providerCostOre,
-      billable_ore: charge(2 * COST_MICRO_USD).billableOre,
+      billable_ore: charge(COST_MICRO_USD).billableOre,
     });
   });
 
-  it("debiterar en avkortad återställd version efter kundens eget stopp för sitt huvudsteg", async () => {
+  it("debiterar inte en återställd version vars enda steg klipptes, men räknar steget i vår kostnad", async () => {
     seedUser({ diamonds: 100, free_generation_available: false });
     // Finalize's marker for a recovered version that was not our fault: no waiver.
     seedVersion("cut", { free_generation_eligible: false });
     failMainCall("cut", "output_truncated");
 
     expect(await settle("cut")).toMatchObject({
-      status: "charged",
-      creditsCharged: EXPECTED_CHARGE,
+      status: "zero_cost",
+      creditsCharged: 0,
       providerCostMicroUsd: COST_MICRO_USD,
     });
-    expect(user()).toMatchObject({ diamonds: 100 - EXPECTED_CHARGE });
+    expect(user()).toMatchObject({ diamonds: 100 });
     expect(state.billings.get("cut")?.price_breakdown).toMatchObject({
-      calls: [expect.objectContaining({ usageId: "usage_cut", errorCode: "output_truncated" })],
+      calls: [expect.objectContaining({ usageId: "usage_cut", errorCode: "output_truncated", customerBillable: false })],
     });
   });
 
@@ -2819,6 +2820,191 @@ describe("SM-170: misslyckade anrop med tokens", () => {
   });
 });
 
+// Findings F1, F2 and F4 of the review of #2235: every row of the reviewer's
+// before/after table, locked on the customer's price BEFORE SM-170 and on our
+// own cost AFTER it (the coordinator's decision: the customer's price stays
+// unchanged, a failed call with tokens is our cost only). Unit: one call costs
+// COST_MICRO_USD and EXPECTED_CHARGE credits.
+describe("Granskningen av #2235: kundens pris som före, vår kostnad som efter", () => {
+  const charge = (providerCostMicroUsd: number) => calculateCustomerCharge({ providerCostMicroUsd, ...PRICING });
+  const gateRow = (versionId: string, verification_state: string, release_state = "draft") =>
+    state.versions.set(versionId, { id: versionId, chat_id: CHAT, verification_state, release_state });
+  const base = (versionId: string) => state.usage.find((row) => row.id === `usage_${versionId}`)!;
+  const failMain = (versionId: string, errorCode: string) => Object.assign(base(versionId), { ok: false, error_code: errorCode });
+  const extra = (versionId: string, id: string, overrides: Row = {}) =>
+    state.usage.push({ ...base(versionId), id: `usage_${versionId}_${id}`, ...overrides });
+  const cut = { ok: false, error_code: "output_truncated" };
+  const marker = (versionId: string) => state.billings.get(versionId)!;
+  const ownCost = (calls: number) => ({
+    provider_cost_microusd: calls * COST_MICRO_USD,
+    provider_cost_ore: charge(calls * COST_MICRO_USD).providerCostOre,
+  });
+
+  it("T1: en godkänd version med ett avklippt anrop kostar kunden ett anrop, också efter tre avräkningar", async () => {
+    seedUser({ diamonds: 100, free_generation_available: false });
+    seedOrder("v1");
+    extra("v1", "cut", cut);
+    gateRow("v1", "passed", "promoted");
+    for (let run = 0; run < 3; run += 1) await settle("v1");
+
+    expect(marker("v1")).toMatchObject({
+      status: "charged",
+      credits_charged: EXPECTED_CHARGE,
+      billable_ore: charge(COST_MICRO_USD).billableOre,
+      ...ownCost(2),
+    });
+    expect(user()).toMatchObject({ diamonds: 100 - EXPECTED_CHARGE });
+  });
+
+  it("T2: en återställd version vars huvudsteg klipptes kostar 0 utan gratisplats", async () => {
+    seedUser({ diamonds: 100, free_generation_available: false });
+    seedVersion("cut", { free_generation_eligible: false, price_breakdown: { qualityGateOrder: "recovered" } });
+    failMain("cut", "output_truncated");
+    gateRow("cut", "failed");
+    await settle("cut");
+
+    expect(marker("cut")).toMatchObject({ status: "zero_cost", credits_charged: 0, billable_ore: 0, ...ownCost(1) });
+    expect(user()).toMatchObject({ diamonds: 100 });
+  });
+
+  it("T3: samma version med gratisplats kvar tar platsen som förut och kostar 0", async () => {
+    seedUser({ diamonds: 100, free_generation_available: true });
+    seedVersion("cut", { price_breakdown: { qualityGateOrder: "recovered" } });
+    failMain("cut", "output_truncated");
+    gateRow("cut", "failed");
+    await settle("cut");
+
+    expect(marker("cut")).toMatchObject({
+      status: "free_generation",
+      credits_charged: 0,
+      free_generation_applied: true,
+      ...ownCost(1),
+    });
+  });
+
+  it("T4: en autofix på plats som klipps på en avräknad version lägger inget till kundens pris", async () => {
+    seedUser({ diamonds: 100, free_generation_available: false });
+    seedOrder("a", { free_generation_eligible: false, claim_keys: ["base"], price_breakdown: { qualityGateOrder: "approved" } });
+    gateRow("a", "passed", "promoted");
+    await settle("a");
+    await billing.noteOrdinaryRepairRequest({ versionId: "a", chatId: CHAT, claimKey: "fix1" });
+    extra("a", "fix1_cut", { ...cut, meta: { claimKey: "fix1" } });
+    await settle("a");
+    expect(marker("a")).toMatchObject({ status: "charged", credits_charged: EXPECTED_CHARGE, ...ownCost(2) });
+
+    gateRow("a", "failed");
+    await billing.settleFailedOrder({
+      chatId: CHAT, versionId: "a", userId: USER, verdict: "rejected", source: "test", repairRequest: { claimKey: "fix1" },
+    });
+    expect(marker("a")).toMatchObject({ credits_charged: EXPECTED_CHARGE, ...ownCost(2) });
+    expect(user()).toMatchObject({ diamonds: 100 - EXPECTED_CHARGE });
+  });
+
+  it("T5: en gammal markör med ett avklippt steg debiteras inget i efterhand vid nästa avräkning", async () => {
+    seedUser({ diamonds: 100 - EXPECTED_CHARGE, free_generation_available: false });
+    seedOrder("old", {
+      free_generation_eligible: false,
+      status: "charged",
+      credits_charged: EXPECTED_CHARGE,
+      llm_calls: 2,
+      provider_cost_microusd: COST_MICRO_USD,
+      price_breakdown: { qualityGateOrder: "approved" },
+    });
+    extra("old", "cut", { ...cut, created_at: new Date("2026-11-01T10:00:00.000Z") });
+    gateRow("old", "passed", "promoted");
+
+    expect(await settle("old")).toMatchObject({ creditsAddedThisRun: 0, creditsCharged: EXPECTED_CHARGE });
+    expect(marker("old")).toMatchObject({ status: "charged", credits_charged: EXPECTED_CHARGE, ...ownCost(2) });
+    expect(user()).toMatchObject({ diamonds: 100 - EXPECTED_CHARGE });
+  });
+
+  it("T6: en version med undantag: en gratis och en betald reparation som klipps kostar båda 0", async () => {
+    seedUser({ diamonds: 100, free_generation_available: false });
+    seedVersion("w", { free_generation_eligible: false, price_breakdown: { streamInterruptionWaived: true } });
+    failMain("w", "provider_stream_error");
+    const book = (claimKey: string, acceptPaid?: boolean) =>
+      billing.bookStreamInterruptionRepair({ versionId: "w", chatId: CHAT, claimKey, ...(acceptPaid && { acceptPaid }) });
+    await book("r1");
+    extra("w", "r1_cut", { ...cut, meta: { claimKey: "r1" } });
+    await settle("w");
+    expect(marker("w")).toMatchObject({ status: billing.STREAM_INTERRUPTED_UNBILLED_STATUS, credits_charged: 0, ...ownCost(2) });
+
+    await book("r2");
+    expect(await book("r3", true)).toBe("paid");
+    extra("w", "r3_cut", { ...cut, meta: { claimKey: "r3" } });
+    await settle("w");
+    expect(marker("w")).toMatchObject({ status: billing.STREAM_INTERRUPTED_UNBILLED_STATUS, credits_charged: 0, ...ownCost(3) });
+    expect(user()).toMatchObject({ diamonds: 100 });
+  });
+
+  it.each(["rejected", "our_fault"] as const)("T7: en slutligt stoppad version (%s) kostar 0", async (verdict) => {
+    seedUser({ diamonds: 100, free_generation_available: false });
+    seedOrder("v1");
+    extra("v1", "cut", cut);
+    gateRow("v1", "failed");
+    await billing.settleGenerationBilling({ chatId: CHAT, versionId: "v1", userId: USER, isTest: false, qualityGateVerdict: verdict });
+
+    expect(marker("v1")).toMatchObject({ credits_charged: 0, billable_ore: charge(COST_MICRO_USD).billableOre, ...ownCost(2) });
+    expect(user()).toMatchObject({ diamonds: 100 });
+  });
+
+  it("T8: gratisplats och testkonto kostar 0", async () => {
+    seedUser({ diamonds: 100, free_generation_available: true });
+    seedOrder("free");
+    extra("free", "cut", cut);
+    gateRow("free", "passed", "promoted");
+    await settle("free");
+    seedOrder("test");
+    extra("test", "cut", cut);
+    gateRow("test", "passed", "promoted");
+    await billing.settleGenerationBilling({ chatId: CHAT, versionId: "test", userId: USER, isTest: true });
+
+    expect(marker("free")).toMatchObject({ status: "free_generation", credits_charged: 0, ...ownCost(2) });
+    expect(marker("test")).toMatchObject({ status: "test", credits_charged: 0, ...ownCost(2) });
+    expect(user()).toMatchObject({ diamonds: 100 });
+  });
+
+  it("T9: ett avklippt anrop på en modell utan pris gör inte kundens pris ofullständigt", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const unpricedCut = { ...cut, model: "model-without-a-price", cost_microusd: null, pricing_version: null, cost_breakdown: null };
+    seedUser({ diamonds: 100, free_generation_available: false });
+    seedOrder("v1");
+    extra("v1", "cut", unpricedCut);
+    gateRow("v1", "passed", "promoted");
+    await settle("v1");
+    expect(marker("v1")).toMatchObject({ status: "charged", credits_charged: EXPECTED_CHARGE, ...ownCost(1) });
+    expect(marker("v1").price_breakdown).toMatchObject({ unpricedModels: [], ownCostUnpricedModels: ["model-without-a-price"] });
+    expect(marker("v1").price_breakdown).not.toHaveProperty("unpricedAtPriceVersion");
+
+    resetState();
+    seedUser({ diamonds: 100 - EXPECTED_CHARGE, free_generation_available: false });
+    seedOrder("old", {
+      free_generation_eligible: false,
+      status: "charged",
+      credits_charged: EXPECTED_CHARGE,
+      llm_calls: 2,
+      price_breakdown: { qualityGateOrder: "approved" },
+    });
+    extra("old", "cut", unpricedCut);
+    gateRow("old", "passed", "promoted");
+    expect(await settle("old")).toMatchObject({ status: "charged", creditsAddedThisRun: 0, creditsCharged: EXPECTED_CHARGE });
+    vi.mocked(console.error).mockRestore();
+  });
+
+  it.each(["provider_stream_error", "provider_stream_incomplete", "provider_aborted", "invalid_model_output", "opening_image_unused", null])(
+    "T10: ett misslyckat anrop med tokens (%s) i en godkänd version lägger inget till kundens pris",
+    async (errorCode) => {
+      seedUser({ diamonds: 100, free_generation_available: false });
+      seedOrder("v1");
+      extra("v1", "x", { ok: false, error_code: errorCode });
+      gateRow("v1", "passed", "promoted");
+      await settle("v1");
+
+      expect(marker("v1")).toMatchObject({ credits_charged: EXPECTED_CHARGE, ...ownCost(2) });
+    },
+  );
+});
+
 // SM-175: a model without a price is alarmed, and the reconciliation leaves the
 // marker alone until new usage or a new price table.
 describe("SM-175: en modell utan pris", () => {
@@ -2840,7 +3026,7 @@ describe("SM-175: en modell utan pris", () => {
     expect(await settle("v1")).toMatchObject({ status: "unpriced", creditsCharged: 0, unpricedModels: ["model-without-a-price"] });
     expect(state.billings.get("v1")?.price_breakdown).toMatchObject({
       unpricedModels: ["model-without-a-price"],
-      unpricedAtPriceVersion: MODEL_PRICE_VERSION,
+      unpricedAtPriceVersion: billing.PRICE_TABLE_CONTENT_VERSION,
     });
     expect(errors).toHaveBeenCalledWith(
       "[generation-billing] Model without a price in config/ai_models/pricing.json:",
@@ -2878,7 +3064,12 @@ describe("SM-175: en modell utan pris", () => {
   it("tar bort märket och larmar inte när priset finns", async () => {
     const errors = vi.spyOn(console, "error").mockImplementation(() => undefined);
     seedUser({ diamonds: 100, free_generation_available: false });
-    seedOrder("v1", { price_breakdown: { qualityGateOrder: "open", unpricedAtPriceVersion: "older-table" } });
+    // Settled while one model lacked its price; `schemaVersion:verifiedAt` (MODEL_PRICE_VERSION) did not change since.
+    const { [Object.keys(priceTable.models)[0]!]: _added, ...modelsBefore } = priceTable.models as Record<string, unknown>;
+    const olderTable = billing.priceTableContentVersion(modelsBefore);
+    expect(olderTable).not.toBe(billing.PRICE_TABLE_CONTENT_VERSION);
+    expect(`${priceTable.schemaVersion}:${priceTable.verifiedAt}`).toBe(MODEL_PRICE_VERSION);
+    seedOrder("v1", { price_breakdown: { qualityGateOrder: "open", unpricedAtPriceVersion: olderTable } });
 
     expect(await settle("v1")).toMatchObject({ status: "charged", creditsCharged: EXPECTED_CHARGE });
     expect(state.billings.get("v1")?.price_breakdown).not.toHaveProperty("unpricedAtPriceVersion");
@@ -2905,6 +3096,38 @@ describe("SM-175: en modell utan pris", () => {
 
     expect(await settle("v1")).toMatchObject({ status: "usage_incomplete" });
     expect(state.billings.get("v1")?.price_breakdown).not.toHaveProperty("unpricedAtPriceVersion");
+    vi.mocked(console.error).mockRestore();
+  });
+
+  // Finding F7 on #2235: the mark follows the part the customer is charged
+  // for, not the whole usage: a stopped request's unpriced call is our cost.
+  it("tar bort märket när modellen utan pris bara finns i en stoppad reparations usage", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+    seedUser({ diamonds: 100, free_generation_available: false });
+    seedOrder("a", { free_generation_eligible: false, claim_keys: ["rep"], price_breakdown: { qualityGateOrder: "approved" } });
+    state.usage.push({
+      ...state.usage.find((row) => row.id === "usage_a")!,
+      id: "usage_a_rep",
+      phase: "repair",
+      meta: { claimKey: "rep" },
+      model: "model-without-a-price",
+      cost_microusd: null,
+      pricing_version: null,
+      cost_breakdown: null,
+    });
+    await settle("a");
+    expect(state.billings.get("a")).toMatchObject({ status: "unpriced" });
+    expect(state.billings.get("a")?.price_breakdown).toHaveProperty("unpricedAtPriceVersion");
+    state.versions.set("a", { id: "a", chat_id: CHAT, verification_state: "failed", release_state: "draft" });
+
+    await billing.settleFailedOrder({
+      chatId: CHAT, versionId: "a", userId: USER, verdict: "rejected", source: "test",
+      repairRequest: { claimKey: "rep", ordinaryPaid: true },
+    });
+
+    expect(state.billings.get("a")).toMatchObject({ status: "charged", credits_charged: EXPECTED_CHARGE });
+    expect(state.billings.get("a")?.price_breakdown).toMatchObject({ unpricedModels: ["model-without-a-price"] });
+    expect(state.billings.get("a")?.price_breakdown).not.toHaveProperty("unpricedAtPriceVersion");
     vi.mocked(console.error).mockRestore();
   });
 });

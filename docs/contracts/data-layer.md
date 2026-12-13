@@ -301,16 +301,19 @@ settlement bevarar det, också när platsen släpps.
 `generation_billings.provider_cost_microusd` och `provider_cost_ore` är vår
 kostnad för markörens usage: lyckade anrop och misslyckade (`ok = false`) som
 förbrukat tokens (`SM-170`). `billable_ore` och kundens credits byggs bara på
-kundens anrop: de lyckade och de som klipptes vid längdtaket
-(`error_code = 'output_truncated'`). Övriga misslyckade anrop står i
-`price_breakdown.calls` med `errorCode` och `customerBillable: false`, och en
-modell utan pris bland dem i `price_breakdown.ownCostUnpricedModels`, som
-aldrig gör kundens pris ofullständigt. `price_breakdown.unpricedAtPriceVersion`
-är pristabellens version (`MODEL_PRICE_VERSION`) när kundens pris bara väntar
-på en modells pris (`SM-175`); avstämningen
-(`generationBillingReconciliationCandidateSql`) tar då upp en markör med status
-`unpriced` eller `needs_reconciliation` igen först när ny usage kommit eller
-pristabellen ändrats, och nästa settlement skriver om eller tar bort fältet.
+de lyckade anropen, som förut. De misslyckade, också de som klipptes vid
+längdtaket (`error_code = 'output_truncated'`), står i `price_breakdown.calls`
+med `errorCode` och `customerBillable: false`, och en modell utan pris bland dem
+i `price_breakdown.ownCostUnpricedModels`, som aldrig gör kundens pris
+ofullständigt. `price_breakdown.unpricedAtPriceVersion` är pristabellens
+innehållsversion (`PRICE_TABLE_CONTENT_VERSION`, en hash av `models` i
+`config/ai_models/pricing.json`) när kundens pris bara väntar på en modells pris
+(`SM-175`). Avstämningen (`generationBillingReconciliationCandidateSql`) tar då
+upp en markör med status `unpriced` eller `needs_reconciliation` igen först när
+ny usage kommit eller fältet skiljer sig från den aktuella innehållsversionen,
+alltså när en modell eller ett pris lagts till eller ändrats, också utan ny
+`schemaVersion` eller `verifiedAt`. Nästa settlement skriver om eller tar bort
+fältet, så markören tas upp en gång per ändring.
 
 `generation_billings.usage_started_at` är en nullable, inklusiv nedre gräns
 för markerens debiterbara `llm_usage`. Normal finalize lämnar den `NULL` och

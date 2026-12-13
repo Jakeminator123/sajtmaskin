@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { CREDIT_PACKAGE_VAT_PERCENT } from "@/lib/billing/credit-packages";
-import { calculateModelCost } from "@/lib/billing/model-cost";
+import priceTable from "@/../config/ai_models/pricing.json";
+import { calculateModelCost, MODEL_PRICE_VERSION } from "@/lib/billing/model-cost";
 import { FREE_GENERATION_VERSIONS } from "@/lib/credits/pricing";
 
 vi.mock("@/lib/db/client", () => ({ db: {}, dbConfigured: true }));
@@ -12,6 +13,8 @@ const {
   isGenerationBillingMarkerFreeForRepair,
   isRepairBookedOnWaivedVersion,
   mapGenerationBillingUserSummary,
+  PRICE_TABLE_CONTENT_VERSION,
+  priceTableContentVersion,
   QUALITY_GATE_BUILD_BLOCK_CODE,
   QUALITY_GATE_BUILD_BLOCK_REJECTIONS,
   QUALITY_GATE_BUILD_BLOCK_WINDOW_MS,
@@ -203,8 +206,9 @@ describe("buildGenerationQuote", () => {
     expect(quote.estimatedModels).toEqual(["gpt-5.3-codex"]);
   });
 
-  // SM-170: a failed call with tokens is our provider cost; only a cut response is the customer's.
-  it("counts a failed call with tokens as our cost and only a cut response as the customer's", () => {
+  // SM-170: a failed call with tokens is our provider cost only, also a cut
+  // response (the coordinator's decision on finding F1 of #2235).
+  it("counts a failed call with tokens, also a cut response, as our cost and never as the customer's", () => {
     const quote = buildGenerationQuote([
       usageRow({ id: "ok", cost_microusd: 1_000 }),
       usageRow({ id: "cut", ok: false, error_code: "output_truncated", cost_microusd: 200 }),
@@ -213,13 +217,13 @@ describe("buildGenerationQuote", () => {
     ] as never);
 
     expect(quote.providerCostMicroUsd).toBe(1_234);
-    expect(quote.customerCostMicroUsd).toBe(1_200);
+    expect(quote.customerCostMicroUsd).toBe(1_000);
     expect(quote.llmCalls).toBe(4);
     expect(quote.outputTokens).toBe(400);
     expect(quote.incompleteUsageIds).toEqual([]);
     expect(quote.breakdown.map(({ usageId, errorCode, customerBillable }) => ({ usageId, errorCode, customerBillable }))).toEqual([
       { usageId: "ok", errorCode: undefined, customerBillable: undefined },
-      { usageId: "cut", errorCode: "output_truncated", customerBillable: undefined },
+      { usageId: "cut", errorCode: "output_truncated", customerBillable: false },
       { usageId: "provider", errorCode: "provider_stream_error", customerBillable: false },
       { usageId: "no-code", errorCode: undefined, customerBillable: false },
     ]);
@@ -238,12 +242,28 @@ describe("buildGenerationQuote", () => {
     expect(quote.providerCostMicroUsd).toBeGreaterThan(quote.customerCostMicroUsd);
   });
 
-  it("lets a cut response without a price hold back the customer's price", () => {
+  // SM-175, finding F3 on #2235: adding a missing price changes neither
+  // `schemaVersion` nor `verifiedAt`, so the marker's version reads the models.
+  it("gives the price table a new content version when a model gets a price, with the same MODEL_PRICE_VERSION", () => {
+    const models = priceTable.models as Record<string, unknown>;
+    expect(priceTableContentVersion(models)).toBe(PRICE_TABLE_CONTENT_VERSION);
+    const [firstKey] = Object.keys(models);
+    const { [firstKey!]: _dropped, ...withoutOne } = models;
+    expect(priceTableContentVersion(withoutOne)).not.toBe(PRICE_TABLE_CONTENT_VERSION);
+    const repriced = { ...models, [firstKey!]: { ...(models[firstKey!] as object), estimated: true, label: "changed" } };
+    expect(priceTableContentVersion(repriced)).not.toBe(PRICE_TABLE_CONTENT_VERSION);
+    expect(`${priceTable.schemaVersion}:${priceTable.verifiedAt}`).toBe(MODEL_PRICE_VERSION);
+  });
+
+  // Finding F4 on #2235: a cut response without a price never makes the
+  // customer's price incomplete (it did not before SM-170 either).
+  it("keeps a cut response without a price out of the customer's price", () => {
     const quote = buildGenerationQuote([
+      usageRow({ id: "ok" }),
       usageRow({ id: "cut", ok: false, error_code: "output_truncated", model: "provider-model-without-price" }),
     ] as never);
-    expect(quote.unpricedModels).toEqual(["provider-model-without-price"]);
-    expect(quote.ownCostUnpricedModels).toEqual([]);
+    expect(quote.unpricedModels).toEqual([]);
+    expect(quote.ownCostUnpricedModels).toEqual(["provider-model-without-price"]);
   });
 });
 
