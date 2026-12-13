@@ -61,6 +61,22 @@ function succeededGeneration(projectId: string, completedAtInput: Date | string 
   };
 }
 
+/**
+ * How long an imported-base chat stays `in-progress` after its latest customer
+ * turn or generation log without an AI version (SM-187). The build routes cap a
+ * turn at 950 s (`maxDuration`); a turn still without an AI version or a failed
+ * log after this window ended without a build (a question to the customer, the
+ * customer's Avbryt or a cut function), and the state falls back to the value
+ * before the turn, `not-started`.
+ */
+export const KOSTNADSFRI_GENERATION_IN_PROGRESS_WINDOW_MS = 30 * 60 * 1000;
+
+function isFreshActivity(at: Date | string | null | undefined, now: Date): boolean {
+  if (!at) return false;
+  const time = new Date(at).getTime();
+  return !Number.isNaN(time) && now.getTime() - time <= KOSTNADSFRI_GENERATION_IN_PROGRESS_WINDOW_MS;
+}
+
 export function resolveKostnadsfriGenerationProjection(input: {
   projectId: string;
   initialChatId: string | null;
@@ -77,11 +93,19 @@ export function resolveKostnadsfriGenerationProjection(input: {
   firstAiVersionAt?: Date | string | null;
   /** When the initial version is imported: a customer turn reached the bound chat (an AI build was asked for). */
   generationRequested?: boolean;
+  /**
+   * When the initial version is imported: the latest customer turn or generation
+   * log in the bound chat. `in-progress` needs it within
+   * {@link KOSTNADSFRI_GENERATION_IN_PROGRESS_WINDOW_MS} of `now`.
+   */
+  lastActivityAt?: Date | string | null;
+  now?: Date;
 }): KostnadsfriGeneration {
   if (input.initialVersionId && input.initialVersionImported) {
     if (input.firstAiVersionAt) return succeededGeneration(input.projectId, input.firstAiVersionAt);
     if (input.latestGenerationSucceeded === false) return { state: "failed", completedAt: null, siteId: null };
-    return input.generationRequested || input.latestGenerationSucceeded === true
+    const requested = input.generationRequested || input.latestGenerationSucceeded === true;
+    return requested && isFreshActivity(input.lastActivityAt, input.now ?? new Date())
       ? { state: "in-progress", completedAt: null, siteId: null }
       : { state: "not-started", completedAt: null, siteId: null };
   }
