@@ -70,11 +70,13 @@ vi.mock("./kostnadsfri-campaign", () => ({
 }));
 
 import { CREDIT_PACKAGE_SEK_PER_CREDIT_ORE } from "@/lib/billing/credit-packages";
+import { MODEL_PRICE_VERSION } from "@/lib/billing/model-cost";
 import {
   appendGenerationBillingClaimKey,
   establishGenerationBilling,
   getGenerationBillingSettings,
   normalizeGenerationBillingClaimKeys,
+  PRICE_TABLE_CONTENT_VERSION,
   reattributeGenerationBillingUsage,
   reconcilePendingGenerationBillings,
 } from "./generation-billing";
@@ -416,5 +418,23 @@ describe("generation billing recovery", () => {
     expect(candidateQuery.sql).toContain("unattached.phase = 'brief'");
     expect(candidateQuery.sql).toContain("unattached.user_id = gb.user_id");
     expect(candidateQuery.sql).not.toMatch(/status in \([^)]*charged[^)]*\)/);
+  });
+
+  // SM-175: a marker that waits only for a model's price is retried on new
+  // usage or a changed model in the price table (finding F3 on #2235: the
+  // table's content, not `schemaVersion:verifiedAt`).
+  it("takes an unpriced marker up again only on new usage or a new price table", async () => {
+    await reconcilePendingGenerationBillings(25);
+    const candidateQuery = renderSql(execute.mock.calls[0]?.[0]);
+    const text = candidateQuery.sql.replace(/\s+/g, " ");
+    expect(text).toContain("gb.status in ( 'pending', 'no_usage', 'usage_incomplete', 'campaign_verification_pending' )");
+    expect(text).toMatch(
+      /gb\.status in \('unpriced', 'needs_reconciliation'\) and \(gb\.price_breakdown ->> 'unpricedatpriceversion'\) is distinct from \$\d+::text/,
+    );
+    expect(candidateQuery.params).toContain(PRICE_TABLE_CONTENT_VERSION);
+    expect(candidateQuery.params).not.toContain(MODEL_PRICE_VERSION);
+    // New usage still takes it up: the count and the unattached claim.
+    expect(text).toContain("or gb.llm_calls <>");
+    expect(text).toContain("or exists ( select 1 from llm_usage unattached");
   });
 });

@@ -1,5 +1,8 @@
-import { and, eq, gte, ne, or, sql } from "drizzle-orm";
+import { createHash } from "node:crypto";
+
+import { and, eq, gte, ne, or, sql, type SQL } from "drizzle-orm";
 import { nanoid } from "nanoid";
+import priceTable from "@/../config/ai_models/pricing.json";
 import {
   CREDIT_PACKAGE_SEK_PER_CREDIT_ORE,
   CREDIT_PACKAGE_VAT_PERCENT,
@@ -1279,6 +1282,43 @@ export async function reopenQualityGateBuildBlock(input: {
 
 type UsageRow = typeof llmUsage.$inferSelect;
 
+/**
+ * SM-175: the price table version a settlement used when the customer's price
+ * waited only for a model's price (`price_breakdown`). The reconciliation
+ * leaves such a marker alone until new usage arrives or the table changes.
+ */
+const UNPRICED_AT_PRICE_VERSION_FIELD = "unpricedAtPriceVersion";
+
+/**
+ * SM-175 (finding F3 on #2235): the version of the price table's models, read
+ * from their content. `MODEL_PRICE_VERSION` (`schemaVersion:verifiedAt`) stays
+ * the same when a missing price is added, so a marker that waits for that
+ * price would never be taken up again; this changes with every edit of a
+ * model or its rates.
+ */
+export function priceTableContentVersion(models: unknown): string {
+  return `models:${createHash("sha256").update(JSON.stringify(models)).digest("hex").slice(0, 16)}`;
+}
+
+export const PRICE_TABLE_CONTENT_VERSION = priceTableContentVersion(priceTable.models);
+
+/**
+ * SM-175: a model without a price leaves the customer's price incomplete (or,
+ * for a failed call that is only our cost, our own cost too low), so every
+ * settlement that meets one says so in the log, the way this module reports
+ * its other faults.
+ */
+function alarmUnpricedModels(target: { chatId: string; versionId: string }, quote: GenerationQuote): void {
+  if (quote.unpricedModels.length === 0 && quote.ownCostUnpricedModels.length === 0) return;
+  console.error("[generation-billing] Model without a price in config/ai_models/pricing.json:", {
+    versionId: target.versionId,
+    chatId: target.chatId,
+    unpricedModels: quote.unpricedModels,
+    ownCostUnpricedModels: quote.ownCostUnpricedModels,
+    priceVersion: MODEL_PRICE_VERSION,
+  });
+}
+
 export type GenerationQuote = {
   llmCalls: number;
   inputTokens: number;
@@ -1286,23 +1326,33 @@ export type GenerationQuote = {
   cacheWriteTokens: number;
   outputTokens: number;
   reasoningTokens: number;
+  /** Our provider cost: every priced call, also a failed one that consumed tokens (SM-170). */
   providerCostMicroUsd: number;
+  /** The part of {@link providerCostMicroUsd} the customer's price is built on. */
+  customerCostMicroUsd: number;
   firstUsageAt: Date | null;
   lastUsageAt: Date | null;
+  /** Models without a price among the customer's calls: the customer's price is incomplete. */
   unpricedModels: string[];
+  /** Models without a price among failed calls that are only our cost: alarmed, never the customer's (SM-175). */
+  ownCostUnpricedModels: string[];
   estimatedModels: string[];
   incompleteUsageIds: string[];
   pricingVersions: string[];
-  breakdown: Array<ModelCost & { phase: string; usageId: string; priceVersion: string }>;
+  breakdown: Array<
+    ModelCost & { phase: string; usageId: string; priceVersion: string; errorCode?: string; customerBillable?: false }
+  >;
 };
 
 export function buildGenerationQuote(rows: UsageRow[]): GenerationQuote {
   const breakdown: GenerationQuote["breakdown"] = [];
   const unpriced = new Set<string>();
+  const ownCostUnpriced = new Set<string>();
   const estimated = new Set<string>();
   const incompleteUsageIds: string[] = [];
   const pricingVersions = new Set<string>();
   let providerCostMicroUsd = 0;
+  let customerCostMicroUsd = 0;
   let inputTokens = 0;
   let cachedInputTokens = 0;
   let cacheWriteTokens = 0;
@@ -1330,11 +1380,15 @@ export function buildGenerationQuote(rows: UsageRow[]): GenerationQuote {
     // Failed calls are persisted even without tokens and will never gain any.
     // Only a still-pending successful row (ok !== false, all token cols null)
     // must block pricing as incomplete usage.
-    if (!hasTokenUsage && row.ok !== false) incompleteUsageIds.push(row.id);
-    // Exclude failed rows from pricing entirely. calculateModelCost of an
-    // unknown/unpriced model would otherwise populate unpricedModels, set
-    // hasCompletePrice=false and fall back to lockedCredits (often 0).
-    if (row.ok === false) continue;
+    const failed = row.ok === false;
+    if (!hasTokenUsage && !failed) incompleteUsageIds.push(row.id);
+    // A failed call without tokens has no cost to count.
+    if (failed && !hasTokenUsage) continue;
+    // SM-170: a failed call with tokens is our provider cost only, also a
+    // response cut at the length cap. It never touches the customer's price,
+    // its completeness or its estimate flag, so the customer pays what the
+    // version cost before (the coordinator's decision on finding F1 of #2235).
+    const customerBillable = !failed;
 
     const frozenBreakdown =
       row.cost_breakdown &&
@@ -1352,21 +1406,24 @@ export function buildGenerationQuote(rows: UsageRow[]): GenerationQuote {
         reasoningTokens: row.reasoning_tokens,
       });
     if (!priced) {
-      unpriced.add(row.model);
+      (customerBillable ? unpriced : ownCostUnpriced).add(row.model);
       continue;
     }
     const priceVersion =
       row.pricing_version ?? frozenBreakdown?.priceVersion ?? MODEL_PRICE_VERSION;
     const callCostMicroUsd = row.cost_microusd ?? costUsdToMicroUsd(priced.costUsd);
     providerCostMicroUsd += callCostMicroUsd;
+    if (customerBillable) customerCostMicroUsd += callCostMicroUsd;
     pricingVersions.add(priceVersion);
-    if (priced.estimated) estimated.add(row.model);
+    if (priced.estimated && customerBillable) estimated.add(row.model);
     breakdown.push({
       ...priced,
       costUsd: callCostMicroUsd / 1_000_000,
       phase: row.phase,
       usageId: row.id,
       priceVersion,
+      ...(failed && row.error_code ? { errorCode: row.error_code } : {}),
+      ...(!customerBillable && { customerBillable: false as const }),
     });
   }
 
@@ -1378,9 +1435,11 @@ export function buildGenerationQuote(rows: UsageRow[]): GenerationQuote {
     outputTokens,
     reasoningTokens,
     providerCostMicroUsd,
+    customerCostMicroUsd,
     firstUsageAt,
     lastUsageAt,
     unpricedModels: [...unpriced].sort(),
+    ownCostUnpricedModels: [...ownCostUnpriced].sort(),
     estimatedModels: [...estimated].sort(),
     incompleteUsageIds,
     pricingVersions: [...pricingVersions].sort(),
@@ -1788,12 +1847,21 @@ async function settleGenerationBillingOnce(
       };
     }
 
+    // SM-170: the customer's price is built on the customer's calls; our own
+    // cost (`provider_cost_*`) on every priced call, also a failed one.
     const customerCharge = calculateCustomerCharge({
+      providerCostMicroUsd: quote.customerCostMicroUsd,
+      usdToSekOre: locked.usd_to_sek_ore,
+      markupBasisPoints: locked.markup_basis_points,
+      sekPerCreditOre: locked.sek_per_credit_ore,
+    });
+    const ownCost = calculateCustomerCharge({
       providerCostMicroUsd: quote.providerCostMicroUsd,
       usdToSekOre: locked.usd_to_sek_ore,
       markupBasisPoints: locked.markup_basis_points,
       sekPerCreditOre: locked.sek_per_credit_ore,
     });
+    alarmUnpricedModels(input, quote);
     const hasCompletePrice =
       quote.llmCalls > 0 &&
       quote.unpricedModels.length === 0 &&
@@ -1925,7 +1993,7 @@ async function settleGenerationBillingOnce(
       hasIncompleteUsage: billedQuote.incompleteUsageIds.length > 0,
       calculatedCredits: chargedQuote
         ? calculateCustomerCharge({
-            providerCostMicroUsd: chargedQuote.providerCostMicroUsd,
+            providerCostMicroUsd: chargedQuote.customerCostMicroUsd,
             usdToSekOre: locked.usd_to_sek_ore,
             markupBasisPoints: locked.markup_basis_points,
             sekPerCreditOre: locked.sek_per_credit_ore,
@@ -1948,7 +2016,7 @@ async function settleGenerationBillingOnce(
             paidRepairQuote.unpricedModels.length === 0 && paidRepairQuote.incompleteUsageIds.length === 0,
           hasEstimatedPrice: paidRepairQuote.estimatedModels.length > 0,
           calculatedCredits: calculateCustomerCharge({
-            providerCostMicroUsd: paidRepairQuote.providerCostMicroUsd,
+            providerCostMicroUsd: paidRepairQuote.customerCostMicroUsd,
             usdToSekOre: locked.usd_to_sek_ore,
             markupBasisPoints: locked.markup_basis_points,
             sekPerCreditOre: locked.sek_per_credit_ore,
@@ -2111,7 +2179,7 @@ async function settleGenerationBillingOnce(
         user_id: owner?.id ?? locked.user_id ?? input.userId ?? null,
         status,
         provider_cost_microusd: quote.providerCostMicroUsd,
-        provider_cost_ore: customerCharge.providerCostOre,
+        provider_cost_ore: ownCost.providerCostOre,
         billable_ore: customerCharge.billableOre,
         credits_charged: totalCredits,
         free_generation_applied: freeGenerationApplied,
@@ -2128,8 +2196,16 @@ async function settleGenerationBillingOnce(
         price_breakdown: {
           calls: quote.breakdown,
           unpricedModels: quote.unpricedModels,
+          ...(quote.ownCostUnpricedModels.length > 0 && { ownCostUnpricedModels: quote.ownCostUnpricedModels }),
           estimatedModels: quote.estimatedModels,
           incompleteUsageIds: quote.incompleteUsageIds,
+          // SM-175: the customer's price waits only for a model's price, so
+          // the reconciliation leaves the marker until new usage arrives or
+          // a model or its price in the table changes.
+          ...(billedQuote.unpricedModels.length > 0 &&
+            billedQuote.incompleteUsageIds.length === 0 && {
+              [UNPRICED_AT_PRICE_VERSION_FIELD]: PRICE_TABLE_CONTENT_VERSION,
+            }),
           ...(writtenOffCredits > 0 && { writtenOffCredits }),
           ...(quickEntitlementId && { quickBuilderEntitlementId: quickEntitlementId }),
           ...(quick?.revision && { quickBuilderVerifiedRevision: quick.revision }),
@@ -2478,6 +2554,57 @@ export async function reattributeGenerationBillingUsage(input: {
 }
 
 /**
+ * Which billing markers the reconciliation takes up (alias `gb`). Exported
+ * for the Postgres lane, which runs it against chosen rows.
+ *
+ * SM-175: a marker whose customer price waits only for a model's price
+ * (`unpricedAtPriceVersion`, written at the price table's content version) is
+ * taken up again only when new usage has arrived since that settlement (a
+ * count that no longer matches, or claimed usage not yet attached) or a model
+ * or its price in the table has changed ({@link PRICE_TABLE_CONTENT_VERSION},
+ * finding F3 on #2235); retrying it otherwise changes nothing.
+ */
+export function generationBillingReconciliationCandidateSql(): SQL {
+  return sql`(
+    gb.status IN (
+      'pending',
+      'no_usage',
+      'usage_incomplete',
+      'campaign_verification_pending'
+    )
+    OR (
+      gb.status IN ('unpriced', 'needs_reconciliation')
+      AND (gb.price_breakdown ->> ${sql.raw(`'${UNPRICED_AT_PRICE_VERSION_FIELD}'`)}) IS DISTINCT FROM ${PRICE_TABLE_CONTENT_VERSION}::text
+    )
+    OR gb.llm_calls <> (
+      SELECT COUNT(*)::integer
+      FROM llm_usage counted
+      WHERE counted.version_id = gb.version_id
+        AND (
+          gb.usage_started_at IS NULL
+          OR counted.created_at >= gb.usage_started_at
+        )
+    )
+    OR EXISTS (
+      SELECT 1
+      FROM llm_usage unattached
+      WHERE (
+        unattached.chat_id = gb.chat_id
+        OR (
+          unattached.chat_id IS NULL
+          AND unattached.phase = 'brief'
+          AND unattached.user_id = gb.user_id
+        )
+      )
+        AND unattached.version_id IS NULL
+        AND unattached.meta ->> 'claimKey' IS NOT NULL
+        AND COALESCE(gb.claim_keys, '[]'::jsonb)
+          @> jsonb_build_array(unattached.meta ->> 'claimKey')
+    )
+  )`;
+}
+
+/**
  * Retries durable billing rows. Missing rows are deliberately not inferred
  * from versioned usage: a version id exists before finalize has completed, so
  * usage alone is not a safe completion signal. Every retry is idempotent.
@@ -2500,40 +2627,7 @@ export async function reconcilePendingGenerationBillings(
       gb.user_id AS "userId",
       gb.claim_keys AS "claimKeys"
     FROM generation_billings gb
-    WHERE
-      gb.status IN (
-        'pending',
-        'no_usage',
-        'usage_incomplete',
-        'unpriced',
-        'needs_reconciliation',
-        'campaign_verification_pending'
-      )
-      OR gb.llm_calls <> (
-        SELECT COUNT(*)::integer
-        FROM llm_usage counted
-        WHERE counted.version_id = gb.version_id
-          AND (
-            gb.usage_started_at IS NULL
-            OR counted.created_at >= gb.usage_started_at
-          )
-      )
-      OR EXISTS (
-        SELECT 1
-        FROM llm_usage unattached
-        WHERE (
-          unattached.chat_id = gb.chat_id
-          OR (
-            unattached.chat_id IS NULL
-            AND unattached.phase = 'brief'
-            AND unattached.user_id = gb.user_id
-          )
-        )
-          AND unattached.version_id IS NULL
-          AND unattached.meta ->> 'claimKey' IS NOT NULL
-          AND COALESCE(gb.claim_keys, '[]'::jsonb)
-            @> jsonb_build_array(unattached.meta ->> 'claimKey')
-      )
+    WHERE ${generationBillingReconciliationCandidateSql()}
     ORDER BY gb.updated_at ASC
     LIMIT ${safeLimit}
   `);
@@ -2711,9 +2805,10 @@ function chargedCreditValueSql(tableAlias?: "gb") {
 /**
  * Our cost at the served service tier for each billing row `gb` (#2130,
  * llm_usage.meta), as `served.priced_calls`, `served.uncertain_calls` and
- * `served.delta_microusd`. Same rows as the settlement: this version, from
- * usage_started_at, ok calls. A row frozen at its served tier (ägarbeslut
- * 2026-12-11) has tierCostMicroUsd = cost_microusd, so its delta is 0.
+ * `served.delta_microusd`. Same rows as our cost in the settlement: this
+ * version, from usage_started_at, ok calls and failed calls with tokens
+ * (SM-170). A row frozen at its served tier (ägarbeslut 2026-12-11) has
+ * tierCostMicroUsd = cost_microusd, so its delta is 0.
  */
 function servedTierLateralSql() {
   return sql`LEFT JOIN LATERAL (
@@ -2728,7 +2823,10 @@ function servedTierLateralSql() {
       FROM llm_usage lu
       WHERE lu.version_id = gb.version_id
         AND (gb.usage_started_at IS NULL OR lu.created_at >= gb.usage_started_at)
-        AND lu.ok IS NOT FALSE
+        AND (
+          lu.ok IS NOT FALSE
+          OR COALESCE(lu.input_tokens, lu.cached_input_tokens, lu.cache_write_tokens, lu.output_tokens, lu.reasoning_tokens) IS NOT NULL
+        )
     ) served ON true`;
 }
 

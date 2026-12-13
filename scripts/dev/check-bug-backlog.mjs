@@ -237,6 +237,12 @@ const RETIRED_ID_LEDGER = Object.freeze([
   // Samma dag: varje rad i fas openclaw och shadow bar egenkostnadens
   // markning fran fasen sjalv (buildLlmUsageRecord).
   "SM-184",
+  // Samma dag: misslyckade anrop med tokens ar var kostnad, och bara ett
+  // avklippt svar ar kundens (kostnadsjournalens rester, fas tva omrade 3).
+  "SM-170",
+  // Samma dag: en modell utan pris larmar, och avstamningen tar upp markoren
+  // igen forst vid ny usage eller ny pristabell.
+  "SM-175",
 ]);
 
 /**
