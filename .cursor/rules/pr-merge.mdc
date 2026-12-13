@@ -83,8 +83,6 @@ och exakt granskad head bevaras.
 
 Preview och Development delar DEV; Production använder PROD enligt
 `config/db-targets.json`. Kodmerge, CI och deploy ger aldrig mandat att
-applicera schema, migrationer eller ändra produktionsdata. En nödvändig,
-reversibel DB-apply mot DEV inom ett godkänt arbetsblock kräver ett kort besked
-om målmiljö och ändring, med bevarad rollback; DB-apply mot PROD kräver ett
-eget uttryckligt uppdrag (beslutsregistret 2026-12-12, ändringar i DEV och
-preview). En kodrevert återställer inte dataeffekter.
+applicera schema, migrationer eller ändra produktionsdata. Reversibel DB-apply
+mot DEV: kort besked om vad och var; mot PROD: eget uttryckligt uppdrag.
+En kodrevert återställer inte dataeffekter.

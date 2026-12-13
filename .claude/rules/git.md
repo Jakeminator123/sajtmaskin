@@ -22,6 +22,6 @@ Worktree: `agent-worktree.mdc`. Värden: `config/agent-workflow.json`.
   `npm run tidy -- --delete-remote <branch> --apply` (arkiverar först).
 - Städa Groks avslutade brancher/worktrees med mergat/arkiverat arbete.
 - `preview` är staging (`preview.sajtmaskin.se`), inte builderpreview/`preview_host`.
-  DB-apply mot DEV (reversibel): kort besked om vad och var; PROD: eget uppdrag.
+  DB-apply: DEV kort besked, PROD eget uppdrag.
 - `.cursorignore` är secrets/Read-fällor; mönster tas bort bara på uttryckligt
   ägarbeslut i `docs/decisions/`.
