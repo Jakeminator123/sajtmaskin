@@ -71,7 +71,8 @@ export const POLICY_FLOORS = Object.freeze({
   // SM-184 (fasen openclaw och shadow bär egenkostnadens märkning själv),
   // SM-170 (misslyckade anrop med tokens är vår kostnad), SM-175 (en modell
   // utan pris larmar och stoppar avstämningens upprepning) och SM-209 (taket
-  // för order utan version, F07 steg 5).
+  // för order utan version, F07 steg 5). Samma dag SM-182 och SM-183 (#2238),
+  // SM-185, SM-186 och SM-189 (#2239), SM-187 och SM-188 (#2240).
   retiredBugIdsSha256: "45918245900a3a9c802ba53eb5517fb80f65a9d8ef52a7600ef599cb1c53f526",
   // Canonical required PR-head checks and the workflow that may publish them.
   // GitHubs live ruleset is mergeägare; denna karta hindrar namnspoofing.
