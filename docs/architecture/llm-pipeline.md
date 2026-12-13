@@ -496,9 +496,9 @@ samordnaren 2026-12-12. Det som stycket «Slutligt stoppad» kallar agentens val
 
 | Händelse | Credits | Gratisplats | Räknat kampanjförsök | Reparation |
 | --- | --- | --- | --- | --- |
-| Leverantörsfel utan version (kvot, ogiltig nyckel, kapacitet, 5xx) | Inga | Ingen (ingen version) | Nej: raden med `OUR_FAULT_LOG_PREFIX` dras av | Ingen version |
-| Infrastrukturfel utan version (vår databas eller vårt nätverk) | Inga (F07; tidigare fast pris) | Ingen | Nej: raden dras av | Ingen version |
-| Accepterad bygg- eller reparationsorder som slutar utan version av annat skäl (text utan kod, `stream_ended_without_version`, tomt svar, avklippt svar utan kod eller med en halv fil, `customer_form_scope_unresolved`, F3-spärrens tredje runda utan kod, verktygsanrop som slutar tomt, ett oklassat fel) | Inga (F07); usage står i `llm_usage` som vår kostnad | Ingen | Ja, som förut (ingen rad för vårt fel) | Ingen version |
+| Leverantörsfel utan version (kvot, ogiltig nyckel, kapacitet, 5xx), också när kunden tryckt Avbryt | Inga | Ingen (ingen version) | Nej: raden med `OUR_FAULT_LOG_PREFIX` dras av | Ingen version |
+| Infrastrukturfel utan version (vår databas eller vårt nätverk), också mitt i en fil eller när kunden tryckt Avbryt | Inga (F07; tidigare fast pris) | Ingen | Nej: raden dras av | Ingen version; en gratis reparationsbokning lämnas tillbaka |
+| Accepterad bygg- eller reparationsorder som slutar utan version av annat skäl (text utan kod, `stream_ended_without_version`, tomt svar, avklippt svar utan kod eller med en halv fil, `customer_form_scope_unresolved`, F3-spärrens tredje runda utan kod, verktygsanrop som slutar tomt, ett oklassat fel, en fråga som systemet ställer efter att modellen misslyckats: tyst F3-runda, F3-runda 2 som bara föreslår igen, trasigt integrationsanrop) | Inga (F07); usage står i `llm_usage` som vår kostnad | Ingen | Ja, som förut (ingen rad för vårt fel) | Ingen version |
 | Ofullständig leverantörsström utan version (`provider_stream_incomplete`) | Inga | Ingen | Nej: raden dras av | Ingen version |
 | Delversion efter vårt fel: återställd, eller sparad efter ofullständig ström | 0 (`stream_interrupted_unbilled`), också för sen usage | Ingen | Nej. Återställd: raden dras av. Sparad efter ofullständig ström: ingen egen rad; snabbkampanjens markör bär `quickBuilderInterruptedByOurFault`, så platsen räknas inte, varken behållen eller släppt av verifieringen | Två gratis, sedan vanliga (raderna nedan) |
 | Version som kvalitetsgrinden slutligt stoppar (D04, definitionen nedan): underkänd kod eller vårt eget fel i kontrollen | 0 (`quality_gate_rejected_unbilled` respektive `verification_failed_unbilled`), också för sen usage, utan tak och oavsett markörens ålder; det som drogs vid finalize medan kontrollen pågick går tillbaka, en gång | Ingen; en plats som togs vid finalize lämnas tillbaka | Kampanjens markörer följer sina egna regler (oförändrat) | Två gratis, sedan vanliga (samma räknare som raderna nedan) |
@@ -517,8 +517,10 @@ samordnaren 2026-12-12. Det som stycket «Slutligt stoppad» kallar agentens val
 | Reparation 3+ utan kundens val | Inga: servern svarar 409 `repair_cap_reached` innan något körs | Ingen | Nej | Ingen körning; kunden får erbjudandet «Reparera för credits» |
 | Reparation 3+ efter kundens val (`acceptPaidRepair`) | Reparationens egen usage, också finalize-passens; utan version inga (F07), utom vid en fråga till kunden eller kundens stopp, som tar det fasta priset `prompt.refine` (H20) | Ingen | Nej (ingen kundtur) | Startkrav som en vanlig reparation (`prompt.refine`); 402 bär `notice`; vårt fel under reparationen ger 0 |
 
-En runda som slutar med en fråga till kunden debiteras som vanligt, även efter
-ett leverantörsfel tidigare i rundan (ägarbeslut 2026-07-30).
+En runda som slutar med en fråga som modellen ställt till kunden debiteras som
+vanligt, även efter ett leverantörsfel tidigare i rundan (ägarbeslut
+2026-07-30). En fråga som systemet ställer efter att modellen misslyckats är
+ingen sådan fråga (stycket nedan).
 
 **Order utan version (F07).** Ägarens rad F07 (dokument 05): «0 för en
 slutligt misslyckad accepterad bygg-/reparationsorder som inte levererar någon
@@ -526,18 +528,28 @@ version. Pending och en klargörandefråga är inte terminala fel. Avsiktlig van
 textdialog följer sin egen prisregel.» Genomförandet (agentens):
 `chargeRunWithoutVersion` i
 [generation-stream.ts](../../src/lib/providers/own-engine/generation-stream.ts)
-debiterar en körning utan version bara när den slutar med en fråga till kunden
-(`awaitingInput`), när kunden stoppade den (Avbryt eller en klient som lämnat:
-`abortSignal` eller en avbruten svarskropp) eller vid ett leverantörsfel (som
-redan är gratis). Allt annat drar inget fast pris, och ingen gratisversion tas,
+debiterar en körning utan version bara i de fall samordnarens beslut nedan
+räknar upp. Allt annat drar inget fast pris, och ingen gratisversion tas,
 eftersom platsen bara tas när en version avräknas. Textdialogen
 (`generateQaShortCircuitText`, när beställningen inte är ett bygge) och
 planläget har sina egna regler och påverkas inte. Ordern räknas inte i spärren
 på tre underkända, och kampanjens felkvot följer sina regler som förut.
-Samordnarens beslut på raderna där läget var oklart: när finalize kastade
-(`stream_ended_without_version`), när F3-spärrens tredje runda slutar utan kod
-och när verktygsanrop slutar tomt räknas ordern som slutligt utan version och
-kostar 0. Känd risk: sparade finalize versionen innan den kastade, står den
+
+Samordnarens beslut (inte ägarens ord), efter granskningarna av #2230 och
+#2236: det fasta priset tas utan version bara när modellen ställt en fråga till
+kunden (ett blockerande verktygsanrop) eller lagt ett välformat
+integrationsförslag i sin första runda, och när kunden stoppade körningen
+(Avbryt eller en klient som lämnat: `abortSignal` eller en avbruten
+svarskropp). En fråga som systemet ställer efter att modellen misslyckats är
+ingen fråga till kunden och kostar 0: tyst F3-runda 1 och 2, F3-runda 2 som
+bara föreslår igen och ett trasigt integrationsanrop i F2. Leverantörens och
+vårt eget fel går före kundens stopp: Avbryt under ett sådant fel kostar 0, och
+turen är vår (raden med `OUR_FAULT_LOG_PREFIX`). En halv fil efter vårt
+infrastrukturfel får samma rad, så turen inte räknas som kundens
+kampanjförsök och en gratis reparationsbokning lämnas tillbaka. När finalize
+kastade (`stream_ended_without_version`), när F3-spärrens tredje runda slutar
+utan kod och när verktygsanrop slutar tomt räknas ordern som slutligt utan
+version och kostar 0. Känd risk: sparade finalize versionen innan den kastade, står den
 utan markör och debiteras aldrig (`SM-210`). Öppet: ett tak för sådana order
 per konto och dygn (`SM-209`, steg 5); steg 4 går inte till `master` utan det.
 

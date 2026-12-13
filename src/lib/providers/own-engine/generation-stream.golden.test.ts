@@ -1883,6 +1883,67 @@ describe("createOwnEngineGenerationStream (golden SSE)", () => {
       expect(doneOf(events)).toMatchObject({ versionId: null, awaitingInput: true });
       expect(commit).toHaveBeenCalledOnce();
     });
+
+    it("charges the model's well-formed proposal in F2 as a question, once", async () => {
+      await emptyGeneration("chat_f07_f2_proposal");
+      const { commit, once } = chargeSpy();
+      const events = await collectSseEvents(createOwnEngineGenerationStream({
+        ...f3ToolOnlyStreamParams("chat_f07_f2_proposal", 0),
+        buildSpec: { ...f3ToolOnlyBuildSpec, stage: "design" as const },
+        commitCredits: once,
+      }));
+      expect(doneOf(events)).toMatchObject({ versionId: null, awaitingInput: true, reason: "tool_only_empty_generation" });
+      expect(commit).toHaveBeenCalledOnce();
+    });
+
+    // The coordinator's decision on fynd 1 in the review of #2236 (not the
+    // owner's words): a question the system asks after the model failed is no
+    // question to the customer. The customer still gets it; the order costs 0.
+    const silentF3 = (chatId: string, priorRounds: number) => ({
+      ...f3ToolOnlyStreamParams(chatId, priorRounds),
+      pipelineStream: pipelineStreamFromSsePayload(formatSSEEvent("done", { promptTokens: 2, completionTokens: 0 })),
+    });
+    it.each([
+      ["a silent F3 round 1 (prob 14)", "f3_empty_no_code_generation", (chatId: string) => silentF3(chatId, 0)],
+      ["a silent F3 round 2 (prob 15)", "f3_empty_no_code_generation", (chatId: string) => silentF3(chatId, 1)],
+      ["an F3 round 2 that only proposes again", "tool_only_empty_generation",
+        (chatId: string) => f3ToolOnlyStreamParams(chatId, 1)],
+      ["a malformed integration call in F2 (prob 17)", "malformed_integration_tool_call_empty_generation", (chatId: string) => ({
+        ...f3ToolOnlyStreamParams(chatId, 0),
+        buildSpec: { ...f3ToolOnlyBuildSpec, stage: "design" as const },
+        f3PriorToolOnlyRounds: null,
+        pipelineStream: pipelineStreamFromSsePayload(
+          formatSSEEvent("tool-call", { toolName: "suggestIntegration", args: { name: "integration" } }) +
+            formatSSEEvent("done", { promptTokens: 2, completionTokens: 0 }),
+        ),
+      })],
+    ])("%s asks the customer but costs 0", async (_label, reason, params) => {
+      const chatId = `chat_f07_system_question_${reason}`;
+      await emptyGeneration(chatId);
+      const { commit, once } = chargeSpy();
+      const events = await collectSseEvents(createOwnEngineGenerationStream({ ...params(chatId), commitCredits: once }));
+      expect(doneOf(events)).toMatchObject({ versionId: null, awaitingInput: true, reason });
+      expect(commit).not.toHaveBeenCalled();
+      expect(establishGenerationBillingMock).not.toHaveBeenCalled();
+      expect(logGenerationMock.mock.calls.filter((call) => String(call[5] ?? "").startsWith(OUR_FAULT_LOG_PREFIX)))
+        .toHaveLength(0);
+    });
+
+    it("lets a provider fault go before a silent F3 round: 0, and the turn is ours", async () => {
+      await emptyGeneration("chat_f07_silent_provider");
+      const { commit, once } = chargeSpy();
+      await collectSseEvents(createOwnEngineGenerationStream({
+        ...silentF3("chat_f07_silent_provider", 0),
+        pipelineStream: pipelineStreamFromSsePayload(
+          formatSSEEvent("error", { message: "Överbelastad.", code: "rate_limit_exceeded", providerFault: true }) +
+            formatSSEEvent("done", { promptTokens: 2, completionTokens: 0 }),
+        ),
+        commitCredits: once,
+      }));
+      expect(commit).not.toHaveBeenCalled();
+      expect(logGenerationMock.mock.calls.filter((call) => String(call[5] ?? "").startsWith(OUR_FAULT_LOG_PREFIX)))
+        .toHaveLength(1);
+    });
   });
 
   it("charges nothing when the model itself answered nothing (F07), and keeps the turn the customer's", async () => {

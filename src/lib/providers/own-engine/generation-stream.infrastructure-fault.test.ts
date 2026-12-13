@@ -100,6 +100,25 @@ async function drain(stream: ReadableStream<Uint8Array>): Promise<void> {
   }
 }
 
+/** The customer presses Avbryt after the payload was read, as in the reviewer's prob 21 and 22. */
+function stopAfter(payload: string): { abortSignal: AbortSignal; pipelineStream: ReadableStream<Uint8Array> } {
+  const stop = new AbortController();
+  let pulls = 0;
+  return {
+    abortSignal: stop.signal,
+    pipelineStream: new ReadableStream<Uint8Array>({
+      pull(controller) {
+        if (pulls++ === 0) {
+          controller.enqueue(new TextEncoder().encode(payload));
+          return;
+        }
+        stop.abort();
+        controller.close();
+      },
+    }),
+  };
+}
+
 const ourFaultRows = () => logGenerationMock.mock.calls
   .filter((call) => String(call[5]).startsWith(OUR_FAULT_LOG_PREFIX));
 
@@ -156,5 +175,73 @@ describe("infrastructureFault utan version (granskningen av #2124, k4; F07)", ()
 
     expect(commitCredits).not.toHaveBeenCalled();
     expect(ourFaultRows()).toHaveLength(1);
+  });
+
+  // Samordnarens beslut på fynd 3 och 4 i granskningen av #2236 (inte ägarens
+  // ord): vårt fel och leverantörens fel går före kundens stopp. Avbryt under
+  // vårt fel kostar 0, och turen är vår som förut.
+  it.each([
+    ["vårt infrastrukturfel", { message: "Anslutningen bröts.", infrastructureFault: true }],
+    ["ett leverantörsfel", { message: "Kvoten är slut.", code: "insufficient_quota", providerFault: true }],
+  ])("Avbryt under %s kostar 0 och turen är vår", async (_label, errorPayload) => {
+    const onOurFault = vi.fn();
+    const stopped = stopAfter(formatSSEEvent("error", errorPayload));
+    await drain(createOwnEngineGenerationStream({
+      ...streamParams("chat_stop_and_fault", stopped.pipelineStream),
+      abortSignal: stopped.abortSignal,
+      onOurFault,
+    }));
+    expect(stopped.abortSignal.aborted).toBe(true);
+
+    expect(commitCredits).not.toHaveBeenCalled();
+    expect(ourFaultRows()).toHaveLength(1);
+    expect(onOurFault).toHaveBeenCalledOnce();
+  });
+
+  it("kontroll: Avbryt utan fel debiteras som förut", async () => {
+    const stopped = stopAfter(formatSSEEvent("content", { text: "Jag bygger" }));
+    await drain(createOwnEngineGenerationStream({
+      ...streamParams("chat_stop_only", stopped.pipelineStream),
+      abortSignal: stopped.abortSignal,
+    }));
+
+    expect(commitCredits).toHaveBeenCalledOnce();
+    expect(ourFaultRows()).toHaveLength(0);
+  });
+
+  // Samordnarens beslut på fynd 2 (#2236): en halv fil efter vårt fel får
+  // vår-fel-raden, så turen inte räknas som kundens kampanjförsök och en
+  // gratis reparationsbokning lämnas tillbaka (`onOurFault`).
+  it("en halv fil efter vårt infrastrukturfel kostar 0 och turen är vår", async () => {
+    const { PartialFileOutputError } = await import("@/lib/gen/stream/finalize-version");
+    finalizeAndSaveVersionMock.mockRejectedValue(new PartialFileOutputError("chat_partial_infra", null, ["app/page.tsx"]));
+    const onOurFault = vi.fn();
+    await drain(createOwnEngineGenerationStream({
+      ...streamParams("chat_partial_infra", ssePayload(
+        formatSSEEvent("content", { text: '```tsx file="app/page.tsx"\nexport default function' }) +
+          formatSSEEvent("error", { message: "Anslutningen bröts.", infrastructureFault: true }),
+      )),
+      onOurFault,
+    }));
+
+    expect(commitCredits).not.toHaveBeenCalled();
+    expect(ourFaultRows()).toHaveLength(1);
+    expect(onOurFault).toHaveBeenCalledOnce();
+  });
+
+  it("kontroll: en halv fil utan vårt fel är kundens tur", async () => {
+    const { PartialFileOutputError } = await import("@/lib/gen/stream/finalize-version");
+    finalizeAndSaveVersionMock.mockRejectedValue(new PartialFileOutputError("chat_partial_plain", null, ["app/page.tsx"]));
+    const onOurFault = vi.fn();
+    await drain(createOwnEngineGenerationStream({
+      ...streamParams("chat_partial_plain", ssePayload(
+        formatSSEEvent("content", { text: '```tsx file="app/page.tsx"\nexport default function' }),
+      )),
+      onOurFault,
+    }));
+
+    expect(commitCredits).not.toHaveBeenCalled();
+    expect(ourFaultRows()).toHaveLength(0);
+    expect(onOurFault).not.toHaveBeenCalled();
   });
 });
