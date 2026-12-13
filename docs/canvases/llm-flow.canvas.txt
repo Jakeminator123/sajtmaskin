@@ -63,7 +63,7 @@ type CanvasData = {
 const DATA: CanvasData = {
   "meta": {
     "repo": "Jakeminator123/sajtmaskin",
-    "commit": "bc645cc53",
+    "commit": "b881b4c34",
     "commitDate": "2026-12-13",
     "sinceDays": 14
   },
@@ -72,7 +72,7 @@ const DATA: CanvasData = {
     "openP0": 0,
     "openP1": 0,
     "openP2": 4,
-    "openP3": 40,
+    "openP3": 39,
     "blocked": 3,
     "shaky": 4,
     "evalExactHitPct": null
@@ -185,12 +185,12 @@ const DATA: CanvasData = {
       "status": "blocked",
       "statusLabel": "Blockerat",
       "tone": "danger",
-      "openBugs": 40,
+      "openBugs": 39,
       "openByPrio": {
         "P0": 0,
         "P1": 0,
         "P2": 4,
-        "P3": 36,
+        "P3": 35,
         "other": 0
       },
       "churn": 39,
