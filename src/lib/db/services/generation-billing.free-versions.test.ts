@@ -2743,6 +2743,57 @@ describe("SM-170: misslyckade anrop med tokens", () => {
     },
   );
 
+  /** A repair request's model call on the version, under its claim key. */
+  const repairCall = (versionId: string, claimKey: string, failed?: { errorCode: string }) =>
+    state.usage.push({
+      ...state.usage.find((row) => row.id === `usage_${versionId}`)!,
+      id: `usage_${versionId}_${claimKey}${failed ? `_${failed.errorCode}` : ""}`,
+      phase: "repair",
+      meta: { claimKey },
+      ...(failed && { ok: false, error_code: failed.errorCode }),
+    });
+
+  it("lämnar ett misslyckat anrop utanför kundens pris också när en stoppad reparation räknas bort", async () => {
+    seedUser({ diamonds: 100, free_generation_available: false });
+    seedOrder("a", { free_generation_eligible: false, claim_keys: ["rep"], price_breakdown: { qualityGateOrder: "approved" } });
+    failedCall("a", "provider_stream_error");
+    repairCall("a", "rep");
+    await settle("a");
+    expect(state.billings.get("a")).toMatchObject({ credits_charged: charge(2 * COST_MICRO_USD).credits });
+    gateRow("a", "failed");
+
+    await billing.settleFailedOrder({
+      chatId: CHAT, versionId: "a", userId: USER, verdict: "rejected", source: "test",
+      repairRequest: { claimKey: "rep", ordinaryPaid: true },
+    });
+
+    // Left after the stopped request: the version's own call and our failed one.
+    expect(state.billings.get("a")).toMatchObject({
+      credits_charged: EXPECTED_CHARGE,
+      provider_cost_microusd: 3 * COST_MICRO_USD,
+    });
+    expect(user()).toMatchObject({ diamonds: 100 - EXPECTED_CHARGE });
+  });
+
+  it("debiterar en betald reparation på en version med undantag utan dess misslyckade anrop", async () => {
+    seedUser({ diamonds: 100, free_generation_available: false });
+    seedVersion("recovered", { free_generation_eligible: false, price_breakdown: { streamInterruptionWaived: true } });
+    const book = (claimKey: string, acceptPaid?: boolean) =>
+      billing.bookStreamInterruptionRepair({ versionId: "recovered", chatId: CHAT, claimKey, ...(acceptPaid && { acceptPaid }) });
+    await book("r1");
+    await book("r2");
+    expect(await book("r3", true)).toBe("paid");
+    for (const key of ["r1", "r2", "r3"]) repairCall("recovered", key);
+    repairCall("recovered", "r3", { errorCode: "provider_stream_error" });
+
+    expect(await settle("recovered")).toMatchObject({
+      status: "charged",
+      creditsCharged: EXPECTED_CHARGE,
+      providerCostMicroUsd: 5 * COST_MICRO_USD,
+    });
+    expect(user()).toMatchObject({ diamonds: 100 - EXPECTED_CHARGE });
+  });
+
   it("räknar ett misslyckat anrop utan tokens som förut: ingen kostnad, ingen ofullständig usage", async () => {
     seedUser({ diamonds: 100, free_generation_available: false });
     seedOrder("v1");
