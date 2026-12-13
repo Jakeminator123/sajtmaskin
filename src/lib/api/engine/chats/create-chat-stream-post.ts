@@ -94,7 +94,7 @@ import { resolveAuditHandoffForOwner } from "@/lib/builder/audit-handoff-resolve
 import { resolveKostnadsfriWizardSnapshotForOwner } from "@/lib/kostnadsfri/wizard-snapshot-resolve";
 import { rehostAuditSourceImages } from "@/lib/media/rehost-remote-image";
 import { logRequestKindClassification } from "./request-kind-log";
-import { createCommitCreditsOnce } from "./credits-handler";
+import { createCommitCreditsOnce, createUnbilledOrderRecorder } from "./credits-handler";
 import { appendHydratedTextAttachmentExcerpts } from "@/lib/gen/attachment-text-hydrate";
 import { resolveOwnEngineMaxSteps } from "@/lib/own-engine/resolve-max-steps";
 import * as chatRepo from "@/lib/db/chat-repository-pg";
@@ -1289,6 +1289,13 @@ export async function handleCreateChatStreamPost(req: Request): Promise<Response
           const effectiveGeneratorThinking = resolvedThinking && generatorThinking.thinking;
           const engineStream = createOwnEnginePipelineAndGenerationStream({
             onGenerationStarted: () => { generationStarted = true; },
+            // F07 step 5: a new build order that ends without a version at cost 0 counts toward the cap.
+            onUnbilledWithoutVersion: createUnbilledOrderRecorder(creditCheck, {
+              counts: !metaPlanMode,
+              chatId: engineChat.id,
+              projectId: projectIdForChat,
+              buildRequestId: acceptedBuildRequest?.id,
+            }),
             onConfirmedNoArtifact: () => failBuildRequest(acceptedBuildRequest),
             onCompleted: (versionId) => completeBuildRequest(acceptedBuildRequest, versionId),
             requestDeadlineEpochMs: requestStartedAt + Math.min(

@@ -6,6 +6,7 @@ import {
   reopenQualityGateBuildBlock,
   updateGenerationBillingSettings,
 } from "@/lib/db/services/generation-billing";
+import { reopenUnbilledOrderBuildBlock } from "@/lib/db/services/unbilled-order-block";
 import { fetchOpenAiOrganizationCosts } from "@/lib/openai/organization-costs";
 
 export async function GET(req: NextRequest) {
@@ -81,6 +82,8 @@ export async function POST(req: NextRequest) {
 
   // D04, point B: an admin reopens an account's build block. Every counted
   // stop keeps its verdict and refund; the marker records when and by whom.
+  // F07 step 5: the same action reopens the cap on orders that ended without
+  // a version; each counted row records when and by whom.
   const body = (await req.json().catch(() => null)) as Record<string, unknown> | null;
   if (body?.action === "reopen_quality_gate_block") {
     const userId = typeof body.userId === "string" ? body.userId.trim() : "";
@@ -88,11 +91,13 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ success: false, error: "userId saknas." }, { status: 400 });
     }
     try {
-      const reopened = await reopenQualityGateBuildBlock({ userId, actorId: admin.user.id });
+      const qualityGate = await reopenQualityGateBuildBlock({ userId, actorId: admin.user.id });
+      const unbilledOrders = await reopenUnbilledOrderBuildBlock({ userId, actorId: admin.user.id });
+      const reopened = { released: qualityGate.released, unbilledOrdersReleased: unbilledOrders.released };
       console.info("[API/admin/generation-billing] Quality-gate build block reopened", {
         userId,
         actorId: admin.user.id,
-        released: reopened.released,
+        ...reopened,
       });
       return NextResponse.json({ success: true, reopened });
     } catch (error) {

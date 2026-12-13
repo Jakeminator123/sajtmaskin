@@ -3,16 +3,22 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 const getQualityGateBuildBlock = vi.hoisted(() => vi.fn());
 const hasKostnadsfriCampaignEntitlement = vi.hoisted(() => vi.fn());
 const isTestUser = vi.hoisted(() => vi.fn());
+const getUnbilledOrderBuildBlock = vi.hoisted(() => vi.fn());
 vi.mock("@/lib/db/client", () => ({ dbConfigured: true, db: {} }));
 vi.mock("@/lib/db/services/generation-billing", () => ({
   getQualityGateBuildBlock,
   QUALITY_GATE_BUILD_BLOCK_CODE: "quality_gate_build_block",
   qualityGateBuildBlockMessage: () => "spärrad",
 }));
+vi.mock("@/lib/db/services/unbilled-order-block", () => ({
+  getUnbilledOrderBuildBlock,
+  UNBILLED_ORDER_BUILD_BLOCK_CODE: "unbilled_order_build_block",
+  unbilledOrderBuildBlockMessage: () => "fem utan version",
+}));
 vi.mock("@/lib/db/services/kostnadsfri-campaign", () => ({ hasKostnadsfriCampaignEntitlement }));
 vi.mock("@/lib/db/services/users", () => ({ isTestUser }));
 
-import { readBriefQualityGateBuildBlock } from "./brief-build-block";
+import { accountBuildBlockResponse, readBriefQualityGateBuildBlock } from "./brief-build-block";
 
 const USER = { id: "user-1", email: "kund@example.se" } as never;
 const BLOCK = { blocked: true, rejections: 3, reopensAt: new Date("2026-12-13T09:30:00.000Z") };
@@ -24,6 +30,7 @@ beforeEach(() => {
   isTestUser.mockReturnValue(false);
   hasKostnadsfriCampaignEntitlement.mockResolvedValue(false);
   getQualityGateBuildBlock.mockResolvedValue(BLOCK);
+  getUnbilledOrderBuildBlock.mockResolvedValue({ blocked: false });
 });
 
 // F07 step 2 (D04, point B): the Deep Brief's block, with the build start's exceptions.
@@ -39,6 +46,21 @@ describe("readBriefQualityGateBuildBlock", () => {
   it("answers null when the block does not hold", async () => {
     getQualityGateBuildBlock.mockResolvedValue({ blocked: false });
     expect(await readBriefQualityGateBuildBlock({ user: USER, projectId: null })).toBeNull();
+    expect(getUnbilledOrderBuildBlock).toHaveBeenCalledWith("user-1");
+  });
+
+  it("F07 step 5: answers the unbilled-order cap when only it holds, with its own code in the same 403", async () => {
+    const UNBILLED = { blocked: true, kind: "unbilled_orders", orders: 5, reopensAt: new Date("2026-12-13T15:00:00.000Z") };
+    getQualityGateBuildBlock.mockResolvedValue({ blocked: false });
+    getUnbilledOrderBuildBlock.mockResolvedValue(UNBILLED);
+    const block = await readBriefQualityGateBuildBlock({ user: USER, projectId: null });
+    expect(block).toEqual(UNBILLED);
+    const response = accountBuildBlockResponse(block!);
+    expect(response.status).toBe(403);
+    expect(await response.json()).toEqual({ success: false, error: "fem utan version", code: "unbilled_order_build_block",
+      limitReached: true, reopensAt: "2026-12-13T15:00:00.000Z" });
+    // The quality-gate block keeps its own answer.
+    expect(await accountBuildBlockResponse(BLOCK as never).json()).toMatchObject({ code: "quality_gate_build_block", error: "spärrad" });
   });
 
   it("never blocks a test account, nor a project with a free-build invitation (the build start decides)", async () => {
@@ -54,6 +76,9 @@ describe("readBriefQualityGateBuildBlock", () => {
     expect(await readBriefQualityGateBuildBlock({ user: USER, projectId: "proj-1" })).toBeNull();
     expect(getQualityGateBuildBlock).not.toHaveBeenCalled();
     getQualityGateBuildBlock.mockRejectedValueOnce(new Error("db blink"));
+    expect(await readBriefQualityGateBuildBlock({ user: USER, projectId: null })).toBeNull();
+    getQualityGateBuildBlock.mockResolvedValue({ blocked: false });
+    getUnbilledOrderBuildBlock.mockRejectedValueOnce(new Error("db blink"));
     expect(await readBriefQualityGateBuildBlock({ user: USER, projectId: null })).toBeNull();
   });
 });

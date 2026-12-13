@@ -45,6 +45,8 @@ export type OwnEnginePipelineAndGenerationInput = {
   commitCredits: () => Promise<void>;
   /** See `GenerationStreamParams.onOurFault`. */
   onOurFault?: () => void;
+  /** See `GenerationStreamParams.onUnbilledWithoutVersion`. */
+  onUnbilledWithoutVersion?: (reason: string) => Promise<void>;
   onGenerationStarted?: () => void;
   onConfirmedNoArtifact?: () => Promise<void>;
   onCompleted?: (versionId?: string) => Promise<void>;
@@ -139,6 +141,7 @@ export function createOwnEnginePipelineAndGenerationStream(
       urlMap: input.urlMap,
       commitCredits: input.commitCredits,
       onOurFault: input.onOurFault,
+      onUnbilledWithoutVersion: input.onUnbilledWithoutVersion,
       previousFiles: input.previousFiles,
       previousVersionId: input.previousVersionId,
       previousFilesRevision: input.previousFilesRevision,

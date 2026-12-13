@@ -10,6 +10,7 @@ import {
   promptHandoffs,
 } from "@/lib/db/schema";
 import { assertDbConfigured } from "./shared";
+import { UNBILLED_ORDER_PREFIX } from "./unbilled-order-block";
 import { hasPostgresErrorCode } from "../postgres-errors";
 import { withProjectOwner } from "./project-owner";
 import { startedProjectCondition } from "./project-started";
@@ -43,6 +44,15 @@ function buildProjectOwnerCondition(scope: ProjectOwnerScope) {
     return and(isNull(appProjects.user_id), eq(appProjects.session_id, sessionId));
   }
   return null;
+}
+
+/**
+ * Private rows share the handoff store and are never served or consumed by
+ * the public handoff API: build receipts (`build-request.ts`) and the
+ * unbilled orders of F07 step 5 (`unbilled-order-block.ts`).
+ */
+function isPrivatePromptHandoffId(id: string): boolean {
+  return id.startsWith("build_request:") || id.startsWith(UNBILLED_ORDER_PREFIX);
 }
 
 function buildPromptHandoffOwnerCondition(scope: ProjectOwnerScope) {
@@ -95,7 +105,7 @@ export async function getPromptHandoffByIdForOwner(
   id: string,
   scope: ProjectOwnerScope,
 ): Promise<PromptHandoff | null> {
-  if (id.startsWith("build_request:")) return null;
+  if (isPrivatePromptHandoffId(id)) return null;
   assertDbConfigured();
   const ownerCondition = buildPromptHandoffOwnerCondition(scope);
   if (!ownerCondition) return null;
@@ -111,7 +121,7 @@ export async function consumePromptHandoffForOwner(
   id: string,
   scope: ProjectOwnerScope,
 ): Promise<PromptHandoff | null> {
-  if (id.startsWith("build_request:")) return null;
+  if (isPrivatePromptHandoffId(id)) return null;
   assertDbConfigured();
   const ownerCondition = buildPromptHandoffOwnerCondition(scope);
   if (!ownerCondition) return null;

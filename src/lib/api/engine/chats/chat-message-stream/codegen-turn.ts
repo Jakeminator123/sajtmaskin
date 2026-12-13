@@ -70,6 +70,8 @@ export async function runCodegenTurn(params: {
   onGenerationStarted?: () => void;
   /** The turn failed because of our provider or infrastructure (`generation-stream.ts`). */
   onOurFault?: () => void;
+  /** F07 step 5: counts an order that ended without a version at cost 0. */
+  onUnbilledWithoutVersion?: (reason: string) => Promise<void>;
   onConfirmedNoArtifact?: () => Promise<void>;
   onCompleted?: (versionId?: string) => Promise<void>;
   chatId: string;
@@ -597,6 +599,7 @@ export async function runCodegenTurn(params: {
   const engineStream = createOwnEnginePipelineAndGenerationStream({
     onGenerationStarted: params.onGenerationStarted,
     onOurFault: params.onOurFault,
+    onUnbilledWithoutVersion: params.onUnbilledWithoutVersion,
     onConfirmedNoArtifact: params.onConfirmedNoArtifact,
     onCompleted: params.onCompleted,
     requestDeadlineEpochMs: promptStartedAt + Math.min(

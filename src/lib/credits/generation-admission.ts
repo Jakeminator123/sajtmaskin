@@ -1,5 +1,5 @@
 import { prepareCredits, type PreparedCredits } from "./server";
-import { qualityGateBuildBlockResponse, readQualityGateBuildBlock } from "./quality-gate-build-block";
+import { accountBuildBlockResponse, readAccountBuildBlock } from "./quality-gate-build-block";
 import { dbConfigured } from "@/lib/db/client";
 import { settlePendingQualityGateStops } from "@/lib/db/services/generation-billing";
 import {
@@ -25,9 +25,10 @@ export { qualityGateBuildBlockResponse } from "./quality-gate-build-block";
  *
  * `admission.qualityGateBuildBlock`: the caller starts a new build order (not
  * a repair the server verified, not the plan dialog). It is then refused while the account's
- * quality-gate build block holds (D04, point B), read under the lease so two
- * starts see the same count. Test accounts and a campaign benefit are never
- * blocked: campaign paths keep their own rules.
+ * quality-gate build block holds (D04, point B) or the cap on orders that
+ * ended without a version at cost 0 holds (F07 step 5), read under the lease
+ * so two starts see the same count. Test accounts and a campaign benefit are
+ * never blocked: campaign paths keep their own rules.
  */
 export async function prepareGenerationCredits(
   req: Request,
@@ -74,8 +75,8 @@ export async function prepareGenerationCredits(
       };
     }
     if (admission.qualityGateBuildBlock && !current.isTest && !current.campaignBenefit) {
-      const block = await readQualityGateBuildBlock(current.user.id);
-      if (block.blocked) return { ok: false, cost: current.cost, response: qualityGateBuildBlockResponse(block) };
+      const block = await readAccountBuildBlock(current.user.id);
+      if (block) return { ok: false, cost: current.cost, response: accountBuildBlockResponse(block) };
     }
     admitted = true;
     return { ...current, generationLock: lease.lock };

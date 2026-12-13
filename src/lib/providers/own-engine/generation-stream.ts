@@ -178,6 +178,15 @@ export interface GenerationStreamParams {
    * only then (`waived-version-repair.ts`).
    */
   onOurFault?: () => void;
+  /**
+   * F07 step 5: told once the order ended for good without a version at
+   * cost 0 (`chargeRunWithoutVersion`), never after our own infrastructure
+   * fault, a provider fault, the customer's stop or a question to the
+   * customer. The caller counts it toward the account's cap
+   * (`unbilled-order-block.ts`). Awaited after `done`; a failure is logged
+   * and never fails the stream's ending.
+   */
+  onUnbilledWithoutVersion?: (reason: string) => Promise<void>;
   /** Durable receipt update, owned by execution rather than by delivery of SSE frames. */
   onConfirmedNoArtifact?: () => Promise<void>;
   onCompleted?: (versionId?: string) => Promise<void>;
@@ -565,13 +574,28 @@ export function createOwnEngineGenerationStream(
        * not bound, a partial file, the F3 loop-breaker, an unclassified error
        * and our own infrastructure. Their usage stays our cost in `llm_usage`.
        * Plan mode and the answer-only path never come here.
+       *
+       * F07 step 5: every such order except our own infrastructure fault is
+       * told to the caller (`onUnbilledWithoutVersion`), which counts it toward
+       * the account's cap. A failed report is logged and the stream ends as
+       * before; the cap then misses that order (fail-open).
        */
-      const chargeRunWithoutVersion = async (options: { awaitingInput: boolean }) => {
+      const chargeRunWithoutVersion = async (options: { awaitingInput: boolean; reason: string }) => {
         if (options.awaitingInput || providerFault || stoppedByCustomer()) {
           await commitCreditsUnlessProviderFault({ endedAsDesigned: options.awaitingInput });
           return;
         }
         warnLog("engine", "Credits not charged — the build order ended without a version (F07)", { chatId });
+        if (internalFault || !params.onUnbilledWithoutVersion) return;
+        try {
+          await params.onUnbilledWithoutVersion(options.reason);
+        } catch (error) {
+          errorLog("engine", "Could not count the unbilled order toward the account's cap (F07 step 5)", {
+            chatId,
+            reason: options.reason,
+            error: error instanceof Error ? error.message : String(error),
+          });
+        }
       };
 
       const finishWithoutVersion = async (
@@ -644,7 +668,7 @@ export function createOwnEngineGenerationStream(
         devLogFinalizeSite();
         // Our own code failed and nothing was saved: not the customer's failure.
         if (!awaitingInput && !providerFault && internalFault) await recordOurFault(internalFault);
-        await chargeRunWithoutVersion({ awaitingInput });
+        await chargeRunWithoutVersion({ awaitingInput, reason });
         if (terminalMessagePersisted && !confirmedFailure && !artifactMayExist &&
             (awaitingInput || reason === F3_TOOL_ONLY_EXHAUSTED_REASON)) await confirmCompletion();
       };
@@ -915,7 +939,7 @@ export function createOwnEngineGenerationStream(
             "Genereringen stoppades innan version skapades eftersom en eller flera filer såg ut som partiel snippet-output.",
         });
         devLogFinalizeSite();
-        await chargeRunWithoutVersion({ awaitingInput: false });
+        await chargeRunWithoutVersion({ awaitingInput: false, reason });
       };
 
       safeEnqueue(enc.encode(formatSSEEvent("chatId", { id: chatId })));

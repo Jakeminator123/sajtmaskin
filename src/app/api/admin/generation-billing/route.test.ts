@@ -6,6 +6,7 @@ const getGenerationBillingAdminData = vi.hoisted(() => vi.fn());
 const updateGenerationBillingSettings = vi.hoisted(() => vi.fn());
 const reconcilePendingGenerationBillings = vi.hoisted(() => vi.fn());
 const reopenQualityGateBuildBlock = vi.hoisted(() => vi.fn());
+const reopenUnbilledOrderBuildBlock = vi.hoisted(() => vi.fn());
 const fetchOpenAiOrganizationCosts = vi.hoisted(() => vi.fn());
 
 vi.mock("@/lib/auth/admin", () => ({ requireAdminAccess }));
@@ -15,6 +16,7 @@ vi.mock("@/lib/db/services/generation-billing", () => ({
   reopenQualityGateBuildBlock,
   updateGenerationBillingSettings,
 }));
+vi.mock("@/lib/db/services/unbilled-order-block", () => ({ reopenUnbilledOrderBuildBlock }));
 vi.mock("@/lib/openai/organization-costs", () => ({ fetchOpenAiOrganizationCosts }));
 
 const { GET, PATCH, POST } = await import("./route");
@@ -142,6 +144,7 @@ describe("admin generation billing route", () => {
 
   it("reopens an account's quality-gate build block with the admin as actor, and reconciles nothing", async () => {
     reopenQualityGateBuildBlock.mockResolvedValue({ released: 3 });
+    reopenUnbilledOrderBuildBlock.mockResolvedValue({ released: 0 });
     const response = await reopen({ action: "reopen_quality_gate_block", userId: " user_1 " });
     expect(response.status).toBe(200);
     expect(reopenQualityGateBuildBlock).toHaveBeenCalledExactlyOnceWith({ userId: "user_1", actorId: "admin_1" });
@@ -149,10 +152,29 @@ describe("admin generation billing route", () => {
     await expect(response.json()).resolves.toMatchObject({ success: true, reopened: { released: 3 } });
   });
 
+  it("F07 step 5: the same action reopens the cap on orders without a version, and says how many it released", async () => {
+    reopenQualityGateBuildBlock.mockResolvedValue({ released: 0 });
+    reopenUnbilledOrderBuildBlock.mockResolvedValue({ released: 5 });
+    const response = await reopen({ action: "reopen_quality_gate_block", userId: "user_1" });
+    expect(response.status).toBe(200);
+    expect(reopenUnbilledOrderBuildBlock).toHaveBeenCalledExactlyOnceWith({ userId: "user_1", actorId: "admin_1" });
+    await expect(response.json()).resolves.toEqual({ success: true, reopened: { released: 0, unbilledOrdersReleased: 5 } });
+  });
+
+  it("answers 500 when the cap cannot be reopened", async () => {
+    reopenQualityGateBuildBlock.mockResolvedValue({ released: 0 });
+    reopenUnbilledOrderBuildBlock.mockRejectedValue(new Error("db blink"));
+    const errors = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const response = await reopen({ action: "reopen_quality_gate_block", userId: "user_1" });
+    expect(response.status).toBe(500);
+    errors.mockRestore();
+  });
+
   it("refuses a reopening without an account", async () => {
     const response = await reopen({ action: "reopen_quality_gate_block" });
     expect(response.status).toBe(400);
     expect(reopenQualityGateBuildBlock).not.toHaveBeenCalled();
+    expect(reopenUnbilledOrderBuildBlock).not.toHaveBeenCalled();
   });
 
   it("never reopens for a caller who is not admin", async () => {
@@ -160,5 +182,6 @@ describe("admin generation billing route", () => {
     const response = await reopen({ action: "reopen_quality_gate_block", userId: "user_1" });
     expect(response.status).toBe(403);
     expect(reopenQualityGateBuildBlock).not.toHaveBeenCalled();
+    expect(reopenUnbilledOrderBuildBlock).not.toHaveBeenCalled();
   });
 });
