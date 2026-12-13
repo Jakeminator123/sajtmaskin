@@ -311,7 +311,8 @@ export type RecordLlmUsageInput = {
    * settlement) and has no `meta.claimKey` (the billing recovery attaches
    * unversioned rows to a version by that key). It is written once per call,
    * also without token counts, and a cost that cannot be priced says
-   * `costStatus: "unknown"` instead of looking like zero.
+   * `costStatus: "unknown"` instead of looking like zero. Every row in a phase
+   * of `OWN_COST_PHASES` gets this without the flag.
    */
   customerBillable?: false;
 } & LlmUsageContext;
@@ -358,6 +359,14 @@ function serviceTierMeta(pricing: ServiceTierPricing | null): Record<string, unk
   };
 }
 
+/**
+ * Phases whose every row is Sajtmaskin's own cost (F30, data-layer contract):
+ * Alina and her gateway, source analysis and web search (`openclaw`), and the
+ * shadow calls (`shadow`). The mark is the phase's default, so a new caller in
+ * the phase cannot forget `customerBillable: false` (SM-184).
+ */
+export const OWN_COST_PHASES: ReadonlySet<string> = new Set(["openclaw", "shadow"]);
+
 let warnedOnce = false;
 
 /**
@@ -385,8 +394,10 @@ export function buildLlmUsageRecord(input: RecordLlmUsageInput): CreateLlmUsageR
   const usage = normalizeUsage(input.usage);
   const failed = input.ok === false;
   const context = getLlmUsageContext();
-  // The record's own flag, or the scope's (a scheduled repair, F07 step 2).
-  const ownCost = input.customerBillable === false || context.customerBillable === false;
+  // The record's own flag, the scope's (a scheduled repair, F07 step 2), or the
+  // phase: every `openclaw` and `shadow` row is our own cost (SM-184).
+  const ownCost = input.customerBillable === false || context.customerBillable === false ||
+    OWN_COST_PHASES.has(String(input.phase));
   // Failures explain missing usage. Successful calls without counts only need a
   // row when the caller uses it to record another measurement. Our own cost is
   // one row per call, so a call without counts is still written (as unknown).
