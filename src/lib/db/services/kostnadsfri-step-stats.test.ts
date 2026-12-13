@@ -67,7 +67,7 @@ beforeEach(() => {
     create table kostnadsfri_funnel_events (id integer primary key, slug text, message_id text, visit_id text,
       event text, value integer, env text, created_at text);
     create table engine_generation_logs (id text, chat_id text, success integer, duration_ms integer, created_at text);
-    create table engine_versions (id text, chat_id text, edit_kind text, message_id text, release_state text, created_at text);
+    create table engine_versions (id text, chat_id text, edit_kind text, message_id text, release_state text, created_at text, verification_state text);
   `);
   const mail = sqlite.prepare(`insert into kostnadsfri_mail_events
     (message_id, slug, step, variant, outcome, smtp_accepted_at, flow_id) values (?, ?, ?, ?, ?, ?, 'flode-1')`);
@@ -443,17 +443,19 @@ describe("getKostnadsfriStepFunnel", () => {
   // Kriterium B3 (2026-12-12): byggarchattens versioner skiljer sparad version från användbar sida,
   // och skissen eller en återställd kopia av den räknas aldrig som AI-bygge.
   it.each([
-    { name: "a saved AI version that is not verified yet", ai: "draft", reached: { versionSaved: 1, pageUsable: 0 } },
-    { name: "a saved and promoted AI version", ai: "promoted", reached: { versionSaved: 1, pageUsable: 1 } },
+    { name: "a saved AI version that is not verified yet", ai: ["draft", "pending"], reached: { versionSaved: 1, pageUsable: 0 } },
+    { name: "a saved and promoted AI version", ai: ["promoted", "passed"], reached: { versionSaved: 1, pageUsable: 1 } },
+    // SM-188: promoted without a passed verification is no usable page.
+    { name: "a promoted AI version that failed verification", ai: ["promoted", "failed"], reached: { versionSaved: 1, pageUsable: 0 } },
     { name: "only the imported draft, a restored copy and a copy without a message", ai: null, reached: { versionSaved: 0, pageUsable: 0 } },
   ])("reads the builder chat's versions: $name", async ({ ai, reached }) => {
     seedJourneys(); // A's byggstart is three days ago, in chat "c".
-    const version = sqlite.prepare("insert into engine_versions values (?, ?, ?, ?, ?, ?)");
-    version.run("v", "c", "kostnadsfri_draft", "m0", "promoted", daysAgo(3.5));
-    version.run("r", "c", "restore", "m1", "promoted", daysAgo(2.5));
+    const version = sqlite.prepare("insert into engine_versions values (?, ?, ?, ?, ?, ?, ?)");
+    version.run("v", "c", "kostnadsfri_draft", "m0", "promoted", daysAgo(3.5), "passed");
+    version.run("r", "c", "restore", "m1", "promoted", daysAgo(2.5), "passed");
     // An exact-file copy without a message (finalize-design) is no AI version either.
-    version.run("f3", "c", null, null, "promoted", daysAgo(2.2));
-    if (ai) version.run("v2", "c", null, "m2", ai, daysAgo(2));
+    version.run("f3", "c", null, null, "promoted", daysAgo(2.2), "passed");
+    if (ai) version.run("v2", "c", null, "m2", ai[0], daysAgo(2), ai[1]);
     const funnel = await getKostnadsfriStepFunnel({
       days: 90, pages, checkedAt, quickBuilders: builders({ activated: true, completedEdits: 0, mailMessageId: A }),
     });
