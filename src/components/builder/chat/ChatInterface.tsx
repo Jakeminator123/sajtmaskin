@@ -124,7 +124,7 @@ import {
   savePendingBuilderDraft,
   serializeAttachmentUrls,
 } from "@/lib/builder/pending-builder-draft";
-import { restoreSubmittedInitBuildChoices } from "@/lib/builder/init-build-choices";
+import { resetInitBuildChoices, restoreSubmittedInitBuildChoices } from "@/lib/builder/init-build-choices";
 import { INIT_BRIEF_STATUS_EVENT, type InitBriefStatusDetail } from "@/lib/hooks/useInitBrief";
 import { publishWelcomeComposer } from "@/lib/builder/welcome-composer-bridge";
 import { filterBuildOrderSourceImages } from "@/lib/openclaw/agent-build-order";
@@ -274,6 +274,8 @@ interface ChatInterfaceProps {
    * Byggval are kept on leaving like before the chat existed.
    */
   chatHasNoVersion?: boolean;
+  /** SM-182: the chat has a version, so Byggval restored from its draft are dropped. */
+  chatHasVersion?: boolean;
   /**
    * Alina har en egen yta (byggkubens Alina-sida). Komposern visar då ingen
    * egen Alina-knapp: två scener som var för sig läser upp samma svar vore två
@@ -383,6 +385,7 @@ export function ChatInterface({
   onSelectedModelTierChange,
   customerModelTier = null,
   chatHasNoVersion = false,
+  chatHasVersion = false,
   avatarElsewhere = false,
   modelTierElsewhere = false,
   onTurnSent,
@@ -600,30 +603,29 @@ export function ChatInterface({
   const sendInFlight = isSending || Boolean(isPreparingPrompt);
   const draftContextRef = useRef({ chatId, files, customerModelTier, onSelectedModelTierChange, sendInFlight, chatHasNoVersion });
   draftContextRef.current = { chatId, files, customerModelTier, onSelectedModelTierChange, sendInFlight, chatHasNoVersion };
-  // SM-183: the box text of the last order this composer sent from the box,
-  // and the draft that stood before that send. A gate draft saved for that
-  // order holds it as sent (Figma link, blocks), so the gate's draft stands for
-  // the box only while the box still says exactly this AND the draft was
-  // written by that send (a send turned away without a gate writes none).
-  const lastSentBoxRef = useRef<{ text: string; draftBefore: string | null } | null>(null);
-  const rememberSentBox = (text: string) => {
-    const before = readPendingBuilderDraft();
-    lastSentBoxRef.current = { text, draftBefore: before ? `${before.savedAt}:${before.text}` : null };
-  };
-  // SM-182: Byggval from a chat's draft wait until the chat is known to have
-  // no version, so they never come back into a chat that got its version.
-  const pendingChatChoicesRef = useRef<{ chatId: string; choices: unknown } | null>(null);
-  useEffect(() => {
-    const pending = pendingChatChoicesRef.current;
-    if (!pending) return;
-    if (pending.chatId !== chatId) {
-      pendingChatChoicesRef.current = null;
-      return;
+  // SM-183: a gate draft holds the order as sent (Figma link, blocks), so it
+  // stands for the box only while the box says exactly what the GATED send's
+  // box said. `sentBox` is the last send from the box and the draft that stood
+  // before it; once a newer draft shows that send was gated, it moves to
+  // `gatedBox` with that draft. A send turned away without a gate writes no
+  // draft and leaves `gatedBox` as it was.
+  const sentBoxRef = useRef<{ text: string; draftBefore: string | null } | null>(null);
+  const gatedBoxRef = useRef<{ text: string; draft: string } | null>(null);
+  const settleSentBox = (): string | null => {
+    const current = readPendingBuilderDraft();
+    const key = current ? `${current.savedAt}:${current.text}` : null;
+    const sent = sentBoxRef.current;
+    if (sent && key && key !== sent.draftBefore) {
+      gatedBoxRef.current = { text: sent.text, draft: key };
+      sentBoxRef.current = null;
     }
-    if (!chatHasNoVersion) return;
-    pendingChatChoicesRef.current = null;
-    restoreSubmittedInitBuildChoices(pending.choices, { asCustomerChoice: true });
-  }, [chatId, chatHasNoVersion]);
+    return key;
+  };
+  const rememberSentBox = (text: string) => {
+    sentBoxRef.current = { text, draftBefore: settleSentBox() };
+  };
+  /** The chat whose draft brought its Byggval back on this page (SM-182). */
+  const restoredChoicesChatRef = useRef<string | null>(null);
 
   useEffect(() => {
     if (restoredOauthDraftRef.current) return;
@@ -633,15 +635,12 @@ export function ChatInterface({
     // SM-144: the first build's choices come back with the text. They stay the
     // customer's, so the new-build default does not overwrite them, and a
     // choice made on this page before the restore wins. SM-182: a draft from a
-    // chat (matched on its id in `returnTo`) brings them back only once the
-    // chat is known to still lack its first version (effect above).
-    if (draft.initBuildChoices) {
-      const currentChatId = draftContextRef.current.chatId;
-      if (!currentChatId || draftContextRef.current.chatHasNoVersion) {
-        restoreSubmittedInitBuildChoices(draft.initBuildChoices, { asCustomerChoice: true });
-      } else {
-        pendingChatChoicesRef.current = { chatId: currentChatId, choices: draft.initBuildChoices };
-      }
+    // chat matched on its id in `returnTo`; its choices come back at once, so
+    // a send while the chat loads carries them, and are dropped again (effect
+    // below) if the chat turns out to have its version or the page leaves it.
+    if (draft.initBuildChoices &&
+        restoreSubmittedInitBuildChoices(draft.initBuildChoices, { asCustomerChoice: true })) {
+      restoredChoicesChatRef.current = draftContextRef.current.chatId;
     }
     // An existing chat keeps its own level (`chat-generation-settings`).
     if (!draftContextRef.current.chatId && draft.modelTier) {
@@ -662,6 +661,17 @@ export function ChatInterface({
       );
     }
   }, []);
+
+  // SM-182: Byggval a chat's draft brought back belong to that chat's first
+  // build. They go when the chat turns out to have its version, or when the
+  // page moves to another chat or a new one.
+  useEffect(() => {
+    const restoredFor = restoredChoicesChatRef.current;
+    if (!restoredFor) return;
+    if (restoredFor === chatId && !chatHasVersion) return;
+    restoredChoicesChatRef.current = null;
+    resetInitBuildChoices();
+  }, [chatId, chatHasVersion]);
 
   // SM-144: a first-build order not yet sent survives a reload or leaving the
   // page. The draft is the same one a login keeps, consumed once on return; it
@@ -696,13 +706,14 @@ export function ChatInterface({
       const boxAttachmentUrls = serializeAttachmentUrls(currentFiles.filter((file) => file.status === "success"));
       if (gateDraft) {
         // SM-183: the gate's text stands only for an unchanged box (equal to
-        // it, or to the box text whose send wrote this draft); an edited box,
-        // also a shortened one, is saved as written, with the gate's
-        // attachments and any the box gained since.
-        const sent = lastSentBoxRef.current;
-        const writtenBySend = sent !== null && sent.draftBefore !== `${gateDraft.savedAt}:${gateDraft.text}`;
-        const unchanged = gateDraft.text === text || (writtenBySend && sent.text === text);
-        savePendingBuilderDraft({
+        // it, or to the box text of the gated send that wrote this draft); an
+        // edited box, also a shortened one, is saved as written, with the
+        // gate's attachments and any the box gained since.
+        const gateKey = settleSentBox();
+        const gated = gatedBoxRef.current;
+        const standsForBox = gated !== null && gated.draft === gateKey && gated.text === text;
+        const unchanged = gateDraft.text === text || standsForBox;
+        const saved = savePendingBuilderDraft({
           text: unchanged ? gateDraft.text : text,
           returnTo: gateDraft.returnTo,
           attachmentUrls: unchanged
@@ -710,6 +721,9 @@ export function ChatInterface({
             : [...new Set([...gateDraft.attachmentUrls, ...boxAttachmentUrls])],
           ...pendingInitDraftChoices(tier),
         });
+        // The page can come back from the back/forward cache: the rewritten
+        // gate draft still stands for the same box text.
+        if (saved && standsForBox) gatedBoxRef.current = { text, draft: `${saved.savedAt}:${saved.text}` };
         return;
       }
       savePendingBuilderDraft({
@@ -1176,8 +1190,9 @@ export function ChatInterface({
       const releaseDraft = () => {
         if (draftReleased) return;
         draftReleased = true;
-        // The order went through, so no gate draft stands for it (SM-183).
-        lastSentBoxRef.current = null;
+        // The order went through, so no gate draft stands for the box (SM-183).
+        sentBoxRef.current = null;
+        gatedBoxRef.current = null;
         // The fill was consumed by THIS send (tagged or not) — drop the marker
         // unconditionally so a later send can't inherit it. Deliberately outside
         // the clearDraft-branch (Bugbot): plan-läge skickar med clearDraft:false,

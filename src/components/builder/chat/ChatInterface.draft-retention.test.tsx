@@ -346,8 +346,57 @@ describe("ChatInterface draft retention", () => {
       expect(readPendingBuilderDraft()).toMatchObject({ text: "Bygg frisörsajten", returnTo: "/builder?project=proj_1&chatId=chat_1" });
     });
 
-    // Finding 3: a chat that got its version meanwhile gets no Byggval back.
-    it("restores a chat draft's Byggval only once the chat is known to have no version", async () => {
+    // Review of #2238 round 2, finding 1 (P3): the same text sent again, or
+    // sent back after another text, and turned away without a gate still
+    // stands for the gate's draft with its Figma link.
+    it.each([
+      ["sent again", ["Bygg frisörsajten"]],
+      ["back after another text", ["Bygg bageriet", "Bygg frisörsajten"]],
+    ])("keeps the gate's Figma text when the box's text was %s and turned away without a gate", async (_case, later) => {
+      window.history.replaceState({}, "", "/builder?project=proj_1&chatId=chat_1");
+      const figma = "Bygg frisörsajten\n\nFigma: https://www.figma.com/design/abc";
+      const onSendMessage = vi.fn(async (message: string): Promise<SendMessageOutcome> => {
+        if (onSendMessage.mock.calls.length === 1) {
+          savePendingBuilderDraft({ text: `${message}\n\nFigma: https://www.figma.com/design/abc`, returnTo: "/builder?project=proj_1&chatId=chat_1" });
+          return { status: "rejected", reason: "insufficient_credits", turnRecorded: false };
+        }
+        return { status: "rejected", reason: "generation_in_progress", turnRecorded: false };
+      });
+      render(<ChatInterface chatId="chat_1" chatHasNoVersion onSendMessage={onSendMessage} />);
+      const textarea = screen.getByLabelText("Skriv en uppdatering") as HTMLTextAreaElement;
+      for (const [index, value] of ["Bygg frisörsajten", ...later].entries()) {
+        fireEvent.change(textarea, { target: { value } });
+        fireEvent.click(screen.getByRole("button", { name: "Skicka" }));
+        await waitFor(() => expect(onSendMessage).toHaveBeenCalledTimes(index + 1));
+        await waitFor(() => expect(textarea.disabled).toBe(false));
+      }
+      fireEvent.change(textarea, { target: { value: "Bygg frisörsajten" } });
+      act(() => { window.dispatchEvent(new Event("pagehide")); });
+      expect(readPendingBuilderDraft()?.text).toBe(figma);
+    });
+
+    // The page can be left and come back from the back/forward cache, so
+    // pagehide can run twice: the kept gate text stays, and a draft the box
+    // overwrote never stands for the old gated text again.
+    it("keeps the gate's text over two pagehides, and the box's text once the box overwrote it", async () => {
+      await sendIntoGate("Bygg en frisörsajt");
+      const textarea = screen.getByLabelText("Beskriv vad du vill bygga") as HTMLTextAreaElement;
+      const figma = "Bygg en frisörsajt\n\nFigma: https://www.figma.com/design/abc";
+      act(() => { window.dispatchEvent(new Event("pagehide")); });
+      act(() => { window.dispatchEvent(new Event("pagehide")); });
+      expect(readPendingBuilderDraft()?.text).toBe(figma);
+
+      fireEvent.change(textarea, { target: { value: "Bygg ett bageri" } });
+      act(() => { window.dispatchEvent(new Event("pagehide")); });
+      expect(readPendingBuilderDraft()?.text).toBe("Bygg ett bageri");
+      fireEvent.change(textarea, { target: { value: "Bygg en frisörsajt" } });
+      act(() => { window.dispatchEvent(new Event("pagehide")); });
+      expect(readPendingBuilderDraft()?.text).toBe("Bygg en frisörsajt");
+    });
+
+    // Round 2, finding 2: the choices come back at once (a send while the chat
+    // loads carries them) and go if the chat turns out to have its version.
+    it("restores a chat draft's Byggval at once and drops them when the chat has its version", async () => {
       window.history.replaceState({}, "", "/builder?project=proj_1&chatId=chat_1");
       setCurrentInitBuildChoices(CHOSEN);
       savePendingBuilderDraft({ text: "Bygg enligt planen", returnTo: "/builder?project=proj_1&chatId=chat_1", ...pendingInitDraftChoices(null) });
@@ -355,19 +404,23 @@ describe("ChatInterface draft retention", () => {
       const view = render(<ChatInterface chatId="chat_1" />);
       const textarea = screen.getByLabelText("Skriv en uppdatering") as HTMLTextAreaElement;
       await waitFor(() => expect(textarea.value).toBe("Bygg enligt planen"));
-      // Loading, or the chat has its version: the choices stay out.
-      expect(getCurrentInitBuildChoices()).toEqual(DEFAULT_INIT_BUILD_CHOICES);
+      expect(getCurrentInitBuildChoices()).toMatchObject({ pageCount: 3, siteType: "landing" });
       view.rerender(<ChatInterface chatId="chat_1" chatHasNoVersion />);
       expect(getCurrentInitBuildChoices()).toMatchObject({ pageCount: 3, siteType: "landing" });
+      view.rerender(<ChatInterface chatId="chat_1" chatHasVersion />);
+      expect(getCurrentInitBuildChoices()).toEqual(DEFAULT_INIT_BUILD_CHOICES);
+    });
 
-      // In a chat that never reports «no version», they never come back.
-      view.unmount();
-      resetInitBuildChoices();
+    // Round 2, finding 4 (N6): restored choices never follow the page to
+    // another chat or a new one.
+    it.each([["another chat", "chat_2"], ["a new chat", null]] as const)("drops a chat draft's Byggval when the page moves to %s", async (_case, nextChatId) => {
+      window.history.replaceState({}, "", "/builder?project=proj_1&chatId=chat_1");
       setCurrentInitBuildChoices(CHOSEN);
       savePendingBuilderDraft({ text: "Bygg enligt planen", returnTo: "/builder?project=proj_1&chatId=chat_1", ...pendingInitDraftChoices(null) });
       resetInitBuildChoices();
-      const withVersion = render(<ChatInterface chatId="chat_1" />);
-      withVersion.rerender(<ChatInterface chatId="chat_1" chatHasNoVersion={false} />);
+      const view = render(<ChatInterface chatId="chat_1" chatHasNoVersion />);
+      expect(getCurrentInitBuildChoices()).toMatchObject({ pageCount: 3 });
+      view.rerender(<ChatInterface chatId={nextChatId} chatHasNoVersion={nextChatId !== null} />);
       expect(getCurrentInitBuildChoices()).toEqual(DEFAULT_INIT_BUILD_CHOICES);
     });
 
@@ -406,7 +459,7 @@ describe("ChatInterface draft retention", () => {
       setCurrentInitBuildChoices(CHOSEN);
       savePendingBuilderDraft({ text: "Bygg en annan sajt", returnTo: "/builder?project=proj_1&chatId=chat_2", ...pendingInitDraftChoices(null) });
       resetInitBuildChoices();
-      render(<ChatInterface chatId="chat_1" />);
+      render(<ChatInterface chatId="chat_1" chatHasNoVersion />);
       expect((screen.getByLabelText("Skriv en uppdatering") as HTMLTextAreaElement).value).toBe("");
       expect(getCurrentInitBuildChoices()).toEqual(DEFAULT_INIT_BUILD_CHOICES);
       expect(readPendingBuilderDraft()).toMatchObject({ text: "Bygg en annan sajt" });
