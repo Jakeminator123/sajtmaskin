@@ -442,7 +442,7 @@ export function resolveAlinaVoiceChatRoute(
     /** Öppna fynd för den ägarverifierade versionen (`[BUGGFYND]`). */
     hasOpenFindings?: boolean;
     /**
-     * Alinas senaste meddelande slutade med en fråga
+     * Alina ställde en fråga i sista stycket av sitt senaste meddelande
      * ({@link alinaAskedBeforeLatestCustomerTurn}). Saknas fältet läses det
      * ur `messages`.
      */

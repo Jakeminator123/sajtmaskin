@@ -323,6 +323,8 @@ describe("resolveAlinaVoiceChatRoute (röstspåret, 2026-12-12)", () => {
     "Rubriken är nu större. 😊",
     "Vad tycker du om färgerna?\n\nJag har gjort rubriken större.",
     "Klart.\n<openclaw-action>{\"type\":\"noop\"}</openclaw-action>",
+    // A question mark inside the action block's payload is not Alina's question.
+    "Klart.\n<openclaw-action>{\"type\":\"start_build\",\"prompt\":\"Vill du?\"}</openclaw-action>",
   ];
   it.each(ALINA_ASKED)("reads Alina's question in her last paragraph: %j", (content) => {
     const messages = [{ role: "assistant" as const, content }, { role: "user" as const, content: "Okej" }];

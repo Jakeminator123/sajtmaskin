@@ -99,40 +99,57 @@ const BOOKING_LIVE_CALENDAR_PATTERN =
   /(?<![\p{L}\p{N}_])(?:kalender|live|realtids)[-\s]?bokning(?:en|ar)?(?![\p{L}\p{N}_])/iu;
 
 /*
- * A booking system the customer already has is no order (SM-185). Each mention
- * of a booking-system noun is read in its clause, in this order:
- *  1. an owner word right before the noun («vårt», «befintliga», «som», «vi har
+ * A booking system the customer already has is no order (SM-185), but an
+ * explicit order is never dropped (B7): in a truly ambiguous case the mention
+ * orders. Each mention of a booking-system noun is read in its clause («men» and
+ * «but» start a new one), in this order:
+ *  1. a later order that points back («men vill ha ett nytt», «bygg ett nytt»,
+ *     «but want a new one», «please add one») orders one, also after «inget»;
+ *  2. a negated mention («inget bokningssystem») orders nothing, and a swap
+ *     word earlier in the clause («byt ut», «ersätt», «replace») orders one;
+ *  3. an owner word right before the noun («vårt», «befintliga», «som», «vi har
  *     redan ett», «our», «existing», «as», «we have a») names their system;
- *  2. an order word earlier in the clause («lägg till», «vill ha», «nytt», «add»,
+ *  4. an order word earlier in the clause («lägg till», «vill ha», «nytt», «add»,
  *     «want», «new») orders one;
- *  3. a use word anywhere in the clause («använder», «redan», «already», «using»)
- *     names their system;
- *  4. otherwise the mention orders one, as before.
+ *  5. a use word earlier in the clause («använder», «redan», «behåll»,
+ *     «already», «keep»), or «(som) vi använder/har» or «redan» right after
+ *     the noun, names their system;
+ *  6. otherwise the mention orders one, as before.
  */
 const BOOKING_ORDER_NOUN = new RegExp(
   `${BOOKING_SYSTEM_NOUN_PATTERN.source}|${BOOKING_LIVE_CALENDAR_PATTERN.source}`,
   "giu",
 );
 const BOOKING_CLAUSE_BREAK = new RegExp(String.raw`[.!?;:,\n]|${uWord("men|but")}`, "giu");
+const BOOKING_SWAP_WORD = uWordRegex(String.raw`byt(?:a|er)?\s+(?:ut|till)|ersätt(?:a|er)?|replace|switch|swap`);
+const BOOKING_ORDER_POINTING_BACK = new RegExp(
+  uWord(String.raw`(?:vill\s+(?:ha|få)|behöver|lägg\s+till|bygg(?:a)?|skapa|want|need|add|build|create|get)\s+(?:(?:ett|en)(?:\s+(?:nytt|ny|eget|egen))?|(?:a\s+)?new\s+one|one|another(?:\s+one)?)`) +
+    String.raw`(?=\s*(?:$|[.!?,;]|tack|please))`,
+  "iu",
+);
 const CUSTOMER_OWNS_BEFORE_NOUN = new RegExp(
   uWord([
-    String.raw`(?:vårt|vår|mitt|min|sitt|sin|deras|our|their|my)(?:\s+(?:nuvarande|befintliga|gamla|current|existing|old))?`,
+    String.raw`(?:vårt|vår|mitt|min|sitt|sin|deras|our|their|my)(?:\s+(?:nuvarande|befintliga|gamla|egna|eget|current|existing|old|own))?`,
     "befintliga|nuvarande|existing|current",
     String.raw`som(?:\s+är)?(?:\s+(?:ett|en))?|as(?:\s+(?:a|the))?`,
-    String.raw`(?:vi|jag|we|i)\s+(?:har|kör|have|run)(?:\s+(?:redan|already))?(?:\s+(?:ett|en|a|an))?`,
+    String.raw`(?:vi|jag|we|i)\s+(?:har|kör|have|run)(?:\s+(?:redan|already))?(?:\s+(?:ett|en|a|an))?(?:\s+(?:eget|egen|own))?`,
   ].join("|")) + String.raw`\s+$`,
   "iu",
 );
 const BOOKING_ORDER_WORD = uWordRegex([
-  String.raw`lägg(?:a|er)?\s+(?:till|in)|vill\s+(?:ha|få)|önskar|behöver|bygg(?:a|er)?|skapa|sätt(?:a)?\s+upp|nytt?|nya`,
+  String.raw`lägg(?:a|er)?\s+(?:till|in)|vill\s+(?:ha|få)(?!\s+kvar)|önskar|behöver|bygg(?:a|er)?|skapa|sätt(?:a)?\s+upp|nytt?|nya`,
   String.raw`add|want|would\s+like|need|build|create|set\s+up|new`,
 ].join("|"));
-const CUSTOMER_USES_BOOKING_SYSTEM = uWordRegex([
-  String.raw`använder|kör\s+med|redan(?!\s+nu)|befintlig(?:a|t)?|nuvarande`,
-  String.raw`(?:we|i)\s+(?:already\s+)?(?:use|run)|uses|using|already|existing|currently`,
+const CUSTOMER_USES_BEFORE_NOUN = uWordRegex([
+  String.raw`använder|kör\s+med|redan(?!\s+nu)|befintlig(?:a|t)?|nuvarande|behåll(?:a|er)?|ha\s+kvar`,
+  String.raw`(?:we|i)\s+(?:already\s+)?(?:use|run)|uses|using|already|existing|currently|keep`,
 ].join("|"));
+const CUSTOMER_USES_AFTER_NOUN = new RegExp(
+  String.raw`^\s*` + uWord(String.raw`(?:som\s+)?(?:vi|jag|we|i)\s+(?:redan\s+|already\s+)?(?:använder|har|kör|use|have|run)|[\p{L}\p{N}.-]+\s+använder\s+(?:vi|jag)|redan|already`),
+  "iu",
+);
 
-function bookingMentionOrders(text: string, start: number, end: number): boolean {
+function bookingMentionOrders(text: string, start: number, end: number, negated: boolean): boolean {
   let from = 0;
   let to = text.length;
   for (const brk of text.matchAll(BOOKING_CLAUSE_BREAK)) {
@@ -144,9 +161,12 @@ function bookingMentionOrders(text: string, start: number, end: number): boolean
     }
   }
   const before = text.slice(from, start);
+  if (BOOKING_ORDER_POINTING_BACK.test(text.slice(end))) return true;
+  if (negated) return false;
+  if (BOOKING_SWAP_WORD.test(before)) return true;
   if (CUSTOMER_OWNS_BEFORE_NOUN.test(before)) return false;
   if (BOOKING_ORDER_WORD.test(before)) return true;
-  return !CUSTOMER_USES_BOOKING_SYSTEM.test(text.slice(from, to));
+  return !CUSTOMER_USES_BEFORE_NOUN.test(before) && !CUSTOMER_USES_AFTER_NOUN.test(text.slice(end, to));
 }
 
 /**
@@ -164,8 +184,8 @@ export function ordersHostedBooking(text: string): boolean {
   const negated = negatedWindowRanges(text);
   return [...text.matchAll(BOOKING_ORDER_NOUN)].some((mention) => {
     const start = mention.index ?? 0;
-    if (negated.some((window) => start >= window.start && start < window.end)) return false;
-    return bookingMentionOrders(text, start, start + mention[0].length);
+    const inNegation = negated.some((window) => start >= window.start && start < window.end);
+    return bookingMentionOrders(text, start, start + mention[0].length, inNegation);
   });
 }
 

@@ -352,6 +352,74 @@ describe("detectFollowUpCapabilities — booking", () => {
     expect(ordersHostedBooking(prompt)).toBe(false);
   });
 
+  // The review of #2239 (head 47c94d635): orders the first rule dropped, and
+  // the phrases it got right. Both directions are locked (B7: an explicit order
+  // is never dropped silently).
+  it.each([
+    // A swap word orders, also before an owner word.
+    "Byt ut vårt bokningssystem mot ett nytt",
+    "Byt ut vårt gamla bokningssystem",
+    "Ersätt vårt bokningssystem",
+    "Vi vill byta ut vårt bokningssystem",
+    "Vi vill ersätta vårt nuvarande bokningssystem med något bättre",
+    "Replace our booking system with a new one",
+    // A later order points back across «men»/«but» and the next sentence.
+    "Vi har redan ett bokningssystem, men vill ha ett nytt",
+    "Vi har redan ett bokningssystem men vill ha ett nytt bokningssystem",
+    "Vi har ett bokningssystem som inte fungerar, bygg ett nytt",
+    "Vi har ett bokningssystem men det är dåligt. Vi vill ha ett nytt.",
+    "We have a booking system but want a new one",
+    "Vi har inget bokningssystem idag, lägg till ett",
+    // A use word after the noun belongs to the visitors, not to the customer's system.
+    "Ett enkelt bokningssystem som kunderna använder från mobilen",
+    "Ett bokningssystem som alla redan kan använda",
+    "Bokningssystem som kunderna använder själva",
+    "Bokningssystem, kunderna använder mest mobilen",
+    "Onlinebokning eftersom vi redan har fullt i telefonen",
+    "Ett bokningssystem så att kunderna slipper ringa som de gör nu",
+    "A booking system that customers already know how to use",
+    "We need a booking system that our clients already use on their phones",
+    "Online booking because we are already overloaded with calls",
+    // Rule 4: an order word before the noun wins over a use word before it.
+    "Vi kör med Timma och vill ha ett nytt bokningssystem",
+    // «men»/«but» end the clause, so the use word before them does not count.
+    "Vi använder Timma men onlinebokning på sajten vore bättre",
+    "We use Timma but online booking on the site would be better",
+  ])("review of #2239: an explicit order is kept: «%s»", (prompt) => {
+    expect(ordersHostedBooking(prompt)).toBe(true);
+  });
+
+  it.each([
+    "Vi har ett bra bokningssystem redan",
+    "Vi har ett bokningssystem som heter Timma",
+    "Vi har bokningssystem via Bokadirekt",
+    "Timma är vårt bokningssystem",
+    "Bokningssystemet vi använder är Timma",
+    "Bokningssystemet Timma använder vi redan",
+    "Vi tar emot bokningar i Timma, vårt bokningssystem",
+    "Kunderna bokar redan via vårt bokningssystem",
+    "Vi behåller vårt bokningssystem",
+    "Vi vill behålla vårt nuvarande bokningssystem",
+    "Vi är frisörer och kör med bokningssystemet Timma",
+    "Vårt bokningssystem är Timma och det fungerar bra",
+    "Our booking system is Timma",
+    "We have a booking system",
+    "Keep our current booking system",
+    "We want to keep our booking system",
+    "Vi har ett eget bokningssystem",
+    "We have our own booking system",
+    "Behåll bokningssystemet vi har",
+    "Vi vill ha kvar bokningssystemet i Timma",
+    // Rule 4 reads order words before the noun only.
+    "Vi använder bokningssystemet Timma och behöver bara en länk dit",
+    // A negated mention orders nothing, also without a provider name.
+    "Inget bokningssystem tack",
+    "Vi vill inte ha något bokningssystem",
+    "Vi har inget bokningssystem idag",
+  ])("review of #2239: the customer's own system or a refusal is no order: «%s»", (prompt) => {
+    expect(ordersHostedBooking(prompt)).toBe(false);
+  });
+
   it("keeps the resource veto and the bare «Boka» button out of booking", () => {
     for (const prompt of [
       "Boka",
