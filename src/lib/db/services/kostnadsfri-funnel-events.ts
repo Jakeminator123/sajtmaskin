@@ -176,7 +176,8 @@ export async function readKostnadsfriBuildLogs(chatIds: readonly string[]): Prom
  * skiljer AI-byggen (`isAiGeneratedVersion`) från skissen, annan importerad
  * eller handgjord version och integrationsbyggets rena filkopia; `usable` är
  * att versionen klarade verifieringen och befordrades
- * (`release_state = 'promoted'`), alltså att sidan går att använda.
+ * (`verification_state = 'passed'` och `release_state = 'promoted'`, samma
+ * krav som kampanjens godkännande), alltså att sidan går att använda.
  */
 export type KostnadsfriBuildVersion = { at: Date; editKind: string | null; messageId: string | null; usable: boolean };
 
@@ -195,6 +196,7 @@ export async function readKostnadsfriBuildVersions(
         editKind: engineVersions.editKind,
         messageId: engineVersions.messageId,
         releaseState: engineVersions.releaseState,
+        verificationState: engineVersions.verificationState,
       })
       .from(engineVersions)
       .where(inArray(engineVersions.chatId, unique.slice(offset, offset + 2000)))
@@ -205,7 +207,7 @@ export async function readKostnadsfriBuildVersions(
         at: new Date(row.createdAt),
         editKind: row.editKind ?? null,
         messageId: row.messageId ?? null,
-        usable: row.releaseState === "promoted",
+        usable: row.releaseState === "promoted" && row.verificationState === "passed",
       });
       result.set(row.chatId, list);
     }

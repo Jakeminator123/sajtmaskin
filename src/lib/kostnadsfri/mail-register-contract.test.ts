@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import {
+  KOSTNADSFRI_GENERATION_IN_PROGRESS_WINDOW_MS,
   normalizeKostnadsfriGeneration,
   parseKostnadsfriRegisterEnvelopes,
   parseKostnadsfriRegisterResponse,
@@ -130,6 +131,32 @@ describe("kostnadsfri mail register contract", () => {
       completedAt: "2026-10-03T08:42:00.000Z",
       siteId: "site_1",
     });
+  });
+
+  // SM-187: an imported base is in progress only while the latest turn or log is fresh.
+  it("bounds in-progress for an imported base by the activity window", () => {
+    const now = new Date("2026-12-12T10:00:00Z");
+    const imported = (lastActivityAt: Date | null, latestGenerationSucceeded: boolean | null = null) =>
+      resolveKostnadsfriGenerationProjection({
+        projectId: "site_1",
+        initialChatId: "chat_1",
+        initialVersionId: "draft_1",
+        completedAt: null,
+        latestGenerationSucceeded,
+        initialVersionImported: true,
+        firstAiVersionAt: null,
+        generationRequested: true,
+        lastActivityAt,
+        now,
+      }).state;
+    const ago = (ms: number) => new Date(now.getTime() - ms);
+
+    expect(KOSTNADSFRI_GENERATION_IN_PROGRESS_WINDOW_MS).toBe(30 * 60 * 1000);
+    expect(imported(ago(KOSTNADSFRI_GENERATION_IN_PROGRESS_WINDOW_MS))).toBe("in-progress");
+    expect(imported(ago(KOSTNADSFRI_GENERATION_IN_PROGRESS_WINDOW_MS + 1))).toBe("not-started");
+    expect(imported(null)).toBe("not-started");
+    // A failed log still wins, fresh or not.
+    expect(imported(ago(KOSTNADSFRI_GENERATION_IN_PROGRESS_WINDOW_MS + 1), false)).toBe("failed");
   });
 
   describe("advertised metadata envelopes", () => {

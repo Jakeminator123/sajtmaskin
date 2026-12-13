@@ -861,7 +861,7 @@ meddelande, `finalize-design`) räknas aldrig.
 | Steg (`detail.overall.reached`) | Räknas när |
 |---|---|
 | `versionSaved` | Byggarchatten har en AI-version skapad när eller efter mejlets `byggstart`, eller genereringsloggen (`engine_generation_logs`) har en lyckad körning efter starten (den skrivs först när versionen är sparad), eller sidan är användbar. |
-| `pageUsable` | En sådan AI-version klarade granskningen och befordrades (`release_state = 'promoted'`), eller `completedEdits` är minst 1. |
+| `pageUsable` | En sådan AI-version klarade granskningen och befordrades (`verification_state = 'passed'` och `release_state = 'promoted'`), eller `completedEdits` är minst 1. |
 
 Kunde byggarchattens versioner inte läsas är
 `detail.engagement.buildVersionsAvailable=false` och de två stegen vilar bara på
@@ -1032,8 +1032,11 @@ repo (`imported_repo`), är läget `succeeded` först när chatten har en
 AI-genererad version (utan `edit_kind` och med `message_id`; integrationsbyggets
 rena filkopia räknas inte), och `completedAt` är den versionens tid. Utan en
 sådan version är läget `failed` när chattens senaste genereringslogg
-misslyckades, `in-progress` när en kundtur (`role = 'user'`) har nått chatten och annars
-`not-started`. Förut gav en importerad grundversion `succeeded` med
+misslyckades, `in-progress` när en kundtur (`role = 'user'`) har nått chatten och
+chattens senaste kundtur eller genereringslogg är högst 30 minuter gammal
+(`KOSTNADSFRI_GENERATION_IN_PROGRESS_WINDOW_MS`), och annars `not-started`. En tur
+som slutade utan bygge (en fråga till kunden eller kundens Avbryt) faller alltså
+tillbaka till `not-started` i stället för att stå kvar som `in-progress`. Förut gav en importerad grundversion `succeeded` med
 aktiveringens tid. Fältets form och värden är desamma; att grundversionen finns
 står i `quickBuilder.activated`.
 
