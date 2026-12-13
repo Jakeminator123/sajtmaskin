@@ -310,6 +310,48 @@ describe("detectFollowUpCapabilities — booking", () => {
     }
   });
 
+  // SM-185: a booking system the customer already has is no order, in any form,
+  // while an explicit order for one still is.
+  it.each([
+    "Lägg till ett bokningssystem",
+    "Jag vill ha onlinebokning",
+    "Vi behöver en bokningskalender på startsidan",
+    "Bygg ett bokningssystem med lediga tider",
+    "Skapa onlinebokning för behandlingarna",
+    "Sajten ska ha ett bokningssystem",
+    "Vi har Bokadirekt i dag men vill byta till ett nytt bokningssystem",
+    "Vi har redan Timma, men lägg till ett bokningssystem på sajten",
+    "Add a booking system",
+    "I want online booking",
+    "We need a booking calendar",
+    "We use Timma today but want a new booking system",
+    "We have to add a booking system",
+    "Set up online booking with available times",
+  ])("an explicit order for a booking system orders the hosted scheduler: «%s»", (prompt) => {
+    expect(ordersHostedBooking(prompt)).toBe(true);
+  });
+
+  it.each([
+    "Vi använder bokningssystemet Timma",
+    "Vi har redan ett bokningssystem",
+    "Vi har ett bokningssystem",
+    "Vi har redan onlinebokning via Bokadirekt",
+    "Länka till vårt bokningssystem",
+    "Lägg till en länk till vårt bokningssystem",
+    "Vårt nuvarande bokningssystem är Timma",
+    "Det befintliga bokningssystemet ska vara kvar",
+    "Kunderna använder bokningskalendern i Timma",
+    "Vi kör med bokningssystemet Timma sedan länge",
+    "We already have a booking system",
+    "We already use online booking through Timma",
+    "Link to our booking system",
+    "Add a button that opens our booking system",
+    "Our current booking system is Timma",
+    "Keep the existing booking system",
+  ])("a booking system the customer already has is no order: «%s»", (prompt) => {
+    expect(ordersHostedBooking(prompt)).toBe(false);
+  });
+
   it("keeps the resource veto and the bare «Boka» button out of booking", () => {
     for (const prompt of [
       "Boka",

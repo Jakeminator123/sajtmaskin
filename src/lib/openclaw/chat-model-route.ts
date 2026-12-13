@@ -43,6 +43,7 @@ import {
   type OpenClawModelRoute,
   type OpenClawTurnNeed,
 } from "./model-routing";
+import { parseOpenClawMessage } from "./text-field-actions";
 
 /** Buggjakt med vardagsord som granskningstermerna inte fångar. */
 const BUG_HUNT = uWordRegex(
@@ -363,12 +364,21 @@ const AGREE_PRAISE_WORDS: ReadonlySet<string> = new Set([
   "good", "great", "nice", "cool", "perfect", "awesome", "lovely", "excellent",
 ]);
 
-const ENDS_WITH_QUESTION = /[?？]["'»”)\s]*$/u;
+/**
+ * Ställde Alina en fråga i sitt sista stycke (SM-186)? Åtgärdsblock och stycken
+ * utan bokstäver eller siffror (bara emoji) räknas inte, och ett frågetecken
+ * var som helst i stycket räcker: en fråga följd av ett påstående, ett
+ * åtgärdsblock eller en emoji är fortfarande en fråga.
+ */
+function lastParagraphAsks(part: string): boolean {
+  const paragraphs = part.split(/\n\s*\n/u).filter((paragraph) => /[\p{L}\p{N}]/u.test(paragraph));
+  return /[?？]/u.test(paragraphs.at(-1) ?? "");
+}
 
 /**
- * Slutar Alinas senaste meddelande före kundens senaste tur med en fråga?
- * Röstsvarets taldel (`[ALINA-TAL]`) räknas för sig, så en fråga sist i den
- * skrivna delen räknas också. Ren funktion över historiken; rutten skickar
+ * Ställde Alina en fråga sist i sitt senaste meddelande före kundens senaste
+ * tur? Röstsvarets taldel (`[ALINA-TAL]`) räknas för sig, så en fråga sist i
+ * den skrivna delen räknas också. Ren funktion över historiken; rutten skickar
  * svaret vidare som `afterAlinaQuestion`.
  */
 export function alinaAskedBeforeLatestCustomerTurn(
@@ -382,7 +392,8 @@ export function alinaAskedBeforeLatestCustomerTurn(
   for (index -= 1; index >= 0; index -= 1) {
     const message = messages[index];
     if (message?.role !== "assistant" || typeof message.content !== "string" || !message.content.trim()) continue;
-    return message.content.split("[ALINA-TAL]").some((part) => ENDS_WITH_QUESTION.test(part.trim()));
+    const visible = parseOpenClawMessage(message.content).visibleContent;
+    return visible.split("[ALINA-TAL]").some(lastParagraphAsks);
   }
   return false;
 }

@@ -310,6 +310,31 @@ describe("resolveAlinaVoiceChatRoute (röstspåret, 2026-12-12)", () => {
     expect(resolveAlinaVoiceChatRoute({ ...input, afterAlinaQuestion: false }).agentId).toBe("sajtagenten-fast");
   });
 
+  // SM-186: a question followed by a statement, an action block or an emoji in
+  // Alina's last paragraph is still her question.
+  const ALINA_ASKED = [
+    "Vill du att jag lägger till den? Säg bara till.",
+    "Ska jag byta färg på knappen? 😊",
+    "Vill du se den?\n\n🙂",
+    "Ska jag lägga in bilden?\n<openclaw-action>{\"type\":\"noop\"}</openclaw-action>",
+    "Vill du ha en mörkare ton? Jag kan också göra den ljusare.\n\n[ALINA-TAL]\nJag kan ändra tonen.",
+  ];
+  const ALINA_TOLD = [
+    "Rubriken är nu större. 😊",
+    "Vad tycker du om färgerna?\n\nJag har gjort rubriken större.",
+    "Klart.\n<openclaw-action>{\"type\":\"noop\"}</openclaw-action>",
+  ];
+  it.each(ALINA_ASKED)("reads Alina's question in her last paragraph: %j", (content) => {
+    const messages = [{ role: "assistant" as const, content }, { role: "user" as const, content: "Okej" }];
+    expect(alinaAskedBeforeLatestCustomerTurn(messages)).toBe(true);
+    const input = { enabled: true, guest: false, messages, codeContextMode: "manifest" as const, load: short };
+    expect(resolveAlinaVoiceChatRoute(input).agentId).not.toBe("sajtagenten-fast");
+  });
+  it.each(ALINA_TOLD)("a statement last is no question: %j", (content) => {
+    const messages = [{ role: "assistant" as const, content }, { role: "user" as const, content: "Okej" }];
+    expect(alinaAskedBeforeLatestCustomerTurn(messages)).toBe(false);
+  });
+
   it.each(STATEMENTS)("a short complaint with open findings goes to alina-init: «%s»", (content) => {
     expect(turn(content, { hasOpenFindings: true }).voice).toMatchObject({ agentId: "alina-init", reason: "voice_problem" });
   });

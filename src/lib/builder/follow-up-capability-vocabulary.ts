@@ -49,7 +49,8 @@
  */
 
 import { PLAYABLE_GAME_ORDER_PATTERNS } from "./playable-game-intent";
-import { isTermFullyNegated, KASSA_CHECKOUT_STEP_RE } from "./prompt-negation";
+import { uWord, uWordRegex } from "@/lib/utils/unicode-word-boundary";
+import { isTermFullyNegated, KASSA_CHECKOUT_STEP_RE, negatedWindowRanges } from "./prompt-negation";
 
 export interface CapabilityVocabularyEntry {
   /** Require the original customer order, a catalog choice, or saved project files. */
@@ -97,9 +98,56 @@ const BOOKING_SYSTEM_NOUN_PATTERN =
 const BOOKING_LIVE_CALENDAR_PATTERN =
   /(?<![\p{L}\p{N}_])(?:kalender|live|realtids)[-\s]?bokning(?:en|ar)?(?![\p{L}\p{N}_])/iu;
 
-/** «… som bokningssystem», «as our booking system»: a system the customer names, not an order for ours. */
-const NAMED_OTHER_BOOKING_SYSTEM =
-  /(?<![\p{L}\p{N}_])(?:som|as)\s+(?:(?:är|is)\s+)?(?:(?:vårt|ert|sitt|deras|ett|our|their|a|the)\s+)?(?:bokningssystem(?:et)?|bokningskalender(?:n)?|booking[-\s]?(?:calendar|system))(?![\p{L}\p{N}_])/giu;
+/*
+ * A booking system the customer already has is no order (SM-185). Each mention
+ * of a booking-system noun is read in its clause, in this order:
+ *  1. an owner word right before the noun («vårt», «befintliga», «som», «vi har
+ *     redan ett», «our», «existing», «as», «we have a») names their system;
+ *  2. an order word earlier in the clause («lägg till», «vill ha», «nytt», «add»,
+ *     «want», «new») orders one;
+ *  3. a use word anywhere in the clause («använder», «redan», «already», «using»)
+ *     names their system;
+ *  4. otherwise the mention orders one, as before.
+ */
+const BOOKING_ORDER_NOUN = new RegExp(
+  `${BOOKING_SYSTEM_NOUN_PATTERN.source}|${BOOKING_LIVE_CALENDAR_PATTERN.source}`,
+  "giu",
+);
+const BOOKING_CLAUSE_BREAK = new RegExp(String.raw`[.!?;:,\n]|${uWord("men|but")}`, "giu");
+const CUSTOMER_OWNS_BEFORE_NOUN = new RegExp(
+  uWord([
+    String.raw`(?:vårt|vår|mitt|min|sitt|sin|deras|our|their|my)(?:\s+(?:nuvarande|befintliga|gamla|current|existing|old))?`,
+    "befintliga|nuvarande|existing|current",
+    String.raw`som(?:\s+är)?(?:\s+(?:ett|en))?|as(?:\s+(?:a|the))?`,
+    String.raw`(?:vi|jag|we|i)\s+(?:har|kör|have|run)(?:\s+(?:redan|already))?(?:\s+(?:ett|en|a|an))?`,
+  ].join("|")) + String.raw`\s+$`,
+  "iu",
+);
+const BOOKING_ORDER_WORD = uWordRegex([
+  String.raw`lägg(?:a|er)?\s+(?:till|in)|vill\s+(?:ha|få)|önskar|behöver|bygg(?:a|er)?|skapa|sätt(?:a)?\s+upp|nytt?|nya`,
+  String.raw`add|want|would\s+like|need|build|create|set\s+up|new`,
+].join("|"));
+const CUSTOMER_USES_BOOKING_SYSTEM = uWordRegex([
+  String.raw`använder|kör\s+med|redan(?!\s+nu)|befintlig(?:a|t)?|nuvarande`,
+  String.raw`(?:we|i)\s+(?:already\s+)?(?:use|run)|uses|using|already|existing|currently`,
+].join("|"));
+
+function bookingMentionOrders(text: string, start: number, end: number): boolean {
+  let from = 0;
+  let to = text.length;
+  for (const brk of text.matchAll(BOOKING_CLAUSE_BREAK)) {
+    const at = brk.index ?? 0;
+    if (at + brk[0].length <= start) from = at + brk[0].length;
+    else if (at >= end) {
+      to = at;
+      break;
+    }
+  }
+  const before = text.slice(from, start);
+  if (CUSTOMER_OWNS_BEFORE_NOUN.test(before)) return false;
+  if (BOOKING_ORDER_WORD.test(before)) return true;
+  return !CUSTOMER_USES_BOOKING_SYSTEM.test(text.slice(from, to));
+}
 
 /**
  * An explicit order for the hosted scheduler (`calcom-booking`): the provider's
@@ -108,14 +156,17 @@ const NAMED_OTHER_BOOKING_SYSTEM =
  * request (dokument 05 §3B, F17); the campaign's first build reads it so
  * (`resolve-base.ts`). When the text names the provider, that mention decides
  * alone, so «Inte Cal.com, men ett riktigt bokningssystem» orders nothing; and a
- * system the customer already has («Vi använder Timma som bokningssystem») is
- * no order.
+ * system the customer already has («Vi använder bokningssystemet Timma», «Vi har
+ * redan ett bokningssystem») is no order (rules above).
  */
 export function ordersHostedBooking(text: string): boolean {
   if (BOOKING_PROVIDER_PATTERN.test(text)) return !isTermFullyNegated(text, BOOKING_PROVIDER_PATTERN);
-  const generic = text.replace(NAMED_OTHER_BOOKING_SYSTEM, " ");
-  return [BOOKING_SYSTEM_NOUN_PATTERN, BOOKING_LIVE_CALENDAR_PATTERN]
-    .some((pattern) => pattern.test(generic) && !isTermFullyNegated(generic, pattern));
+  const negated = negatedWindowRanges(text);
+  return [...text.matchAll(BOOKING_ORDER_NOUN)].some((mention) => {
+    const start = mention.index ?? 0;
+    if (negated.some((window) => start >= window.start && start < window.end)) return false;
+    return bookingMentionOrders(text, start, start + mention[0].length);
+  });
 }
 
 const BOOKING_APPOINTMENT_NOUN_PATTERN =

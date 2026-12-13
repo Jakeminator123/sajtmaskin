@@ -51,8 +51,11 @@ describe("OpenClaw edit system prompt — server gate", () => {
     expect(prompt).toContain("Har användaren bekräftat flera funktioner tar du med dem i samma bygge");
     // The cap in the text is the parser's cap, so the two cannot drift apart.
     expect(prompt).toContain(`högst ${MAX_AGENT_CAPABILITIES} id ur [KAPABILITETSKATALOG] per bygge`);
-    expect(prompt).toContain("en lösning per funktionstyp åt gången");
-    expect(prompt).toContain("bara en kan byggas in åt gången och fråga vilken");
+    // SM-189: one solution per type and project, also in a later build.
+    expect(prompt).toContain("en lösning per funktionstyp och projekt");
+    expect(prompt).toContain("stoppar motorn en andra leverantör av samma typ, också i ett senare bygge");
+    expect(prompt).toContain("projektet bara kan ha en lösning av den typen och fråga vilken");
+    expect(prompt).not.toContain("åt gången");
     // The agent cannot read a feature's requirements, so the prompt asks for none.
     expect(prompt).not.toContain("vad var och en kräver");
     expect(prompt).toContain("Gränserna för verktygsanrop och tokenbudget gäller som vanligt");
@@ -66,8 +69,11 @@ describe("OpenClaw edit system prompt — server gate", () => {
     );
     expect(tools).not.toMatch(ONE_HEAVY_CHANGE_CAP);
     expect(tools).toContain(`högst ${MAX_AGENT_CAPABILITIES} id ur [KAPABILITETSKATALOG] per bygge`);
-    expect(tools).toContain("en lösning per funktionstyp åt gången");
-    expect(tools).toContain("bara en kan byggas in åt gången och fråga vilken");
+    // SM-189: one solution per type and project, also in a later build.
+    expect(tools).toContain("en lösning per funktionstyp och projekt");
+    expect(tools).toContain("stoppar motorn en andra leverantör av samma typ, också i ett senare bygge");
+    expect(tools).toContain("projektet bara kan ha en lösning av den typen och fråga vilken");
+    expect(tools).not.toContain("åt gången");
     expect(tools).not.toContain("vad var och en kräver");
   });
 
