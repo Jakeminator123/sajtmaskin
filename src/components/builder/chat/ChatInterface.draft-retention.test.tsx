@@ -204,17 +204,45 @@ describe("ChatInterface draft retention", () => {
     });
 
     // Finding 6: the login or credits gate saved the order as sent, Figma link included.
-    it("keeps the gate's draft with its Figma link when the page then leaves for Google", () => {
+    const GATE_ATTACHMENT = "https://cdn.example.org/logo.png";
+    async function sendIntoGate(boxText: string) {
       window.history.replaceState({}, "", "/builder?project=proj_1");
-      render(<ChatInterface chatId={null} customerModelTier="pro" />);
-      fireEvent.change(screen.getByLabelText("Beskriv vad du vill bygga"), { target: { value: "Bygg en frisörsajt" } });
-      const sent = "Bygg en frisörsajt\n\nFigma: https://www.figma.com/design/abc";
-      savePendingBuilderDraft({ text: sent, returnTo: "/builder?project=proj_1", attachmentUrls: ["https://cdn.example.org/logo.png"] });
+      // The gate turns the order away and saves it as sent, like `useCreateChat`.
+      const onCreateChat = vi.fn(async (message: string) => {
+        savePendingBuilderDraft({
+          text: `${message}\n\nFigma: https://www.figma.com/design/abc`,
+          returnTo: "/builder?project=proj_1",
+          attachmentUrls: [GATE_ATTACHMENT],
+        });
+        return false;
+      });
+      render(<ChatInterface chatId={null} customerModelTier="pro" onCreateChat={onCreateChat} />);
+      const textarea = screen.getByLabelText("Beskriv vad du vill bygga") as HTMLTextAreaElement;
+      fireEvent.change(textarea, { target: { value: boxText } });
+      fireEvent.click(screen.getByRole("button", { name: "Skicka" }));
+      await waitFor(() => expect(onCreateChat).toHaveBeenCalledTimes(1));
+      await waitFor(() => expect(textarea.disabled).toBe(false));
+      return textarea;
+    }
+
+    it("keeps the gate's draft with its Figma link when the page then leaves for Google", async () => {
+      await sendIntoGate("Bygg en frisörsajt");
       setCurrentInitBuildChoices(CHOSEN);
       act(() => { window.dispatchEvent(new Event("pagehide")); });
       expect(readPendingBuilderDraft()).toMatchObject({
-        text: sent, attachmentUrls: ["https://cdn.example.org/logo.png"],
+        text: "Bygg en frisörsajt\n\nFigma: https://www.figma.com/design/abc", attachmentUrls: [GATE_ATTACHMENT],
         initBuildChoices: { pageCount: 3 }, modelTier: "pro",
+      });
+    });
+
+    // SM-183: a shortened box is still part of the gate's longer text. The
+    // customer's edit is what comes back, with the gate's attachments.
+    it("saves the box as written when the customer shortened it after the gate", async () => {
+      const textarea = await sendIntoGate("Bygg en frisörsajt i Malmö med bokning");
+      fireEvent.change(textarea, { target: { value: "Bygg en frisörsajt" } });
+      act(() => { window.dispatchEvent(new Event("pagehide")); });
+      expect(readPendingBuilderDraft()).toMatchObject({
+        text: "Bygg en frisörsajt", returnTo: "/builder?project=proj_1", attachmentUrls: [GATE_ATTACHMENT], modelTier: "pro",
       });
     });
 
@@ -232,6 +260,47 @@ describe("ChatInterface draft retention", () => {
       render(<ChatInterface chatId={null} />);
       act(() => { window.dispatchEvent(new Event("pagehide")); });
       expect(readPendingBuilderDraft()).toMatchObject({ text: "Bygg en bageri-sajt" });
+    });
+
+    // SM-182: plan mode. The chat exists, its first version does not; the next
+    // build is the first, and its order and Byggval are kept for that chat.
+    it("keeps an unsent order and its Byggval when a chat without a version is left", () => {
+      window.history.replaceState({}, "", "/builder?project=proj_1&chatId=chat_1");
+      setCurrentInitBuildChoices(CHOSEN);
+      render(<ChatInterface chatId="chat_1" chatHasNoVersion />);
+      fireEvent.change(screen.getByLabelText("Skriv en uppdatering"), { target: { value: "Bygg enligt planen" } });
+      act(() => { window.dispatchEvent(new Event("pagehide")); });
+      const draft = readPendingBuilderDraft();
+      expect(draft).toMatchObject({
+        text: "Bygg enligt planen", returnTo: "/builder?project=proj_1&chatId=chat_1",
+        initBuildChoices: { pageCount: 3, siteType: "landing", tone: "warm" },
+      });
+      // The chat keeps its own level (`chat-generation-settings`).
+      expect(draft?.modelTier).toBeUndefined();
+    });
+
+    it("restores Byggval with the text in the same chat without a version, never in another chat", async () => {
+      window.history.replaceState({}, "", "/builder?project=proj_1&chatId=chat_1");
+      setCurrentInitBuildChoices(CHOSEN);
+      savePendingBuilderDraft({ text: "Bygg enligt planen", returnTo: "/builder?project=proj_1&chatId=chat_1", ...pendingInitDraftChoices(null) });
+      resetInitBuildChoices(); // the page reloads: the module starts over
+      const onSelectedModelTierChange = vi.fn();
+      const first = render(<ChatInterface chatId="chat_1" onSelectedModelTierChange={onSelectedModelTierChange} />);
+      const textarea = screen.getByLabelText("Skriv en uppdatering") as HTMLTextAreaElement;
+      await waitFor(() => expect(textarea.value).toBe("Bygg enligt planen"));
+      expect(getCurrentInitBuildChoices()).toMatchObject({ pageCount: 3, siteType: "landing", tone: "warm" });
+      expect(pendingInitDraftChoices(null).initBuildChoices).toMatchObject({ pageCount: 3 });
+      expect(onSelectedModelTierChange).not.toHaveBeenCalled();
+      first.unmount();
+
+      // A draft kept for another chat stays out of this one.
+      setCurrentInitBuildChoices(CHOSEN);
+      savePendingBuilderDraft({ text: "Bygg en annan sajt", returnTo: "/builder?project=proj_1&chatId=chat_2", ...pendingInitDraftChoices(null) });
+      resetInitBuildChoices();
+      render(<ChatInterface chatId="chat_1" />);
+      expect((screen.getByLabelText("Skriv en uppdatering") as HTMLTextAreaElement).value).toBe("");
+      expect(getCurrentInitBuildChoices()).toEqual(DEFAULT_INIT_BUILD_CHOICES);
+      expect(readPendingBuilderDraft()).toMatchObject({ text: "Bygg en annan sajt" });
     });
 
     it("saves nothing on leaving an existing chat or an empty composer", () => {

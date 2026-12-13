@@ -704,6 +704,7 @@ export function BuilderShellContent(vm: BuilderViewModel) {
               selectedModelTier={vm.selectedModelTier}
               onSelectedModelTierChange={vm.setSelectedModelTier}
               customerModelTier={vm.customerModelTier}
+              chatHasNoVersion={vm.chatHasNoVersion}
               // I kuben har avataren en egen sida; komposern visar då ingen egen knapp.
               avatarElsewhere={cubeActive}
               // Kubens Verktyg-sida har modellnivån; komposern visar den inte där.

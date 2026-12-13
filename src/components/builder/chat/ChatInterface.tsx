@@ -268,6 +268,12 @@ interface ChatInterfaceProps {
    */
   customerModelTier?: ModelTier | null;
   /**
+   * SM-182: the server has answered and the chat has no saved version yet
+   * (plan mode). The next build is then the first, and an unsent order and its
+   * Byggval are kept on leaving like before the chat existed.
+   */
+  chatHasNoVersion?: boolean;
+  /**
    * Alina har en egen yta (byggkubens Alina-sida). Komposern visar då ingen
    * egen Alina-knapp: två scener som var för sig läser upp samma svar vore två
    * betalda tal-jobb och två röster för samma samtal.
@@ -375,6 +381,7 @@ export function ChatInterface({
   selectedModelTier,
   onSelectedModelTierChange,
   customerModelTier = null,
+  chatHasNoVersion = false,
   avatarElsewhere = false,
   modelTierElsewhere = false,
   onTurnSent,
@@ -590,8 +597,12 @@ export function ChatInterface({
   // `sendInFlight`: from the click until the order is accepted or turned away;
   // the box still holds the sent text, which must not come back as a draft.
   const sendInFlight = isSending || Boolean(isPreparingPrompt);
-  const draftContextRef = useRef({ chatId, files, customerModelTier, onSelectedModelTierChange, sendInFlight });
-  draftContextRef.current = { chatId, files, customerModelTier, onSelectedModelTierChange, sendInFlight };
+  const draftContextRef = useRef({ chatId, files, customerModelTier, onSelectedModelTierChange, sendInFlight, chatHasNoVersion });
+  draftContextRef.current = { chatId, files, customerModelTier, onSelectedModelTierChange, sendInFlight, chatHasNoVersion };
+  // SM-183: the box text of the last build order this composer sent. A gate
+  // draft saved for that order holds it as sent (Figma link, blocks), so the
+  // gate's draft stands for the box only while the box still says exactly this.
+  const lastSentBoxTextRef = useRef<string | null>(null);
 
   useEffect(() => {
     if (restoredOauthDraftRef.current) return;
@@ -600,12 +611,15 @@ export function ChatInterface({
     if (!draft) return;
     // SM-144: the first build's choices come back with the text. They stay the
     // customer's, so the new-build default does not overwrite them, and a
-    // choice made on this page before the restore wins.
-    if (!draftContextRef.current.chatId) {
-      if (draft.initBuildChoices) {
-        restoreSubmittedInitBuildChoices(draft.initBuildChoices, { asCustomerChoice: true });
-      }
-      if (draft.modelTier) draftContextRef.current.onSelectedModelTierChange?.(draft.modelTier);
+    // choice made on this page before the restore wins. SM-182: a draft from a
+    // chat carries Byggval only when it was saved before the chat's first
+    // version, and it matched this chat (`returnTo` holds the chat id).
+    if (draft.initBuildChoices) {
+      restoreSubmittedInitBuildChoices(draft.initBuildChoices, { asCustomerChoice: true });
+    }
+    // An existing chat keeps its own level (`chat-generation-settings`).
+    if (!draftContextRef.current.chatId && draft.modelTier) {
+      draftContextRef.current.onSelectedModelTierChange?.(draft.modelTier);
     }
     setInput(draft.text);
     if (draft.attachmentUrls.length > 0) {
@@ -630,11 +644,15 @@ export function ChatInterface({
     if (typeof window === "undefined") return;
     const pageLoadedAt = Date.now();
     const saveOnLeave = () => {
-      const { chatId: currentChatId, files: currentFiles, customerModelTier: tier, sendInFlight } =
-        draftContextRef.current;
+      const {
+        chatId: currentChatId, files: currentFiles, customerModelTier: tier, sendInFlight,
+        chatHasNoVersion: firstBuildPending,
+      } = draftContextRef.current;
       // A sent order is not a draft: its receipt (`build-request.ts`) owns the
       // reconnect, and its text in the box would be ready to send twice.
-      if (currentChatId || sendInFlight) return;
+      // SM-182: a chat without a version (plan mode) still waits for its first
+      // build, so its unsent order is kept like before the chat existed.
+      if ((currentChatId && !firstBuildPending) || sendInFlight) return;
       const text = latestInput.current.trim();
       // A draft this page wrote at the login or credits gate: the order as
       // sent, with its Figma link and blocks. Keep it, with today's choices.
@@ -645,18 +663,26 @@ export function ChatInterface({
         if (gateDraft) clearPendingBuilderDraft();
         return;
       }
-      if (gateDraft?.text.includes(text)) {
+      const boxAttachmentUrls = serializeAttachmentUrls(currentFiles.filter((file) => file.status === "success"));
+      if (gateDraft) {
+        // SM-183: the gate's text stands only for an unchanged box (equal to
+        // it, or to the box text that was sent); an edited box, also a
+        // shortened one, is saved as written, with the gate's attachments
+        // and any the box gained since.
+        const unchanged = gateDraft.text === text || lastSentBoxTextRef.current === text;
         savePendingBuilderDraft({
-          text: gateDraft.text,
+          text: unchanged ? gateDraft.text : text,
           returnTo: gateDraft.returnTo,
-          attachmentUrls: gateDraft.attachmentUrls,
+          attachmentUrls: unchanged
+            ? gateDraft.attachmentUrls
+            : [...new Set([...gateDraft.attachmentUrls, ...boxAttachmentUrls])],
           ...pendingInitDraftChoices(tier),
         });
         return;
       }
       savePendingBuilderDraft({
         text,
-        attachmentUrls: serializeAttachmentUrls(currentFiles.filter((file) => file.status === "success")),
+        attachmentUrls: boxAttachmentUrls,
         ...pendingInitDraftChoices(tier),
       });
     };
@@ -921,6 +947,7 @@ export function ChatInterface({
       return;
     }
 
+    lastSentBoxTextRef.current = current;
     await sendMessagePayload(current, { clearDraft: false, planMode: true });
   };
 
@@ -1117,6 +1144,8 @@ export function ChatInterface({
       const releaseDraft = () => {
         if (draftReleased) return;
         draftReleased = true;
+        // The order went through, so no gate draft stands for it (SM-183).
+        lastSentBoxTextRef.current = null;
         // The fill was consumed by THIS send (tagged or not) — drop the marker
         // unconditionally so a later send can't inherit it. Deliberately outside
         // the clearDraft-branch (Bugbot): plan-läge skickar med clearDraft:false,
@@ -1440,6 +1469,7 @@ export function ChatInterface({
             ? `Bygg en förbättrad sajt för ${auditHandoff.domain}`
             : "Bygg en förbättrad sajt utifrån audit")
         : "Use the attached files as visual references for the design.");
+    lastSentBoxTextRef.current = trimmed;
     await sendMessagePayload(baseMessage, {
       userBuild: true,
       mayQueue: canQueueUserBuild,
