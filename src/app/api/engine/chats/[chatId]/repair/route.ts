@@ -26,6 +26,7 @@ import {
   withStreamInterruptionRepairCapNotice,
 } from "@/lib/api/engine/chats/waived-version-repair";
 import { dbConfigured } from "@/lib/db/client";
+import { paidRepairBuildBlockRefusal } from "@/lib/credits/quality-gate-build-block";
 import { prepareCredits } from "@/lib/credits/server";
 import { FREE_GENERATION_ACCOUNT_PROMISE } from "@/lib/credits/pricing";
 import { getVersionFilesSnapshot } from "@/lib/gen/version-manager";
@@ -262,9 +263,20 @@ async function handlePOST(req: Request, ctx: { params: Promise<{ chatId: string 
   let routeGateRefused = false;
   const routeVerdict = (syntaxErrorsRemain = false): QualityGateStopVerdict | null =>
     routeGateRefused || missingProtectedGate.block || syntaxErrorsRemain ? "rejected" : null;
+  // F07 step 2 (R2): this request's key when it runs as a paid repair (the
+  // credit gate let it in). A paid repair is its own order (point C): when
+  // the verdict can no longer stop the version's order, it stops this
+  // request, which then costs 0 (point A). A free repair has nothing to give back.
+  let paidRepairClaimKey: string | null = null;
   const settleFailedVersion = async (versionId: string, verdict: QualityGateStopVerdict | null) => {
     if (!resolvedChatId || !verdict) return;
-    await settleFailedOrder({ chatId: resolvedChatId, versionId, verdict, source: "repair_route" });
+    await settleFailedOrder({
+      chatId: resolvedChatId,
+      versionId,
+      verdict,
+      source: "repair_route",
+      ...(paidRepairClaimKey && { repairRequest: { claimKey: paidRepairClaimKey, ordinaryPaid: true } }),
+    });
   };
   const failAfterRepair = async (
     versionId: string,
@@ -402,6 +414,16 @@ async function handlePOST(req: Request, ctx: { params: Promise<{ chatId: string 
             ? await withStreamInterruptionRepairCapNotice(creditCheck.response)
             : creditCheck.response;
         }
+        // F07 step 2: a paid repair the customer explicitly accepted is a new
+        // order, refused while the account's build block holds, before any
+        // model call. An ordinary repair of the version (its order open or
+        // not) is the original order's repair and runs (the coordinator's
+        // decision on fynd F5, #2231); a free repair never comes here.
+        const blockRefusal = repairBooking === "paid" ? await paidRepairBuildBlockRefusal(creditCheck) : null;
+        if (blockRefusal) {
+          await releaseBookedRepair({ includePaid: true });
+          return blockRefusal;
+        }
         if (!billingMarker) {
           await establishGenerationBilling({
             chatId,
@@ -416,6 +438,7 @@ async function handlePOST(req: Request, ctx: { params: Promise<{ chatId: string 
           // A paid booking already carries the request key.
           await appendGenerationBillingClaimKey({ versionId: internalVersionId, claimKey });
         }
+        paidRepairClaimKey = claimKey ?? null;
       } else if (repairBooking === null) {
         // The original generation remains free even when a failed version is
         // repaired, but persist its request key so late usage is recoverable.
@@ -643,8 +666,13 @@ async function handlePOST(req: Request, ctx: { params: Promise<{ chatId: string 
         verifyDeadlineEpochMs,
       });
       // N1: a refusal is a check the gate ran and saw fail (`results` is null
-      // when the gate could not run, which is no refusal).
-      if (!decision.promote && decision.results?.some((result) => !result.passed)) routeGateRefused = true;
+      // when the gate could not run, which is no refusal). Point D (fynd D1 on
+      // #2230): only a failure of the code refuses it. A tooling or
+      // configuration failure (`repairable: false`, which the chain and
+      // `/quality-gate` count as our fault) and an advisory finding give no
+      // verdict here, so they never count toward the customer's build block.
+      if (!decision.promote && decision.results?.some((result) =>
+        !result.passed && result.advisory !== true && result.repairable !== false)) routeGateRefused = true;
       const visualQA = maybeAnalyzeVisualQAForPassedExportable({
         exportable,
         results: decision.results,

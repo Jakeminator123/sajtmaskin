@@ -164,11 +164,27 @@ export function createCommitCreditsOnce(
       }
       // F07: never throws; a refused or failed record leaves the marker as it is.
       // Read from the module only here, on the one path that records a verdict.
+      // F07 step 2 (R2): a paid autofix in place (a paid booking on a waived
+      // version, or an ordinary one the stream noted on the marker) is its
+      // own order; when the version's order can no longer be stopped, the
+      // verdict stops this request instead.
       if (target.qualityGateVerdict && !target.interruptedByOurFault) {
         await billingService.recordQualityGateStopWithRetries({
           chatId: target.chatId,
           versionId: target.versionId,
           verdict: target.qualityGateVerdict,
+          ...(claimKey && { repairRequest: { claimKey } }),
+        });
+      }
+      // SM-180 (F07 step 2): an ordinary autofix in place that our fault cut
+      // short found the version's marker, so no waiver was written. The
+      // request the stream noted is our cost on its own, and the rest of the
+      // version is charged as before. Never throws.
+      if (target.interruptedByOurFault && !waiverWritten && claimKey) {
+        await billingService.recordOurFaultRepairInterruption({
+          chatId: target.chatId,
+          versionId: target.versionId,
+          claimKey,
         });
       }
       if (target.interruptedByOurFault && hooks.onStreamInterruptionWaiver) {

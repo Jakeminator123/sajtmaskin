@@ -26,6 +26,10 @@ const appendGenerationBillingClaimKey = vi.hoisted(() => vi.fn());
 const bookStreamInterruptionRepair = vi.hoisted(() => vi.fn());
 const releaseStreamInterruptionRepair = vi.hoisted(() => vi.fn());
 const settleFailedOrder = vi.hoisted(() => vi.fn());
+/** The account's quality-gate build block, read by the real refusal (F07 step 2). */
+const getQualityGateBuildBlock = vi.hoisted(() => vi.fn());
+/** F07 step 2 (R2): the paid request a route verdict names, so a closed order can stop it on its own. */
+const PAID_REQUEST = { claimKey: expect.any(String), ordinaryPaid: true };
 const prepareCredits = vi.hoisted(() => vi.fn());
 const runRepairLoop = vi.hoisted(() => vi.fn());
 const shouldPromoteAfterRepair = vi.hoisted(() => vi.fn());
@@ -71,6 +75,7 @@ vi.mock("@/lib/db/services/generation-billing", async (importOriginal) => {
     bookStreamInterruptionRepair,
     releaseStreamInterruptionRepair,
     settleFailedOrder,
+    getQualityGateBuildBlock,
   };
 });
 vi.mock("@/lib/credits/server", () => ({ prepareCredits }));
@@ -152,6 +157,7 @@ vi.mock("@/lib/gen/verify/server-verify", () => ({ triggerServerVerification }))
 
 import { type CreditAction, getCreditStartRequirement } from "@/lib/credits/pricing";
 import {
+  qualityGateBuildBlockMessage,
   STREAM_INTERRUPTION_REPAIR_CAP_SV,
   STREAM_INTERRUPTION_REPAIR_OFFER_SV,
 } from "@/lib/db/services/generation-billing";
@@ -191,6 +197,7 @@ beforeEach(() => {
   bookStreamInterruptionRepair.mockReset().mockResolvedValue("free");
   releaseStreamInterruptionRepair.mockReset().mockResolvedValue(undefined);
   settleFailedOrder.mockReset().mockResolvedValue(undefined);
+  getQualityGateBuildBlock.mockReset().mockResolvedValue({ blocked: false });
   prepareCredits.mockReset().mockResolvedValue({
     ok: true,
     user: { id: "user-1" },
@@ -898,6 +905,86 @@ describe("POST repair — lease before snapshot (Codex P2)", () => {
       expect(prepareCredits).not.toHaveBeenCalled();
     });
   });
+
+  // F07 step 2 (the coordinator's reading of points B and C, and its decision
+  // on fynd F5, #2231): a paid repair the customer explicitly accepted is a
+  // new order, refused with the build start's answer while the account's
+  // build block holds. An ordinary repair of the version belongs to its own
+  // order, and the two free repairs are the customer's right.
+  describe("while the account's build block holds", () => {
+    const reopensAt = new Date("2026-12-13T09:00:00.000Z");
+    const post = (body: Record<string, unknown> = {}) =>
+      POST(req({ versionId: "ver-1", repairContext: {}, ...body }), { params: Promise.resolve({ chatId: "chat-1" }) });
+    const expectBlockRefusal = async (res: Response) => {
+      expect(res.status).toBe(403);
+      expect(await res.json()).toEqual({
+        success: false,
+        // Fynd F4: this repair is refused, so the text never says it can run.
+        error: qualityGateBuildBlockMessage(reopensAt, { freeRepairsLeft: false }),
+        code: "quality_gate_build_block",
+        limitReached: true,
+        reopensAt: reopensAt.toISOString(),
+      });
+      expect(acquireVersionLease).not.toHaveBeenCalled();
+      expect(runRepairLoop).not.toHaveBeenCalled();
+    };
+
+    beforeEach(() => {
+      // Another stopped version still has a free repair; the paid one is refused all the same.
+      getQualityGateBuildBlock.mockResolvedValue({ blocked: true, rejections: 3, reopensAt, freeRepairsLeft: true });
+      getVersionFilesSnapshot.mockResolvedValue({ files: [], filesJson: "[]" });
+    });
+
+    it("runs an ordinary paid repair of the version without asking: it repairs the version's own order (fynd F5)", async () => {
+      expect((await post()).status).toBe(404);
+      expect(getQualityGateBuildBlock).not.toHaveBeenCalled();
+      expect(appendGenerationBillingClaimKey).toHaveBeenCalledOnce();
+      expect(acquireVersionLease).toHaveBeenCalledOnce();
+    });
+
+    it("refuses a paid booking on a waived version before any model call, and gives the booking back", async () => {
+      getGenerationBillingMarkerPolicy.mockResolvedValue(WAIVED_MARKER);
+      bookStreamInterruptionRepair.mockResolvedValueOnce("paid");
+
+      await expectBlockRefusal(await post({ acceptPaidRepair: true }));
+      expect(getQualityGateBuildBlock).toHaveBeenCalledExactlyOnceWith("user-1");
+      expect(releaseStreamInterruptionRepair).toHaveBeenCalledWith({
+        versionId: "ver-1", claimKey: expect.any(String), includePaid: true,
+      });
+    });
+
+    it.each([
+      ["a free booking on a waived version", () => getGenerationBillingMarkerPolicy.mockResolvedValue(WAIVED_MARKER)],
+      ["a marker free for the campaign", () => getGenerationBillingMarkerPolicy.mockResolvedValue({
+        ...WAIVED_MARKER, streamInterruptionWaived: false, campaignFreeApplied: true })],
+    ])("lets %s through: it never asks", async (_label, arrange) => {
+      arrange();
+      expect((await post()).status).toBe(404);
+      expect(getQualityGateBuildBlock).not.toHaveBeenCalled();
+      expect(acquireVersionLease).toHaveBeenCalledOnce();
+    });
+
+    // As at the build start (`prepareGenerationCredits`).
+    it.each([
+      ["a test account", { isTest: true }],
+      ["a campaign benefit", { isTest: false, campaignBenefit: { entitlementId: "ent-1", phase: "continuation" } }],
+    ])("never blocks %s", async (_label, credits) => {
+      prepareCredits.mockResolvedValue({ ok: true, user: { id: "user-1" }, ...credits });
+      getGenerationBillingMarkerPolicy.mockResolvedValue(WAIVED_MARKER);
+      bookStreamInterruptionRepair.mockResolvedValueOnce("paid");
+      expect((await post({ acceptPaidRepair: true })).status).toBe(404);
+      expect(getQualityGateBuildBlock).not.toHaveBeenCalled();
+    });
+
+    it("lets a paid booking run when the account is not blocked", async () => {
+      getQualityGateBuildBlock.mockResolvedValue({ blocked: false });
+      getGenerationBillingMarkerPolicy.mockResolvedValue(WAIVED_MARKER);
+      bookStreamInterruptionRepair.mockResolvedValueOnce("paid");
+      expect((await post({ acceptPaidRepair: true })).status).toBe(404);
+      expect(getQualityGateBuildBlock).toHaveBeenCalledExactlyOnceWith("user-1");
+      expect(acquireVersionLease).toHaveBeenCalledOnce();
+    });
+  });
 });
 
 describe("POST repair — stale-base no-op must not fail the user's newer edit (#260 P2)", () => {
@@ -1462,7 +1549,7 @@ describe("POST repair — non-promoted repair re-checks base before failing (#26
     expect(afterCallbacks.value).toHaveLength(0);
     // F07: the route's gate still fails the code after the repair; an open order is stopped as rejected.
     expect(settleFailedOrder).toHaveBeenCalledExactlyOnceWith({ chatId: "chat-1", versionId: "ver-1",
-      verdict: "rejected", source: "repair_route" });
+      verdict: "rejected", source: "repair_route", repairRequest: PAID_REQUEST });
   });
 
   it.each([
@@ -1499,7 +1586,7 @@ describe("POST repair — non-promoted repair re-checks base before failing (#26
 
     if (settles) {
       expect(settleFailedOrder).toHaveBeenCalledExactlyOnceWith({ chatId: "chat-1", versionId: "ver-1",
-        verdict: "rejected", source: "repair_route" });
+        verdict: "rejected", source: "repair_route", repairRequest: PAID_REQUEST });
     } else {
       expect(settleFailedOrder).not.toHaveBeenCalled();
     }
@@ -2148,7 +2235,9 @@ describe("POST repair — F07 verdicts come from the route's own checks", () => 
   const post = (repairContext: Record<string, unknown>) =>
     POST(req({ versionId: "ver-1", repairContext }), { params: Promise.resolve({ chatId: "chat-1" }) });
   const GATE_CONTEXT = { qualityGate: [{ check: "typecheck", exitCode: 2, output: "TS2322" }] };
-  const rejected = { chatId: "chat-1", versionId: "ver-1", verdict: "rejected", source: "repair_route" };
+  const rejected = { chatId: "chat-1", versionId: "ver-1", verdict: "rejected", source: "repair_route", repairRequest: PAID_REQUEST };
+  // A free repair is part of its version's order: nothing of its own to stop (R2).
+  const rejectedFree = { chatId: "chat-1", versionId: "ver-1", verdict: "rejected", source: "repair_route" };
 
   beforeEach(() => {
     vi.clearAllMocks();
@@ -2205,7 +2294,7 @@ describe("POST repair — F07 verdicts come from the route's own checks", () => 
     const res = await post({});
 
     expect(res.status).toBe(200);
-    expect(settleFailedOrder).toHaveBeenCalledExactlyOnceWith(rejected);
+    expect(settleFailedOrder).toHaveBeenCalledExactlyOnceWith(rejectedFree);
   });
 
   it.each([
@@ -2220,6 +2309,37 @@ describe("POST repair — F07 verdicts come from the route's own checks", () => 
     expect(failVersionVerification).toHaveBeenCalledWith(
       "ver-1", "Repair attempted but no actionable error context available.", "run-1");
     expect(settleFailedOrder).not.toHaveBeenCalled();
+  });
+
+  // Point D (fynd D1 on #2230): a tooling or configuration failure is not the
+  // customer's code, so it never counts toward the build block; the chain and
+  // `/quality-gate` call it our fault, and the route gives no verdict.
+  it.each([
+    ["only a tooling failure", [{ check: "build", passed: false, repairable: false, exitCode: 1, output: "ENOSPC" }]],
+    ["a tooling failure and an advisory finding", [
+      { check: "build", passed: false, repairable: false, exitCode: 1, output: "ENOSPC" },
+      { check: "lint", passed: false, advisory: true, exitCode: 0, output: "warning" },
+    ]],
+  ])("the gate saw %s: the version fails but there is no verdict", async (_label, results) => {
+    shouldPromoteAfterRepair.mockResolvedValue({ promote: false, results });
+
+    const res = await post({});
+
+    expect(res.status).toBe(200);
+    expect(failVersionVerification).toHaveBeenCalledWith(
+      "ver-1", "Repair attempted but no actionable error context available.", "run-1");
+    expect(settleFailedOrder).not.toHaveBeenCalled();
+  });
+
+  it("the gate saw a code failure next to a tooling failure: rejected", async () => {
+    shouldPromoteAfterRepair.mockResolvedValue({ promote: false, results: [
+      { check: "build", passed: false, repairable: false, exitCode: 1, output: "ENOSPC" },
+      { check: "typecheck", passed: false, repairable: true, exitCode: 2, output: "TS2322" },
+    ] });
+
+    await post({});
+
+    expect(settleFailedOrder).toHaveBeenCalledExactlyOnceWith(rejected);
   });
 
   it("no context when the gate passed but the save failed: no verdict", async () => {
@@ -2331,5 +2451,33 @@ describe("POST repair — F07 verdicts come from the route's own checks", () => 
     expect(res.status).toBe(500);
     expect(failVersionVerification).toHaveBeenCalledWith("ver-1", "Repair crashed unexpectedly.", "run-1");
     expect(settleFailedOrder).not.toHaveBeenCalled();
+  });
+
+  // F07 step 2 (R2): a paid repair is its own order. The verdict names the
+  // request, so the billing service can stop it when the version's order is
+  // already stopped; a free booking names none.
+  it("names the paid booking on a stopped version, with the key it was booked under", async () => {
+    getGenerationBillingMarkerPolicy.mockResolvedValue({ ...PAID_OPEN_MARKER, qualityGateStopped: true });
+    bookStreamInterruptionRepair.mockResolvedValue("paid");
+
+    const res = await POST(req({ versionId: "ver-1", repairContext: {}, acceptPaidRepair: true }),
+      { params: Promise.resolve({ chatId: "chat-1" }) });
+
+    expect(res.status).toBe(200);
+    const booked = (bookStreamInterruptionRepair.mock.calls[0]?.[0] as { claimKey: string }).claimKey;
+    expect(booked).toEqual(expect.any(String));
+    expect(settleFailedOrder).toHaveBeenCalledExactlyOnceWith({
+      ...rejectedFree, repairRequest: { claimKey: booked, ordinaryPaid: true } });
+  });
+
+  it("names no request for a free booking on a stopped version: it is part of that order", async () => {
+    getGenerationBillingMarkerPolicy.mockResolvedValue({ ...PAID_OPEN_MARKER, qualityGateStopped: true });
+    bookStreamInterruptionRepair.mockResolvedValue("free");
+
+    const res = await post({});
+
+    expect(res.status).toBe(200);
+    expect(prepareCredits).not.toHaveBeenCalled();
+    expect(settleFailedOrder).toHaveBeenCalledExactlyOnceWith(rejectedFree);
   });
 });

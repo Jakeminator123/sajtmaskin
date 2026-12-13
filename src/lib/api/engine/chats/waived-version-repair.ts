@@ -2,6 +2,10 @@ import { NextResponse } from "next/server";
 import { dbConfigured } from "@/lib/db/client";
 import {
   bookStreamInterruptionRepair,
+  isQualityGateOrderOpen,
+  noteOrdinaryRepairRequest,
+  QUALITY_GATE_BUILD_BLOCK_CODE,
+  qualityGateBuildBlockMessage,
   releaseStreamInterruptionRepair,
   STREAM_INTERRUPTION_REPAIR_CAP_CODE,
   STREAM_INTERRUPTION_REPAIR_CAP_SV,
@@ -31,9 +35,22 @@ export function streamInterruptionRepairCapResponse(): Response {
   );
 }
 
-/** The credit gate's refusal of a paid repair, opened with why it is not free. */
+/**
+ * The credit gate's refusal of a paid repair, opened with why it is not free.
+ * The build block's refusal keeps the build start's own words (F07 step 2),
+ * in the variant that says paid repairs are paused: this one is refused, so
+ * the text never promises that it can run (fynd F4 on #2231).
+ */
 export async function withStreamInterruptionRepairCapNotice(response: Response): Promise<Response> {
   const body = (await response.clone().json().catch(() => null)) as Record<string, unknown> | null;
+  if (body?.code === QUALITY_GATE_BUILD_BLOCK_CODE) {
+    const reopensAt = typeof body.reopensAt === "string" ? new Date(body.reopensAt) : null;
+    if (!reopensAt || !Number.isFinite(reopensAt.getTime())) return response;
+    return NextResponse.json(
+      { ...body, error: qualityGateBuildBlockMessage(reopensAt, { freeRepairsLeft: false }) },
+      { status: response.status },
+    );
+  }
   const error = typeof body?.error === "string" && body.error.trim()
     ? `${STREAM_INTERRUPTION_REPAIR_CAP_SV} ${body.error}`
     : STREAM_INTERRUPTION_REPAIR_CAP_SV;
@@ -77,15 +94,24 @@ export type WaivedVersionRepair = {
 };
 
 export type WaivedVersionRepairBooking =
-  | { kind: "none" }
+  /**
+   * `openOrder`: the version's own build order still waits for its verdict,
+   * so the autofix repairs that order and the build block never refuses it
+   * (the coordinator's decision on fynd F5, #2231).
+   */
+  | { kind: "none"; openOrder?: boolean }
   | { kind: "refused"; response: Response }
   | { kind: "booked"; repair: WaivedVersionRepair };
 
 /**
  * Books an autofix on the version it overwrites. `none` leaves every other
- * version on its old path, without a cap. `refused` is answered before any
- * work: past the free ones without the customer's yes (`acceptPaid`), or when
- * the booking cannot be written (untracked work is never started).
+ * version on its old path, without a cap; on an ordinary version the request
+ * is noted on the marker first (F07 step 2, R2: `noteOrdinaryRepairRequest`),
+ * so a final verdict on its result costs the customer 0 for it, and the
+ * answer says whether the version's order is still open. `refused` is
+ * answered before any work: past the free ones without the customer's yes
+ * (`acceptPaid`), or when the booking or the note cannot be written
+ * (untracked work is never started).
  */
 export async function bookWaivedVersionRepair(input: {
   chatId: string;
@@ -95,6 +121,7 @@ export async function bookWaivedVersionRepair(input: {
 }): Promise<WaivedVersionRepairBooking> {
   if (!dbConfigured) return { kind: "none" };
   let booking: Awaited<ReturnType<typeof bookStreamInterruptionRepair>>;
+  let openOrder = false;
   try {
     booking = await bookStreamInterruptionRepair({
       versionId: input.versionId,
@@ -102,6 +129,10 @@ export async function bookWaivedVersionRepair(input: {
       claimKey: input.claimKey,
       acceptPaid: input.acceptPaid,
     });
+    if (booking === "not_waived") {
+      await noteOrdinaryRepairRequest({ versionId: input.versionId, chatId: input.chatId, claimKey: input.claimKey });
+      openOrder = await isQualityGateOrderOpen({ versionId: input.versionId, chatId: input.chatId });
+    }
   } catch (error) {
     console.error("[autofix] Repair booking unavailable; refusing untracked work:", error);
     return {
@@ -116,7 +147,7 @@ export async function bookWaivedVersionRepair(input: {
       ),
     };
   }
-  if (booking === "not_waived") return { kind: "none" };
+  if (booking === "not_waived") return { kind: "none", openOrder };
   if (booking === "cap_reached") return { kind: "refused", response: streamInterruptionRepairCapResponse() };
 
   const { versionId } = input;

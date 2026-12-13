@@ -232,6 +232,7 @@ Raderna i [beslutsregistret](../decisions/README.md) som registret hänvisar til
 | 2026-12-12 | Kostnadsfri / Alinas förberedande dialog är egenkostnad           | Nämner Alina                                                    |
 | 2026-12-12 | Kostnadsfri / bekräftade fakta till byggunderlaget (B9)           | Nämner Alina                                                    |
 | 2026-12-12 | Kostnadsfri / registrets adress som underlag för Alinas analys    | Nämner Alina                                                    |
+| 2026-12-12 | Prissättning / betald reparation och spärren (F07, punkt B och C) | Nämner Alina                                                    |
 | 2026-12-11 | Modellnivå / Hög som förval igen, Fast bara på preview och master | Nämner Alina                                                    |
 | 2026-12-10 | Kostnadsfri / HTML-sidan före bygget heter «skiss»                | Nämner Alina                                                    |
 | 2026-12-09 | Alina / videoavataren som standard i byggkubens chatt             | Var Alina finns                                                 |

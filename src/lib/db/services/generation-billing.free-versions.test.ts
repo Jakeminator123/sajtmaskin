@@ -77,7 +77,11 @@ function createScope(txId: number) {
       .reduce<Row>((row, write) => ({ ...row, ...write.changes }), { ...base });
   };
 
+  const heldKeys = new Set<string>();
   const lock = async (key: string) => {
+    // A row lock the transaction already holds is held again at once, as in Postgres.
+    if (heldKeys.has(key)) return;
+    heldKeys.add(key);
     const prior = state.locks.get(key) ?? Promise.resolve();
     let release!: () => void;
     const mine = new Promise<void>((resolve) => {
@@ -130,19 +134,32 @@ function createScope(txId: number) {
               breakdown.qualityGateBlockReleasedAt == null
             );
           })
-          .map((row) => ({ id: row.id, priceBreakdown: row.price_breakdown, stoppedAt: breakdownOf(row).qualityGateStoppedAt }));
+          .map((row) => ({ ...project(row, projection), stoppedAt: breakdownOf(row).qualityGateStoppedAt }));
+      }
+      if (projection && "repairStopBreakdown" in projection) {
+        // F07 step 2 (R2): the account's markers with stopped paid repairs.
+        if (!(sql.includes("'qualityGateRepairStops'") && sql.includes("IS NOT NULL"))) {
+          throw new Error(`unexpected repair-stop query: ${sql}`);
+        }
+        return [...state.billings.keys()]
+          .map((key) => view("generation_billings", key)!)
+          .filter((row) => row.user_id === params[0] &&
+            ((row.price_breakdown as Row | null) ?? {}).qualityGateRepairStops != null)
+          .map((row) => project(row, projection));
       }
       if (projection && "versionId" in projection && "chatId" in projection) {
-        // D04, fynd F5a: the account's stops whose settlement never finished.
-        if (!(sql.includes("'qualityGateStop'") && sql.includes("IS NOT NULL"))) {
+        // D04, fynd F5a: the account's stops whose settlement never finished,
+        // a stopped order or a stopped paid repair (F07 step 2, R2).
+        if (!(sql.includes("'qualityGateStop'") && sql.includes("'qualityGateRepairStops'") && sql.includes("IS NOT NULL"))) {
           throw new Error(`unexpected catch-up query: ${sql}`);
         }
         return [...state.billings.keys()]
           .map((key) => view("generation_billings", key)!)
-          .filter((row) =>
-            row.user_id === params[0] &&
-            row.status === params[1] &&
-            ((row.price_breakdown as Row | null) ?? {}).qualityGateStop != null)
+          .filter((row) => {
+            const breakdown = (row.price_breakdown as Row | null) ?? {};
+            return row.user_id === params[0] && row.status === params[1] &&
+              (breakdown.qualityGateStop != null || breakdown.qualityGateRepairStops != null);
+          })
           .map((row) => project(row, projection));
       }
       if (projection && "used" in projection) {
@@ -1100,13 +1117,28 @@ describe("en återställd version efter vårt fel", () => {
         expect(ledger()).toEqual({ free: ["route-1", "a1"], paid: [] });
       });
 
-      it("lämnar vanliga versioner utan bokning och utan tak", async () => {
+      it("lämnar vanliga versioner utan bokning och utan tak, och noterar bara autofixen (F07 steg 2, R2)", async () => {
         seedUser({ diamonds: 100, free_generation_available: false });
         seedVersion("recovered");
         for (const key of ["a1", "a2", "a3"]) {
-          expect(await autofix(key, "wrote")).toEqual({ kind: "none" });
+          expect(await autofix(key, "wrote")).toEqual({ kind: "none", openOrder: false });
         }
-        expect(state.billings.get("recovered")?.price_breakdown).toBeNull();
+        expect(state.billings.get("recovered")?.price_breakdown).toEqual({ qualityGateRepairRequests: ["a1", "a2", "a3"] });
+      });
+
+      // The coordinator's decision on fynd F5 (#2231): a repair of a version
+      // whose own order is still open belongs to that order.
+      it("säger om versionens egen order är öppen, och bara för versionen i den egna chatten", async () => {
+        seedUser({ diamonds: 100, free_generation_available: false });
+        seedOrder("recovered");
+        expect(await autofix("a1", "wrote")).toEqual({ kind: "none", openOrder: true });
+        await expect(billing.isQualityGateOrderOpen({ versionId: "recovered", chatId: CHAT })).resolves.toBe(true);
+        await expect(billing.isQualityGateOrderOpen({ versionId: "recovered", chatId: "another-chat" })).resolves.toBe(false);
+        await expect(billing.isQualityGateOrderOpen({ versionId: "missing", chatId: CHAT })).resolves.toBe(false);
+        for (const order of ["approved", "stopped", "edited", "recovered"]) {
+          seedOrder("recovered", { price_breakdown: { qualityGateOrder: order } });
+          await expect(billing.isQualityGateOrderOpen({ versionId: "recovered", chatId: CHAT })).resolves.toBe(false);
+        }
       });
     });
   });
@@ -1616,7 +1648,13 @@ describe("D04: en version som kvalitetsgrinden slutligt stoppar", () => {
       await stopped("r3");
       const block = await billing.getQualityGateBuildBlock(USER);
       const first = Date.parse(String(breakdown("r1").qualityGateStoppedAt));
-      expect(block).toEqual({ blocked: true, rejections: 3, reopensAt: new Date(first + billing.QUALITY_GATE_BUILD_BLOCK_WINDOW_MS) });
+      expect(block).toEqual({
+        blocked: true,
+        rejections: 3,
+        reopensAt: new Date(first + billing.QUALITY_GATE_BUILD_BLOCK_WINDOW_MS),
+        // None of the three stopped orders has used a free repair (fynd F4 on #2231).
+        freeRepairsLeft: true,
+      });
 
       // The window slides past the oldest of the three.
       const reopensAt = (block as { reopensAt: Date }).reopensAt;
@@ -2003,6 +2041,410 @@ describe("D04: en version som kvalitetsgrinden slutligt stoppar", () => {
       expect(refunds()).toEqual([expect.objectContaining({ amount: EXPECTED_CHARGE })]);
       expect(user()).toMatchObject({ diamonds: 100 });
       expect(await remaining()).toBe(3);
+    });
+  });
+
+  // F07 steg 2 (R2): en betald reparation är en egen order (punkt C). Fälls
+  // den när versionens order inte längre kan stoppas, stoppas begäran själv:
+  // dess usage lämnar kundens debitering (punkt A), exakt en gång, och ett
+  // `rejected` på en betald bokning som kunden uttryckligen godkänt räknas i
+  // spärren (punkt B; samordnarens beslut på fynd F1 i #2231).
+  describe("F07 steg 2 (R2): en betald reparation som fälls kostar 0", () => {
+    const repairFailed = (versionId: string, claimKey: string, options: { ordinaryPaid?: boolean; verdict?: "rejected" | "our_fault" } = {}) =>
+      billing.settleFailedOrder({
+        chatId: CHAT, versionId, userId: USER, verdict: options.verdict ?? "rejected", source: "test",
+        repairRequest: { claimKey, ...(options.ordinaryPaid && { ordinaryPaid: true }) },
+      });
+    const twoRowsCharge = calculateCustomerCharge({ providerCostMicroUsd: 2 * COST_MICRO_USD, ...PRICING }).credits;
+    /** A stopped version whose two free repairs are used and whose third, r3, was paid and charged. */
+    const paidRepairOnStoppedVersion = async (versionId = "v") => {
+      seedUser({ diamonds: 100 });
+      await stopped(versionId);
+      await book(versionId, "r1");
+      await book(versionId, "r2");
+      expect(await book(versionId, "r3", true)).toBe("paid");
+      for (const key of ["r1", "r2", "r3"]) repairUsage(versionId, key);
+      await settle(versionId);
+      expect(user()).toMatchObject({ diamonds: 100 - EXPECTED_CHARGE });
+    };
+
+    it("ger tillbaka den betalda reparationen på en stoppad version, en gång, och räknar den i spärren", async () => {
+      await paidRepairOnStoppedVersion();
+
+      await repairFailed("v", "r3");
+      await repairFailed("v", "r3");
+
+      expect(breakdown("v")).toMatchObject({
+        qualityGateOrder: "stopped",
+        qualityGateStop: "rejected",
+        qualityGateRepairStops: [{ claimKey: "r3", verdict: "rejected", stoppedAt: expect.any(String), acceptedPaid: true }],
+      });
+      expect(state.billings.get("v")).toMatchObject({ status: REJECTED, credits_charged: 0 });
+      expect(refunds()).toEqual([expect.objectContaining({ amount: EXPECTED_CHARGE })]);
+      expect(user()).toMatchObject({ diamonds: 100 });
+      // Every later settlement keeps the stop and charges nothing back.
+      repairUsage("v", "late");
+      await settle("v");
+      expect(billing.readQualityGateRepairStops(breakdown("v"))).toHaveLength(1);
+      expect(user()).toMatchObject({ diamonds: 100 });
+      // The version's own stop and the repair's: two of three.
+      expect(await billing.getQualityGateBuildBlock(USER)).toEqual({ blocked: false });
+      await stopped("w");
+      expect(await billing.getQualityGateBuildBlock(USER)).toMatchObject({ blocked: true, rejections: 3 });
+    });
+
+    it("ger tillbaka vårt eget fel på en betald reparation utan att räkna det i spärren", async () => {
+      await paidRepairOnStoppedVersion();
+      await repairFailed("v", "r3", { verdict: "our_fault" });
+      expect(billing.readQualityGateRepairStops(breakdown("v"))).toEqual([expect.objectContaining({ verdict: "our_fault" })]);
+      expect(user()).toMatchObject({ diamonds: 100 });
+      await stopped("w");
+      expect(await billing.getQualityGateBuildBlock(USER)).toEqual({ blocked: false });
+    });
+
+    it("stoppar aldrig en gratis reparation, en begäran utan markörens nyckel eller en version som inte är fälld", async () => {
+      await paidRepairOnStoppedVersion();
+      await repairFailed("v", "r1");
+      await repairFailed("v", "unknown", { ordinaryPaid: true });
+      gateRow("v", "verifying");
+      await repairFailed("v", "r3");
+      expect(breakdown("v")).not.toHaveProperty("qualityGateRepairStops");
+      expect(refunds()).toEqual([]);
+      expect(user()).toMatchObject({ diamonds: 100 - EXPECTED_CHARGE });
+    });
+
+    it("ger tillbaka en vanlig betald reparation på en godkänd order bara när vägen säger att den var betald", async () => {
+      seedUser({ diamonds: 100 });
+      seedOrder("a", { free_generation_eligible: false, claim_keys: ["rep"], price_breakdown: { qualityGateOrder: "approved" } });
+      repairUsage("a", "rep");
+      await settle("a");
+      expect(state.billings.get("a")).toMatchObject({ credits_charged: twoRowsCharge });
+      gateRow("a", "failed");
+
+      // The chain's or the stream's verdict names no ordinary repair: the order is delivered.
+      await repairFailed("a", "rep");
+      expect(breakdown("a")).not.toHaveProperty("qualityGateRepairStops");
+      // Fynd F7 on #2231 (mutant G3): the route's word alone is not enough; the
+      // request's key must be on the marker.
+      await repairFailed("a", "unknown", { ordinaryPaid: true });
+      expect(breakdown("a")).not.toHaveProperty("qualityGateRepairStops");
+      // The repair route's does: only the repair's own usage goes back.
+      await repairFailed("a", "rep", { ordinaryPaid: true });
+      await repairFailed("a", "rep", { ordinaryPaid: true });
+
+      expect(breakdown("a")).toMatchObject({ qualityGateOrder: "approved", qualityGateRepairStops: [expect.objectContaining({ claimKey: "rep" })] });
+      expect(breakdown("a")).not.toHaveProperty("qualityGateStop");
+      expect(state.billings.get("a")).toMatchObject({ credits_charged: EXPECTED_CHARGE, provider_cost_microusd: 2 * COST_MICRO_USD });
+      expect(refunds()).toEqual([expect.objectContaining({ amount: twoRowsCharge - EXPECTED_CHARGE })]);
+      expect(user()).toMatchObject({ diamonds: 100 - EXPECTED_CHARGE });
+    });
+
+    it("ger tillbaka en vanlig autofix på plats som strömmen noterat, utan att vägen behöver säga något", async () => {
+      seedUser({ diamonds: 100 });
+      seedOrder("a", { free_generation_eligible: false, claim_keys: ["base"], price_breakdown: { qualityGateOrder: "approved" } });
+      await expect(billing.noteOrdinaryRepairRequest({ versionId: "a", chatId: CHAT, claimKey: "fix" })).resolves.toBe(true);
+      await expect(billing.noteOrdinaryRepairRequest({ versionId: "a", chatId: CHAT, claimKey: "fix" })).resolves.toBe(true);
+      expect(breakdown("a")).toMatchObject({ qualityGateRepairRequests: ["fix"] });
+      repairUsage("a", "fix");
+      await settle("a");
+      // The settlement's rewrite of the breakdown keeps the note.
+      expect(billing.readQualityGateRepairRequests(breakdown("a"))).toEqual(["fix"]);
+      expect(state.billings.get("a")).toMatchObject({ credits_charged: twoRowsCharge });
+      gateRow("a", "failed");
+
+      // A key the stream never noted stays charged; the noted one is stopped once.
+      await repairFailed("a", "other");
+      expect(breakdown("a")).not.toHaveProperty("qualityGateRepairStops");
+      await Promise.all([repairFailed("a", "fix"), repairFailed("a", "fix")]);
+
+      expect(breakdown("a")).toMatchObject({
+        qualityGateOrder: "approved",
+        qualityGateRepairStops: [expect.objectContaining({ claimKey: "fix", verdict: "rejected" })],
+      });
+      expect(state.billings.get("a")).toMatchObject({ credits_charged: EXPECTED_CHARGE });
+      expect(refunds()).toEqual([expect.objectContaining({ amount: twoRowsCharge - EXPECTED_CHARGE })]);
+      expect(user()).toMatchObject({ diamonds: 100 - EXPECTED_CHARGE });
+    });
+
+    // Fynd F1 on #2231, the coordinator's reading of points B and C: the block
+    // counts build orders and paid repairs the customer explicitly accepted,
+    // never an autofix the client or Alina started without that yes.
+    it("F1: tre fällda autofixar och en vanlig reparation på en godkänd version kostar 0 men låser inte kontot", async () => {
+      seedUser({ diamonds: 100, free_generation_available: false });
+      seedOrder("a", { free_generation_eligible: false, claim_keys: ["base", "rep"], price_breakdown: { qualityGateOrder: "approved" } });
+      await settle("a");
+      for (const key of ["fix1", "fix2", "fix3"]) {
+        await billing.noteOrdinaryRepairRequest({ versionId: "a", chatId: CHAT, claimKey: key });
+        repairUsage("a", key);
+        await settle("a");
+        gateRow("a", "failed");
+        await repairFailed("a", key);
+      }
+      // The repair route's ordinary paid repair, without a waiver to book on.
+      repairUsage("a", "rep");
+      await settle("a");
+      await repairFailed("a", "rep", { ordinaryPaid: true });
+
+      const stops = billing.readQualityGateRepairStops(breakdown("a"));
+      expect(stops.map((stop) => [stop.claimKey, stop.verdict])).toEqual([
+        ["fix1", "rejected"], ["fix2", "rejected"], ["fix3", "rejected"], ["rep", "rejected"],
+      ]);
+      expect(stops.some((stop) => "acceptedPaid" in stop)).toBe(false);
+      // R2 still holds: each stopped request costs 0.
+      expect(state.billings.get("a")).toMatchObject({ credits_charged: EXPECTED_CHARGE });
+      expect(user()).toMatchObject({ diamonds: 100 - EXPECTED_CHARGE });
+      expect(await billing.getQualityGateBuildBlock(USER)).toEqual({ blocked: false });
+      // Two stopped build orders are still two of three.
+      await stopped("w");
+      await stopped("x");
+      expect(await billing.getQualityGateBuildBlock(USER)).toEqual({ blocked: false });
+      await stopped("y");
+      expect(await billing.getQualityGateBuildBlock(USER)).toMatchObject({ blocked: true, rejections: 3 });
+    });
+
+    it("F1: tre fällda reparationer som kunden uttryckligen godkänt att betala låser kontot", async () => {
+      seedUser({ diamonds: 100, free_generation_available: false });
+      // Our fault stopped the order: it never counts, and gives the two free repairs.
+      await stopped("v", "our_fault");
+      await book("v", "r1");
+      await book("v", "r2");
+      for (const key of ["p1", "p2"]) {
+        expect(await book("v", key, true)).toBe("paid");
+        repairUsage("v", key);
+        await settle("v");
+        await repairFailed("v", key);
+      }
+      expect(await billing.getQualityGateBuildBlock(USER)).toEqual({ blocked: false });
+      expect(await book("v", "p3", true)).toBe("paid");
+      repairUsage("v", "p3");
+      await settle("v");
+      await repairFailed("v", "p3");
+
+      expect(billing.readQualityGateRepairStops(breakdown("v"))).toEqual([
+        expect.objectContaining({ claimKey: "p1", acceptedPaid: true }),
+        expect.objectContaining({ claimKey: "p2", acceptedPaid: true }),
+        expect.objectContaining({ claimKey: "p3", acceptedPaid: true }),
+      ]);
+      expect(user()).toMatchObject({ diamonds: 100 });
+      // No counted stopped order is left with a free repair: the text says paid repairs are paused.
+      expect(await billing.getQualityGateBuildBlock(USER)).toMatchObject({ blocked: true, rejections: 3, freeRepairsLeft: false });
+    });
+
+    it("F4: spärren säger om en räknad stoppad beställning har en gratis reparation kvar", async () => {
+      seedUser({ diamonds: 100, free_generation_available: false });
+      for (const id of ["s1", "s2", "s3"]) await stopped(id);
+      expect(await billing.getQualityGateBuildBlock(USER)).toMatchObject({ blocked: true, freeRepairsLeft: true });
+      for (const id of ["s1", "s2"]) {
+        await book(id, "r1");
+        await book(id, "r2");
+      }
+      await book("s3", "r1");
+      expect(await billing.getQualityGateBuildBlock(USER)).toMatchObject({ blocked: true, freeRepairsLeft: true });
+      await book("s3", "r2");
+      expect(await billing.getQualityGateBuildBlock(USER)).toMatchObject({ blocked: true, freeRepairsLeft: false });
+    });
+
+    // Fynd F3 on #2231: a stopped request costs 0 whether or not its own usage is priced yet.
+    it("F3: ger tillbaka en stoppad begäran också när en av dess usage-rader saknar tokens", async () => {
+      seedUser({ diamonds: 100, free_generation_available: false });
+      seedOrder("a", { free_generation_eligible: false, claim_keys: ["base"], price_breakdown: { qualityGateOrder: "approved" } });
+      await settle("a");
+      await billing.noteOrdinaryRepairRequest({ versionId: "a", chatId: CHAT, claimKey: "fix" });
+      repairUsage("a", "fix");
+      await settle("a");
+      expect(user()).toMatchObject({ diamonds: 100 - twoRowsCharge });
+      state.usage.push({
+        ...state.usage.find((row) => row.version_id === "a")!,
+        id: "usage_pending_fix",
+        phase: "repair",
+        meta: { claimKey: "fix" },
+        input_tokens: null,
+        cached_input_tokens: null,
+        cache_write_tokens: null,
+        output_tokens: null,
+        reasoning_tokens: null,
+        cost_microusd: null,
+        cost_breakdown: null,
+      });
+      gateRow("a", "failed");
+      await repairFailed("a", "fix");
+
+      expect(state.billings.get("a")).toMatchObject({ status: "charged", credits_charged: EXPECTED_CHARGE });
+      expect(refunds()).toEqual([expect.objectContaining({ amount: twoRowsCharge - EXPECTED_CHARGE })]);
+      expect(user()).toMatchObject({ diamonds: 100 - EXPECTED_CHARGE });
+      // The whole quote stays the marker's record, the incomplete row with it.
+      expect(breakdown("a")).toMatchObject({ incompleteUsageIds: ["usage_pending_fix"] });
+    });
+
+    it("F3: en ofullständig rad i den debiterade delen håller fortfarande debiteringen", async () => {
+      seedUser({ diamonds: 100, free_generation_available: false });
+      seedOrder("a", { free_generation_eligible: false, claim_keys: ["base"], price_breakdown: { qualityGateOrder: "approved" } });
+      await settle("a");
+      await billing.noteOrdinaryRepairRequest({ versionId: "a", chatId: CHAT, claimKey: "fix" });
+      repairUsage("a", "fix");
+      await settle("a");
+      // Still pending (no tokens yet) but with a frozen price, so only the
+      // incompleteness check holds the charge back.
+      state.usage.push({
+        ...state.usage.find((row) => row.version_id === "a")!,
+        id: "usage_pending_base",
+        meta: { claimKey: "base" },
+        input_tokens: null,
+        cached_input_tokens: null,
+        cache_write_tokens: null,
+        output_tokens: null,
+        reasoning_tokens: null,
+      });
+      gateRow("a", "failed");
+      await repairFailed("a", "fix");
+
+      expect(state.billings.get("a")).toMatchObject({ status: "needs_reconciliation", credits_charged: twoRowsCharge });
+      expect(refunds()).toEqual([]);
+    });
+
+    // Fynd N1 on #2231: the repair route gives a markerless version a marker
+    // (no order, the request's key, usage from now), so all of its usage is
+    // the stopped request's. Nothing is left to charge, and the refund is
+    // exactly what the marker charged, once.
+    const routeMarker = (versionId: string) => {
+      seedVersion(versionId, { free_generation_eligible: false, claim_keys: ["rep"] });
+      const row = state.usage.find((usage) => usage.version_id === versionId)!;
+      row.meta = { claimKey: "rep" };
+      row.phase = "repair";
+    };
+
+    it("N1: ger tillbaka en fälld reparation när all usage på markören är dess egen", async () => {
+      seedUser({ diamonds: 100, free_generation_available: false });
+      routeMarker("m");
+      await settle("m");
+      expect(state.billings.get("m")).toMatchObject({ status: "charged", credits_charged: EXPECTED_CHARGE });
+      gateRow("m", "failed");
+
+      await repairFailed("m", "rep", { ordinaryPaid: true });
+      await repairFailed("m", "rep", { ordinaryPaid: true });
+      await settle("m");
+
+      expect(state.billings.get("m")).toMatchObject({ credits_charged: 0, provider_cost_microusd: COST_MICRO_USD });
+      expect(state.billings.get("m")?.status).not.toBe("needs_reconciliation");
+      expect(refunds()).toEqual([expect.objectContaining({ amount: EXPECTED_CHARGE })]);
+      expect(user()).toMatchObject({ diamonds: 100 });
+    });
+
+    it("N1: debiterar ingenting när utslaget kommer före markörens första avräkning", async () => {
+      seedUser({ diamonds: 100, free_generation_available: false });
+      routeMarker("m");
+      gateRow("m", "failed");
+
+      await repairFailed("m", "rep", { ordinaryPaid: true });
+      await settle("m");
+
+      expect(state.billings.get("m")).toMatchObject({ credits_charged: 0, free_generation_applied: false });
+      expect(refunds()).toEqual([]);
+      expect(user()).toMatchObject({ diamonds: 100 });
+    });
+
+    // SM-180: an autofix in place that our fault cut short is our cost.
+    it("SM-180: debiterar inte en noterad autofix som vårt fel bröt, och räknar den inte i spärren", async () => {
+      seedUser({ diamonds: 100 });
+      seedOrder("a", { free_generation_eligible: false, claim_keys: ["base"], price_breakdown: { qualityGateOrder: "approved" } });
+      await settle("a");
+      expect(user()).toMatchObject({ diamonds: 100 - EXPECTED_CHARGE });
+      await billing.noteOrdinaryRepairRequest({ versionId: "a", chatId: CHAT, claimKey: "fix" });
+      repairUsage("a", "fix");
+      gateRow("a", "pending");
+
+      // An unnoted request (the original build) is never waived this way.
+      await expect(billing.recordOurFaultRepairInterruption({ chatId: CHAT, versionId: "a", claimKey: "base" })).resolves.toBe(false);
+      await expect(billing.recordOurFaultRepairInterruption({ chatId: CHAT, versionId: "a", claimKey: "fix" })).resolves.toBe(true);
+      await expect(billing.recordOurFaultRepairInterruption({ chatId: CHAT, versionId: "a", claimKey: "fix" })).resolves.toBe(false);
+      await settle("a");
+
+      expect(billing.readQualityGateRepairStops(breakdown("a"))).toEqual([expect.objectContaining({ claimKey: "fix", verdict: "our_fault" })]);
+      expect(state.billings.get("a")).toMatchObject({ credits_charged: EXPECTED_CHARGE, provider_cost_microusd: 2 * COST_MICRO_USD });
+      expect(user()).toMatchObject({ diamonds: 100 - EXPECTED_CHARGE });
+      expect(await billing.getQualityGateBuildBlock(USER)).toEqual({ blocked: false });
+    });
+
+    it("SM-180: rör inte en version med undantag, där en avbruten betald bokning redan lämnats tillbaka", async () => {
+      await paidRepairOnStoppedVersion();
+      await billing.releaseStreamInterruptionRepair({ versionId: "v", claimKey: "r3", includePaid: true });
+      await expect(billing.recordOurFaultRepairInterruption({ chatId: CHAT, versionId: "v", claimKey: "r3" })).resolves.toBe(false);
+      expect(breakdown("v")).not.toHaveProperty("qualityGateRepairStops");
+    });
+
+    it("noterar aldrig en autofix på en version med undantag, en kampanjplats, en annan chatt eller utan markör", async () => {
+      seedUser({ diamonds: 100 });
+      await stopped("v");
+      seedOrder("c", { campaign_entitlement_id: "ent_1", campaign_phase: "continuation" });
+      seedOrder("o");
+      const note = (versionId: string, chatId = CHAT) =>
+        billing.noteOrdinaryRepairRequest({ versionId, chatId, claimKey: "fix" });
+      await expect(note("v")).resolves.toBe(false);
+      await expect(note("c")).resolves.toBe(false);
+      await expect(note("o", "another-chat")).resolves.toBe(false);
+      await expect(note("missing")).resolves.toBe(false);
+      await expect(billing.noteOrdinaryRepairRequest({ versionId: "o", chatId: CHAT, claimKey: "  " })).resolves.toBe(false);
+      for (const versionId of ["v", "c", "o"]) expect(breakdown(versionId)).not.toHaveProperty("qualityGateRepairRequests");
+    });
+
+    it("stoppar ingen reparation på en version som tog en gratisplats: den kostade inget", async () => {
+      seedUser({ diamonds: 100 });
+      seedOrder("f", { claim_keys: ["rep"], price_breakdown: { qualityGateOrder: "approved" } });
+      repairUsage("f", "rep");
+      await settle("f");
+      expect(state.billings.get("f")).toMatchObject({ free_generation_applied: true, credits_charged: 0 });
+      gateRow("f", "failed");
+      await repairFailed("f", "rep", { ordinaryPaid: true });
+      expect(breakdown("f")).not.toHaveProperty("qualityGateRepairStops");
+      expect(await billing.getQualityGateBuildBlock(USER)).toEqual({ blocked: false });
+    });
+
+    it("öppnas av admin som andra stopp, och en ny betald reparation räknas igen", async () => {
+      await paidRepairOnStoppedVersion();
+      await repairFailed("v", "r3");
+      await stopped("w");
+      expect(await billing.getQualityGateBuildBlock(USER)).toMatchObject({ blocked: true, rejections: 3 });
+
+      expect(await billing.reopenQualityGateBuildBlock({ userId: USER, actorId: "admin-1" })).toEqual({ released: 3 });
+      expect(await billing.getQualityGateBuildBlock(USER)).toEqual({ blocked: false });
+      expect(breakdown("v")).toMatchObject({
+        qualityGateBlockReleasedAt: expect.any(String),
+        qualityGateRepairStopsReleasedAt: expect.any(String),
+      });
+
+      await new Promise((resolve) => setTimeout(resolve, 2));
+      expect(await book("v", "r4", true)).toBe("paid");
+      repairUsage("v", "r4");
+      await settle("v");
+      await repairFailed("v", "r4");
+      await stopped("x");
+      await stopped("y");
+      expect(await billing.getQualityGateBuildBlock(USER)).toMatchObject({ blocked: true, rejections: 3 });
+      expect(user()).toMatchObject({ diamonds: 100 });
+    });
+
+    it("lämnar stoppet till ikappkörningen när avräkningen faller, som återbetalar en gång", async () => {
+      await paidRepairOnStoppedVersion();
+      const errors = vi.spyOn(console, "error").mockImplementation(() => undefined);
+      state.failSettlementLocks = 10;
+      await repairFailed("v", "r3");
+      state.failSettlementLocks = 0;
+      errors.mockRestore();
+      expect(state.billings.get("v")).toMatchObject({ status: "pending", credits_charged: EXPECTED_CHARGE });
+      expect(billing.readQualityGateRepairStops(breakdown("v"))).toHaveLength(1);
+
+      expect(await billing.settlePendingQualityGateStops(USER)).toBe(1);
+      expect(await billing.settlePendingQualityGateStops(USER)).toBe(0);
+      expect(refunds()).toEqual([expect.objectContaining({ amount: EXPECTED_CHARGE })]);
+      expect(user()).toMatchObject({ diamonds: 100 });
+    });
+
+    it("ger varje samtidig begäran om samma stopp en enda återbetalning", async () => {
+      await paidRepairOnStoppedVersion();
+      await Promise.all([repairFailed("v", "r3"), repairFailed("v", "r3"), repairFailed("v", "r3")]);
+      expect(billing.readQualityGateRepairStops(breakdown("v"))).toHaveLength(1);
+      expect(refunds()).toEqual([expect.objectContaining({ amount: EXPECTED_CHARGE })]);
+      expect(user()).toMatchObject({ diamonds: 100 });
     });
   });
 

@@ -9,6 +9,8 @@ import * as promoteGuard from "@/lib/db/promote-guard";
 import * as budget from "@/lib/db/services/server-repair-budget";
 import * as billing from "@/lib/db/services/generation-billing";
 import * as usage from "@/lib/observability/llm-usage";
+/** F07 step 2 (R2): a verdict names the request the chain runs in (its usage key). */
+const CHAIN_REQUEST = { claimKey: expect.any(String) };
 import * as versions from "@/lib/gen/version-manager";
 import * as images from "../version-image-validation";
 import * as preview from "@/lib/gen/preview/ensure-version-preview";
@@ -298,6 +300,21 @@ describe("ONE generation/cron postchecks core", () => {
     expect((await runVersionPostchecks(input)).kind).toBe("continue");
     expect(billing.settleExistingGenerationBillingIfPresent).toHaveBeenCalledWith({ chatId: "c", versionId: "v", userId: "guest:s" });
   });
+  // F07 step 2: a run the schedule starts is never the customer's cost; a run
+  // the customer's own request or builder starts is, as before.
+  it.each([
+    ["the schedule", { trigger: "schedule" as const }, false],
+    ["the customer's request", {}, undefined],
+  ])("runs the model calls of a run started by %s with customerBillable %s", async (_label, extra, billable) => {
+    let seen: ReturnType<typeof usage.getLlmUsageContext> | null = null;
+    vi.mocked(product.runHeldVersionProductPostcheck).mockImplementationOnce(async () => {
+      seen = usage.getLlmUsageContext();
+      return productResult();
+    });
+    expect((await runVersionPostchecks({ ...input, ...extra })).kind).toBe("continue");
+    expect(seen).toMatchObject({ chatId: "c", versionId: "v", runId: "holder" });
+    expect(seen!.customerBillable).toBe(billable);
+  });
   it("a failed pending product claim is retried only after a bounded resume reservation", async () => {
     vi.mocked(claims.lookupProductPostcheckRun).mockResolvedValue({ kind: "settled", status: "failed", runId: "claim", claimGeneration: 4 });
     vi.mocked(product.runVersionProductPostcheck).mockResolvedValue({ kind: "result", result: {
@@ -556,10 +573,20 @@ describe("ONE generation/cron postchecks core", () => {
     // The cron route serializes the outcome: the verdict never rides on it.
     expect(outcome).not.toHaveProperty("gateVerdict");
     expect(billing.settleExistingGenerationBillingIfPresent).toHaveBeenCalledExactlyOnceWith({
-      chatId: "c", versionId: "v", userId: "u", ...(!passed && { qualityGateVerdict: "rejected" }),
+      chatId: "c", versionId: "v", userId: "u", ...(!passed && { qualityGateVerdict: "rejected", repairRequest: CHAIN_REQUEST }),
     });
     expect(vi.mocked(billing.settleExistingGenerationBillingIfPresent).mock.invocationCallOrder[0]).toBeLessThan(
       vi.mocked(lease.releaseVerifyLease).mock.invocationCallOrder[0]!);
+  });
+  it("F07 step 2 (R2): a verdict names the request the chain runs in, the autofix that overwrote the version", async () => {
+    policy.postChecks.willRunQualityGate = true;
+    const check = { check: "build", passed: false, exitCode: 1, output: "", durationMs: 1 };
+    vi.mocked(gate.runQualityGateOnExportable).mockResolvedValue({ results: [check], verifyLaneDurationMs: 1,
+      firstFailureCheck: "build", jobStartedAt: null, jobFinishedAt: null });
+    await usage.runWithLlmUsageContext({ claimKey: "autofix-request" }, () => runVersionPostchecks(input));
+    expect(billing.settleExistingGenerationBillingIfPresent).toHaveBeenCalledExactlyOnceWith({
+      chatId: "c", versionId: "v", userId: "u", qualityGateVerdict: "rejected",
+      repairRequest: { claimKey: "autofix-request" } });
   });
   it("a gate failure where only our tooling failed is our fault, not a rejection", async () => {
     policy.postChecks.willRunQualityGate = true;
@@ -569,7 +596,7 @@ describe("ONE generation/cron postchecks core", () => {
       firstFailureCheck: "build", jobStartedAt: null, jobFinishedAt: null });
     await runVersionPostchecks(input);
     expect(billing.settleExistingGenerationBillingIfPresent).toHaveBeenCalledExactlyOnceWith({
-      chatId: "c", versionId: "v", userId: "u", qualityGateVerdict: "our_fault" });
+      chatId: "c", versionId: "v", userId: "u", qualityGateVerdict: "our_fault", repairRequest: CHAIN_REQUEST });
   });
   it("a crash of our code after the gate's lane started is our fault, settled before the lease goes", async () => {
     policy.postChecks.willRunQualityGate = true;
@@ -577,7 +604,7 @@ describe("ONE generation/cron postchecks core", () => {
     expect(await runVersionPostchecks(input)).toMatchObject({ kind: "stop", reason: "postchecks_unavailable" });
     expect(repo.failVersionVerification).toHaveBeenCalledWith("v", "Automatic verification could not complete.", "holder");
     expect(billing.settleExistingGenerationBillingIfPresent).toHaveBeenCalledExactlyOnceWith({
-      chatId: "c", versionId: "v", userId: "u", qualityGateVerdict: "our_fault" });
+      chatId: "c", versionId: "v", userId: "u", qualityGateVerdict: "our_fault", repairRequest: CHAIN_REQUEST });
     expect(vi.mocked(billing.settleExistingGenerationBillingIfPresent).mock.invocationCallOrder[0]).toBeLessThan(
       vi.mocked(lease.releaseVerifyLease).mock.invocationCallOrder[0]!);
   });
@@ -585,7 +612,7 @@ describe("ONE generation/cron postchecks core", () => {
     vi.mocked(preview.ensureVersionPreview).mockRejectedValue(new Error("preview host client blew up"));
     expect(await runVersionPostchecks(input)).toMatchObject({ kind: "stop", reason: "postchecks_unavailable" });
     expect(billing.settleExistingGenerationBillingIfPresent).toHaveBeenCalledExactlyOnceWith({
-      chatId: "c", versionId: "v", userId: "u", qualityGateVerdict: "our_fault" });
+      chatId: "c", versionId: "v", userId: "u", qualityGateVerdict: "our_fault", repairRequest: CHAIN_REQUEST });
   });
   it("a repair loop that settled with the version failed is a rejection; a crash of ours in it is our fault", async () => {
     vi.mocked(preview.ensureVersionPreview).mockResolvedValue({ ok: false, reason: "start_failed", error: { stage: "preview-start", message: "compile failed" } });
@@ -593,12 +620,12 @@ describe("ONE generation/cron postchecks core", () => {
       verification: { kind: "stop", reason: "repair_settled", retryable: false, gateVerdict: "rejected" } });
     await runVersionPostchecks(input);
     expect(billing.settleExistingGenerationBillingIfPresent).toHaveBeenLastCalledWith({
-      chatId: "c", versionId: "v", userId: "u", qualityGateVerdict: "rejected" });
+      chatId: "c", versionId: "v", userId: "u", qualityGateVerdict: "rejected", repairRequest: CHAIN_REQUEST });
     vi.mocked(buildRepair.repairBuildErrorUnderLease).mockResolvedValueOnce({ started: true, repairAvailable: false,
       verification: { kind: "stop", reason: "repair_settled", retryable: false, gateVerdict: "our_fault" } });
     await runVersionPostchecks(input);
     expect(billing.settleExistingGenerationBillingIfPresent).toHaveBeenLastCalledWith({
-      chatId: "c", versionId: "v", userId: "u", qualityGateVerdict: "our_fault" });
+      chatId: "c", versionId: "v", userId: "u", qualityGateVerdict: "our_fault", repairRequest: CHAIN_REQUEST });
   });
   it("a final stop without the run's own verdict gives none, however final it is (finding 2 on #2210)", async () => {
     vi.mocked(preview.ensureVersionPreview).mockResolvedValue({ ok: false, reason: "start_failed", error: { stage: "preview-start", message: "compile failed" } });

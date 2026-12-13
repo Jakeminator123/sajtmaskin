@@ -63,16 +63,16 @@ type CanvasData = {
 const DATA: CanvasData = {
   "meta": {
     "repo": "Jakeminator123/sajtmaskin",
-    "commit": "7647e9b95",
-    "commitDate": "2026-12-12",
+    "commit": "763f9eec4",
+    "commitDate": "2026-12-13",
     "sinceDays": 14
   },
   "totals": {
     "processes": 8,
     "openP0": 0,
     "openP1": 0,
-    "openP2": 5,
-    "openP3": 30,
+    "openP2": 6,
+    "openP3": 36,
     "blocked": 3,
     "shaky": 4,
     "evalExactHitPct": null
@@ -83,23 +83,6 @@ const DATA: CanvasData = {
       "status": "shaky",
       "statusLabel": "Skakigt",
       "tone": "warning",
-      "openBugs": 1,
-      "openByPrio": {
-        "P0": 0,
-        "P1": 0,
-        "P2": 0,
-        "P3": 1,
-        "other": 0
-      },
-      "churn": 50,
-      "summary": "Överblick: manifestets buildProfiles + phaseRouting, resolverade fixer/verifier per tier, inläst DEFAULT_MODEL_ID från catalog.ts, fas-readme under logs/llm-segmentts-and-index/rea",
-      "note": "1 oppna backlog-rader (P0:0 P1:0 P2:0 P3:1)"
-    },
-    {
-      "name": "Codegen core",
-      "status": "blocked",
-      "statusLabel": "Blockerat",
-      "tone": "danger",
       "openBugs": 4,
       "openByPrio": {
         "P0": 0,
@@ -108,7 +91,24 @@ const DATA: CanvasData = {
         "P3": 4,
         "other": 0
       },
-      "churn": 20,
+      "churn": 51,
+      "summary": "Överblick: manifestets buildProfiles + phaseRouting, resolverade fixer/verifier per tier, inläst DEFAULT_MODEL_ID från catalog.ts, fas-readme under logs/llm-segmentts-and-index/rea",
+      "note": "4 oppna backlog-rader (P0:0 P1:0 P2:0 P3:4)"
+    },
+    {
+      "name": "Codegen core",
+      "status": "blocked",
+      "statusLabel": "Blockerat",
+      "tone": "danger",
+      "openBugs": 7,
+      "openByPrio": {
+        "P0": 0,
+        "P1": 0,
+        "P2": 1,
+        "P3": 6,
+        "other": 0
+      },
+      "churn": 19,
       "summary": "Ordning och lista över Core Rules-fragment (= statisk systemprompt) för own-engine. Själva texterna ligger som filer under prompt-core/. Sidan husar också tre kringliggande config-",
       "note": "BLOCKER: `SM-189` Sajtagentens prompt säger att motorn bygger in en lösning per funktionstyp «åt g…"
     },
@@ -125,7 +125,7 @@ const DATA: CanvasData = {
         "P3": 1,
         "other": 0
       },
-      "churn": 8,
+      "churn": 7,
       "summary": "Markdown-fragment (= Core Rules) som concateneras till statisk systemprompt (se codegen-core-manifest.json). Sätter stack, output-format, behavior, komponentkontrakt. Aldrig per-re",
       "note": "1 oppna backlog-rader (P0:0 P1:0 P2:0 P3:1)"
     },
@@ -134,17 +134,17 @@ const DATA: CanvasData = {
       "status": "shaky",
       "statusLabel": "Skakigt",
       "tone": "warning",
-      "openBugs": 1,
+      "openBugs": 3,
       "openByPrio": {
         "P0": 0,
         "P1": 0,
         "P2": 1,
-        "P3": 0,
+        "P3": 2,
         "other": 0
       },
-      "churn": 55,
+      "churn": 60,
       "summary": "Modellregister och LLM-kedja: byggprofiler, prompt assist, brief/defaults, phase-routing för planner/fixer/verifier, repair-passgränser, tokenbudgetar, route-timeouts och placehold",
-      "note": "1 oppna backlog-rader (P0:0 P1:0 P2:1 P3:0)"
+      "note": "3 oppna backlog-rader (P0:0 P1:0 P2:1 P3:2)"
     },
     {
       "name": "Scaffolds: titta & justera",
@@ -185,15 +185,15 @@ const DATA: CanvasData = {
       "status": "blocked",
       "statusLabel": "Blockerat",
       "tone": "danger",
-      "openBugs": 35,
+      "openBugs": 42,
       "openByPrio": {
         "P0": 0,
         "P1": 0,
-        "P2": 5,
-        "P3": 30,
+        "P2": 6,
+        "P3": 36,
         "other": 0
       },
-      "churn": 37,
+      "churn": 42,
       "summary": "Tier-2 VM-preview, F2/F3-livscykel (`engine_versions.lifecycle_stage`), repair/promotion, prompt-dumps och logg/telemetri för buildern. `done` kan bära `previewPending` och `previe",
       "note": "BLOCKER: `SM-189` Sajtagentens prompt säger att motorn bygger in en lösning per funktionstyp «åt g…"
     },
@@ -223,28 +223,28 @@ const DATA: CanvasData = {
       "reason": "BLOCKER: `SM-189` Sajtagentens prompt säger att motorn bygger in en lösning per funktionstyp «åt g…"
     },
     {
-      "name": "Scaffolds: titta & justera",
-      "statusLabel": "Blockerat",
-      "tone": "danger",
-      "reason": "BLOCKER: `SM-189` Sajtagentens prompt säger att motorn bygger in en lösning per funktionstyp «åt g…"
-    },
-    {
       "name": "Codegen core",
       "statusLabel": "Blockerat",
       "tone": "danger",
       "reason": "BLOCKER: `SM-189` Sajtagentens prompt säger att motorn bygger in en lösning per funktionstyp «åt g…"
     },
     {
-      "name": "Scaffolds & varianter: skapa, redigera, klona, ta bort",
+      "name": "Scaffolds: titta & justera",
+      "statusLabel": "Blockerat",
+      "tone": "danger",
+      "reason": "BLOCKER: `SM-189` Sajtagentens prompt säger att motorn bygger in en lösning per funktionstyp «åt g…"
+    },
+    {
+      "name": "LLM-faser & runtime-sanning",
       "statusLabel": "Skakigt",
       "tone": "warning",
-      "reason": "2 oppna backlog-rader (P0:0 P1:0 P2:0 P3:2)"
+      "reason": "4 oppna backlog-rader (P0:0 P1:0 P2:0 P3:4)"
     },
     {
       "name": "ai_models",
       "statusLabel": "Skakigt",
       "tone": "warning",
-      "reason": "1 oppna backlog-rader (P0:0 P1:0 P2:1 P3:0)"
+      "reason": "3 oppna backlog-rader (P0:0 P1:0 P2:1 P3:2)"
     }
   ],
   "topOpenRisks": [
@@ -283,6 +283,12 @@ const DATA: CanvasData = {
       "blocker": false,
       "kind": "open",
       "fynd": "`SM-178` Med kvalitetsgrinden avstängd blir mejllänkens versioner aldrig godkända och räknas som misslyckade …"
+    },
+    {
+      "prio": "P2",
+      "blocker": false,
+      "kind": "open",
+      "fynd": "`SM-200` En version vars beställning är stängd (godkänd, ändrad, återställd eller redan stoppad) kan reparera…"
     }
   ],
   "topOpenRisksOmitted": 0,

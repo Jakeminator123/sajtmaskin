@@ -756,6 +756,7 @@ export async function handleMessageStreamRequest(
         // our fault, book the repair before the credit gate: past the two
         // free ones it is refused here, before any work, until the customer
         // agrees to pay (`acceptPaidRepair`); then it is an ordinary repair.
+        let openOrderRepair = false;
         if (!metaPlanMode && metaPromptSourceKind === "autofix" && metaEngineBaseVersionId) {
           const booking = await bookWaivedVersionRepair({
             chatId,
@@ -765,12 +766,23 @@ export async function handleMessageStreamRequest(
           });
           if (booking.kind === "refused") return attachSessionCookie(booking.response);
           if (booking.kind === "booked") waivedRepair = booking.repair;
+          if (booking.kind === "none") openOrderRepair = booking.openOrder === true;
         }
-        // Both are checked on the server: the post-build repair's identity and
-        // evidence returned 400/409 above unless they matched, and a booking
-        // exists only on a waived version's marker.
-        const serverVerifiedRepair = metaPromptSourceKind === "autofix" &&
-          (waivedRepair !== null || Boolean(postBuildRepairRevision && repairExecution));
+        // A free booking exists only on a waived version's marker, written on
+        // the server above: one of the version's two free repairs.
+        const freeWaivedRepair = waivedRepair !== null && !waivedRepair.paid;
+        // D04, point B, and the coordinator's decision on fynd F5 (#2231): the
+        // build block refuses a new build start and a paid repair the customer
+        // explicitly accepted (a paid booking on a waived version). It never
+        // refuses the plan dialog, one of the two free repairs, an autofix of a
+        // version whose own order is still open (checked on its marker above),
+        // or a post-build repair whose identity and evidence the server
+        // matched above. The client's autofix meta alone, on a version whose
+        // order is closed, is a build start (fynd F3 on #2210).
+        const verifiedPostBuildRepair = metaPromptSourceKind === "autofix" &&
+          Boolean(postBuildRepairRevision && repairExecution);
+        const buildBlockExempt = metaPlanMode || freeWaivedRepair ||
+          (!waivedRepair?.paid && (openOrderRepair || verifiedPostBuildRepair));
         const creditContext = {
           modelId: resolvedModelId,
           thinking: resolvedThinking,
@@ -800,12 +812,7 @@ export async function handleMessageStreamRequest(
           // as on the manual repair route. Only that booking: a paid one, an
           // unbooked autofix and every other run keep the start requirement.
           ...(waivedRepair && !waivedRepair.paid && { startRequirementWaived: true }),
-          // D04, point B: a follow-up build waits out the account's quality-gate
-          // build block; the plan dialog and a repair the server verified never
-          // do (fynd F3 on #2210): a booking on a waived version, or a post-build
-          // repair whose evidence matched above. The client's autofix meta alone
-          // is no such repair.
-        }, { qualityGateBuildBlock: !metaPlanMode && !serverVerifiedRepair });
+        }, { qualityGateBuildBlock: !buildBlockExempt });
         if (!creditCheck.ok) {
           // Grinden ligger före prompt-loggen och före user-raden, så ett avslag
           // i plan-läget lämnade tidigare inget durabelt spår alls — en av de

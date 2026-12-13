@@ -225,6 +225,23 @@ describe("buildLlmUsageRecord", () => {
     );
   });
 
+  // F07 steg 2: en körning som schemat startar är aldrig kundens kostnad.
+  it("skriver varje anrop i ett scope med customerBillable false som vår egen kostnad, också i nästlade scope", () => {
+    runWithLlmUsageContext({ chatId: "chat_1", versionId: "ver_1", runId: "run_1", customerBillable: false }, () => {
+      runWithLlmUsageContext({ modelTier: "max" }, () => {
+        const record = buildLlmUsageRecord({ phase: "fixer", model: "openai/gpt-5.4", usage: { inputTokens: 10 } });
+        expect(record).toMatchObject({ chatId: "chat_1", versionId: null, runId: "run_1", modelTier: "max" });
+        expect(record?.meta).toMatchObject({ customerBillable: false });
+        expect(record?.meta).not.toHaveProperty("claimKey");
+      });
+    });
+    runWithLlmUsageContext({ chatId: "chat_1", versionId: "ver_1" }, () => {
+      const record = buildLlmUsageRecord({ phase: "fixer", model: "openai/gpt-5.4", usage: { inputTokens: 10 } });
+      expect(record).toMatchObject({ versionId: "ver_1" });
+      expect(record?.meta).not.toHaveProperty("customerBillable");
+    });
+  });
+
   it("skriver scopets claim-nyckel i meta", () => {
     runWithLlmUsageContext({ sessionId: "sess_1" }, () => {
       const key = getLlmUsageContext().claimKey;

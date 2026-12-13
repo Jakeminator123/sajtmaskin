@@ -228,6 +228,9 @@ const RETIRED_ID_LEDGER = Object.freeze([
   // Samma dag: en version som kvalitetsgrinden slutligt stoppar kostar 0 och
   // tar ingen gratisversion (D04 med Jakobs preciseringar A-D, #2210).
   "SM-177",
+  // Samma dag: en autofix pa plats som vart fel brot debiteras inte langre
+  // (F07 steg 2, #2231).
+  "SM-180",
 ]);
 
 /**

@@ -15,7 +15,7 @@ import { completeServerPostchecks, isTerminalServerResumeFailureForRevision, rea
   reserveServerResumeAttempt, settleServerResumeAttempt, type ServerResumeControlSnapshot, type ServerResumeHold,
   type ServerRepairBudgetSnapshot } from "@/lib/db/services/server-repair-budget";
 import { settleExistingGenerationBillingIfPresent, settleFailedOrder, type QualityGateStopVerdict } from "@/lib/db/services/generation-billing";
-import { flushPendingUsageWrites, runWithLlmUsageContext } from "@/lib/observability/llm-usage";
+import { flushPendingUsageWrites, getLlmUsageContext, runWithLlmUsageContext } from "@/lib/observability/llm-usage";
 import { prepareVersionImages } from "../version-image-validation";
 import { ensureVersionPreview, persistVersionPreviewOutcome, type VersionPreviewReceipt } from "@/lib/gen/preview/ensure-version-preview";
 import type { PreviewSessionError } from "@/lib/gen/preview/preview-session";
@@ -342,8 +342,12 @@ export async function runVersionPostchecks(input: VersionPostchecksInput): Promi
         fresh.version.edit_kind === target.version.edit_kind && !isCurrentIntegrationMigrationHold(fresh.version);
     };
     if (!(await current())) return stop("lease_or_context_lost");
+    // F07 step 2: a run the schedule starts is work the customer never
+    // ordered, so its model calls (verification, repair, images) are our own
+    // cost and never reach the version's settlement.
     return await runWithLlmUsageContext({ chatId: input.chatId, versionId: input.versionId, runId,
-      userId: target.userId, sessionId: target.sessionId }, async () => {
+      userId: target.userId, sessionId: target.sessionId,
+      ...(input.trigger === "schedule" && { customerBillable: false as const }) }, async () => {
       try {
         if (input.entry === "resume") {
           const control = await readServerResumeControl(budgetTarget());
@@ -559,9 +563,15 @@ export async function runVersionPostchecks(input: VersionPostchecksInput): Promi
       } finally {
         await flushPendingUsageWrites();
         // D04: the verdict is recorded on the marker before settling, so a
-        // failed settlement still leaves the waiver for the next one.
+        // failed settlement still leaves the waiver for the next one. F07
+        // step 2 (R2): the request this chain runs in (an autofix that
+        // overwrote the version) is named, so a paid autofix (a paid booking
+        // on a waived version, or an ordinary one the stream noted) is
+        // stopped on its own when the order can no longer be.
+        const requestKey = getLlmUsageContext().claimKey;
         if (target.hasBilling && !target.quickCampaign) await settleExistingGenerationBillingIfPresent({ chatId: input.chatId, versionId: input.versionId, userId: target.userId,
-          ...(billingStop.verdict && { qualityGateVerdict: billingStop.verdict }) }).catch(error => {
+          ...(billingStop.verdict && { qualityGateVerdict: billingStop.verdict }),
+          ...(billingStop.verdict && requestKey && { repairRequest: { claimKey: requestKey } }) }).catch(error => {
           warnLog("engine", "Postchecks billing settlement deferred", { error: String(error), qualityGateVerdict: billingStop.verdict });
         });
       }
