@@ -557,18 +557,40 @@ export function createOwnEngineGenerationStream(
        * Ägarbeslut F07 («Återbetalning när strömmen slutar utan version»,
        * dokument 05, antaget 2026-12-12): an accepted build or repair order
        * that ends for good without a version costs 0 and takes no free
-       * version. Charged as before: a question to the customer (the run ended
-       * as designed, ägarbeslut 2026-07-30) and a run the customer stopped
-       * (Avbryt or a client that left, N2 on #2230). A provider fault was
-       * already free and keeps its our-fault row. Every other ending charges
-       * nothing: empty or cut output, text without code, a form scope we could
-       * not bound, a partial file, the F3 loop-breaker, an unclassified error
-       * and our own infrastructure. Their usage stays our cost in `llm_usage`.
-       * Plan mode and the answer-only path never come here.
+       * version. Charged as before: a question the model asked the customer
+       * (the run ended as designed, ägarbeslut 2026-07-30) and a run the
+       * customer stopped (Avbryt or a client that left, N2 on #2230). Every
+       * other ending charges nothing: empty or cut output, text without code,
+       * a form scope we could not bound, a partial file, the F3 loop-breaker,
+       * an unclassified error, a provider fault and our own infrastructure.
+       * Their usage stays our cost in `llm_usage`. Plan mode and the
+       * answer-only path never come here.
+       *
+       * The coordinator's decisions on the review of #2236 (not the owner's
+       * words): a question the system asks after the model failed (a silent F3
+       * round, a repeated proposal, a malformed integration call) is no
+       * question to the customer (`customerQuestion`, fynd 1); and a fault of
+       * the provider or of our infrastructure goes before the customer's stop:
+       * Avbryt during our fault costs 0 (fynd 3 and 4). Our fault writes its
+       * our-fault row here, so a partial file after our fault gets it too
+       * (fynd 2).
        */
-      const chargeRunWithoutVersion = async (options: { awaitingInput: boolean }) => {
-        if (options.awaitingInput || providerFault || stoppedByCustomer()) {
-          await commitCreditsUnlessProviderFault({ endedAsDesigned: options.awaitingInput });
+      const chargeRunWithoutVersion = async (options: { customerQuestion: boolean }) => {
+        if (options.customerQuestion) {
+          await commitCreditsUnlessProviderFault({ endedAsDesigned: true });
+          return;
+        }
+        if (providerFault) {
+          await commitCreditsUnlessProviderFault();
+          return;
+        }
+        if (internalFault) {
+          // Our own code failed and nothing was saved: not the customer's failure.
+          await recordOurFault(internalFault);
+          return;
+        }
+        if (stoppedByCustomer()) {
+          await commitCredits();
           return;
         }
         warnLog("engine", "Credits not charged — the build order ended without a version (F07)", { chatId });
@@ -579,6 +601,12 @@ export function createOwnEngineGenerationStream(
         options?: {
           userMessage?: string;
           awaitingInput?: boolean;
+          /**
+           * The model asked the customer (charged as a question). Defaults to
+           * `awaitingInput`; false when the system asks after the model failed
+           * (the coordinator's decision on fynd 1, #2236).
+           */
+          customerQuestion?: boolean;
           awaitingInputPrompt?: string;
           confirmedFailure?: boolean;
           /** A failed receipt write falls back to an unconfirmed order (`confirmNoArtifactKeepingCharge`). */
@@ -642,9 +670,7 @@ export function createOwnEngineGenerationStream(
           message: options?.userMessage ?? null,
         });
         devLogFinalizeSite();
-        // Our own code failed and nothing was saved: not the customer's failure.
-        if (!awaitingInput && !providerFault && internalFault) await recordOurFault(internalFault);
-        await chargeRunWithoutVersion({ awaitingInput });
+        await chargeRunWithoutVersion({ customerQuestion: options?.customerQuestion ?? awaitingInput });
         if (terminalMessagePersisted && !confirmedFailure && !artifactMayExist &&
             (awaitingInput || reason === F3_TOOL_ONLY_EXHAUSTED_REASON)) await confirmCompletion();
       };
@@ -815,6 +841,10 @@ export function createOwnEngineGenerationStream(
             isSilentF3NoCode ? F3_EMPTY_NO_CODE_REASON : "tool_only_empty_generation",
             {
               awaitingInput: true,
+              // Only the model's well-formed proposal in its first round asks
+              // the customer; a silent round or a repeated proposal is the
+              // model failing (the coordinator's decision on fynd 1, #2236).
+              customerQuestion: hasOnlyIntegrationToolCalls && noCodeRounds === 1,
               awaitingInputPrompt,
               userMessage: awaitingInputPrompt,
             },
@@ -834,6 +864,8 @@ export function createOwnEngineGenerationStream(
         if (toolCalls.length === 0 && malformedIntegrationToolCallCount > 0) {
           await finishWithoutVersion(MALFORMED_INTEGRATION_TOOL_CALL_REASON, {
             awaitingInput: true,
+            // A broken call is the model failing, not a question (fynd 1, #2236).
+            customerQuestion: false,
             awaitingInputPrompt: MALFORMED_INTEGRATION_TOOL_CALL_MESSAGE,
             userMessage: MALFORMED_INTEGRATION_TOOL_CALL_MESSAGE,
           });
@@ -915,7 +947,7 @@ export function createOwnEngineGenerationStream(
             "Genereringen stoppades innan version skapades eftersom en eller flera filer såg ut som partiel snippet-output.",
         });
         devLogFinalizeSite();
-        await chargeRunWithoutVersion({ awaitingInput: false });
+        await chargeRunWithoutVersion({ customerQuestion: false });
       };
 
       safeEnqueue(enc.encode(formatSSEEvent("chatId", { id: chatId })));
