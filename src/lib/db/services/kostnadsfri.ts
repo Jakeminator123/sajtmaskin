@@ -887,7 +887,7 @@ export async function getKostnadsfriGenerationBySlug(
             .where(and(inArray(engineVersions.chatId, importedChatIds), isNull(engineVersions.editKind),
               isNotNull(engineVersions.messageId))),
           db
-            .selectDistinct({ chatId: engineMessages.chatId })
+            .select({ chatId: engineMessages.chatId, createdAt: engineMessages.createdAt })
             .from(engineMessages)
             .where(and(inArray(engineMessages.chatId, importedChatIds), eq(engineMessages.role, "user"))),
         ])
@@ -899,7 +899,14 @@ export async function getKostnadsfriGenerationBySlug(
     const earlier = firstAiVersionAt.get(version.chatId);
     if (!earlier || at.getTime() < earlier.getTime()) firstAiVersionAt.set(version.chatId, at);
   }
-  const requestedChats = new Set(importedChatTurns.map((turn) => turn.chatId).filter((id) => importedChatSet.has(id)));
+  // Latest customer turn per chat: `in-progress` needs a fresh one (SM-187).
+  const lastTurnAt = new Map<string, Date>();
+  for (const turn of importedChatTurns) {
+    if (!importedChatSet.has(turn.chatId)) continue;
+    const at = new Date(turn.createdAt);
+    const later = lastTurnAt.get(turn.chatId);
+    if (!later || at.getTime() > later.getTime()) lastTurnAt.set(turn.chatId, at);
+  }
 
   // Admin/test builders bypass the campaign credit path, so their entitlement
   // never gets a bound chat or settlement marker. For them, versions and chats
@@ -979,6 +986,7 @@ export async function getKostnadsfriGenerationBySlug(
   const latestLog = new Map<string, (typeof logs)[number]>();
   for (const log of logs) if (!latestLog.has(log.chatId)) latestLog.set(log.chatId, log);
 
+  const now = new Date();
   const result = new Map<string, KostnadsfriGeneration>();
   for (const row of entitlements) {
     const marker = markerByEntitlement.get(row.id);
@@ -1005,12 +1013,24 @@ export async function getKostnadsfriGenerationBySlug(
         ...(imported && chatId ? {
           initialVersionImported: true,
           firstAiVersionAt: firstAiVersionAt.get(chatId) ?? null,
-          generationRequested: requestedChats.has(chatId),
+          generationRequested: lastTurnAt.has(chatId),
+          lastActivityAt: latestActivity(lastTurnAt.get(chatId), latestLog.get(chatId)?.createdAt),
+          now,
         } : {}),
       }),
     );
   }
   return result;
+}
+
+function latestActivity(...values: (Date | string | null | undefined)[]): Date | null {
+  let latest: Date | null = null;
+  for (const value of values) {
+    if (!value) continue;
+    const at = new Date(value);
+    if (!Number.isNaN(at.getTime()) && (!latest || at.getTime() > latest.getTime())) latest = at;
+  }
+  return latest;
 }
 
 type ProjectChatRow = { id: string; projectId: string | null; createdAt: Date | string };
