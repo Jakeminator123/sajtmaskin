@@ -2,15 +2,18 @@ import { NextResponse } from "next/server";
 import { dbConfigured } from "@/lib/db/client";
 import {
   bookStreamInterruptionRepair,
+  getQualityGateVersionRepairCap,
   isQualityGateOrderOpen,
   noteOrdinaryRepairRequest,
   QUALITY_GATE_BUILD_BLOCK_CODE,
   qualityGateBuildBlockMessage,
+  type QualityGateVersionRepairCap,
   releaseStreamInterruptionRepair,
   STREAM_INTERRUPTION_REPAIR_CAP_CODE,
   STREAM_INTERRUPTION_REPAIR_CAP_SV,
   STREAM_INTERRUPTION_REPAIR_OFFER_SV,
 } from "@/lib/db/services/generation-billing";
+import { qualityGateVersionRepairCapResponse } from "@/lib/credits/quality-gate-build-block";
 import type { GenerationChargeTarget } from "./credits-handler";
 
 /**
@@ -110,8 +113,9 @@ export type WaivedVersionRepairBooking =
  * so a final verdict on its result costs the customer 0 for it, and the
  * answer says whether the version's order is still open. `refused` is
  * answered before any work: past the free ones without the customer's yes
- * (`acceptPaid`), or when the booking or the note cannot be written
- * (untracked work is never started).
+ * (`acceptPaid`), while the version's repair cap holds and the repair is not
+ * one of its free ones (SM-200), or when the cap, the booking or the note
+ * cannot be read or written (untracked work is never started).
  */
 export async function bookWaivedVersionRepair(input: {
   chatId: string;
@@ -122,14 +126,18 @@ export async function bookWaivedVersionRepair(input: {
   if (!dbConfigured) return { kind: "none" };
   let booking: Awaited<ReturnType<typeof bookStreamInterruptionRepair>>;
   let openOrder = false;
+  let versionCap: QualityGateVersionRepairCap = { capped: false };
   try {
+    // SM-200: read before the booking, so a capped version is never booked
+    // as a paid repair; one of its free repairs still runs.
+    versionCap = await getQualityGateVersionRepairCap(input.versionId);
     booking = await bookStreamInterruptionRepair({
       versionId: input.versionId,
       chatId: input.chatId,
       claimKey: input.claimKey,
-      acceptPaid: input.acceptPaid,
+      acceptPaid: input.acceptPaid && !versionCap.capped,
     });
-    if (booking === "not_waived") {
+    if (booking === "not_waived" && !versionCap.capped) {
       await noteOrdinaryRepairRequest({ versionId: input.versionId, chatId: input.chatId, claimKey: input.claimKey });
       openOrder = await isQualityGateOrderOpen({ versionId: input.versionId, chatId: input.chatId });
     }
@@ -146,6 +154,10 @@ export async function bookWaivedVersionRepair(input: {
         { status: 503 },
       ),
     };
+  }
+  // SM-200: refused before any model call; this request booked and noted nothing new.
+  if (versionCap.capped && booking !== "free") {
+    return { kind: "refused", response: qualityGateVersionRepairCapResponse(versionCap) };
   }
   if (booking === "not_waived") return { kind: "none", openOrder };
   if (booking === "cap_reached") return { kind: "refused", response: streamInterruptionRepairCapResponse() };

@@ -14,8 +14,10 @@ import {
   bookStreamInterruptionRepair,
   establishGenerationBilling,
   getGenerationBillingMarkerPolicy,
+  getQualityGateVersionRepairCap,
   isGenerationBillingMarkerFreeForRepair,
   isRepairBookedOnWaivedVersion,
+  type QualityGateVersionRepairCap,
   releaseStreamInterruptionRepair,
   settleFailedOrder,
   type QualityGateStopVerdict,
@@ -26,7 +28,10 @@ import {
   withStreamInterruptionRepairCapNotice,
 } from "@/lib/api/engine/chats/waived-version-repair";
 import { dbConfigured } from "@/lib/db/client";
-import { paidRepairBuildBlockRefusal } from "@/lib/credits/quality-gate-build-block";
+import {
+  paidRepairBuildBlockRefusal,
+  qualityGateVersionRepairCapResponse,
+} from "@/lib/credits/quality-gate-build-block";
 import { prepareCredits } from "@/lib/credits/server";
 import { FREE_GENERATION_ACCOUNT_PROMISE } from "@/lib/credits/pricing";
 import { getVersionFilesSnapshot } from "@/lib/gen/version-manager";
@@ -377,6 +382,14 @@ async function handlePOST(req: Request, ctx: { params: Promise<{ chatId: string 
         );
       }
       const claimKey = getLlmUsageContext().claimKey;
+      // SM-200 (the coordinator's decision 2026-12-13 under policy B): past
+      // three repairs of this version stopped at cost 0 in the last 24 hours,
+      // a repair that is not one of its free ones is refused before any model
+      // call. Read before the booking, so a capped version is never booked
+      // as a paid repair. A markerless version has no stops.
+      const versionCap: QualityGateVersionRepairCap = billingMarker
+        ? await getQualityGateVersionRepairCap(internalVersionId)
+        : { capped: false };
       // Ägarbeslut 2026-12-12 («ja 2»): a version waived after our fault
       // gets two free repairs, counted with the autofix stream's repairs of
       // the same version. One booking under the marker's lock answers free
@@ -388,17 +401,23 @@ async function handlePOST(req: Request, ctx: { params: Promise<{ chatId: string 
               versionId: internalVersionId,
               chatId,
               claimKey,
-              acceptPaid: acceptPaidRepair === true,
+              acceptPaid: acceptPaidRepair === true && !versionCap.capped,
             })
           : null;
-      // Past the free ones without the caller's yes: refused before any work.
-      if (booked === "cap_reached") return streamInterruptionRepairCapResponse();
+      // Past the free ones without the caller's yes: refused before any
+      // work, with the cap's answer when no paid repair could run either.
+      if (booked === "cap_reached") {
+        return versionCap.capped
+          ? qualityGateVersionRepairCapResponse(versionCap)
+          : streamInterruptionRepairCapResponse();
+      }
       const repairBooking = booked === "free" || booked === "paid" ? booked : null;
-      if (repairBooking && claimKey) bookedRepair = { claimKey, paid: repairBooking === "paid" };
-      if (repairBooking === "paid") repairCapNotice = STREAM_INTERRUPTION_REPAIR_CAP_SV;
       // A booking that found no waiver under the marker's lock (the marker
       // changed after the policy read) leaves the repair an ordinary paid one.
       const freeRepair = repairBooking === null ? markerIsFree && booked !== "not_waived" : repairBooking === "free";
+      if (versionCap.capped && !freeRepair) return qualityGateVersionRepairCapResponse(versionCap);
+      if (repairBooking && claimKey) bookedRepair = { claimKey, paid: repairBooking === "paid" };
+      if (repairBooking === "paid") repairCapNotice = STREAM_INTERRUPTION_REPAIR_CAP_SV;
       if (!billingMarker || !freeRepair) {
         const creditCheck = await prepareCredits(
           req,

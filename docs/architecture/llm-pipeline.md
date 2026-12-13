@@ -676,9 +676,9 @@ i reparationsrutten och en autofix som klienten eller Alina startat utan det
 godkännandet räknas aldrig, hur de än fälls, men kostar fortfarande 0
 (samordnarens beslut på fynd F1 i #2231, inte ägarens ord: punkt B talar om
 byggbeställningar och punkt C om en uttryckligen godkänd betald reparation).
-Varje sådan godkänd reparation räknas för sig, utan tak per version: var och
-en är en egen order som kunden sagt ja till och som kostat oss en modellkörning
-(agentens val). `our_fault` räknas aldrig, och en admins öppning släpper de
+Varje sådan godkänd reparation räknas för sig i spärren: var och en är en
+egen order som kunden sagt ja till och som kostat oss en modellkörning
+(agentens val); versionens eget tak nedan nekar en fjärde. `our_fault` räknas aldrig, och en admins öppning släpper de
 räknade (`qualityGateRepairStopsReleasedAt`). En ofullbordad avräkning tas av
 ikappkörningen. En autofix som kunden själv avbröt får inget utslag vid
 finalize (en återställd version prövas inte där) och debiteras som förut.
@@ -688,9 +688,34 @@ namnger den inte. En återupptagen efterkontrollkedja kör under en ny nyckel,
 och vakthunden, `/quality-gate` och deployreparationen namnger ingen begäran,
 så en betald reparation som fälls där debiteras ändå (skattning 5–10 % av
 fällda betalda reparationer). Att rätta det kräver en öppen reparationsnyckel
-på markören med egen livscykel. `SM-200`: en vanlig reparation eller autofix
-av en version med stängd beställning som fälls kostar 0 och räknas aldrig, så
-bara genomströmningsskydden begränsar hur ofta den kan köras om.
+på markören med egen livscykel.
+
+**Tak per version (`SM-200`, F07 steg 3).** Samordnarens beslut 2026-12-13
+under ägarens policy B («interna kostnads-/omförsöksskydd behålls»), inte
+ägarens ord: när tre reparationer av samma version under ett rullande dygn
+stoppats som `rejected` till kostnad 0 (`qualityGateRepairStops`, oavsett om
+kunden godkänt att betala) nekas nya modellkörande reparationer av just den
+versionen före modellanrop, tills fönstret glidit förbi eller en admin öppnar
+kontot (`QUALITY_GATE_VERSION_REPAIR_CAP` och
+`getQualityGateVersionRepairCap` i
+[generation-billing.ts](../../src/lib/db/services/generation-billing.ts),
+räknat på `price_breakdown`, ingen migrering). Det gäller reparationsruttens
+vanliga och betalda reparation och strömmens autofix, med eller utan kundens
+ja till att betala (`bookWaivedVersionRepair`); taket läses före bokningen, så
+en version under taket bokas aldrig som betald. Taket spärrar inte kontot och
+räknas inte i kontots tak på tre. `our_fault` räknas inte. De två gemensamma
+gratis reparationerna nekas aldrig, men när de är förbrukade undantar de inte
+från taket. Kunden kan fortfarande ändra själv och bygga en ny version. Svaret
+är 403 i spärrens form med `code: "quality_gate_version_repair_cap"`,
+`limitReached`, `reopensAt` och texten «Den här versionen har reparerats tre
+gånger det senaste dygnet utan att klara den tekniska kvalitetskontrollen.
+Reparationerna kostade inga credits. Nya reparationer av versionen kan startas
+igen {tid}; du kan ändra själv, bygga en ny version eller kontakta oss.»
+(`qualityGateVersionRepairCapResponse` i
+[quality-gate-build-block.ts](../../src/lib/credits/quality-gate-build-block.ts)).
+Taket läses utan lås: en reparation som fortfarande kör har inget utslag ännu,
+så samtidiga reparationer av samma version kan gå en bit över taket. Kan taket
+inte läsas nekas reparationen med 503, som när bokningen inte kan skrivas.
 
 **Autofix som vårt fel bröt (`SM-180`, F07 steg 2).** Bryter leverantören,
 vår databas eller vårt nätverk en autofix på plats av en version som redan har
@@ -759,7 +784,10 @@ glidit förbi (`reopensAt`) eller när en admin öppnar den: POST
 `/api/admin/generation-billing` med
 `{ "action": "reopen_quality_gate_block", "userId": "…" }` skriver
 `qualityGateBlockReleasedAt` och `qualityGateBlockReleasedBy` på de räknade
-markörerna och loggar. Kan spärren inte läsas släpps bygget in (agentens val).
+markörerna och loggar. Samma öppning skriver `qualityGateRepairStopsReleasedAt`
+på varje markör med fällda reparationer i fönstret och lyfter därmed också
+versionernas tak (`SM-200`); `released` räknar bara spärrens stopp. Kan
+spärren inte läsas släpps bygget in (agentens val).
 
 **Utanför stoppet.** Bara ett vanligt kontos markör med en öppen beställning
 får ett utslag. Kampanjens markörer (snabbstarten och den klassiska

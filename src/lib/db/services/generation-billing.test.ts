@@ -16,7 +16,10 @@ const {
   QUALITY_GATE_BUILD_BLOCK_REJECTIONS,
   QUALITY_GATE_BUILD_BLOCK_WINDOW_MS,
   QUALITY_GATE_REJECTED_UNBILLED_STATUS,
+  QUALITY_GATE_VERSION_REPAIR_CAP,
+  QUALITY_GATE_VERSION_REPAIR_CAP_CODE,
   qualityGateBuildBlockMessage,
+  qualityGateVersionRepairCapMessage,
   readQualityGateStop,
   readStreamInterruptionRepairs,
   readStreamInterruptionWaived,
@@ -777,6 +780,24 @@ describe("quality-gate build block (D04, point B)", () => {
     const text = qualityGateBuildBlockMessage(new Date("2026-12-13T09:30:00Z"));
     expect(text).toMatch(/betalda reparationer är pausade/);
     expect(text).not.toMatch(/kan fortfarande repareras/);
+  });
+});
+
+// SM-200: the coordinator's decision 2026-12-13 under policy B.
+describe("the repair cap per version (SM-200)", () => {
+  it("stops after three rejected repairs of one version in the block's rolling day", () => {
+    expect(QUALITY_GATE_VERSION_REPAIR_CAP).toBe(3);
+    expect(QUALITY_GATE_VERSION_REPAIR_CAP_CODE).toBe("quality_gate_version_repair_cap");
+  });
+
+  it("explains in short Swedish why, that the repairs cost nothing, when it lifts and what still works", () => {
+    const text = qualityGateVersionRepairCapMessage(new Date("2026-12-13T09:30:00Z"));
+    expect(text).toBe(
+      "Den här versionen har reparerats tre gånger det senaste dygnet utan att klara den tekniska kvalitetskontrollen. " +
+        "Reparationerna kostade inga credits. Nya reparationer av versionen kan startas igen 2026-12-13 10:30; " +
+        "du kan ändra själv, bygga en ny version eller kontakta oss.",
+    );
+    expect(text).not.toMatch(/waiver|marker|verdict|gate/i);
   });
 });
 

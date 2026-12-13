@@ -28,6 +28,8 @@ const releaseStreamInterruptionRepair = vi.hoisted(() => vi.fn());
 const settleFailedOrder = vi.hoisted(() => vi.fn());
 /** The account's quality-gate build block, read by the real refusal (F07 step 2). */
 const getQualityGateBuildBlock = vi.hoisted(() => vi.fn());
+/** SM-200: the version's repair cap, read before the booking. */
+const getQualityGateVersionRepairCap = vi.hoisted(() => vi.fn());
 /** F07 step 2 (R2): the paid request a route verdict names, so a closed order can stop it on its own. */
 const PAID_REQUEST = { claimKey: expect.any(String), ordinaryPaid: true };
 const prepareCredits = vi.hoisted(() => vi.fn());
@@ -76,6 +78,7 @@ vi.mock("@/lib/db/services/generation-billing", async (importOriginal) => {
     releaseStreamInterruptionRepair,
     settleFailedOrder,
     getQualityGateBuildBlock,
+    getQualityGateVersionRepairCap,
   };
 });
 vi.mock("@/lib/credits/server", () => ({ prepareCredits }));
@@ -158,6 +161,7 @@ vi.mock("@/lib/gen/verify/server-verify", () => ({ triggerServerVerification }))
 import { type CreditAction, getCreditStartRequirement } from "@/lib/credits/pricing";
 import {
   qualityGateBuildBlockMessage,
+  qualityGateVersionRepairCapMessage,
   STREAM_INTERRUPTION_REPAIR_CAP_SV,
   STREAM_INTERRUPTION_REPAIR_OFFER_SV,
 } from "@/lib/db/services/generation-billing";
@@ -198,6 +202,7 @@ beforeEach(() => {
   releaseStreamInterruptionRepair.mockReset().mockResolvedValue(undefined);
   settleFailedOrder.mockReset().mockResolvedValue(undefined);
   getQualityGateBuildBlock.mockReset().mockResolvedValue({ blocked: false });
+  getQualityGateVersionRepairCap.mockReset().mockResolvedValue({ capped: false });
   prepareCredits.mockReset().mockResolvedValue({
     ok: true,
     user: { id: "user-1" },
@@ -983,6 +988,92 @@ describe("POST repair — lease before snapshot (Codex P2)", () => {
       expect((await post({ acceptPaidRepair: true })).status).toBe(404);
       expect(getQualityGateBuildBlock).toHaveBeenCalledExactlyOnceWith("user-1");
       expect(acquireVersionLease).toHaveBeenCalledOnce();
+    });
+  });
+
+  // SM-200 (the coordinator's decision 2026-12-13 under policy B): past three
+  // repairs of the version stopped at cost 0 in 24 hours, a repair that is not
+  // one of its free ones is refused before any model call. The account is not
+  // blocked, and the free repairs are the customer's right.
+  describe("while the version's repair cap holds", () => {
+    const reopensAt = new Date("2026-12-14T08:30:00.000Z");
+    const post = (body: Record<string, unknown> = {}) =>
+      POST(req({ versionId: "ver-1", repairContext: {}, ...body }), { params: Promise.resolve({ chatId: "chat-1" }) });
+    const expectCapRefusal = async (res: Response) => {
+      expect(res.status).toBe(403);
+      expect(await res.json()).toEqual({
+        success: false,
+        error: qualityGateVersionRepairCapMessage(reopensAt),
+        code: "quality_gate_version_repair_cap",
+        limitReached: true,
+        reopensAt: reopensAt.toISOString(),
+      });
+      expect(prepareCredits).not.toHaveBeenCalled();
+      expect(appendGenerationBillingClaimKey).not.toHaveBeenCalled();
+      expect(acquireVersionLease).not.toHaveBeenCalled();
+      expect(runRepairLoop).not.toHaveBeenCalled();
+      expect(getQualityGateBuildBlock).not.toHaveBeenCalled();
+    };
+
+    beforeEach(() => {
+      getQualityGateVersionRepairCap.mockResolvedValue({ capped: true, rejections: 3, reopensAt });
+      getVersionFilesSnapshot.mockResolvedValue({ files: [], filesJson: "[]" });
+    });
+
+    it("refuses an ordinary paid repair before the credit gate and any model call", async () => {
+      await expectCapRefusal(await post());
+      expect(getQualityGateVersionRepairCap).toHaveBeenCalledExactlyOnceWith("ver-1");
+    });
+
+    it("never books a paid repair on a waived version, even with the customer's yes, and answers with the cap", async () => {
+      getGenerationBillingMarkerPolicy.mockResolvedValue(WAIVED_MARKER);
+      bookStreamInterruptionRepair.mockResolvedValueOnce("cap_reached");
+
+      await expectCapRefusal(await post({ acceptPaidRepair: true }));
+      expect(bookStreamInterruptionRepair).toHaveBeenCalledExactlyOnceWith({
+        versionId: "ver-1", chatId: "chat-1", claimKey: expect.any(String), acceptPaid: false,
+      });
+      expect(releaseStreamInterruptionRepair).not.toHaveBeenCalled();
+    });
+
+    it("refuses a request the version had already booked as paid", async () => {
+      getGenerationBillingMarkerPolicy.mockResolvedValue(WAIVED_MARKER);
+      bookStreamInterruptionRepair.mockResolvedValueOnce("paid");
+      await expectCapRefusal(await post({ acceptPaidRepair: true }));
+    });
+
+    it("lets one of the free repairs of a waived version run", async () => {
+      getGenerationBillingMarkerPolicy.mockResolvedValue(WAIVED_MARKER);
+      bookStreamInterruptionRepair.mockResolvedValueOnce("free");
+      expect((await post()).status).toBe(404);
+      expect(acquireVersionLease).toHaveBeenCalledOnce();
+    });
+
+    it("passes the customer's yes on when the version is not capped", async () => {
+      getQualityGateVersionRepairCap.mockResolvedValue({ capped: false });
+      getGenerationBillingMarkerPolicy.mockResolvedValue(WAIVED_MARKER);
+      bookStreamInterruptionRepair.mockResolvedValueOnce("paid");
+      expect((await post({ acceptPaidRepair: true })).status).toBe(404);
+      expect(bookStreamInterruptionRepair).toHaveBeenCalledWith(expect.objectContaining({ acceptPaid: true }));
+      expect(prepareCredits).toHaveBeenCalledOnce();
+    });
+
+    it("never reads it for a version without a marker: it has no stops", async () => {
+      getGenerationBillingMarkerPolicy.mockResolvedValue(null);
+      expect((await post()).status).toBe(404);
+      expect(getQualityGateVersionRepairCap).not.toHaveBeenCalled();
+      expect(establishGenerationBilling).toHaveBeenCalledOnce();
+    });
+
+    it("refuses untracked work when the cap cannot be read", async () => {
+      getQualityGateVersionRepairCap.mockRejectedValue(new Error("db blink"));
+      const errors = vi.spyOn(console, "error").mockImplementation(() => undefined);
+      const res = await post();
+      errors.mockRestore();
+      expect(res.status).toBe(503);
+      expect(await res.json()).toMatchObject({ code: "billing_preflight_unavailable" });
+      expect(prepareCredits).not.toHaveBeenCalled();
+      expect(acquireVersionLease).not.toHaveBeenCalled();
     });
   });
 });

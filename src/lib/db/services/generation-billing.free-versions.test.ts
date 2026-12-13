@@ -2446,6 +2446,156 @@ describe("D04: en version som kvalitetsgrinden slutligt stoppar", () => {
       expect(refunds()).toEqual([expect.objectContaining({ amount: EXPECTED_CHARGE })]);
       expect(user()).toMatchObject({ diamonds: 100 });
     });
+
+    // SM-200 (the coordinator's decision 2026-12-13 under policy B, «interna
+    // kostnads-/omförsöksskydd behålls»; not the owner's words): an internal
+    // cap per version. Here the stream's booking (`bookWaivedVersionRepair`)
+    // runs against the real cap, booking, note and stop functions.
+    describe("SM-200: ett internt tak per version", () => {
+      const autofixBooking = (versionId: string, claimKey: string, acceptPaid = false) =>
+        waivedRepair.bookWaivedVersionRepair({ chatId: CHAT, versionId, claimKey, acceptPaid });
+      /** A delivered version: its order is closed, so a repair of it is its own order (R2). */
+      const approvedVersion = async (versionId: string) => {
+        seedOrder(versionId, { free_generation_eligible: false, claim_keys: ["base", "r1", "r2"], price_breakdown: { qualityGateOrder: "approved" } });
+        await settle(versionId);
+      };
+      /** The stream's ordinary autofix of the version, its usage, and the gate's final verdict on it. */
+      const failedAutofix = async (versionId: string, claimKey: string, verdict: "rejected" | "our_fault" = "rejected") => {
+        await expect(autofixBooking(versionId, claimKey)).resolves.toEqual({ kind: "none", openOrder: false });
+        repairUsage(versionId, claimKey);
+        await settle(versionId);
+        gateRow(versionId, "failed");
+        await repairFailed(versionId, claimKey, { verdict });
+      };
+      const expectCapRefusal = async (booking: Awaited<ReturnType<typeof autofixBooking>>, reopensAt: Date) => {
+        expect(booking.kind).toBe("refused");
+        const response = (booking as { response: Response }).response;
+        expect(response.status).toBe(403);
+        expect(await response.json()).toEqual({
+          success: false,
+          error: billing.qualityGateVersionRepairCapMessage(reopensAt),
+          code: billing.QUALITY_GATE_VERSION_REPAIR_CAP_CODE,
+          limitReached: true,
+          reopensAt: reopensAt.toISOString(),
+        });
+      };
+      const capOf = async (versionId: string, now?: Date) => billing.getQualityGateVersionRepairCap(versionId, now);
+      const stopAt = (claimKey: string, hours: number, verdict: "rejected" | "our_fault" = "rejected") =>
+        ({ claimKey, verdict, stoppedAt: hoursAgo(hours).toISOString() });
+
+      it("nekar den fjärde autofixen i strömmen före allt arbete efter tre fällda, utan att spärra kontot eller röra en annan version", async () => {
+        seedUser({ diamonds: 100, free_generation_available: false });
+        await approvedVersion("a");
+        await failedAutofix("a", "fix1");
+        await failedAutofix("a", "fix2");
+        expect(await capOf("a")).toEqual({ capped: false });
+        await failedAutofix("a", "fix3");
+
+        const firstStop = billing.readQualityGateRepairStops(breakdown("a"))[0]!;
+        const cap = await capOf("a");
+        expect(cap).toEqual({
+          capped: true,
+          rejections: 3,
+          reopensAt: new Date(Date.parse(firstStop.stoppedAt) + billing.QUALITY_GATE_BUILD_BLOCK_WINDOW_MS),
+        });
+        await expectCapRefusal(await autofixBooking("a", "fix4"), (cap as { reopensAt: Date }).reopensAt);
+        // Refused before any work: the request was never noted, so nothing of it can be charged.
+        expect(billing.readQualityGateRepairRequests(breakdown("a"))).toEqual(["fix1", "fix2", "fix3"]);
+        // Each stopped repair cost 0, the account is not blocked, and another version runs as before.
+        expect(user()).toMatchObject({ diamonds: 100 - EXPECTED_CHARGE });
+        expect(await billing.getQualityGateBuildBlock(USER)).toEqual({ blocked: false });
+        await approvedVersion("b");
+        await expect(autofixBooking("b", "fixb")).resolves.toEqual({ kind: "none", openOrder: false });
+        expect(await capOf("b")).toEqual({ capped: false });
+      });
+
+      it("räknar reparationsruttens vanliga betalda reparationer med strömmens autofixar", async () => {
+        seedUser({ diamonds: 100, free_generation_available: false });
+        await approvedVersion("a");
+        for (const key of ["r1", "r2"]) {
+          repairUsage("a", key);
+          await settle("a");
+          gateRow("a", "failed");
+          await repairFailed("a", key, { ordinaryPaid: true });
+        }
+        expect(await capOf("a")).toEqual({ capped: false });
+        await failedAutofix("a", "fix1");
+        expect(await capOf("a")).toMatchObject({ capped: true, rejections: 3 });
+        expect(await billing.getQualityGateBuildBlock(USER)).toEqual({ blocked: false });
+      });
+
+      it("bokar aldrig en uttryckligen betald reparation på en version med tre fällda, men låter en gratis reparation gå", async () => {
+        seedUser({ diamonds: 100, free_generation_available: false });
+        // Our fault stopped the order: it gives the two free repairs and never counts.
+        await stopped("v", "our_fault");
+        await book("v", "f1");
+        await book("v", "f2");
+        for (const key of ["p1", "p2", "p3"]) {
+          const booking = await autofixBooking("v", key, true);
+          expect(booking).toMatchObject({ kind: "booked", repair: { paid: true } });
+          repairUsage("v", key);
+          await settle("v");
+          await repairFailed("v", key);
+        }
+        const cap = await capOf("v");
+        expect(cap).toMatchObject({ capped: true, rejections: 3 });
+
+        await expectCapRefusal(await autofixBooking("v", "p4", true), (cap as { reopensAt: Date }).reopensAt);
+        expect(billing.readStreamInterruptionRepairs(breakdown("v"))).toEqual({ free: ["f1", "f2"], paid: ["p1", "p2", "p3"] });
+        // The block counts the three the customer accepted, as before; the cap adds nothing to it.
+        expect(await billing.getQualityGateBuildBlock(USER)).toMatchObject({ blocked: true, rejections: 3 });
+        // A free repair is the customer's right: one given back can be booked again.
+        await billing.releaseStreamInterruptionRepair({ versionId: "v", claimKey: "f1" });
+        await expect(autofixBooking("v", "f3")).resolves.toMatchObject({ kind: "booked", repair: { paid: false } });
+      });
+
+      it("räknar aldrig vårt eget fel", async () => {
+        seedUser({ diamonds: 100, free_generation_available: false });
+        seedOrder("a", { price_breakdown: { qualityGateOrder: "approved", qualityGateRepairStops: [
+          stopAt("o1", 6, "our_fault"), stopAt("o2", 5, "our_fault"), stopAt("o3", 4, "our_fault"),
+          stopAt("x1", 3), stopAt("x2", 2),
+        ] } });
+        expect(await capOf("a")).toEqual({ capped: false });
+      });
+
+      it("släpper när fönstret passerat, räknat från den äldsta av de tre senaste", async () => {
+        seedUser({ diamonds: 100, free_generation_available: false });
+        seedOrder("a", { price_breakdown: { qualityGateOrder: "approved", qualityGateRepairStops: [
+          stopAt("x0", 25), stopAt("x1", 20), stopAt("x2", 10), stopAt("x3", 5), stopAt("x4", 1),
+        ] } });
+        const now = new Date();
+        const cap = await capOf("a", now);
+        const reopensAt = new Date(Date.parse(stopAt("x2", 10).stoppedAt) + billing.QUALITY_GATE_BUILD_BLOCK_WINDOW_MS);
+        expect(cap).toMatchObject({ capped: true, rejections: 4 });
+        expect(Math.abs((cap as { reopensAt: Date }).reopensAt.getTime() - reopensAt.getTime())).toBeLessThan(1_000);
+        const lifts = (cap as { reopensAt: Date }).reopensAt.getTime();
+        expect(await capOf("a", new Date(lifts - 1))).toMatchObject({ capped: true, rejections: 3 });
+        expect(await capOf("a", new Date(lifts + 1))).toEqual({ capped: false });
+      });
+
+      it("släpps av admins återöppning av kontot, och nya fällda räknas igen", async () => {
+        seedUser({ diamonds: 100, free_generation_available: false });
+        await approvedVersion("a");
+        for (const key of ["fix1", "fix2", "fix3"]) await failedAutofix("a", key);
+        expect(await capOf("a")).toMatchObject({ capped: true });
+
+        // None of them counts toward the block, so the block releases none.
+        expect(await billing.reopenQualityGateBuildBlock({ userId: USER, actorId: "admin-1" })).toEqual({ released: 0 });
+        expect(breakdown("a")).toMatchObject({ qualityGateRepairStopsReleasedAt: expect.any(String) });
+        expect(await capOf("a")).toEqual({ capped: false });
+
+        await new Promise((resolve) => setTimeout(resolve, 2));
+        for (const key of ["fix4", "fix5", "fix6"]) await failedAutofix("a", key);
+        expect(await capOf("a")).toMatchObject({ capped: true, rejections: 3 });
+      });
+
+      it("läser inget tak för en version utan markör eller utan stopp", async () => {
+        seedUser({ diamonds: 100 });
+        expect(await capOf("missing")).toEqual({ capped: false });
+        seedOrder("o");
+        expect(await capOf("o")).toEqual({ capped: false });
+      });
+    });
   });
 
   // R3: the catch-up's «never throws» covers its own read too.
