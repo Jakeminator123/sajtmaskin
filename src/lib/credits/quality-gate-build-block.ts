@@ -2,8 +2,11 @@ import { dbConfigured } from "@/lib/db/client";
 import {
   getQualityGateBuildBlock,
   QUALITY_GATE_BUILD_BLOCK_CODE,
+  QUALITY_GATE_VERSION_REPAIR_CAP_CODE,
   qualityGateBuildBlockMessage,
+  qualityGateVersionRepairCapMessage,
   type QualityGateBuildBlock,
+  type QualityGateVersionRepairCap,
 } from "@/lib/db/services/generation-billing";
 
 /**
@@ -27,6 +30,27 @@ export function qualityGateBuildBlockResponse(
       code: QUALITY_GATE_BUILD_BLOCK_CODE,
       limitReached: true,
       reopensAt: block.reopensAt.toISOString(),
+    },
+    { status: 403 },
+  );
+}
+
+/**
+ * SM-200: the refusal of a repair of a version whose repair cap holds, in the
+ * build block's shape (403, `limitReached`, the text in `error`), so the
+ * builder shows the server's words and never retries it. Nothing has run and
+ * nothing is charged; the account is not blocked.
+ */
+export function qualityGateVersionRepairCapResponse(
+  cap: Extract<QualityGateVersionRepairCap, { capped: true }>,
+): Response {
+  return Response.json(
+    {
+      success: false,
+      error: qualityGateVersionRepairCapMessage(cap.reopensAt),
+      code: QUALITY_GATE_VERSION_REPAIR_CAP_CODE,
+      limitReached: true,
+      reopensAt: cap.reopensAt.toISOString(),
     },
     { status: 403 },
   );

@@ -367,11 +367,7 @@ export const QUALITY_GATE_BUILD_BLOCK_CODE = "quality_gate_build_block";
  * it says that new builds and paid repairs wait until then.
  */
 export function qualityGateBuildBlockMessage(reopensAt: Date, options: { freeRepairsLeft?: boolean } = {}): string {
-  const time = new Intl.DateTimeFormat("sv-SE", {
-    dateStyle: "short",
-    timeStyle: "short",
-    timeZone: "Europe/Stockholm",
-  }).format(reopensAt);
+  const time = formatQualityGateReopenTime(reopensAt);
   const intro =
     "Tre av dina beställningar har stoppats av den tekniska kvalitetskontrollen det senaste dygnet. " +
     "De kostade inga credits. ";
@@ -380,6 +376,45 @@ export function qualityGateBuildBlockMessage(reopensAt: Date, options: { freeRep
         `Nya byggen kan startas igen ${time}; kontakta oss om du behöver bygga tidigare. ` +
         "Stoppade versioner som har kostnadsfria reparationer kvar kan fortfarande repareras."
     : intro + `Nya byggen och betalda reparationer är pausade till ${time}; kontakta oss om du behöver bygga tidigare.`;
+}
+
+function formatQualityGateReopenTime(reopensAt: Date): string {
+  return new Intl.DateTimeFormat("sv-SE", {
+    dateStyle: "short",
+    timeStyle: "short",
+    timeZone: "Europe/Stockholm",
+  }).format(reopensAt);
+}
+
+/**
+ * SM-200, F07 step 3 (the coordinator's decision 2026-12-13 under the owner's
+ * policy B, «interna kostnads-/omförsöksskydd behålls»; not the owner's
+ * words): an internal cap per version. Once this many repairs of one version
+ * were stopped as `rejected` at cost 0 ({@link QualityGateRepairStop}) within
+ * {@link QUALITY_GATE_BUILD_BLOCK_WINDOW_MS}, a new model-running repair of
+ * that version is refused before any model call: the repair route's ordinary
+ * and paid repair and the stream's autofix, with or without the customer's
+ * yes to pay. It never locks the account and never counts toward the
+ * account's build block; `our_fault` never counts (our fault must not use up
+ * the customer's rights). The two shared free repairs of a waived version
+ * are never refused, and once used they are no exemption from it. The
+ * customer can still change the site and start a new build. The cap lifts
+ * when the window passes or an admin reopens the account
+ * ({@link reopenQualityGateBuildBlock}).
+ */
+export const QUALITY_GATE_VERSION_REPAIR_CAP = 3;
+
+/** `code` of the refusal a repair of a capped version gets. */
+export const QUALITY_GATE_VERSION_REPAIR_CAP_CODE = "quality_gate_version_repair_cap";
+
+/** The customer's explanation of the per-version repair cap, with the time it lifts. */
+export function qualityGateVersionRepairCapMessage(reopensAt: Date): string {
+  return (
+    "Den här versionen har reparerats tre gånger det senaste dygnet utan att klara den tekniska kvalitetskontrollen. " +
+    "Reparationerna kostade inga credits. " +
+    `Nya reparationer av versionen kan startas igen ${formatQualityGateReopenTime(reopensAt)}; ` +
+    "du kan ändra själv eller kontakta oss."
+  );
 }
 
 function readPriceBreakdownRecord(priceBreakdown: unknown): Record<string, unknown> | null {
@@ -1072,11 +1107,62 @@ function markersWithRepairStops(userId: string) {
  * (the coordinator's reading of points B and C, fynd F1 on #2231).
  */
 function countedRepairStopTimes(priceBreakdown: unknown, since: string): string[] {
+  return rejectedRepairStopTimes(priceBreakdown, since, { acceptedPaidOnly: true });
+}
+
+/**
+ * The repair requests on one marker stopped as `rejected` after `since` and
+ * after the marker's last reopening by an admin, by when they were stopped.
+ * The build block counts only those the customer explicitly accepted to pay
+ * (`acceptedPaidOnly`); the per-version repair cap counts them all (SM-200).
+ */
+function rejectedRepairStopTimes(
+  priceBreakdown: unknown,
+  since: string,
+  options: { acceptedPaidOnly: boolean },
+): string[] {
   const releasedAt = readPriceBreakdownRecord(priceBreakdown)?.[QUALITY_GATE_REPAIR_STOPS_RELEASED_AT_FIELD];
   return readQualityGateRepairStops(priceBreakdown)
-    .filter((stop) => stop.acceptedPaid === true && stop.verdict === "rejected" && stop.stoppedAt > since &&
+    .filter((stop) => (!options.acceptedPaidOnly || stop.acceptedPaid === true) &&
+      stop.verdict === "rejected" && stop.stoppedAt > since &&
       (typeof releasedAt !== "string" || stop.stoppedAt > releasedAt))
     .map((stop) => stop.stoppedAt);
+}
+
+export type QualityGateVersionRepairCap =
+  | { capped: false }
+  | { capped: true; rejections: number; reopensAt: Date };
+
+/**
+ * SM-200: whether the version's repair cap holds
+ * ({@link QUALITY_GATE_VERSION_REPAIR_CAP}), counted from the repair stops on
+ * its marker (`price_breakdown`, no migration). Read without a lock, before
+ * any model call: a repair still running has no verdict yet, so no lock could
+ * count it, and the stop it may get is written under the marker's own lock.
+ * The cap lifts when enough stops leave the window (`reopensAt`) or an admin
+ * reopens the account. No marker, no stops: not capped. A marker of another
+ * chat is never read (fynd V2 on #2232).
+ */
+export async function getQualityGateVersionRepairCap(
+  input: { versionId: string; chatId: string },
+  now = new Date(),
+): Promise<QualityGateVersionRepairCap> {
+  assertDbConfigured();
+  const since = new Date(now.getTime() - QUALITY_GATE_BUILD_BLOCK_WINDOW_MS).toISOString();
+  const rows = await db
+    .select({ chatId: generationBillings.chat_id, priceBreakdown: generationBillings.price_breakdown })
+    .from(generationBillings)
+    .where(eq(generationBillings.version_id, input.versionId))
+    .limit(1);
+  const marker = rows[0]?.chatId === input.chatId ? rows[0] : undefined;
+  const stops = rejectedRepairStopTimes(marker?.priceBreakdown, since, { acceptedPaidOnly: false })
+    .map((stoppedAt) => Date.parse(stoppedAt))
+    .filter((time) => Number.isFinite(time))
+    .sort((a, b) => a - b);
+  if (stops.length < QUALITY_GATE_VERSION_REPAIR_CAP) return { capped: false };
+  // The cap lifts once fewer than the limit remain inside the window.
+  const reopensAt = new Date(stops[stops.length - QUALITY_GATE_VERSION_REPAIR_CAP]! + QUALITY_GATE_BUILD_BLOCK_WINDOW_MS);
+  return { capped: true, rejections: stops.length, reopensAt };
 }
 
 export type QualityGateBuildBlock =
@@ -1138,7 +1224,9 @@ export async function getQualityGateBuildBlock(userId: string, now = new Date())
  * reopened (when and by whom, on each marker), so they no longer count. The
  * verdicts and the refunds stay as they are; new stops count again. A marker
  * with stopped repair requests (R2) gets the time of the reopening, and its
- * requests stopped before it no longer count.
+ * requests stopped before it no longer count, neither toward the block nor
+ * toward the version's repair cap (SM-200), which the reopening lifts too.
+ * `released` counts the block's stops only.
  */
 export async function reopenQualityGateBuildBlock(input: {
   userId: string;
@@ -1174,9 +1262,9 @@ export async function reopenQualityGateBuildBlock(input: {
     }
     let released = rows.length;
     for (const row of repairRows) {
-      const counted = countedRepairStopTimes(row.repairStopBreakdown, since).length;
-      if (counted === 0) continue;
-      released += counted;
+      // Every stop the block counts is one the version's cap counts too.
+      if (rejectedRepairStopTimes(row.repairStopBreakdown, since, { acceptedPaidOnly: false }).length === 0) continue;
+      released += countedRepairStopTimes(row.repairStopBreakdown, since).length;
       patch(row.id, row.repairStopBreakdown, { [QUALITY_GATE_REPAIR_STOPS_RELEASED_AT_FIELD]: now.toISOString() });
     }
     for (const [id, priceBreakdown] of patches) {
