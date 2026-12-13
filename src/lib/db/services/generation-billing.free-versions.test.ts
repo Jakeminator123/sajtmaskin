@@ -28,6 +28,13 @@ vi.mock("./kostnadsfri-campaign", () => ({
   settleQuickBuilderCampaignSlot: quickSlot,
   shouldWriteQuickBuilderCampaignMarker: vi.fn(),
 }));
+/** The cap on orders without a version (F07 step 5) has its own tests; here only its place in the admin's transaction. */
+const unbilledReopen = vi.hoisted(() =>
+  vi.fn(async (_input: unknown, _now?: Date, _executor?: unknown) => ({ released: 0 })));
+vi.mock("./unbilled-order-block", async (importOriginal) => ({
+  ...await importOriginal<typeof import("./unbilled-order-block")>(),
+  reopenUnbilledOrderBuildBlock: unbilledReopen,
+}));
 
 const dialect = new PgDialect();
 const state = {
@@ -1695,6 +1702,34 @@ describe("D04: en version som kvalitetsgrinden slutligt stoppar", () => {
       expect(await billing.getQualityGateBuildBlock(USER)).toEqual({ blocked: false });
       await stopped("r6");
       expect(await billing.getQualityGateBuildBlock(USER)).toMatchObject({ blocked: true, rejections: 3 });
+    });
+
+    // Fynd 7 på #2237: adminens enda åtgärd öppnar båda spärrarna i en
+    // transaktion. Faller taket för order utan version (F07 steg 5) öppnas
+    // ingen av dem, och ett nytt försök börjar rent.
+    it("öppnar kvalitetsspärren och taket för order utan version i en och samma transaktion", async () => {
+      seedUser({ diamonds: 100, free_generation_available: false });
+      for (const id of ["r1", "r2", "r3"]) {
+        seedOrder(id);
+        await settle(id);
+        await stopped(id);
+      }
+
+      unbilledReopen.mockRejectedValueOnce(new Error("db blink"));
+      await expect(billing.reopenAccountBuildBlocks({ userId: USER, actorId: "admin_1" })).rejects.toThrow("db blink");
+      expect(await billing.getQualityGateBuildBlock(USER)).toMatchObject({ blocked: true, rejections: 3 });
+      for (const id of ["r1", "r2", "r3"]) expect(breakdown(id)).not.toHaveProperty("qualityGateBlockReleasedAt");
+
+      unbilledReopen.mockResolvedValueOnce({ released: 2 });
+      expect(await billing.reopenAccountBuildBlocks({ userId: USER, actorId: "admin_1" }))
+        .toEqual({ released: 3, unbilledOrdersReleased: 2 });
+      expect(await billing.getQualityGateBuildBlock(USER)).toEqual({ blocked: false });
+      // The cap's rows are written in the same transaction, at the same time.
+      const [input, at, executor] = unbilledReopen.mock.calls.at(-1)!;
+      expect(input).toEqual({ userId: USER, actorId: "admin_1" });
+      expect(at).toEqual(new Date(String(breakdown("r1").qualityGateBlockReleasedAt)));
+      expect(executor).toBeDefined();
+      expect(executor).not.toBe(fake.db);
     });
   });
 

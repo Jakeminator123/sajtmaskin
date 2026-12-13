@@ -50,6 +50,7 @@ import {
   QUALITY_GATE_RECOVERED_AT_FIELD,
   readQualityGateOrder,
 } from "./quality-gate-order";
+import { reopenUnbilledOrderBuildBlock } from "./unbilled-order-block";
 import { isTestUser } from "./users";
 import { assertDbConfigured } from "./shared";
 
@@ -1237,47 +1238,72 @@ export async function reopenQualityGateBuildBlock(input: {
 }): Promise<{ released: number }> {
   assertDbConfigured();
   const now = new Date();
-  const since = new Date(now.getTime() - QUALITY_GATE_BUILD_BLOCK_WINDOW_MS).toISOString();
+  return db.transaction((tx) => releaseQualityGateStops(tx, input, now));
+}
+
+/**
+ * The admin's one action (POST `/api/admin/generation-billing`): the
+ * quality-gate block and the cap on orders that ended without a version
+ * (F07 step 5) reopen in one transaction, so a failure leaves both as they
+ * were and a retry starts clean (fynd 7 on #2237).
+ */
+export async function reopenAccountBuildBlocks(input: {
+  userId: string;
+  actorId: string;
+}): Promise<{ released: number; unbilledOrdersReleased: number }> {
+  assertDbConfigured();
+  const now = new Date();
   return db.transaction(async (tx) => {
-    const rows = await tx
-      .select({
-        id: generationBillings.id,
-        priceBreakdown: generationBillings.price_breakdown,
-        stoppedAt: priceBreakdownText(QUALITY_GATE_STOPPED_AT_FIELD),
-      })
-      .from(generationBillings)
-      .where(countedQualityGateStops(input.userId, since))
-      .for("update");
-    const repairRows = await tx
-      .select({ id: generationBillings.id, repairStopBreakdown: generationBillings.price_breakdown })
-      .from(generationBillings)
-      .where(markersWithRepairStops(input.userId))
-      .for("update");
-    // One write per marker: one with both kinds of stops gets both keys.
-    const patches = new Map<string, Record<string, unknown>>();
-    const patch = (id: string, priceBreakdown: unknown, fields: Record<string, unknown>) =>
-      patches.set(id, { ...(patches.get(id) ?? readPriceBreakdownRecord(priceBreakdown)), ...fields });
-    for (const row of rows) {
-      patch(row.id, row.priceBreakdown, {
-        [QUALITY_GATE_BLOCK_RELEASED_AT_FIELD]: now.toISOString(),
-        [QUALITY_GATE_BLOCK_RELEASED_BY_FIELD]: input.actorId,
-      });
-    }
-    let released = rows.length;
-    for (const row of repairRows) {
-      // Every stop the block counts is one the version's cap counts too.
-      if (rejectedRepairStopTimes(row.repairStopBreakdown, since, { acceptedPaidOnly: false }).length === 0) continue;
-      released += countedRepairStopTimes(row.repairStopBreakdown, since).length;
-      patch(row.id, row.repairStopBreakdown, { [QUALITY_GATE_REPAIR_STOPS_RELEASED_AT_FIELD]: now.toISOString() });
-    }
-    for (const [id, priceBreakdown] of patches) {
-      await tx
-        .update(generationBillings)
-        .set({ price_breakdown: priceBreakdown, updated_at: now })
-        .where(eq(generationBillings.id, id));
-    }
-    return { released };
+    const qualityGate = await releaseQualityGateStops(tx, input, now);
+    const unbilledOrders = await reopenUnbilledOrderBuildBlock(input, now, tx);
+    return { released: qualityGate.released, unbilledOrdersReleased: unbilledOrders.released };
   });
+}
+
+async function releaseQualityGateStops(
+  tx: Parameters<Parameters<typeof db.transaction>[0]>[0],
+  input: { userId: string; actorId: string },
+  now: Date,
+): Promise<{ released: number }> {
+  const since = new Date(now.getTime() - QUALITY_GATE_BUILD_BLOCK_WINDOW_MS).toISOString();
+  const rows = await tx
+    .select({
+      id: generationBillings.id,
+      priceBreakdown: generationBillings.price_breakdown,
+      stoppedAt: priceBreakdownText(QUALITY_GATE_STOPPED_AT_FIELD),
+    })
+    .from(generationBillings)
+    .where(countedQualityGateStops(input.userId, since))
+    .for("update");
+  const repairRows = await tx
+    .select({ id: generationBillings.id, repairStopBreakdown: generationBillings.price_breakdown })
+    .from(generationBillings)
+    .where(markersWithRepairStops(input.userId))
+    .for("update");
+  // One write per marker: one with both kinds of stops gets both keys.
+  const patches = new Map<string, Record<string, unknown>>();
+  const patch = (id: string, priceBreakdown: unknown, fields: Record<string, unknown>) =>
+    patches.set(id, { ...(patches.get(id) ?? readPriceBreakdownRecord(priceBreakdown)), ...fields });
+  for (const row of rows) {
+    patch(row.id, row.priceBreakdown, {
+      [QUALITY_GATE_BLOCK_RELEASED_AT_FIELD]: now.toISOString(),
+      [QUALITY_GATE_BLOCK_RELEASED_BY_FIELD]: input.actorId,
+    });
+  }
+  let released = rows.length;
+  for (const row of repairRows) {
+    // Every stop the block counts is one the version's cap counts too.
+    if (rejectedRepairStopTimes(row.repairStopBreakdown, since, { acceptedPaidOnly: false }).length === 0) continue;
+    released += countedRepairStopTimes(row.repairStopBreakdown, since).length;
+    patch(row.id, row.repairStopBreakdown, { [QUALITY_GATE_REPAIR_STOPS_RELEASED_AT_FIELD]: now.toISOString() });
+  }
+  for (const [id, priceBreakdown] of patches) {
+    await tx
+      .update(generationBillings)
+      .set({ price_breakdown: priceBreakdown, updated_at: now })
+      .where(eq(generationBillings.id, id));
+  }
+  return { released };
 }
 
 type UsageRow = typeof llmUsage.$inferSelect;

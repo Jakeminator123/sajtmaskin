@@ -63,7 +63,7 @@ type CanvasData = {
 const DATA: CanvasData = {
   "meta": {
     "repo": "Jakeminator123/sajtmaskin",
-    "commit": "c79fcc4a9",
+    "commit": "fe5553c8c",
     "commitDate": "2026-12-13",
     "sinceDays": 14
   },
@@ -72,7 +72,7 @@ const DATA: CanvasData = {
     "openP0": 0,
     "openP1": 0,
     "openP2": 4,
-    "openP3": 45,
+    "openP3": 47,
     "blocked": 3,
     "shaky": 4,
     "evalExactHitPct": null
@@ -83,29 +83,29 @@ const DATA: CanvasData = {
       "status": "shaky",
       "statusLabel": "Skakigt",
       "tone": "warning",
-      "openBugs": 6,
+      "openBugs": 7,
       "openByPrio": {
         "P0": 0,
         "P1": 0,
         "P2": 0,
-        "P3": 6,
+        "P3": 7,
         "other": 0
       },
-      "churn": 55,
+      "churn": 54,
       "summary": "Överblick: manifestets buildProfiles + phaseRouting, resolverade fixer/verifier per tier, inläst DEFAULT_MODEL_ID från catalog.ts, fas-readme under logs/llm-segmentts-and-index/rea",
-      "note": "6 oppna backlog-rader (P0:0 P1:0 P2:0 P3:6)"
+      "note": "7 oppna backlog-rader (P0:0 P1:0 P2:0 P3:7)"
     },
     {
       "name": "Codegen core",
       "status": "blocked",
       "statusLabel": "Blockerat",
       "tone": "danger",
-      "openBugs": 8,
+      "openBugs": 9,
       "openByPrio": {
         "P0": 0,
         "P1": 0,
         "P2": 0,
-        "P3": 8,
+        "P3": 9,
         "other": 0
       },
       "churn": 19,
@@ -142,7 +142,7 @@ const DATA: CanvasData = {
         "P3": 2,
         "other": 0
       },
-      "churn": 58,
+      "churn": 57,
       "summary": "Modellregister och LLM-kedja: byggprofiler, prompt assist, brief/defaults, phase-routing för planner/fixer/verifier, repair-passgränser, tokenbudgetar, route-timeouts och placehold",
       "note": "3 oppna backlog-rader (P0:0 P1:0 P2:1 P3:2)"
     },
@@ -176,7 +176,7 @@ const DATA: CanvasData = {
         "P3": 2,
         "other": 0
       },
-      "churn": 34,
+      "churn": 33,
       "summary": "Backoffice-yta för runtime-scaffolds och deras scaffold-variants: tradvy scaffold -> varianter, create scaffold-shell via kloning av befintlig scaffold, CRUD för variant-JSON, bero",
       "note": "2 oppna backlog-rader (P0:0 P1:0 P2:0 P3:2)"
     },
@@ -185,12 +185,12 @@ const DATA: CanvasData = {
       "status": "blocked",
       "statusLabel": "Blockerat",
       "tone": "danger",
-      "openBugs": 43,
+      "openBugs": 44,
       "openByPrio": {
         "P0": 0,
         "P1": 0,
         "P2": 4,
-        "P3": 39,
+        "P3": 40,
         "other": 0
       },
       "churn": 39,
@@ -238,7 +238,7 @@ const DATA: CanvasData = {
       "name": "LLM-faser & runtime-sanning",
       "statusLabel": "Skakigt",
       "tone": "warning",
-      "reason": "6 oppna backlog-rader (P0:0 P1:0 P2:0 P3:6)"
+      "reason": "7 oppna backlog-rader (P0:0 P1:0 P2:0 P3:7)"
     },
     {
       "name": "ai_models",

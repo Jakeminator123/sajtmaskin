@@ -1289,9 +1289,10 @@ export async function handleCreateChatStreamPost(req: Request): Promise<Response
           const effectiveGeneratorThinking = resolvedThinking && generatorThinking.thinking;
           const engineStream = createOwnEnginePipelineAndGenerationStream({
             onGenerationStarted: () => { generationStarted = true; },
-            // F07 step 5: a new build order that ends without a version at cost 0 counts toward the cap.
+            // F07 step 5: a new build order that ends without a version at cost 0
+            // counts toward the cap. Plan mode returned above, so every start here counts.
             onUnbilledWithoutVersion: createUnbilledOrderRecorder(creditCheck, {
-              counts: !metaPlanMode,
+              counts: true,
               chatId: engineChat.id,
               projectId: projectIdForChat,
               buildRequestId: acceptedBuildRequest?.id,

@@ -1200,9 +1200,13 @@ describe("POST /api/engine/chats/[chatId]/stream own-engine follow-up route (mig
     expect(createCommitCreditsOnce).toHaveBeenLastCalledWith(expect.anything(), {
       rejectIfNegativeFixedCommit: false, fixedChargeKey: accepted.id,
     });
+    // F07 step 5 (H07 on #2237): the cap's row carries the accepted order.
+    expect(createUnbilledOrderRecorder.mock.calls.at(-1)?.[1]).toMatchObject({ counts: true, buildRequestId: accepted.id });
 
     await readSseEvents(await send({}));
     expect(createCommitCreditsOnce).toHaveBeenLastCalledWith(expect.anything(), { rejectIfNegativeFixedCommit: false });
+    expect((createUnbilledOrderRecorder.mock.calls.at(-1)?.[1] as { buildRequestId?: string }).buildRequestId)
+      .toBeUndefined();
   });
 
   describe("H24: the build runs to its end when the customer leaves", () => {

@@ -55,6 +55,21 @@ vi.mock("@/lib/observability/llm-usage", async (importOriginal) => ({
   getLlmUsageContext,
 }));
 
+// F07 step 5 (fynd 1 on #2237): the first build's report to the account's cap.
+// The real recorder needs a database; this one says what it was given.
+const unbilledRecorder = vi.hoisted(() => vi.fn(async (_reason: string) => {}));
+const createUnbilledOrderRecorder = vi.hoisted(() =>
+  vi.fn((_creditCheck: unknown, input: { counts: boolean }) => (input.counts ? unbilledRecorder : undefined)));
+vi.mock("@/lib/api/engine/chats/credits-handler", async (importOriginal) => ({
+  ...await importOriginal<typeof import("@/lib/api/engine/chats/credits-handler")>(),
+  createUnbilledOrderRecorder,
+}));
+// The real admission, watched for the build block it is asked to apply.
+vi.mock("@/lib/credits/generation-admission", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/lib/credits/generation-admission")>();
+  return { ...actual, prepareGenerationCredits: vi.fn(actual.prepareGenerationCredits) };
+});
+
 vi.mock("@/lib/db/services/generation-billing", () => ({
   establishGenerationBilling,
   settleGenerationBilling,
@@ -424,6 +439,7 @@ vi.mock("@/lib/gen/stream/shared-own-engine-helpers", () => ({
   looksLikeIncompleteJson: vi.fn(),
 }));
 
+import { prepareGenerationCredits } from "@/lib/credits/generation-admission";
 import { acquireUserGenerationLock, resetChatGenerationLocksForTests } from "@/lib/gen/stream/generation-lock";
 import { GENERATION_STOP_POLL_MS, GenerationStoppedError } from "@/lib/gen/stream/generation-work";
 import { tryGenerateServerAutoBrief } from "@/lib/builder/site-brief-generation";
@@ -1269,6 +1285,8 @@ describe("POST /api/engine/chats/stream own-engine route (migrated from v0)", ()
         campaignRefusalProjectId: "app_proj_1",
       }),
     );
+    // The plan dialog is never held back by the account's build block (K03, #2237).
+    expect(vi.mocked(prepareGenerationCredits).mock.calls.at(-1)?.[4]).toEqual({ qualityGateBuildBlock: false });
   });
 
   it("sends no refusal project to the gate for an ordinary build", async () => {
@@ -1294,6 +1312,50 @@ describe("POST /api/engine/chats/stream own-engine route (migrated from v0)", ()
     expect(options).toMatchObject({ allowFreeGeneration: true, fixedPriceOnly: false });
     expect(options.campaignProjectId).toEqual(expect.any(String));
     expect(options.campaignRefusalProjectId ?? null).toBeNull();
+    // A new build start waits out the account's build block.
+    expect(vi.mocked(prepareGenerationCredits).mock.calls.at(-1)?.[4]).toEqual({ qualityGateBuildBlock: true });
+  });
+
+  // Fynd 1 on #2237: the first build's tie to the account's cap (F07 step 5),
+  // like the follow-up's `countsTowardCap`. An order that ends without a
+  // version at cost 0 reaches the recorder made for this chat and order.
+  it("counts a first build that ends without a version toward the account's cap", async () => {
+    currentUser.mockResolvedValue({ id: "user_1" });
+    try {
+      createGenerationPipeline.mockReturnValueOnce(buildPipelineStream([
+        { event: "content", data: { text: "Jag skulle bygga en sida åt dig." } },
+        { event: "done", data: {} },
+      ]));
+      finalizeOrHandleEmptyGeneration.mockImplementationOnce(async ({ emptyGenerationReason, handleEmptyGeneration }: {
+        emptyGenerationReason: string;
+        handleEmptyGeneration: (reason: string, error: { chatId: string; scaffoldId: string | null }) => Promise<void>;
+      }) => {
+        await handleEmptyGeneration(emptyGenerationReason, { chatId: "engine_chat_1", scaffoldId: null });
+        return null;
+      });
+
+      const response = await POST(new Request("https://example.com/api/engine/chats/stream", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "x-build-request-id": "44444444-4444-4444-8444-444444444444" },
+        body: JSON.stringify({ message: "Bygg en sajt för mitt kafé" }),
+      }));
+      expect(response.status).toBe(200);
+      const done = (await readSseEvents(response)).find((event) => event.event === "done");
+      expect(done?.data).toMatchObject({ chatId: "engine_chat_1", versionId: null, awaitingInput: false });
+
+      const accepted = buildOrders.accept.mock.calls.at(-1)?.[0];
+      expect(accepted?.id).toEqual(expect.any(String));
+      expect(createUnbilledOrderRecorder).toHaveBeenCalledOnce();
+      expect(createUnbilledOrderRecorder.mock.calls[0]?.[1]).toEqual({
+        counts: true,
+        chatId: "engine_chat_1",
+        projectId: "app_proj_1",
+        buildRequestId: accepted?.id,
+      });
+      expect(unbilledRecorder).toHaveBeenCalledExactlyOnceWith((done?.data as { reason?: string }).reason);
+    } finally {
+      currentUser.mockReset().mockResolvedValue(null);
+    }
   });
 
   it("does NOT prewarm a create/init plan-mode request", async () => {

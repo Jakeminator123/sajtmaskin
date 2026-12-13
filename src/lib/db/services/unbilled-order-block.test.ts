@@ -181,6 +181,22 @@ describe("reopenUnbilledOrderBuildBlock", () => {
     expect(where.params.slice(0, 3)).toEqual(["user-1", UNBILLED_ORDER_SOURCE, `${UNBILLED_ORDER_PREFIX}%`]);
     expect(new Date(where.params[3] as string).getTime()).toBe(at(24).getTime());
   });
+
+  it("writes through the admin action's transaction when given one (fynd 7 on #2237)", async () => {
+    const written: Array<Record<string, unknown>> = [];
+    const tx = {
+      update: () => ({
+        set: (values: Record<string, unknown>) => {
+          written.push(values);
+          return { where: () => ({ returning: async () => [{ id: "a" }] }) };
+        },
+      }),
+    };
+    expect(await reopenUnbilledOrderBuildBlock({ userId: "user-1", actorId: "admin-1" }, NOW, tx as never))
+      .toEqual({ released: 1 });
+    expect(written).toHaveLength(1);
+    expect(state.updates).toEqual([]);
+  });
 });
 
 describe("the public handoff API", () => {

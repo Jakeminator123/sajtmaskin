@@ -3,9 +3,10 @@
  * Postgres-backed contract for the account's cap on orders that ended without
  * a version at cost 0 (F07 step 5, `SM-209`; the coordinator's limit: five
  * per account in a rolling 24 hours). Runs `recordUnbilledOrder`,
- * `getUnbilledOrderBuildBlock` and `reopenUnbilledOrderBuildBlock` against a
- * real database, so the primary key, the filters and the single-statement
- * reopening are real, also when writes arrive at the same time.
+ * `getUnbilledOrderBuildBlock`, `reopenUnbilledOrderBuildBlock` and the
+ * admin's `reopenAccountBuildBlocks` against a real database, so the primary
+ * key, the filters and the single-statement reopening are real, also when
+ * writes arrive at the same time.
  *
  * Safety: the test WRITES fixture rows into `prompt_handoffs` and refuses
  * everything but a dev target via `check-db-env-target.mjs`. Footprint: rows
@@ -166,6 +167,16 @@ describe.skipIf(!target.url)("the cap on unbilled orders against real Postgres (
 
     await Promise.all(Array.from({ length: 5 }, (_, index) => record(userId, `after_${index}`)));
     expect(await block.getUnbilledOrderBuildBlock(userId)).toMatchObject({ blocked: true, orders: 5 });
+  });
+
+  it("reopens through the admin's one action, in one transaction with the quality-gate block (fynd 7 on #2237)", async () => {
+    const billing = await import("../../src/lib/db/services/generation-billing");
+    const userId = newUser("admin_action");
+    await Promise.all(Array.from({ length: 5 }, (_, index) => record(userId, `run_${index}`)));
+
+    expect(await billing.reopenAccountBuildBlocks({ userId, actorId: "admin_1" }))
+      .toEqual({ released: 0, unbilledOrdersReleased: 5 });
+    expect(await block.getUnbilledOrderBuildBlock(userId)).toEqual({ blocked: false });
   });
 
   it("never counts another account, another source or a public handoff id", async () => {

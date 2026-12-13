@@ -332,7 +332,11 @@ primärnyckeln räknar en körning en gång. `prompt` är tom, och `payload` är
 `{ chatId, reason, buildRequestId? }`. Taket räknar kontots rader med källan
 och prefixet, `created_at` inom det senaste dygnet och `consumed_at IS NULL`.
 En admin som öppnar spärren sätter `consumed_at` och `payload.releasedAt` och
-`releasedBy` i en sats. Ingen städning eller TTL tar bort tabellens rader:
+`releasedBy` i en sats, i samma transaktion som kvalitetsspärrens öppning
+(`reopenAccountBuildBlocks`). Läsningen går via `idx_prompt_handoffs_user`, som
+finns i `schema.ts` och `add-performance-indexes.mjs` men inte i `db-init.mjs`;
+utan det avgränsar `idx_prompt_handoffs_created_at` läsningen till dygnet.
+Ingen städning eller TTL tar bort tabellens rader:
 ingen kod i `src` raderar ur den och inget schema rör den.
 `scripts/db/wipe-generated-sites.mjs` är en manuell rensning av dev. De
 andra läsarna filtrerar på sin egen källa eller sitt eget id (`build-request.ts`,

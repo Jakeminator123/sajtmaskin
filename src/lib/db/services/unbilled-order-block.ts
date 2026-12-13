@@ -108,7 +108,9 @@ export async function recordUnbilledOrder(input: {
 /**
  * The account's counted rows in the window: this row type only (source and
  * id prefix), not reopened by an admin (`consumed_at`). Read through the
- * table's `user_id` index.
+ * table's `user_id` index (`idx_prompt_handoffs_user`: in `schema.ts` and
+ * `add-performance-indexes.mjs`, not in `db-init.mjs`); without it the
+ * `created_at` index still bounds the read to the window.
  */
 function countedUnbilledOrders(userId: string, since: Date) {
   return and(
@@ -154,18 +156,20 @@ export async function getUnbilledOrderBuildBlock(
 
 /**
  * Manual reopening, with the quality-gate block's reopening (admin, POST
- * `/api/admin/generation-billing`): the account's counted rows get
- * `consumed_at` and who reopened them, so they no longer count. New rows count
- * again. One statement, so a row written meanwhile is either released or
- * counted, never half of each.
+ * `/api/admin/generation-billing`, in that action's one transaction:
+ * `reopenAccountBuildBlocks`): the account's counted rows get `consumed_at`
+ * and who reopened them, so they no longer count. New rows count again. One
+ * statement, so a row written meanwhile is either released or counted, never
+ * half of each.
  */
 export async function reopenUnbilledOrderBuildBlock(
   input: { userId: string; actorId: string },
   now = new Date(),
+  executor: Pick<typeof db, "update"> = db,
 ): Promise<{ released: number }> {
   assertDbConfigured();
   const since = new Date(now.getTime() - UNBILLED_ORDER_BUILD_BLOCK_WINDOW_MS);
-  const released = await db
+  const released = await executor
     .update(promptHandoffs)
     .set({
       consumed_at: now,

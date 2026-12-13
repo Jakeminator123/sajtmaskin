@@ -1804,10 +1804,6 @@ describe("createOwnEngineGenerationStream (golden SSE)", () => {
     });
 
     it.each([
-      ["a: text but no version (finalize failed)", "stream_ended_without_version", async (chatId: string) => {
-        finalizeAndSaveVersionMock.mockRejectedValue(new Error("persist exploded"));
-        return withPipeline(chatId, formatSSEEvent("content", { text: '```tsx file="app/page.tsx"\nexport default 1\n```' }));
-      }],
       ["a: text without code", "done_empty_output", async (chatId: string) => {
         await emptyGeneration(chatId);
         return withPipeline(chatId, formatSSEEvent("content", { text: "Jag skulle bygga en sida åt dig." }) + formatSSEEvent("done", {}));
@@ -1830,8 +1826,15 @@ describe("createOwnEngineGenerationStream (golden SSE)", () => {
             formatSSEEvent("error", { code: "output_truncated", finishReason: "length", message: "Svaret blev för långt." }),
         );
       }],
-      ["f: an unclassified error", "stream_ended_empty_output", async (chatId: string) =>
-        withPipeline(chatId, formatSSEEvent("error", { message: "Something unexpected" }))],
+      // The pipeline marks a model that said nothing (`stream-format.ts`): its
+      // own outcome, counted like empty output.
+      ["f: a silent model", "done_empty_output", async (chatId: string) => {
+        await emptyGeneration(chatId);
+        return withPipeline(chatId, formatSSEEvent("error", {
+          message: "Model produced no text events (silent output). No code was emitted for this run.",
+          silentModel: true,
+        }) + formatSSEEvent("done", { promptTokens: 2, completionTokens: 0 }));
+      }],
     ])("%s costs 0 and takes no free version", async (_label, reason, setup) => {
       const chatId = `chat_f07_${reason}`;
       const { commit, once } = chargeSpy();
@@ -1854,6 +1857,51 @@ describe("createOwnEngineGenerationStream (golden SSE)", () => {
       // hears it exactly once, with the ending's reason.
       expect(unbilled).toHaveBeenCalledOnce();
       expect(unbilled).toHaveBeenCalledWith(doneOf(events)?.reason);
+    });
+
+    // The coordinator's decision on fynd 2 in the review of #2237 (not the
+    // owner's words): an ending after a thrown error, or after a pipeline error
+    // that is not the model's own outcome, still costs 0 but is not counted
+    // toward the account's cap. Such an error is more often ours.
+    it.each([
+      ["finalize throwing in the fallback flush (prob 03)", "stream_ended_without_version", (chatId: string) => {
+        finalizeAndSaveVersionMock.mockRejectedValue(new Error("persist exploded"));
+        return withPipeline(chatId, formatSSEEvent("content", { text: '```tsx file="app/page.tsx"\nexport default 1\n```' }));
+      }],
+      ["finalize throwing at done and again in the fallback flush", "stream_ended_without_version", (chatId: string) => {
+        finalizeAndSaveVersionMock.mockRejectedValue(new Error("persist exploded"));
+        return withPipeline(chatId, formatSSEEvent("content", { text: '```tsx file="app/page.tsx"\nexport default 1\n```' }) +
+          formatSSEEvent("done", {}));
+      }],
+      ["an unclassified pipeline error (prob 07)", "stream_ended_empty_output", (chatId: string) =>
+        withPipeline(chatId, formatSSEEvent("error", { message: "Something unexpected" }))],
+      ["a request the provider refused as too long", "stream_ended_empty_output", (chatId: string) =>
+        withPipeline(chatId, formatSSEEvent("error", { message: "Underlaget blev för långt.", code: "context_length_exceeded" }))],
+      ["a stream that threw in our code", "stream_ended_empty_output", (chatId: string) => ({
+        ...providerFaultParams(chatId, {}),
+        pipelineStream: new ReadableStream<Uint8Array>({
+          start(controller) {
+            controller.error(new Error("unexpected state"));
+          },
+        }),
+      })],
+    ])("%s costs 0 but is not counted toward the account's cap", async (_label, reason, setup) => {
+      const chatId = `chat_f07_error_${reason}`;
+      const { commit, once } = chargeSpy();
+      const unbilled = unbilledSpy();
+      const events = await collectSseEvents(createOwnEngineGenerationStream({
+        ...setup(chatId),
+        commitCredits: once,
+        onUnbilledWithoutVersion: unbilled,
+      }));
+
+      expect(doneOf(events)).toMatchObject({ versionId: null, awaitingInput: false, reason });
+      expect(commit).not.toHaveBeenCalled();
+      expect(establishGenerationBillingMock).not.toHaveBeenCalled();
+      // Not classified as ours: the campaign guard counts the turn as before.
+      expect(logGenerationMock.mock.calls.filter((call) => String(call[5] ?? "").startsWith(OUR_FAULT_LOG_PREFIX)))
+        .toHaveLength(0);
+      expect(unbilled).not.toHaveBeenCalled();
     });
 
     it("charges the customer's own stop (Avbryt) as before, once", async () => {

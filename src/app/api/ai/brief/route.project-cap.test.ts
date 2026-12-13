@@ -40,6 +40,7 @@ vi.mock("@/lib/builder/site-brief-generation", async (importOriginal) => ({
   generateSiteBriefObject, validateBriefModelForHttp: () => null,
 }));
 
+import { UNBILLED_ORDER_BUILD_BLOCK_CODE, unbilledOrderBuildBlockMessage } from "@/lib/db/services/unbilled-order-block";
 import { POST } from "./route";
 
 const FREE_USER = { id: "user-1", email: "kund@example.se", diamonds: 0 };
@@ -145,6 +146,27 @@ describe("/api/ai/brief waits out the quality-gate build block before any paid c
       reopensAt: reopensAt.toISOString(),
     });
     expect(readBriefQualityGateBuildBlock).toHaveBeenCalledExactlyOnceWith({ user: FREE_USER, projectId: "proj_built" });
+    expect(generateSiteBriefObject).not.toHaveBeenCalled();
+    expect(readBriefCache).not.toHaveBeenCalled();
+  });
+
+  // F07 step 5 (B04 on #2237): the cap on orders that ended without a
+  // version answers the brief with its own code and words.
+  it("refuses the brief with the unbilled-order cap's own 403 while that cap holds", async () => {
+    getAppProjectByIdForRequest.mockResolvedValue({ id: "proj_built" });
+    checkProjectCapForFirstChat.mockResolvedValue({ allowed: true });
+    readBriefQualityGateBuildBlock.mockResolvedValue({ blocked: true, kind: "unbilled_orders", orders: 5, reopensAt });
+
+    const response = await POST(request({ projectId: "proj_built" }));
+
+    expect(response.status).toBe(403);
+    expect(await response.json()).toEqual({
+      success: false,
+      error: unbilledOrderBuildBlockMessage(reopensAt),
+      code: UNBILLED_ORDER_BUILD_BLOCK_CODE,
+      limitReached: true,
+      reopensAt: reopensAt.toISOString(),
+    });
     expect(generateSiteBriefObject).not.toHaveBeenCalled();
     expect(readBriefCache).not.toHaveBeenCalled();
   });
