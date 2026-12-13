@@ -253,6 +253,25 @@ describe("useBuilderGenerationPreferences — generationsval per chatt", () => {
     expect(readChatGenerationSettings("chat_b")?.modelTier).toBe("premium");
     expect(readChatGenerationSettings("chat_a")).toBeNull();
   });
+
+  // SM-182: in plan mode the gate's draft carries no level; the chat's own
+  // setting keeps the customer's level over the gate, a reload or a return.
+  it("behåller kundens nivå i en chatt utan version över grind och omladdning", () => {
+    const before = renderHook(
+      ({ serverModelTier }) => useHarness("chat_plan", serverModelTier),
+      { initialProps: { serverModelTier: "max" as ModelTier | undefined } },
+    );
+    act(() => before.result.current.setSelectedModelTier("pro"));
+    before.unmount(); // the gate sends the customer to login or the credits page
+
+    const after = renderHook(
+      ({ serverModelTier }) => useHarness("chat_plan", serverModelTier),
+      { initialProps: { serverModelTier: undefined as ModelTier | undefined } },
+    );
+    expect(after.result.current.selectedModelTier).toBe("pro");
+    after.rerender({ serverModelTier: "max" });
+    expect(after.result.current.selectedModelTier).toBe("pro");
+  });
 });
 
 describe("useBuilderGenerationPreferences — Sidans utseende följer sin sajt", () => {
