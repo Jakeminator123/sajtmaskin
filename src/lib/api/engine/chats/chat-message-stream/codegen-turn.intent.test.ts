@@ -465,6 +465,8 @@ describe("qa-or-score does not fall through into codegen", () => {
     expect(finalizeOrchestrationPrompts).not.toHaveBeenCalled();
     expect(buildGenerationInputPackage).not.toHaveBeenCalled();
     expect(createOwnEnginePipelineAndGenerationStream).not.toHaveBeenCalled();
+    // An intended text dialog follows its own price rule (F07): it charges nothing.
+    expect(input.commitCreditsOnce).not.toHaveBeenCalled();
   });
 
   it.each(["persist", "receipt"])("keeps a short answer successful when %s observation fails", async failure => {

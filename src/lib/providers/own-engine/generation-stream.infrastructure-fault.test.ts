@@ -103,7 +103,7 @@ async function drain(stream: ReadableStream<Uint8Array>): Promise<void> {
 const ourFaultRows = () => logGenerationMock.mock.calls
   .filter((call) => String(call[5]).startsWith(OUR_FAULT_LOG_PREFIX));
 
-describe("infrastructureFault påverkar inte krediterna (granskningen av #2124, k4)", () => {
+describe("infrastructureFault utan version (granskningen av #2124, k4; F07)", () => {
   beforeEach(async () => {
     vi.clearAllMocks();
     logGenerationMock.mockResolvedValue(null);
@@ -113,12 +113,14 @@ describe("infrastructureFault påverkar inte krediterna (granskningen av #2124, 
     finalizeAndSaveVersionMock.mockRejectedValue(new EmptyGenerationError("chat_infra", null));
   });
 
-  it("en error-händelse med infrastructureFault debiteras som förut och markeras som vår", async () => {
+  // F07: an order that our infrastructure stopped without a version costs 0
+  // (it used to pay the fixed price), and the turn is still ours.
+  it("en error-händelse med infrastructureFault kostar 0 och markeras som vår", async () => {
     await drain(createOwnEngineGenerationStream(streamParams("chat_infra_event", ssePayload(
       formatSSEEvent("error", { message: "Anslutningen bröts.", infrastructureFault: true }),
     ))));
 
-    expect(commitCredits).toHaveBeenCalledTimes(1);
+    expect(commitCredits).not.toHaveBeenCalled();
     expect(ourFaultRows()).toHaveLength(1);
     expect(ourFaultRows()[0]?.[0]).toBe("chat_infra_event");
   });
@@ -143,7 +145,7 @@ describe("infrastructureFault påverkar inte krediterna (granskningen av #2124, 
     await drain(createOwnEngineGenerationStream(streamParams("chat_infra_socket",
       createCodeGenSSEStream(result, { meta: { chatId: "chat_infra_socket" } }))));
 
-    expect(commitCredits).toHaveBeenCalledTimes(1);
+    expect(commitCredits).not.toHaveBeenCalled();
     expect(ourFaultRows()).toHaveLength(1);
   });
 

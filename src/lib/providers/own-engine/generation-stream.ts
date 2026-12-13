@@ -422,8 +422,9 @@ export function createOwnEngineGenerationStream(
        * customer's failure. A pipeline `error` event sets it only when the
        * pipeline marked it `infrastructureFault`. Any other pipeline error,
        * and a plain `Error` from finalize refusing the model's answer, never
-       * sets it: those cost a whole generation and stay the customer's turn,
-       * like a silent model.
+       * sets it: those stay the customer's turn for the campaign guard, like a
+       * silent model. Without a version none of them is charged (F07,
+       * `chargeRunWithoutVersion`).
        */
       let internalFault: { message: string; code: string | null } | null = null;
       const noteStreamFault = (
@@ -480,6 +481,8 @@ export function createOwnEngineGenerationStream(
             });
           });
       };
+      /** The customer stopped the run: Avbryt, or a client that left (`cancel`). */
+      const stoppedByCustomer = () => abortSignal?.aborted === true || cancelledByConsumer;
       /**
        * Ägarbeslut 2026-12-12: a version recovered after a stream that WE
        * interrupted is not charged. A customer Avbryt, or a client that left,
@@ -489,8 +492,7 @@ export function createOwnEngineGenerationStream(
        * Read when the charge is written, so a stop at any point before it
        * keeps the charge too.
        */
-      const interruptedByOurFault = () =>
-        Boolean(providerFault ?? internalFault) && abortSignal?.aborted !== true && !cancelledByConsumer;
+      const interruptedByOurFault = () => Boolean(providerFault ?? internalFault) && !stoppedByCustomer();
       /**
        * Ägarbeslut 2026-12-12: the provider's stream stopped before its final
        * event, yet finalize saved the code the earlier steps wrote. The
@@ -549,6 +551,27 @@ export function createOwnEngineGenerationStream(
         // "user never generated" rather than "generation was impossible".
         // The prefix keeps the turn out of the campaign's failed attempts.
         await recordOurFault(providerFault);
+      };
+
+      /**
+       * Ägarbeslut F07 («Återbetalning när strömmen slutar utan version»,
+       * dokument 05, antaget 2026-12-12): an accepted build or repair order
+       * that ends for good without a version costs 0 and takes no free
+       * version. Charged as before: a question to the customer (the run ended
+       * as designed, ägarbeslut 2026-07-30) and a run the customer stopped
+       * (Avbryt or a client that left, N2 on #2230). A provider fault was
+       * already free and keeps its our-fault row. Every other ending charges
+       * nothing: empty or cut output, text without code, a form scope we could
+       * not bound, a partial file, the F3 loop-breaker, an unclassified error
+       * and our own infrastructure. Their usage stays our cost in `llm_usage`.
+       * Plan mode and the answer-only path never come here.
+       */
+      const chargeRunWithoutVersion = async (options: { awaitingInput: boolean }) => {
+        if (options.awaitingInput || providerFault || stoppedByCustomer()) {
+          await commitCreditsUnlessProviderFault({ endedAsDesigned: options.awaitingInput });
+          return;
+        }
+        warnLog("engine", "Credits not charged — the build order ended without a version (F07)", { chatId });
       };
 
       const finishWithoutVersion = async (
@@ -621,7 +644,7 @@ export function createOwnEngineGenerationStream(
         devLogFinalizeSite();
         // Our own code failed and nothing was saved: not the customer's failure.
         if (!awaitingInput && !providerFault && internalFault) await recordOurFault(internalFault);
-        await commitCreditsUnlessProviderFault({ endedAsDesigned: awaitingInput });
+        await chargeRunWithoutVersion({ awaitingInput });
         if (terminalMessagePersisted && !confirmedFailure && !artifactMayExist &&
             (awaitingInput || reason === F3_TOOL_ONLY_EXHAUSTED_REASON)) await confirmCompletion();
       };
@@ -892,7 +915,7 @@ export function createOwnEngineGenerationStream(
             "Genereringen stoppades innan version skapades eftersom en eller flera filer såg ut som partiel snippet-output.",
         });
         devLogFinalizeSite();
-        await commitCreditsUnlessProviderFault();
+        await chargeRunWithoutVersion({ awaitingInput: false });
       };
 
       safeEnqueue(enc.encode(formatSSEEvent("chatId", { id: chatId })));
@@ -1155,8 +1178,8 @@ export function createOwnEngineGenerationStream(
                 // The pipeline already classified this once; trust its verdict
                 // when present so a fault cannot be lost in re-wrapping. Our
                 // network in the model call is ours for the campaign guard,
-                // never a provider fault: a turn without a version is charged
-                // as before, a recovered version is not (`interruptedByOurFault`).
+                // never a provider fault: a turn without a version costs 0
+                // (F07), a recovered version is not charged (`interruptedByOurFault`).
                 noteStreamFault(classified, {
                   forcedProviderFault: data?.providerFault === true,
                   infrastructureFault: data?.infrastructureFault === true,
@@ -1349,14 +1372,12 @@ export function createOwnEngineGenerationStream(
           }
 
           if (!didSendDone) {
-            // Sista utvägen: strömmen tog slut utan att någon version
-            // persisterades. Tidigare skickades ett `done` helt utan `reason`
-            // och utan progress-event, så klienten och loggarna fick "klart"
-            // utan att någonstans säga vad som hände — trots att krediten
-            // debiterades. `finishWithoutVersion` ger samma debitering men med
-            // reason, progress-event och devlog-rad. `awaitingInput: false`:
-            // hit kommer vi bara när strömmen dog, inte när modellen bad om
-            // input (den vägen skickar sitt eget done).
+            // Last resort: the stream ended and no version was persisted.
+            // `finishWithoutVersion` gives the client and the logs a reason, a
+            // progress event and a devlog row. The order failed for good, so
+            // it costs 0 unless the customer stopped it (F07,
+            // `chargeRunWithoutVersion`). `awaitingInput: false`: only a dead
+            // stream comes here; a question to the customer sends its own done.
             await finishWithoutVersion(
               accumulatedContent ? "stream_ended_without_version" : "stream_ended_empty_output",
               { awaitingInput: false, confirmedFailure: !accumulatedContent || hadPipelineError },

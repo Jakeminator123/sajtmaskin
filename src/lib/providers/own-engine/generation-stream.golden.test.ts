@@ -524,6 +524,9 @@ describe("createOwnEngineGenerationStream (golden SSE)", () => {
       const session = { generate: vi.fn(), prefetch: vi.fn(), settle: vi.fn(async () => {}) };
       const result = await collectSseEventsUntilError(createOwnEngineGenerationStream({
         ...streamParams("chat_prefetch_run_fail", ""),
+        // The customer's stop is charged without a version (F07), so the
+        // failing charge fails the run.
+        abortSignal: AbortSignal.abort(),
         commitCredits: vi.fn().mockRejectedValue(billingDown),
         openingAiImageSession: session,
       }));
@@ -1774,7 +1777,115 @@ describe("createOwnEngineGenerationStream (golden SSE)", () => {
     expect(commitCredits).toHaveBeenCalledTimes(1);
   });
 
-  it("still charges when the model itself answered nothing (no provider fault)", async () => {
+  // Ägarbeslut F07 («Återbetalning när strömmen slutar utan version»): an
+  // accepted order that ends for good without a version costs 0 and takes no
+  // free version, exactly once. A question to the customer and the customer's
+  // own stop are charged as before. Charged through the real once-wrapper, so
+  // "0" means no fixed charge and no billing marker (no free version).
+  describe("F07: an accepted order that ends without a version", () => {
+    const chargeSpy = () => {
+      const commit = vi.fn(async (_options: unknown) => {});
+      const once = createCommitCreditsOnce(
+        { ok: true, user: { id: "user_1" }, isTest: false, commit } as never,
+        { fixedChargeKey: "order_1" },
+      );
+      return { commit, once };
+    };
+    const doneOf = (events: Array<{ event: string; data: unknown }>) =>
+      events.find((event) => event.event === "done")?.data as Record<string, unknown> | undefined;
+    const emptyGeneration = async (chatId: string) => {
+      const { EmptyGenerationError } = await import("@/lib/gen/stream/finalize-version");
+      finalizeAndSaveVersionMock.mockRejectedValue(new EmptyGenerationError(chatId, null));
+    };
+    const withPipeline = (chatId: string, payload: string) => ({
+      ...providerFaultParams(chatId, {}),
+      pipelineStream: pipelineStreamFromSsePayload(payload),
+    });
+
+    it.each([
+      ["a: text but no version (finalize failed)", "stream_ended_without_version", async (chatId: string) => {
+        finalizeAndSaveVersionMock.mockRejectedValue(new Error("persist exploded"));
+        return withPipeline(chatId, formatSSEEvent("content", { text: '```tsx file="app/page.tsx"\nexport default 1\n```' }));
+      }],
+      ["a: text without code", "done_empty_output", async (chatId: string) => {
+        await emptyGeneration(chatId);
+        return withPipeline(chatId, formatSSEEvent("content", { text: "Jag skulle bygga en sida åt dig." }) + formatSSEEvent("done", {}));
+      }],
+      ["b: empty output", "stream_ended_empty_output", async (chatId: string) => withPipeline(chatId, "")],
+      ["c: a form scope we could not bound", "customer_form_scope_unresolved", async (chatId: string) => {
+        const { CustomerFormReplacementScopeError } = await import("@/lib/gen/stream/finalize-version/errors");
+        finalizeAndSaveVersionMock.mockRejectedValue(new CustomerFormReplacementScopeError());
+        return withPipeline(chatId, formatSSEEvent("content", { text: "code" }) + formatSSEEvent("done", {}));
+      }],
+      ["d: the F3 loop-breaker's third round without code", "f3_tool_only_exhausted", async (chatId: string) => {
+        await emptyGeneration(chatId);
+        return f3ToolOnlyStreamParams(chatId, 2);
+      }],
+      ["e: a cut answer that left a partial file", "partial_file_output", async (chatId: string) => {
+        finalizeAndSaveVersionMock.mockRejectedValue(new PartialFileOutputError(chatId, null, ["app/page.tsx"]));
+        return withPipeline(
+          chatId,
+          formatSSEEvent("content", { text: '```tsx file="app/page.tsx"\nexport default function' }) +
+            formatSSEEvent("error", { code: "output_truncated", finishReason: "length", message: "Svaret blev för långt." }),
+        );
+      }],
+      ["f: an unclassified error", "stream_ended_empty_output", async (chatId: string) =>
+        withPipeline(chatId, formatSSEEvent("error", { message: "Something unexpected" }))],
+    ])("%s costs 0 and takes no free version", async (_label, reason, setup) => {
+      const chatId = `chat_f07_${reason}`;
+      const { commit, once } = chargeSpy();
+      const params = await setup(chatId);
+      const events = await collectSseEvents(createOwnEngineGenerationStream({ ...params, commitCredits: once }));
+
+      expect(doneOf(events)).toMatchObject({ versionId: null, awaitingInput: false });
+      if (reason !== "f3_tool_only_exhausted") expect(doneOf(events)?.reason).toBe(reason);
+      expect(commit).not.toHaveBeenCalled();
+      expect(establishGenerationBillingMock).not.toHaveBeenCalled();
+      // None of these is our fault: the campaign guard counts the turn as before.
+      expect(logGenerationMock.mock.calls.filter((call) => String(call[5] ?? "").startsWith(OUR_FAULT_LOG_PREFIX)))
+        .toHaveLength(0);
+    });
+
+    it("charges the customer's own stop (Avbryt) as before, once", async () => {
+      const { commit, once } = chargeSpy();
+      const events = await collectSseEvents(createOwnEngineGenerationStream({
+        ...withPipeline("chat_f07_avbryt", formatSSEEvent("content", { text: "Jag bygger" })),
+        abortSignal: AbortSignal.abort(),
+        commitCredits: once,
+      }));
+      expect(doneOf(events)).toMatchObject({ versionId: null });
+      expect(commit).toHaveBeenCalledOnce();
+      expect(commit).toHaveBeenCalledWith({ rejectIfNegative: true, idempotencyKey: "order_1" });
+    });
+
+    it("charges a client that left (the body was cancelled) as before, once", async () => {
+      const { commit, once } = chargeSpy();
+      await runWithGenerationWork(async (completion) => {
+        const stream = createOwnEngineGenerationStream({
+          ...providerFaultParams("chat_f07_left", {}),
+          pipelineStream: new ReadableStream<Uint8Array>(),
+          commitCredits: once,
+        });
+        const execution = completion();
+        await stream.cancel("client disconnected");
+        await execution;
+      });
+      expect(commit).toHaveBeenCalledOnce();
+    });
+
+    it("charges a question to the customer as before, once", async () => {
+      await emptyGeneration("chat_f07_question");
+      const { commit, once } = chargeSpy();
+      const events = await collectSseEvents(createOwnEngineGenerationStream({
+        ...f3ToolOnlyStreamParams("chat_f07_question", 0),
+        commitCredits: once,
+      }));
+      expect(doneOf(events)).toMatchObject({ versionId: null, awaitingInput: true });
+      expect(commit).toHaveBeenCalledOnce();
+    });
+  });
+
+  it("charges nothing when the model itself answered nothing (F07), and keeps the turn the customer's", async () => {
     const out = createOwnEngineGenerationStream(
       providerFaultParams("chat_silent_model", {
         message: "Model produced no text events (silent output).",
@@ -1783,9 +1894,11 @@ describe("createOwnEngineGenerationStream (golden SSE)", () => {
 
     await collectSseEvents(out);
 
-    // The model ran against real input and burned tokens — that is the user's
-    // generation, however disappointing. Only OUR failures are free.
-    expect(commitCredits).toHaveBeenCalledTimes(1);
+    // Ägarbeslut F07 replaces the old rule that only our failures were free:
+    // the order ended for good without a version, so it costs 0. It is no
+    // fault of ours, so no our-fault row: the campaign guard counts it as
+    // before.
+    expect(commitCredits).not.toHaveBeenCalled();
     expect(logGenerationMock).not.toHaveBeenCalled();
   });
 
@@ -1908,7 +2021,7 @@ describe("createOwnEngineGenerationStream (golden SSE)", () => {
     it.each([
       ["after tool calls", () => [toolStep(), interruptedStep()], () => [toolStep(), cleanEmptyStep()]],
       ["without tool calls", () => [interruptedStep()], () => [cleanEmptyStep()]],
-    ])("charges nothing where a silent model pays the fixed price, %s", async (_label, interrupted, silent) => {
+    ])("charges nothing for an interrupted stream, nor for a silent model (F07), %s", async (_label, interrupted, silent) => {
       const charges = async (chatId: string, steps: Array<ReturnType<typeof modelStep>>) => {
         const commit = vi.fn(async (_options: unknown) => {});
         const realCommitCredits = createCommitCreditsOnce(
@@ -1922,7 +2035,9 @@ describe("createOwnEngineGenerationStream (golden SSE)", () => {
       expect(ourFaultRows()).toHaveLength(1);
       const silentCharges = await charges("chat_charge_silent", silent());
       expect(interruptedCharges).toEqual([]);
-      expect(silentCharges).toEqual([[{ rejectIfNegative: true, idempotencyKey: "order_1" }]]);
+      // F07: the silent model's order failed for good; it is the customer's
+      // turn for the campaign guard (no our-fault row), but it costs 0.
+      expect(silentCharges).toEqual([]);
       expect(establishGenerationBillingMock).not.toHaveBeenCalled();
       expect(ourFaultRows()).toHaveLength(1);
     });
@@ -2036,14 +2151,14 @@ describe("createOwnEngineGenerationStream (golden SSE)", () => {
       expect(commitCredits.mock.calls[0]?.[0]).not.toHaveProperty("interruptedByOurFault");
     });
 
-    it("keeps a clean empty ending after tool calls as before", async () => {
+    it("keeps a clean empty ending after tool calls as before, at no charge (F07)", async () => {
       const onConfirmedNoArtifact = vi.fn(async () => {});
       const events = await run("chat_clean_empty", [toolStep(), cleanEmptyStep()], { onConfirmedNoArtifact });
       expect(errorsOf(events)).toEqual([]);
       expect(events.at(-1)?.data).toMatchObject({ versionId: null, awaitingInput: false });
       expect(events.at(-1)?.data).not.toHaveProperty("buildRequestOutcome");
       expect(onConfirmedNoArtifact).not.toHaveBeenCalled();
-      expect(commitCredits).toHaveBeenCalledTimes(1);
+      expect(commitCredits).not.toHaveBeenCalled();
     });
 
     it("leaves a question to the customer untouched", async () => {
@@ -2112,8 +2227,8 @@ describe("createOwnEngineGenerationStream (golden SSE)", () => {
         reason: "stream_ended_empty_output",
       }),
     );
-    // Charging semantics are unchanged by the added reason.
-    expect(commitCredits).toHaveBeenCalledTimes(1);
+    // F07: the order ended for good without a version, so it costs 0.
+    expect(commitCredits).not.toHaveBeenCalled();
   });
 
   it("distinguishes 'content arrived but no version was saved' from an empty round", async () => {
