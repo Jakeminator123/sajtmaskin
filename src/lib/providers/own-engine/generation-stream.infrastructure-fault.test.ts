@@ -205,6 +205,35 @@ describe("infrastructureFault utan version (granskningen av #2124, k4; F07)", ()
     expect(onUnbilled).not.toHaveBeenCalled();
   });
 
+  // Fynd A i andra granskningen av #2236 (mutant N12): modellens riktiga
+  // fråga till kunden går före vårt fel. Rundan slutade som den var tänkt,
+  // så den debiteras som förut, utan vår-fel-rad, och räknas inte i taket.
+  it.each([
+    ["en klargörande fråga", formatSSEEvent("tool-call", {
+      toolName: "askClarifyingQuestion",
+      args: { question: "Vilka öppettider ska stå på sajten?" },
+    })],
+    ["ett välformat integrationsförslag", formatSSEEvent("tool-call", {
+      toolName: "suggestIntegration",
+      args: { provider: "stripe", name: "Stripe", envVars: ["STRIPE_SECRET_KEY"] },
+    })],
+  ])("modellens fråga efter vårt infrastrukturfel (%s) debiteras som förut, utan vår-fel-rad", async (_label, question) => {
+    const onOurFault = vi.fn();
+    await drain(createOwnEngineGenerationStream({
+      ...streamParams("chat_question_after_infra", ssePayload(
+        formatSSEEvent("error", { message: "Anslutningen bröts.", infrastructureFault: true }) +
+          question +
+          formatSSEEvent("done", { promptTokens: 2, completionTokens: 1 }),
+      )),
+      onOurFault,
+    }));
+
+    expect(commitCredits).toHaveBeenCalledOnce();
+    expect(ourFaultRows()).toHaveLength(0);
+    expect(onOurFault).not.toHaveBeenCalled();
+    expect(onUnbilled).not.toHaveBeenCalled();
+  });
+
   it("kontroll: Avbryt utan fel debiteras som förut", async () => {
     const stopped = stopAfter(formatSSEEvent("content", { text: "Jag bygger" }));
     await drain(createOwnEngineGenerationStream({
