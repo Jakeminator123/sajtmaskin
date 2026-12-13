@@ -756,6 +756,8 @@ export async function handleMessageStreamRequest(
         // our fault, book the repair before the credit gate: past the two
         // free ones it is refused here, before any work, until the customer
         // agrees to pay (`acceptPaidRepair`); then it is an ordinary repair.
+        // Any autofix that is not a free one is refused here too while the
+        // version's repair cap holds (SM-200).
         let openOrderRepair = false;
         if (!metaPlanMode && metaPromptSourceKind === "autofix" && metaEngineBaseVersionId) {
           const booking = await bookWaivedVersionRepair({

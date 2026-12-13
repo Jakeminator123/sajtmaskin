@@ -63,7 +63,7 @@ type CanvasData = {
 const DATA: CanvasData = {
   "meta": {
     "repo": "Jakeminator123/sajtmaskin",
-    "commit": "b19368baa",
+    "commit": "ff50d3a35",
     "commitDate": "2026-12-13",
     "sinceDays": 14
   },
@@ -71,8 +71,8 @@ const DATA: CanvasData = {
     "processes": 8,
     "openP0": 0,
     "openP1": 0,
-    "openP2": 6,
-    "openP3": 35,
+    "openP2": 5,
+    "openP3": 40,
     "blocked": 3,
     "shaky": 4,
     "evalExactHitPct": null
@@ -100,12 +100,12 @@ const DATA: CanvasData = {
       "status": "blocked",
       "statusLabel": "Blockerat",
       "tone": "danger",
-      "openBugs": 7,
+      "openBugs": 8,
       "openByPrio": {
         "P0": 0,
         "P1": 0,
-        "P2": 1,
-        "P3": 6,
+        "P2": 0,
+        "P3": 8,
         "other": 0
       },
       "churn": 19,
@@ -189,8 +189,8 @@ const DATA: CanvasData = {
       "openByPrio": {
         "P0": 0,
         "P1": 0,
-        "P2": 6,
-        "P3": 35,
+        "P2": 5,
+        "P3": 36,
         "other": 0
       },
       "churn": 38,
@@ -283,12 +283,6 @@ const DATA: CanvasData = {
       "blocker": false,
       "kind": "open",
       "fynd": "`SM-178` Med kvalitetsgrinden avstängd blir mejllänkens versioner aldrig godkända och räknas som misslyckade …"
-    },
-    {
-      "prio": "P2",
-      "blocker": false,
-      "kind": "open",
-      "fynd": "`SM-200` En version vars beställning är stängd (godkänd, ändrad, återställd eller redan stoppad) kan reparera…"
     }
   ],
   "topOpenRisksOmitted": 0,

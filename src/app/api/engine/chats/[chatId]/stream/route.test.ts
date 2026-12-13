@@ -566,8 +566,10 @@ import {
   STREAM_INTERRUPTION_REPAIR_CAP_SV,
   STREAM_INTERRUPTION_REPAIR_OFFER_SV,
   qualityGateBuildBlockMessage,
+  qualityGateVersionRepairCapMessage,
 } from "@/lib/db/services/generation-billing";
 import { streamInterruptionRepairCapResponse, trackWaivedVersionRepair } from "@/lib/api/engine/chats/waived-version-repair";
+import { qualityGateVersionRepairCapResponse } from "@/lib/credits/quality-gate-build-block";
 
 import { acquireChatGenerationLock, acquireUserGenerationLock, resetChatGenerationLocksForTests } from "@/lib/gen/stream/generation-lock";
 import { GENERATION_STOP_POLL_MS, GenerationStoppedError, trackGenerationWork } from "@/lib/gen/stream/generation-work";
@@ -3682,6 +3684,29 @@ describe("POST /api/engine/chats/[chatId]/stream own-engine follow-up route (mig
       expect(await response.json()).toMatchObject({ reason: "repair_cap_reached", paidRepairOffer: true });
       expect(bookWaivedVersionRepair).toHaveBeenCalledWith({
         chatId: "chat_1", versionId: "ver_built", claimKey: expect.any(String), acceptPaid: false,
+      });
+      expect(prepareCredits).not.toHaveBeenCalled();
+      expect(addMessage).not.toHaveBeenCalled();
+      expect(createGenerationPipeline).not.toHaveBeenCalled();
+    });
+
+    // SM-200: the booking's refusal while the version's repair cap holds ends
+    // the request the same way, before the credit gate and any model call.
+    it("refuses an autofix of a version whose repair cap holds before the credit gate and any work", async () => {
+      autofix({ acceptPaidRepair: true });
+      const reopensAt = new Date("2026-12-14T08:30:00.000Z");
+      bookWaivedVersionRepair.mockResolvedValueOnce({
+        kind: "refused",
+        response: qualityGateVersionRepairCapResponse({ capped: true, rejections: 3, reopensAt }),
+      });
+
+      const response = await post();
+
+      expect(response.status).toBe(403);
+      expect(await response.json()).toMatchObject({
+        code: "quality_gate_version_repair_cap",
+        limitReached: true,
+        error: qualityGateVersionRepairCapMessage(reopensAt),
       });
       expect(prepareCredits).not.toHaveBeenCalled();
       expect(addMessage).not.toHaveBeenCalled();

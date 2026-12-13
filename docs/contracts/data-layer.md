@@ -279,10 +279,15 @@ en markör. Settlement lämnar usage vars
 `claimKey` står i listan utanför kundens debitering och bevarar båda
 listorna. Om debiteringen är komplett avgörs på usage utanför listan, så en
 stoppad begärans ofullständiga rad håller inte tillbaka återbetalningen.
-`qualityGateRepairStopsReleasedAt` skrivs när en admin öppnar spärren;
+`qualityGateRepairStopsReleasedAt` skrivs när en admin öppnar spärren, på
+varje markör med en `rejected`-post i fönstret;
 spärren räknar poster med `acceptedPaid: true` och `rejected` vars
 `stoppedAt` ligger inom det senaste dygnet och efter släppmarkeringen. En
-post utan `acceptedPaid` (också en skriven före fältet) räknas aldrig.
+post utan `acceptedPaid` (också en skriven före fältet) räknas aldrig i
+spärren. Versionens tak (`SM-200`, `getQualityGateVersionRepairCap`) räknar
+alla `rejected`-poster på markören med samma fönster och släppmarkering, med
+eller utan `acceptedPaid`; tre eller fler nekar nya reparationer av versionen
+som inte är en av dess gratis reparationer.
 
 `generation_billings.price_breakdown.quickBuilderInterruptedByOurFault = true`
 står på en snabbkampanjs markör (`quick_followup_*`) för en version som sparats

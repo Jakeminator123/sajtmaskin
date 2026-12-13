@@ -1729,6 +1729,9 @@ describe.skipIf(!target.url)("generationsdebitering mot riktig Postgres", () => 
       await expect(
         billing.getQualityGateBuildBlock(userId, new Date(Date.now() + 25 * 60 * 60 * 1000)),
       ).resolves.toEqual({ blocked: false });
+      // SM-200: the version cap reads the marker's stops; two rejected repairs
+      // of the waived version are still below it.
+      await expect(billing.getQualityGateVersionRepairCap({ versionId: waivedVersion, chatId })).resolves.toEqual({ capped: false });
       await expect(
         billing.reopenQualityGateBuildBlock({ userId, actorId: `admin_gbtest_r2_${runTag}` }),
       ).resolves.toEqual({ released: 3 });
@@ -1737,12 +1740,15 @@ describe.skipIf(!target.url)("generationsdebitering mot riktig Postgres", () => 
         `select version_id, price_breakdown ->> 'qualityGateRepairStopsReleasedAt' as released_at
            from generation_billings
           where version_id = any($1::text[])`,
-        [[approvedOrder, autofixOrder, waivedVersion]],
+        [[stoppedOrder, approvedOrder, autofixOrder, waivedVersion]],
       );
-      // Only the marker with counted stops is released.
+      // Every marker with a rejected repair stop in the window is released: the
+      // reopening lifts the versions' repair caps too (SM-200). The block
+      // counts only the waived version's stops (`released: 3` with the order).
       expect(Object.fromEntries(releasedRows.map((row) => [row.version_id, row.released_at]))).toEqual({
-        [approvedOrder]: null,
-        [autofixOrder]: null,
+        [stoppedOrder]: null,
+        [approvedOrder]: expect.any(String),
+        [autofixOrder]: expect.any(String),
         [waivedVersion]: expect.any(String),
       });
     } finally {
