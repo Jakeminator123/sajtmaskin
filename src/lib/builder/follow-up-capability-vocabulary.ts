@@ -103,10 +103,12 @@ const BOOKING_LIVE_CALENDAR_PATTERN =
  * explicit order is never dropped (B7): in a truly ambiguous case the mention
  * orders. Each mention of a booking-system noun is read in its clause («men» and
  * «but» start a new one), in this order:
- *  1. a later order that points back («men vill ha ett nytt», «bygg ett nytt»,
- *     «but want a new one», «please add one») orders one, also after «inget»;
+ *  1. an order that points back from the rest of the sentence part or the next
+ *     one («men vill ha ett nytt», «bygg ett nytt», «but want a new one») orders
+ *     one, also after «inget»; never from further on, where it may mean a logo;
  *  2. a negated mention («inget bokningssystem») orders nothing, and a swap
- *     word earlier in the clause («byt ut», «ersätt», «replace») orders one;
+ *     word right before the noun («byt ut vårt gamla», «ersätt», «replace our»)
+ *     orders one;
  *  3. an owner word right before the noun («vårt», «befintliga», «som», «vi har
  *     redan ett», «our», «existing», «as», «we have a») names their system;
  *  4. an order word earlier in the clause («lägg till», «vill ha», «nytt», «add»,
@@ -121,7 +123,12 @@ const BOOKING_ORDER_NOUN = new RegExp(
   "giu",
 );
 const BOOKING_CLAUSE_BREAK = new RegExp(String.raw`[.!?;:,\n]|${uWord("men|but")}`, "giu");
-const BOOKING_SWAP_WORD = uWordRegex(String.raw`byt(?:a|er)?\s+(?:ut|till)|ersätt(?:a|er)?|replace|switch|swap`);
+/** A swap word right before the noun, with at most an owner word and an adjective between. */
+const BOOKING_SWAP_BEFORE_NOUN = new RegExp(
+  uWord(String.raw`byt(?:a|er)?\s+(?:ut|till)|ersätt(?:a|er)?|replace|switch|swap`) +
+    String.raw`\s+(?:(?:vårt|vår|ert|er|our|their|the|my|mitt|min)\s+)?(?:(?:gamla|nuvarande|befintliga|old|current|existing)\s+)?$`,
+  "iu",
+);
 const BOOKING_ORDER_POINTING_BACK = new RegExp(
   uWord(String.raw`(?:vill\s+(?:ha|få)|behöver|lägg\s+till|bygg(?:a)?|skapa|want|need|add|build|create|get)\s+(?:(?:ett|en)(?:\s+(?:nytt|ny|eget|egen))?|(?:a\s+)?new\s+one|one|another(?:\s+one)?)`) +
     String.raw`(?=\s*(?:$|[.!?,;]|tack|please))`,
@@ -161,9 +168,11 @@ function bookingMentionOrders(text: string, start: number, end: number, negated:
     }
   }
   const before = text.slice(from, start);
-  if (BOOKING_ORDER_POINTING_BACK.test(text.slice(end))) return true;
+  // The rest of the mention's sentence part and the next one, never further.
+  const nextClause = text.slice(end).split(/[.!?;,\n]/u).slice(0, 2).join(",");
+  if (BOOKING_ORDER_POINTING_BACK.test(nextClause)) return true;
   if (negated) return false;
-  if (BOOKING_SWAP_WORD.test(before)) return true;
+  if (BOOKING_SWAP_BEFORE_NOUN.test(before)) return true;
   if (CUSTOMER_OWNS_BEFORE_NOUN.test(before)) return false;
   if (BOOKING_ORDER_WORD.test(before)) return true;
   return !CUSTOMER_USES_BEFORE_NOUN.test(before) && !CUSTOMER_USES_AFTER_NOUN.test(text.slice(end, to));

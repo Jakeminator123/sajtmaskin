@@ -420,6 +420,54 @@ describe("detectFollowUpCapabilities — booking", () => {
     expect(ordersHostedBooking(prompt)).toBe(false);
   });
 
+  // Second review of #2239 (head 6230364b1): a pointing-back order is read in
+  // the next sentence part only, and a swap word only right before the noun.
+  // Known limit, not locked here: «Vi använder Timma som bokningssystem. Vår
+  // sajt är gammal och vi vill ha en ny.» still orders («och» does not end the
+  // part), and so does «We already have a booking system. Our website is
+  // outdated and we need a new one.»
+  it.each([
+    // No booking noun at all.
+    "Lägg till ett formulär",
+    "Vi vill ha ett nytt foto",
+    "Byt till mörkt tema",
+    "Vi använder Timma. Lägg till ett kontaktformulär.",
+    "Switch to a dark theme",
+    "Add one more section",
+    "Loggan är gammal, vi vill ha en ny.",
+    // A refusal, then an order that points back to something else.
+    "Inget bokningssystem tack, men lägg till ett kontaktformulär",
+    "Inget bokningssystem tack. Loggan är gammal, vi vill ha en ny.",
+    "Vi vill inte ha något bokningssystem. Kontaktformuläret är fult, bygg ett nytt.",
+    "Inget bokningssystem. Menyn är rörig, skapa en ny.",
+    "No booking system please. Our logo is dated, we want a new one.",
+    "We don't need a booking system. The gallery is broken, build a new one.",
+    "Inget bokningssystem tack, men en FAQ vore bra. Lägg till en.",
+    // The customer's system, then an order that points back to something else.
+    "Vi har redan ett bokningssystem. Hemsidan är gammal, vi behöver en ny.",
+    "Vårt bokningssystem är Timma. Vi saknar en blogg, lägg till en.",
+    "Bokningssystemet vi använder är Timma. Loggan är suddig, vi vill ha en ny.",
+    "Our booking system is Timma. We have no blog, please add one.",
+    "Vi har redan ett bokningssystem, men hemsidan behöver en ny look. Skapa en.",
+    "Vi har Timma som bokningssystem. Ett nyhetsbrev vill vi ha, lägg till ett tack",
+    "Our booking system is Timma. A newsletter signup would be good, add one please",
+    "Vi har redan ett bokningssystem. Om menyn. Loggan är gammal. Vi vill ha en ny.",
+    "Vårt bokningssystem är Timma. Färgerna. Typsnittet. Vi vill ha ett nytt.",
+    "We already have a booking system. Colors. Fonts. The logo is old, we want a new one.",
+    // A swap word about something else near the customer's system.
+    "Ersätt telefonnumret med en länk till vårt bokningssystem",
+    "Byt ut knappen Ring oss mot en länk till vårt bokningssystem",
+    "Byt ut bilderna och länka till vårt bokningssystem",
+    "Replace the phone number with a link to our booking system",
+    "Switch the hero button to point to our booking system",
+    "Byt till mörkt tema och behåll vårt bokningssystem",
+    "Swap the colors, keep our current booking system",
+    "Byt till en ljusare färg på knappen som går till vårt bokningssystem",
+    "Ersätt texten Boka nu med Boka via vårt bokningssystem",
+  ])("second review of #2239: orders no booking: «%s»", (prompt) => {
+    expect(ordersHostedBooking(prompt)).toBe(false);
+  });
+
   it("keeps the resource veto and the bare «Boka» button out of booking", () => {
     for (const prompt of [
       "Boka",
