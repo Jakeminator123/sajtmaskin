@@ -1,13 +1,14 @@
 # Branded runtime-aktivering
 
-Status: **kod på preview; flaggor av tills respektive runtime-bevis är grönt.**
+Status: **kod på preview; flaggor av tills respektive runtime-bevis är grönt, utom
+`SAJTMASKIN_CUSTOMER_DOMAIN_WRITES` som är på i produktion sedan 2026-12-12.**
 Avläst mot `origin/preview` `dced4056aa39b6f63def5bd662d9c7254ad26fbd`
 (2026-09-17 rematch av #1435). Portalbygget är avklarat —
 [avklarat-indexet](../../avklarat/README.md). Parkerade abonnemangs- och
 PSL-krav ägs av [portalplanen](../2026-10-22-kundportal-och-domaner/00-master-plan.md);
 de aktiveras inte av denna adressplan.
-C2 runtime-bevis 2026-09-17 på preview; writes-flaggan är tillbaka till false
-efter retest. Production writes av tills separat rolloutbeslut.
+C2 runtime-bevis 2026-09-17 på preview; där är writes-flaggan tillbaka till false
+efter retest. I produktion är den på enligt [ägarbeslutet 2026-12-12](../../../decisions/README.md).
 
 Nästa fas är kod finns → runtime bevisad → kontrollerat aktiverad. Ingen ny
 portalbacklog. Stoppa och fråga vid extern testdomän eller prod-/provider-write.

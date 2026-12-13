@@ -58,8 +58,8 @@ export type FlowFailure = {
 export const CUSTOMER_DOMAIN_WRITES_CLOSED_CODE = "customer_domain_writes_closed";
 
 /**
- * C2 provider writes are closed until the flow has been proven end-to-end on a
- * throwaway domain. Read-only inspection stays open, so the sajtvy can still
+ * C2 provider writes are closed unless the environment opens them (on in
+ * Production since 2026-12-12). Read-only inspection stays open, so the sajtvy can still
  * show status and DNS instructions while the gate is shut.
  *
  * The gate lives here rather than in a route because three endpoints reach

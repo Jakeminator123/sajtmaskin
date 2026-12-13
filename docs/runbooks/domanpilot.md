@@ -6,8 +6,9 @@ Kunden registreras som innehavare. Sajtmaskin står som faktura- och teknisk kon
 
 - I Vercels Production finns Loopias API-uppgifter, och `SAJTMASKIN_DOMAIN_PURCHASE` och `SAJTMASKIN_CUSTOMER_DOMAIN_WRITES` är på ([ägarbeslut 2026-12-12](../decisions/README.md)). Sökning på .se och .nu besvaras av Loopia.
 - `LOOPIA_SE_RESELLER_TARIFF` saknas, så inget går att köpa. Priset kommer från återförsäljaravtalet och får inte uppskattas.
-- När tariffen läggs in och produktionen deployas om öppnas köp av .se direkt för alla inloggade kunder utom kampanjkonton. Gör därför ägarens provköp i samma steg, eller stäng köpflaggan tills det är gjort.
-- Inget köp och ingen koppling är provad i produktion. Preview har Stripes testnycklar, och köp kräver livekontot.
+- När tariffen läggs in och produktionen deployas om öppnas köp av .se direkt för alla inloggade kunder utom kampanjkonton. Koden har ingen lista över vem som får köpa, så ett slutet provköp i produktion går inte: köpflaggan måste vara på, och försäljningen är öppen för alla under provet. Gör ägarens provköp direkt efter deployen. Ska försäljningen stängas efter provet, vänta tills ordern har skickats till Loopia; stängs flaggan mellan betalning och beställning återbetalas köpet.
+- Inget köp och ingen koppling är provad i produktion. Preview har Stripes testnycklar, och köp kräver livekontot, så provköpet görs i produktion.
+- Migrationen `add-loopia-domain-orders.sql` finns i DEV och PROD, och den schemalagda schemakontrollen 2026-12-13 visade identiska scheman.
 
 ## För att öppna försäljning
 
@@ -19,7 +20,7 @@ Kunden registreras som innehavare. Sajtmaskin står som faktura- och teknisk kon
 
 ## Avstämning i preview
 
-Vercel kör schemalagda jobb på produktionsdeploymenter. Ett godkänt pilotprov i preview behöver därför anropa `GET /api/domains/orders/reconcile` med miljöns `CRON_SECRET` som bearer-token. Upprepa efter orderns nästa avstämning och följ ordern till kvitterad registrering, DNS och HTTPS eller ett dokumenterat slutbesked. Använd testets isolerade databas och avsedda leverantörskonton. [Vercels cron-dokumentation](https://vercel.com/docs/cron-jobs/manage-cron-jobs)
+Vercel kör schemalagda jobb på produktionsdeploymenter. Köp i preview kräver att miljön har Stripes livenycklar, vilket den inte har i dag. Ett godkänt pilotprov där behöver dessutom anropa `GET /api/domains/orders/reconcile` med miljöns `CRON_SECRET` som bearer-token. Upprepa efter orderns nästa avstämning och följ ordern till kvitterad registrering, DNS och HTTPS eller ett dokumenterat slutbesked. Använd testets isolerade databas och avsedda leverantörskonton. [Vercels cron-dokumentation](https://vercel.com/docs/cron-jobs/manage-cron-jobs)
 
 ## Kundens befintliga DNS
 

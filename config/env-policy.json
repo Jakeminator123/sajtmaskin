@@ -528,7 +528,7 @@
       "key": "SAJTMASKIN_DOMAIN_PURCHASE",
       "classification": "optional_runtime",
       "recommendedVercelTargets": ["production"],
-      "notes": "Default off in code; on in Production since 2026-12-12 (owner decision, docs/decisions/README.md). Preview and Development have Stripe test keys, which block purchases anyway. Enables a one-year Swedish .se registration via a contracted Loopia reseller with an unexpired tariff, encrypted holder details, a live Stripe account and a signed webhook. DNS writes have their own gate. Without a valid LOOPIA_SE_RESELLER_TARIFF nothing can be bought; adding it opens purchases for customers at once. See docs/runbooks/domanpilot.md."
+      "notes": "Default off in code; on in Production since 2026-12-12 (owner decision, docs/decisions/README.md). Preview and Development have Stripe test keys, which block purchases anyway. Enables a one-year Swedish .se registration via a contracted Loopia reseller with an unexpired tariff, encrypted holder details, a live Stripe account and a signed webhook. DNS writes have their own gate. Without a valid LOOPIA_SE_RESELLER_TARIFF nothing can be bought; adding it and redeploying opens purchases for customers at once. The order worker needs the migration add-loopia-domain-orders.sql. See docs/runbooks/domanpilot.md."
     },
     {
       "key": "SAJTMASKIN_DISABLE_QUALITY_GATE",
