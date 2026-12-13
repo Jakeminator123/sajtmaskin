@@ -234,6 +234,9 @@ const RETIRED_ID_LEDGER = Object.freeze([
   // 2026-12-13: reparationer av en version som falls till kostnad 0 har ett
   // internt tak per version (F07 steg 3, samordnarens beslut under policy B).
   "SM-200",
+  // Samma dag: varje rad i fas openclaw och shadow bar egenkostnadens
+  // markning fran fasen sjalv (buildLlmUsageRecord).
+  "SM-184",
 ]);
 
 /**

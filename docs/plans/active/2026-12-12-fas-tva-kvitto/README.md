@@ -3,7 +3,7 @@
 Status: active (delstatus, fas två är inte stängd)
 Skrivet 2026-12-12 från `preview` `d6658bfc7` (efter #2207); omskrivet samma
 dag från `preview` `a55cb1adb` (efter #2216) och 2026-12-13 från `preview`
-`bc645cc53` (efter #2232).
+`bc645cc53` (efter #2232), med #2233 (`ab956ca34`) inräknad.
 
 Det här är ett kvitto, ingen plan. Planen är ägarens dokument 02 (kriterierna
 B1–B10 och K1–K6), 05 (beslut och arbetsordning) och 06 (avslut av fas två) i
@@ -27,7 +27,8 @@ Statusen «fas två kodklar – liveacceptans väntar» gäller **inte** än. Kv
 före den, avläst 2026-12-13:
 
 - Kostnadsjournalens rester (område 3): `SM-170` och `SM-175` (spår A) har
-  ingen PR; `SM-184` (spår J) är PR #2233, öppen.
+  ingen PR. `SM-184` (spår J) är rättad i #2233, mergad 01:11 UTC
+  (`ab956ca34`), deploy ej avläst (Vercels status `pending` vid avläsningen).
 - F22 är en redovisad blockerare (avsnitt 6, punkt 8).
 - Övriga öppna buggrader i avsnitt 6 är redovisade som kvarvarande blockerare
   eller som fas tre; ingen av dem är rättad i den här ändringen.
@@ -58,7 +59,7 @@ startar de betalande proven (D01). «Granskat» betyder att statusen
 | **B9** Verifierade kontaktuppgifter enligt policy, utan påhittade uppgifter och utan hela registret till modellen | Ja (F25, 06 §3) | Delvis: registrets adress är källmärkt underlag för Alina i byggaren, inte på sajten (#2205); bekräftade fakta når kampanjens första bygge bara från bolagets Företagsuppgifter, och en spärr stoppar registrets obekräftade gata i Alinas byggorder, reparation och snabbändring (#2216); Alinas ifyllning med bilder, inspect-punkt eller Figma-länk och kundens ja på hennes förslag bär hennes kännetecken till spärren, och byggkortet visar klartext i stället för råkoden (#2227, granskningens fynd 1 och 3) | #2205 `2b5bdfc3c`, #2216 `a55cb1adb`, #2227 `7b4d5de38` | Vercel `success` | Tester, granskat; riktigt bygge nej | `SM-190`, `SM-191`; begränsningen från fynd 2 står i kontraktet: utan byggorder saknas `customerText`, så Alinas text med gatan stoppas även om kunden nämnt gatan för henne ([`kostnadsfri-mail-register.md`](../../../contracts/kostnadsfri-mail-register.md)) |
 | **B10** Varje kvalitets- och retryfall har test och dokumenterad debitering och kvot, också en delvis sparad version | Ja (D04, 05 §3D, F07) | Delvis: avbruten ström (#2192, #2201), återställd version (#2197), högst två gratis reparationer (#2201); en slutligt stoppad version kostar 0 och tar ingen gratisplats, och tre underkännanden per konto och dygn spärrar nya byggstarter (#2210); F07 i tre steg: vägar utanför efterkontrollkedjan och kundens egen ändring (#2230), betald reparation som fälls, Deep Brief bakom spärren, schemats körning som vår kostnad och `SM-180` (#2231), tak per version (#2232, `SM-200`) | #2192 `ec020451d`, #2197 `87950dc85`, #2201 `fafb99939`, #2210 `6bfe336e9`, #2230 `c6a97f506`, #2231 `b19368baa`, #2232 `bc645cc53` | Vercel `success` | Tester och tung CI, granskat; riktigt bygge nej | `SM-178`; F07:s rester `SM-192`–`SM-199` och `SM-201`–`SM-206` |
 | **K1** Ett körnings-id följer Alina, brief, kodgenerering, verifiering, reparation, shadow och media | Ja (02) | Delvis: Alinas turer får chatt, session och gäst; finalize skriver körningens eget `run_id` (#2202); shadow-raderna har `run_id` (#2217) | #2202 `e2845b9cd`, #2217 `eeea0a887` | Vercel `success` | Tester; riktigt bygge nej | Kedjan inte mätt |
-| **K2** Egenkostnad skild från kunddebiterbar kostnad; betalda fel och shadow syns; okänd kostnad är inte noll | Ja (D04, F30) | Delvis: Alinas turer som egenkostnad (#2202); shadow-anropen och Alinas tips- och demoanrop journalförs som egenkostnad med `customerBillable: false`, och okänd kostnad blir `NULL` med `costStatus` `unknown` (#2217); en körning som schemat startar har `customerBillable: false` (#2231) | #2202 `e2845b9cd`, #2217 `eeea0a887`, #2231 `b19368baa` | Vercel `success` | Tester, typecheck, granskat; avräkningens SQL inte körd mot en shadow-rad | `SM-170` och `SM-175` (spår A, ingen PR); källanalys och webbsökning utan märkning (`SM-184`, spår J, PR #2233 öppen) |
+| **K2** Egenkostnad skild från kunddebiterbar kostnad; betalda fel och shadow syns; okänd kostnad är inte noll | Ja (D04, F30) | Delvis: Alinas turer som egenkostnad (#2202); shadow-anropen och Alinas tips- och demoanrop journalförs som egenkostnad med `customerBillable: false`, och okänd kostnad blir `NULL` med `costStatus` `unknown` (#2217); en körning som schemat startar har `customerBillable: false` (#2231); Alinas källanalys och webbsökning bär märkningen själva (#2233, `SM-184`) | #2202 `e2845b9cd`, #2217 `eeea0a887`, #2231 `b19368baa`, #2233 `ab956ca34` | Vercel `success`; #2233: mergat, deploy ej avläst (`pending`) | Tester, typecheck, granskat; avräkningens SQL inte körd mot en shadow-rad | `SM-170` och `SM-175` (spår A, ingen PR) |
 | **K3** Faktisk modell, nivå och prisversion fryses; okänd nivå märks | Ja (raden 2026-12-11, D03) | Ja för nya rader: serverad nivå (#2191), Alinas Fast-tur och bildrader (#2202) | #2191 `c0346a13d`, #2202 `e2845b9cd` | Vercel `success` | Tester; riktigt bygge nej | Alinas standardväg förblir `unknown` tills gatewayn rapporterar nivån |
 | **K4** Hela strömfelkedjan har en uttrycklig kvot- och avdragsregel; ingen dubbeldebitering | Ja (D04, 05 §3D) | Delvis: #2192, #2197, #2201, #2210 och F07 i #2230–#2232; regeln per händelse står i [llm-pipeline](../../../architecture/llm-pipeline.md#fel-avbrott-och-debitering-per-händelse) | #2192 `ec020451d`, #2197 `87950dc85`, #2201 `fafb99939`, #2210 `6bfe336e9`, #2230 `c6a97f506`, #2231 `b19368baa`, #2232 `bc645cc53` | Vercel `success` | Tester och tung CI, granskat | `SM-198` (betald reparation fälld utanför sin begäran debiteras), `SM-205` (rutt och ström samtidigt); inget Postgres-test bokar två gratis reparationer samtidigt |
 | **K5** Startkrav, slutavdrag, text vid lågt saldo och paketvärde är begripliga och stöds av data | Ja (D03, raden 2026-12-11) | Delvis: startkraven höjda (#2191) | #2191 `c0346a13d` | Vercel `success` | Tester | Kalibrering mot representativa data inte gjord |
@@ -75,8 +76,9 @@ version i `starting` eller `superseded`, med fördubblad väntan, `a42aa5e1b`),
 #2225 (det här kvittot, `4f2797170`) och #2229 (beslutsregistrets kanoniska
 källa, `14fa66d0c`). F23 är förberett, inte påslaget (avsnitt 6).
 
-Öppna PR:er vid avläsningen 2026-12-13: #2233 (`SM-184`, spår J, head
-`c9bbb78c5`), #2228 (adminlabbet för Alinas registerbibliotek, utkast, hör till
+#2233 (`SM-184`, spår J) mergades 2026-12-13 01:11 UTC (`ab956ca34`, etikett
+`ci-tung`, `buggranskning` `success`). Öppna PR:er vid avläsningen 2026-12-13:
+#2228 (adminlabbet för Alinas registerbibliotek, utkast, hör till
 fas tre) och #2039 (promptcache för Anthropic, utanför fas två).
 
 ## 3. Dokument 06 §3: de åtta områdena
@@ -85,7 +87,7 @@ fas tre) och #2039 (promptcache för Anthropic, utanför fas två).
 |---|---|---|---|
 | 1. Slutligt kvalitetsunderkänd leverans | Genomfört och mergat: D04 med ägarens preciseringar A–D (#2210 `6bfe336e9`) och F07 i tre steg (#2230 `c6a97f506`, #2231 `b19368baa`, #2232 `bc645cc53`); Vercel `success`; inte provat | `SM-178`, `SM-192`–`SM-199`, `SM-201`–`SM-206` | B10, K4 |
 | 2. Gratis reparation och eget avbrott | Genomfört och mergat (#2201 `fafb99939`); en autofix som vårt fel bröt debiteras inte sedan #2231 (`SM-180`) | Manuella reparationsvägen (avsnitt 6, uppföljningar); Postgres-test för två samtidiga gratisbokningar | B10, K4 |
-| 3. Kostnadsjournal och shadow | Delvis: #2202 `e2845b9cd`; shadow och Alinas tips och demo som egenkostnad (#2217 `eeea0a887`); schemats körning som egenkostnad (#2231 `b19368baa`) | `SM-170` och `SM-175` (spår A, ingen PR); `SM-184` (spår J, #2233 öppen); avräkningens SQL mot en shadow-rad | K1, K2 |
+| 3. Kostnadsjournal och shadow | Delvis: #2202 `e2845b9cd`; shadow och Alinas tips och demo som egenkostnad (#2217 `eeea0a887`); schemats körning som egenkostnad (#2231 `b19368baa`); källanalys och webbsökning märkta (#2233 `ab956ca34`, `SM-184`) | `SM-170` och `SM-175` (spår A, ingen PR); avräkningens SQL mot en shadow-rad | K1, K2 |
 | 4. Projektgräns före brief | Genomfört och mergat (#2212 `bbd61d949`) | – | B5, K2 |
 | 5. Val över inloggning | Genomfört och mergat (#2213 `2480d6411`) | `SM-182`; `SM-183` | B4, B5 |
 | 6. Första mejlbyggets omfattning | Genomfört och mergat (#2207 `d6658bfc7`) | Inget provbygge kört | B4, B8 |
@@ -96,7 +98,7 @@ fas tre) och #2039 (promptcache för Anthropic, utanför fas två).
 
 | Tjänst | Release | Bevis | Inte provat | Återställning |
 |---|---|---|---|---|
-| Vercel preview | Grenen `preview` står på `bc645cc5348eb8fd29fc388b8cddee1448f50755` (#2232). Vercels commitstatus `success`: `fb88da79d` (#2226) 18:37 UTC, `14fa66d0c` (#2229) 19:06 UTC och `7b4d5de38` (#2227) 19:15 UTC 2026-12-12; `c6a97f506` (#2230) 21:14 UTC 2026-12-12; `b19368baa` (#2231) 00:17 UTC och `bc645cc53` (#2232) 01:01 UTC 2026-12-13 (avläst 2026-12-13). Att `preview.sajtmaskin.se` pekar på en viss deploy är inte avläst här | GitHubs commitstatus | Ett riktigt bygge | Vercels rollback till föregående deploy |
+| Vercel preview | Grenen `preview` står på `ab956ca34adf6ec2624ce05aed8d942e3eddaef1` (#2233); Vercels status för den var `pending` vid avläsningen 2026-12-13, alltså mergat, deploy ej avläst. Föregående head `bc645cc5348eb8fd29fc388b8cddee1448f50755` (#2232). Vercels commitstatus `success`: `fb88da79d` (#2226) 18:37 UTC, `14fa66d0c` (#2229) 19:06 UTC och `7b4d5de38` (#2227) 19:15 UTC 2026-12-12; `c6a97f506` (#2230) 21:14 UTC 2026-12-12; `b19368baa` (#2231) 00:17 UTC och `bc645cc53` (#2232) 01:01 UTC 2026-12-13 (avläst 2026-12-13). Att `preview.sajtmaskin.se` pekar på en viss deploy är inte avläst här | GitHubs commitstatus | Ett riktigt bygge | Vercels rollback till föregående deploy |
 | Fly `vm-fly-jakem` (preview-host och gästbild, delas av dev, preview och master) | Release `b62229329a4ce46c70752cc73c0af2bb4c5e283d`, gästbild `g19360c424d30-b62229329` (#2203) | Health godkänd, rökprov 17,4 s (samordnarens rapport 2026-12-12, inte avläst igen) | `guest-verify-deps` i ett riktigt bygge | Föregående gästbild `gafe1951ba2b3-350d2909c` |
 | Render `openclaw-sajtagenten` (Alinas gateway, delad med produktionen) | Deploy `dep-dcegtr8jo6nc73c1ii3g`, live 2026-12-12 09:11 UTC, från master `cd44711aa` (#2208); fortfarande senaste deploy vid avläsningen 2026-12-13. #2221:s ändring i `TOOLS.md` är inte med; den når gatewayn vid nästa release från `master` | Renders deploylista (avläst 2026-12-13); bootloggen 2026-12-12: `dreaming=off`, tio oanvända plugins av, `http server listening (4 plugins: anthropic, device-pair, memory-core, openai)`; `GET https://sajtmaskin.se/api/openclaw/health` gav 200 och `readiness: "ready"` | En riktig chattur och en `alina-init`-tur | Render-rollback till `dep-dcbbd1s0916s73el4q7g` |
 | Render `sajtmaskin-dash` (JakobScrape) | Deploy `dep-dcenjq95efls73928p60` från `jakob-branch` `14bdc4c9` (JakobScrape #40), live 2026-12-12 16:47 UTC; fortfarande senaste deploy vid avläsningen 2026-12-13 | Renders deploylista (avläst) | – (bara test och fixtur) | Render-rollback till `dep-dcefu7e8bjmc7381f43g` (#39) |
@@ -134,7 +136,7 @@ fas tre) och #2039 (promptcache för Anthropic, utanför fas två).
    mergade. Kvar: `SM-190` och `SM-191`, och begränsningen från fynd 2
    (B9-raden).
 3. Kostnadsjournalens rester: `SM-170` och `SM-175` (spår A, ingen PR vid
-   avläsningen), `SM-184` (spår J, PR #2233 öppen, head `c9bbb78c5`).
+   avläsningen). `SM-184` är rättad i #2233 (`ab956ca34`).
 4. F14: menylänkarna (#2218 `954d7a9c4`) och regeln till modellen (#2226
    `fb88da79d`) är mergade. Kvar: efterbehandlingen når 3 av 11 riktiga
    headers i fixturerna, och regelns effekt är inte mätt.
