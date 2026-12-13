@@ -76,6 +76,7 @@ import {
   establishGenerationBilling,
   getGenerationBillingSettings,
   normalizeGenerationBillingClaimKeys,
+  PRICE_TABLE_CONTENT_VERSION,
   reattributeGenerationBillingUsage,
   reconcilePendingGenerationBillings,
 } from "./generation-billing";
@@ -419,7 +420,9 @@ describe("generation billing recovery", () => {
     expect(candidateQuery.sql).not.toMatch(/status in \([^)]*charged[^)]*\)/);
   });
 
-  // SM-175: a marker that waits only for a model's price is retried on new usage or a new price table.
+  // SM-175: a marker that waits only for a model's price is retried on new
+  // usage or a changed model in the price table (finding F3 on #2235: the
+  // table's content, not `schemaVersion:verifiedAt`).
   it("takes an unpriced marker up again only on new usage or a new price table", async () => {
     await reconcilePendingGenerationBillings(25);
     const candidateQuery = renderSql(execute.mock.calls[0]?.[0]);
@@ -428,7 +431,8 @@ describe("generation billing recovery", () => {
     expect(text).toMatch(
       /gb\.status in \('unpriced', 'needs_reconciliation'\) and \(gb\.price_breakdown ->> 'unpricedatpriceversion'\) is distinct from \$\d+::text/,
     );
-    expect(candidateQuery.params).toContain(MODEL_PRICE_VERSION);
+    expect(candidateQuery.params).toContain(PRICE_TABLE_CONTENT_VERSION);
+    expect(candidateQuery.params).not.toContain(MODEL_PRICE_VERSION);
     // New usage still takes it up: the count and the unattached claim.
     expect(text).toContain("or gb.llm_calls <>");
     expect(text).toContain("or exists ( select 1 from llm_usage unattached");

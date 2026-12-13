@@ -63,7 +63,7 @@ type CanvasData = {
 const DATA: CanvasData = {
   "meta": {
     "repo": "Jakeminator123/sajtmaskin",
-    "commit": "b881b4c34",
+    "commit": "1beb5cfc9",
     "commitDate": "2026-12-13",
     "sinceDays": 14
   },
@@ -72,7 +72,7 @@ const DATA: CanvasData = {
     "openP0": 0,
     "openP1": 0,
     "openP2": 4,
-    "openP3": 39,
+    "openP3": 41,
     "blocked": 3,
     "shaky": 4,
     "evalExactHitPct": null

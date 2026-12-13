@@ -350,19 +350,19 @@ vanlig strömmad usage.
 
 Ett misslyckat anrop (`ok: false`) som förbrukat tokens är vår
 leverantörskostnad: det räknas i markörens `provider_cost_*` och i admins
-självkostnad (`SM-170`). Kundens pris byggs bara på kundens anrop
-(`customerCostMicroUsd` i `buildGenerationQuote`): de lyckade, och ett svar som
-klipptes vid längdtaket (`output_truncated`), eftersom ett avklippt svar
-debiterar versionen som förut, också en återställd version, vars huvudsteg är
-det avklippta anropet. Alla andra misslyckade anrop med tokens (ett leverantörs-
-eller strömfel, en öppningsbild som aldrig nådde sidan, ett internt anrop som
-föll, ett fel som inte känns igen) står utanför kundens pris som förut och
-märks `customerBillable: false` i `price_breakdown.calls`. Ett misslyckat anrop
-utan tokens kostar inget. Saknar en modell pris larmar avräkningen i loggen
+självkostnad (`SM-170`). Kundens pris är oförändrat: det byggs bara på de
+lyckade anropen (`customerCostMicroUsd` i `buildGenerationQuote`). Ett
+misslyckat anrop med tokens, också ett svar som klipptes vid längdtaket
+(`output_truncated`), står utanför kundens pris, dess fullständighet och dess
+skattningsmärke, och märks `customerBillable: false` i `price_breakdown.calls`
+(samordnarens beslut på granskningen av #2235). Ett misslyckat anrop utan tokens
+kostar inget. Saknar en modell pris larmar avräkningen i loggen
 (`[generation-billing] Model without a price`, `SM-175`); väntar kundens pris
-bara på ett pris skriver den pristabellens version
-(`price_breakdown.unpricedAtPriceVersion`), och avstämningen tar sedan upp
-markören igen först när ny usage kommit eller pristabellen ändrats.
+bara på ett pris skriver den pristabellens innehållsversion
+(`price_breakdown.unpricedAtPriceVersion`, en hash av tabellens modeller och
+priser), och avstämningen tar sedan upp markören igen först när ny usage kommit
+eller en modell eller ett pris i tabellen ändrats, också när
+`schemaVersion` och `verifiedAt` står kvar.
 
 1 kr = 1 credit: `sekPerCreditOre` är 100 och får aldrig överstiga listpriset,
 Startpaketets pris per credit (`CREDIT_PACKAGE_SEK_PER_CREDIT_ORE` i
@@ -507,7 +507,7 @@ samordnaren 2026-12-12. Det som stycket «Slutligt stoppad» kallar agentens val
 | Tredje underkännandet (`rejected`) för samma konto inom ett rullande dygn | Varje stoppad version kostar ändå 0; nya byggstarter nekas sedan med 403 `quality_gate_build_block` före modellanrop, tills fönstret glidit eller en admin öppnat | Som förut | Oförändrat | De två gratis reparationerna per version går som vanligt; en betald reparation är en ny beställning och nekas med samma 403 före modellanrop, på alla vägar (samordnarens tolkning av B och C, F07 steg 2) |
 | Autofix på plats som vårt fel bröt (leverantör, vår databas eller vårt nätverk) på en version som redan har en vanlig markör (`SM-180`) | Begärans egen usage 0: den stoppas som `our_fault` på sin nyckel; resten av versionen som förut | Som förut | Oförändrat | Versionens vanliga regel |
 | Samma delversion när kunden trycker Avbryt eller lämnar ett bygge som inte körs klart | Versionens usage som förut | Som en vanlig version | Ja, om inget fel från oss kom före avbrottet | Versionens vanliga regel |
-| Avklippt svar (längdtak, `output_truncated`) | Som förut: versionens usage, också det avklippta anropet (`SM-170`), utan version fast pris | Som en vanlig version | Ja | Versionens vanliga regel |
+| Avklippt svar (längdtak, `output_truncated`) | Versionens usage utan det avklippta anropet, som förut; anropet är vår kostnad (`SM-170`); utan version fast pris | Som en vanlig version | Ja | Versionens vanliga regel |
 | Dubbla callbacks (två `done`, ny avräkning, sen usage) | En gång: `createCommitCreditsOnce` släpper bara det första anropet, och settlement är idempotent under markörens radlås | Högst en per version | En tur per kundrad | Oförändrad |
 | Återanslutning med samma begäran (samma beställnings-id) | Inget nytt drag: en pågående beställning svarar 409, och det fasta priset har beställningens id som idempotensnyckel | Ingen ny | Ingen ny tur | Oförändrad |
 | Reparation 1–2 på en version med undantag (Fixa-knappen, Alinas `request_repair`, automatisk autofix, manuella rutten) som skriver versionen | 0, också för sen usage | Ingen | Nej (ingen kundtur) | Gratis och utan startkrav (inget saldo krävs); bokad under markörens radlås |
