@@ -246,6 +246,20 @@ const RETIRED_ID_LEDGER = Object.freeze([
   // Samma dag: fem slutliga order utan version till kostnad 0 per konto och
   // dygn stoppar nya byggstarter (F07 steg 5, samordnarens gransvarde).
   "SM-209",
+  // 2026-12-13, #2238: plan-laget behaller byggval i grindens utkast, och en
+  // kortad text vinner vid pagehide.
+  "SM-182",
+  "SM-183",
+  // 2026-12-13, #2239: ett befintligt bokningssystem ar ingen bestallning,
+  // rostsparet laser Alinas fraga i sista stycket, prompten sager inte
+  // "at gangen".
+  "SM-185",
+  "SM-186",
+  "SM-189",
+  // 2026-12-13, #2240: in-progress far 30 minuters tidsgrans for importerad
+  // grundversion, och "sida anvandbar" kraver passed.
+  "SM-187",
+  "SM-188",
 ]);
 
 /**

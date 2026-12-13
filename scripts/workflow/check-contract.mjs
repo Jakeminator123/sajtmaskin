@@ -72,7 +72,7 @@ export const POLICY_FLOORS = Object.freeze({
   // SM-170 (misslyckade anrop med tokens är vår kostnad), SM-175 (en modell
   // utan pris larmar och stoppar avstämningens upprepning) och SM-209 (taket
   // för order utan version, F07 steg 5).
-  retiredBugIdsSha256: "f45f116fc0000d43b06330641daa7f814b5ad267bdd8037a964d458dfb076c2d",
+  retiredBugIdsSha256: "45918245900a3a9c802ba53eb5517fb80f65a9d8ef52a7600ef599cb1c53f526",
   // Canonical required PR-head checks and the workflow that may publish them.
   // GitHubs live ruleset is mergeägare; denna karta hindrar namnspoofing.
   requiredCheckOwners: REQUIRED_CHECK_OWNERS,
