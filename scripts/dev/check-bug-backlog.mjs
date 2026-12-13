@@ -231,6 +231,9 @@ const RETIRED_ID_LEDGER = Object.freeze([
   // Samma dag: en autofix pa plats som vart fel brot debiteras inte langre
   // (F07 steg 2, #2231).
   "SM-180",
+  // 2026-12-13: varje rad i fas openclaw och shadow bar egenkostnadens
+  // markning fran fasen sjalv (buildLlmUsageRecord).
+  "SM-184",
 ]);
 
 /**
