@@ -43,7 +43,7 @@ import { briefBusinessFactsCacheExtras } from "@/lib/builder/brief-business-fact
 import { loadBusinessFactsForProject } from "@/lib/projects/business-facts-loader";
 import type { BusinessFactsPersisted } from "@/lib/projects/business-facts-schema";
 import { getCurrentUser } from "@/lib/auth/auth";
-import { qualityGateBuildBlockResponse, readBriefQualityGateBuildBlock } from "@/lib/credits/brief-build-block";
+import { accountBuildBlockResponse, readBriefQualityGateBuildBlock } from "@/lib/credits/brief-build-block";
 import { checkProjectCapForFirstChat } from "@/lib/projects/project-cap";
 import {
   isPaidProjectTier,
@@ -166,8 +166,9 @@ async function briefProjectCapDenial(
 
 /**
  * F07 step 2 (D04, point B): the Deep Brief is a build's first model call, so
- * the account's quality-gate build block refuses it here like the build
- * start does (`prepareGenerationCredits`), with the same 403
+ * the account's build block (the quality gate's, or since F07 step 5 the cap
+ * on orders without a version) refuses it here like the build start does
+ * (`prepareGenerationCredits`), with the same 403
  * (`readBriefQualityGateBuildBlock` has the exceptions). A failed account
  * read or project lookup lets the brief run, like the project cap above.
  */
@@ -220,7 +221,7 @@ export async function POST(req: Request) {
         return NextResponse.json(projectLimitResponseBody(projectCapDenial), { status: 403 });
       }
       const buildBlock = await briefQualityGateBuildBlock(briefUser, project);
-      if (buildBlock) return qualityGateBuildBlockResponse(buildBlock);
+      if (buildBlock) return accountBuildBlockResponse(buildBlock);
 
       const {
         prompt: submittedPrompt,

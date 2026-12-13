@@ -8,6 +8,22 @@ import {
   type QualityGateBuildBlock,
   type QualityGateVersionRepairCap,
 } from "@/lib/db/services/generation-billing";
+import {
+  getUnbilledOrderBuildBlock,
+  UNBILLED_ORDER_BUILD_BLOCK_CODE,
+  unbilledOrderBuildBlockMessage,
+  type UnbilledOrderBuildBlock,
+} from "@/lib/db/services/unbilled-order-block";
+
+/**
+ * The account's build block from either cap: the quality gate's rejected
+ * orders (D04, point B) or the orders that ended without a version at cost 0
+ * (F07 step 5, `unbilled-order-block.ts`). The two are counted separately and
+ * never added together; they refuse the same starts with the same 403 shape.
+ */
+export type AccountBuildBlock =
+  | Extract<QualityGateBuildBlock, { blocked: true }>
+  | Extract<UnbilledOrderBuildBlock, { blocked: true }>;
 
 /**
  * D04, point B: the refusal of a new build start while the account's build
@@ -33,6 +49,32 @@ export function qualityGateBuildBlockResponse(
     },
     { status: 403 },
   );
+}
+
+/**
+ * F07 step 5: the refusal of a start while either cap holds, in the build
+ * block's shape. The unbilled-order cap has its own `code` and text; the
+ * client keys on `limitReached` and shows `error`, so it needs no new surface.
+ * `freeRepairsLeft` applies to the quality-gate text only: the unbilled-order
+ * text always says that new builds and paid repairs wait.
+ */
+export function accountBuildBlockResponse(
+  block: AccountBuildBlock,
+  options: { freeRepairsLeft?: boolean } = {},
+): Response {
+  if ("kind" in block) {
+    return Response.json(
+      {
+        success: false,
+        error: unbilledOrderBuildBlockMessage(block.reopensAt),
+        code: UNBILLED_ORDER_BUILD_BLOCK_CODE,
+        limitReached: true,
+        reopensAt: block.reopensAt.toISOString(),
+      },
+      { status: 403 },
+    );
+  }
+  return qualityGateBuildBlockResponse(block, options);
 }
 
 /**
@@ -64,7 +106,8 @@ export function qualityGateVersionRepairCapResponse(
  * repair of an open order and an ordinary repair never ask (the coordinator's
  * decision on fynd F5, #2231). Test accounts and a campaign benefit are never
  * blocked, and an unreadable block lets it run. The text says that paid
- * repairs are paused, never that this one can run (fynd F4).
+ * repairs are paused, never that this one can run (fynd F4). F07 step 5: the
+ * unbilled-order cap refuses it the same way.
  */
 export async function paidRepairBuildBlockRefusal(credits: {
   user: { id: string };
@@ -72,21 +115,42 @@ export async function paidRepairBuildBlockRefusal(credits: {
   campaignBenefit?: unknown;
 }): Promise<Response | null> {
   if (credits.isTest || credits.campaignBenefit) return null;
-  const block = await readQualityGateBuildBlock(credits.user.id);
-  return block.blocked ? qualityGateBuildBlockResponse(block, { freeRepairsLeft: false }) : null;
+  const block = await readAccountBuildBlock(credits.user.id);
+  return block ? accountBuildBlockResponse(block, { freeRepairsLeft: false }) : null;
 }
 
 /**
- * The block, read fail-open: a read error never stops a build start (the
- * agent's choice). Shared by the build start (`prepareGenerationCredits`)
- * and the Deep Brief (`brief-build-block.ts`, F07 step 2).
+ * The account's block from either cap, each read fail-open: a read error
+ * never stops a build start (the agent's choice). The quality-gate block is
+ * read first and wins when both hold. Shared by the build start
+ * (`prepareGenerationCredits`), the Deep Brief (`brief-build-block.ts`) and
+ * the explicitly paid repair (`paidRepairBuildBlockRefusal`).
  */
+export async function readAccountBuildBlock(userId: string): Promise<AccountBuildBlock | null> {
+  const quality = await readQualityGateBuildBlock(userId);
+  if (quality.blocked) return quality;
+  const unbilled = await readUnbilledOrderBuildBlock(userId);
+  return unbilled.blocked ? unbilled : null;
+}
+
+/** The quality-gate block, read fail-open. */
 export async function readQualityGateBuildBlock(userId: string): Promise<QualityGateBuildBlock> {
   if (!dbConfigured) return { blocked: false };
   try {
     return await getQualityGateBuildBlock(userId);
   } catch (error) {
     console.error("[credits] Quality-gate build block unreadable; admitting the build:", error);
+    return { blocked: false };
+  }
+}
+
+/** F07 step 5: the unbilled-order cap, read fail-open like the quality-gate block. */
+export async function readUnbilledOrderBuildBlock(userId: string): Promise<UnbilledOrderBuildBlock> {
+  if (!dbConfigured) return { blocked: false };
+  try {
+    return await getUnbilledOrderBuildBlock(userId);
+  } catch (error) {
+    console.error("[credits] Unbilled-order build block unreadable; admitting the build:", error);
     return { blocked: false };
   }
 }

@@ -323,6 +323,30 @@ databasens `NOW()` och exkluderar versionens historiska usage. Efterföljande
 repair-upserts bevarar både gränsen och den frysta pris-snapshoten, men lägger
 till requestens claim-nyckel.
 
+`prompt_handoffs` med `source = 'f07-unbilled-order'` (F07 steg 5,
+[unbilled-order-block.ts](../../src/lib/db/services/unbilled-order-block.ts))
+är en rad per accepterad bygg- eller reparationsorder som slutat utan version
+och kostat 0 enligt F07, för kontots tak. Raden kräver ingen migrering: `id` är
+`f07-unbilled:` plus sha256 av `[user_id, körningens claimKey]`, så
+primärnyckeln räknar en körning en gång. `prompt` är tom, och `payload` är
+`{ chatId, reason, buildRequestId? }`. Taket räknar kontots rader med källan
+och prefixet, `created_at` inom det senaste dygnet och `consumed_at IS NULL`.
+En admin som öppnar spärren sätter `consumed_at` och `payload.releasedAt` och
+`releasedBy` i en sats, i samma transaktion som kvalitetsspärrens öppning
+(`reopenAccountBuildBlocks`). Läsningen går via `idx_prompt_handoffs_user`, som
+finns i `schema.ts` och `add-performance-indexes.mjs` men inte i `db-init.mjs`;
+utan det avgränsar `idx_prompt_handoffs_created_at` läsningen till dygnet.
+Ingen städning eller TTL tar bort tabellens rader:
+ingen kod i `src` raderar ur den och inget schema rör den.
+`scripts/db/wipe-generated-sites.mjs` är en manuell rensning av dev. De
+andra läsarna filtrerar på sin egen källa eller sitt eget id (`build-request.ts`,
+`guided-chat-order.ts`, `guided-chat-start.ts`, `audit-build-handoff.ts`), och
+den publika handoff-API:n (`getPromptHandoffByIdForOwner`,
+`consumePromptHandoffForOwner` i `projects.ts`) vägrar prefixet. En
+kontosammanslagning (`kostnadsfri-account.ts`) flyttar raderna med kontot.
+Skrivningen är fail-open: ett fel loggas och strömmen slutar som förut, och
+taket missar då den ordern.
+
 ### Säkerhets-strikthet (constraints i DB:n)
 
 DB:n vägrar dålig data oavsett vad koden försöker spara:

@@ -124,6 +124,11 @@ const logPlanModeGenerationStart = vi.hoisted(() => vi.fn());
 const resolvePlanModePlannerSettings = vi.hoisted(() => vi.fn());
 const createOwnEnginePlanModeResponse = vi.hoisted(() => vi.fn());
 const createCommitCreditsOnce = vi.hoisted(() => vi.fn(() => vi.fn(async () => undefined)));
+// F07 step 5: the stream's report toward the unbilled-order cap; the real
+// recorder is proven in credits-handler.test.ts.
+const unbilledRecorder = vi.hoisted(() => vi.fn(async (_reason: string) => {}));
+const createUnbilledOrderRecorder = vi.hoisted(() =>
+  vi.fn((_creditCheck: unknown, input: { counts: boolean }) => (input.counts ? unbilledRecorder : undefined)));
 const getVersionsByChat = vi.hoisted(() =>
   vi.fn(async (): Promise<Array<{ id: string; edit_kind?: string | null }>> => []),
 );
@@ -523,6 +528,7 @@ vi.mock("@/lib/gen/stream/finalize-version", () => ({
 
 vi.mock("@/lib/api/engine/chats/credits-handler", () => ({
   createCommitCreditsOnce,
+  createUnbilledOrderRecorder,
 }));
 
 // Ägarbeslut 2026-12-12: the autofix's booking on a waived version. Every
@@ -1194,9 +1200,13 @@ describe("POST /api/engine/chats/[chatId]/stream own-engine follow-up route (mig
     expect(createCommitCreditsOnce).toHaveBeenLastCalledWith(expect.anything(), {
       rejectIfNegativeFixedCommit: false, fixedChargeKey: accepted.id,
     });
+    // F07 step 5 (H07 on #2237): the cap's row carries the accepted order.
+    expect(createUnbilledOrderRecorder.mock.calls.at(-1)?.[1]).toMatchObject({ counts: true, buildRequestId: accepted.id });
 
     await readSseEvents(await send({}));
     expect(createCommitCreditsOnce).toHaveBeenLastCalledWith(expect.anything(), { rejectIfNegativeFixedCommit: false });
+    expect((createUnbilledOrderRecorder.mock.calls.at(-1)?.[1] as { buildRequestId?: string }).buildRequestId)
+      .toBeUndefined();
   });
 
   describe("H24: the build runs to its end when the customer leaves", () => {
@@ -3833,16 +3843,26 @@ describe("POST /api/engine/chats/[chatId]/stream own-engine follow-up route (mig
     // exempt; an autofix of a version whose order is closed is a build start
     // (fynd F3 on #2210).
     it("applies the quality-gate build block to an ordinary turn, an autofix of a closed order and a paid booking, never to a free booking or an open order", async () => {
+      // F07 step 5: exactly the starts the block may refuse count toward the
+      // unbilled-order cap when they end without a version at cost 0.
+      const countsTowardCap = (expected: boolean) => {
+        expect(createUnbilledOrderRecorder.mock.calls.at(-1)?.[1]).toMatchObject({ counts: expected, chatId: "chat_1" });
+        const [input] = vi.mocked(createOwnEnginePipelineAndGenerationStream).mock.calls.at(-1)!;
+        expect((input as { onUnbilledWithoutVersion?: unknown }).onUnbilledWithoutVersion)
+          .toBe(expected ? unbilledRecorder : undefined);
+      };
       getVersionsByChat.mockResolvedValueOnce([{ id: "ver_built", edit_kind: null }]);
       pipeline();
       await (await post()).text();
       expect(prepareGenerationCredits.mock.calls.at(-1)?.[4]).toEqual({ qualityGateBuildBlock: true });
+      countsTowardCap(true);
       resetChatGenerationLocksForTests();
 
       autofix();
       pipeline();
       await (await post()).text();
       expect(prepareGenerationCredits.mock.calls.at(-1)?.[4]).toEqual({ qualityGateBuildBlock: true });
+      countsTowardCap(true);
       resetChatGenerationLocksForTests();
 
       autofix();
@@ -3850,6 +3870,7 @@ describe("POST /api/engine/chats/[chatId]/stream own-engine follow-up route (mig
       pipeline();
       await (await post()).text();
       expect(prepareGenerationCredits.mock.calls.at(-1)?.[4]).toEqual({ qualityGateBuildBlock: false });
+      countsTowardCap(false);
       resetChatGenerationLocksForTests();
 
       autofix({ acceptPaidRepair: true });
@@ -3857,6 +3878,7 @@ describe("POST /api/engine/chats/[chatId]/stream own-engine follow-up route (mig
       pipeline();
       await (await post()).text();
       expect(prepareGenerationCredits.mock.calls.at(-1)?.[4]).toEqual({ qualityGateBuildBlock: true });
+      countsTowardCap(true);
       resetChatGenerationLocksForTests();
 
       autofix();
@@ -3864,6 +3886,7 @@ describe("POST /api/engine/chats/[chatId]/stream own-engine follow-up route (mig
       pipeline();
       await (await post()).text();
       expect(prepareGenerationCredits.mock.calls.at(-1)?.[4]).toEqual({ qualityGateBuildBlock: false });
+      countsTowardCap(false);
     });
 
     const blockedAt = new Date("2026-12-13T09:30:00.000Z");
@@ -3921,6 +3944,36 @@ describe("POST /api/engine/chats/[chatId]/stream own-engine follow-up route (mig
       expect(repair.finish).toHaveBeenCalledExactlyOnceWith({ admitted: false });
       expect(createGenerationPipeline).not.toHaveBeenCalled();
       expect(addMessage).not.toHaveBeenCalled();
+    });
+
+    // F07 step 5: the unbilled-order cap refuses a paid booking in its own
+    // words, without the repair cap's notice in front.
+    it("refuses a paid booking under the unbilled-order cap with the cap's own words, and gives the booking back", async () => {
+      autofix({ acceptPaidRepair: true });
+      const repair = booked(true);
+      pipeline();
+      const { accountBuildBlockResponse } =
+        await vi.importActual<typeof import("@/lib/credits/quality-gate-build-block")>("@/lib/credits/quality-gate-build-block");
+      const { unbilledOrderBuildBlockMessage } =
+        await vi.importActual<typeof import("@/lib/db/services/unbilled-order-block")>("@/lib/db/services/unbilled-order-block");
+      prepareGenerationCredits.mockImplementationOnce(async () => ({
+        ok: false,
+        cost: 0,
+        response: accountBuildBlockResponse({ blocked: true, kind: "unbilled_orders", orders: 5, reopensAt: blockedAt }),
+      }));
+
+      const response = await post();
+
+      expect(response.status).toBe(403);
+      expect(await response.json()).toEqual({
+        success: false,
+        error: unbilledOrderBuildBlockMessage(blockedAt),
+        code: "unbilled_order_build_block",
+        limitReached: true,
+        reopensAt: blockedAt.toISOString(),
+      });
+      expect(repair.finish).toHaveBeenCalledExactlyOnceWith({ admitted: false });
+      expect(createGenerationPipeline).not.toHaveBeenCalled();
     });
 
     it("lets a blocked account's free booking through: the free repairs are the customer's right", async () => {

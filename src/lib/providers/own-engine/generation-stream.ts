@@ -34,6 +34,7 @@ import { runOwnEngineStreamPostFinalize } from "./generation-stream-post-finaliz
 import {
   classifyProviderError,
   isOurFault,
+  OUTPUT_TRUNCATED_CODE,
   STREAM_INCOMPLETE_CODE,
 } from "./provider-error-messages";
 import { OUR_FAULT_LOG_PREFIX } from "@/lib/db/chat-repository/generation-logs";
@@ -178,6 +179,16 @@ export interface GenerationStreamParams {
    * only then (`waived-version-repair.ts`).
    */
   onOurFault?: () => void;
+  /**
+   * F07 step 5: told once the order ended for good without a version at
+   * cost 0 (`chargeRunWithoutVersion`), never after our own infrastructure
+   * fault, a provider fault, the customer's stop, a question to the customer
+   * or a round the system left open for the customer (not final). The
+   * caller counts it toward the account's cap
+   * (`unbilled-order-block.ts`). Awaited after `done`; a failure is logged
+   * and never fails the stream's ending.
+   */
+  onUnbilledWithoutVersion?: (reason: string) => Promise<void>;
   /** Durable receipt update, owned by execution rather than by delivery of SSE frames. */
   onConfirmedNoArtifact?: () => Promise<void>;
   onCompleted?: (versionId?: string) => Promise<void>;
@@ -290,6 +301,16 @@ export function createOwnEngineGenerationStream(
       let postFinalizeError: unknown = null;
       let artifactMayExist = false;
       let hadPipelineError = false;
+      /**
+       * The coordinator's decision on fynd 2 in the review of #2237 (not the
+       * owner's words): the account's cap counts only an ending where the
+       * model answered and no version came of it. A thrown error, and a
+       * pipeline error that is not the model's own outcome (a cut answer or a
+       * silent model), set this; the ending after it is not counted, because
+       * such an error is more often ours than the customer's. It still costs
+       * 0 (F07, `chargeRunWithoutVersion`).
+       */
+      let errorBesideModelAnswer = false;
       let terminalMessagePersisted = false;
       // An unknown finalization error can occur after persistence. Never turn
       // that uncertainty (or a saved/recovered version) into permission to rebuild.
@@ -574,8 +595,23 @@ export function createOwnEngineGenerationStream(
        * Avbryt during our fault costs 0 (fynd 3 and 4). Our fault writes its
        * our-fault row here, so a partial file after our fault gets it too
        * (fynd 2).
+       *
+       * F07 step 5 (the coordinator's limit): an order that ended for good
+       * with cost 0 is told to the caller (`onUnbilledWithoutVersion`), which
+       * counts it toward the account's cap. Never told: our fault, a provider
+       * fault, the customer's stop, a question, a round the system left open
+       * for the customer (`awaitingInput` without a customer question), and an
+       * ending after an error beside the model's answer
+       * (`errorBesideModelAnswer`, the coordinator's decision on fynd 2,
+       * #2237). Such a round is not final, so the cap counts orders, not
+       * rounds. A failed report is logged and the stream ends as before; the
+       * cap then misses that order (fail-open).
        */
-      const chargeRunWithoutVersion = async (options: { customerQuestion: boolean }) => {
+      const chargeRunWithoutVersion = async (options: {
+        customerQuestion: boolean;
+        awaitingInput: boolean;
+        reason: string;
+      }) => {
         if (options.customerQuestion) {
           await commitCreditsUnlessProviderFault({ endedAsDesigned: true });
           return;
@@ -594,6 +630,16 @@ export function createOwnEngineGenerationStream(
           return;
         }
         warnLog("engine", "Credits not charged — the build order ended without a version (F07)", { chatId });
+        if (options.awaitingInput || errorBesideModelAnswer || !params.onUnbilledWithoutVersion) return;
+        try {
+          await params.onUnbilledWithoutVersion(options.reason);
+        } catch (error) {
+          errorLog("engine", "Could not count the unbilled order toward the account's cap (F07 step 5)", {
+            chatId,
+            reason: options.reason,
+            error: error instanceof Error ? error.message : String(error),
+          });
+        }
       };
 
       const finishWithoutVersion = async (
@@ -670,7 +716,11 @@ export function createOwnEngineGenerationStream(
           message: options?.userMessage ?? null,
         });
         devLogFinalizeSite();
-        await chargeRunWithoutVersion({ customerQuestion: options?.customerQuestion ?? awaitingInput });
+        await chargeRunWithoutVersion({
+          customerQuestion: options?.customerQuestion ?? awaitingInput,
+          awaitingInput,
+          reason,
+        });
         if (terminalMessagePersisted && !confirmedFailure && !artifactMayExist &&
             (awaitingInput || reason === F3_TOOL_ONLY_EXHAUSTED_REASON)) await confirmCompletion();
       };
@@ -947,7 +997,7 @@ export function createOwnEngineGenerationStream(
             "Genereringen stoppades innan version skapades eftersom en eller flera filer såg ut som partiel snippet-output.",
         });
         devLogFinalizeSite();
-        await chargeRunWithoutVersion({ customerQuestion: false });
+        await chargeRunWithoutVersion({ customerQuestion: false, awaitingInput: false, reason });
       };
 
       safeEnqueue(enc.encode(formatSSEEvent("chatId", { id: chatId })));
@@ -1216,6 +1266,12 @@ export function createOwnEngineGenerationStream(
                   forcedProviderFault: data?.providerFault === true,
                   infrastructureFault: data?.infrastructureFault === true,
                 });
+                // The model's own outcome: a cut answer, or a model that said
+                // nothing (`silentModel`, `stream-format.ts`). Any other error
+                // keeps the ending out of the account's cap (fynd 2, #2237).
+                if (classified.code !== OUTPUT_TRUNCATED_CODE && data?.silentModel !== true) {
+                  errorBesideModelAnswer = true;
+                }
                 fallbackVerificationSummary = `Återställd ofullständig version efter streamfel: ${classified.userMessage}`;
                 if (classified.code === STREAM_INCOMPLETE_CODE) {
                   streamIncompleteError = { message: classified.userMessage, code: classified.code };
@@ -1244,6 +1300,7 @@ export function createOwnEngineGenerationStream(
         }
       } catch (error) {
         hadPipelineError = true;
+        errorBesideModelAnswer = true;
         errorLog("engine", "Engine streaming error", error);
         const classified = classifyProviderError(error, "Engine streaming failed");
         noteStreamFault(classified, { thrown: { error } });
@@ -1397,6 +1454,7 @@ export function createOwnEngineGenerationStream(
               }
               // The turn still ends without a version below; a database or
               // network error here is ours by the same rule as in the stream.
+              errorBesideModelAnswer = true;
               noteStreamFault(classifyProviderError(fallbackError, "Engine streaming failed"), {
                 thrown: { error: fallbackError },
               });

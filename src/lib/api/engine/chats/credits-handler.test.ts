@@ -7,6 +7,8 @@ const settleGenerationBilling = vi.hoisted(() => vi.fn());
 const reattributeGenerationBillingUsage = vi.hoisted(() => vi.fn());
 const recordQualityGateStopWithRetries = vi.hoisted(() => vi.fn());
 const recordOurFaultRepairInterruption = vi.hoisted(() => vi.fn());
+const recordUnbilledOrder = vi.hoisted(() => vi.fn());
+const dbState = vi.hoisted(() => ({ configured: true }));
 
 vi.mock("@/lib/observability/llm-usage", () => ({
   attachVersionToPendingUsageAsync,
@@ -19,6 +21,11 @@ vi.mock("@/lib/db/services/generation-billing", () => ({
   recordQualityGateStopWithRetries,
   recordOurFaultRepairInterruption,
 }));
+vi.mock("@/lib/db/client", () => ({
+  get dbConfigured() { return dbState.configured; },
+  db: {},
+}));
+vi.mock("@/lib/db/services/unbilled-order-block", () => ({ recordUnbilledOrder }));
 vi.mock("@/lib/db/services/transactions", () => ({
   InsufficientCreditsError: class InsufficientCreditsError extends Error {
     readonly code = "INSUFFICIENT_CREDITS";
@@ -32,7 +39,7 @@ vi.mock("@/lib/db/services/transactions", () => ({
   },
 }));
 
-const { createCommitCreditsOnce } = await import("./credits-handler");
+const { createCommitCreditsOnce, createUnbilledOrderRecorder } = await import("./credits-handler");
 
 function creditCheck(overrides: Record<string, unknown> = {}) {
   return {
@@ -577,5 +584,64 @@ describe("createCommitCreditsOnce", () => {
       "[generation-billing] Kunde inte debitera completion-markören:",
       expect.any(Error),
     );
+  });
+});
+
+// F07 step 5 (SM-209): the stream's report of an order that ended without a
+// version at cost 0 becomes one row toward the account's cap.
+describe("createUnbilledOrderRecorder", () => {
+  const order = { counts: true, chatId: "chat_1", projectId: "proj_1", buildRequestId: "build_request:order-1" };
+  const check = (overrides: Record<string, unknown> = {}) =>
+    ({ user: { id: "user_1" }, isTest: false, campaignBenefit: null, ...overrides }) as never;
+
+  beforeEach(() => {
+    recordUnbilledOrder.mockReset().mockResolvedValue(true);
+    getLlmUsageContext.mockReturnValue({ claimKey: "claim_1" });
+    dbState.configured = true;
+  });
+
+  it("records the run under the account, keyed on the request's claim key", async () => {
+    const record = createUnbilledOrderRecorder(check(), order);
+    await record!("stream_ended_without_version");
+    expect(recordUnbilledOrder).toHaveBeenCalledExactlyOnceWith({
+      userId: "user_1", projectId: "proj_1", chatId: "chat_1", runKey: "claim_1",
+      reason: "stream_ended_without_version", buildRequestId: "build_request:order-1",
+    });
+  });
+
+  it("keys a run without a claim key on one key per recorder", async () => {
+    getLlmUsageContext.mockReturnValue({ claimKey: null } as never);
+    const record = createUnbilledOrderRecorder(check(), { ...order, buildRequestId: undefined });
+    await record!("a");
+    await record!("b");
+    const keys = recordUnbilledOrder.mock.calls.map(([input]) => (input as { runKey: string }).runKey);
+    expect(keys[0]).toMatch(/^run:/);
+    expect(keys[1]).toBe(keys[0]);
+    expect(recordUnbilledOrder.mock.calls[0]![0]).toMatchObject({ buildRequestId: null });
+  });
+
+  it.each([
+    ["a start the build block never refuses (plan, free repair, open order)", check(), { ...order, counts: false }],
+    ["a test account", check({ isTest: true }), order],
+    ["a campaign benefit", check({ campaignBenefit: { entitlementId: "e1", phase: "initial" } }), order],
+  ])("never counts %s", (_label, credit, input) => {
+    expect(createUnbilledOrderRecorder(credit, input)).toBeUndefined();
+  });
+
+  it("writes nothing without a database", async () => {
+    dbState.configured = false;
+    await createUnbilledOrderRecorder(check(), order)!("x");
+    expect(recordUnbilledOrder).not.toHaveBeenCalled();
+  });
+
+  it("never throws: a failed write is logged as an error and the cap misses that order", async () => {
+    recordUnbilledOrder.mockRejectedValue(new Error("db blink"));
+    const errors = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    await expect(createUnbilledOrderRecorder(check(), order)!("x")).resolves.toBeUndefined();
+    expect(errors).toHaveBeenCalledWith(
+      "[generation-billing] Could not count the unbilled order (F07 step 5); the cap misses it:",
+      expect.any(Error),
+    );
+    errors.mockRestore();
   });
 });

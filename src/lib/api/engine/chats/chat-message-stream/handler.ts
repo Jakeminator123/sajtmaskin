@@ -92,7 +92,7 @@ import {
 } from "@/lib/tenant";
 import { debugLog } from "@/lib/utils/debug";
 import { sendMessageSchema } from "@/lib/validations/chat-schemas";
-import { createCommitCreditsOnce } from "../credits-handler";
+import { createCommitCreditsOnce, createUnbilledOrderRecorder } from "../credits-handler";
 import {
   bookWaivedVersionRepair,
   withStreamInterruptionRepairCapNotice,
@@ -1288,6 +1288,13 @@ export async function handleMessageStreamRequest(
         return await runCodegenTurn({
           onGenerationStarted: () => { generationStarted = true; },
           ...(waivedRepair && { onOurFault: waivedRepair.noteOurFault }),
+          // F07 step 5: only an order the build block would refuse counts toward its cap.
+          onUnbilledWithoutVersion: createUnbilledOrderRecorder(creditCheck, {
+            counts: !buildBlockExempt,
+            chatId,
+            projectId: engineChat.project_id ?? null,
+            buildRequestId: acceptedBuildRequest?.id,
+          }),
           onConfirmedNoArtifact: () => failBuildRequest(acceptedBuildRequest),
           onCompleted: (versionId) => completeBuildRequest(acceptedBuildRequest, versionId),
           acceptedRegistryBlock,

@@ -243,6 +243,9 @@ const RETIRED_ID_LEDGER = Object.freeze([
   // Samma dag: en modell utan pris larmar, och avstamningen tar upp markoren
   // igen forst vid ny usage eller ny pristabell.
   "SM-175",
+  // Samma dag: fem slutliga order utan version till kostnad 0 per konto och
+  // dygn stoppar nya byggstarter (F07 steg 5, samordnarens gransvarde).
+  "SM-209",
 ]);
 
 /**

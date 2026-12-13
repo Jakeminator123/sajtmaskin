@@ -85,6 +85,15 @@ it("tells the prefetch about follow-ups and repairs", () => {
   ]);
 });
 
+// F07 step 5: the route's report toward the unbilled-order cap reaches the stream.
+it("hands the route's unbilled-order report to the stream unchanged", () => {
+  const onUnbilledWithoutVersion = vi.fn(async (_reason: string) => {});
+  createOwnEnginePipelineAndGenerationStream(input({ onUnbilledWithoutVersion }));
+  createOwnEnginePipelineAndGenerationStream(input());
+  expect(mocks.stream.mock.calls[0][0].onUnbilledWithoutVersion).toBe(onUnbilledWithoutVersion);
+  expect(mocks.stream.mock.calls[1][0].onUnbilledWithoutVersion).toBeUndefined();
+});
+
 it("passes no image session to the stream when nothing was started", () => {
   mocks.prefetch.mockReturnValue(undefined);
   createOwnEnginePipelineAndGenerationStream(input());

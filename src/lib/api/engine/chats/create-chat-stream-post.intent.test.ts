@@ -123,7 +123,7 @@ vi.mock("./create-chat-prompt-log", () => ({
   attachCreateChatPromptLogChatId: vi.fn(),
   recordCreateChatPromptLog: vi.fn(),
 }));
-vi.mock("./credits-handler", () => ({ createCommitCreditsOnce: vi.fn() }));
+vi.mock("./credits-handler", () => ({ createCommitCreditsOnce: vi.fn(), createUnbilledOrderRecorder: vi.fn() }));
 vi.mock("./configured-env-keys", () => ({ resolveConfiguredEnvKeys: vi.fn() }));
 vi.mock("@/lib/gen/orchestrate", () => ({
   buildGenerationInputPackage: vi.fn(),

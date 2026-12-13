@@ -28,6 +28,8 @@ const releaseStreamInterruptionRepair = vi.hoisted(() => vi.fn());
 const settleFailedOrder = vi.hoisted(() => vi.fn());
 /** The account's quality-gate build block, read by the real refusal (F07 step 2). */
 const getQualityGateBuildBlock = vi.hoisted(() => vi.fn());
+/** F07 step 5: the account's cap on orders that ended without a version, read by the same refusal. */
+const getUnbilledOrderBuildBlock = vi.hoisted(() => vi.fn());
 /** SM-200: the version's repair cap, read before the booking. */
 const getQualityGateVersionRepairCap = vi.hoisted(() => vi.fn());
 /** F07 step 2 (R2): the paid request a route verdict names, so a closed order can stop it on its own. */
@@ -81,6 +83,10 @@ vi.mock("@/lib/db/services/generation-billing", async (importOriginal) => {
     getQualityGateVersionRepairCap,
   };
 });
+vi.mock("@/lib/db/services/unbilled-order-block", async (importOriginal) => ({
+  ...await importOriginal<typeof import("@/lib/db/services/unbilled-order-block")>(),
+  getUnbilledOrderBuildBlock,
+}));
 vi.mock("@/lib/credits/server", () => ({ prepareCredits }));
 vi.mock("@/lib/db/chat-repository-pg", () => ({
   markVersionRepairing,
@@ -165,6 +171,7 @@ import {
   STREAM_INTERRUPTION_REPAIR_CAP_SV,
   STREAM_INTERRUPTION_REPAIR_OFFER_SV,
 } from "@/lib/db/services/generation-billing";
+import { unbilledOrderBuildBlockMessage } from "@/lib/db/services/unbilled-order-block";
 import { resolvePhaseModel } from "@/lib/models/phase-routing";
 import { POST } from "./route";
 
@@ -202,6 +209,7 @@ beforeEach(() => {
   releaseStreamInterruptionRepair.mockReset().mockResolvedValue(undefined);
   settleFailedOrder.mockReset().mockResolvedValue(undefined);
   getQualityGateBuildBlock.mockReset().mockResolvedValue({ blocked: false });
+  getUnbilledOrderBuildBlock.mockReset().mockResolvedValue({ blocked: false });
   getQualityGateVersionRepairCap.mockReset().mockResolvedValue({ capped: false });
   prepareCredits.mockReset().mockResolvedValue({
     ok: true,
@@ -987,7 +995,32 @@ describe("POST repair — lease before snapshot (Codex P2)", () => {
       bookStreamInterruptionRepair.mockResolvedValueOnce("paid");
       expect((await post({ acceptPaidRepair: true })).status).toBe(404);
       expect(getQualityGateBuildBlock).toHaveBeenCalledExactlyOnceWith("user-1");
+      expect(getUnbilledOrderBuildBlock).toHaveBeenCalledExactlyOnceWith("user-1");
       expect(acquireVersionLease).toHaveBeenCalledOnce();
+    });
+
+    // F07 step 5 (SM-209, the coordinator's limit): the cap on orders that
+    // ended without a version refuses the same paid repair, in its own words.
+    it("refuses a paid booking while the unbilled-order cap holds, and gives the booking back", async () => {
+      const capReopensAt = new Date("2026-12-14T10:00:00.000Z");
+      getQualityGateBuildBlock.mockResolvedValue({ blocked: false });
+      getUnbilledOrderBuildBlock.mockResolvedValue({ blocked: true, kind: "unbilled_orders", orders: 5, reopensAt: capReopensAt });
+      getGenerationBillingMarkerPolicy.mockResolvedValue(WAIVED_MARKER);
+      bookStreamInterruptionRepair.mockResolvedValueOnce("paid");
+
+      const res = await post({ acceptPaidRepair: true });
+      expect(res.status).toBe(403);
+      expect(await res.json()).toEqual({
+        success: false,
+        error: unbilledOrderBuildBlockMessage(capReopensAt),
+        code: "unbilled_order_build_block",
+        limitReached: true,
+        reopensAt: capReopensAt.toISOString(),
+      });
+      expect(runRepairLoop).not.toHaveBeenCalled();
+      expect(releaseStreamInterruptionRepair).toHaveBeenCalledWith({
+        versionId: "ver-1", claimKey: expect.any(String), includePaid: true,
+      });
     });
   });
 

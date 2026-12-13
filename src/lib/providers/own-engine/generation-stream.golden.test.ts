@@ -1793,6 +1793,7 @@ describe("createOwnEngineGenerationStream (golden SSE)", () => {
     };
     const doneOf = (events: Array<{ event: string; data: unknown }>) =>
       events.find((event) => event.event === "done")?.data as Record<string, unknown> | undefined;
+    const unbilledSpy = () => vi.fn(async (_reason: string) => {});
     const emptyGeneration = async (chatId: string) => {
       const { EmptyGenerationError } = await import("@/lib/gen/stream/finalize-version");
       finalizeAndSaveVersionMock.mockRejectedValue(new EmptyGenerationError(chatId, null));
@@ -1803,10 +1804,6 @@ describe("createOwnEngineGenerationStream (golden SSE)", () => {
     });
 
     it.each([
-      ["a: text but no version (finalize failed)", "stream_ended_without_version", async (chatId: string) => {
-        finalizeAndSaveVersionMock.mockRejectedValue(new Error("persist exploded"));
-        return withPipeline(chatId, formatSSEEvent("content", { text: '```tsx file="app/page.tsx"\nexport default 1\n```' }));
-      }],
       ["a: text without code", "done_empty_output", async (chatId: string) => {
         await emptyGeneration(chatId);
         return withPipeline(chatId, formatSSEEvent("content", { text: "Jag skulle bygga en sida åt dig." }) + formatSSEEvent("done", {}));
@@ -1829,13 +1826,25 @@ describe("createOwnEngineGenerationStream (golden SSE)", () => {
             formatSSEEvent("error", { code: "output_truncated", finishReason: "length", message: "Svaret blev för långt." }),
         );
       }],
-      ["f: an unclassified error", "stream_ended_empty_output", async (chatId: string) =>
-        withPipeline(chatId, formatSSEEvent("error", { message: "Something unexpected" }))],
+      // The pipeline marks a model that said nothing (`stream-format.ts`): its
+      // own outcome, counted like empty output.
+      ["f: a silent model", "done_empty_output", async (chatId: string) => {
+        await emptyGeneration(chatId);
+        return withPipeline(chatId, formatSSEEvent("error", {
+          message: "Model produced no text events (silent output). No code was emitted for this run.",
+          silentModel: true,
+        }) + formatSSEEvent("done", { promptTokens: 2, completionTokens: 0 }));
+      }],
     ])("%s costs 0 and takes no free version", async (_label, reason, setup) => {
       const chatId = `chat_f07_${reason}`;
       const { commit, once } = chargeSpy();
       const params = await setup(chatId);
-      const events = await collectSseEvents(createOwnEngineGenerationStream({ ...params, commitCredits: once }));
+      const unbilled = unbilledSpy();
+      const events = await collectSseEvents(createOwnEngineGenerationStream({
+        ...params,
+        commitCredits: once,
+        onUnbilledWithoutVersion: unbilled,
+      }));
 
       expect(doneOf(events)).toMatchObject({ versionId: null, awaitingInput: false });
       if (reason !== "f3_tool_only_exhausted") expect(doneOf(events)?.reason).toBe(reason);
@@ -1844,56 +1853,117 @@ describe("createOwnEngineGenerationStream (golden SSE)", () => {
       // None of these is our fault: the campaign guard counts the turn as before.
       expect(logGenerationMock.mock.calls.filter((call) => String(call[5] ?? "").startsWith(OUR_FAULT_LOG_PREFIX)))
         .toHaveLength(0);
+      // F07 step 5: the order ended for good at cost 0, so the account's cap
+      // hears it exactly once, with the ending's reason.
+      expect(unbilled).toHaveBeenCalledOnce();
+      expect(unbilled).toHaveBeenCalledWith(doneOf(events)?.reason);
+    });
+
+    // The coordinator's decision on fynd 2 in the review of #2237 (not the
+    // owner's words): an ending after a thrown error, or after a pipeline error
+    // that is not the model's own outcome, still costs 0 but is not counted
+    // toward the account's cap. Such an error is more often ours.
+    it.each([
+      ["finalize throwing in the fallback flush (prob 03)", "stream_ended_without_version", (chatId: string) => {
+        finalizeAndSaveVersionMock.mockRejectedValue(new Error("persist exploded"));
+        return withPipeline(chatId, formatSSEEvent("content", { text: '```tsx file="app/page.tsx"\nexport default 1\n```' }));
+      }],
+      ["finalize throwing at done and again in the fallback flush", "stream_ended_without_version", (chatId: string) => {
+        finalizeAndSaveVersionMock.mockRejectedValue(new Error("persist exploded"));
+        return withPipeline(chatId, formatSSEEvent("content", { text: '```tsx file="app/page.tsx"\nexport default 1\n```' }) +
+          formatSSEEvent("done", {}));
+      }],
+      ["an unclassified pipeline error (prob 07)", "stream_ended_empty_output", (chatId: string) =>
+        withPipeline(chatId, formatSSEEvent("error", { message: "Something unexpected" }))],
+      ["a request the provider refused as too long", "stream_ended_empty_output", (chatId: string) =>
+        withPipeline(chatId, formatSSEEvent("error", { message: "Underlaget blev för långt.", code: "context_length_exceeded" }))],
+      ["a stream that threw in our code", "stream_ended_empty_output", (chatId: string) => ({
+        ...providerFaultParams(chatId, {}),
+        pipelineStream: new ReadableStream<Uint8Array>({
+          start(controller) {
+            controller.error(new Error("unexpected state"));
+          },
+        }),
+      })],
+    ])("%s costs 0 but is not counted toward the account's cap", async (_label, reason, setup) => {
+      const chatId = `chat_f07_error_${reason}`;
+      const { commit, once } = chargeSpy();
+      const unbilled = unbilledSpy();
+      const events = await collectSseEvents(createOwnEngineGenerationStream({
+        ...setup(chatId),
+        commitCredits: once,
+        onUnbilledWithoutVersion: unbilled,
+      }));
+
+      expect(doneOf(events)).toMatchObject({ versionId: null, awaitingInput: false, reason });
+      expect(commit).not.toHaveBeenCalled();
+      expect(establishGenerationBillingMock).not.toHaveBeenCalled();
+      // Not classified as ours: the campaign guard counts the turn as before.
+      expect(logGenerationMock.mock.calls.filter((call) => String(call[5] ?? "").startsWith(OUR_FAULT_LOG_PREFIX)))
+        .toHaveLength(0);
+      expect(unbilled).not.toHaveBeenCalled();
     });
 
     it("charges the customer's own stop (Avbryt) as before, once", async () => {
       const { commit, once } = chargeSpy();
+      const unbilled = unbilledSpy();
       const events = await collectSseEvents(createOwnEngineGenerationStream({
         ...withPipeline("chat_f07_avbryt", formatSSEEvent("content", { text: "Jag bygger" })),
         abortSignal: AbortSignal.abort(),
         commitCredits: once,
+        onUnbilledWithoutVersion: unbilled,
       }));
       expect(doneOf(events)).toMatchObject({ versionId: null });
       expect(commit).toHaveBeenCalledOnce();
       expect(commit).toHaveBeenCalledWith({ rejectIfNegative: true, idempotencyKey: "order_1" });
+      expect(unbilled).not.toHaveBeenCalled();
     });
 
     it("charges a client that left (the body was cancelled) as before, once", async () => {
       const { commit, once } = chargeSpy();
+      const unbilled = unbilledSpy();
       await runWithGenerationWork(async (completion) => {
         const stream = createOwnEngineGenerationStream({
           ...providerFaultParams("chat_f07_left", {}),
           pipelineStream: new ReadableStream<Uint8Array>(),
           commitCredits: once,
+          onUnbilledWithoutVersion: unbilled,
         });
         const execution = completion();
         await stream.cancel("client disconnected");
         await execution;
       });
       expect(commit).toHaveBeenCalledOnce();
+      expect(unbilled).not.toHaveBeenCalled();
     });
 
     it("charges a question to the customer as before, once", async () => {
       await emptyGeneration("chat_f07_question");
       const { commit, once } = chargeSpy();
+      const unbilled = unbilledSpy();
       const events = await collectSseEvents(createOwnEngineGenerationStream({
         ...f3ToolOnlyStreamParams("chat_f07_question", 0),
         commitCredits: once,
+        onUnbilledWithoutVersion: unbilled,
       }));
       expect(doneOf(events)).toMatchObject({ versionId: null, awaitingInput: true });
       expect(commit).toHaveBeenCalledOnce();
+      expect(unbilled).not.toHaveBeenCalled();
     });
 
     it("charges the model's well-formed proposal in F2 as a question, once", async () => {
       await emptyGeneration("chat_f07_f2_proposal");
       const { commit, once } = chargeSpy();
+      const unbilled = unbilledSpy();
       const events = await collectSseEvents(createOwnEngineGenerationStream({
         ...f3ToolOnlyStreamParams("chat_f07_f2_proposal", 0),
         buildSpec: { ...f3ToolOnlyBuildSpec, stage: "design" as const },
         commitCredits: once,
+        onUnbilledWithoutVersion: unbilled,
       }));
       expect(doneOf(events)).toMatchObject({ versionId: null, awaitingInput: true, reason: "tool_only_empty_generation" });
       expect(commit).toHaveBeenCalledOnce();
+      expect(unbilled).not.toHaveBeenCalled();
     });
 
     // The coordinator's decision on fynd 1 in the review of #2236 (not the
@@ -1921,17 +1991,26 @@ describe("createOwnEngineGenerationStream (golden SSE)", () => {
       const chatId = `chat_f07_system_question_${reason}`;
       await emptyGeneration(chatId);
       const { commit, once } = chargeSpy();
-      const events = await collectSseEvents(createOwnEngineGenerationStream({ ...params(chatId), commitCredits: once }));
+      const unbilled = unbilledSpy();
+      const events = await collectSseEvents(createOwnEngineGenerationStream({
+        ...params(chatId),
+        commitCredits: once,
+        onUnbilledWithoutVersion: unbilled,
+      }));
       expect(doneOf(events)).toMatchObject({ versionId: null, awaitingInput: true, reason });
       expect(commit).not.toHaveBeenCalled();
       expect(establishGenerationBillingMock).not.toHaveBeenCalled();
       expect(logGenerationMock.mock.calls.filter((call) => String(call[5] ?? "").startsWith(OUR_FAULT_LOG_PREFIX)))
         .toHaveLength(0);
+      // The round stays open for the customer: not final, so the cap counts
+      // nothing yet (the coordinator's decision on fynd 1, #2236).
+      expect(unbilled).not.toHaveBeenCalled();
     });
 
     it("lets a provider fault go before a silent F3 round: 0, and the turn is ours", async () => {
       await emptyGeneration("chat_f07_silent_provider");
       const { commit, once } = chargeSpy();
+      const unbilled = unbilledSpy();
       await collectSseEvents(createOwnEngineGenerationStream({
         ...silentF3("chat_f07_silent_provider", 0),
         pipelineStream: pipelineStreamFromSsePayload(
@@ -1939,10 +2018,60 @@ describe("createOwnEngineGenerationStream (golden SSE)", () => {
             formatSSEEvent("done", { promptTokens: 2, completionTokens: 0 }),
         ),
         commitCredits: once,
+        onUnbilledWithoutVersion: unbilled,
       }));
       expect(commit).not.toHaveBeenCalled();
       expect(logGenerationMock.mock.calls.filter((call) => String(call[5] ?? "").startsWith(OUR_FAULT_LOG_PREFIX)))
         .toHaveLength(1);
+      expect(unbilled).not.toHaveBeenCalled();
+    });
+
+    // F07 step 5 (the coordinator's limit): the cap hears only an order that
+    // ended for good at cost 0, never a delivered version or a fault of ours.
+    it.each([
+      ["a provider fault without a version", (chatId: string) =>
+        providerFaultParams(chatId, { message: "Quota", code: "insufficient_quota", providerFault: true })],
+      ["our network failing in the stream", (chatId: string) => ({
+        ...providerFaultParams(chatId, {}),
+        pipelineStream: new ReadableStream<Uint8Array>({
+          start(controller) {
+            controller.error(new TypeError("fetch failed", {
+              cause: Object.assign(new Error("read ECONNRESET"), { code: "ECONNRESET" }),
+            }));
+          },
+        }),
+      })],
+      ["a delivered version", (chatId: string) => withPipeline(chatId, formatSSEEvent("content", { text: "generated" }) +
+        formatSSEEvent("done", {}))],
+    ])("does not count %s toward the account's cap", async (_label, params) => {
+      const unbilled = unbilledSpy();
+      await collectSseEvents(createOwnEngineGenerationStream({
+        ...params("chat_f07_not_counted"),
+        onUnbilledWithoutVersion: unbilled,
+      }));
+      expect(unbilled).not.toHaveBeenCalled();
+    });
+
+    it("ends the stream as before when counting the order fails, and logs it", async () => {
+      await emptyGeneration("chat_f07_count_fails");
+      const { commit, once } = chargeSpy();
+      const unbilled = vi.fn(async (_reason: string) => {
+        throw new Error("database unreachable");
+      });
+      const events = await collectSseEvents(createOwnEngineGenerationStream({
+        ...withPipeline("chat_f07_count_fails", formatSSEEvent("content", { text: "Jag skulle bygga en sida åt dig." }) +
+          formatSSEEvent("done", {})),
+        commitCredits: once,
+        onUnbilledWithoutVersion: unbilled,
+      }));
+      expect(doneOf(events)).toMatchObject({ versionId: null, awaitingInput: false, reason: "done_empty_output" });
+      expect(commit).not.toHaveBeenCalled();
+      expect(unbilled).toHaveBeenCalledOnce();
+      expect(errorLog).toHaveBeenCalledWith(
+        "engine",
+        "Could not count the unbilled order toward the account's cap (F07 step 5)",
+        expect.objectContaining({ chatId: "chat_f07_count_fails", reason: "done_empty_output", error: "database unreachable" }),
+      );
     });
   });
 

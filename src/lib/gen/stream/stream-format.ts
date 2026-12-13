@@ -11,6 +11,7 @@ import { debugLog, errorLog } from "@/lib/utils/debug";
 import {
   classifyProviderError,
   isInfrastructureError,
+  OUTPUT_TRUNCATED_CODE,
   OUTPUT_TRUNCATED_SV,
   STREAM_INCOMPLETE_CODE,
   STREAM_INCOMPLETE_SV,
@@ -894,7 +895,7 @@ export function createCodeGenSSEStream(
           );
           enqueue(
             createBuilderStreamEvent("error", {
-              code: "output_truncated",
+              code: OUTPUT_TRUNCATED_CODE,
               finishReason: "length",
               message: OUTPUT_TRUNCATED_SV,
             }),
@@ -985,6 +986,9 @@ export function createCodeGenSSEStream(
               createBuilderStreamEvent("error", {
                 message:
                   "Model produced no text events (silent output). No code was emitted for this run.",
+                // The model's own outcome, not a failed call: the engine stream
+                // counts the ending toward the account's cap (fynd 2, #2237).
+                silentModel: true,
               }),
             );
           }

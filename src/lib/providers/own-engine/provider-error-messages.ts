@@ -57,6 +57,9 @@ export const OUR_FAULT_PERMANENT_SV =
 export const OUR_FAULT_TRANSIENT_SV =
   "Något gick tillfälligt fel hos Sajtmaskin, inte hos dig. Försök igen om en liten stund.";
 
+/** The model's answer was cut at its length limit (`stream-format.ts`). */
+export const OUTPUT_TRUNCATED_CODE = "output_truncated";
+
 /** Public text for `output_truncated`; `stream-format.ts` emits it directly. */
 export const OUTPUT_TRUNCATED_SV =
   "Svaret blev för långt och kan ha klippts av. Försök igen och be om en mindre ändring i taget.";
@@ -86,7 +89,7 @@ const CODE_TO_USER_MESSAGE: Record<string, Mapping> = {
   model_not_found: { sv: OUR_FAULT_PERMANENT_SV, permanent: true, providerFault: true },
   server_error: { sv: OUR_FAULT_TRANSIENT_SV, permanent: false, providerFault: true },
   service_unavailable: { sv: OUR_FAULT_TRANSIENT_SV, permanent: false, providerFault: true },
-  output_truncated: { sv: OUTPUT_TRUNCATED_SV, permanent: false },
+  [OUTPUT_TRUNCATED_CODE]: { sv: OUTPUT_TRUNCATED_SV, permanent: false },
   // Ägarbeslut 2026-12-12: an interrupted provider stream is our fault.
   [STREAM_INCOMPLETE_CODE]: { sv: STREAM_INCOMPLETE_SV, permanent: false, providerFault: true },
 };

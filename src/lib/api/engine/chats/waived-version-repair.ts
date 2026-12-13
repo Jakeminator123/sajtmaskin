@@ -13,6 +13,7 @@ import {
   STREAM_INTERRUPTION_REPAIR_CAP_SV,
   STREAM_INTERRUPTION_REPAIR_OFFER_SV,
 } from "@/lib/db/services/generation-billing";
+import { UNBILLED_ORDER_BUILD_BLOCK_CODE } from "@/lib/db/services/unbilled-order-block";
 import { qualityGateVersionRepairCapResponse } from "@/lib/credits/quality-gate-build-block";
 import type { GenerationChargeTarget } from "./credits-handler";
 
@@ -42,10 +43,12 @@ export function streamInterruptionRepairCapResponse(): Response {
  * The credit gate's refusal of a paid repair, opened with why it is not free.
  * The build block's refusal keeps the build start's own words (F07 step 2),
  * in the variant that says paid repairs are paused: this one is refused, so
- * the text never promises that it can run (fynd F4 on #2231).
+ * the text never promises that it can run (fynd F4 on #2231). The cap on
+ * orders without a version (F07 step 5) always says so, and keeps its words.
  */
 export async function withStreamInterruptionRepairCapNotice(response: Response): Promise<Response> {
   const body = (await response.clone().json().catch(() => null)) as Record<string, unknown> | null;
+  if (body?.code === UNBILLED_ORDER_BUILD_BLOCK_CODE) return response;
   if (body?.code === QUALITY_GATE_BUILD_BLOCK_CODE) {
     const reopensAt = typeof body.reopensAt === "string" ? new Date(body.reopensAt) : null;
     if (!reopensAt || !Number.isFinite(reopensAt.getTime())) return response;

@@ -4,6 +4,7 @@ const prepareCredits = vi.hoisted(() => vi.fn());
 const getRedis = vi.hoisted(() => vi.fn());
 const getQualityGateBuildBlock = vi.hoisted(() => vi.fn());
 const settlePendingQualityGateStops = vi.hoisted(() => vi.fn());
+const getUnbilledOrderBuildBlock = vi.hoisted(() => vi.fn());
 vi.mock("./server", () => ({ prepareCredits }));
 vi.mock("@/lib/data/redis", () => ({ getRedis }));
 vi.mock("@/lib/config", () => ({ REDIS_KEY_PREFIX: "test:" }));
@@ -15,6 +16,11 @@ vi.mock("@/lib/db/services/generation-billing", () => ({
   QUALITY_GATE_BUILD_BLOCK_CODE: "quality_gate_build_block",
   qualityGateBuildBlockMessage: (reopensAt: Date) => `Nya byggen kan startas igen ${reopensAt.toISOString()}.`,
   settlePendingQualityGateStops,
+}));
+vi.mock("@/lib/db/services/unbilled-order-block", () => ({
+  getUnbilledOrderBuildBlock,
+  UNBILLED_ORDER_BUILD_BLOCK_CODE: "unbilled_order_build_block",
+  unbilledOrderBuildBlockMessage: (reopensAt: Date) => `Pausat till ${reopensAt.toISOString()}.`,
 }));
 
 import { prepareGenerationCredits } from "./generation-admission";
@@ -37,6 +43,7 @@ beforeEach(() => {
   getRedis.mockReturnValue(null);
   prepareCredits.mockResolvedValue(eligible());
   getQualityGateBuildBlock.mockResolvedValue({ blocked: false });
+  getUnbilledOrderBuildBlock.mockResolvedValue({ blocked: false });
   settlePendingQualityGateStops.mockResolvedValue(0);
   resetChatGenerationLocksForTests();
 });
@@ -183,6 +190,59 @@ describe("quality-gate build block at admission", () => {
     expect(result.ok).toBe(true);
     if (result.ok) await releaseChatGenerationLock(result.generationLock);
     expect(errors).toHaveBeenCalled();
+    errors.mockRestore();
+  });
+});
+
+// F07 step 5 (SM-209, the coordinator's limit): five orders that ended without
+// a version at cost 0 in 24 hours stop new build starts the same way.
+describe("unbilled-order cap at admission", () => {
+  const reopensAt = new Date("2026-12-13T15:00:00.000Z");
+  const startBuild = () =>
+    prepareGenerationCredits(request(), "prompt.create", {}, { allowFreeGeneration: true }, { qualityGateBuildBlock: true });
+
+  it("refuses a new build order with its own code and text, under the lease, and lets the lease go", async () => {
+    getUnbilledOrderBuildBlock.mockResolvedValue({ blocked: true, kind: "unbilled_orders", orders: 5, reopensAt });
+    const result = await startBuild();
+    expect(result.ok).toBe(false);
+    if (result.ok) return;
+    expect(result.response.status).toBe(403);
+    expect(await result.response.json()).toEqual({ success: false, code: "unbilled_order_build_block", limitReached: true,
+      reopensAt: reopensAt.toISOString(), error: "Pausat till 2026-12-13T15:00:00.000Z." });
+    expect(getUnbilledOrderBuildBlock).toHaveBeenCalledExactlyOnceWith("user-1");
+    expect(prepareCredits.mock.invocationCallOrder[1]).toBeLessThan(getUnbilledOrderBuildBlock.mock.invocationCallOrder[0]!);
+    expect(await acquireUserGenerationLock("user-1")).toMatchObject({ status: "acquired" });
+  });
+
+  it("answers with the quality-gate block when both hold; the two are never added together", async () => {
+    getQualityGateBuildBlock.mockResolvedValue({ blocked: true, rejections: 3, reopensAt });
+    getUnbilledOrderBuildBlock.mockResolvedValue({ blocked: true, kind: "unbilled_orders", orders: 5, reopensAt });
+    const result = await startBuild();
+    expect(!result.ok && (await result.response.json()).code).toBe("quality_gate_build_block");
+    expect(getUnbilledOrderBuildBlock).not.toHaveBeenCalled();
+  });
+
+  it("never reads the cap for a run that is not a new build order, a test account or a campaign benefit", async () => {
+    getUnbilledOrderBuildBlock.mockResolvedValue({ blocked: true, kind: "unbilled_orders", orders: 9, reopensAt });
+    for (const run of [
+      () => admit(),
+      () => { prepareCredits.mockResolvedValue({ ...eligible(), isTest: true }); return startBuild(); },
+      () => { prepareCredits.mockResolvedValue({ ...eligible(), campaignBenefit: { entitlementId: "e1", phase: "initial" } }); return startBuild(); },
+    ]) {
+      const result = await run();
+      expect(result.ok).toBe(true);
+      if (result.ok) await releaseChatGenerationLock(result.generationLock);
+    }
+    expect(getUnbilledOrderBuildBlock).not.toHaveBeenCalled();
+  });
+
+  it("admits when the cap cannot be read (fail-open)", async () => {
+    getUnbilledOrderBuildBlock.mockRejectedValue(new Error("db blink"));
+    const errors = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const result = await startBuild();
+    expect(result.ok).toBe(true);
+    if (result.ok) await releaseChatGenerationLock(result.generationLock);
+    expect(errors).toHaveBeenCalledWith("[credits] Unbilled-order build block unreadable; admitting the build:", expect.any(Error));
     errors.mockRestore();
   });
 });
