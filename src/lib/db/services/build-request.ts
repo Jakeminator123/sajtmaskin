@@ -39,8 +39,9 @@ const receiptOutlivedItsBuild = () => sql<boolean>`${col(promptHandoffs.created_
  * that reads as unknown, never as permission to build again.
  *
  * An order can also end without a version: a plan, an answer or a question
- * is saved as an assistant message, and only then is the fixed price charged
- * and the receipt marked (plan-mode-persist.ts, `finishWithoutVersion`). The
+ * is saved as an assistant message, and only then is the receipt marked, and
+ * the fixed price charged for a plan or a question (plan-mode-persist.ts,
+ * `finishWithoutVersion`; a failed order costs 0, F07). The
  * message is found by time like a version. The charge carries the order's id
  * as its idempotency key (`fixedChargeKey` in credits-handler.ts), so it is
  * found by the order itself even when no message was saved. One assistant

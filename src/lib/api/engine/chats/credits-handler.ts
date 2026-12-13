@@ -86,8 +86,11 @@ export type CommitCreditsOnceOptions = {
    */
   rejectIfNegativeFixedCommit?: boolean;
   /**
-   * The build order's receipt id (H20). A build that ends without a version
-   * charges the fixed price, and that row has no version to be found by. With
+   * The build order's receipt id (H20). A turn that ends without a version
+   * and is still charged (a question to the customer, a run the customer
+   * stopped, plan mode) charges the fixed price; any other build that ends
+   * without a version costs 0 and never comes here (F07,
+   * `generation-stream.ts`). The fixed-price row has no version to be found by. With
    * the order's id as its idempotency key, a receipt whose invocation died
    * after the charge is seen as charged (build-request.ts) and is not built
    * again, and the same order can never be charged the fixed price twice.

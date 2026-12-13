@@ -63,7 +63,7 @@ type CanvasData = {
 const DATA: CanvasData = {
   "meta": {
     "repo": "Jakeminator123/sajtmaskin",
-    "commit": "1beb5cfc9",
+    "commit": "c1813c0a1",
     "commitDate": "2026-12-13",
     "sinceDays": 14
   },
@@ -71,8 +71,8 @@ const DATA: CanvasData = {
     "processes": 8,
     "openP0": 0,
     "openP1": 0,
-    "openP2": 4,
-    "openP3": 41,
+    "openP2": 5,
+    "openP3": 42,
     "blocked": 3,
     "shaky": 4,
     "evalExactHitPct": null
@@ -83,17 +83,17 @@ const DATA: CanvasData = {
       "status": "shaky",
       "statusLabel": "Skakigt",
       "tone": "warning",
-      "openBugs": 4,
+      "openBugs": 6,
       "openByPrio": {
         "P0": 0,
         "P1": 0,
-        "P2": 0,
-        "P3": 4,
+        "P2": 1,
+        "P3": 5,
         "other": 0
       },
-      "churn": 51,
+      "churn": 52,
       "summary": "Överblick: manifestets buildProfiles + phaseRouting, resolverade fixer/verifier per tier, inläst DEFAULT_MODEL_ID från catalog.ts, fas-readme under logs/llm-segmentts-and-index/rea",
-      "note": "4 oppna backlog-rader (P0:0 P1:0 P2:0 P3:4)"
+      "note": "6 oppna backlog-rader (P0:0 P1:0 P2:1 P3:5)"
     },
     {
       "name": "Codegen core",
@@ -185,12 +185,12 @@ const DATA: CanvasData = {
       "status": "blocked",
       "statusLabel": "Blockerat",
       "tone": "danger",
-      "openBugs": 39,
+      "openBugs": 40,
       "openByPrio": {
         "P0": 0,
         "P1": 0,
         "P2": 4,
-        "P3": 35,
+        "P3": 36,
         "other": 0
       },
       "churn": 39,
@@ -238,7 +238,7 @@ const DATA: CanvasData = {
       "name": "LLM-faser & runtime-sanning",
       "statusLabel": "Skakigt",
       "tone": "warning",
-      "reason": "4 oppna backlog-rader (P0:0 P1:0 P2:0 P3:4)"
+      "reason": "6 oppna backlog-rader (P0:0 P1:0 P2:1 P3:5)"
     },
     {
       "name": "ai_models",
@@ -277,6 +277,12 @@ const DATA: CanvasData = {
       "blocker": false,
       "kind": "open",
       "fynd": "`SM-178` Med kvalitetsgrinden avstängd blir mejllänkens versioner aldrig godkända och räknas som misslyckade …"
+    },
+    {
+      "prio": "P2",
+      "blocker": false,
+      "kind": "open",
+      "fynd": "`SM-209` Efter F07 steg 4 kostar en byggorder som slutar utan version 0 (text utan kod, tomt eller avklippt s…"
     }
   ],
   "topOpenRisksOmitted": 0,
