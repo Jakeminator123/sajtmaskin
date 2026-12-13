@@ -3,11 +3,17 @@ import { DatabaseSync, type SQLInputValue } from "node:sqlite";
 import { drizzle } from "drizzle-orm/pg-proxy";
 import { KOSTNADSFRI_FUNNEL_RETENTION_DAYS } from "@/lib/kostnadsfri/funnel-events";
 
-vi.mock("@/lib/db/client", () => ({ db: {}, dbConfigured: true }));
+// The module's own `db` forwards to whatever a test sets here (the reads take no database argument).
+const client = vi.hoisted(() => ({ db: {} as Record<PropertyKey, unknown> }));
+vi.mock("@/lib/db/client", () => ({
+  db: new Proxy({}, { get: (_target, key) => client.db[key] }),
+  dbConfigured: true,
+}));
 
 const {
   kostnadsfriFunnelRetentionCutoff,
   pruneKostnadsfriFunnelEvents,
+  readKostnadsfriBuildVersions,
 } = await import("./kostnadsfri-funnel-events");
 
 type Pruner = Parameters<typeof pruneKostnadsfriFunnelEvents>[1];
@@ -87,5 +93,50 @@ describe("pruneKostnadsfriFunnelEvents", () => {
     const result = await pruneKostnadsfriFunnelEvents({ now }, database);
     expect(result).toMatchObject({ deleted: 0, batches: 1, complete: true });
     expect(remaining()).toHaveLength(1);
+  });
+});
+
+/**
+ * SM-188: «sida användbar» följer stegets kontrakt och kampanjens godkännande,
+ * en befordrad version som också klarade verifieringen. Läsningen körs med
+ * Drizzles riktiga pg-frågebyggare mot node:sqlite.
+ */
+describe("readKostnadsfriBuildVersions", () => {
+  let sqlite: DatabaseSync;
+
+  beforeEach(() => {
+    sqlite = new DatabaseSync(":memory:");
+    sqlite.exec(`create table engine_versions (id text primary key, chat_id text, created_at text, edit_kind text,
+      message_id text, release_state text, verification_state text)`);
+    client.db = drizzle(async (query, params, method) => {
+      const bindings = Object.fromEntries(params.map((value, index) => [`$${index + 1}`, value as SQLInputValue]));
+      const rows = sqlite.prepare(query).all(bindings);
+      return { rows: method === "all" ? rows.map((row) => Object.values(row)) : rows };
+    }) as unknown as Record<PropertyKey, unknown>;
+  });
+  afterEach(() => {
+    sqlite.close();
+    client.db = {};
+  });
+
+  function version(id: string, at: string, releaseState: string, verificationState: string) {
+    sqlite.prepare("insert into engine_versions values (?, 'chat_1', ?, null, ?, ?, ?)")
+      .run(id, at, `msg_${id}`, releaseState, verificationState);
+  }
+
+  it("counts a version as usable only when it is promoted and passed verification", async () => {
+    version("v1", "2026-12-12T08:01:00.000Z", "promoted", "failed");
+    version("v2", "2026-12-12T08:02:00.000Z", "promoted", "pending");
+    version("v3", "2026-12-12T08:03:00.000Z", "draft", "passed");
+    version("v4", "2026-12-12T08:04:00.000Z", "promoted", "passed");
+
+    const versions = (await readKostnadsfriBuildVersions(["chat_1"])).get("chat_1") ?? [];
+
+    expect(versions.map((entry) => [entry.messageId, entry.usable])).toEqual([
+      ["msg_v1", false],
+      ["msg_v2", false],
+      ["msg_v3", false],
+      ["msg_v4", true],
+    ]);
   });
 });

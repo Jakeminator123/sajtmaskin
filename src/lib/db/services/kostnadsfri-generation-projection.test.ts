@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { SQL } from "drizzle-orm";
 import type { PgTable } from "drizzle-orm/pg-core";
 
@@ -154,11 +154,16 @@ describe("getKostnadsfriGenerationBySlug with an imported initial version", () =
   const aiVersion = { id: "ver_ai", chatId: "chat_q", createdAt: new Date("2026-12-12T08:09:00Z"), editKind: null, messageId: "msg_ai" };
   // Every builder chat opens with Alina's assistant message next to the draft; only a customer turn starts a build.
   const intro = { chatId: "chat_q", role: "assistant" };
-  const customerTurn = { chatId: "chat_q", role: "user" };
+  const customerTurn = { chatId: "chat_q", role: "user", createdAt: new Date("2026-12-12T08:02:00Z") };
 
   beforeEach(() => {
     rowsByTable.set(kostnadsfriCampaignEntitlements, [bound]);
     rowsByTable.set(users, [{ id: "user_1", email: "kund@example.com" }]);
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2026-12-12T08:10:00Z"));
+  });
+  afterEach(() => {
+    vi.useRealTimers();
   });
 
   it("does not count the quick builder's draft as a succeeded generation", async () => {
@@ -171,6 +176,26 @@ describe("getKostnadsfriGenerationBySlug with an imported initial version", () =
   it("does not count an imported repo either, and is in progress once a customer turn reached the chat", async () => {
     rowsByTable.set(engineVersions, [{ ...draft, editKind: "imported_repo" }]);
     rowsByTable.set(engineMessages, [intro, customerTurn]);
+
+    expect((await getKostnadsfriGenerationBySlug(["acme-ab"])).get("acme-ab")).toEqual({
+      state: "in-progress", completedAt: null, siteId: null,
+    });
+  });
+
+  // SM-187: a turn that ended without a build (a question to the customer, Avbryt) must not stay in progress.
+  it("falls back to not-started when the latest customer turn is older than the in-progress window", async () => {
+    rowsByTable.set(engineVersions, [draft]);
+    rowsByTable.set(engineMessages, [intro, customerTurn]);
+    vi.setSystemTime(new Date("2026-12-12T08:32:01Z")); // 30 min and 1 s after the turn
+
+    expect((await getKostnadsfriGenerationBySlug(["acme-ab"])).get("acme-ab")).toEqual(notStarted);
+  });
+
+  it("stays in progress while the latest of several customer turns is fresh", async () => {
+    rowsByTable.set(engineVersions, [draft]);
+    rowsByTable.set(engineMessages, [intro, customerTurn,
+      { ...customerTurn, createdAt: new Date("2026-12-12T09:00:00Z") }]);
+    vi.setSystemTime(new Date("2026-12-12T09:15:00Z"));
 
     expect((await getKostnadsfriGenerationBySlug(["acme-ab"])).get("acme-ab")).toEqual({
       state: "in-progress", completedAt: null, siteId: null,
