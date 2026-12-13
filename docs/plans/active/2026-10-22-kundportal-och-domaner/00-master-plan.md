@@ -37,7 +37,7 @@ Env: fyra nya valfria nycklar (`GITHUB_APP_*`, `GITHUB_SITES_ORG`), default av.
 | B1 | Besöksstatistik: Vercel Web Analytics, egen beacon eller Plausible? | **Egen beacon** (etapp 3) | Du vill bort från Vercel; cookiefri aggregat är GDPR-lätt; kräver DB-migration (separat mandat) |
 | B2 | Domänregistrar för .se/.nu | **Openprovider** (alt. Realtime Register) | Kunden blir innehavare, REST-API, vi äger fakturering. Vercel saknar .se/.nu. Loopia API-avtal lägger domänen i vårt konto |
 | B3 | GitHub-org: en eller två? | **Två**: `sajtmaskin` (plattform, senare) + `sajtmaskin-sites` (kundbackup) | App installerad bara i sites-orgen; läckt token når inte plattformskoden |
-| B4 | Slå på `SAJTMASKIN_CUSTOMER_DOMAIN_WRITES` i prod | **Ja, efter ett kort prodprov** | C2 bevisad på preview 2026-09-17; inget mer väntar i kod |
+| B4 | Slå på `SAJTMASKIN_CUSTOMER_DOMAIN_WRITES` i prod | **Beslutat och påslaget 2026-12-12** ([registret](../../../decisions/README.md)) | C2 bevisad på preview 2026-09-17; det korta prodprovet återstår |
 | B5 | Ska "Publicera om" efter ändrade företagsuppgifter kosta credits? | **Nej, gratis när bara `lib/business-facts.ts` ändrats** | Annars betalar kunden för att rätta en öppettid; kräver liten ändring i deploy-routens kreditlogik |
 
 ## Etapp 2 — GitHub-plattform (efter B3)
@@ -74,7 +74,7 @@ visar 30 dagar med Recharts (`chart.tsx` finns redan).
 | 4.4 | Förnyelse: cron läser `domain_orders`, fakturerar via Stripe, förnyar hos registrar |
 | 4.5 | Automatisk DNS för BYOD: Entri ($249/mån) täcker One.com, Gandi, Cloudflare, Vercel — **inte Loopia/Binero**. Vänta tills volym motiverar |
 
-Egen domän (BYOD) är klar och väntar bara på B4. Guider per svensk leverantör
+Egen domän (BYOD) är påslagen i produktion sedan 2026-12-12; prodprovet återstår. Guider per svensk leverantör
 (Loopia, One.com, Binero, Websupport) är copy, inte kod.
 
 ## Parkerade portal- och abonnemangskrav

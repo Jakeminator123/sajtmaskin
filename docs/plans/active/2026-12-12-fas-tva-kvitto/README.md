@@ -262,10 +262,6 @@ Bugglistan tar bara fel som är visade i koden. De här punkterna är inte det:
 - **JakobScrape-worktree** `C:\Users\jakem\.cursor\worktrees\jakobscrape\branschkontrakt`
   (gren `claude/branschkontrakt`, #40 mergad) står kvar; skalvakten lät inte
   samordnaren ta bort den.
-- **Loopia-flaggornas dokumentation:** `docs/runbooks/live-verifiering.md`,
-  `docs/ENV.md` och `config/env-policy.json` säger av, medan en annan session
-  uppger att de är på i produktionen på ägarens begäran. Väntar på ägarens
-  eget ord; inget ändrat.
 
 Struket sedan förra versionen, prövat mot koden på `bc645cc53`: #2222:s
 inaktuella kommentarer (rättade i #2230; texten `results[].outcome` finns inte
