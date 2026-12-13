@@ -13,7 +13,7 @@ dag och finns i git. `SM-181` prövades mot preview `d6658bfc7` samma dag
 (`SM-180` därifrån rättades i #2231), och `SM-171`, `SM-173` och `SM-174` togs
 bort när koden visade att #2202 rättat dem. `SM-182`–`SM-189` är uppföljningar från granskningarna av
 #2213, #2217, #2219, #2220, #2221 och #2223, prövade mot preview `c53f92584`
-samma dag; `SM-190` och `SM-191` kommer från granskningen av #2216, prövade
+samma dag (`SM-184` därifrån rättades i #2233); `SM-190` och `SM-191` kommer från granskningen av #2216, prövade
 mot preview `a55cb1adb`. `SM-192` och `SM-193` (F07) prövades mot preview
 `6bfe336e9`, och `SM-194`–`SM-197` (granskningen av #2230) mot preview
 `c6a97f506`. `SM-198`, `SM-199` och `SM-201` kommer från granskningarna av
