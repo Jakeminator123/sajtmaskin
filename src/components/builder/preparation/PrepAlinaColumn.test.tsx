@@ -219,6 +219,28 @@ describe("PrepAlinaColumn", () => {
     expect(screen.getByRole("status").textContent).toBe("Frågan avbröts när underlaget bekräftades. Fråga igen om du vill.");
   });
 
+  it("says another tab changed the basis when that is why her answer stopped (PR #2259 N1)", async () => {
+    let signal: AbortSignal | undefined;
+    const transport: LibraryTransport = (_request, abort) => {
+      signal = abort;
+      return (async function* () {
+        yield { type: "session", session: "t1" } as LibraryChatEvent;
+        // The stream ends when it is stopped, as the real transport does.
+        await new Promise<void>((resolve) => abort?.addEventListener("abort", () => resolve()));
+      })();
+    };
+    const ctrl = controller();
+    const view = render(<PrepAlinaColumn projectId="p1" controller={ctrl} transport={transport} />);
+    await ask("Bokning?");
+    await act(async () => {
+      view.rerender(<PrepAlinaColumn projectId="p1" controller={ctrl} transport={transport} disabled lockReason="stale" />);
+    });
+    expect(signal?.aborted).toBe(true);
+    const status = screen.getByRole("status").textContent ?? "";
+    expect(status).toMatch(/ändrades i en annan flik/);
+    expect(status).not.toMatch(/bekräftades/);
+  });
+
   it("asks nothing while the panel is locked", async () => {
     const { transport, requests } = canned();
     render(<PrepAlinaColumn projectId="p1" controller={controller()} transport={transport} disabled />);
@@ -285,5 +307,15 @@ describe("PrepAlinaColumn helpers", () => {
     ]);
     // Only the order: said so, never an empty card.
     expect(describeSketchChange(current, current)).toEqual(["Ändrar ordningen på delar som redan finns på skissen."]);
+  });
+
+  it("says a changed plan part, which reaches the build instruction (PR #2259 N2)", () => {
+    const base = createEmptySketch("Frisören");
+    const services = part({ id: "p1", kind: "section", title: "Tjänster", slot: "tjanster" });
+    const current: LibrarySketch = { ...base, parts: [services] };
+    expect(describeSketchChange(current, { ...base, parts: [{ ...services, slot: "utbud" }] }))
+      .toEqual(["Ändrar platsen i planen för Tjänster"]);
+    expect(describeSketchChange(current, { ...base, parts: [{ ...services, slot: null }] }))
+      .toEqual(["Tjänster hör inte längre till någon del av planen"]);
   });
 });

@@ -12,6 +12,7 @@ import {
 } from "@/lib/builder/init-build-choices";
 import type { PreparationBasisV1 } from "./types";
 import {
+  PREPARATION_CONFIRM_TIMEOUT_MS,
   PREPARATION_SAVE_DEBOUNCE_MS,
   emptyPreparationBasis,
   usePreparation,
@@ -833,5 +834,47 @@ describe("usePreparation: review of #2250 taken in PR M", () => {
     rerender({ projectId: "proj_2", enabled: false });
     expect(getCurrentInitBuildChoices()).toEqual(DEFAULT_INIT_BUILD_CHOICES);
     expect(getCustomerInitBuildChoices()).toBeUndefined();
+  });
+});
+
+// Review of #2255, N2: the confirmation has its own time limit, so the panel is
+// never locked waiting for an answer that does not come.
+describe("usePreparation: the confirmation's time limit", () => {
+  it("gives up after the limit with a text that says nothing started, and a later click confirms again", async () => {
+    startServer({ revision: 1, basis: basisWith({ style: "warm" }) });
+    const serve = server.fetchMock.getMockImplementation()!;
+    let hang = true;
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (hang && String(input) === `${ROUTE}/confirm`) {
+        server.calls.push({ method: "POST", url: String(input) });
+        return new Promise<Response>((_, reject) => {
+          init?.signal?.addEventListener("abort", () => reject(new DOMException("aborted", "AbortError")));
+        });
+      }
+      return serve(input, init);
+    }));
+    const { result } = open();
+    await settle();
+
+    let answer: Awaited<ReturnType<typeof result.current.confirm>> | undefined;
+    // Nothing in the view changes until it answers, so the call need not sit inside act().
+    void result.current.confirm().then((value) => {
+      answer = value;
+    });
+    await settle(PREPARATION_CONFIRM_TIMEOUT_MS - 1);
+    expect(answer).toBeUndefined();
+    await settle(1);
+    expect(answer).toEqual({
+      ok: false,
+      reason: "error",
+      message: "Bekräftelsen svarade inte i tid, så inget bygge har startat. Försök igen.",
+    });
+
+    hang = false;
+    let again: Awaited<ReturnType<typeof result.current.confirm>> | undefined;
+    await act(async () => {
+      again = await result.current.confirm();
+    });
+    expect(again).toMatchObject({ ok: true, confirmed: { revision: 1 } });
   });
 });

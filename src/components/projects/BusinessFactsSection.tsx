@@ -408,7 +408,7 @@ export function BusinessFactsSection({
               id="business-phone"
               inputMode="tel"
               autoComplete="tel"
-              placeholder="08-123 45 67"
+              placeholder="t.ex. 08-123 45 67"
               value={form.contact.phone}
               onChange={(event) =>
                 update((current) => ({
@@ -424,7 +424,7 @@ export function BusinessFactsSection({
               id="business-email"
               type="email"
               autoComplete="email"
-              placeholder="info@foretaget.se"
+              placeholder="t.ex. info@foretaget.se"
               value={form.contact.email}
               onChange={(event) =>
                 update((current) => ({
@@ -439,7 +439,7 @@ export function BusinessFactsSection({
             <Input
               id="business-orgnr"
               inputMode="numeric"
-              placeholder="556677-8899"
+              placeholder="t.ex. 556677-8899"
               value={form.contact.orgNumber}
               onChange={(event) =>
                 update((current) => ({
@@ -454,7 +454,7 @@ export function BusinessFactsSection({
             <Input
               id="business-street"
               autoComplete="street-address"
-              placeholder="Storgatan 1"
+              placeholder="t.ex. Storgatan 1"
               value={form.contact.street}
               onChange={(event) =>
                 update((current) => ({
@@ -470,7 +470,7 @@ export function BusinessFactsSection({
               id="business-postal"
               inputMode="numeric"
               autoComplete="postal-code"
-              placeholder="123 45"
+              placeholder="t.ex. 123 45"
               value={form.contact.postalCode}
               onChange={(event) =>
                 update((current) => ({
@@ -485,7 +485,7 @@ export function BusinessFactsSection({
             <Input
               id="business-city"
               autoComplete="address-level2"
-              placeholder="Staden"
+              placeholder="t.ex. Staden"
               value={form.contact.city}
               onChange={(event) =>
                 update((current) => ({

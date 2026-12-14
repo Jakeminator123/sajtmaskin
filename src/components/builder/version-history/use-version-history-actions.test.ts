@@ -144,3 +144,32 @@ describe("Exportera till GitHub i versionshistoriken", () => {
     expect(useCampaignRegisterGate.getState().request).toBeNull();
   });
 });
+
+// F-12 (bugglistan 2026-12-14): knappen laddade upp hela källkoden som en
+// publik fil och öppnade den publika adressen.
+describe("ZIP utan hemligheter i versionshistoriken", () => {
+  const version = { id: "ver_1", versionId: "ver_1", canPin: false } as VersionSummary;
+
+  it("öppnar ägarens egen nedladdning från servern, utan uppladdning", async () => {
+    auth.user = { id: "user_1", provider: "email" };
+    const fetchMock = vi.fn<typeof fetch>(async () => Response.json({}));
+    const open = vi.fn();
+    vi.stubGlobal("fetch", fetchMock);
+    vi.stubGlobal("open", open);
+    const { result } = renderHook(() => useVersionHistoryActions({
+      chatId: "chat_1", selectedVersionId: null, versions: [version], onVersionSelect: vi.fn(),
+    }));
+
+    await act(async () => {
+      await result.current.handleDownloadShareableZip({ stopPropagation: vi.fn() } as unknown as MouseEvent, version);
+    });
+
+    expect(open).toHaveBeenCalledExactlyOnceWith(
+      "/api/engine/chats/chat_1/versions/ver_1/export",
+      "_blank",
+      "noopener,noreferrer",
+    );
+    expect(fetchMock.mock.calls.some(([url]) => String(url).includes("/export"))).toBe(false);
+    expect(result.current.exportingVersionId).toBeNull();
+  });
+});

@@ -7,6 +7,7 @@ import { Button } from "@/components/ui/button";
 import { Coins, Wand2, Lock, X } from "lucide-react";
 import { buyCreditsHref } from "@/lib/billing/buy-credits-return";
 import { FREE_GENERATION_ACCOUNT_PROMISE } from "@/lib/credits/pricing";
+import { useDialogFocusTrap } from "@/lib/hooks/use-dialog-focus-trap";
 
 interface RequireAuthModalProps {
   isOpen: boolean;
@@ -62,6 +63,7 @@ export function RequireAuthModal({ isOpen, onClose, reason, returnTo }: RequireA
   const [showAuthModal, setShowAuthModal] = useState(false);
   const [authMode, setAuthMode] = useState<"login" | "register">("register");
   const router = useRouter();
+  const { ref: dialogRef, onKeyDown: onDialogKeyDown } = useDialogFocusTrap<HTMLDivElement>(isOpen);
 
   useEffect(() => {
     if (!isOpen || showAuthModal) return;
@@ -90,6 +92,8 @@ export function RequireAuthModal({ isOpen, onClose, reason, returnTo }: RequireA
 
         {/* Modal */}
         <div
+          ref={dialogRef}
+          onKeyDown={onDialogKeyDown}
           role="dialog"
           aria-modal="true"
           aria-labelledby="require-auth-modal-title"

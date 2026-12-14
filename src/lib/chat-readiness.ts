@@ -75,7 +75,7 @@ export type ChatReadinessInfo = {
    * True when "Bygg integrationer" (`/finalize-design`) would take the
    * `llm_ready` path — i.e. at least one planned dossier is still absent from
    * the version or a detected integration has a required real build key, so the click spends a
-   * `prompt.refine` LLM round (~4–6 diamonds): either a planned dossier still
+   * `prompt.refine` LLM round (priced per tier in `credits/pricing.ts`): either a planned dossier still
    * needs installation or existing code has a real build requirement. False
    * means the deterministic
    * exact-file ReleaseGate fork (0 diamonds). Owned HERE (Ö4a): the UI must not

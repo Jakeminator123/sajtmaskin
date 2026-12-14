@@ -4,8 +4,48 @@ import { createHash, randomBytes } from "crypto";
 import { db } from "@/lib/db/client";
 import { users } from "@/lib/db/schema";
 import { SECRETS } from "@/lib/config";
+import {
+  DecryptionError,
+  decryptValue,
+  encryptValue,
+  hasEnvVarEncryptionKey,
+  isEncrypted,
+} from "@/lib/crypto/env-var-cipher";
 import { assertDbConfigured } from "./shared";
 import type { User } from "./shared";
+
+const UNDECRYPTABLE_LOG_MAX_USERS = 1000;
+const undecryptableGitHubTokenLogged = new Set<string>();
+
+/**
+ * F-06: the GitHub token is stored with the same AES-GCM path as the
+ * projects' env vars. Rows written before that are plaintext; they are read
+ * as they are and encrypted at the next write (reconnect), or by
+ * `scripts/db/encrypt-github-tokens.ts`. A value that cannot be decrypted
+ * (missing or other key) counts as not connected, so the customer reconnects
+ * instead of an export sending an `enc:` string to GitHub as the token.
+ */
+export function withReadableGitHubToken(user: User): User {
+  const stored = user.github_token;
+  if (!stored || !isEncrypted(stored)) return user;
+  try {
+    return { ...user, github_token: decryptValue(stored) };
+  } catch (error) {
+    if (!(error instanceof DecryptionError)) throw error;
+    // Every request reads the user row: log once per user and process.
+    if (!undecryptableGitHubTokenLogged.has(user.id)) {
+      if (undecryptableGitHubTokenLogged.size >= UNDECRYPTABLE_LOG_MAX_USERS) {
+        undecryptableGitHubTokenLogged.clear();
+      }
+      undecryptableGitHubTokenLogged.add(user.id);
+      console.error(
+        "[users] GitHub token could not be decrypted; treating it as not connected.",
+        { userId: user.id },
+      );
+    }
+    return { ...user, github_token: null };
+  }
+}
 
 function isUniqueViolation(error: unknown): boolean {
   let candidate = error;
@@ -23,13 +63,13 @@ function isUniqueViolation(error: unknown): boolean {
 export async function getUserById(id: string): Promise<User | null> {
   assertDbConfigured();
   const rows = await db.select().from(users).where(eq(users.id, id)).limit(1);
-  return rows[0] ?? null;
+  return rows[0] ? withReadableGitHubToken(rows[0]) : null;
 }
 
 export async function getUserByEmail(email: string): Promise<User | null> {
   assertDbConfigured();
   const rows = await db.select().from(users).where(eq(users.email, email)).limit(1);
-  return rows[0] ?? null;
+  return rows[0] ? withReadableGitHubToken(rows[0]) : null;
 }
 
 export async function createUser(
@@ -160,9 +200,13 @@ export async function updateUserGitHub(
   username: string,
 ): Promise<void> {
   assertDbConfigured();
+  // Same rule as sensitive project env vars: never store it in plaintext.
+  if (!hasEnvVarEncryptionKey()) {
+    throw new Error("Cannot store GitHub token — ENV_VAR_ENCRYPTION_KEY is not configured.");
+  }
   await db
     .update(users)
-    .set({ github_token: accessToken, github_username: username, updated_at: new Date() })
+    .set({ github_token: encryptValue(accessToken), github_username: username, updated_at: new Date() })
     .where(eq(users.id, userId));
 }
 
@@ -209,7 +253,8 @@ export function isAdminEmail(email: string): boolean {
 
 // --- Email verification ---
 
-const VERIFICATION_TOKEN_EXPIRY_HOURS = 24;
+/** Verifieringslänkens livslängd. Mejlet läser samma värde. */
+export const VERIFICATION_TOKEN_EXPIRY_HOURS = 24;
 
 function hashVerificationToken(token: string): string {
   return createHash("sha256").update(token).digest("hex");
@@ -233,15 +278,18 @@ export async function createVerificationToken(userId: string): Promise<string> {
   return token;
 }
 
+/**
+ * Bara sha256 av inkommet värde jämförs. Kolumnen själv godtas aldrig som
+ * token: den som har läst databasen ska inte kunna använda hashen som länk.
+ */
 export async function getUserByVerificationToken(token: string): Promise<User | null> {
   assertDbConfigured();
-  const tokenHash = hashVerificationToken(token);
   const rows = await db
     .select()
     .from(users)
     .where(
       and(
-        or(eq(users.verification_token, tokenHash), eq(users.verification_token, token)),
+        eq(users.verification_token, hashVerificationToken(token)),
         gt(users.verification_token_expires, new Date()),
       ),
     )
@@ -285,7 +333,7 @@ export async function verifyEmailWithPassword(token: string, passwordHash: strin
     updated_at: new Date(),
   }).where(and(
     eq(users.email_verified, false),
-    or(eq(users.verification_token, hashVerificationToken(token)), eq(users.verification_token, token)),
+    eq(users.verification_token, hashVerificationToken(token)),
     gt(users.verification_token_expires, new Date()),
   )).returning({ id: users.id });
   return rows.length === 1;

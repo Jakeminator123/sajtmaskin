@@ -43,6 +43,7 @@ import {
   filterProductPostcheckEventsForCurrentFilesRevision,
 } from "@/lib/db/services/reported-quality-gate";
 import type { ProductPostcheckReportLog } from "@/lib/db/services/reported-quality-gate";
+import { QuickEditBaseChangedError } from "@/lib/gen/quick-edit/types";
 
 async function getProductPostcheckReportsForVersions(
   versionIds: string[],
@@ -471,6 +472,19 @@ export async function POST(req: Request, ctx: { params: Promise<{ chatId: string
     if (!versionToRestore) {
       return NextResponse.json({ error: "Version not found for chat" }, { status: 404 });
     }
+    // F-01: kopian ärver källans stadium och F3-förälder. En äldre F3-rad
+    // utan förälder kan inte kopieras som F3 (radkontraktet kräver föräldern)
+    // och får inte heller bli en designrad som slipper ReleaseGate.
+    if (versionToRestore.lifecycle_stage === "integrations" && !versionToRestore.parent_version_id) {
+      return NextResponse.json(
+        {
+          error:
+            "Den här integrationsversionen saknar uppgift om vilken designversion den byggdes från och kan inte återställas. Välj en annan version.",
+          code: "restore_source_missing_parent",
+        },
+        { status: 409 },
+      );
+    }
 
     // Provenance marker: restore/rollback drafts are intentional user drafts,
     // not stranded generation output — the browser resume-verify lane must not
@@ -508,6 +522,18 @@ export async function POST(req: Request, ctx: { params: Promise<{ chatId: string
       ...previewUrlField(null),
     });
   } catch (err) {
+    // Källan skrevs om (t.ex. av en reparation) efter att filerna lästes:
+    // transaktionen rullades tillbaka och ett nytt försök läser de nya bytes.
+    if (err instanceof QuickEditBaseChangedError) {
+      return NextResponse.json(
+        {
+          error: "Versionen ändrades medan den återställdes. Inget återställdes. Försök igen.",
+          code: "restore_source_changed",
+          retryable: true,
+        },
+        { status: 409 },
+      );
+    }
     console.error("[API] Failed to restore version:", err);
     return NextResponse.json({ error: "Failed to restore version" }, { status: 500 });
   }

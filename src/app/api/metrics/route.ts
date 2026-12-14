@@ -19,6 +19,11 @@ function constantTimeEqual(a: string, b: string): boolean {
   return diff === 0;
 }
 
+/**
+ * Bearer header only (13A-11). A `?token=` query lands in access logs,
+ * browser history and Referer headers; the only known caller (Backoffice
+ * Observability) already sends the header.
+ */
 function extractToken(req: NextRequest): string | null {
   const auth = req.headers.get("authorization") ?? req.headers.get("Authorization");
   if (auth) {
@@ -26,10 +31,6 @@ function extractToken(req: NextRequest): string | null {
     if (match && match[1]) {
       return match[1].trim();
     }
-  }
-  const queryToken = req.nextUrl.searchParams.get("token");
-  if (queryToken) {
-    return queryToken;
   }
   return null;
 }

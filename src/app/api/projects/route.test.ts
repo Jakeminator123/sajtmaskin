@@ -3,19 +3,23 @@ import { NextRequest } from "next/server";
 
 const createProject = vi.hoisted(() => vi.fn());
 const getAllProjectsForOwner = vi.hoisted(() => vi.fn());
-const getProjectData = vi.hoisted(() => vi.fn());
-const getCache = vi.hoisted(() => vi.fn());
-const setCache = vi.hoisted(() => vi.fn());
-const deleteCache = vi.hoisted(() => vi.fn());
+const getProjectDemoUrls = vi.hoisted(() => vi.fn());
+const readProjectListCache = vi.hoisted(() => vi.fn());
+const writeProjectListCache = vi.hoisted(() => vi.fn());
+const invalidateProjectListCache = vi.hoisted(() => vi.fn());
 const canCreateProject = vi.hoisted(() => vi.fn());
 const getCurrentUser = vi.hoisted(() => vi.fn());
 
 vi.mock("@/lib/db/services/projects", () => ({
   createProject,
   getAllProjectsForOwner,
-  getProjectData,
+  getProjectDemoUrls,
 }));
-vi.mock("@/lib/data/redis", () => ({ getCache, setCache, deleteCache }));
+vi.mock("@/lib/projects/project-list-cache", () => ({
+  invalidateProjectListCache,
+  readProjectListCache,
+  writeProjectListCache,
+}));
 vi.mock("@/lib/projects/project-cleanup", () => ({ canCreateProject }));
 vi.mock("@/lib/auth/auth", () => ({ getCurrentUser }));
 vi.mock("@/lib/auth/session", () => ({
@@ -38,10 +42,11 @@ beforeEach(() => {
   getCurrentUser.mockResolvedValue({ id: "user_1", diamonds: 200 });
   canCreateProject.mockResolvedValue({ allowed: true, current: 0, limit: 10 });
   createProject.mockResolvedValue({ id: "project_1", name: "Example" });
-  getCache.mockResolvedValue(null);
+  readProjectListCache.mockResolvedValue({ hit: false, stamp: "stamp-before-read" });
   getAllProjectsForOwner.mockResolvedValue([]);
-  setCache.mockResolvedValue(undefined);
-  deleteCache.mockResolvedValue(undefined);
+  getProjectDemoUrls.mockResolvedValue(new Map());
+  writeProjectListCache.mockResolvedValue(undefined);
+  invalidateProjectListCache.mockResolvedValue(undefined);
 });
 
 describe("POST /api/projects", () => {
@@ -82,6 +87,47 @@ describe("POST /api/projects", () => {
 });
 
 describe("GET /api/projects", () => {
+  // F-15: korten läser förhandsadressen ur en enda smal fråga, inte hela
+  // `project_data` per projekt.
+  it("reads the preview addresses for all cards in one narrow query", async () => {
+    getAllProjectsForOwner.mockResolvedValue([
+      { id: "p1", name: "Ett" },
+      { id: "p2", name: "Två" },
+    ]);
+    getProjectDemoUrls.mockResolvedValue(new Map([["p1", "https://demo.example/p1"]]));
+
+    const response = await GET(new NextRequest("http://localhost/api/projects"));
+    const body = await response.json();
+
+    expect(getProjectDemoUrls).toHaveBeenCalledTimes(1);
+    expect(getProjectDemoUrls).toHaveBeenCalledWith(["p1", "p2"]);
+    expect(body.projects).toEqual([
+      { id: "p1", name: "Ett", demo_url: "https://demo.example/p1" },
+      { id: "p2", name: "Två", demo_url: null },
+    ]);
+  });
+
+  // F-14: listan skrivs under versionen som lästes före databasen.
+  it("writes a miss back under the stamp read before the database", async () => {
+    getAllProjectsForOwner.mockResolvedValue([{ id: "p1", name: "Ett" }]);
+
+    await GET(new NextRequest("http://localhost/api/projects"));
+
+    expect(readProjectListCache).toHaveBeenCalledWith("user_1", "sess_1");
+    expect(writeProjectListCache).toHaveBeenCalledWith("user_1", "sess_1", "stamp-before-read", [
+      { id: "p1", name: "Ett", demo_url: null },
+    ]);
+  });
+
+  it("answers a hit without reading the database", async () => {
+    readProjectListCache.mockResolvedValue({ hit: true, value: [{ id: "p1" }], stamp: "s" });
+
+    const response = await GET(new NextRequest("http://localhost/api/projects"));
+
+    expect(await response.json()).toEqual({ success: true, projects: [{ id: "p1" }], cached: true });
+    expect(getAllProjectsForOwner).not.toHaveBeenCalled();
+  });
+
   it("does not expose read errors", async () => {
     getAllProjectsForOwner.mockRejectedValue(new Error("relation app_projects does not exist"));
 

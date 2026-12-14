@@ -199,9 +199,10 @@ export async function findOtherLivePreparationOrder(
  * claim only while `confirmed.id` is the one taken. On the draft row it is
  * ordered with the confirmation's pointer UPDATE: a move committed first makes
  * it match nothing, and the start fails its own receipt (no charge, no build).
- * A confirmation that started before the receipt was committed and reaches
- * the row after this statement can still move it [antag: one statement's
- * window; its `noOtherLiveOrder` reads the older snapshot]. True while held.
+ * A confirmation that moves the pointer away from the same revision first
+ * locks this row and only then looks for live orders (`movePointerUnderLock`,
+ * N4): so its look either sees this order's receipt, or this statement waits
+ * for its commit and then finds the pointer moved. True while held.
  */
 export async function holdPreparationAfterAdmission(
   owner: PreparationOwner,
@@ -321,6 +322,8 @@ export async function savePreparationDraft(
 export type ConfirmPreparationResult =
   | { ok: true; id: string; revision: number; digest: string; capacity: CapacityReport }
   | { ok: false; reason: "stale"; current: PreparationDraftPayload | null }
+  /** N1: no order text of the customer's own; the start would always refuse it (`preparedCreateRequest`). */
+  | { ok: false; reason: "empty_prompt" }
   | { ok: false; reason: "capacity"; capacity: CapacityReport }
   | { ok: false; reason: "facts_unreadable" }
   | { ok: false; reason: "sources_unreadable"; items: string[] }
@@ -329,6 +332,48 @@ export type ConfirmPreparationResult =
 
 /** How long the confirmation waits for the sketch's sources before it refuses (our failure, nothing frozen). */
 export const PREPARATION_SOURCES_TIMEOUT_MS = 25_000;
+
+/**
+ * N4: the longest the pointer move's transaction may sit idle while it holds
+ * the draft row. It only sends its next statement in that time, so this ends
+ * a transaction whose client vanished without closing the connection, and the
+ * lock with it.
+ */
+export const POINTER_MOVE_IDLE_TIMEOUT_MS = 5_000;
+
+type PreparationTransaction = Parameters<Parameters<typeof db.transaction>[0]>[0];
+
+/**
+ * N4 (G7): moves the draft's pointer away from a confirmation of the same
+ * revision only after locking the draft row, so that the move's look for live
+ * orders (`noOtherLiveOrder` in `move`, a statement of its own) takes its
+ * snapshot after the lock. A single UPDATE takes its snapshot before it
+ * reaches the row: when an order's receipt commits in between, and its check
+ * after admission (`holdPreparationAfterAdmission`, the same row) commits
+ * before the UPDATE gets there, the UPDATE checks the row again but not the
+ * receipts, and the pointer moves away from a live order. Under the lock the
+ * check after admission either committed first (and its receipt before it,
+ * which the look then sees) or waits for this commit and finds the pointer
+ * moved, so its order fails its own receipt (no build, no charge).
+ *
+ * The lock lasts one transaction of database statements only, no other await:
+ * a commit, a rollback (any throw) or a closed connection ends it, and the
+ * idle timeout ends it when the client vanishes without closing.
+ */
+async function movePointerUnderLock(
+  owner: PreparationOwner,
+  move: (tx: PreparationTransaction) => PromiseLike<{ id: string }[]>,
+): Promise<{ id: string }[]> {
+  return db.transaction(async (tx) => {
+    await tx.execute(sql`select set_config('idle_in_transaction_session_timeout', ${String(POINTER_MOVE_IDLE_TIMEOUT_MS)}, true)`);
+    await tx
+      .select({ id: promptHandoffs.id })
+      .from(promptHandoffs)
+      .where(rowCondition(owner, preparationDraftId(owner.projectId), PREPARATION_DRAFT_SOURCE))
+      .for("update");
+    return move(tx);
+  });
+}
 
 /**
  * The sketch's sources (L4 PR E), read before anything is written. `null`
@@ -380,7 +425,8 @@ export async function sketchDossierCatalogue(): Promise<{ dossierFor: SketchDoss
 /**
  * Freezes the draft's current revision as an immutable row with the
  * project's facts, the capacity report and the sketch's sources. Only the
- * revision and digest the customer saw can be confirmed. A rejected class
+ * revision and digest the customer saw can be confirmed. A basis without the
+ * customer's own order text is refused before anything is read (N1). A rejected class
  * stops it; a deferred or reduced class needs `acknowledgedCapacity` equal to
  * the report's digest. Sources or facts that cannot be read refuse it before
  * anything is written. Confirming the same revision with the same facts and
@@ -397,6 +443,8 @@ export async function confirmPreparation(
   if (!draft || draft.revision !== input.revision || draft.digest !== input.digest) {
     return { ok: false, reason: "stale", current: draft };
   }
+  // N1: the start refuses an empty order text (`empty_prompt`), also with a sketch, so it is not confirmed either.
+  if (!draft.basis.prompt.trim()) return { ok: false, reason: "empty_prompt" };
   const read = await readConfirmationSources(draft.basis);
   if (!read.ok) return { ok: false, reason: "sources_unreadable", items: read.items };
   const sources = read.sources;
@@ -435,7 +483,8 @@ export async function confirmPreparation(
   // After an account move nothing is written, and the pointer below finds no draft of this account.
   await insertWhileOwned(owner, { id, prompt: draft.basis.prompt, source: PREPARATION_SOURCE, payload: frozen });
   const pointer: PreparationConfirmation = { revision: draft.revision, digest: draft.digest, id, startedBy: null };
-  const pointed = await db
+  const guarded = current && sameRevision ? current : null;
+  const move = (exec: Pick<typeof db, "update">) => exec
     .update(promptHandoffs)
     .set({ payload: sql`jsonb_set(${promptHandoffs.payload}, '{confirmed}', ${JSON.stringify(pointer)}::jsonb)` })
     .where(and(
@@ -446,11 +495,14 @@ export async function confirmPreparation(
       // Never re-point the same confirmation: that would drop a start's claim on it.
       sql`(${promptHandoffs.payload}->'confirmed'->>'id') is distinct from ${id}`,
       // Only from the pointer read above, and (G7) never away from a confirmation an order was admitted on
-      // since: the check above and this statement are one decision.
+      // since: the check above and this statement are one decision, this look taken under the lock (N4).
       sql`(${promptHandoffs.payload}->'confirmed'->>'id') is not distinct from ${current?.id ?? null}::text`,
-      current && sameRevision ? noOtherLiveOrder(owner, current.id, null) : undefined,
+      guarded ? noOtherLiveOrder(owner, guarded.id, null) : undefined,
     ))
     .returning({ id: promptHandoffs.id });
+  // N4: away from the same revision only under the draft row's lock (`movePointerUnderLock`); a first
+  // confirmation or a new revision moves as before, in one statement.
+  const pointed = guarded ? await movePointerUnderLock(owner, move) : await move(db);
   if (pointed.length) return done;
   // A save landed in between, a parallel confirm pointed the draft first, or an order was admitted meanwhile.
   const latest = await readPreparationDraft(owner);

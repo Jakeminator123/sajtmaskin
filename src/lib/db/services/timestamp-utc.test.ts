@@ -21,8 +21,12 @@ const projectInsertCapture = vi.hoisted(() => ({
   onConflictSet: undefined as unknown,
 }));
 
+vi.mock("@/lib/projects/project-cache", () => ({ invalidateProjectCaches: vi.fn() }));
+
 vi.mock("@/lib/db/client", () => {
-  const db = {
+  const db: Record<string, unknown> = {
+    // saveProjectData skriver i en transaktion (F-24); här är tx samma mock.
+    transaction: (callback: (tx: unknown) => unknown) => callback(db),
     insert: () => ({
       values: (v: unknown) => {
         projectInsertCapture.values = v;

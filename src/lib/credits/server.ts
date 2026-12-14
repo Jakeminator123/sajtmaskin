@@ -352,6 +352,11 @@ export async function prepareCredits(
     return { ok: false, cost: evaluation.cost, response };
   }
 
+  // Återbetalningen bär samma nyckel som debiteringen den lämnar tillbaka
+  // (typen skiljer dem i det unika indexet). Ett nytt försök efter ett fel
+  // ger då samma rad, aldrig en andra återbetalning (G10, bugglistan F-11).
+  let committedIdempotencyKey: string | null = null;
+
   // En bokad gratis reparation kostar alltid 0, också utan version; den
   // gamla fasta regeln för `prompt.refine` (H20) gäller inte den.
   const freeRepair = options.startRequirementWaived === true;
@@ -365,6 +370,7 @@ export async function prepareCredits(
       evaluation.cost <= 0
     )
       return;
+    const idempotencyKey = options.idempotencyKey ?? commitOptions?.idempotencyKey;
     await createTransaction(
       evaluation.user!.id,
       getCreditTransactionType(action),
@@ -374,9 +380,10 @@ export async function prepareCredits(
       undefined,
       {
         ...commitOptions,
-        idempotencyKey: options.idempotencyKey ?? commitOptions?.idempotencyKey,
+        idempotencyKey,
       },
     );
+    committedIdempotencyKey = idempotencyKey?.trim() || null;
   };
 
   const refund = async () => {
@@ -394,6 +401,9 @@ export async function prepareCredits(
       `${getCreditTransactionType(action)}_refund`,
       evaluation.cost,
       `Återbetalning: ${getCreditDescription(action, context)}`,
+      undefined,
+      undefined,
+      { idempotencyKey: committedIdempotencyKey },
     );
   };
 

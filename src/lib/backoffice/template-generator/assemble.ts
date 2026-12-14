@@ -85,11 +85,6 @@ BACKOFFICE_SESSION_VERSION=1
 # - prod => backoffice/prod/content.json
 # BLOB_CONTENT_KEY=backoffice/prod/content.json
 # BLOB_COLORS_KEY=backoffice/prod/colors.json
-
-# For image uploads (optional - uses local storage by default)
-# CLOUDINARY_URL=cloudinary://...
-# or
-# AWS_S3_BUCKET=your-bucket-name
 `;
 
   // Generate setup instructions based on whether password was provided
@@ -123,9 +118,8 @@ ${passwordSetupStep}
 ## Vad kan du redigera?
 
 - **Texter**: Rubriker, beskrivningar, knappar
-- **Bilder**: Byt ut bilder direkt
+- **Bilder**: Byt bild genom att ange en ny bildadress (https:// eller /sökväg)
 - **Färger**: Ändra färgtema (primär, sekundär, accent)
-${manifest.products.length > 0 ? "- **Produkter**: Hantera produkter och priser" : ""}
 
 ## Deployment
 

@@ -100,6 +100,22 @@ function formatHeroOrder(order: VersionHeroReceipt["requested"]) {
 
 const EMPTY_DIAGNOSTICS_LOGS: VersionDiagnosticsLog[] = [];
 
+const DIAGNOSTICS_NETWORK_ERROR =
+  "Kunde inte ladda diagnostiken. Kontrollera anslutningen och försök igen.";
+
+/** Ett felsvar från error-log, redan formulerat för kunden. */
+class DiagnosticsLoadError extends Error {}
+
+/**
+ * Routens 404 och 500 är engelska och når därför aldrig kunden. Dess 503
+ * (herovalet kunde inte hämtas) är skrivet på svenska för kunden och visas som det är.
+ */
+function diagnosticsHttpErrorMessage(status: number, data: DiagnosticsResponse | null): string {
+  if (status === 503 && typeof data?.error === "string" && data.error.trim()) return data.error;
+  if (status === 404) return "Versionen hittades inte. Den kan ha tagits bort.";
+  return `Kunde inte ladda diagnostiken (HTTP ${status}). Försök igen.`;
+}
+
 type Props = {
   chatId: string | null;
   versionId: string | null;
@@ -261,7 +277,7 @@ export function VersionDiagnosticsDialog({
         );
         const data = (await response.json().catch(() => null)) as DiagnosticsResponse | null;
         if (!response.ok) {
-          throw new Error(data?.error || `Failed to load diagnostics (HTTP ${response.status})`);
+          throw new DiagnosticsLoadError(diagnosticsHttpErrorMessage(response.status, data));
         }
         if (!isActive) return;
         setLogs(Array.isArray(data?.logs) ? data.logs : []);
@@ -272,7 +288,10 @@ export function VersionDiagnosticsDialog({
         if (loadError instanceof Error && loadError.name === "AbortError") return;
         setLogs([]);
         setSummary(null);
-        setError(loadError instanceof Error ? loadError.message : "Kunde inte ladda diagnostik");
+        // Nätfel från fetch är webbläsarens engelska text; bara vårt eget besked visas ordagrant.
+        setError(
+          loadError instanceof DiagnosticsLoadError ? loadError.message : DIAGNOSTICS_NETWORK_ERROR,
+        );
         setDataIdentity(requestIdentity);
       } finally {
         if (isActive) setIsLoading(false);

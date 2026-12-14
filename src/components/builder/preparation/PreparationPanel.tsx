@@ -105,8 +105,9 @@ export function PreparationPanel({ projectId, designTheme, onDesignThemeChange, 
     return () => clearTimeout(timer);
   }, [session.starting]);
 
+  // No scroll: the panel is taller than the card, and a scrolled focus hid the card's top padding under the heading.
   useEffect(() => {
-    rootRef.current?.focus();
+    rootRef.current?.focus({ preventScroll: true });
   }, []);
 
   // The composer's text is the basis's prompt. Not on open (opening saves
@@ -278,7 +279,13 @@ export function PreparationPanel({ projectId, designTheme, onDesignThemeChange, 
           {alinaShown ? (
             // Below both tabs, so a tab switch never cuts her answer or the conversation.
             <fieldset disabled={locked} className="border-border/60 m-0 mt-4 min-w-0 border-0 border-t p-0 pt-4">
-              <PrepAlinaColumn key={projectId} projectId={projectId} controller={controller} disabled={locked} />
+              <PrepAlinaColumn
+                key={projectId}
+                projectId={projectId}
+                controller={controller}
+                disabled={locked}
+                lockReason={stale ? "stale" : locked ? "confirm" : null}
+              />
             </fieldset>
           ) : null}
           <PrepConfirmBar
@@ -291,6 +298,7 @@ export function PreparationPanel({ projectId, designTheme, onDesignThemeChange, 
             refusal={session.refusal}
             onRefusalSeen={clearPreparationStartRefusal}
             starting={session.starting}
+            tierLabel={welcome.tierLabel ?? null}
           />
         </>
       ) : (

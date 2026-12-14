@@ -300,9 +300,14 @@ export function isBrokenStream(error: unknown, signal: AbortSignal | null | unde
 export const GENERATION_IN_PROGRESS_MESSAGE =
   "Ett annat bygge pågår eller håller på att avslutas, så det här startade inte. Försök igen om en stund.";
 
-/** User-facing copy when a codegen SSE connection drops (new chat or follow-up). Do not retry via a non-streaming POST. */
+/**
+ * User-facing copy when a codegen SSE connection drops (new chat or follow-up). Do not retry via a non-streaming POST.
+ * A retry of the same order resends its `x-build-request-id` (`build-request.ts`), so the server opens the build that
+ * already started instead of starting a second one: that is why «try again without changing anything» is safe.
+ */
 export const CREATE_CHAT_CONNECTION_BROKEN_MESSAGE =
-  "Anslutningen bröts. Beställningen kan redan vara sparad. Försök igen för att återansluta.";
+  "Anslutningen bröts innan svaret kom fram, så vi vet inte om bygget hann starta. Försök igen utan att ändra " +
+  "något: har bygget redan startat öppnas det, annars startar det nu.";
 
 export function isNetworkError(error: unknown): boolean {
   if (error instanceof TypeError) return true;

@@ -19,6 +19,12 @@ import {
 } from "@/lib/db/services/users";
 import type { User } from "@/lib/db/services/shared";
 import { isAdminEmailEdge } from "@/lib/auth/edge-auth";
+import {
+  PASSWORD_FINGERPRINT_CHARS,
+  parseSessionClaims,
+  splitSessionToken,
+  type SessionTokenClaims,
+} from "@/lib/auth/session-token";
 import { SECRETS, URLS, IS_PRODUCTION } from "@/lib/config";
 import { KOSTNADSFRI_CAMPAIGN_CLAIMED_PROVIDER } from "@/lib/kostnadsfri/campaign-account";
 import {
@@ -69,7 +75,6 @@ function jwtSigningSecret(): string {
   return secret;
 }
 const JWT_EXPIRY = 7 * 24 * 60 * 60; // 7 days in seconds
-const MAX_JWT_CHARS = 8_192;
 
 // Google OAuth configuration - use centralized secrets
 const GOOGLE_CLIENT_ID = SECRETS.googleClientId;
@@ -96,23 +101,45 @@ function resolveGoogleRedirectUri(override?: string): string {
 
 // ============ JWT Token Management ============
 
-interface JWTPayload {
-  userId: string;
-  email: string;
-  iat: number;
-  exp: number;
+/**
+ * F-03: ett kort fingeravtryck av lösenordshashen följer med i token. Varje
+ * lösenordsbyte (återställning, «välj lösenord» vid verifiering, nytt
+ * env-lösenord för admin) skriver en ny hash med nytt salt, så sessioner från
+ * före bytet slutar gälla där Node-vägen ändå läser användarraden. HMAC med
+ * JWT-hemligheten: token kan läsas av den som har kakan, hashen ska inte gå
+ * att härleda ur den. Konton utan lösenord (Google, kampanj) får avtrycket
+ * av en tom hash.
+ */
+export function passwordFingerprint(
+  userId: string,
+  passwordHash: string | null | undefined,
+): string {
+  return crypto
+    .createHmac("sha256", jwtSigningSecret())
+    .update(`sajtmaskin-session-pwf-v1.${userId}.${passwordHash ?? ""}`)
+    .digest("base64url")
+    .slice(0, PASSWORD_FINGERPRINT_CHARS);
 }
 
 /**
- * Create a simple JWT token (base64 encoded JSON with HMAC signature)
- * Note: For production, consider using jose library for proper JWT
+ * Create a simple JWT token (base64 encoded JSON with HMAC signature).
+ * `passwordHash` is the stored hash of the row the session is for (null for
+ * accounts without a password). It is required on purpose: a caller that
+ * leaves it out for a row that has a hash would issue a session that
+ * `getCurrentUser` rejects at once.
  */
-export function createToken(userId: string, email: string): string {
-  const payload: JWTPayload = {
+export function createToken(
+  userId: string,
+  email: string,
+  passwordHash: string | null | undefined,
+): string {
+  const now = Math.floor(Date.now() / 1000);
+  const payload: SessionTokenClaims = {
     userId,
     email,
-    iat: Math.floor(Date.now() / 1000),
-    exp: Math.floor(Date.now() / 1000) + JWT_EXPIRY,
+    iat: now,
+    exp: now + JWT_EXPIRY,
+    pwf: passwordFingerprint(userId, passwordHash),
   };
 
   const header = Buffer.from(JSON.stringify({ alg: "HS256", typ: "JWT" })).toString("base64url");
@@ -126,23 +153,20 @@ export function createToken(userId: string, email: string): string {
 }
 
 /**
- * Verify and decode a JWT token
+ * Verify and decode a JWT token. Structure, claims and expiry come from
+ * `session-token.ts`, which the proxy shares; only the HMAC is Node's own.
  */
-export function verifyToken(token: string): JWTPayload | null {
+export function verifyToken(token: string): SessionTokenClaims | null {
   try {
-    if (token.length > MAX_JWT_CHARS) return null;
-    const parts = token.split(".");
-    if (parts.length !== 3) return null;
-    const [header, body, signature] = parts;
-    if (!header || !body || !signature) return null;
+    const parts = splitSessionToken(token);
+    if (!parts) return null;
 
-    // Verify signature
     const expectedSignature = crypto
       .createHmac("sha256", jwtSigningSecret())
-      .update(`${header}.${body}`)
+      .update(parts.signingInput)
       .digest("base64url");
 
-    const actualBytes = Buffer.from(signature);
+    const actualBytes = Buffer.from(parts.signature);
     const expectedBytes = Buffer.from(expectedSignature);
     if (
       actualBytes.length !== expectedBytes.length ||
@@ -151,27 +175,23 @@ export function verifyToken(token: string): JWTPayload | null {
       return null;
     }
 
-    // Decode payload
-    const payload = JSON.parse(Buffer.from(body, "base64url").toString()) as JWTPayload;
-
-    // Check expiry
-    if (
-      typeof payload.userId !== "string" ||
-      !payload.userId ||
-      typeof payload.email !== "string" ||
-      !payload.email ||
-      !Number.isInteger(payload.iat) ||
-      !Number.isInteger(payload.exp) ||
-      payload.exp < payload.iat ||
-      payload.exp < Math.floor(Date.now() / 1000)
-    ) {
-      return null;
-    }
-
-    return payload;
+    return parseSessionClaims(parts.body);
   } catch {
     return null;
   }
+}
+
+/**
+ * Token utfärdade före F-03 saknar `pwf`. De godtas tills de går ut (högst
+ * sju dagar, `JWT_EXPIRY`), så att ingen loggas ut vid utrullningen. Grenen
+ * kan tas bort sju dagar efter att ändringen nått produktion: därefter bär
+ * varje giltig token fältet, eftersom bara `createToken` utfärdar dem.
+ */
+function sessionMatchesPassword(payload: SessionTokenClaims, user: User): boolean {
+  if (payload.pwf === undefined) return true;
+  const expected = Buffer.from(passwordFingerprint(user.id, user.password_hash));
+  const actual = Buffer.from(payload.pwf);
+  return actual.length === expected.length && crypto.timingSafeEqual(actual, expected);
 }
 
 // ============ Cookie Management ============
@@ -321,6 +341,12 @@ function sessionUser(user: User | null): User | null {
   return user?.provider === KOSTNADSFRI_CAMPAIGN_CLAIMED_PROVIDER ? null : user;
 }
 
+async function userForSession(payload: SessionTokenClaims): Promise<User | null> {
+  const user = await getUserById(payload.userId);
+  if (!user || !sessionMatchesPassword(payload, user)) return null;
+  return sessionUser(user);
+}
+
 export async function getCurrentUser(request: Request): Promise<User | null> {
   const token = getTokenFromRequest(request);
   if (!token) return null;
@@ -328,7 +354,7 @@ export async function getCurrentUser(request: Request): Promise<User | null> {
   const payload = verifyToken(token);
   if (!payload) return null;
 
-  return sessionUser(await getUserById(payload.userId));
+  return userForSession(payload);
 }
 
 /**
@@ -346,7 +372,7 @@ export async function getCurrentUserFromCookies(): Promise<User | null> {
   const payload = verifyToken(token);
   if (!payload) return null;
 
-  return sessionUser(await getUserById(payload.userId));
+  return userForSession(payload);
 }
 
 /**
@@ -382,7 +408,7 @@ export async function registerUser(
   const user = await createUser(normalizedEmail, passwordHash, name);
 
   // Create token
-  const token = createToken(user.id, user.email!);
+  const token = createToken(user.id, user.email!, user.password_hash);
 
   return { user, token };
 }
@@ -445,6 +471,21 @@ function getAdminCredentials(): Array<{
   return [...byEmail.values()];
 }
 
+/**
+ * Trusted env credentials replace any pre-existing registration secret
+ * before the row becomes verified. The write is skipped when the row is
+ * already verified and its hash proves the env password: a new hash has a new
+ * salt and a new session fingerprint (F-03), so rewriting on every admin
+ * login would sign the admin out of every other tab and device.
+ */
+function adminRowNeedsPasswordWrite(user: User, envPassword: string): boolean {
+  return (
+    !user.email_verified ||
+    !user.password_hash ||
+    !verifyPassword(envPassword, user.password_hash)
+  );
+}
+
 function matchesAdminCredentialPassword(expected: string, provided: string): boolean {
   if (expected === provided) return true;
   if (IS_PRODUCTION) return false;
@@ -494,13 +535,14 @@ export async function loginUser(
       }
       user = result.user;
     }
-    // Trusted env credentials replace any pre-existing registration secret
-    // before the row becomes verified. This write must fail closed.
-    await setVerifiedUserPassword(user.id, hashPassword(adminMatch.password));
+    // This write must fail closed.
+    if (adminRowNeedsPasswordWrite(user, adminMatch.password)) {
+      await setVerifiedUserPassword(user.id, hashPassword(adminMatch.password));
+    }
     await bootstrapAdminUser(user);
     await updateUserLastLogin(user.id);
     const hydratedUser = (await getUserById(user.id)) ?? user;
-    const token = createToken(hydratedUser.id, hydratedUser.email!);
+    const token = createToken(hydratedUser.id, hydratedUser.email!, hydratedUser.password_hash);
     return { user: hydratedUser, token };
   }
 
@@ -543,7 +585,7 @@ export async function loginUser(
 
   // Create token
   const hydratedUser = (await getUserById(user.id)) ?? user;
-  const token = createToken(hydratedUser.id, hydratedUser.email!);
+  const token = createToken(hydratedUser.id, hydratedUser.email!, hydratedUser.password_hash);
 
   return { user: hydratedUser, token };
 }
@@ -567,7 +609,9 @@ export async function createConfiguredAdminLogin(): Promise<
     if ("error" in result) return { error: "unconfigured" };
     user = result.user;
   }
-  await setVerifiedUserPassword(user.id, hashPassword(adminMatch.password));
+  if (adminRowNeedsPasswordWrite(user, adminMatch.password)) {
+    await setVerifiedUserPassword(user.id, hashPassword(adminMatch.password));
+  }
   await bootstrapAdminUser(user);
   await updateUserLastLogin(user.id);
   const hydratedUser = (await getUserById(user.id)) ?? user;
@@ -578,7 +622,9 @@ export async function createConfiguredAdminLogin(): Promise<
   ) {
     return { error: "unconfigured" };
   }
-  return { token: createToken(hydratedUser.id, hydratedUser.email) };
+  return {
+    token: createToken(hydratedUser.id, hydratedUser.email, hydratedUser.password_hash),
+  };
 }
 
 // ============ Admin Bootstrap ============
@@ -794,7 +840,7 @@ export async function handleGoogleCallback(
 
   // Create token using fresh row (may include updated diamonds/verification)
   const hydratedUser = (await getUserById(user.id)) ?? user;
-  const token = createToken(hydratedUser.id, hydratedUser.email!);
+  const token = createToken(hydratedUser.id, hydratedUser.email!, hydratedUser.password_hash);
 
   return { user: hydratedUser, token, created };
 }

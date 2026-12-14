@@ -16,9 +16,16 @@ describe("isCronRefreshAuthorized", () => {
     );
   });
 
-  it("allows local/dev without a secret", () => {
-    const req = new Request("http://localhost/api/shadcn/registry/refresh");
-    expect(isCronRefreshAuthorized(req, envWith({ VERCEL_ENV: "", CRON_SECRET: "" }))).toBe(true);
+  // 13A-07: utan VERCEL_ENV är inte samma sak som lokalt; utan hemlighet är
+  // rutten stängd överallt.
+  it("fails closed without a secret also when VERCEL_ENV is unset", () => {
+    const req = new Request("http://localhost/api/shadcn/registry/refresh", {
+      headers: { authorization: "Bearer " },
+    });
+    expect(isCronRefreshAuthorized(req, envWith({ VERCEL_ENV: "", CRON_SECRET: "" }))).toBe(false);
+    expect(isCronRefreshAuthorized(req, envWith({ VERCEL_ENV: undefined, CRON_SECRET: undefined }))).toBe(
+      false,
+    );
   });
 
   it("accepts a matching bearer secret", () => {

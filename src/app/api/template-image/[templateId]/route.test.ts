@@ -17,7 +17,9 @@ vi.mock("@/lib/templates/template-data", () => ({
 import { GET } from "./route";
 
 describe("GET /api/template-image/[templateId]", () => {
-  it("returns a cacheable SVG fallback instead of 404 when the local thumbnail is missing", async () => {
+  // F-29: platshållaren cachas inte, så den riktiga bilden syns så fort den
+  // finns i stället för efter upp till ett dygn i CDN och webbläsare.
+  it("returns an uncached SVG fallback instead of 404 when the local thumbnail is missing", async () => {
     const response = await GET(
       new Request("https://example.com/api/template-image/missing_image") as never,
       { params: Promise.resolve({ templateId: "missing_image" }) },
@@ -28,6 +30,7 @@ describe("GET /api/template-image/[templateId]", () => {
     expect(response.headers.get("content-type")).toContain("image/svg+xml");
     expect(response.headers.get("x-template-image-fallback")).toBe("1");
     expect(response.headers.get("x-content-type-options")).toBe("nosniff");
+    expect(response.headers.get("cache-control")).toBe("no-store");
     expect(body).toContain("missing_image");
   });
 

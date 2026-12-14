@@ -136,6 +136,46 @@ describe("preview-session-store when Redis cannot be read (REDISTÅL)", () => {
   });
 });
 
+// F-13: när Redis svarar tomt har en annan instans rensat sessionen. Den här
+// instansens egen post pekar då på en död förhandsvisning och får inte svara.
+describe("preview-session-store when another instance cleared the session (F-13)", () => {
+  const canonicalKey = `${REDIS_KEY_PREFIX}preview-session:session:c-other-cleared`;
+
+  it("drops the local pointer and answers null after a successful empty Redis read", async () => {
+    await touchPreviewSessionAsync({
+      chatId: "c-other-cleared",
+      previewSessionId: "ps-dead",
+      previewUrl: "https://x.run/c-other-cleared",
+      lifecycleToken: "life-dead",
+      now: 1_000,
+    });
+    fakeStore.delete(canonicalKey);
+
+    expect(await getActivePreviewSessionAsync("c-other-cleared", { now: 1_500 })).toBeNull();
+
+    // Den lokala posten är borta: inte heller ett senare Redis-fel lämnar ut den.
+    redisControl.getError = new Error("ECONNRESET");
+    vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    expect(await getActivePreviewSessionAsync("c-other-cleared", { now: 1_600 })).toBeNull();
+  });
+
+  it("still answers from this instance when Redis cannot be read", async () => {
+    await touchPreviewSessionAsync({
+      chatId: "c-other-cleared",
+      previewSessionId: "ps-live",
+      previewUrl: "https://x.run/c-other-cleared",
+      lifecycleToken: "life-live",
+      now: 1_000,
+    });
+    redisControl.getError = new Error("ECONNRESET");
+    vi.spyOn(console, "warn").mockImplementation(() => undefined);
+
+    expect(await getActivePreviewSessionAsync("c-other-cleared", { now: 1_500 })).toMatchObject({
+      previewSessionId: "ps-live",
+    });
+  });
+});
+
 describe("preview-session-store async + Redis", () => {
   it("getActivePreviewSessionAsync reads from Redis after in-memory store was cleared", async () => {
     await touchPreviewSessionAsync({

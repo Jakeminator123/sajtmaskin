@@ -24,7 +24,8 @@ function asRecord(value: unknown): Record<string, unknown> | null {
 /**
  * Download endpoint with optional backoffice injection
  *
- * Supports both GET (without password) and POST (with password for security)
+ * Supports both GET (without password) and POST (with password for security).
+ * GET refuses a `password` parameter outright (400) so it never travels in a URL.
  *
  * GET params: chatId, versionId, includeBackoffice
  * POST body: { chatId, versionId, includeBackoffice, password }
@@ -241,6 +242,19 @@ export async function POST(request: NextRequest) {
 
 export async function GET(request: NextRequest) {
   return withRateLimit(request, "download:create", async () => {
+    const searchParams = request.nextUrl.searchParams;
+    // F-22: ett lösenord i adressen hamnar i webbläsarhistorik, loggar och
+    // Referer. GET tar det aldrig emot; backoffice med lösenord går via POST.
+    if (searchParams.has("password")) {
+      return NextResponse.json(
+        {
+          success: false,
+          error: "Lösenordet får inte skickas i adressen. Skicka det i en POST-begäran.",
+        },
+        { status: 400 },
+      );
+    }
+
     const user = await getCurrentUser(request);
     if (!user) {
       return NextResponse.json({ error: "Authentication required" }, { status: 401 });
@@ -249,18 +263,15 @@ export async function GET(request: NextRequest) {
     const refused = await refuseCampaignAccountDownload(request, user);
     if (refused) return refused;
 
-    const searchParams = request.nextUrl.searchParams;
     const chatId = searchParams.get("chatId");
     const versionId = searchParams.get("versionId");
     const includeBackoffice = searchParams.get("includeBackoffice") === "true";
-    const password = searchParams.get("password");
 
     if (
       !chatId ||
       chatId.length > MAX_DOWNLOAD_ID_CHARS ||
       !versionId ||
-      versionId.length > MAX_DOWNLOAD_ID_CHARS ||
-      (password !== null && password.length > MAX_BACKOFFICE_PASSWORD_CHARS)
+      versionId.length > MAX_DOWNLOAD_ID_CHARS
     ) {
       return NextResponse.json(
         { success: false, error: "chatId and versionId are required" },
@@ -268,13 +279,7 @@ export async function GET(request: NextRequest) {
       );
     }
 
-    const response = await processDownload(
-      request,
-      chatId,
-      versionId,
-      includeBackoffice,
-      password || undefined,
-    );
+    const response = await processDownload(request, chatId, versionId, includeBackoffice);
     if (response.ok) trackSiteDownload(request, "zip", user.id);
     return response;
   });

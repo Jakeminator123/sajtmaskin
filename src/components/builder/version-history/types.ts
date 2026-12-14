@@ -41,13 +41,6 @@ export type VersionSummary = {
   busStatus?: VersionStatus | null;
 };
 
-export type BlobExportResponse = {
-  blob?: {
-    url?: string;
-  };
-  error?: string;
-};
-
 export type PinVersionResponse = {
   error?: string;
 };

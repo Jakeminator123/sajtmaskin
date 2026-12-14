@@ -427,6 +427,22 @@ describe("useCreateChat broken-stream handling", () => {
     expect(assistant?.content).not.toMatch(/Failed to create chat/i);
   });
 
+  // The broken connection's text promises that trying again without a change
+  // opens a build that already started instead of a second one: the retry is
+  // the same order, so the server can replay it.
+  it("says what happened and what to do after a broken connection, and the retry is the same order", async () => {
+    expect(CREATE_CHAT_CONNECTION_BROKEN_MESSAGE).toMatch(/vi vet inte om bygget hann starta/);
+    expect(CREATE_CHAT_CONNECTION_BROKEN_MESSAGE).toMatch(/Försök igen utan att ändra något/);
+    expect(CREATE_CHAT_CONNECTION_BROKEN_MESSAGE).not.toMatch(/kan redan vara sparad/);
+    fetchMock.mockRejectedValueOnce(new TypeError("Failed to fetch")).mockRejectedValueOnce(new TypeError("Failed to fetch"));
+    const { result } = createHarness();
+    await create(result);
+    await create(result);
+    const key = (call: number) => ((fetchMock.mock.calls[call]?.[1] as RequestInit).headers as Record<string, string>)["x-build-request-id"];
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(key(1)).toBe(key(0));
+  });
+
   it("does not start a second codegen when an opened SSE stream disconnects; the kept order is offered again", async () => {
     fetchMock.mockResolvedValue(sseResponse());
     handleSseStream.mockRejectedValue(new TypeError("network error"));
@@ -815,6 +831,42 @@ describe("useCreateChat: start from the confirmed preparation", () => {
     });
     expect(fetchMock).toHaveBeenCalledTimes(1);
     expect(getPreparationSession().refusal).toMatchObject({ reason, message: "Servern sa nej.", chatId: null, chatHref: null });
+  });
+
+  // #2260 N3: the plan's own lines reach the panel, which shows them below its text.
+  it("carries the server's items of a refused sketch to the panel", async () => {
+    fetchMock.mockResolvedValueOnce(jsonResponse(409, {
+      reason: "preparation_sketch_rejected",
+      message: "Skissen kan inte byggas som den är.",
+      items: ["Sidan Galleri saknar innehåll.", 7, ""],
+    }));
+    const { result } = prepared();
+    await act(async () => {
+      await result.current.createNewChat("Bygg en kaffesajt", { preparation: { revision: 2 } });
+    });
+    expect(getPreparationSession().refusal).toMatchObject({
+      reason: "preparation_sketch_rejected",
+      items: ["Sidan Galleri saknar innehåll."],
+    });
+  });
+
+  // Browser build 2026-12-14: the composer empties only after the server took the start.
+  it("tells the composer when the server accepted the prepared start, never on a refusal", async () => {
+    fetchMock.mockResolvedValueOnce(sseResponse());
+    handleSseStream.mockResolvedValueOnce({});
+    const accepted = vi.fn();
+    const { result } = prepared();
+    await act(async () => {
+      await result.current.createNewChat("Bygg en kaffesajt", { preparation: { revision: 3 }, onTurnAccepted: accepted });
+    });
+    expect(accepted).toHaveBeenCalledTimes(1);
+
+    fetchMock.mockResolvedValueOnce(jsonResponse(409, { reason: "preparation_not_latest", message: "Bekräfta igen." }));
+    const refused = vi.fn();
+    await act(async () => {
+      await result.current.createNewChat("Bygg en kaffesajt", { preparation: { revision: 4 }, onTurnAccepted: refused });
+    });
+    expect(refused).not.toHaveBeenCalled();
   });
 
   it("gives each revision its own order: a new confirmation gets a new key", async () => {

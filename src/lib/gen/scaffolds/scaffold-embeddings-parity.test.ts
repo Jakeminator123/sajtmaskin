@@ -9,13 +9,13 @@ import {
 } from "@/lib/gen/embeddings/embeddings-storage";
 
 describe("scaffold-embeddings parity", () => {
-  it("has exactly one embedding per registered scaffold id (local cache or skip)", () => {
+  it("has exactly one embedding per registered scaffold id", () => {
     const localPath = getEmbeddingsLocalPath("scaffold");
+    // Artefakten är git-ignorerad och hämtas av `npm run embeddings:ensure`,
+    // som CI kör före sviten. Saknas den har testet inget att jämföra, och då
+    // ska det synas som fel i stället för att räknas som godkänt.
     if (!existsSync(localPath)) {
-      console.warn(
-        `[skip] ${localPath} missing — run: npm run embeddings:sync (or scaffolds:embeddings)`,
-      );
-      return;
+      throw new Error(`${localPath} saknas: kör npm run embeddings:ensure`);
     }
     const scaffoldEmbeddings = JSON.parse(readFileSync(localPath, "utf-8")) as {
       embeddings: Array<{ id: string }>;

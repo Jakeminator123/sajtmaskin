@@ -25,6 +25,8 @@ export type PreparationStartRefusal = {
   chatId: string | null;
   /** The builder's address of that chat («Öppna bygget»). */
   chatHref: string | null;
+  /** The server's `items`: for `preparation_sketch_rejected` the plan's own lines in the customer's words. */
+  items?: string[];
 };
 
 export type PreparationSession = {

@@ -9,6 +9,10 @@
  * The frozen sources (L4 PR E) travel inside the confirmation's `payload`
  * through the same INSERT. The confirmation's G7 guard adds the keyless
  * live-order lookup and the pointer's `is not distinct from` condition.
+ * The pointer move under the draft row's lock (N4) adds a transaction: the
+ * proxy driver has none, so the fake runs it on the same driver between a
+ * logged `begin` and `commit` (or `rollback`), with its idle timeout and its
+ * `for update` select. Only the Postgres lane proves the lock itself.
  */
 import { drizzle } from "drizzle-orm/pg-proxy";
 
@@ -43,6 +47,9 @@ const INSERT_WHILE_OWNED =
 const LIVE_ORDER = String.raw`\("receipt"\."source" = \$(\d+) and "receipt"\."user_id" = \$(\d+) and "receipt"\."project_id" = \$(\d+) and "receipt"\."payload"->'preparation'->>'id' = \$(\d+)(?: and "receipt"\."id" <> \$(\d+))? and coalesce\("receipt"\."payload"->>'failed', ''\) <> 'true' and \(coalesce\("receipt"\."payload"->>'stopRequested', ''\) <> 'true' or "receipt"\."payload"->>'versionId' is not null or \("receipt"\."payload"->>'pending' = 'true' and coalesce\("receipt"\."payload"->>'settled', ''\) <> 'true' and "receipt"\."created_at" > now\(\) - \$(\d+) \* interval '1 second'\)\)\)`;
 // A single-table select names the column without the alias.
 const SELECT_LIVE_ORDER = new RegExp(String.raw`^select "payload" from ${ROW} "receipt" where ${LIVE_ORDER} limit \$(\d+)$`);
+/** `movePointerUnderLock` (N4): the transaction's idle timeout, then the draft row's lock. */
+const SET_IDLE_TIMEOUT = "select set_config('idle_in_transaction_session_timeout', $1, true)";
+const SELECT_FOR_UPDATE = new RegExp(String.raw`^select "id" from ${ROW} where (.*) for update$`);
 
 export function createPreparationFakeDb() {
   const rows = new Map<string, FakeHandoffRow>();
@@ -130,8 +137,17 @@ export function createPreparationFakeDb() {
     if (rest.replace(/[,\s]/g, "") !== "") throw new Error(`Fake DB: unknown assignment in ${rest}`);
   }
 
-  const db = drizzle(async (text: string, params: unknown[]) => {
+  /** A test's hook, called with each statement before the fake answers it (`onStatement`). */
+  let beforeAnswer: ((text: string) => void) | null = null;
+
+  const proxy = drizzle(async (text: string, params: unknown[]) => {
     statements.push({ text, params });
+    beforeAnswer?.(text);
+    if (text === SET_IDLE_TIMEOUT) return { rows: [] };
+    const lock = SELECT_FOR_UPDATE.exec(text);
+    if (lock) {
+      return { rows: [...rows.values()].filter((row) => evaluateWhere(lock[1]!, params, row)).map((row) => [row.id]) };
+    }
     const liveOrderSelect = SELECT_LIVE_ORDER.exec(text);
     if (liveOrderSelect) {
       const [found] = liveOrders(liveOrderSelect, params);
@@ -170,15 +186,34 @@ export function createPreparationFakeDb() {
     throw new Error(`Fake DB: unknown statement ${text}`);
   });
 
+  const db = Object.assign(proxy, {
+    async transaction<T>(run: (tx: typeof proxy) => Promise<T>): Promise<T> {
+      statements.push({ text: "begin", params: [] });
+      try {
+        const result = await run(proxy);
+        statements.push({ text: "commit", params: [] });
+        return result;
+      } catch (error) {
+        statements.push({ text: "rollback", params: [] });
+        throw error;
+      }
+    },
+  });
+
   return {
     db,
     rows,
     projectOwners,
     statements,
+    /** Lets a test change the rows as a given statement arrives (another writer landing in between). */
+    onStatement(hook: (text: string) => void) {
+      beforeAnswer = hook;
+    },
     reset() {
       rows.clear();
       projectOwners.clear();
       statements.length = 0;
+      beforeAnswer = null;
     },
   };
 }

@@ -12,10 +12,11 @@ export function isCronRefreshAuthorized(
   env: NodeJS.ProcessEnv = process.env,
 ): boolean {
   const secret = env.CRON_SECRET?.trim();
-  if (!secret) {
-    // Local/dev may omit the secret. Hosted runtimes must not fail open.
-    return !env.VERCEL_ENV;
-  }
+  // No secret, no access (13A-07, 13B-03). "No VERCEL_ENV" used to mean
+  // local and opened the route, but a host other than Vercel lacks it too.
+  // Local development does not need the refresh: the registry index fetches
+  // on a cache miss. To call it locally, set CRON_SECRET.
+  if (!secret) return false;
   const authHeader = req.headers.get("authorization") || "";
   const bearer = authHeader.startsWith("Bearer ") ? authHeader.slice(7) : authHeader;
   const headerSecret = req.headers.get("x-cron-secret") || "";
