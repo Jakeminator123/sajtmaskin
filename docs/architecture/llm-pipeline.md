@@ -544,7 +544,12 @@ nätverk eller kvot): ingen fixer körs, ingenting bokas eller debiteras,
 versionen sparas oförändrad som reparation att acceptera, och svaret säger att
 felet inte finns i sajtens kod (`notCodeError`). Kunde kontrollen inte avgöra
 det (grinden kunde inte köras, underkände bara på vårt verktyg, eller loopens
-mekaniska förpass ändrade koden) körs fixern på vår bekostnad. Vår bekostnad
+mekaniska förpass ändrade koden) körs fixern på vår bekostnad. Vårt verktyg är
+en kontroll med `repairable: false` och en install som värden klassar som vår
+timeout, nätverk, slut på minne, dödad process eller tom utskrift
+([gate-code-refusal.ts](../../src/lib/gen/verify/gate-code-refusal.ts), samma
+läsning i reparationsrutten); ett paket som saknas eller en versionskonflikt är
+kodfel. Vår bekostnad
 betyder: bokningen lämnas tillbaka, också en betald; en betald begäran stoppas
 som `our_fault` och avräknas direkt (`settleRepairInterruptedByOurFault`); och
 loopens `rejected` blir `our_fault`. Samma sak gäller när leasen tappas eller

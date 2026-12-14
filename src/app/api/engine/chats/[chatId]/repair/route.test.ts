@@ -2510,6 +2510,34 @@ describe("POST repair — F07 verdicts come from the route's own checks", () => 
     expect(settleFailedOrder).toHaveBeenCalledExactlyOnceWith(rejected);
   });
 
+  // N1 on #2246: an install that failed on our own tooling is no verdict on the
+  // code, though the host marks it `repairable: true`.
+  it.each(["timeout", "network", "out_of_memory", "killed_by_signal:SIGKILL", "no_output"])(
+    "the gate saw only an install that failed on %s: no verdict",
+    async (reason) => {
+      shouldPromoteAfterRepair.mockResolvedValue({ promote: false, results: [{
+        check: "install", passed: false, repairable: true, exitCode: 1,
+        output: `npm install --no-audit --include=dev failed with exit code 1 (${reason})`,
+      }] });
+
+      await post({});
+
+      expect(failVersionVerification).toHaveBeenCalledTimes(1);
+      expect(settleFailedOrder).not.toHaveBeenCalled();
+    },
+  );
+
+  it("the gate saw an install that failed on a missing package: rejected", async () => {
+    shouldPromoteAfterRepair.mockResolvedValue({ promote: false, results: [{
+      check: "install", passed: false, repairable: true, exitCode: 1,
+      output: "npm install --no-audit --include=dev failed with exit code 1 (missing_package)",
+    }] });
+
+    await post({});
+
+    expect(settleFailedOrder).toHaveBeenCalledExactlyOnceWith(rejected);
+  });
+
   it("no context when the gate passed but the save failed: no verdict", async () => {
     shouldPromoteAfterRepair.mockResolvedValue({ promote: true, results: [] });
     saveRepairedFiles.mockResolvedValue({ status: "failed" });

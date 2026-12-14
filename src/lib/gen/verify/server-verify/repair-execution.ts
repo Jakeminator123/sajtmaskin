@@ -50,6 +50,7 @@ import {
   maybeAnalyzeVisualQAForPassedExportable,
   shouldPromoteAfterRepair,
 } from "../preview-quality-gate";
+import { qualityGateRefusedCode } from "../gate-code-refusal";
 import { LEGACY_FALLBACK_MODEL_ID, resolveChatModelTier } from "@/lib/models/catalog";
 import { resolvePhaseModel, resolvePhaseThinking } from "@/lib/models/phase-routing";
 import { resolveAvailableModelTier } from "@/lib/models/tier-availability";
@@ -674,9 +675,10 @@ export async function tryServerRepairLoop(params: {
       console.warn("[server-verify] Failed to persist post-repair quality gate log:", err);
     });
     // The gate refused the code itself: a failed check that is neither
-    // advisory nor our tooling's (`repairable: false`), as the repair route reads it.
-    const codeRefused = !decision.promote && decision.results?.some((result) =>
-      !result.passed && result.advisory !== true && result.repairable !== false) === true;
+    // advisory nor our tooling's (`repairable: false`, or an install that
+    // failed on our timeout, network, memory, a kill or no output), as the
+    // repair route reads it.
+    const codeRefused = !decision.promote && qualityGateRefusedCode(decision.results);
     return { promoted, ...(codeRefused && { codeRefused: true as const }) };
   }
 

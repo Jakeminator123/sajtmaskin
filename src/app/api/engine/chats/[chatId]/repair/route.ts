@@ -48,6 +48,7 @@ import {
   shouldPromoteAfterRepair,
 } from "@/lib/gen/verify/preview-quality-gate";
 import { resolveSameSignalGateChecks } from "@/lib/gen/verify/quality-gate-checks";
+import { qualityGateRefusedCode } from "@/lib/gen/verify/gate-code-refusal";
 import { RepairLedger } from "@/lib/gen/autofix/llm-repair-gate";
 import { parseCodeProject } from "@/lib/gen/parser";
 import type { CodeFile } from "@/lib/gen/parser";
@@ -597,8 +598,9 @@ async function handlePOST(req: Request, ctx: { params: Promise<{ chatId: string 
       // configuration failure (`repairable: false`, which the chain and
       // `/quality-gate` count as our fault) and an advisory finding give no
       // verdict here, so they never count toward the customer's build block.
-      if (!decision.promote && decision.results?.some((result) =>
-        !result.passed && result.advisory !== true && result.repairable !== false)) routeGateRefused = true;
+      // Neither does an install that failed on our timeout, network, memory,
+      // a kill or no output (N1 on #2246).
+      if (!decision.promote && qualityGateRefusedCode(decision.results)) routeGateRefused = true;
       const visualQA = maybeAnalyzeVisualQAForPassedExportable({
         exportable,
         results: decision.results,

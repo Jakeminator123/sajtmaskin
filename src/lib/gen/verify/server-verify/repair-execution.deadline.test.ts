@@ -196,6 +196,36 @@ describe("tryServerRepairLoop threads verifyDeadlineEpochMs (C4)", () => {
     expect(outcome).toMatchObject({ codeCheck: "reproduced", fixerProviderFault: true });
   });
 
+  // N1 on #2246: an install the host failed on our own tooling is no refusal of
+  // the code, so the loop's check stays undecided and the fixer runs at our cost.
+  it.each([
+    ["timeout", "npm install --no-audit --include=dev failed with exit code 124 (timeout)", false],
+    ["network", "npm install --no-audit --include=dev failed with exit code 1 (network)", false],
+    ["out_of_memory", "npm install --no-audit --include=dev failed with exit code 134 (out_of_memory)", false],
+    ["killed_by_signal", "npm install --no-audit --include=dev failed with exit code 137 (killed_by_signal:SIGKILL)", false],
+    ["no_output", "npm install --no-audit --include=dev failed with exit code 254 (no_output)", false],
+    ["missing_package", "npm install --no-audit --include=dev failed with exit code 1 (missing_package)", true],
+    ["peer_conflict", "npm install --no-audit --include=dev failed with exit code 1 (peer_conflict after network)", true],
+  ])("an install that failed on %s («%s») refuses the code: %s", async (_kind, output, refused) => {
+    const seen: Array<{ promoted: boolean; codeRefused?: true }> = [];
+    runRepairLoop.mockImplementation(async (params: {
+      onAttemptPromotion: (content: string, method: "deterministic" | "llm") => Promise<{ promoted: boolean; codeRefused?: true }>;
+    }) => {
+      shouldPromoteAfterRepair.mockResolvedValueOnce({ promote: false, verifyLaneDurationMs: 1,
+        results: [{ check: "install", passed: false, repairable: true, failureKind: "code", exitCode: 1, output }] });
+      seen.push(await params.onAttemptPromotion(serializeCodeProject(projectFiles), "deterministic"));
+      return { promoted: false, method: "deterministic", llmPasses: 0, earlyStopReason: "no_improvement", remainingErrors: 0,
+        improvedSyntax: false, noContext: false, errorManifest: [], codeCheck: "undecided" };
+    });
+
+    await tryServerRepairLoop({ chatId: "chat-c4", versionId: "ver-c4", codeFiles: projectFiles,
+      baseFilesJson: JSON.stringify(projectFiles), failedOutputs: [{ check: "install", exitCode: 1, output }],
+      verifyLaneDurationMs: 0, firstFailureCheck: "install", jobStartedAt: null, jobFinishedAt: null, stage: "design",
+      repairAuthority: "manual" });
+
+    expect(seen).toEqual([refused ? { promoted: false, codeRefused: true } : { promoted: false }]);
+  });
+
   it("hydrates authenticated history with its original scope and retains occupied slots", async () => {
     const identity = { contentHash: "a".repeat(16), diagnosticFingerprint: "b".repeat(16), requiredFiles: ["app/page.tsx"], outcome: "success" as const };
     const consumed = [{ ...identity, passIndex: 0, slot: "primary" as const }];
