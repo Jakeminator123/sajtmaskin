@@ -559,7 +559,9 @@ Fixerns leverantörsfel är vårt fel i båda rutterna: fixern skickar felklasse
 vidare (`providerFault` i
 [llm-fixer.ts](../../src/lib/gen/autofix/llm-fixer.ts)), och en loop som
 slutar utan reparation efter ett sådant fel rapporterar det
-(`fixerProviderFault`). Reparationsrutten lämnar då tillbaka bokningen, också
+(`fixerProviderFault`). Detsamma gäller när reparationsruttens grind bara
+underkände på vår install och ingen kontroll i körningen underkände koden.
+Reparationsrutten lämnar då tillbaka bokningen, också
 en betald, stoppar en betald begäran som `our_fault` och ger versionen inget
 `rejected`.
 

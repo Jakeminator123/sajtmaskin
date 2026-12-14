@@ -2510,32 +2510,90 @@ describe("POST repair — F07 verdicts come from the route's own checks", () => 
     expect(settleFailedOrder).toHaveBeenCalledExactlyOnceWith(rejected);
   });
 
-  // N1 on #2246: an install that failed on our own tooling is no verdict on the
-  // code, though the host marks it `repairable: true`.
-  it.each(["timeout", "network", "out_of_memory", "killed_by_signal:SIGKILL", "no_output"])(
-    "the gate saw only an install that failed on %s: no verdict",
-    async (reason) => {
-      shouldPromoteAfterRepair.mockResolvedValue({ promote: false, results: [{
-        check: "install", passed: false, repairable: true, exitCode: 1,
-        output: `npm install --no-audit --include=dev failed with exit code 1 (${reason})`,
-      }] });
+  // N1 and M1 on #2246: an install that failed on our own tooling is no verdict
+  // on the code, though the host marks it `repairable: true`. The run ended in
+  // our fault: a paid request is stopped as `our_fault` (it costs 0), a
+  // booking goes back, also a paid one, and the version gets no `rejected`.
+  describe("M1: a gate that refused only on our install tooling is our cost", () => {
+    const installFailedOn = (reason: string) => ({ promote: false, results: [{
+      check: "install", passed: false, repairable: true, exitCode: 1,
+      output: `npm install --no-audit --include=dev failed with exit code 1 (${reason})`,
+    }] });
+    const ourTooling = { chatId: "chat-1", versionId: "ver-1", repairRequest: PAID_REQUEST,
+      source: "repair_route_our_tooling" };
+    const fixerRan = async (opts: LoopOptions) => {
+      await opts.onAttemptPromotion(CANDIDATE, "deterministic");
+      await opts.onAttemptPromotion(CANDIDATE, "llm");
+      return loopResult();
+    };
+
+    it.each(["timeout", "network", "out_of_memory", "killed_by_signal:SIGKILL", "no_output"])(
+      "%s after the fixer ran: the paid request is stopped as our fault, no verdict",
+      async (reason) => {
+        shouldPromoteAfterRepair.mockResolvedValue(installFailedOn(reason));
+        runRepairLoop.mockImplementation(fixerRan);
+
+        const res = await post(GATE_CONTEXT);
+
+        expect(res.status).toBe(200);
+        expect(settleRepairInterruptedByOurFault).toHaveBeenCalledExactlyOnceWith(ourTooling);
+        expect(failVersionVerification).toHaveBeenCalledTimes(1);
+        expect(settleFailedOrder).not.toHaveBeenCalled();
+      },
+    );
+
+    it.each(["timeout", "no_output"])("%s without context: the paid request is stopped as our fault", async (reason) => {
+      shouldPromoteAfterRepair.mockResolvedValue(installFailedOn(reason));
 
       await post({});
 
-      expect(failVersionVerification).toHaveBeenCalledTimes(1);
+      expect(settleRepairInterruptedByOurFault).toHaveBeenCalledExactlyOnceWith(ourTooling);
       expect(settleFailedOrder).not.toHaveBeenCalled();
-    },
-  );
+    });
 
-  it("the gate saw an install that failed on a missing package: rejected", async () => {
-    shouldPromoteAfterRepair.mockResolvedValue({ promote: false, results: [{
-      check: "install", passed: false, repairable: true, exitCode: 1,
-      output: "npm install --no-audit --include=dev failed with exit code 1 (missing_package)",
-    }] });
+    it.each([["paid", true], ["free", false]] as const)(
+      "gives a %s booking on a stopped version back",
+      async (booking, paid) => {
+        getGenerationBillingMarkerPolicy.mockResolvedValue({ ...PAID_OPEN_MARKER, qualityGateStopped: true });
+        bookStreamInterruptionRepair.mockResolvedValue(booking);
+        shouldPromoteAfterRepair.mockResolvedValue(installFailedOn("timeout"));
+        runRepairLoop.mockImplementation(fixerRan);
 
-    await post({});
+        await POST(req({ versionId: "ver-1", repairContext: GATE_CONTEXT, acceptPaidRepair: paid }),
+          { params: Promise.resolve({ chatId: "chat-1" }) });
 
-    expect(settleFailedOrder).toHaveBeenCalledExactlyOnceWith(rejected);
+        const booked = (bookStreamInterruptionRepair.mock.calls[0]?.[0] as { claimKey: string }).claimKey;
+        expect(releaseStreamInterruptionRepair).toHaveBeenCalledWith(expect.objectContaining({
+          versionId: "ver-1", claimKey: booked }));
+        if (paid) {
+          expect(settleRepairInterruptedByOurFault).toHaveBeenCalledExactlyOnceWith({ ...ourTooling,
+            repairRequest: { claimKey: booked, ordinaryPaid: true } });
+        } else {
+          expect(settleRepairInterruptedByOurFault).not.toHaveBeenCalled();
+        }
+        expect(settleFailedOrder).not.toHaveBeenCalled();
+      },
+    );
+
+    it("an install that failed on a missing package refuses the code: rejected, nothing given back", async () => {
+      shouldPromoteAfterRepair.mockResolvedValue(installFailedOn("missing_package"));
+      runRepairLoop.mockImplementation(fixerRan);
+
+      await post(GATE_CONTEXT);
+
+      expect(settleFailedOrder).toHaveBeenCalledExactlyOnceWith(rejected);
+      expect(settleRepairInterruptedByOurFault).not.toHaveBeenCalled();
+    });
+
+    it("a code refusal in another attempt wins: rejected", async () => {
+      shouldPromoteAfterRepair.mockResolvedValueOnce(GATE_REFUSES).mockResolvedValue(installFailedOn("timeout"));
+      runRepairLoop.mockImplementation(fixerRan);
+
+      await post(GATE_CONTEXT);
+
+      expect(settleFailedOrder).toHaveBeenCalledExactlyOnceWith(rejected);
+      expect(settleRepairInterruptedByOurFault).not.toHaveBeenCalled();
+    });
   });
 
   it("no context when the gate passed but the save failed: no verdict", async () => {

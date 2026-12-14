@@ -48,7 +48,7 @@ import {
   shouldPromoteAfterRepair,
 } from "@/lib/gen/verify/preview-quality-gate";
 import { resolveSameSignalGateChecks } from "@/lib/gen/verify/quality-gate-checks";
-import { qualityGateRefusedCode } from "@/lib/gen/verify/gate-code-refusal";
+import { qualityGateRefusedCode, toolingInstallFailureKind } from "@/lib/gen/verify/gate-code-refusal";
 import { RepairLedger } from "@/lib/gen/autofix/llm-repair-gate";
 import { parseCodeProject } from "@/lib/gen/parser";
 import type { CodeFile } from "@/lib/gen/parser";
@@ -220,7 +220,8 @@ async function handlePOST(req: Request, ctx: { params: Promise<{ chatId: string 
   // (no context), or it ended in our own failure (verify lane unreachable,
   // crash). A paid booking goes back only when the credit gate refused it;
   // otherwise it is charged like any ordinary repair, unless the fixer's
-  // provider failed (our fault: it goes back too).
+  // provider failed or the gate refused only on our install tooling (our
+  // fault: it goes back too).
   let bookedRepair: RepairBooking | null = null;
   let repairCapNotice: string | null = null;
   const repairResult = (body: Record<string, unknown>) =>
@@ -252,6 +253,9 @@ async function handlePOST(req: Request, ctx: { params: Promise<{ chatId: string 
   // The account is the chat's (settlement resolves it from the chat's project),
   // never the caller's id: the refund goes to the account that paid.
   let routeGateRefused = false;
+  // M1 on #2246: the gate refused only because the install failed on our own
+  // tooling (`toolingInstallFailureKind`), never on the code.
+  let routeGateOurTooling = false;
   const routeVerdict = (syntaxErrorsRemain = false): QualityGateStopVerdict | null =>
     routeGateRefused || missingProtectedGate.block || syntaxErrorsRemain ? "rejected" : null;
   // F07 step 2 (R2): this request's key when it runs as a paid repair (the
@@ -275,6 +279,23 @@ async function handlePOST(req: Request, ctx: { params: Promise<{ chatId: string 
       ...(paidRepairClaimKey && { repairRequest: { claimKey: paidRepairClaimKey, ordinaryPaid: true } }),
     });
   };
+  // Point 4 and M1 of the review of #2246: a run that ended in our fault (the
+  // fixer's provider, or a gate that refused only on our install tooling). A
+  // booking goes back, also a paid one; a paid request is stopped as
+  // `our_fault` (SM-180's rule), and the version gets no `rejected` verdict.
+  const settleOurFaultRun = async (versionId: string, source: string) => {
+    await releaseBookedRepair({ includePaid: true });
+    if (resolvedChatId && paidRepairClaimKey && dbConfigured) {
+      await settleRepairInterruptedByOurFault({
+        chatId: resolvedChatId,
+        versionId,
+        repairRequest: { claimKey: paidRepairClaimKey, ordinaryPaid: true },
+        source,
+      });
+    }
+  };
+  const ourToolingRefusal = (syntaxErrorsRemain = false) =>
+    routeGateOurTooling && routeVerdict(syntaxErrorsRemain) === null;
   const failAfterRepair = async (
     versionId: string,
     summary: string,
@@ -599,8 +620,12 @@ async function handlePOST(req: Request, ctx: { params: Promise<{ chatId: string 
       // `/quality-gate` count as our fault) and an advisory finding give no
       // verdict here, so they never count toward the customer's build block.
       // Neither does an install that failed on our timeout, network, memory,
-      // a kill or no output (N1 on #2246).
+      // a kill or no output (N1 on #2246); M1 on #2246: such a refusal is
+      // our fault, settled below like the fixer's provider fault.
       if (!decision.promote && qualityGateRefusedCode(decision.results)) routeGateRefused = true;
+      else if (!decision.promote && decision.results?.some((result) => toolingInstallFailureKind(result) !== null)) {
+        routeGateOurTooling = true;
+      }
       const visualQA = maybeAnalyzeVisualQAForPassedExportable({
         exportable,
         results: decision.results,
@@ -798,7 +823,12 @@ async function handlePOST(req: Request, ctx: { params: Promise<{ chatId: string 
         // F07 (N1 on #2230): the caller chose the context, so this is never
         // our fault. `rejected` when the route's gate failed the code, else no
         // verdict (the gate could not run, or it passed and the save failed).
-        if (failedNoContext) await settleFailedVersion(currentVersionId, routeVerdict());
+        // M1 on #2246: a gate that refused only on our install tooling is ours.
+        if (failedNoContext && ourToolingRefusal()) {
+          await settleOurFaultRun(currentVersionId, "repair_route_our_tooling");
+        } else if (failedNoContext) {
+          await settleFailedVersion(currentVersionId, routeVerdict());
+        }
         // NB: `loopResult` is in TDZ here — this callback fires from inside
         // the awaited `runRepairLoop(...)` call below, so the outer
         // `const loopResult = ...` binding is not yet assigned. Use the
@@ -906,17 +936,14 @@ async function handlePOST(req: Request, ctx: { params: Promise<{ chatId: string 
     // ended in our fault, not the caller's. A booking goes back, also a paid
     // one; a paid request is stopped as `our_fault` (SM-180's rule) and the
     // version gets no `rejected` verdict from this run.
+    // M1 on #2246: so did a gate that refused only on our own install tooling,
+    // when no check of this run refused the code.
+    const syntaxRefused = loopResult.remainingErrors > 0 || loopResult.improvedSyntax;
     const providerFault = loopResult.fixerProviderFault === true && !loopResult.promoted;
-    if (providerFault) {
-      await releaseBookedRepair({ includePaid: true });
-      if (paidRepairClaimKey && dbConfigured) {
-        await settleRepairInterruptedByOurFault({
-          chatId,
-          versionId: currentVersionId,
-          repairRequest: { claimKey: paidRepairClaimKey, ordinaryPaid: true },
-          source: "repair_route_provider_fault",
-        });
-      }
+    const ourFault = providerFault || (!loopResult.promoted && ourToolingRefusal(syntaxRefused));
+    if (ourFault) {
+      await settleOurFaultRun(currentVersionId,
+        providerFault ? "repair_route_provider_fault" : "repair_route_our_tooling");
     }
 
     if (!loopResult.promoted && dbConfigured && !staleBaseNoOp) {
@@ -939,7 +966,7 @@ async function handlePOST(req: Request, ctx: { params: Promise<{ chatId: string 
       // context from the caller makes every pass slower; without such a
       // refusal there is no verdict.
       ownershipLost = !(await failAfterRepair(currentVersionId, failSummary,
-        providerFault ? null : routeVerdict(loopResult.remainingErrors > 0 || loopResult.improvedSyntax)));
+        ourFault ? null : routeVerdict(syntaxRefused)));
     } else if (staleBaseNoOp) {
       // #260 Codex P2: skip failing the version — a concurrent user edit
       // advanced files_json past the repaired-from snapshot, so finalizing it
