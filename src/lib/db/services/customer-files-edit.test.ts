@@ -24,7 +24,12 @@ vi.mock("@/lib/db/client", () => ({
   },
 }));
 
-import { customerFilesEditReceiptId, hasCustomerFilesEdit, recordCustomerFilesEdit } from "./customer-files-edit";
+import {
+  carryCustomerFilesEdit,
+  customerFilesEditReceiptId,
+  hasCustomerFilesEdit,
+  recordCustomerFilesEdit,
+} from "./customer-files-edit";
 
 const render = (query: unknown) =>
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -63,5 +68,30 @@ describe("customer files edit record", () => {
     expect(sql.toLowerCase()).toContain("from engine_versions");
     expect(sql.toLowerCase()).toContain("on conflict (id) do nothing");
     expect(params).toEqual(expect.arrayContaining(["customer-files-edit:ver-1", "customer-edit:files", "ver-1"]));
+  });
+
+  // The rests (b) and (c) on #2244: a version built on an edited base carries
+  // the record, so the chain stays the customer's however many steps follow.
+  it("carries a base's record to the new version, keyed by the bases' record ids", async () => {
+    const statements: unknown[] = [];
+    await carryCustomerFilesEdit({ execute: async (query) => { statements.push(query); } },
+      { chatId: "chat-1", versionId: "v3", sourceVersionIds: ["v2", "v1", "v2", null] });
+    expect(statements).toHaveLength(1);
+    const { sql, params } = render(statements[0]);
+    expect(sql.toLowerCase()).toContain("insert into engine_version_error_logs");
+    expect(sql.toLowerCase()).toContain("from engine_version_error_logs source");
+    expect(sql.toLowerCase()).toContain("on conflict (id) do nothing");
+    expect(params).toEqual(expect.arrayContaining([
+      "customer-files-edit:v3", "chat-1", "v3", "customer-edit:files",
+      "customer-files-edit:v2", "customer-files-edit:v1",
+    ]));
+    expect(params.filter((param) => param === "customer-files-edit:v2")).toHaveLength(1);
+  });
+
+  it("runs nothing for a version with no base, or with itself as the base", async () => {
+    const execute = vi.fn();
+    await carryCustomerFilesEdit({ execute }, { chatId: "chat-1", versionId: "v1", sourceVersionIds: [null, undefined] });
+    await carryCustomerFilesEdit({ execute }, { chatId: "chat-1", versionId: "v1", sourceVersionIds: ["v1", ""] });
+    expect(execute).not.toHaveBeenCalled();
   });
 });
