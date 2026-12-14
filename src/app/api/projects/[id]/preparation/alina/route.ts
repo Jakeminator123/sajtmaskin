@@ -5,8 +5,9 @@
  * with these differences:
  *
  * - Access: the signed-in owner of THIS project only (401, then 404 for «not
- *   found» and «not yours» alike), and only inside Alina's audience
- *   (`ALINA_AVATAR_AUDIENCE`; outside it 404). No new flag.
+ *   found» and «not yours» alike), and only inside the preparation's own
+ *   audience (`ALINA_PREPARATION_AUDIENCE`, apart from the avatar's; outside
+ *   it 404).
  * - Caps: the per-minute bucket `openclaw:chat` (answered in Swedish here),
  *   30 questions per project and day and 90 per account and day in the
  *   preparation (`admitPreparationAlinaTurn`, closed when the counter cannot
