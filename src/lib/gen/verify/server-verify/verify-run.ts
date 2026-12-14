@@ -14,7 +14,7 @@ import {
 import { completeServerPostchecks, isTerminalServerResumeFailureForRevision, readServerRepairBudget, readServerResumeControl, recordServerResumeHold,
   reserveServerResumeAttempt, settleServerResumeAttempt, type ServerResumeControlSnapshot, type ServerResumeHold,
   type ServerRepairBudgetSnapshot } from "@/lib/db/services/server-repair-budget";
-import { settleExistingGenerationBillingIfPresent, settleFailedOrder, type QualityGateStopVerdict } from "@/lib/db/services/generation-billing";
+import { settleExistingGenerationBillingIfPresent, settleFailedOrder, type QualityGateStopCause, type QualityGateStopVerdict } from "@/lib/db/services/generation-billing";
 import { flushPendingUsageWrites, getLlmUsageContext, runWithLlmUsageContext } from "@/lib/observability/llm-usage";
 import { prepareVersionImages } from "../version-image-validation";
 import { ensureVersionPreview, persistVersionPreviewOutcome, type VersionPreviewReceipt } from "@/lib/gen/preview/ensure-version-preview";
@@ -87,7 +87,7 @@ import {
   type VersionFilesSnapshot,
 } from "./gate-steps";
 import { qualityGateHttpResponse } from "./quality-gate-http";
-import { qualityGateStopVerdict, verificationOutcomeFromQualityGate } from "./quality-gate-outcome";
+import { qualityGateStopCause, qualityGateStopVerdict, verificationOutcomeFromQualityGate } from "./quality-gate-outcome";
 import { runBackgroundDesignTypecheck } from "./background-typecheck";
 import { QualityGateRunCrashedError, runVersionQualityGateUnderLease } from "./quality-gate-run";
 
@@ -260,7 +260,8 @@ export async function runVersionPostchecks(input: VersionPostchecksInput): Promi
   let quickBillingOwner: string | undefined;
   const quickVerification: { terminalRevision?: string } = {};
   // D04: the verdict of a run that failed the version for good, for the ordinary settlement.
-  const billingStop: { verdict?: QualityGateStopVerdict } = {};
+  // F2 on #2254: `cause` when the lane's `our_fault` was an install on our tooling (the cap of ten).
+  const billingStop: { verdict?: QualityGateStopVerdict; cause?: QualityGateStopCause } = {};
   let failedProductClaim: Parameters<typeof reopenFailedProductPostcheckRun>[0] | null = null;
   const backgroundTypecheck: { pending: { snapshot: VersionFilesSnapshot; imported: boolean } | null } = { pending: null };
   let revision: string | null = null;
@@ -401,8 +402,10 @@ export async function runVersionPostchecks(input: VersionPostchecksInput): Promi
         let outcome: VersionVerificationOutcome = stop("postchecks_stopped");
         // The F2 lane's verdict rides beside its outcome, whose shape the cron route serializes.
         let laneVerdict: QualityGateStopVerdict | undefined;
+        let laneCause: QualityGateStopCause | undefined;
         for (let restart = 0; restart < 2; restart++) {
           laneVerdict = undefined;
+          laneCause = undefined;
           if (!(await current())) { outcome = stop("lease_or_context_lost"); break; }
           if (failedProductClaim) {
             const reopened = await reopenFailedProductPostcheckRun(failedProductClaim).catch(() => false);
@@ -524,6 +527,7 @@ export async function runVersionPostchecks(input: VersionPostchecksInput): Promi
               // removal is decided (postchecks.test.ts locks it).
               outcome = { ...qualityGateHttpResponse(gate), ...verificationOutcomeFromQualityGate(gate) };
               laneVerdict = qualityGateStopVerdict(gate);
+              laneCause = qualityGateStopCause(gate);
             } else outcome = { kind: "continue", filesRevision: revision!, vmGatePassed: false, promoted: false, advisory: false };
             }
             }
@@ -535,7 +539,10 @@ export async function runVersionPostchecks(input: VersionPostchecksInput): Promi
           forceBuildCheck = outcome.forceBuildCheck; contextRetryUsed = outcome.contextRetryUsed;
         }
         // D04: only the run's own verdict on a version it failed for good, never `!retryable` alone.
-        if (outcome.kind === "stop" && !outcome.retryable) billingStop.verdict = outcome.gateVerdict ?? laneVerdict;
+        if (outcome.kind === "stop" && !outcome.retryable) {
+          billingStop.verdict = outcome.gateVerdict ?? laneVerdict;
+          if (!outcome.gateVerdict && laneCause) billingStop.cause = laneCause;
+        }
         if (attemptId !== undefined) {
           const result = await settleServerResumeAttempt(budgetTarget(), attemptId,
             outcome.kind === "superseded" ? "superseded" : outcome.kind === "continue" ? "completed" : outcome.retryable ? "retryable_failure" : "terminal");
@@ -571,6 +578,7 @@ export async function runVersionPostchecks(input: VersionPostchecksInput): Promi
         const requestKey = getLlmUsageContext().claimKey;
         if (target.hasBilling && !target.quickCampaign) await settleExistingGenerationBillingIfPresent({ chatId: input.chatId, versionId: input.versionId, userId: target.userId,
           ...(billingStop.verdict && { qualityGateVerdict: billingStop.verdict }),
+          ...(billingStop.verdict && billingStop.cause && { qualityGateStopCause: billingStop.cause }),
           ...(billingStop.verdict && requestKey && { repairRequest: { claimKey: requestKey } }) }).catch(error => {
           warnLog("engine", "Postchecks billing settlement deferred", { error: String(error), qualityGateVerdict: billingStop.verdict });
         });

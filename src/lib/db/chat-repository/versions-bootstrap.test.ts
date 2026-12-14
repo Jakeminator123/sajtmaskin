@@ -24,6 +24,11 @@ const state = vi.hoisted(() => ({
   versionError: null as Error | null,
   carries: [] as unknown[][],
   failCarry: false,
+  /** A version's own record of a customer save (`recordCustomerFilesEdit`), G6. */
+  ownRecords: [] as unknown[][],
+  failOwnRecord: false,
+  /** The record ids written, so a carry finds its bases' records as the SQL does. */
+  customerRecords: new Set<string>(),
 }));
 const eligible = vi.hoisted(() => vi.fn(() => true));
 vi.mock("@/lib/gen/verify/server-verify", () => ({ isServerVerifyEligible: eligible }));
@@ -74,9 +79,14 @@ vi.mock("../client", () => ({
       execute: async (statement: SQL) => {
         const query = new PgDialect().sqlToQuery(statement);
         if (query.sql.includes("INSERT INTO engine_version_error_logs")) {
-          state.order.push("carry");
-          if (state.failCarry) throw new Error("carry unavailable");
-          state.carries.push(query.params);
+          // The carry reads its bases' records; the version's own record reads the version row.
+          const own = !query.sql.includes("FROM engine_version_error_logs source");
+          state.order.push(own ? "own_record" : "carry");
+          if (own ? state.failOwnRecord : state.failCarry) throw new Error(own ? "record unavailable" : "carry unavailable");
+          (own ? state.ownRecords : state.carries).push(query.params);
+          const [recordId, ...rest] = query.params as string[];
+          // Params: own (record id, category, time, version id); carry (record id, chat, version, category, base record ids…).
+          if (own || rest.slice(3).some((id) => state.customerRecords.has(id))) state.customerRecords.add(recordId!);
           return { rows: [], rowCount: 0 };
         }
         expect(query.sql).toContain("INSERT INTO engine_versions");
@@ -134,7 +144,8 @@ vi.mock("../client", () => ({
   } },
 }));
 
-import { addAssistantMessageAndCreateDraftVersion, addAssistantMessageAndUpdateExistingVersion, readStoredVersionDesignPlan } from "./versions";
+import { addAssistantMessageAndCreateDraftVersion, addAssistantMessageAndUpdateExistingVersion, createDraftVersion, readStoredVersionDesignPlan } from "./versions";
+import { systemAutofixEditCheckVersionIds, verifySystemAutofix } from "@/lib/api/engine/chats/system-autofix";
 
 function bootstrap(): ServerFinalizeBootstrap {
   return {
@@ -169,6 +180,7 @@ beforeEach(() => {
   state.storedEditKind = null; state.failReceipt = false; state.conflictReceipt = false;
   state.versionConflicts = 0; state.versionError = null;
   state.carries = []; state.failCarry = false;
+  state.ownRecords = []; state.failOwnRecord = false; state.customerRecords = new Set();
   eligible.mockClear().mockReturnValue(true);
 });
 
@@ -502,6 +514,96 @@ describe("atomic trusted new finalize bootstrap", () => {
     expect(state.versions).toHaveLength(1);
     expect(state.messages).toHaveLength(1);
     expect(state.order.at(-1)).toBe("rollback");
+  });
+
+  // G6 (the rests after #2249): the customer's import and a quick edit carry the
+  // customer's own code, so the version gets its own record, not only what it
+  // inherits, in the transaction that inserts it.
+  describe("a version with the customer's own code gets its own record (G6)", () => {
+    const record = (versionId: string) => `customer-files-edit:${versionId}`;
+    const broken = { path: "app/globals.css", content: ":root {\n  --brand: ;\n}\n", language: "css" };
+    /** The system autofix's verification of the chat's newest version, with the record read as the route reads it. */
+    const systemAutofixFor = (version: { id: string; files_revision: string | null; edit_kind?: string | null;
+      parent_version_id?: string | null }) => verifySystemAutofix({
+      chatId: "chat", baseVersionId: version.id, latest: version,
+      base: { versionId: version.id, filesRevision: version.files_revision, files: [broken] },
+      messages: [],
+      customerEdited: systemAutofixEditCheckVersionIds(version).some((id) => state.customerRecords.has(record(id))),
+    });
+
+    it("a ZIP or GitHub import: the record in the import's own transaction", async () => {
+      const imported = await createDraftVersion("chat", null, "[]", undefined, { editKind: "imported_repo", customerFiles: true });
+      expect(state.order).toEqual(["version", "own_record", "commit"]);
+      expect(state.ownRecords).toEqual([expect.arrayContaining([record(imported.id), "customer-edit:files", imported.id])]);
+    });
+
+    it("rolls the import back when its record cannot be written", async () => {
+      state.failOwnRecord = true;
+      await expect(createDraftVersion("chat", null, "[]", undefined, { editKind: "imported_repo", customerFiles: true }))
+        .rejects.toThrow("record unavailable");
+      expect(state.versions).toEqual([]);
+      expect(state.order.at(-1)).toBe("rollback");
+    });
+
+    it("a quick edit: its own record before the carry, in the version's transaction; a restore or a follow-up writes none", async () => {
+      const root = await addAssistantMessageAndCreateDraftVersion("chat", "initial", "[]");
+      state.order = [];
+      const quick = await addAssistantMessageAndCreateDraftVersion("chat", "quick", "[]", {
+        editKind: "quick_edit", customerFiles: true, sourceVersionId: root.version.id,
+        sourceFilesRevision: root.version.files_revision,
+      });
+      expect(state.order).toEqual(["message", "version", "own_record", "carry", "commit"]);
+      expect(state.ownRecords).toEqual([expect.arrayContaining([record(quick.version.id), quick.version.id])]);
+
+      await addAssistantMessageAndCreateDraftVersion("chat", "restore", "[]", { editKind: "restore", sourceVersionId: root.version.id });
+      await addAssistantMessageAndCreateDraftVersion("chat", "follow-up", "[]", { sourceVersionId: root.version.id });
+      expect(state.ownRecords).toHaveLength(1);
+    });
+
+    // F5 on #2254: the site-effects toggle saves through the quick-edit lane,
+    // but it is our change, so it writes no record and a free system autofix
+    // on a follow-up still runs.
+    it("the site-effects toggle (a quick edit without the customer's flag) writes no record", async () => {
+      const root = await addAssistantMessageAndCreateDraftVersion("chat", "initial", "[]");
+      const toggle = await addAssistantMessageAndCreateDraftVersion("chat", "effects", "[]", {
+        editKind: "quick_edit", sourceVersionId: root.version.id, sourceFilesRevision: root.version.files_revision,
+      });
+      expect(state.ownRecords).toEqual([]);
+      const onToggle = await addAssistantMessageAndCreateDraftVersion("chat", "follow-up", JSON.stringify([broken]),
+        { sourceVersionId: toggle.version.id });
+      expect(systemAutofixFor(onToggle.version)).not.toBeNull();
+    });
+
+    it("a follow-up on the customer's import is never a verified system autofix; one on a template import still is", async () => {
+      const imported = await createDraftVersion("chat", null, "[]", undefined, { editKind: "imported_repo", customerFiles: true });
+      const onImport = await addAssistantMessageAndCreateDraftVersion("chat", "follow-up", JSON.stringify([broken]),
+        { sourceVersionId: imported.id });
+      expect(systemAutofixFor(onImport.version)).toBeNull();
+
+      // A template import's row: the same edit kind without the customer's files.
+      const template = await addAssistantMessageAndCreateDraftVersion("chat", "template", "[]", { editKind: "imported_repo" });
+      const onTemplate = await addAssistantMessageAndCreateDraftVersion("chat", "follow-up", JSON.stringify([broken]),
+        { sourceVersionId: template.version.id });
+      expect(systemAutofixFor(onTemplate.version)).not.toBeNull();
+    });
+
+    it("a follow-up on a quick edit, and on a restore of it, is never a verified system autofix", async () => {
+      const root = await addAssistantMessageAndCreateDraftVersion("chat", "initial", JSON.stringify([broken]));
+      expect(systemAutofixFor(root.version)).not.toBeNull();
+      const quick = await addAssistantMessageAndCreateDraftVersion("chat", "quick", "[]", {
+        editKind: "quick_edit", customerFiles: true, sourceVersionId: root.version.id,
+        sourceFilesRevision: root.version.files_revision,
+      });
+      const onQuick =await addAssistantMessageAndCreateDraftVersion("chat", "follow-up", JSON.stringify([broken]),
+        { sourceVersionId: quick.version.id });
+      expect(systemAutofixFor(onQuick.version)).toBeNull();
+
+      const restored = await addAssistantMessageAndCreateDraftVersion("chat", "restore", "[]",
+        { editKind: "restore", sourceVersionId: quick.version.id });
+      const onRestore = await addAssistantMessageAndCreateDraftVersion("chat", "follow-up", JSON.stringify([broken]),
+        { sourceVersionId: restored.version.id });
+      expect(systemAutofixFor(onRestore.version)).toBeNull();
+    });
   });
 
   it.each(["f3", "fast", "blocked", "diagnostic", "not_eligible"])("reuses existing policy for %s with actual version id", async (mode) => {

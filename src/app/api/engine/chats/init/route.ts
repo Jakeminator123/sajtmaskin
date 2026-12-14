@@ -355,12 +355,15 @@ export async function POST(req: Request) {
         ? "Projektet importerades till own-engine och ar redo for vidare andringar. Din startinstruktion sparades i chatten, men har inte korsts automatiskt an."
         : "Projektet importerades till own-engine och ar redo for vidare andringar.";
       const assistantMessage = await chatRepo.addMessage(chat.id, "assistant", assistantSummary);
+      // G6: the customer's own code (ZIP or GitHub), so the version gets its
+      // own record of a customer save, and every follow-up build on it carries
+      // it: a free system autofix is then never verified on this code.
       const version = await chatRepo.createDraftVersion(
         chat.id,
         assistantMessage.id,
         JSON.stringify(importedFiles),
         undefined,
-        { editKind: "imported_repo" },
+        { editKind: "imported_repo", customerFiles: true },
       );
       const importedRepoOrigin = { kind: source.type } as const;
       const importedRepoBaseline = buildImportedRepoBaselineSnapshot({

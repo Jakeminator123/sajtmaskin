@@ -155,6 +155,8 @@ describe("POST quick-edit", () => {
     );
     expect(runQuickEdit).toHaveBeenCalledWith(expect.objectContaining({
       baseFiles: files, baseFilesRevision: editedRevision,
+      // G6, F5 on #2254: the customer's own edit; the version gets its own record.
+      customerFiles: true,
     }));
   });
 
