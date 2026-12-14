@@ -44,7 +44,7 @@ en buggrad i koden:
 | B4 | #2238: plan-läget följer grindens utkast, kortad text vinner vid `pagehide` (`SM-182`, `SM-183` rättade) | Delvis | `SM-217`; ingen webbläsartest |
 | B5 | Inget nytt | Delvis | `SM-154`, `SM-155`, `SM-176` |
 | B7 | #2239: ett befintligt bokningssystem väljer inte Cal.com, Alinas fråga räknas i sista stycket, en lösning per projekt (`SM-185`, `SM-186`, `SM-189` rättade) | Delvis | `SM-218`; ingen kontroll av att vald del finns i bygget |
-| B10 | F07 genomförd i fem steg (#2236 steg 4, #2237 steg 5); reparationsvägarna: deployreparationen bakom kreditgrinden, ett utslag utanför begäran stoppar den öppna reparationen (`SM-198`, `SM-199` rättade) | Delvis | `SM-093`, `SM-167`, `SM-178`, `SM-181`, `SM-192`–`SM-197`, `SM-201`–`SM-206`, `SM-210`, `SM-213`–`SM-215` |
+| B10 | F07 genomförd i fem steg (#2236 steg 4, #2237 steg 5); reparationsvägarna: deployreparationen bakom kreditgrinden men bara vid kodfel (samordnarens beslut 2026-12-14), ett utslag utanför begäran stoppar den öppna reparationen, och platsen går tillbaka när en reparation inte skrev något (`SM-198`, `SM-199` rättade) | Delvis | `SM-093`, `SM-167`, `SM-178`, `SM-181`, `SM-192`–`SM-197`, `SM-201`–`SM-206`, `SM-210`, `SM-213`–`SM-215`, `SM-220` |
 | K2 | #2235: misslyckade anrop med tokens och modell utan pris i kostnadsjournalen (`SM-170`, `SM-175` rättade) | Delvis | `SM-207`, `SM-208`, `SM-211`, `SM-212` |
 | K4 | F07:s steg 4 och 5 och reparationsvägarna, som B10 | Delvis | `SM-192`–`SM-197`, `SM-201`–`SM-206`, `SM-210`, `SM-213`–`SM-215` |
 

@@ -165,9 +165,33 @@ describe("runDeployBuildRepair", () => {
         deploymentId: "dep_1",
         fallbackMessage: "fallback",
       });
-      expect(result).toEqual({ status: "unavailable", skippedReason: reason });
+      // Point 1 of the review of #2246: our time budget or lease is our cost.
+      expect(result).toEqual({ status: "unavailable", skippedReason: reason, ourFault: true });
     },
   );
+
+  // Samordnarens beslut 2026-12-14: the loop's own check decides whether the
+  // failure is a code error before the fixer runs.
+  it("marks a repair that ran at our cost, and a failure that was not a code error", async () => {
+    const params = { chatId: "chat_1", versionId: "ver_1", deploymentId: "dep_1", fallbackMessage: "fallback" };
+    triggerBuildErrorRepair.mockImplementation(async (input: { onRepairAvailable?: (p: unknown) => void }) => {
+      input.onRepairAvailable?.({ versionId: "ver_1", summary: null, repairAvailableAt: "2026-12-14T00:00:00.000Z" });
+      return { started: true, repairAvailable: true, codeCheck: "not_reproduced", ourCost: true };
+    });
+    expect(await runDeployBuildRepair(params)).toEqual({ status: "repair_available", summary: null,
+      repairAvailableAt: "2026-12-14T00:00:00.000Z", ourFault: true, notCodeError: true });
+
+    triggerBuildErrorRepair.mockImplementation(async (input: { onRepairAvailable?: (p: unknown) => void }) => {
+      input.onRepairAvailable?.({ versionId: "ver_1", summary: "fixed", repairAvailableAt: "2026-12-14T00:00:00.000Z" });
+      return { started: true, repairAvailable: true, codeCheck: "undecided", ourCost: true };
+    });
+    expect(await runDeployBuildRepair(params)).toEqual({ status: "repair_available", summary: "fixed",
+      repairAvailableAt: "2026-12-14T00:00:00.000Z", ourFault: true });
+
+    triggerBuildErrorRepair.mockResolvedValue({ started: true, repairAvailable: false, ourCost: true,
+      verification: { kind: "stop", reason: "repair_settled", retryable: false, gateVerdict: "our_fault" } });
+    expect(await runDeployBuildRepair(params)).toEqual({ status: "failed", ourFault: true });
+  });
 
   it("returns failed when the loop ran but could not fix the build", async () => {
     triggerBuildErrorRepair.mockResolvedValue({ started: true, repairAvailable: false });

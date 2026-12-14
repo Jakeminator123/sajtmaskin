@@ -89,6 +89,23 @@ describe("RepairGate-tokenloggning", () => {
     });
   });
 
+  // Point 4 of the review of #2246: the loop passes the fixer's error class on,
+  // so a provider failure is our cost, not the customer's repair.
+  it("märker ett providerfel som vårt, men inte ett okänt fel eller ett avbrott", async () => {
+    const providerDown = Object.assign(new Error("Service Unavailable"), { statusCode: 503 });
+    streamText.mockReturnValue({ text: Promise.reject(providerDown), usage: Promise.resolve(null) });
+    expect(await runLlmFixer(CODE, ["TS2304: Cannot find name 'Foo'"])).toMatchObject({
+      success: false, aborted: false, providerFault: true,
+    });
+
+    streamText.mockReturnValue({ text: Promise.reject(new Error("provider exploded")), usage: Promise.resolve(null) });
+    expect(await runLlmFixer(CODE, ["TS2304: Cannot find name 'Foo'"])).not.toHaveProperty("providerFault");
+
+    const abort = Object.assign(new Error("The operation was aborted"), { name: "AbortError" });
+    streamText.mockReturnValue({ text: Promise.reject(abort), usage: Promise.resolve(null) });
+    expect(await runLlmFixer(CODE, ["TS2304: Cannot find name 'Foo'"])).not.toHaveProperty("providerFault");
+  });
+
   it("skriver inte två rader när efterbehandlingen faller", async () => {
     // Texten kom fram (raden skriven), men parsningen ger noll filer och
     // funktionen returnerar — ingen andra rad ska skrivas.

@@ -38,8 +38,18 @@ export interface RunDeployBuildRepairResult {
   repairAvailableAt?: string | null;
   /** Rådsignal från `triggerBuildErrorRepair` — endast för loggning/debug. */
   skippedReason?: string;
-  /** SM-199: loopen kördes men stoppades av vårt eget fel (en krasch), inte av koden. */
+  /**
+   * SM-199: loopen kördes på vår bekostnad: vårt eget fel (en krasch, fixerns
+   * leverantör) eller ett fel som loopen inte kunde visa ligger i koden innan
+   * fixern körde (samordnarens beslut 2026-12-14). Bokningen lämnas tillbaka.
+   */
   ourFault?: true;
+  /**
+   * Samordnarens beslut 2026-12-14: vår byggkontroll klarade versionens kod
+   * som den var, så felet ligger inte i sajtens kod (värdtjänstens register,
+   * nät, kvot eller en incident). Ingen fixer kördes.
+   */
+  notCodeError?: true;
 }
 
 export interface RunDeployBuildRepairParams {
@@ -126,11 +136,14 @@ export async function runDeployBuildRepair(
     ...(repairRequest && { repairRequest }),
   });
 
+  const ourCost = outcome.ourCost === true;
   if (outcome.repairAvailable && repairPayloadRef.current) {
     return {
       status: "repair_available",
       summary: repairPayloadRef.current.summary,
       repairAvailableAt: repairPayloadRef.current.repairAvailableAt,
+      ...(ourCost && { ourFault: true as const }),
+      ...(outcome.codeCheck === "not_reproduced" && { notCodeError: true as const }),
     };
   }
 
@@ -141,7 +154,8 @@ export async function runDeployBuildRepair(
     outcome.verification?.kind === "stop" &&
     (outcome.verification.reason === "lease_lost" || outcome.verification.reason === "time_budget_exceeded")
   ) {
-    return { status: "unavailable", skippedReason: outcome.verification.reason };
+    // Our time budget or our lease: the loop's run is our cost.
+    return { status: "unavailable", skippedReason: outcome.verification.reason, ourFault: true };
   }
 
   switch (outcome.skippedReason) {
@@ -159,7 +173,7 @@ export async function runDeployBuildRepair(
     default:
       // Loopen kördes (started) men sparade ingen repair → kunde inte fixa.
       if (!outcome.started) return { status: "unavailable" };
-      return outcome.verification?.kind === "stop" && outcome.verification.gateVerdict === "our_fault"
+      return ourCost || (outcome.verification?.kind === "stop" && outcome.verification.gateVerdict === "our_fault")
         ? { status: "failed", ourFault: true }
         : { status: "failed" };
   }

@@ -528,8 +528,39 @@ står på versionen under begärans nyckel. Förut saknade den usage en version,
 så deployreparationen var gratis av misstag och gick förbi kreditgrinden. En
 gäst får 401. En gratisbokning lämnas tillbaka när loopen inte levererade
 något (en annan körning håller versionen, inga filer, ingen grind, en nyare
-version) eller slutade av vårt fel; en betald bokning står kvar, som i
-reparationsrutten.
+version) eller slutade av vårt fel.
+
+Regeln gäller bara ett kodfel (samordnarens beslut 2026-12-14, inte ägarens
+ord; → se [beslutsregistret](../decisions/README.md), raden 2026-12-14
+Prissättning / deployreparationen följer reparationsregeln bara vid kodfel).
+Byggloggen klassas inte; loopens egen kontroll avgör innan fixern körs
+(`codeCheck` i [repair-loop.ts](../../src/lib/gen/verify/repair-loop.ts)).
+Syntaxfel från esbuild, eller vår byggkontroll som underkänner koden, är ett
+kodfel, och reparationen följer regeln ovan. Klarar vår byggkontroll versionens
+kod oförändrad är felet inte sajtens kod (troligen värdtjänstens register,
+nätverk eller kvot): ingen fixer körs, ingenting bokas eller debiteras,
+versionen sparas oförändrad som reparation att acceptera, och svaret säger att
+felet inte finns i sajtens kod (`notCodeError`). Kunde kontrollen inte avgöra
+det (grinden kunde inte köras, underkände bara på vårt verktyg, eller loopens
+mekaniska förpass ändrade koden) körs fixern på vår bekostnad. Vår bekostnad
+betyder: bokningen lämnas tillbaka, också en betald; en betald begäran stoppas
+som `our_fault` och avräknas direkt (`settleRepairInterruptedByOurFault`); och
+loopens `rejected` blir `our_fault`. Samma sak gäller när leasen tappas eller
+tidsbudgeten tar slut och raden går tillbaka till `pending` utan utslag.
+
+Fixerns leverantörsfel är vårt fel i båda rutterna: fixern skickar felklassen
+vidare (`providerFault` i
+[llm-fixer.ts](../../src/lib/gen/autofix/llm-fixer.ts)), och en loop som
+slutar utan reparation efter ett sådant fel rapporterar det
+(`fixerProviderFault`). Reparationsrutten lämnar då tillbaka bokningen, också
+en betald, stoppar en betald begäran som `our_fault` och ger versionen inget
+`rejected`.
+
+Klienten skickar aldrig `acceptPaidRepair` till deployreparationen
+(`useBuilderDeployActions.ts`). Den tredje deployreparationen på en version med
+undantag nekas därför med 409 `repair_cap_reached` utan erbjudandet «Reparera
+för credits», och ett 402 ger bara ett felmeddelande. Gränsen står i
+bugglistan (`SM-220`).
 
 En runda som slutar med en fråga som modellen ställt till kunden debiteras som
 vanligt, även efter ett leverantörsfel tidigare i rundan (ägarbeslut
@@ -761,7 +792,15 @@ Strömmen skriver den när en autofix på plats sparar sitt resultat (konflikten
 i `establishGenerationBilling`), inte vid bokningen eller noteringen: ett
 utslag på den äldre koden medan autofixen kör ska inte träffa den.
 Reparationsrutten och deployreparationen skriver den under versionens lease
-innan modellen körs (`markQualityGateOpenRepair`). Kan beställningen inte få
+innan modellen körs (`markQualityGateOpenRepair`, som svarar med den begäran
+den ersatte). Sparade de ingenting (ingen kontext, en äldre bas, grinden
+underkände, en krasch, en loop som aldrig startade) får den ersatta begäran
+tillbaka platsen när körningen är klar (`restoreQualityGateOpenRepair`), så
+en betald autofix vars kod ligger kvar på versionen är den som ett senare
+utslag stoppar. Återställningen sker under markörens radlås och bara medan
+platsen är begärans egen (den är öppen, eller dess eget stopp stängde den);
+ett godkännande, kundens ändring eller en nyare reparation lämnas orörd, och
+en begäran som redan stoppats återställs inte. Kan beställningen inte få
 utslaget, och namnger utslaget ingen betald begäran, stoppas den öppna
 reparationen i stället (`recordOrderOrRepairStop`), med samma krav som ovan:
 betald, versionen fälld, under markörens radlås. En gratis reparation stoppas

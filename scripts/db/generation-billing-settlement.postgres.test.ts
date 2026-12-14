@@ -1854,7 +1854,7 @@ describe.skipIf(!target.url)("generationsdebitering mot riktig Postgres", () => 
       // although the order was approved before.
       await expect(billing.markQualityGateOpenRepair({
         chatId, versionId: approvedVersion, repairRequest: { claimKey: `claim-sm198-route-${runTag}`, ordinaryPaid: true },
-      })).resolves.toBe(true);
+      })).resolves.toEqual({ previous: null });
       await expect(openRepair(approvedVersion)).resolves.toEqual({
         open: { claimKey: `claim-sm198-route-${runTag}`, ordinaryPaid: true }, order_state: "approved",
       });

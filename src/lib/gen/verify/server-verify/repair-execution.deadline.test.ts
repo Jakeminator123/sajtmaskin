@@ -170,6 +170,32 @@ describe("tryServerRepairLoop threads verifyDeadlineEpochMs (C4)", () => {
     );
   });
 
+  // Samordnarens beslut 2026-12-14 (review of #2246, points 2 and 4): the gate
+  // says when it refused the code itself, and the loop's signals reach the caller.
+  it("tells the loop when the gate refused the code, and passes the loop's signals on", async () => {
+    const seen: Array<{ promoted: boolean; codeRefused?: true }> = [];
+    runRepairLoop.mockImplementation(async (params: {
+      onAttemptPromotion: (content: string, method: "deterministic" | "llm") => Promise<{ promoted: boolean; codeRefused?: true }>;
+    }) => {
+      shouldPromoteAfterRepair.mockResolvedValueOnce({ promote: false, verifyLaneDurationMs: 1,
+        results: [{ check: "typecheck", passed: false, repairable: true, exitCode: 2, output: "TS2322" }] });
+      seen.push(await params.onAttemptPromotion(serializeCodeProject(projectFiles), "deterministic"));
+      shouldPromoteAfterRepair.mockResolvedValueOnce({ promote: false, verifyLaneDurationMs: 1,
+        results: [{ check: "build", passed: false, repairable: false, exitCode: 1, output: "ENOSPC" }] });
+      seen.push(await params.onAttemptPromotion(serializeCodeProject(projectFiles), "llm"));
+      return { promoted: false, method: "llm", llmPasses: 1, earlyStopReason: "no_improvement", remainingErrors: 0,
+        improvedSyntax: false, noContext: false, errorManifest: [], codeCheck: "reproduced", fixerProviderFault: true };
+    });
+
+    const outcome = await tryServerRepairLoop({ chatId: "chat-c4", versionId: "ver-c4", codeFiles: projectFiles,
+      baseFilesJson: JSON.stringify(projectFiles), failedOutputs: [{ check: "build", exitCode: 1, output: "boom" }],
+      verifyLaneDurationMs: 0, firstFailureCheck: "build", jobStartedAt: null, jobFinishedAt: null, stage: "design",
+      repairAuthority: "manual" });
+
+    expect(seen).toEqual([{ promoted: false, codeRefused: true }, { promoted: false }]);
+    expect(outcome).toMatchObject({ codeCheck: "reproduced", fixerProviderFault: true });
+  });
+
   it("hydrates authenticated history with its original scope and retains occupied slots", async () => {
     const identity = { contentHash: "a".repeat(16), diagnosticFingerprint: "b".repeat(16), requiredFiles: ["app/page.tsx"], outcome: "success" as const };
     const consumed = [{ ...identity, passIndex: 0, slot: "primary" as const }];

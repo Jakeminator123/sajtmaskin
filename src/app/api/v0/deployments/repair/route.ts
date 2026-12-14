@@ -42,12 +42,28 @@ const requestSchema = z.object({
  * SM-199: a free booking goes back when the repair delivered nothing, as in
  * the repair route: it never started (another job holds the version, no
  * files, no quality gate, a newer version) or ended in our own failure (lost
- * lease, time budget, a crash). A loop that ran and saved a repair, or ran
- * and could not fix the build, used its slot.
+ * lease, time budget, a crash, the fixer's provider). Samordnarens beslut
+ * 2026-12-14: a repair that ran at our cost (no code error before the fixer,
+ * or a check that could not decide) gives back a paid booking too. A loop that
+ * ran on a code error and saved a repair, or could not fix the build, used its
+ * slot.
  */
-function deployRepairUsedItsBooking(result: { status: DeployRepairStatus; ourFault?: true }): boolean {
-  return result.status === "repair_available" || (result.status === "failed" && !result.ourFault);
+function deployRepairUsedItsBooking(result: {
+  status: DeployRepairStatus;
+  ourFault?: true;
+  notCodeError?: true;
+}): boolean {
+  if (result.ourFault || result.notCodeError) return false;
+  return result.status === "repair_available" || result.status === "failed";
 }
+
+/** The deploy repair ran at our cost: its booking goes back, also a paid one. */
+function deployRepairRanAtOurCost(result: { ourFault?: true; notCodeError?: true }): boolean {
+  return result.ourFault === true || result.notCodeError === true;
+}
+
+const NOT_CODE_ERROR_MESSAGE =
+  "Felet finns inte i sajtens kod: vår byggkontroll bygger versionen som den är. Det var troligen ett tillfälligt fel hos värdtjänsten (register, nätverk eller kvot). Acceptera och publicera om. Reparationen kostade ingenting.";
 
 /**
  * A3 — "Publicera om med fix".
@@ -67,14 +83,19 @@ function deployRepairUsedItsBooking(result: { status: DeployRepairStatus; ourFau
  * kontots spärr för en betald bokning) innan loopen startar, och loopens usage
  * står på versionen under den här begärans nyckel, så den avräknas som
  * reparationsruttens. Ett utslag i loopen namnger begäran (R2, SM-198).
+ * Samordnarens beslut 2026-12-14: regeln gäller bara ett kodfel. Loopen bygger
+ * versionen oförändrad med vår kontroll innan fixern körs; går den igenom är
+ * felet inte sajtens kod och inget bokas eller debiteras. Kan kontrollen inte
+ * avgöra det, eller fallerar fixerns leverantör, körs reparationen på vår
+ * bekostnad.
  */
 export async function POST(req: Request) {
   // A request of its own, so the fixer's usage rows get this request's key.
   return withRateLimit(req, "deployment:repair", () => runWithLlmUsageContext({}, async () => {
     let booking: RepairBooking | null = null;
     let bookedVersionId: string | null = null;
-    const releaseUnusedBooking = async () => {
-      if (booking && bookedVersionId) await releaseRepairBooking(bookedVersionId, booking);
+    const releaseUnusedBooking = async (options: { includePaid?: boolean } = {}) => {
+      if (booking && bookedVersionId) await releaseRepairBooking(bookedVersionId, booking, options);
       booking = null;
     };
     try {
@@ -192,7 +213,9 @@ export async function POST(req: Request) {
           repairRequest: { claimKey, ...(preflight.paidClaimKey && { ordinaryPaid: true }) },
         }),
       });
-      if (!deployRepairUsedItsBooking(result)) await releaseUnusedBooking();
+      if (!deployRepairUsedItsBooking(result)) {
+        await releaseUnusedBooking({ includePaid: deployRepairRanAtOurCost(result) });
+      }
 
       switch (result.status) {
         case "repair_available":
@@ -201,8 +224,10 @@ export async function POST(req: Request) {
             versionId,
             summary: result.summary ?? null,
             repairAvailableAt: result.repairAvailableAt ?? null,
-            message:
-              "En fix är klar. Granska och acceptera reparationen, publicera sedan om.",
+            ...(result.notCodeError && { notCodeError: true }),
+            message: result.notCodeError
+              ? NOT_CODE_ERROR_MESSAGE
+              : "En fix är klar. Granska och acceptera reparationen, publicera sedan om.",
           });
         case "repairing":
           return respond(

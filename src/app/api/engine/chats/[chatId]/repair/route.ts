@@ -11,9 +11,12 @@ import { getEngineVersionForChatByIdForRequest, getRequestUserId } from "@/lib/t
 import { createEngineVersionErrorLogs } from "@/lib/db/services/version-errors";
 import {
   markQualityGateOpenRepair,
+  restoreQualityGateOpenRepair,
   settleFailedOrder,
+  settleRepairInterruptedByOurFault,
   type QualityGateStopVerdict,
 } from "@/lib/db/services/generation-billing";
+import type { QualityGateOpenRepair } from "@/lib/db/services/quality-gate-order";
 import {
   prepareRepairBilling,
   releaseRepairBooking,
@@ -215,7 +218,8 @@ async function handlePOST(req: Request, ctx: { params: Promise<{ chatId: string 
   // not be read, the version has no files), there was nothing to repair
   // (no context), or it ended in our own failure (verify lane unreachable,
   // crash). A paid booking goes back only when the credit gate refused it;
-  // otherwise it is charged like any ordinary repair.
+  // otherwise it is charged like any ordinary repair, unless the fixer's
+  // provider failed (our fault: it goes back too).
   let bookedRepair: RepairBooking | null = null;
   let repairCapNotice: string | null = null;
   const repairResult = (body: Record<string, unknown>) =>
@@ -254,6 +258,12 @@ async function handlePOST(req: Request, ctx: { params: Promise<{ chatId: string 
   // the verdict can no longer stop the version's order, it stops this
   // request, which then costs 0 (point A). A free repair has nothing to give back.
   let paidRepairClaimKey: string | null = null;
+  // SM-198: this request marked itself the version's open repair, replacing
+  // `previous`. When it saved nothing, the place goes back below (the finally),
+  // so the repair whose code is still on the version stays the one a later
+  // verdict stops.
+  let openRepairMark: { claimKey: string; previous: QualityGateOpenRepair | null } | null = null;
+  let repairSaved = false;
   const settleFailedVersion = async (versionId: string, verdict: QualityGateStopVerdict | null) => {
     if (!resolvedChatId || !verdict) return;
     await settleFailedOrder({
@@ -423,13 +433,15 @@ async function handlePOST(req: Request, ctx: { params: Promise<{ chatId: string 
       // verdict that names no request (the watchdog after a hard kill, a later
       // deploy repair aborting this hung row) stops it when it was paid.
       if (requestClaimKey) {
-        await markQualityGateOpenRepair({
+        const marked = await markQualityGateOpenRepair({
           chatId,
           versionId: internalVersionId,
           repairRequest: { claimKey: requestClaimKey, ...(paidRepairClaimKey && { ordinaryPaid: true }) },
         }).catch((err) => {
           console.warn("[repair] Failed to mark the open repair:", err);
+          return null;
         });
+        if (marked) openRepairMark = { claimKey: requestClaimKey, previous: marked.previous };
       }
     }
 
@@ -615,6 +627,7 @@ async function handlePOST(req: Request, ctx: { params: Promise<{ chatId: string 
         });
         if (saveResult.status === "saved") {
           promoted = true;
+          repairSaved = true;
           newVersionId = saveResult.version.id;
         } else if (saveResult.status === "stale_base") {
           // #260 Codex P2: a concurrent user edit advanced files_json past the
@@ -887,6 +900,23 @@ async function handlePOST(req: Request, ctx: { params: Promise<{ chatId: string 
       }
     }
 
+    // Point 4 of the review of #2246: the fixer's provider failed, so the run
+    // ended in our fault, not the caller's. A booking goes back, also a paid
+    // one; a paid request is stopped as `our_fault` (SM-180's rule) and the
+    // version gets no `rejected` verdict from this run.
+    const providerFault = loopResult.fixerProviderFault === true && !loopResult.promoted;
+    if (providerFault) {
+      await releaseBookedRepair({ includePaid: true });
+      if (paidRepairClaimKey && dbConfigured) {
+        await settleRepairInterruptedByOurFault({
+          chatId,
+          versionId: currentVersionId,
+          repairRequest: { claimKey: paidRepairClaimKey, ordinaryPaid: true },
+          source: "repair_route_provider_fault",
+        });
+      }
+    }
+
     if (!loopResult.promoted && dbConfigured && !staleBaseNoOp) {
       const stopSuffix = loopResult.earlyStopReason ? ` (${loopResult.earlyStopReason})` : "";
       // Keep this stored summary consistent with the JSON `reason` below: when
@@ -907,7 +937,7 @@ async function handlePOST(req: Request, ctx: { params: Promise<{ chatId: string 
       // context from the caller makes every pass slower; without such a
       // refusal there is no verdict.
       ownershipLost = !(await failAfterRepair(currentVersionId, failSummary,
-        routeVerdict(loopResult.remainingErrors > 0 || loopResult.improvedSyntax)));
+        providerFault ? null : routeVerdict(loopResult.remainingErrors > 0 || loopResult.improvedSyntax)));
     } else if (staleBaseNoOp) {
       // #260 Codex P2: skip failing the version — a concurrent user edit
       // advanced files_json past the repaired-from snapshot, so finalizing it
@@ -1027,6 +1057,21 @@ async function handlePOST(req: Request, ctx: { params: Promise<{ chatId: string 
     }
     return NextResponse.json({ error: "Repair failed" }, { status: 500 });
   } finally {
+    // Point 5 of the review of #2246: a run that saved nothing (no context, a
+    // stale base, a failed gate, a crash) gives the open repair back to the
+    // request whose code is still on the version, under the marker's lock and
+    // only while the place is still this request's.
+    const mark = openRepairMark;
+    if (mark && !repairSaved && resolvedChatId && internalVersionId) {
+      await restoreQualityGateOpenRepair({
+        chatId: resolvedChatId,
+        versionId: internalVersionId,
+        claimKey: mark.claimKey,
+        previous: mark.previous,
+      }).catch((err) => {
+        console.warn("[repair] Failed to restore the open repair:", err);
+      });
+    }
     if (leaseRunId && internalVersionId) {
       await releaseVersionLease(internalVersionId, leaseRunId).catch(() => {});
     }

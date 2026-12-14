@@ -5,8 +5,9 @@ import {
   getRunningVersionLease,
   getVersionById,
 } from "@/lib/db/chat-repository-pg";
-import type { RepairProvenance } from "@/lib/db/repair-files-payload";
+import { DEPLOY_REPAIR_ORIGIN, type RepairProvenance } from "@/lib/db/repair-files-payload";
 import type { QualityGateRepairRequest, QualityGateStopVerdict } from "@/lib/db/services/generation-billing";
+import type { QualityGateOpenRepair } from "@/lib/db/services/quality-gate-order";
 import { holdVersionForIntegrationMigration } from "@/lib/db/chat-repository/version-lifecycle";
 import { REPAIR_ABORTED_SUMMARY } from "@/lib/gen/verify/repair-abort-copy";
 import {
@@ -22,6 +23,7 @@ import { emit as emitBusEvent } from "@/lib/logging/event-bus";
 import "@/lib/logging/event-bus-subscribers";
 import "@/lib/logging/event-bus-error-log-sink";
 import type { RepairLedger } from "@/lib/gen/autofix/llm-repair-gate";
+import type { RepairCodeCheck } from "@/lib/gen/verify/repair-loop";
 import { readServerRepairBudget } from "@/lib/db/services/server-repair-budget";
 import { REPAIR_LOOP_BUDGET_MS } from "@/lib/gen/defaults";
 import type { ServerVerifyFailedOutput } from "../server-verify-log-meta";
@@ -106,6 +108,17 @@ export type BuildErrorRepairOutcome = {
     | "not_latest"
     | "no_files"
     | "f3_readiness_hold";
+  /** The loop's check before its fixer ran (`RepairCodeCheck`), when the loop ran. */
+  codeCheck?: RepairCodeCheck;
+  /** The loop stopped without a repair because the fixer's provider failed. */
+  fixerProviderFault?: true;
+  /**
+   * Samordnarens beslut 2026-12-14 (SM-199 follow-up): the deploy repair ran
+   * at our cost, because the loop did not reproduce a code error before its
+   * fixer or the fixer's provider failed. Its request was stopped as
+   * `our_fault` when paid, and the caller gives its booking back.
+   */
+  ourCost?: true;
 };
 
 export type BuildErrorRepairInput = {
@@ -226,16 +239,41 @@ export async function triggerBuildErrorRepair(params: BuildErrorRepairInput): Pr
   try {
     const snapshot = await getVersionFilesSnapshot(versionId).catch(() => null);
     if (!snapshot?.files.length) return { started: false, repairAvailable: false, skippedReason: "no_files" };
+    const { repairRequest } = params;
+    // SM-198: from here this request's result replaces the version's, under
+    // our lease; the place goes back below when the loop saved nothing.
+    const openRepairMark = repairRequest ? await markDeployRepairOpen(chatId, versionId, repairRequest) : null;
     const held = await repairBuildErrorUnderLease({ ...params, holderRunId: lease.runId, snapshot });
+    // Samordnarens beslut 2026-12-14 (SM-199 follow-up): the deploy repair
+    // follows the repair rule only for a code error its loop reproduced before
+    // the fixer ran (esbuild syntax errors, or our gate refusing the code). A
+    // failure our gate did not reproduce (the host's registry, network, quota
+    // or an incident), a check that could not decide, and a fixer call our
+    // provider failed are our cost: a verdict is ours, not the code's.
+    const deployRepair = params.repairProvenance?.origin === DEPLOY_REPAIR_ORIGIN;
+    const ourCost = deployRepair && held.started &&
+      (held.codeCheck !== "reproduced" || held.fixerProviderFault === true);
+    let { verification } = held;
+    if (ourCost && verification.kind === "stop" && verification.gateVerdict === "rejected") {
+      verification = { ...verification, gateVerdict: "our_fault" };
+    }
     // F07: this entry (a deploy repair) is outside the postchecks chain, which
     // records the verdict itself; a version this run failed for good gets it here.
-    const { verification } = held;
     if (verification.kind === "stop" && !verification.retryable && verification.gateVerdict) {
       await settleOrderFailedOutsideChain(chatId, versionId, verification.gateVerdict, "build_error_repair",
-        params.repairRequest);
+        repairRequest);
+    }
+    // Our cost also when the loop saved a repair or gave no verdict: a paid
+    // request is stopped on its own (once; a stop above already counts).
+    if (ourCost && repairRequest) await settleOurFaultRepair(chatId, versionId, repairRequest, "build_error_repair_our_cost");
+    if (openRepairMark && repairRequest && !held.repairAvailable) {
+      await restoreDeployRepairOpen(chatId, versionId, repairRequest, openRepairMark.previous);
     }
     return { started: held.started, repairAvailable: held.repairAvailable,
-      skippedReason: held.skippedReason, verification };
+      skippedReason: held.skippedReason, verification,
+      ...(held.codeCheck && { codeCheck: held.codeCheck }),
+      ...(held.fixerProviderFault && { fixerProviderFault: true as const }),
+      ...(ourCost && { ourCost: true as const }) };
   } finally {
     await releaseVerifyLease(versionId, lease.runId);
     inflight.delete(versionId);
@@ -256,15 +294,38 @@ async function settleOrderFailedOutsideChain(
 
 /**
  * SM-198: the manual deploy repair's request is the version's open repair
- * from the moment its loop starts. Best effort: without the mark, only a
- * verdict that names the request can stop it.
+ * from the moment its loop is about to run, under our lease. Best effort:
+ * without the mark, only a verdict that names the request can stop it.
  */
 async function markDeployRepairOpen(chatId: string, versionId: string, repairRequest: QualityGateRepairRequest) {
   try {
     const { markQualityGateOpenRepair } = await import("@/lib/db/services/generation-billing");
-    await markQualityGateOpenRepair({ chatId, versionId, repairRequest });
+    return await markQualityGateOpenRepair({ chatId, versionId, repairRequest });
   } catch (error) {
     console.warn("[build-error-repair] Could not mark the open repair:", error);
+    return null;
+  }
+}
+
+/** SM-198: a deploy repair that saved nothing gives the place back to the repair it replaced. Best effort. */
+async function restoreDeployRepairOpen(chatId: string, versionId: string, repairRequest: QualityGateRepairRequest,
+  previous: QualityGateOpenRepair | null) {
+  try {
+    const { restoreQualityGateOpenRepair } = await import("@/lib/db/services/generation-billing");
+    await restoreQualityGateOpenRepair({ chatId, versionId, claimKey: repairRequest.claimKey, previous });
+  } catch (error) {
+    console.warn("[build-error-repair] Could not restore the open repair:", error);
+  }
+}
+
+/** Our cost: a paid deploy repair request is stopped as `our_fault` and settled. Never throws. */
+async function settleOurFaultRepair(chatId: string, versionId: string, repairRequest: QualityGateRepairRequest,
+  source: string) {
+  try {
+    const { settleRepairInterruptedByOurFault } = await import("@/lib/db/services/generation-billing");
+    await settleRepairInterruptedByOurFault({ chatId, versionId, repairRequest, source });
+  } catch (error) {
+    console.error("[build-error-repair] Could not stop the repair as our cost:", error);
   }
 }
 
@@ -278,7 +339,13 @@ async function releaseRepairingRow(
   repairRequest?: QualityGateRepairRequest,
 ): Promise<void> {
   const pending = await resetVersionVerificationToPending(versionId, REPAIR_INTERRUPTED_SUMMARY, runId).catch(() => null);
-  if (pending) return;
+  if (pending) {
+    // Our time budget ran out or our lease was lost, and the row is back to
+    // `pending` without a verdict: the deploy repair's own paid request is our
+    // cost (as SM-180), so the fixer's usage leaves the charge now.
+    if (repairRequest) await settleOurFaultRepair(chatId, versionId, repairRequest, "build_error_repair_interrupted");
+    return;
+  }
   const failed = await failVersionVerificationIfUnleased(versionId, REPAIR_INTERRUPTED_SUMMARY, {
     verificationState: "repairing",
     filesRevision,
@@ -315,6 +382,8 @@ export async function repairBuildErrorUnderLease(
   let skippedReason: BuildErrorRepairOutcome["skippedReason"];
   let reverifyCurrent = false;
   let reverifyFromContextCasMiss = false;
+  // The loop's signals for the deploy repair's cost (set inside `execute`).
+  const loopSignals: { codeCheck?: RepairCodeCheck; fixerProviderFault?: true } = {};
   // #260 Codex P2: this loop is always build-originated; carry that into the
   // post-supersede re-verify so the current files' gate keeps `build`.
   // #260 Codex P2 / Bugbot (no stuck `repairing` / no fail of B on crash): the
@@ -427,7 +496,6 @@ export async function repairBuildErrorUnderLease(
         projectId: loaded.projectId,
       };
     }
-    if (repairRequest) await markDeployRepairOpen(chatId, versionId, repairRequest);
     const failureCodeSuffix = buildError.failureCode ? ` [${buildError.failureCode}]` : "";
     const failedOutput: ServerVerifyFailedOutput = {
       check: "build",
@@ -475,6 +543,8 @@ export async function repairBuildErrorUnderLease(
       repairAuthority: force ? "manual" : "automatic",
       contextRetryUsed: params.contextRetryUsed,
     });
+    if (repairOutcome.codeCheck) loopSignals.codeCheck = repairOutcome.codeCheck;
+    if (repairOutcome.fixerProviderFault) loopSignals.fixerProviderFault = true;
     if (repairOutcome.stop) {
       verification = { kind: "stop", ...repairOutcome.stop };
       if (repairOutcome.stop.reason === "lease_lost" || repairOutcome.stop.reason === "time_budget_exceeded") {
@@ -538,5 +608,5 @@ export async function repairBuildErrorUnderLease(
     kind: "superseded", cause: "newer_version", forceBuildCheck: true, contextRetryUsed: false };
   else if (result.skippedReason && result.skippedReason !== "f3_readiness_hold") verification = { kind: "stop", reason: result.skippedReason,
     retryable: false };
-  return { ...result, verification };
+  return { ...result, verification, ...loopSignals };
 }
