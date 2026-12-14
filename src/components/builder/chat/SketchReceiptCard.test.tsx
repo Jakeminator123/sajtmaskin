@@ -42,7 +42,7 @@ const RECEIPT: SketchBuildReceiptV1 = {
 
 describe("SketchReceiptCard", () => {
   it("sammanfattar delarna på plats och fäller ut detaljerna", () => {
-    render(<SketchReceiptCard receipt={RECEIPT} />);
+    render(<SketchReceiptCard freshness="current" receipt={RECEIPT} />);
     expect(screen.getByText("Skisskvitto")).toBeTruthy();
     expect(screen.getByText("1 av 4 delar på plats")).toBeTruthy();
     expect(screen.queryByText("Delar i skissen")).toBeNull();
@@ -54,7 +54,7 @@ describe("SketchReceiptCard", () => {
   });
 
   it("skiljer «används på sidan» från «finns bara som fil», för delar och för valda funktioner", () => {
-    render(<SketchReceiptCard receipt={RECEIPT} defaultOpen />);
+    render(<SketchReceiptCard freshness="current" receipt={RECEIPT} defaultOpen />);
     expect(screen.getByText("Finns i sidans kod")).toBeTruthy();
     expect(screen.getAllByText("Finns i koden men används inte på någon sida")).toHaveLength(2);
     expect(screen.getByText("Bildgalleri med lightbox")).toBeTruthy();
@@ -64,20 +64,20 @@ describe("SketchReceiptCard", () => {
 
   it("säger när bara en del av en vald funktion används (F4)", () => {
     const receipt = { ...RECEIPT, functions: [{ id: "booking", label: "Bokning", use: "partial" as const }] };
-    render(<SketchReceiptCard receipt={receipt} defaultOpen />);
+    render(<SketchReceiptCard freshness="current" receipt={receipt} defaultOpen />);
     expect(screen.getByText("Bokning")).toBeTruthy();
     expect(screen.getByText("Bara en del av funktionen används i sajtens kod")).toBeTruthy();
   });
 
   it("säger att ett ersatt kvitto gäller versionen före rättningen, utan brytare (F5)", () => {
     const control = vi.fn(() => <button type="button">Brytare</button>);
-    render(<SketchReceiptCard receipt={RECEIPT} defaultOpen superseded renderEffectControl={control} />);
+    render(<SketchReceiptCard freshness="current" receipt={RECEIPT} defaultOpen superseded renderEffectControl={control} />);
     expect(screen.getByText(/Gäller versionen före den automatiska rättningen/)).toBeTruthy();
     expect(control).not.toHaveBeenCalled();
   });
 
   it("visar det som kommer senare med svensk förklaring", () => {
-    render(<SketchReceiptCard receipt={RECEIPT} defaultOpen />);
+    render(<SketchReceiptCard freshness="current" receipt={RECEIPT} defaultOpen />);
     expect(screen.getByText("Kommer senare eller byggs inte")).toBeTruthy();
     expect(screen.getByText("Kommer på en senare sida, när den sidan byggs")).toBeTruthy();
     expect(screen.getByText("Kopplas in senare med ert eget konto")).toBeTruthy();
@@ -86,7 +86,7 @@ describe("SketchReceiptCard", () => {
   });
 
   it("visar inga interna koder", () => {
-    const { container } = render(<SketchReceiptCard receipt={RECEIPT} defaultOpen />);
+    const { container } = render(<SketchReceiptCard freshness="current" receipt={RECEIPT} defaultOpen />);
     const text = container.textContent ?? "";
     for (const code of ["p14", "p1 ", "gallery-lightbox", "@shadcn", "scroll-reveal", "file_only", "on_page", "prep:", "site-effects"]) {
       expect(text).not.toContain(code);
@@ -95,7 +95,7 @@ describe("SketchReceiptCard", () => {
 
   it("ger PR H2 en plats för brytaren, bara på en effekt som går att slå av", () => {
     const control = vi.fn(() => <button type="button">Brytare</button>);
-    render(<SketchReceiptCard receipt={RECEIPT} defaultOpen renderEffectControl={control} />);
+    render(<SketchReceiptCard freshness="current" receipt={RECEIPT} defaultOpen renderEffectControl={control} />);
     expect(control).toHaveBeenCalledTimes(1);
     expect(control.mock.calls[0]).toEqual([RECEIPT.effects[0]]);
     expect(screen.getByText("Kan slås av och på")).toBeTruthy();
@@ -104,7 +104,7 @@ describe("SketchReceiptCard", () => {
   });
 
   it("säger när kontrollen inte kunde göras", () => {
-    render(<SketchReceiptCard receipt={{ ...RECEIPT, checked: false }} defaultOpen />);
+    render(<SketchReceiptCard freshness="current" receipt={{ ...RECEIPT, checked: false }} defaultOpen />);
     expect(screen.getByText("Kunde inte kontrolleras")).toBeTruthy();
     expect(screen.getByText(/Bygget påverkas inte/)).toBeTruthy();
   });

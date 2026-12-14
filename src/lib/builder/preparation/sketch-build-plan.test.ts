@@ -12,6 +12,7 @@ import {
   lockBriefPagesToSketch,
   planSketchBuild,
   SKETCH_BRIEF_OUTLINE_MAX_CHARS,
+  sketchDossierLookup,
   sketchDossierResolver,
   sketchPlanCapacity,
   sketchPlanRejects,
@@ -169,6 +170,47 @@ describe("planSketchBuild: edges", () => {
     }));
     expect(result.choices.dossierIds![0]).toBe("qr-code");
     expect(result.choices.primaryDossierId).toBe("qr-code");
+  });
+
+  // Leverans 4: a function clicked before the sketch, with no part in it, is ordered on the start page.
+  describe("confirmed functions outside the sketch", () => {
+    const dossierById = sketchDossierLookup(getAllDossiers());
+    const BAN = "add no pages, sections or functions it does not list";
+    const clicked = (dossierIds: string[]) => acceptanceFrozen({
+      choices: { ...acceptanceFrozen().basis.choices, dossierIds },
+    });
+
+    it("orders a clicked function without a sketch part on the start page, as the one exception to the ban", () => {
+      const result = planSketchBuild(clicked(["qr-code"]), { dossierFor, dossierById })!;
+      expect(result.orderText).toContain(`${BAN}, except the CONFIRMED FUNCTIONS OUTSIDE THE SKETCH below, and leave none of its parts out.`);
+      expect(result.orderText).toContain("CONFIRMED FUNCTIONS OUTSIDE THE SKETCH: the customer chose these before the sketch");
+      expect(result.orderText).toContain("Build each one on the start page (/) as its own section after the sketch's sections");
+      expect(result.orderText).toMatch(/Confirmed Functions To Mount\): QR-kod[^\n]* \(qr-code\)\.$/m);
+      // The block marker form never appears: the plan does not add a click.
+      expect(detectRequestedDossierIds(result.orderText)).toEqual([]);
+      expect(sketchPlanRejects(result)).toBe(false);
+    });
+
+    it("leaves a sketch part's function, a hard function and a deselected one out of the exception", () => {
+      const result = planSketchBuild(acceptanceFrozen({
+        choices: { ...acceptanceFrozen().basis.choices, dossierIds: ["gallery-lightbox", "calcom-booking", "qr-code"], excludedDossierIds: ["qr-code"] },
+      }), { dossierFor, dossierById })!;
+      // Gallery has its own part in the sketch (its place is the sketch's), booking needs the customer's account, QR is deselected.
+      expect(result.orderText).not.toContain("CONFIRMED FUNCTIONS OUTSIDE THE SKETCH");
+      expect(result.orderText).toContain(`${BAN}, and leave none of its parts out.`);
+    });
+
+    it("keeps the ban unchanged without clicks outside the sketch or without the catalogue by id", () => {
+      for (const result of [
+        planSketchBuild(clicked([]), { dossierFor, dossierById })!,
+        planSketchBuild(clicked(["qr-code"]), { dossierFor })!,
+      ]) {
+        expect(result.orderText).toContain(`${BAN}, and leave none of its parts out.`);
+        expect(result.orderText).not.toContain("CONFIRMED FUNCTIONS OUTSIDE THE SKETCH");
+      }
+      // The sketch's own text is the same with or without the lookup.
+      expect(planSketchBuild(clicked([]), { dossierFor, dossierById })!.orderText).toBe(planSketchBuild(clicked([]), { dossierFor })!.orderText);
+    });
   });
 
   it("lets the customer's deselection win over the sketch: the part is built without it, in its own report row (S5)", () => {
