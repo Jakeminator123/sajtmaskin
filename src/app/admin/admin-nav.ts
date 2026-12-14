@@ -9,6 +9,7 @@ import {
   Key,
   Layers,
   LayoutDashboard,
+  LibraryBig,
   Link2,
   Users,
   type LucideIcon,
@@ -117,6 +118,14 @@ export const ADMIN_SECTIONS: readonly AdminSection[] = [
     description: "Alla byggblock: vad de levererar, hur de väljs, vilka som utesluter varandra och senaste provet.",
     icon: Blocks,
     kind: "read",
+  },
+  {
+    href: "/admin/alina-bibliotek",
+    label: "Alinas bibliotek",
+    description:
+      "Prova hur Alina letar bland byggblocken och lägger upp en skiss, steg för steg, innan riktiga sidan byggs.",
+    icon: LibraryBig,
+    kind: "write",
   },
   {
     href: "/admin/promptatlas",

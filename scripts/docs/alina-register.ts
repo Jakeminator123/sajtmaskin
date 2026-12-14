@@ -401,6 +401,17 @@ const SURFACES: SurfaceEntry[] = [
     decisions: [],
   },
   {
+    surface: "Registerlabbet `/admin/alina-bibliotek`",
+    who: "Bara admin",
+    what: "Slår upp i registerbiblioteket och i Sajtmaskins register, visar förslag som kort, ändrar skissen på skissbordet och skriver ett byggdirektiv. Bygger ingenting och ändrar ingen sajt.",
+    sources: [
+      "src/app/admin/alina-bibliotek/page.tsx",
+      "src/app/api/admin/alina-library/chat/route.ts",
+      "src/lib/alina-library/library-loop.server.ts",
+    ],
+    decisions: [],
+  },
+  {
     surface: "`/demo` och `/demo/builder`",
     who: "Alla",
     what: "Ingen Alina. Demon har en egen simulerad samtalsbild.",
@@ -559,6 +570,16 @@ const ENV = {
     controls: "Nyckeln till talservern.",
     unset: "Ingen röst; hon svarar i text.",
     decisions: [DECISION.rost],
+  },
+  ALINA_LIBRARY_MCP_URL: {
+    controls: "Adressen till bryggan framför registerbiblioteket som hon slår upp i från adminlabbet.",
+    unset: "Inget registerlabb.",
+    decisions: [],
+  },
+  ALINA_LIBRARY_TOKEN: {
+    controls: "Nyckeln till registerbibliotekets brygga.",
+    unset: "Inget registerlabb.",
+    decisions: [],
   },
   ALINA_AVATAR_AUDIENCE: {
     controls: "Vem som får röst och bild (se «Röst och bild»).",

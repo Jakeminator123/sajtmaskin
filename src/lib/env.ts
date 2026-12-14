@@ -149,6 +149,12 @@ export const serverSchema = z.object({
   ALINA_GLOBAL_DAILY_USD: z.string().optional(),
   /** H30 PR B: daily USD cap for one campaign mail page's spoken script (default 1, 0 = off). */
   ALINA_CAMPAIGN_PAGE_DAILY_USD: z.string().optional(),
+  /** Alina's component library bridge: the full JSON-RPC URL ending in `/mcp`
+   * (https, or http on loopback for the local bridge). Read in
+   * src/lib/alina-library/library-client.server.ts; unset closes the library lab. */
+  ALINA_LIBRARY_MCP_URL: z.string().optional(),
+  /** Bearer key for ALINA_LIBRARY_MCP_URL. */
+  ALINA_LIBRARY_TOKEN: z.string().optional(),
   OPENCLAW_GATEWAY_TOKEN: z.string().optional(),
   /** Server-owned fast/balanced/strong agent routing. Defaults off so Vercel
    * can be deployed before the Render gateway exposes all three agent ids. */
