@@ -8,6 +8,8 @@
  * - SM-175: a marker that waits only for a model's price is taken up by the
  *   reconciliation again only on new usage or a changed model in the price
  *   table, also when `schemaVersion:verifiedAt` stays (finding F3 on #2235).
+ * - SM-208: a marker whose own cost waits for a model's price is taken up once
+ *   per changed price table, whatever its status (finding F6 on #2235).
  * - #2217: the settlement's SQL (the `version_id` filter, and the
  *   `meta.claimKey` requirement in the recovery and the reconciliation) run
  *   against a real shadow row.
@@ -62,7 +64,7 @@ describe.skipIf(!target.url)("kostnadsjournalen mot riktig Postgres", () => {
   const chatId = `chat_gbjournal_${runTag}`;
   const quickChatId = `chat_gbjournal_quick_${runTag}`;
   const version = (name: string) => `ver_gbjournal_${name}_${runTag}`;
-  const versionNames = ["failed", "unpriced", "shadow", "booking", "kept", "released_ours", "released_customer"] as const;
+  const versionNames = ["failed", "unpriced", "shadow", "booking", "own_cost", "kept", "released_ours", "released_customer"] as const;
   const versionIds = versionNames.map(version);
   const model = "gpt-5.6-luna";
   const unpricedModel = `model-without-a-price-${runTag}`;
@@ -276,6 +278,64 @@ describe.skipIf(!target.url)("kostnadsjournalen mot riktig Postgres", () => {
     expect(await reconciliationCandidates([versionId])).toEqual([versionId]);
     await expect(billing.settleGenerationBilling({ chatId, versionId, userId })).resolves.toMatchObject({ status: "unpriced" });
     expect(await reconciliationCandidates([versionId])).toEqual([]);
+  }, 60_000);
+
+  // SM-208 (finding F6 on #2235): a failed call on a model without a price is
+  // our cost only, so the customer's price and the marker's status wait for
+  // nothing; the marker carries the table's content version under its own key,
+  // and the reconciliation takes it up once when that version is not current.
+  it("SM-208: tar upp en markör vars egna kostnad väntar på ett pris en gång per ny pristabell, oavsett status", async () => {
+    const versionId = version("own_cost");
+    await billing.establishGenerationBilling({ chatId, versionId, userId, claimKey: `claim-own-cost-${runTag}` });
+    await insertUsage({ id: `usage_gbjournal_own_cost_ok_${runTag}`, versionId });
+    await insertUsage({
+      id: `usage_gbjournal_own_cost_failed_${runTag}`,
+      versionId,
+      model: unpricedModel,
+      frozen: false,
+      ok: false,
+      errorCode: "provider_stream_error",
+    });
+
+    await expect(billing.settleGenerationBilling({ chatId, versionId, userId })).resolves.toMatchObject({
+      status: "charged",
+      unpricedModels: [],
+    });
+    const settled = await marker(versionId);
+    expect(settled?.price_breakdown).toMatchObject({
+      ownCostUnpricedModels: [unpricedModel],
+      ownCostUnpricedAtPriceVersion: billing.PRICE_TABLE_CONTENT_VERSION,
+    });
+    // The customer's price waits for nothing: SM-175's mark stays off.
+    expect(settled?.price_breakdown).not.toHaveProperty("unpricedAtPriceVersion");
+    expect(await reconciliationCandidates([versionId])).toEqual([]);
+
+    // Settled at a table without a model the current one has: taken up exactly once.
+    const { [Object.keys(priceTable.models)[0]!]: _added, ...modelsBefore } = priceTable.models as Record<string, unknown>;
+    await pool.query(
+      `update generation_billings
+          set price_breakdown = price_breakdown || jsonb_build_object('ownCostUnpricedAtPriceVersion', $2::text)
+        where version_id = $1`,
+      [versionId, billing.priceTableContentVersion(modelsBefore)],
+    );
+    expect(await reconciliationCandidates([versionId])).toEqual([versionId]);
+    await expect(billing.settleGenerationBilling({ chatId, versionId, userId })).resolves.toMatchObject({
+      status: "charged",
+      creditsAddedThisRun: 0,
+      creditsRefundedThisRun: 0,
+    });
+    expect(await reconciliationCandidates([versionId])).toEqual([]);
+
+    // A marker settled before the field existed is taken up once too.
+    await pool.query(
+      "update generation_billings set price_breakdown = price_breakdown - 'ownCostUnpricedAtPriceVersion' where version_id = $1",
+      [versionId],
+    );
+    expect(await reconciliationCandidates([versionId])).toEqual([versionId]);
+    await billing.settleGenerationBilling({ chatId, versionId, userId });
+    expect(await reconciliationCandidates([versionId])).toEqual([]);
+    // The customer's charge never moved.
+    expect(await marker(versionId)).toMatchObject({ status: "charged", credits_charged: settled?.credits_charged });
   }, 60_000);
 
   it("#2217: en shadow-rad med körningens nyckel kopplas aldrig till versionen och väcker ingen avstämning", async () => {
