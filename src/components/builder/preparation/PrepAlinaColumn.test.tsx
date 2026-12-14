@@ -18,6 +18,7 @@ import {
   mergeCardSuggestions,
   PrepAlinaColumn,
   preparationAlinaEndpoint,
+  sketchPageCountNote,
   type PrepAlinaController,
 } from "./PrepAlinaColumn";
 
@@ -145,6 +146,32 @@ describe("PrepAlinaColumn", () => {
     expect(ctrl.applyProposal).toHaveBeenCalledWith("prop-1");
     fireEvent.click(within(list).getAllByRole("button", { name: "Avfärda" })[1]);
     expect(ctrl.dismissProposal).toHaveBeenCalledWith("prop-2");
+  });
+
+  it("says on the card when the sketch would build another number of pages than chosen in Byggval", () => {
+    const onePage: LibrarySketch = { ...createEmptySketch(), parts: [part({ id: "p1", kind: "section", title: "Välkommen" })] };
+    const basis = { ...emptyPreparationBasis(), choices: { ...emptyPreparationBasis().choices, pageCount: 3 } };
+    const ctrl = controller({ basis, proposals: [{ id: "prop-1", baseRevision: 2, patch: { sketch: onePage } }] });
+    render(<PrepAlinaColumn projectId="p1" controller={ctrl} transport={canned().transport} />);
+    const list = screen.getByRole("list", { name: "Alinas förslag att ta ställning till" });
+    expect(within(list).getByText("Ny sida: Startsida (/)")).toBeTruthy();
+    expect(within(list).getByText(
+      "Med skissen blir första bygget 1 sida; i Byggval valde du 3 sidor. Skissen gäller före Byggval.",
+    )).toBeTruthy();
+  });
+
+  it("says nothing about pages when they match, when Byggval is on «Auto», or without a sketch", () => {
+    const threePages: LibrarySketch = {
+      ...createEmptySketch(),
+      routes: [{ path: "/", title: "Startsida" }, { path: "/om", title: "Om" }, { path: "/kontakt", title: "Kontakt" }],
+    };
+    expect(sketchPageCountNote(threePages, 3)).toBeNull();
+    expect(sketchPageCountNote(createEmptySketch(), 0)).toBeNull();
+    expect(sketchPageCountNote(null, 3)).toBeNull();
+    // Over the first build's three pages: three are built.
+    const five = { ...threePages, routes: [...threePages.routes, { path: "/a", title: "A" }, { path: "/b", title: "B" }] };
+    expect(sketchPageCountNote(five, 3)).toBeNull();
+    expect(sketchPageCountNote(five, 2)).toContain("3 sidor; i Byggval valde du 2 sidor");
   });
 
   it.each([

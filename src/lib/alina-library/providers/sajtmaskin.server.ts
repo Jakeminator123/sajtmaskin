@@ -102,10 +102,12 @@ export function isCatalogueRegistry(registry: string): boolean {
  * marks a licence that is not `verified` (today `@klarhimmel`, `@weinc`).
  * Read from the field, never from names: a registry marked verified later
  * passes by itself, a new unverified one is held out. A registry without the
- * field, our own and the official one pass.
+ * field, our own and the official one pass. The name is compared in lower case,
+ * as the library read and the confirmation normalise it (`@KlarHimmel` is
+ * `@klarhimmel`).
  */
 export function catalogueLicenceUnverified(namespace: string): boolean {
-  const license = getRegistryDescriptor(namespace)?.license;
+  const license = getRegistryDescriptor(namespace.trim().toLowerCase())?.license;
   return Boolean(license && license.status !== "verified");
 }
 
