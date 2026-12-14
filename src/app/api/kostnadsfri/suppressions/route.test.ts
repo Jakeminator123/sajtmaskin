@@ -137,8 +137,17 @@ describe("POST /api/kostnadsfri/suppressions", () => {
 
   it("answers 503 when the answered mail cannot be looked up, so the caller tries again", async () => {
     const logged = vi.spyOn(console, "error").mockImplementation(() => {});
-    findKostnadsfriMailRecipient.mockRejectedValueOnce(new Error("db down"));
+    findKostnadsfriMailRecipient.mockRejectedValueOnce(new Error("db down for ada@acme.se"));
     const res = await POST(post({ email: "ada@acme.se", source: "reply", messageId: "c".repeat(32) }));
+    expect(res.status).toBe(503);
+    expect(logged).toHaveBeenCalledTimes(1);
+    expect(String(logged.mock.calls[0]?.[0])).not.toContain("ada@acme.se");
+  });
+
+  it("answers 503, not a final 400, when a valid address has no row after the write", async () => {
+    const logged = vi.spyOn(console, "error").mockImplementation(() => {});
+    suppressKostnadsfriEmail.mockResolvedValueOnce(null);
+    const res = await POST(post({ email: "ada@acme.se", source: "reply" }));
     expect(res.status).toBe(503);
     expect(logged).toHaveBeenCalledTimes(1);
   });

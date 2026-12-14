@@ -46,7 +46,8 @@ export async function POST(request: Request) {
   const at = suppressedAt ? { at: new Date(suppressedAt) } : {};
   try {
     const saved = await suppressKostnadsfriEmail({ email, source, ...at });
-    if (!saved) return NextResponse.json(INVALID, { status: 400 });
+    // The address is valid, so no row means it was removed between the write and the read: try again.
+    if (!saved) throw new Error("suppression row missing after write");
     const { created, ...suppression } = saved;
 
     // The address the answered mail went to, when it is another one than the sender's.
