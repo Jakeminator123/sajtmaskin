@@ -24,9 +24,34 @@ export interface AgentBuildReferences {
   components?: string[];
 }
 
-/** Catalog choices per `start_build`; more are cut. The agent prompt states the same number. */
+/**
+ * Catalog choices per `start_build`. More are never cut: the order is
+ * rejected (`agent_order_capacity`) and goes through the preparation instead.
+ * The agent prompt states the same numbers.
+ */
 export const MAX_AGENT_CAPABILITIES = 6;
 export const MAX_AGENT_COMPONENTS = 2;
+/** Files, packages and dossiers per `start_build`. */
+export const MAX_AGENT_REFERENCE_ENTRIES = 12;
+
+/** Valid, unique entries per list, set only for a list over its cap. */
+export type AgentBuildOverflow = Partial<Record<"files" | "packages" | "dossiers" | "capabilities" | "components", number>>;
+
+export interface ParsedAgentBuildReferences {
+  references: AgentBuildReferences | undefined;
+  /** `null` when every list fits. Nothing is cut; the caller rejects the order. */
+  overflow: AgentBuildOverflow | null;
+}
+
+export const AGENT_ORDER_CAPACITY_REASON = "agent_order_capacity";
+/** Tool error for Alina when an order is larger than one quick build takes. */
+export const AGENT_ORDER_CAPACITY_MESSAGE =
+  "Beställningen är större än ett snabbt bygge tar. Lägg delarna i skissen och be kunden bekräfta.";
+
+export interface AgentOrderCapacityRejection {
+  reason: typeof AGENT_ORDER_CAPACITY_REASON;
+  overflow: AgentBuildOverflow;
+}
 
 export interface AgentBuildOrder {
   originalCustomerPrompt: string;
@@ -52,6 +77,7 @@ export function filterBuildOrderSourceImages(
   if (!order) return undefined;
   const { references, ...rest } = order;
   const keep = (value: string) => filterText(value) === value;
+  // Filtering only removes entries, so an order that fit still fits here.
   const retained = references && parseAgentBuildReferences({
     files: references.files?.filter(keep),
     packages: references.packages?.filter(keep),
@@ -61,7 +87,7 @@ export function filterBuildOrderSourceImages(
     // med här; servern prövar dem igen (`parseAgentBuildReferences`, katalogen).
     capabilities: references.capabilities?.filter(keep),
     components: references.components?.filter(keep),
-  });
+  }).references;
   const redactions = omittedUrls.filter((url) => order.registryCustomerRequest?.includes(url));
   const reference = order.registryReference;
   return {
@@ -86,46 +112,75 @@ function record(value: unknown): Record<string, unknown> | null {
     : null;
 }
 
+/** Invalid entries are filtered; valid ones are never cut (see `parseAgentBuildReferences`). */
 function referenceList(value: unknown): string[] | undefined {
   if (!Array.isArray(value)) return undefined;
   const entries = value.filter((item): item is string =>
     typeof item === "string" && item.trim().length > 0 && item.length <= 256,
   ).map((item) => item.trim());
-  return entries.length ? [...new Set(entries)].slice(0, 12) : undefined;
+  return entries.length ? [...new Set(entries)] : undefined;
 }
 
-export function parseAgentBuildReferences(value: unknown): AgentBuildReferences | undefined {
+/**
+ * Alina's references for one `start_build`. Invalid ids are filtered as
+ * before. A list over its cap is reported in `overflow` and kept whole, so the
+ * caller rejects the order instead of building a silently cut one.
+ */
+export function parseAgentBuildReferences(value: unknown): ParsedAgentBuildReferences {
   const source = record(value);
-  if (!source) return undefined;
+  if (!source) return { references: undefined, overflow: null };
   const files = referenceList(source.files);
   const packages = referenceList(source.packages);
   const dossiers = referenceList(source.dossiers);
   const variantId = typeof source.variantId === "string" && source.variantId.length <= 128
     ? source.variantId.trim() : "";
-  const capabilities = referenceList(source.capabilities)
-    ?.map((id) => id.toLowerCase()).filter((id) => /^[a-z0-9][a-z0-9-]{1,63}$/.test(id))
-    .slice(0, MAX_AGENT_CAPABILITIES);
+  const capabilityIds = referenceList(source.capabilities)
+    ?.map((id) => id.toLowerCase()).filter((id) => /^[a-z0-9][a-z0-9-]{1,63}$/.test(id));
+  const capabilities = capabilityIds && [...new Set(capabilityIds)];
   const components = referenceList(source.components)
-    ?.filter((id) => componentIdSchema.safeParse(id).success).slice(0, MAX_AGENT_COMPONENTS);
-  if (!files && !packages && !dossiers && !variantId && !capabilities?.length && !components?.length) return undefined;
+    ?.filter((id) => componentIdSchema.safeParse(id).success);
+  if (!files && !packages && !dossiers && !variantId && !capabilities?.length && !components?.length) {
+    return { references: undefined, overflow: null };
+  }
+  const overflow: AgentBuildOverflow = {};
+  for (const [key, list, max] of [
+    ["files", files, MAX_AGENT_REFERENCE_ENTRIES],
+    ["packages", packages, MAX_AGENT_REFERENCE_ENTRIES],
+    ["dossiers", dossiers, MAX_AGENT_REFERENCE_ENTRIES],
+    ["capabilities", capabilities, MAX_AGENT_CAPABILITIES],
+    ["components", components, MAX_AGENT_COMPONENTS],
+  ] as const) {
+    if (list && list.length > max) overflow[key] = list.length;
+  }
   return {
-    ...(files && { files }),
-    ...(packages && { packages }),
-    ...(dossiers && { dossiers }),
-    ...(variantId && { variantId }),
-    ...(capabilities?.length && { capabilities: [...new Set(capabilities)] }),
-    ...(components?.length && { components }),
+    references: {
+      ...(files && { files }),
+      ...(packages && { packages }),
+      ...(dossiers && { dossiers }),
+      ...(variantId && { variantId }),
+      ...(capabilities?.length && { capabilities }),
+      ...(components?.length && { components }),
+    },
+    overflow: Object.keys(overflow).length > 0 ? overflow : null,
   };
 }
 
-export function parseAgentBuildOrder(value: unknown): AgentBuildOrder | null {
+/** A valid order, a capacity rejection, or `null` for an invalid order. */
+export type AgentBuildOrderParse = { order: AgentBuildOrder } | { rejected: AgentOrderCapacityRejection } | null;
+
+/**
+ * Like `parseAgentBuildOrder`, but tells an order over a cap apart from an
+ * invalid one. The engine's chat route answers it with 422
+ * `agent_order_capacity` (`chat-message-stream/handler.ts`).
+ */
+export function parseAgentBuildOrderResult(value: unknown): AgentBuildOrderParse {
   const source = record(value);
   if (!source) return null;
   const { originalCustomerPrompt, agentCustomerTurnId, agentActionId } = source;
   if (typeof originalCustomerPrompt !== "string" || !originalCustomerPrompt.trim()
     || typeof agentCustomerTurnId !== "string" || !agentCustomerTurnId.trim() || agentCustomerTurnId.length > 200
     || typeof agentActionId !== "string" || !agentActionId.trim() || agentActionId.length > 200) return null;
-  const references = parseAgentBuildReferences(source.references);
+  const { references, overflow } = parseAgentBuildReferences(source.references);
   const registryChoice = source.registryChoice === undefined
     ? undefined
     : acceptedRegistryChoiceSchema.safeParse(source.registryChoice);
@@ -145,7 +200,8 @@ export function parseAgentBuildOrder(value: unknown): AgentBuildOrder | null {
     : acceptedRegistryReferenceSchema.safeParse(source.registryReference);
   // Ett val är antingen en verifierad installation eller en referens, aldrig båda.
   if (registryReference?.success === false || (registryReference && registryChoice)) return null;
-  return {
+  if (overflow) return { rejected: { reason: AGENT_ORDER_CAPACITY_REASON, overflow } };
+  return { order: {
     originalCustomerPrompt, agentCustomerTurnId, agentActionId,
     ...(references && { references }),
     ...(registryChoice?.success && { registryChoice: registryChoice.data }),
@@ -153,7 +209,13 @@ export function parseAgentBuildOrder(value: unknown): AgentBuildOrder | null {
     ...(registryCustomerRequest?.success && { registryCustomerRequest: registryCustomerRequest.data }),
     ...(registryImageRedactions.data?.length && { registryImageRedactions: registryImageRedactions.data }),
     ...(registryReference?.success && { registryReference: registryReference.data }),
-  };
+  } };
+}
+
+/** An order over a cap is never cut: it is `null` here, like an invalid one. */
+export function parseAgentBuildOrder(value: unknown): AgentBuildOrder | null {
+  const parsed = parseAgentBuildOrderResult(value);
+  return parsed && "order" in parsed ? parsed.order : null;
 }
 
 interface AgentOrderMessage extends AgentMessageKindInput {

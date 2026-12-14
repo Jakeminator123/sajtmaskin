@@ -963,6 +963,29 @@ describe("POST /api/engine/chats/[chatId]/stream own-engine follow-up route (mig
     expect(buildOrders.accept).not.toHaveBeenCalled();
   });
 
+  // Leverans 4 §4 (PR I): Alina's order over a cap is refused whole, never cut.
+  it("answers 422 agent_order_capacity for an order over a cap, before any booking or build", async () => {
+    const response = await POST(new Request("https://example.com/api/engine/chats/chat_1/stream", {
+      method: "POST", headers: { "content-type": "application/json", "x-build-request-id": "11111111-1111-4111-8111-111111111111" },
+      body: JSON.stringify({ message: "Bygg tre block", meta: { buildOrder: {
+        originalCustomerPrompt: "Lägg in tre block", agentCustomerTurnId: "turn_1", agentActionId: "action_1",
+        references: { components: ["@shadcn/a", "@shadcn/b", "@shadcn/c"] },
+      } } }),
+    }), { params: Promise.resolve({ chatId: "chat_1" }) });
+    expect(response.status).toBe(422);
+    expect(await response.json()).toEqual({
+      error: "agent_order_capacity",
+      message: "Beställningen är större än ett snabbt bygge tar. Lägg delarna i skissen och be kunden bekräfta.",
+      overflow: { components: 3 },
+    });
+    expect(getEngineChatByIdForRequest).not.toHaveBeenCalled();
+    expect(buildOrders.replay).not.toHaveBeenCalled();
+    expect(buildOrders.accept).not.toHaveBeenCalled();
+    expect(prepareCredits).not.toHaveBeenCalled();
+    expect(addMessage).not.toHaveBeenCalled();
+    expect(createGenerationPipeline).not.toHaveBeenCalled();
+  });
+
   // B9 (dokument 06 §3), coordinator's decision 2026-12-12: the guard stops
   // what ALINA brings in from the register (her build command, her repair),
   // never the customer's own words. The register's street, which the same

@@ -17,6 +17,20 @@ describe("effective request build intent before briefing and generation", () => 
     expect(parseChatRequestMeta({}).engineOperation).toBeUndefined();
   });
 
+  // Leverans 4 §4 (PR I): the route answers 422 on `buildOrderRejection`; nothing is cut.
+  it("reports an agent order over a cap as a rejection, never as a cut order", () => {
+    const base = { originalCustomerPrompt: "Tre block", agentCustomerTurnId: "customer", agentActionId: "action" };
+    const parsed = parseChatRequestMeta({
+      buildOrder: { ...base, references: { components: ["@shadcn/a", "@shadcn/b", "@shadcn/c"], capabilities: ["a1", "b1", "c1", "d1", "e1", "f1", "g1"] } },
+    });
+    expect(parsed.buildOrderRejection).toEqual({ reason: "agent_order_capacity", overflow: { components: 3, capabilities: 7 } });
+    expect(parsed.buildOrder).toBeUndefined();
+    expect(parsed.originalCustomerPrompt).toBeUndefined();
+    const atCap = parseChatRequestMeta({ buildOrder: { ...base, references: { components: ["@shadcn/a", "@shadcn/b"] } } });
+    expect(atCap.buildOrderRejection).toBeUndefined();
+    expect(atCap.buildOrder?.references).toEqual({ components: ["@shadcn/a", "@shadcn/b"] });
+  });
+
   it.each(["dashboard", "app-shell"])(
     "manual %s reaches early prompt strategy as app",
     (scaffoldId) => {
