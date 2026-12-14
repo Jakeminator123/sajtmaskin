@@ -34,6 +34,13 @@ export interface WelcomeComposerSnapshot {
    * a build. `null` while sending is not possible (empty, uploading, busy).
    */
   start: ((options?: WelcomeStartOptions) => void) | null;
+  /**
+   * L5b PR M: starts the first build from a confirmed preparation. The server
+   * builds only from the frozen basis, so the chat text's own routing (a web
+   * address, a video order, a question to Alina) does not hold it back.
+   * `null` while sending is not possible at all (empty, uploading, busy).
+   */
+  startPrepared?: ((options: Required<WelcomeStartOptions>) => void) | null;
 }
 
 const EMPTY_SNAPSHOT: WelcomeComposerSnapshot = Object.freeze({ draft: "", start: null });
@@ -48,8 +55,9 @@ const listeners = new Set<() => void>();
 export function publishWelcomeComposer(next: WelcomeComposerSnapshot | null): void {
   const draft = next?.draft ?? "";
   const start = next?.start ?? null;
-  if (draft === snapshot.draft && start === snapshot.start) return;
-  snapshot = draft || start ? { draft, start } : EMPTY_SNAPSHOT;
+  const startPrepared = next?.startPrepared ?? null;
+  if (draft === snapshot.draft && start === snapshot.start && startPrepared === (snapshot.startPrepared ?? null)) return;
+  snapshot = draft || start || startPrepared ? { draft, start, startPrepared } : EMPTY_SNAPSHOT;
   for (const listener of listeners) listener();
 }
 

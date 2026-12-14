@@ -69,7 +69,7 @@ function respond(status: number, body: unknown): Response {
   return Response.json(body, { status });
 }
 
-function fakeServer(options: { capacityFirst?: boolean } = {}) {
+function fakeServer(options: { capacityFirst?: boolean; holdConfirm?: Promise<void> } = {}) {
   const state = { revision: 0, basis: null as PreparationBasisV1 | null, confirmations: 0 };
   const calls: Call[] = [];
   const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -91,6 +91,7 @@ function fakeServer(options: { capacityFirst?: boolean } = {}) {
       return respond(200, { revision: state.revision, digest: state.revision.toString(16).padStart(64, "0") });
     }
     if (url === `${ROUTE}/confirm` && method === "POST" && body) {
+      if (options.holdConfirm) await options.holdConfirm;
       if (options.capacityFirst && body.acknowledgedCapacity !== DEFERRED_PAGE.digest) {
         return respond(422, { error: "preparation_capacity", message: "Allt ryms inte.", capacity: DEFERRED_PAGE });
       }
@@ -110,7 +111,7 @@ function fakeServer(options: { capacityFirst?: boolean } = {}) {
 
 let server: ReturnType<typeof fakeServer>;
 
-function startServer(options?: { capacityFirst?: boolean }) {
+function startServer(options?: { capacityFirst?: boolean; holdConfirm?: Promise<void> }) {
   server = fakeServer(options);
   vi.stubGlobal("fetch", server.fetchMock);
   return server;
@@ -147,7 +148,7 @@ let start: ReturnType<typeof vi.fn<(options?: WelcomeStartOptions) => void>>;
 beforeEach(() => {
   vi.useFakeTimers();
   start = vi.fn<(options?: WelcomeStartOptions) => void>();
-  publishWelcomeComposer({ draft: "Ett kafé i Malmö med uteservering", start });
+  publishWelcomeComposer({ draft: "Ett kafé i Malmö med uteservering", start, startPrepared: start });
   // The customer chose the site type in Byggförval before opening.
   setCurrentInitBuildChoices({ ...DEFAULT_INIT_BUILD_CHOICES, siteType: "landing" });
 });
@@ -301,6 +302,63 @@ describe("PreparationPanel: confirm and build", () => {
     expect(screen.getByRole("alert").textContent).toMatch(/bekräfta igen/);
     fireEvent.click(screen.getByRole("button", { name: /Bekräfta igen och bygg/ }));
     await settle();
+    expect(start).toHaveBeenCalledExactlyOnceWith({ preparation: { revision: 1 } });
+  });
+
+  // Review of #2255, F-B: a text the chat would route elsewhere (a web address,
+  // a video order) still starts from the basis; the plain start is off for it.
+  it("starts from the basis when the chat would route the text elsewhere", async () => {
+    startServer();
+    publishWelcomeComposer({ draft: "Bygg som https://exempel.se", start: null, startPrepared: start });
+    renderWelcome();
+    fireEvent.click(screen.getByRole("button", { name: /^Förbered/ }));
+    await settle();
+    expect(screen.queryByText(/Skriv vad du vill bygga i chatten först/)).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: /Bekräfta och bygg/ }));
+    await settle();
+    expect(start).toHaveBeenCalledExactlyOnceWith({ preparation: { revision: 1 } });
+  });
+
+  it("locks choices, requirements and company facts while the confirmation runs (F-A)", async () => {
+    let release!: () => void;
+    startServer({ holdConfirm: new Promise<void>((resolve) => { release = resolve; }) });
+    renderWelcome();
+    fireEvent.click(screen.getByRole("button", { name: /^Förbered/ }));
+    await settle();
+    fireEvent.click(screen.getByRole("button", { name: /Bekräfta och bygg/ }));
+    await settle();
+
+    // The confirmation waits: neither part can change the basis.
+    const variant = screen.getByRole("button", { name: /^Varm/ });
+    expect(variant.closest("fieldset[disabled]")).not.toBeNull();
+    fireEvent.click(variant);
+    expect(getCurrentInitBuildChoices()).not.toHaveProperty("variantId");
+    fireEvent.mouseDown(screen.getByRole("tab", { name: "Om företaget" }));
+    await settle();
+    expect(screen.getByPlaceholderText(/Till exempel: fler bokningar/).closest("fieldset[disabled]")).not.toBeNull();
+    expect(screen.getByLabelText("Telefon").closest("fieldset[disabled]")).not.toBeNull();
+
+    await act(async () => release());
+    await settle();
+    expect(start).toHaveBeenCalledExactlyOnceWith({ preparation: { revision: 1 } });
+  });
+
+  it("confirms and starts once on a double click while the confirmation waits (F-D)", async () => {
+    let release!: () => void;
+    startServer({ holdConfirm: new Promise<void>((resolve) => { release = resolve; }) });
+    renderWelcome();
+    fireEvent.click(screen.getByRole("button", { name: /^Förbered/ }));
+    await settle();
+    const build = screen.getByRole("button", { name: /Bekräfta och bygg/ });
+    fireEvent.click(build);
+    fireEvent.click(build);
+    await settle();
+    fireEvent.click(screen.getByRole("button", { name: /Bekräfta och bygg/ }));
+    await act(async () => release());
+    await settle();
+
+    expect(server.calls.filter(({ url }) => url === `${ROUTE}/confirm`)).toHaveLength(1);
+    // One start is one order: `useCreateChat` gives it one `x-build-request-id`.
     expect(start).toHaveBeenCalledExactlyOnceWith({ preparation: { revision: 1 } });
   });
 });

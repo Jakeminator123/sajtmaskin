@@ -10,7 +10,7 @@
  * säger vad kunden kan göra. Inget startas om av sig självt, och ett redan
  * startat bygge öppnas bara när kunden väljer det.
  */
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { ArrowRight, Loader2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import type { PreparationStartRefusal } from "@/lib/builder/preparation/preparation-session";
@@ -41,7 +41,7 @@ export function describeStartRefusal(refusal: PreparationStartRefusal): string {
 
 export interface PrepConfirmBarProps {
   controller: Pick<PreparationController, "confirm" | "saveNow" | "status" | "revision" | "dirty">;
-  /** The composer can start a build now (the bridge's `start`). */
+  /** The composer can start a build now (the bridge's `startPrepared`). */
   canStart: boolean;
   /** Writes the composer's text and the palette into the basis before it is saved and confirmed. */
   syncBeforeConfirm: () => void;
@@ -50,6 +50,8 @@ export interface PrepConfirmBarProps {
   onRefusalSeen: () => void;
   /** The build is starting: nothing more to click. */
   starting: boolean;
+  /** The panel locks its parts while the confirmation runs (review F-A). */
+  onBusyChange?: (busy: boolean) => void;
 }
 
 export function PrepConfirmBar({
@@ -60,8 +62,11 @@ export function PrepConfirmBar({
   refusal,
   onRefusalSeen,
   starting,
+  onBusyChange,
 }: PrepConfirmBarProps) {
   const [busy, setBusy] = useState(false);
+  // A second click before the re-render still finds the first one running.
+  const busyRef = useRef(false);
   const [message, setMessage] = useState<string | null>(null);
   const [capacity, setCapacity] = useState<CapacityReport | null>(null);
   const [acknowledged, setAcknowledged] = useState(false);
@@ -77,7 +82,10 @@ export function PrepConfirmBar({
   const disabled = busy || starting || !canStart || stale || blockedByCapacity;
 
   const confirmAndBuild = async () => {
+    if (busyRef.current) return;
+    busyRef.current = true;
     setBusy(true);
+    onBusyChange?.(true);
     setMessage(null);
     onRefusalSeen();
     try {
@@ -98,7 +106,9 @@ export function PrepConfirmBar({
         ? "Underlaget ändrades medan du bekräftade. Läs igenom det och bekräfta igen."
         : result.message);
     } finally {
+      busyRef.current = false;
       setBusy(false);
+      onBusyChange?.(false);
     }
   };
 

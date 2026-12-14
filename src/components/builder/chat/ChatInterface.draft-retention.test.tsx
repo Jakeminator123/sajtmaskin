@@ -26,6 +26,8 @@ import {
 } from "@/lib/builder/init-build-choices";
 
 import { closePreparationSession, getPreparationSession } from "@/lib/builder/preparation/preparation-session";
+import { getWelcomeComposerSnapshot } from "@/lib/builder/welcome-composer-bridge";
+import type { MessageOptions } from "@/lib/hooks/chat/types";
 
 vi.mock("sonner", () => ({
   toast: { success: vi.fn(), error: vi.fn(), warning: vi.fn() },
@@ -533,6 +535,29 @@ describe("ChatInterface draft retention", () => {
       const textarea = await screen.findByLabelText("Beskriv vad du vill bygga");
       await waitFor(() => expect((textarea as HTMLTextAreaElement).value).toBe("Bygg en frisörsajt"));
       expect(getPreparationSession().open).toBe(false);
+    });
+  });
+
+  // Review of #2255, F-B: the server builds a confirmed preparation only from
+  // its frozen basis, so a web address or a video order in the box must not
+  // turn «Bekräfta och bygg» off or send the start elsewhere.
+  describe("a confirmed preparation starts past the chat text's routing", () => {
+    it.each([
+      ["a web address", "Läs https://exempel.se"],
+      ["a video order", "Skapa en video om vårt kafé"],
+    ])("starts from the basis with %s in the box", async (_case, text) => {
+      window.history.replaceState({}, "", "/builder?project=proj_1");
+      const onCreateChat = vi.fn(async (_message: string, _options?: MessageOptions) => true);
+      render(<ChatInterface chatId={null} customerModelTier="pro" onCreateChat={onCreateChat} />);
+      fireEvent.change(screen.getByLabelText("Beskriv vad du vill bygga"), { target: { value: text } });
+      await waitFor(() => expect(getWelcomeComposerSnapshot().startPrepared).not.toBeNull());
+      // The plain start still follows the routing: Skicka would not build this text.
+      expect(getWelcomeComposerSnapshot().start).toBeNull();
+
+      act(() => getWelcomeComposerSnapshot().startPrepared!({ preparation: { revision: 4 } }));
+      await waitFor(() => expect(onCreateChat).toHaveBeenCalledTimes(1));
+      expect(onCreateChat.mock.calls[0][0]).toBe(text);
+      expect(onCreateChat.mock.calls[0][1]).toMatchObject({ preparation: { revision: 4 } });
     });
   });
 });

@@ -1397,6 +1397,14 @@ export function ChatInterface({
   }) => {
     if (submitDisabled || activeComposerScopeRef.current !== composerScope) return;
     if (replyToBuilder && (text !== input || !canAnswerBuilderExplicitly(text))) return;
+    // L5b PR M: the server builds a confirmed preparation only from its frozen
+    // basis, so the text's own routing (video, web page, Alina) does not apply.
+    if (preparation && !chatId) {
+      if (!text.trim()) return;
+      rememberSentBox(text.trim());
+      await sendMessagePayload(text.trim(), { userBuild: true, mayQueue: canQueueUserBuild, preparation });
+      return;
+    }
     const trimmed = text.trim() || emptyDraftQuestion;
     const video = !replyToBuilder && resolveVideoGenerationIntent(trimmed, files);
     if (video) {
@@ -1541,8 +1549,7 @@ export function ChatInterface({
     await sendMessagePayload(baseMessage, {
       userBuild: true,
       mayQueue: canQueueUserBuild,
-      planMode: preparation ? undefined : continuePlanMode || undefined,
-      ...(preparation && !chatId && { preparation }),
+      planMode: continuePlanMode || undefined,
     });
   };
 
@@ -1613,13 +1620,15 @@ export function ChatInterface({
     });
   });
   const startFromWelcome = useCallback((options?: WelcomeStartOptions) => welcomeStartRef.current(options), []);
-  const welcomeCanStart =
-    !chatId && !submitDisabled && Boolean(input.trim()) && routeDescription.tone === "build";
+  const welcomeCanStartPrepared = !chatId && !submitDisabled && Boolean(input.trim());
+  const welcomeCanStart = welcomeCanStartPrepared && routeDescription.tone === "build";
   useEffect(() => {
-    publishWelcomeComposer(
-      chatId ? null : { draft: input, start: welcomeCanStart ? startFromWelcome : null },
-    );
-  }, [chatId, input, welcomeCanStart, startFromWelcome]);
+    publishWelcomeComposer(chatId ? null : {
+      draft: input,
+      start: welcomeCanStart ? startFromWelcome : null,
+      startPrepared: welcomeCanStartPrepared ? startFromWelcome : null,
+    });
+  }, [chatId, input, welcomeCanStart, welcomeCanStartPrepared, startFromWelcome]);
   useEffect(() => () => publishWelcomeComposer(null), []);
 
   return (

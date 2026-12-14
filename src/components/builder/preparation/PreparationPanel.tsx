@@ -152,14 +152,17 @@ export function PreparationPanel({ projectId, designTheme, onDesignThemeChange, 
   };
 
   const start = (revision: number) => {
-    const begin = welcome.start;
+    const begin = welcome.startPrepared;
     if (!begin) return;
     markPreparationStarting();
     begin({ preparation: { revision } });
   };
 
+  // Review F-A: nothing in the panel changes while the confirmation runs, so
+  // the confirmed revision is the basis the customer saw when clicking.
+  const [confirming, setConfirming] = useState(false);
   const stale = controller.status === "stale";
-  const locked = session.starting || stale;
+  const locked = session.starting || stale || confirming;
 
   return (
     <div
@@ -210,22 +213,28 @@ export function PreparationPanel({ projectId, designTheme, onDesignThemeChange, 
               <TabsTrigger value="company">Om företaget</TabsTrigger>
             </TabsList>
             <TabsContent value="functions" className="pt-3">
-              <PrepFunctionsPart
-                active={!session.starting}
-                description={welcome.draft}
-                designTheme={designTheme}
-                onDesignThemeChange={onDesignThemeChange}
-                themeLocked={themeLocked}
-                disabled={locked}
-              />
+              {/* A disabled fieldset also locks the controls the parts do not own (Fler byggval, company facts). */}
+              <fieldset disabled={locked} className="m-0 min-w-0 border-0 p-0">
+                <PrepFunctionsPart
+                  active={!session.starting}
+                  description={welcome.draft}
+                  designTheme={designTheme}
+                  onDesignThemeChange={onDesignThemeChange}
+                  themeLocked={themeLocked}
+                  disabled={locked}
+                />
+              </fieldset>
             </TabsContent>
             <TabsContent value="company" className="pt-3">
-              <PrepCompanyPart projectId={projectId} controller={controller} disabled={locked} />
+              <fieldset disabled={locked} className="m-0 min-w-0 border-0 p-0">
+                <PrepCompanyPart projectId={projectId} controller={controller} disabled={locked} />
+              </fieldset>
             </TabsContent>
           </Tabs>
           <PrepConfirmBar
             controller={controller}
-            canStart={Boolean(welcome.start)}
+            canStart={Boolean(welcome.startPrepared)}
+            onBusyChange={setConfirming}
             syncBeforeConfirm={syncBeforeConfirm}
             onStart={start}
             refusal={session.refusal}
