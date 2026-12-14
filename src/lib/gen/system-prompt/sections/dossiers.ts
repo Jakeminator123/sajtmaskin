@@ -127,18 +127,37 @@ export function renderConfirmedFunctionMounts(
     for (const item of components) byImport.set(item.import, [...(byImport.get(item.import) ?? []), `\`${item.name}\``]);
     const names = [...byImport].map(([from, exported]) => `${exported.join(", ")} from \`${from}\``);
     const what = components.length === 1 ? names[0] : `at least one of ${names.join("; ")}`;
-    return [`- **${entry.label}** (\`${entry.id}\`): import and render ${what}.`];
+    const content = CONFIRMED_FUNCTION_CONTENT[entry.id];
+    return [`- **${entry.label}** (\`${entry.id}\`): import and render ${what}.${content ? ` ${content}` : ""}`];
   });
   if (rows.length === 0) return [];
   return [
     "## Confirmed Functions To Mount",
     "",
-    "The customer chose these functions themselves. Each one is delivered only when a page renders the dossier's own component; a file that no page imports does not count. Render it where the build order places it. When the order names no place for it, render it on the start page (`app/page.tsx`) as its own section, with content that fits the site. Do not write your own version of the function instead, and do not leave the component unused.",
+    "The customer chose these functions themselves. Each one is delivered only when a page renders the dossier's own component; a file that no page imports does not count. Render it once, where the build order places it. When the order names no place for it, render it on the start page (`app/page.tsx`) as its own section. Use the dossier's own component file as shipped: do not rewrite it, add props or variants to it, or write your own version of the function; when you leave the file out, the pipeline installs it unchanged. Do not leave the component unused.",
+    "",
+    "A chosen function shown empty is not delivered: an empty list, or a «nothing published yet» state in its place, fails the order. When the customer gave no content of their own for it, fill it with neutral example content that says it is an example, and invent no facts (no client names, prices, dates or claims).",
     "",
     ...rows,
     "",
   ];
 }
+
+/**
+ * What a confirmed function must show when the customer gave nothing of their
+ * own (pilot 2, 2026-12-14: the gallery shipped with `items = []` because the
+ * customer had no images and asked for no invented facts). The component's
+ * props are named here because the prompt never carries the rewritable file.
+ * Images come from the site's own image route (`/placeholder.svg?…`, resolved
+ * by the server to a stock photo or the neutral `/api/placeholder` graphic).
+ */
+const CONFIRMED_FUNCTION_CONTENT: Readonly<Record<string, string>> = {
+  "gallery-lightbox":
+    "Props: `items: GalleryImage[]` (`{ src, alt, caption? }`, type `GalleryImage` from the same import), optional `title` and `className`. "
+    + "Pass at least 6 items. When the customer gave no images, use example images from the site's own image route: "
+    + "`src: \"/placeholder.svg?width=1200&height=900&text=<specific English subject>\"`, an `alt` that says what the picture shows, "
+    + "the caption «Exempelbild», and one visible line by the gallery: «Exempelbilder – byt till era egna».",
+};
 
 function shouldUseFullInstructions(
   sel: DossierSelectionResult["selected"][number],

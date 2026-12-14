@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import {
   getAllDossiers,
@@ -925,7 +927,28 @@ describe("renderDossierBlocks — confirmed functions to mount", () => {
     expect(text).toContain(HEADING);
     expect(text).toContain("- **Bildgalleri med lightbox** (`gallery-lightbox`): import and render `GalleryLightbox` from `@/components/gallery-lightbox`.");
     expect(text).toContain("When the order names no place for it, render it on the start page (`app/page.tsx`)");
-    expect(text).toContain("Do not write your own version of the function instead");
+    expect(text).toContain("Render it once, where the build order places it.");
+    expect(text).toContain("Use the dossier's own component file as shipped: do not rewrite it, add props or variants to it, or write your own version of the function");
+  });
+
+  // Pilot 2 (2026-12-14): no customer images and «hitta inte på» gave `const studioWorks = []` and a rewritten component.
+  it("forbids an empty chosen function and gives the gallery example images from the site's own image route", () => {
+    const text = renderDossierBlocks(selection("gallery-lightbox", "motion-reveal"), {
+      generationMode: "init", confirmedDossierIds: ["gallery-lightbox", "motion-reveal"],
+    }).join("\n");
+    expect(text).toContain("A chosen function shown empty is not delivered: an empty list, or a «nothing published yet» state in its place, fails the order.");
+    expect(text).toContain("invent no facts (no client names, prices, dates or claims)");
+    const gallery = text.split("\n").find((line) => line.includes("(`gallery-lightbox`): import and render"))!;
+    expect(gallery).toContain("`items: GalleryImage[]` (`{ src, alt, caption? }`");
+    expect(gallery).toContain("Pass at least 6 items.");
+    expect(gallery).toContain("`src: \"/placeholder.svg?width=1200&height=900&text=<specific English subject>\"`");
+    expect(gallery).toContain("«Exempelbilder – byt till era egna»");
+    // The props named in the line are the shipped file's own.
+    const shipped = readFileSync(join(process.cwd(), "data/dossiers/soft/gallery-lightbox/components/gallery-lightbox.tsx"), "utf8");
+    expect(shipped).toContain("export interface GalleryImage {\n  src: string;\n  alt: string;\n  caption?: string;\n}");
+    expect(shipped).toMatch(/interface GalleryLightboxProps \{\n {2}items: GalleryImage\[\];\n {2}title\?: string;\n {2}className\?: string;\n\}/);
+    // A function without a content rule keeps its plain line.
+    expect(text).toContain("from `@/components/motion-primitives`.\n");
   });
 
   it("gives a brief or model pick no line, only the customer's own choice", () => {

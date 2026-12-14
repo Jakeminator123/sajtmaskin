@@ -53,6 +53,7 @@ import {
   normalizeInitDossierExclusions,
   type InitBuildChoices,
 } from "@/lib/builder/init-build-choices";
+import { CAPABILITY_VOCABULARY } from "@/lib/builder/follow-up-capability-vocabulary";
 import type { DossierEntry } from "@/lib/gen/dossiers/types";
 import type { SuggestedPage } from "@/lib/gen/route-plan/route-plan-types";
 import type { FrozenPreparation, PreparationBasisV1 } from "./types";
@@ -82,17 +83,28 @@ export function sketchDossierResolver(
 }
 
 /** A dossier by id, or null when the catalogue does not know it. */
-export type SketchDossierLookup = (dossierId: string) => { id: string; hard: boolean; label: string } | null;
+export type SketchDossierLookup = (dossierId: string) => { id: string; hard: boolean; label: string; capability?: string } | null;
 
 /** A lookup over the dossier catalogue by id (the confirmed functions outside the sketch). */
 export function sketchDossierLookup(
-  entries: readonly Pick<DossierEntry, "id" | "class" | "label">[],
+  entries: readonly Pick<DossierEntry, "id" | "class" | "label" | "capability">[],
 ): SketchDossierLookup {
   const byId = new Map(entries.map((entry) => [entry.id, entry]));
   return (dossierId) => {
     const entry = byId.get(dossierId);
-    return entry ? { id: entry.id, hard: entry.class === "hard", label: entry.label } : null;
+    return entry ? { id: entry.id, hard: entry.class === "hard", label: entry.label, capability: entry.capability } : null;
   };
+}
+
+/**
+ * A part's title names this capability in the catalogue's own words
+ * (`CAPABILITY_VOCABULARY`, vetoes included). Used only to place a function
+ * the customer already clicked; a part's words never add a function.
+ */
+function titleNamesCapability(title: string, capability: string): boolean {
+  const entry = CAPABILITY_VOCABULARY.find((candidate) => candidate.capability === capability);
+  if (!entry || entry.requiresOrderEvidence) return false;
+  return entry.patterns.some((pattern) => pattern.test(title)) && !(entry.vetoes ?? []).some((veto) => veto.test(title));
 }
 
 /**
@@ -424,12 +436,29 @@ export function planSketchBuild(frozen: SketchPlanInput, deps: SketchPlanDeps): 
     ...[...status.values()].flatMap((own) => ("id" in own ? [own.id] : [])),
     ...sketch.parts.flatMap((part) => part.effects.flatMap((effect) => SKETCH_EFFECTS[effect.id].dossierId ?? [])),
   ]);
-  const outsideSketch = unique(basisChoices.dossierIds ?? [])
+  const unplaced = unique(basisChoices.dossierIds ?? [])
     .filter((id) => !excluded.has(id) && !placedInSketch.has(id))
     .flatMap((id) => {
       const dossier = deps.dossierById?.(id);
       return dossier && !dossier.hard ? [dossier] : [];
     });
+  // Pilot 2 (2026-12-14): a clicked gallery and a sketch section titled «Bildgalleri» gave
+  // two mounts, one per instruction. A built section whose title names the clicked function
+  // is that function's place: the component goes there, once, and the part is its evidence.
+  const functionPartOf = new Map<string, SketchPart>();
+  for (const dossier of unplaced) {
+    const part = sketch.parts.find((candidate) =>
+      (candidate.kind === "section" || candidate.kind === "component") && !deferred(candidate)
+      && ![...functionPartOf.values()].includes(candidate)
+      && Boolean(dossier.capability && titleNamesCapability(candidate.title, dossier.capability)));
+    if (part) functionPartOf.set(dossier.id, part);
+  }
+  // K1 on #2284: a function with no place in the sketch gets its own expected part on the
+  // start page, so the rendered check has something of its own to look for.
+  let nextPart = Math.max(sketch.nextPartNumber ?? 0, ...sketch.parts.map((part) => Number(/^p(\d+)$/.exec(part.id)?.[1] ?? 0) + 1));
+  const outsideSketch = unplaced
+    .filter((dossier) => !functionPartOf.has(dossier.id))
+    .map((dossier) => ({ ...dossier, partId: `p${nextPart++}` }));
   if (dossierIds.length > MAX_INIT_DOSSIER_IDS) {
     report.push({
       key: "functions", outcome: "rejected", ids: dossierIds.slice(MAX_INIT_DOSSIER_IDS),
@@ -508,10 +537,17 @@ export function planSketchBuild(frozen: SketchPlanInput, deps: SketchPlanDeps): 
       + "and leave none of its parts out.",
     "",
     sketchOrderText(directive),
+    ...(functionPartOf.size
+      ? ["", "CONFIRMED FUNCTIONS IN A SKETCH PART: the customer chose these before the sketch, and the part named here is "
+        + "that function. Render the function's own component (Confirmed Functions To Mount) inside that part, once, and "
+        + "nowhere else; add no separate section for it: "
+        + `${[...functionPartOf].map(([id, part]) => `${unplaced.find((dossier) => dossier.id === id)!.label} (${id}) in ${part.id} «${quoted(part.title)}»`).join(", ")}.`]
+      : []),
     ...(outsideSketch.length
       ? ["", "CONFIRMED FUNCTIONS OUTSIDE THE SKETCH: the customer chose these before the sketch and they have no part in it. "
         + "Build each one on the start page (/) as its own section after the sketch's sections, with the function's own "
-        + `component (Confirmed Functions To Mount): ${outsideSketch.map((dossier) => `${dossier.label} (${dossier.id})`).join(", ")}.`]
+        + `component (Confirmed Functions To Mount), once, and put ${PART_ATTRIBUTE}="<part>" on that section's root element: `
+        + `${outsideSketch.map((dossier) => `${dossier.label} (${dossier.id}) as part ${dossier.partId}`).join(", ")}.`]
       : []),
     ...(deselectedEffects.length
       ? ["", `DESELECTED BLOCKS: the customer deselected ${unique(deselectedEffects.map((item) => item.dossierId)).join(", ")}. `
@@ -530,7 +566,8 @@ export function planSketchBuild(frozen: SketchPlanInput, deps: SketchPlanDeps): 
   }
 
   // The receipt's expectations: every part, with where it must be used.
-  const parts: ExpectedSketchPart[] = sketch.parts.map((part) => {
+  const functionIn = new Map([...functionPartOf].map(([id, part]) => [part.id, id]));
+  const sketchParts: ExpectedSketchPart[] = sketch.parts.map((part) => {
     const own = statusOf(part);
     const deferredBecause: SketchPartDeferral | null = own === "connection" ? "connection"
       : own === "unknown" ? "unknown-function"
@@ -548,9 +585,24 @@ export function planSketchBuild(frozen: SketchPlanInput, deps: SketchPlanDeps): 
       deferredBecause,
       mount: mountOf(part),
       capabilityId: part.capabilityId,
-      dossierId: !deferredBecause && dossier?.kind === "dossier" ? dossier.id : null,
+      dossierId: !deferredBecause && dossier?.kind === "dossier" ? dossier.id : functionIn.get(part.id) ?? null,
     };
   });
+  const parts: ExpectedSketchPart[] = [
+    ...sketchParts,
+    ...outsideSketch.map((dossier): ExpectedSketchPart => ({
+      id: dossier.partId,
+      kind: "section",
+      title: dossier.label,
+      route: "/",
+      item: null,
+      outcomeIfAbsent: "missing",
+      deferredBecause: null,
+      mount: { route: "/", sectionId: dossier.partId, shown: "inline" },
+      capabilityId: dossier.capability ?? null,
+      dossierId: dossier.id,
+    })),
+  ];
   const effects: ExpectedSketchEffect[] = sketch.parts.flatMap((part) => {
     const later = deferred(part);
     return sortEffects(part.effects).map((effect) => {

@@ -16,21 +16,24 @@ Do not use it for:
 
 # How to integrate
 
-Import the component and pass an `items` array of images. Each item has `src`, `alt`, and an optional `caption`.
+Render `GalleryLightbox` once, from the shipped file, unchanged: do not rewrite it or add props. Pass `items` (`GalleryImage`: `src`, `alt`, optional `caption`); `title` and `className` are optional. Never an empty list: without the customer's own images, use example images from the site's image route (`/placeholder.svg?width=1200&height=900&text=<English subject>`), caption «Exempelbild», and a visible line «Exempelbilder – byt till era egna».
 
 ```tsx
-import { GalleryLightbox } from "@/components/gallery-lightbox";
+import { GalleryLightbox, type GalleryImage } from "@/components/gallery-lightbox";
+
+// Example images: the customer has not supplied photos yet. No invented names, prices or claims.
+const items: GalleryImage[] = [
+  { src: "/placeholder.svg?width=1200&height=900&text=photo%20studio%20portrait%20session", alt: "Porträttfotografering i studio", caption: "Exempelbild" },
+  { src: "/placeholder.svg?width=1200&height=900&text=product%20photo%20on%20white%20table", alt: "Produktbild på ett vitt bord", caption: "Exempelbild" },
+  { src: "/placeholder.svg?width=1200&height=900&text=natural%20light%20studio%20interior", alt: "Studio i dagsljus", caption: "Exempelbild" },
+];
 
 export default function Section() {
   return (
-    <GalleryLightbox
-      title="Selected work"
-      items={[
-        { src: "https://images.unsplash.com/photo-a", alt: "Brand identity for Acme", caption: "Acme — 2025" },
-        { src: "https://images.unsplash.com/photo-b", alt: "Packaging design" },
-        { src: "https://images.unsplash.com/photo-c", alt: "Web redesign" },
-      ]}
-    />
+    <section>
+      <GalleryLightbox title="Tidigare arbeten" items={items} />
+      <p>Exempelbilder – byt till era egna.</p>
+    </section>
   );
 }
 ```
@@ -38,6 +41,7 @@ export default function Section() {
 - Thumbnails render in a responsive grid (2 columns on mobile, up to 4 on desktop).
 - Clicking a thumbnail opens the lightbox; Escape closes it; arrow keys move between images.
 - Every image needs a meaningful `alt` — it is used as the thumbnail label and the dialog title.
+- The customer's own image URLs, when given, replace the example images one for one; then drop the example label.
 
 # UX rules
 
@@ -49,6 +53,8 @@ export default function Section() {
 
 # Avoid
 
+- Do not ship an empty `items` list or a «no images yet» state in its place: a chosen gallery without images is not delivered.
+- Do not mount the gallery twice on one page.
 - Do not use `next/image` inside this dossier — it would require the consuming project to allowlist each remote host in `next.config.ts`; the component uses a plain `<img>` on purpose.
 - Do not autoplay or auto-advance the lightbox.
 - Do not put non-image content (videos, embeds) through this component.
