@@ -280,6 +280,9 @@ const RETIRED_ID_LEDGER = Object.freeze([
   // fingeravtryck sa att ett losenordsbyte stanger aldre inloggningar.
   "SM-149",
   "SM-166",
+  // Samma dag: en publicering i taget per version, sa tva samtidiga
+  // publiceringar av samma version inte debiteras bada (betalfelen).
+  "SM-228",
 ]);
 
 /**
