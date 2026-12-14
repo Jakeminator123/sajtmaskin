@@ -26,6 +26,7 @@ import {
   summarizeTarget,
   warnIfProdLikeReadTarget,
 } from "./db-target-guard.mjs";
+import { connectionStringForPg, resolveSslConfig } from "./db-ssl.mjs";
 
 config({ path: ".env.local", quiet: true });
 // stderr-varningen syns inte i backoffice; målet följer därför med i JSON.
@@ -51,21 +52,11 @@ if (!cs) {
   process.exit(1);
 }
 
-const url = new URL(cs);
-url.searchParams.delete("sslmode");
-url.searchParams.delete("supa");
-
-function resolveSsl() {
-  const raw = process.env.DB_SSL_REJECT_UNAUTHORIZED?.trim().toLowerCase();
-  if (raw === "false" || allowInsecureSsl) {
-    return { rejectUnauthorized: false };
-  }
-  return { rejectUnauthorized: true };
-}
-
+// db-ssl.mjs äger tolkningen: `sslmode=disable` betyder ingen TLS (lokal
+// Postgres), annars verifierat TLS om det inte uttryckligen slås av.
 const client = new pg.Client({
-  connectionString: url.toString(),
-  ssl: resolveSsl(),
+  connectionString: connectionStringForPg(cs),
+  ssl: resolveSslConfig(cs, { allowInsecureSsl }),
 });
 
 // Every numerator that is divided by `total` (retry_rate, embedding_share)

@@ -2,14 +2,14 @@ import { NextRequest, NextResponse } from "next/server";
 import {
   createProject,
   getAllProjectsForOwner,
-  getProjectData,
+  getProjectDemoUrls,
 } from "@/lib/db/services/projects";
 import type { Project } from "@/lib/db/services/shared";
-import { getCache, setCache, deleteCache } from "@/lib/data/redis";
 import { canCreateProject } from "@/lib/projects/project-cleanup";
 import {
   invalidateProjectListCache,
-  projectListCacheKey,
+  readProjectListCache,
+  writeProjectListCache,
 } from "@/lib/projects/project-list-cache";
 import { isPaidProjectTier, projectLimitResponseBody } from "@/lib/projects/project-limit";
 import { getCurrentUser } from "@/lib/auth/auth";
@@ -26,15 +26,19 @@ export async function GET(request: NextRequest) {
   try {
     const user = await getCurrentUser(request);
     const sessionId = getSessionIdFromRequest(request);
-    const cacheKey = projectListCacheKey(user?.id ?? null, sessionId);
+    const userId = user?.id ?? null;
 
-    // Try Redis cache first (short TTL for freshness)
-    const cached = await getCache<{ projects: Array<Project & { demo_url?: string | null }> }>(cacheKey);
-    if (cached) {
+    // Versionen läses före databasen, så en ändring under läsningen inte
+    // skrivs över av den gamla listan.
+    const cached = await readProjectListCache<Array<Project & { demo_url?: string | null }>>(
+      userId,
+      sessionId,
+    );
+    if (cached.hit) {
       console.info("[API/projects] Redis cache hit");
       return NextResponse.json({
         success: true,
-        projects: cached.projects,
+        projects: cached.value,
         cached: true,
       });
     }
@@ -44,18 +48,15 @@ export async function GET(request: NextRequest) {
       sessionId,
     });
 
-    // Include lightweight preview reference for project cards.
-    const projectDataRows = await Promise.all(projects.map((project) => getProjectData(project.id)));
-    const projectsWithPreview = projects.map((project, index) => ({
+    // Korten behöver bara förhandsadressen: en fråga för hela listan.
+    const demoUrls = await getProjectDemoUrls(projects.map((project) => project.id));
+    const projectsWithPreview = projects.map((project) => ({
       ...project,
-      demo_url: projectDataRows[index]?.demo_url ?? null,
+      demo_url: demoUrls.get(project.id) ?? null,
     }));
 
-    // Cache best-effort (120s TTL)
-    await Promise.all([
-      setCache(cacheKey, { projects: projectsWithPreview }, 120),
-      ...(user?.id && sessionId ? [deleteCache(`projects:list:session:${sessionId}`)] : []),
-    ]);
+    // Under versionen som lästes före databasen (120 s).
+    await writeProjectListCache(userId, sessionId, cached.stamp, projectsWithPreview);
 
     return NextResponse.json({ success: true, projects: projectsWithPreview, cached: false });
   } catch (error: unknown) {

@@ -136,8 +136,10 @@ export async function GET(request: NextRequest, { params }: RouteParams) {
       headers: {
         "Content-Type": contentType,
         "X-Content-Type-Options": "nosniff",
-        // Aggressive caching since filenames are unique (timestamp + random)
-        "Cache-Control": "public, max-age=31536000, immutable",
+        // Namnen är unika (tid + slump), så innehållet byts aldrig, men filen
+        // kan raderas. Ingen immutable på ett år (F-29): en timme räcker för
+        // förhandsvisningen, och en raderad fil slutar visas inom den.
+        "Cache-Control": "public, max-age=3600",
         // Allow cross-origin access (needed for live preview).
         "Access-Control-Allow-Origin": "*",
       },

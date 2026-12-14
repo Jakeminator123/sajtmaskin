@@ -6,7 +6,6 @@ const getProjectByIdForOwner = vi.hoisted(() => vi.fn());
 const getProjectData = vi.hoisted(() => vi.fn());
 const setProjectThumbnail = vi.hoisted(() => vi.fn());
 const updateProject = vi.hoisted(() => vi.fn());
-const deleteCache = vi.hoisted(() => vi.fn());
 const isDisallowedHost = vi.hoisted(() => vi.fn());
 const hostResolvesToPrivate = vi.hoisted(() => vi.fn());
 const withRateLimit = vi.hoisted(() => vi.fn());
@@ -23,7 +22,10 @@ vi.mock("@/lib/db/services/projects", () => ({
   updateProject,
   deleteProject: vi.fn(),
 }));
-vi.mock("@/lib/data/redis", () => ({ deleteCache, getCache: vi.fn(), setCache: vi.fn() }));
+vi.mock("@/lib/projects/project-cache", () => ({
+  readProjectDataCache: vi.fn(),
+  writeProjectDataCache: vi.fn(),
+}));
 vi.mock("@/lib/ssrf-guard", () => ({ isDisallowedHost, hostResolvesToPrivate }));
 vi.mock("@/lib/rate-limit", () => ({ withRateLimit }));
 vi.mock("@/lib/vercel/blob-service", () => ({ uploadBlob, deleteBlob }));
@@ -61,7 +63,6 @@ describe("POST /api/projects/[id]/thumbnail", () => {
     getProjectByIdForOwner.mockResolvedValue({ id: "proj_1", thumbnail_path: null });
     getProjectData.mockResolvedValue(null);
     setProjectThumbnail.mockResolvedValue({ previousThumbnailPath: null });
-    deleteCache.mockResolvedValue(undefined);
     isDisallowedHost.mockReturnValue(false);
     hostResolvesToPrivate.mockResolvedValue(false);
     withRateLimit.mockImplementation(

@@ -25,6 +25,7 @@ import {
   summarizeTarget,
   warnIfProdLikeReadTarget,
 } from "./db-target-guard.mjs";
+import { connectionStringForPg, resolveSslConfig } from "./db-ssl.mjs";
 import {
   CURRENT_VERSION_ERROR_LOG_PREDICATE_SQL,
   LATEST_PRODUCT_POSTCHECK_JOIN,
@@ -92,19 +93,12 @@ if (!cs) {
   process.exit(1);
 }
 
-const url = new URL(cs);
-url.searchParams.delete("sslmode");
-url.searchParams.delete("supa");
-
-function resolveSsl() {
-  const raw = process.env.DB_SSL_REJECT_UNAUTHORIZED?.trim().toLowerCase();
-  if (raw === "false" || allowInsecureSsl) {
-    return { rejectUnauthorized: false };
-  }
-  return { rejectUnauthorized: true };
-}
-
-const client = new pg.Client({ connectionString: url.toString(), ssl: resolveSsl() });
+// db-ssl.mjs äger tolkningen: `sslmode=disable` betyder ingen TLS (lokal
+// Postgres), annars verifierat TLS om det inte uttryckligen slås av.
+const client = new pg.Client({
+  connectionString: connectionStringForPg(cs),
+  ssl: resolveSslConfig(cs, { allowInsecureSsl }),
+});
 
 /**
  * Project verifier/autofix outcome fields from telemetry `meta` onto each row.

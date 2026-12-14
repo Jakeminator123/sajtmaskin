@@ -8,6 +8,10 @@ const selectRows = vi.fn(() => [] as unknown[]);
 const updatedRows = vi.fn(() => [] as unknown[]);
 const updateSetSpy = vi.fn();
 
+const invalidateProjectCaches = vi.hoisted(() => vi.fn(async () => undefined));
+vi.mock("@/lib/projects/project-cache", () => ({ invalidateProjectCaches }));
+vi.mock("@/lib/projects/project-list-cache", () => ({ invalidateProjectListCache: vi.fn() }));
+
 vi.mock("./shared", () => ({ assertDbConfigured: vi.fn() }));
 
 vi.mock("@/lib/db/schema", () => ({
@@ -70,7 +74,7 @@ describe("setProjectThumbnail rowcount guard (audit A#19)", () => {
 
   it("returns the previous path when the UPDATE matched a row", async () => {
     selectRows.mockReturnValue([{ thumbnail_path: "https://blob.example/old.jpg" }]);
-    updatedRows.mockReturnValue([{ id: "proj_1" }]);
+    updatedRows.mockReturnValue([{ user_id: "user_1", session_id: "sess_1" }]);
     const result = await setProjectThumbnail("proj_1", "https://blob.example/new.jpg", {
       userId: "user_1",
     });
@@ -78,6 +82,11 @@ describe("setProjectThumbnail rowcount guard (audit A#19)", () => {
     expect(updateSetSpy).toHaveBeenCalledWith(
       expect.objectContaining({ thumbnail_path: "https://blob.example/new.jpg" }),
     );
+    // F-14: tjänsten nollar projektets och ägarens cache, inte rutten.
+    expect(invalidateProjectCaches).toHaveBeenCalledWith("proj_1", {
+      userId: "user_1",
+      sessionId: "sess_1",
+    });
   });
 
   it("returns null when the row vanished between SELECT and UPDATE (no false-green)", async () => {
@@ -87,5 +96,6 @@ describe("setProjectThumbnail rowcount guard (audit A#19)", () => {
       userId: "user_1",
     });
     expect(result).toBeNull();
+    expect(invalidateProjectCaches).not.toHaveBeenCalled();
   });
 });
