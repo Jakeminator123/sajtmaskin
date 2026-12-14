@@ -30,12 +30,27 @@ const INSERT_WHILE_OWNED =
   `from "app_projects" where ("app_projects"."id" = $5 and "app_projects"."user_id" = $6) for share ` +
   `on conflict ("id") do nothing returning "id"`;
 
+/** `otherLiveOrder` as rendered: another live receipt on the confirmation. */
+const LIVE_ORDER = String.raw`\("receipt"\."source" = \$(\d+) and "receipt"\."user_id" = \$(\d+) and "receipt"\."project_id" = \$(\d+) and "receipt"\."payload"->'preparation'->>'id' = \$(\d+) and "receipt"\."id" <> \$(\d+) and coalesce\("receipt"\."payload"->>'failed', ''\) <> 'true' and \(coalesce\("receipt"\."payload"->>'stopRequested', ''\) <> 'true' or "receipt"\."payload"->>'versionId' is not null\)\)`;
+// A single-table select names the column without the alias.
+const SELECT_LIVE_ORDER = new RegExp(String.raw`^select "payload" from ${ROW} "receipt" where ${LIVE_ORDER} limit \$(\d+)$`);
+
 export function createPreparationFakeDb() {
   const rows = new Map<string, FakeHandoffRow>();
   const projectOwners = new Map<string, string>();
   const statements: Statement[] = [];
 
   const param = (params: unknown[], index: string) => params[Number(index) - 1];
+
+  /** The receipts `LIVE_ORDER` matches, with its capture groups 1–5. */
+  const liveOrders = (m: RegExpExecArray, params: unknown[]) => [...rows.values()].filter((receipt) => {
+    const payload = receipt.payload ?? {};
+    const preparation = payload.preparation as { id?: unknown } | undefined;
+    return receipt.source === param(params, m[1]!) && receipt.user_id === param(params, m[2]!) &&
+      receipt.project_id === param(params, m[3]!) && preparation?.id === param(params, m[4]!) &&
+      receipt.id !== param(params, m[5]!) && String(payload.failed) !== "true" &&
+      (String(payload.stopRequested) !== "true" || (payload.versionId ?? null) !== null);
+  });
 
   /** Every predicate the service writes, as a regex over the rendered WHERE and its check. */
   function evaluateWhere(where: string, params: unknown[], row: FakeHandoffRow): boolean {
@@ -53,16 +68,8 @@ export function createPreparationFakeDb() {
     const startedBy = () => (confirmed()?.startedBy as string | null | undefined) ?? null;
     // The claim's live-order subquery first: it reads other rows, the receipts.
     take(
-      new RegExp(
-        String.raw`not exists \(select 1 from ${ROW} "receipt" where \("receipt"\."source" = \$(\d+) and "receipt"\."user_id" = \$(\d+) and "receipt"\."project_id" = \$(\d+) and "receipt"\."payload"->'preparation'->>'id' = \$(\d+) and "receipt"\."id" <> \$(\d+) and coalesce\("receipt"\."payload"->>'failed', ''\) <> 'true' and coalesce\("receipt"\."payload"->>'stopRequested', ''\) <> 'true'\)\)`,
-      ),
-      (m) => ![...rows.values()].some((receipt) => {
-        const payload = receipt.payload ?? {};
-        const preparation = payload.preparation as { id?: unknown } | undefined;
-        return receipt.source === param(params, m[1]) && receipt.user_id === param(params, m[2]) &&
-          receipt.project_id === param(params, m[3]) && preparation?.id === param(params, m[4]) &&
-          receipt.id !== param(params, m[5]) && String(payload.failed) !== "true" && String(payload.stopRequested) !== "true";
-      }),
+      new RegExp(String.raw`not exists \(select 1 from ${ROW} "receipt" where ${LIVE_ORDER}\)`),
+      (m) => liveOrders(m, params).length === 0,
     );
     // The holder clause before the bare `coalesce`, which it contains.
     take(
@@ -111,6 +118,11 @@ export function createPreparationFakeDb() {
 
   const db = drizzle(async (text: string, params: unknown[]) => {
     statements.push({ text, params });
+    const liveOrderSelect = SELECT_LIVE_ORDER.exec(text);
+    if (liveOrderSelect) {
+      const [found] = liveOrders(liveOrderSelect, params);
+      return { rows: found ? [[clone(found.payload)]] : [] };
+    }
     if (text.startsWith(`select ${ROW}."payload" from ${ROW} inner join "app_projects"`)) {
       const where = /where (.*) limit \$\d+$/.exec(text)![1]!;
       const ownerMatch = new RegExp(String.raw` and "app_projects"\."user_id" = \$(\d+)\)$`).exec(where)!;

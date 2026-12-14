@@ -130,31 +130,56 @@ async function insertWhileOwned(
 }
 
 /**
- * No other order builds, or built, from this confirmation. A live order is a
- * build receipt of the account and project whose
+ * Another order that builds, or built, from this confirmation. A live order is
+ * a build receipt of the account and project whose
  * `payload->'preparation'->>'id'` names the confirmation (`acceptBuildRequest`
- * writes it, PR C), and that neither failed nor was stopped by the customer.
- * A tombstone (a stop before admission) is failed and names nothing. The
+ * writes it), that did not fail, and that the customer did not stop before it
+ * saved a version: a stopped build that still finished (`versionId` set) built
+ * the revision and was charged, so it locks like any completed one. A
+ * tombstone (a stop before admission) is failed and names nothing. The
  * caller's own order is not another one: its receipt replays. Scoped by the
  * receipt's columns, not by an id computed from a holder, so an account move
  * takes the lock along.
  */
-function noOtherLiveOrder(owner: PreparationOwner, confirmationId: string, key: string): SQL {
+function otherLiveOrder(owner: PreparationOwner, confirmationId: string, key: string) {
   const receipt = alias(promptHandoffs, "receipt");
-  return notExists(
-    db
-      .select({ one: sql`1` })
-      .from(receipt)
-      .where(and(
-        eq(receipt.source, BUILD_REQUEST_SOURCE),
-        eq(receipt.user_id, owner.userId),
-        eq(receipt.project_id, owner.projectId),
-        sql`${receipt.payload}->'preparation'->>'id' = ${confirmationId}`,
-        ne(receipt.id, buildReceiptId(owner, key)),
-        sql`coalesce(${receipt.payload}->>'failed', '') <> 'true'`,
-        sql`coalesce(${receipt.payload}->>'stopRequested', '') <> 'true'`,
-      )),
-  );
+  const where = and(
+    eq(receipt.source, BUILD_REQUEST_SOURCE),
+    eq(receipt.user_id, owner.userId),
+    eq(receipt.project_id, owner.projectId),
+    sql`${receipt.payload}->'preparation'->>'id' = ${confirmationId}`,
+    ne(receipt.id, buildReceiptId(owner, key)),
+    sql`coalesce(${receipt.payload}->>'failed', '') <> 'true'`,
+    sql`(coalesce(${receipt.payload}->>'stopRequested', '') <> 'true' or ${receipt.payload}->>'versionId' is not null)`,
+  )!;
+  return { receipt, where };
+}
+
+function noOtherLiveOrder(owner: PreparationOwner, confirmationId: string, key: string): SQL {
+  const { receipt, where } = otherLiveOrder(owner, confirmationId, key);
+  return notExists(db.select({ one: sql`1` }).from(receipt).where(where));
+}
+
+/**
+ * The check after admission (PR C). The claim and `acceptBuildRequest` are two
+ * statements, so two keys can both pass the claim before either receipt
+ * exists. Each order, once its own receipt is written, looks for another live
+ * order on the confirmation; the start that finds one marks its own receipt
+ * failed and builds nothing. Of two such orders at most one finds none: each
+ * looks only after its own receipt is committed. Returns the other order's
+ * client key, `null` when its receipt has none.
+ */
+export async function findOtherLivePreparationOrder(
+  owner: PreparationOwner,
+  confirmationId: string,
+  buildRequestKey: string,
+): Promise<{ requestKey: string | null } | null> {
+  assertDbConfigured();
+  const { receipt, where } = otherLiveOrder(owner, confirmationId, buildRequestKey);
+  const [row] = await db.select({ payload: receipt.payload }).from(receipt).where(where).limit(1);
+  if (!row) return null;
+  const requestKey = (row.payload as Record<string, unknown> | null)?.requestKey;
+  return { requestKey: typeof requestKey === "string" ? requestKey : null };
 }
 
 function parseStored<T>(schema: z.ZodType<T>, value: unknown, what: string): T {
@@ -322,11 +347,11 @@ export type ClaimPreparationStartResult =
  * Takes the latest confirmed revision for one build order (the client's
  * `x-build-request-id`). The same key again is the same order. Any key is
  * refused while another order is live on this confirmation: an accepted
- * build receipt that names it in `payload->'preparation'->>'id'` and is
- * neither failed nor stopped (`noOtherLiveOrder`), whichever key holds the
- * claim. A holder whose start never became a live order (it failed before or
- * after `acceptBuildRequest`, was stopped, or never got that far) is taken
- * over. The conditional UPDATE is the arbiter between parallel claims. A
+ * build receipt that names it in `payload->'preparation'->>'id'`, did not
+ * fail, and was not stopped before it saved a version (`otherLiveOrder`),
+ * whichever key holds the claim. A holder whose start never became a live
+ * order (it failed before or after `acceptBuildRequest`, was stopped without a
+ * version, or never got that far) is taken over. The conditional UPDATE is the arbiter between parallel claims. A
  * facts read that fails throws: the start must not read it as «no facts».
  */
 export async function claimPreparationStart(

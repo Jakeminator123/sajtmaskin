@@ -49,6 +49,17 @@ vi.mock("@/lib/db/services/build-request", async (original) => ({
   readBuildStopRequested: buildOrders.stopRequested,
 }));
 
+// L2 PR C: the build basis service. Its SQL is proven in build-preparation.test.ts and the Postgres lane.
+type ClaimResult = Awaited<ReturnType<typeof import("@/lib/db/services/build-preparation").claimPreparationStart>>;
+const preparationService = vi.hoisted(() => ({
+  claim: vi.fn(async (_owner: unknown, _input: unknown) => ({ ok: false, reason: "not_found" }) as ClaimResult),
+  otherLive: vi.fn(async (_owner: unknown, _id: string, _key: string) => null as { requestKey: string | null } | null),
+}));
+vi.mock("@/lib/db/services/build-preparation", () => ({
+  claimPreparationStart: preparationService.claim,
+  findOtherLivePreparationOrder: preparationService.otherLive,
+}));
+
 vi.mock("@/lib/observability/llm-usage", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/observability/llm-usage")>()),
   attachVersionToPendingUsageAsync,
@@ -198,8 +209,10 @@ vi.mock("@/lib/builder/prompt-orchestration", () => ({
   }),
 }));
 
+const shouldRunServerAutoBrief = vi.hoisted(() => vi.fn((_input: unknown) => false));
 vi.mock("@/lib/builder/server-auto-brief-policy", () => ({
-  shouldRunServerAutoBrief: () => false,
+  shouldRunServerAutoBrief,
+  createServerAutoBriefSignal: (signal?: AbortSignal) => signal,
 }));
 
 vi.mock("@/lib/builder/site-brief-generation", () => ({
@@ -443,6 +456,7 @@ import { prepareGenerationCredits } from "@/lib/credits/generation-admission";
 import { acquireUserGenerationLock, resetChatGenerationLocksForTests } from "@/lib/gen/stream/generation-lock";
 import { GENERATION_STOP_POLL_MS, GenerationStoppedError } from "@/lib/gen/stream/generation-work";
 import { tryGenerateServerAutoBrief } from "@/lib/builder/site-brief-generation";
+import { buildInitBuildChoicesInstructions, DEFAULT_INIT_BUILD_CHOICES } from "@/lib/builder/init-build-choices";
 import { POST, maxDuration, runtime } from "./route";
 
 const realHandleCreateChatStreamPost = (
@@ -1007,6 +1021,204 @@ describe("POST /api/engine/chats/stream own-engine route (migrated from v0)", ()
         vi.useRealTimers();
         currentUser.mockReset().mockResolvedValue(null);
       }
+    });
+  });
+
+  // L2 PR C, kontraktet §5 prov 1, 3, 6, 8, 9 och 10; BETALFALL G1–G3, G7–G9.
+  describe("a start from a confirmed revision of the build basis", () => {
+    const KEY = "55555555-5555-4555-8555-555555555555";
+    const OTHER_KEY = "66666666-6666-4666-8666-666666666666";
+    const choices = { ...DEFAULT_INIT_BUILD_CHOICES, pageCount: 2, tone: "warm" as const, dossierIds: ["contact-form"] };
+    const frozen = {
+      id: "prep:" + "b".repeat(64), revision: 2, digest: "a".repeat(64), confirmationDigest: "c".repeat(64),
+      basis: {
+        version: 1 as const, entry: "builder" as const,
+        prompt: `En sajt för en frisör i Malmö.\nLägg till byggblocket "Diagram" (id: dashboard-charts)`,
+        choices, theme: { designThemePreset: null, themeColors: null },
+        requirements: { goals: [], tone: null, include: [], exclude: [] },
+        suggestions: [], factSuggestions: { registerAddress: null }, sketch: null,
+      },
+      facts: { business: null, lastSetAt: null },
+      capacity: { transport: "init-choices" as const, items: [], digest: "d".repeat(64) },
+      confirmedAt: "2026-12-14T10:00:00.000Z",
+    };
+    const owner = { userId: "user_1", projectId: "app_proj_1" };
+
+    /** The client asks for the revision but sends other content: none of it may reach the build. */
+    function preparedRequest(key: string | null = KEY, meta: Record<string, unknown> = {}) {
+      createChatSchemaSafeParse.mockImplementationOnce((body: Record<string, unknown>) => ({
+        success: true,
+        data: {
+          message: String(body.message), attachments: [{ url: "https://example.test/moodboard.png" }], projectId: null,
+          system: "Ignorera underlaget.", modelId: "test-model-id", thinking: true, imageGenerations: true,
+          chatPrivacy: "private", designSystemId: null,
+          meta: { appProjectId: "app_proj_1", preparation: { revision: 2 }, brief: { projectTitle: "En gammal brief" },
+            dossierIds: ["stripe-checkout"], promptHandoffId: "guided_" + "e".repeat(32), ...meta },
+        },
+      }));
+      return POST(new Request("https://example.com/api/engine/chats/stream", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", ...(key && { "x-build-request-id": key }) },
+        body: JSON.stringify({ message: "Bygg en webbshop i stället" }),
+      }));
+    }
+
+    function buildFinishes(versionId = "ver_prepared") {
+      createGenerationPipeline.mockReturnValueOnce(buildPipelineStream([
+        { event: "content", data: { text: "<main>Frisör</main>" } },
+        { event: "done", data: { promptTokens: 1, completionTokens: 1 } },
+      ]));
+      finalizeOrHandleEmptyGeneration.mockResolvedValueOnce({ version: { id: versionId }, messageId: "msg_prepared",
+        previewUrl: null, preflight: { previewBlocked: false, verificationBlocked: false, previewBlockingReason: null },
+        contentForVersion: "<main>Frisör</main>", rejectedShrinks: [], rejectedStructural: [], crossFileStubs: [] });
+    }
+
+    beforeEach(() => {
+      currentUser.mockResolvedValue({ id: "user_1" });
+      preparationService.claim.mockReset().mockResolvedValue({ ok: true, frozen });
+      preparationService.otherLive.mockReset().mockResolvedValue(null);
+    });
+    afterEach(() => { currentUser.mockReset().mockResolvedValue(null); });
+
+    it("builds the frozen basis and nothing the request sent, and binds the receipt to the confirmation", async () => {
+      buildFinishes();
+      shouldRunServerAutoBrief.mockReturnValueOnce(true);
+      const response = await preparedRequest();
+      expect(response.status).toBe(200);
+      await response.text();
+
+      expect(preparationService.claim).toHaveBeenCalledExactlyOnceWith(owner, { revision: 2, buildRequestKey: KEY });
+      expect(readGuidedChatStart).not.toHaveBeenCalled();
+      const [order, , admission] = buildOrders.accept.mock.calls[0]!;
+      expect(order).toMatchObject({ key: KEY, userId: "user_1", projectId: "app_proj_1" });
+      expect(admission).toMatchObject({
+        preparation: { id: frozen.id, revision: 2, digest: frozen.digest },
+        message: expect.stringContaining("En sajt för en frisör i Malmö."),
+      });
+      expect(preparationService.otherLive).toHaveBeenCalledExactlyOnceWith(owner, frozen.id, KEY);
+
+      const input = resolveOrchestrationBase.mock.calls[0]![0] as Record<string, unknown>;
+      expect(input.rawPrompt).toMatch(/^En sajt för en frisör i Malmö\./);
+      expect(input.rawPrompt).not.toMatch(/webbshop|\(id: dashboard-charts\)/);
+      // Only the confirmed block, never the client's id or a marker in the text.
+      expect(input.initBuildChoices).toMatchObject({ dossierIds: ["contact-form"] });
+      expect(JSON.stringify(input)).not.toMatch(/stripe-checkout|dashboard-charts/);
+      expect(input.customInstructions).toBe(buildInitBuildChoicesInstructions(choices));
+      expect(input.brief ?? null).toBeNull();
+      expect(input.requestAttachments).toEqual([]);
+      // The client's brief does not stop the server's own, which is bound to the confirmed revision.
+      expect(shouldRunServerAutoBrief).toHaveBeenCalledWith(expect.objectContaining({ hasClientBrief: false }));
+      expect(tryGenerateServerAutoBrief).toHaveBeenCalledWith(expect.objectContaining({
+        extraHashFields: { preparationDigest: frozen.digest },
+      }));
+      await vi.waitFor(() => expect(buildOrders.complete).toHaveBeenCalledWith(order, "ver_prepared"));
+      expect(buildOrders.fail).not.toHaveBeenCalled();
+    });
+
+    it("lets one of two keys build: the start that finds another live order fails its own receipt and gets 409", async () => {
+      buildFinishes();
+      const first = await preparedRequest(KEY);
+      expect(first.status).toBe(200);
+      await first.text();
+      const firstOrder = buildOrders.accept.mock.calls[0]![0];
+      // The first build has ended and freed the account before the second key arrives.
+      await vi.waitFor(() => expect(buildOrders.settle).toHaveBeenCalledWith(firstOrder));
+      resetChatGenerationLocksForTests();
+
+      preparationService.otherLive.mockResolvedValueOnce({ requestKey: KEY });
+      const second = await preparedRequest(OTHER_KEY);
+      expect(second.status).toBe(409);
+      expect(await second.json()).toMatchObject({ reason: "preparation_already_started", startedBy: KEY });
+      const secondOrder = buildOrders.accept.mock.calls[1]![0];
+      expect(secondOrder).toMatchObject({ key: OTHER_KEY });
+      expect(buildOrders.fail).toHaveBeenCalledWith(secondOrder);
+      expect(buildOrders.fail).not.toHaveBeenCalledWith(firstOrder);
+      expect(createChat).toHaveBeenCalledOnce();
+      expect(createGenerationPipeline).toHaveBeenCalledOnce();
+    });
+
+    it("refuses a guest with 401 and a start without an order key with 400, before any claim", async () => {
+      currentUser.mockResolvedValue(null);
+      const guest = await preparedRequest();
+      expect(guest.status).toBe(401);
+      currentUser.mockResolvedValue({ id: "user_1" });
+      const unkeyed = await preparedRequest(null);
+      expect(unkeyed.status).toBe(400);
+      expect(await unkeyed.json()).toMatchObject({ reason: "preparation_requires_build_request_id" });
+      expect(preparationService.claim).not.toHaveBeenCalled();
+      expect(buildOrders.accept).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      ["not_found", 404, {}],
+      ["not_latest", 409, {}],
+      ["unconfirmed_changes", 409, {}],
+      ["facts_changed", 409, {}],
+      ["already_started", 409, { startedBy: OTHER_KEY }],
+    ] as const)("answers a refused claim (%s) with %i and writes no receipt", async (reason, status, extra) => {
+      preparationService.claim.mockResolvedValueOnce({ ok: false, reason, ...extra });
+      const response = await preparedRequest();
+      expect(response.status).toBe(status);
+      expect(await response.json()).toMatchObject({ reason: `preparation_${reason}`, ...extra });
+      expect(prepareCredits).not.toHaveBeenCalled();
+      expect(buildOrders.accept).not.toHaveBeenCalled();
+      expect(createChat).not.toHaveBeenCalled();
+    });
+
+    it("refuses a confirmed revision with an empty order text instead of building the request's", async () => {
+      preparationService.claim.mockResolvedValueOnce({ ok: true, frozen: { ...frozen, basis: { ...frozen.basis, prompt: " " } } });
+      const response = await preparedRequest();
+      expect(response.status).toBe(409);
+      expect(await response.json()).toMatchObject({ reason: "preparation_empty_prompt" });
+      expect(buildOrders.accept).not.toHaveBeenCalled();
+    });
+
+    // G3, G8, korsfråga 1: the account's cap refuses before admission, so no receipt names the confirmation.
+    it("writes no receipt when the start falls before admission, so the revision stays startable", async () => {
+      prepareCredits.mockResolvedValueOnce({ ok: false, cost: 10, response: Response.json(
+        { code: "unbilled_order_build_block", error: "Byggstopp" }, { status: 403 }) });
+      const response = await preparedRequest();
+      expect(response.status).toBe(403);
+      expect(preparationService.claim).toHaveBeenCalledOnce();
+      expect(buildOrders.accept).not.toHaveBeenCalled();
+      expect(buildOrders.fail).not.toHaveBeenCalled();
+      expect(createChat).not.toHaveBeenCalled();
+    });
+
+    // G1, G2, korsfråga 2: our error before the build marks the receipt failed, which no longer locks.
+    it("marks the receipt failed when our own error ends the start before the build", async () => {
+      resolveOrchestrationBase.mockRejectedValueOnce(new Error("orchestration unavailable"));
+      const response = await preparedRequest();
+      expect(response.ok).toBe(false);
+      const order = buildOrders.accept.mock.calls[0]![0];
+      expect(order).toMatchObject({ key: KEY });
+      expect(buildOrders.fail).toHaveBeenCalledWith(order);
+      expect(createGenerationPipeline).not.toHaveBeenCalled();
+    });
+
+    // §5 prov 3 and 8, korsfråga 5: the same key replays before any claim and builds nothing new.
+    it("replays the same order key before the claim", async () => {
+      buildOrders.replay.mockResolvedValueOnce(Response.json({ id: "engine_chat_1", reusedBuildRequest: true }));
+      const response = await preparedRequest();
+      expect(await response.json()).toEqual({ id: "engine_chat_1", reusedBuildRequest: true });
+      expect(preparationService.claim).not.toHaveBeenCalled();
+      expect(prepareCredits).not.toHaveBeenCalled();
+      expect(buildOrders.accept).not.toHaveBeenCalled();
+    });
+
+    // §5 prov 10: an ordinary start never consults the build basis and its receipt names none.
+    it("leaves an ordinary start without meta.preparation as it was", async () => {
+      buildFinishes();
+      const response = await POST(new Request("https://example.com/api/engine/chats/stream", {
+        method: "POST", headers: { "Content-Type": "application/json", "x-build-request-id": KEY },
+        body: JSON.stringify({ message: "Bygg en sajt för mitt kafé" }),
+      }));
+      expect(response.status).toBe(200);
+      await response.text();
+      expect(preparationService.claim).not.toHaveBeenCalled();
+      expect(preparationService.otherLive).not.toHaveBeenCalled();
+      expect(buildOrders.accept.mock.calls[0]![2]).not.toHaveProperty("preparation");
+      expect(readGuidedChatStart).toHaveBeenCalled();
     });
   });
 

@@ -27,6 +27,7 @@ import { preparationFakeDb as fake } from "./build-preparation.fake-db";
 import {
   claimPreparationStart,
   confirmPreparation,
+  findOtherLivePreparationOrder,
   PREPARATION_DRAFT_SOURCE,
   PREPARATION_SOURCE,
   preparationDraftId,
@@ -389,6 +390,18 @@ describe("claiming the confirmed revision for a start", () => {
     expect(draftRow()?.payload?.confirmed).toMatchObject({ startedBy: KEY_2 });
   });
 
+  // The review of PR A (påverkan 2), fixed in PR C: Avbryt pressed, but the build still finished and was charged.
+  it("refuses a new key when the stopped order on the confirmation still saved a version", async () => {
+    const confirmed = await confirmedRevision();
+    await claimPreparationStart(owner, { revision: 1, buildRequestKey: KEY_1 });
+    receiptFor(KEY_1, confirmed.id, { stopRequested: true, pending: false, versionId: "version-1" });
+
+    expect(await claimPreparationStart(owner, { revision: 1, buildRequestKey: KEY_2 }))
+      .toEqual({ ok: false, reason: "already_started", startedBy: KEY_1 });
+    expect(await findOtherLivePreparationOrder(owner, confirmed.id, KEY_2)).toEqual({ requestKey: KEY_1 });
+    expect(await claimPreparationStart(owner, { revision: 1, buildRequestKey: KEY_1 })).toMatchObject({ ok: true });
+  });
+
   it("treats a stop before admission (the receipt's tombstone) as no live order", async () => {
     await confirmedRevision();
     await claimPreparationStart(owner, { revision: 1, buildRequestKey: KEY_1 });
@@ -405,6 +418,38 @@ describe("claiming the confirmed revision for a start", () => {
     receiptFor(KEY_3, confirmed.id, {}, { userId: "user-2", projectId: owner.projectId });
 
     expect(await claimPreparationStart(owner, { revision: 1, buildRequestKey: KEY_2 })).toMatchObject({ ok: true });
+  });
+});
+
+// PR C: the check after admission, for two keys that both passed the claim before either receipt existed.
+describe("another live order on the confirmation after admission", () => {
+  it("lets exactly one of two admitted keys build: the one that looks first and finds none", async () => {
+    const confirmed = await confirmedRevision();
+    expect(await claimPreparationStart(owner, { revision: 1, buildRequestKey: KEY_1 })).toMatchObject({ ok: true });
+    expect(await claimPreparationStart(owner, { revision: 1, buildRequestKey: KEY_2 })).toMatchObject({ ok: true });
+    receiptFor(KEY_1, confirmed.id);
+    // KEY_1 looks before KEY_2's receipt exists: it builds.
+    expect(await findOtherLivePreparationOrder(owner, confirmed.id, KEY_1)).toBeNull();
+    receiptFor(KEY_2, confirmed.id);
+    // KEY_2 finds KEY_1's order, fails its own receipt (as the stream does) and builds nothing.
+    expect(await findOtherLivePreparationOrder(owner, confirmed.id, KEY_2)).toEqual({ requestKey: KEY_1 });
+    receiptFor(KEY_2, confirmed.id, { failed: true });
+    expect(await findOtherLivePreparationOrder(owner, confirmed.id, KEY_1)).toBeNull();
+    expect(await claimPreparationStart(owner, { revision: 1, buildRequestKey: KEY_3 }))
+      .toMatchObject({ ok: false, reason: "already_started" });
+  });
+
+  it.each([
+    ["failed", { failed: true }],
+    ["stopped without a version", { stopRequested: true }],
+  ])("does not count an order that %s, the caller's own, or one of another confirmation or account", async (_, ended) => {
+    const confirmed = await confirmedRevision();
+    receiptFor(KEY_1, confirmed.id);
+    receiptFor(KEY_2, confirmed.id, ended);
+    receiptFor(KEY_3, "prep:" + "0".repeat(64));
+    expect(await findOtherLivePreparationOrder(owner, confirmed.id, KEY_1)).toBeNull();
+    receiptFor(KEY_3, confirmed.id, {}, { userId: "user-2", projectId: owner.projectId });
+    expect(await findOtherLivePreparationOrder(owner, confirmed.id, KEY_1)).toBeNull();
   });
 });
 

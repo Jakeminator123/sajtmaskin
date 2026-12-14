@@ -99,6 +99,8 @@ import { appendHydratedTextAttachmentExcerpts } from "@/lib/gen/attachment-text-
 import { resolveOwnEngineMaxSteps } from "@/lib/own-engine/resolve-max-steps";
 import * as chatRepo from "@/lib/db/chat-repository-pg";
 import { createGuidedOrderChat, GuidedChatStartError, readGuidedChatStart } from "@/lib/db/services/guided-chat-start";
+import { claimPreparationStart, findOtherLivePreparationOrder, type PreparationOwner } from "@/lib/db/services/build-preparation";
+import { preparedCreateRequest, type PreparedCreateRequest } from "@/lib/builder/preparation/to-create-request";
 import { bindKostnadsfriCampaignInitialChat } from "@/lib/db/services/kostnadsfri-campaign";
 import { resolveBuildIntentForMethod } from "@/lib/builder/build-intent";
 import { buildOwnEngineGenerationStreamMeta } from "@/lib/own-engine/session/own-engine-build-session";
@@ -207,6 +209,56 @@ async function createChatAfterAcquiringInitLock(input: {
   }
 }
 
+type PreparedStart = PreparedCreateRequest & { owner: PreparationOwner; key: string };
+
+const PREPARATION_REFUSALS = {
+  not_latest: "Det finns en senare bekräftad version av byggunderlaget. Bygg från den.",
+  unconfirmed_changes: "Byggunderlaget har ändrats efter bekräftelsen. Bekräfta det igen innan bygget.",
+  facts_changed: "Företagsuppgifterna har ändrats sedan bekräftelsen. Bekräfta byggunderlaget igen.",
+  already_started: "Ett bygge från den här bekräftelsen pågår redan eller är klart.",
+  empty_prompt: "Byggunderlaget saknar beställningstext. Skriv vad som ska byggas och bekräfta igen.",
+} as const;
+
+const preparationRefusal = (status: number, reason: string, message: string, extra: Record<string, unknown> = {}) =>
+  NextResponse.json({ reason, message, ...extra }, { status });
+
+/**
+ * L2 PR C: a start from the project's latest confirmed revision. Runs after
+ * the receipt replay, so the same order key replays instead of claiming
+ * again. The claim names the order key; the request is then replaced by the
+ * frozen basis (`preparedCreateRequest`). A refusal writes no receipt, so it
+ * never locks the revision.
+ */
+async function claimPreparedStart(input: {
+  ownerUserId: string | null;
+  buildRequest: BuildRequest | null;
+  projectId: string;
+  revision: number;
+  client: Parameters<typeof preparedCreateRequest>[1];
+}): Promise<{ response: Response } | { start: PreparedStart }> {
+  if (!input.ownerUserId) {
+    return { response: preparationRefusal(401, "unauthorized", "Logga in för att bygga från byggunderlaget.") };
+  }
+  const key = input.buildRequest?.key;
+  if (!key) {
+    return { response: preparationRefusal(400, "preparation_requires_build_request_id", "Bygget saknar beställnings-id.") };
+  }
+  const owner: PreparationOwner = { userId: input.ownerUserId, projectId: input.projectId };
+  const claimed = await claimPreparationStart(owner, { revision: input.revision, buildRequestKey: key });
+  if (!claimed.ok) {
+    if (claimed.reason === "not_found") {
+      return { response: preparationRefusal(404, "preparation_not_found", "Det bekräftade byggunderlaget hittades inte.") };
+    }
+    return { response: preparationRefusal(409, `preparation_${claimed.reason}`, PREPARATION_REFUSALS[claimed.reason],
+      claimed.startedBy ? { startedBy: claimed.startedBy } : {}) };
+  }
+  const mapped = preparedCreateRequest(claimed.frozen, input.client, input.projectId);
+  if (!mapped.ok) {
+    return { response: preparationRefusal(409, `preparation_${mapped.reason}`, PREPARATION_REFUSALS[mapped.reason]) };
+  }
+  return { start: { ...mapped.request, owner, key } };
+}
+
 /** Shared create handler (SSE). Used by `POST` and by sync `POST /chats` JSON adapter. */
 export async function handleCreateChatStreamPost(req: Request): Promise<Response> {
   return withRateLimit(req, "chat:create", async () =>
@@ -278,10 +330,17 @@ export async function handleCreateChatStreamPost(req: Request): Promise<Response
         let buildRequest = ownerUser ? identifyBuildRequest(req, ownerUser.id, projectIdForChat, validationResult.data) : null;
         const replay = await replayBuildRequest(buildRequest);
         if (replay) return attachSessionCookie(replay);
-        let guidedOrder = await readGuidedChatStart(projectIdForChat, ownerUser?.id ?? null, submittedMeta.promptHandoffId);
+        // L2 PR C: only with `meta.preparation`. The frozen basis replaces the request; no guided order mixes in.
+        const preparedClaim = submittedMeta.preparation
+          ? await claimPreparedStart({ ownerUserId: ownerUser?.id ?? null, buildRequest, projectId: projectIdForChat,
+              revision: submittedMeta.preparation.revision, client: submittedOptions })
+          : null;
+        if (preparedClaim && "response" in preparedClaim) return attachSessionCookie(preparedClaim.response);
+        const prepared = preparedClaim?.start ?? null;
+        let guidedOrder = prepared ? null : await readGuidedChatStart(projectIdForChat, ownerUser?.id ?? null, submittedMeta.promptHandoffId);
         if (guidedOrder?.chatId && !guidedOrder.pendingMessage) return reopenGuidedChat(guidedOrder.chatId);
         const pendingMessage = guidedOrder?.pendingMessage;
-        let options = submittedOptions;
+        let options = prepared?.options ?? submittedOptions;
         if (pendingMessage && guidedOrder?.resumeOptions !== undefined) {
           const saved = guidedOrder.resumeOptions;
           if (!saved || typeof saved !== "object" || Array.isArray(saved)) throw new GuidedChatStartError(409);
@@ -289,7 +348,7 @@ export async function handleCreateChatStreamPost(req: Request): Promise<Response
           if (!restored.success) throw new GuidedChatStartError(409);
           options = restored.data;
         }
-        const message = pendingMessage ?? submittedMessage;
+        const message = pendingMessage ?? prepared?.message ?? submittedMessage;
         const studioOrder = splitStudioPageCopy(message);
         const proposedMessage = studioOrder?.customerPrompt ?? message;
         const { attachments, projectId, system, modelId = DEFAULT_MODEL_ID, thinking, imageGenerations,
@@ -465,9 +524,18 @@ export async function handleCreateChatStreamPost(req: Request): Promise<Response
         // Once paid preparation can start, a lost response must only reopen this order.
         const accepted = await acceptBuildRequest(buildRequest, undefined, {
           userLock: acquiredUserGenerationLock, message, newSite: true,
+          ...(prepared && { preparation: prepared.receipt }),
         });
         if (accepted) return attachSessionCookie(accepted);
         acceptedBuildRequest = buildRequest;
+        // The claim and the receipt are two statements: a start whose confirmation got another live order
+        // meanwhile fails its own receipt (the tail below would too) and builds nothing.
+        const otherOrder = prepared && await findOtherLivePreparationOrder(prepared.owner, prepared.receipt.id, prepared.key);
+        if (otherOrder) {
+          await failBuildRequest(buildRequest);
+          return attachSessionCookie(preparationRefusal(409, "preparation_already_started", PREPARATION_REFUSALS.already_started,
+            otherOrder.requestKey ? { startedBy: otherOrder.requestKey } : {}));
+        }
         // H24: the build runs on when the customer leaves; Avbryt reaches it through the receipt.
         if (buildRequest) watchGenerationStop(buildRequest.id, () => readBuildStopRequested(buildRequest));
         // `prepareGenerationCredits` holds account admission through the response.
@@ -583,6 +651,7 @@ export async function handleCreateChatStreamPost(req: Request): Promise<Response
             auditContext,
             ...(hasAttachedDocument ? { allowExpansion: false } : {}),
             ...(requestStarter && { requestStarter: true, starterVariantHints: buildChoicesText }),
+            ...(prepared && { extraHashFields: prepared.briefHashFields }),
           });
           if (generated) {
             serverAutoBrief = generated.brief;
@@ -1061,6 +1130,7 @@ export async function handleCreateChatStreamPost(req: Request): Promise<Response
             originalCustomerPrompt,
             customerIntent,
             ...interpretationShadow,
+            ...prepared?.orchestration,
             // Bug 07#1 (2026-04-22 audit): init tappade tidigare alla rå-prompt-
             // fält som follow-up skickar explicit. Det innebar att route-plan,
             // build-spec och contract-inferens i init gick på `optimizedMessage`
