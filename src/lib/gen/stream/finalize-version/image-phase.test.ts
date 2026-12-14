@@ -19,7 +19,8 @@ vi.mock("@/lib/gen/post-process/image-materializer", async (original) => ({
   materializeImages: mocks.materializeImages,
 }));
 
-import { runDeepImageMaterialization } from "./image-phase";
+import { LEGACY_STOCK_PHOTO_FALLBACK, STOCK_PHOTO_FALLBACK } from "@/lib/gen/post-process/priority-stock-photo";
+import { applyMaterializedPhotoCredits, runDeepImageMaterialization } from "./image-phase";
 
 beforeEach(() => {
   vi.resetAllMocks();
@@ -111,5 +112,24 @@ describe("the campaign's first build", () => {
     expect(content).not.toContain('src="/bilder/foto-1.webp"');
     expect(content).toContain("/placeholder.svg?role=hero");
     expect(options.openingImage.selected.url).toBe(ownPhoto.url);
+  });
+});
+
+// Omtag of pilot 2 (G1): a version saved with the unsized fallback gets the sized one on its next finalize.
+describe("the fallback graphic saved before it had a size", () => {
+  const page = serializeCodeProject([{ path: "app/page.tsx", language: "tsx",
+    content: `const items = [{ src: "${LEGACY_STOCK_PHOTO_FALLBACK}", alt: "Studio", caption: "Exempelbild" }];\nexport default function Page() { return null; }\n` }]);
+
+  it("is the current fallback after every finalize path's credit step", () => {
+    const content = applyMaterializedPhotoCredits(page);
+    expect(content).not.toContain(LEGACY_STOCK_PHOTO_FALLBACK);
+    expect(content).toContain(STOCK_PHOTO_FALLBACK);
+  });
+
+  it("reaches the materializer as the current fallback", async () => {
+    await runDeepImageMaterialization({ content: page, maxReplacements: 4 });
+    const [sent] = mocks.materializeImages.mock.calls[0];
+    expect(sent).not.toContain(LEGACY_STOCK_PHOTO_FALLBACK);
+    expect(sent).toContain(STOCK_PHOTO_FALLBACK);
   });
 });
