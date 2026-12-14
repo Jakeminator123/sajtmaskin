@@ -248,6 +248,43 @@ describe("kostnadsfri mail register contract", () => {
       }
     });
 
+    describe("suppression list per mail address (additive)", () => {
+      const suppressions = {
+        available: true,
+        checkedAt: "2026-12-14T08:00:00.000Z",
+        complete: true,
+        addresses: [
+          { email: "nej@exempel.se", suppressedAt: "2026-12-13T07:30:00.000Z", source: "reply" },
+          // A source this reader does not know yet must not reject the register.
+          { email: "ny@exempel.se", suppressedAt: "2026-12-13T07:31:00.000Z", source: "framtida-källa" },
+        ],
+      };
+      const withSuppressions = (patch: Record<string, unknown> = {}) => ({
+        ...(structuredClone(fixture) as Record<string, unknown>),
+        suppressions: { ...suppressions, ...patch },
+      });
+
+      it("parses the list and keeps the unchanged fixture valid without it", () => {
+        expect(parseKostnadsfriRegisterEnvelopes(withSuppressions()).suppressions).toEqual(suppressions);
+        expect(parseKostnadsfriRegisterEnvelopes(fixture)).not.toHaveProperty("suppressions");
+      });
+
+      it("accepts an unread list only as unavailable, incomplete and empty", () => {
+        const unavailable = { available: false, complete: false, addresses: [] };
+        expect(parseKostnadsfriRegisterEnvelopes(withSuppressions(unavailable)).suppressions).toMatchObject(unavailable);
+        for (const patch of [
+          { available: false, complete: true, addresses: [] },
+          { available: false, complete: false },
+          { addresses: [{ email: "", suppressedAt: "2026-12-13T07:30:00.000Z", source: "reply" }] },
+          { addresses: [{ email: "nej@exempel.se", suppressedAt: "igår", source: "reply" }] },
+          { addresses: [{ email: "nej@exempel.se", suppressedAt: "2026-12-13T07:30:00.000Z" }] },
+          { complete: "yes" },
+        ]) {
+          expect(() => parseKostnadsfriRegisterEnvelopes(withSuppressions(patch)), JSON.stringify(patch)).toThrow();
+        }
+      });
+    });
+
     describe("direct-link steps (additive)", () => {
       const steps = {
         byMail: [{

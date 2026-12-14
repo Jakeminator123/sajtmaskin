@@ -13,7 +13,12 @@ import {
   markKostnadsfriPageSent,
   recordKostnadsfriMailEventForSubscribedPage,
 } from "@/lib/db/services/kostnadsfri";
-import { unsubscribedAtFromExtra } from "@/lib/kostnadsfri/unsubscribe";
+import {
+  findKostnadsfriSuppressions,
+  getKostnadsfriSuppression,
+  listKostnadsfriSuppressions,
+} from "@/lib/db/services/kostnadsfri-mail-suppressions";
+import { kostnadsfriSuppressionKey, unsubscribedAtFromExtra } from "@/lib/kostnadsfri/unsubscribe";
 import type { KostnadsfriPage } from "@/lib/db/services/shared";
 import { getAppBaseUrl } from "@/lib/app-url";
 import { EMPTY_QUICK_STATS, kostnadsfriVisitPath, type KostnadsfriQuickStats } from "@/lib/kostnadsfri/analytics-paths";
@@ -143,6 +148,9 @@ const DEFAULT_SEND_SOURCE = "api";
 /** Hard cap on the register read so the list can never grow unbounded. */
 const LIST_LIMIT = 2000;
 
+/** Cap on the suppression list in a register response; `complete` says when it cut. */
+const SUPPRESSION_LIST_LIMIT = 10_000;
+
 /** Konstant 500-text: felutdata får inte variera med det underliggande felet. */
 const INTERNAL_ERROR_MESSAGE = "Internt fel. Försök igen senare.";
 
@@ -180,9 +188,17 @@ function serializePage(
     quickBuilder?: KostnadsfriQuickBuilderStats | null;
     steps?: KostnadsfriRegisterSteps | null;
     accountSaved?: boolean | null;
+    /** When the row's contact address went onto the suppression list, if it has. */
+    addressSuppressedAt?: string | null;
   } = {},
 ) {
   const analyticsAvailable = options.analyticsAvailable !== false;
+  // The register's `unsubscribedAt` means «do not mail this row»: the company's
+  // own opt-out or its contact address on the suppression list, whichever came first.
+  const ownOptOut = unsubscribedAtFromExtra(page.extra_data);
+  const addressOptOut = options.addressSuppressedAt ?? null;
+  const unsubscribedAt =
+    ownOptOut && addressOptOut ? (ownOptOut <= addressOptOut ? ownOptOut : addressOptOut) : (ownOptOut ?? addressOptOut);
   return {
     slug: page.slug,
     companyName: page.company_name,
@@ -193,7 +209,7 @@ function serializePage(
     source: page.source,
     createdAt: toIso(page.created_at),
     expiresAt: toIso(page.expires_at),
-    unsubscribedAt: unsubscribedAtFromExtra(page.extra_data),
+    unsubscribedAt,
     visits: analyticsAvailable ? (visits?.visits ?? 0) : null,
     verified: analyticsAvailable ? (visits?.verified ?? 0) : null,
     started: analyticsAvailable ? (visits?.started ?? 0) : null,
@@ -366,6 +382,23 @@ export async function POST(request: NextRequest) {
       if (!prepared || !sameQuickCompany(prepared.page, companyName, companyProfile?.orgNumber, contactEmail)) return null;
       return quickLinkResponse(prepared.page, prepared.draft);
     };
+    // The suppression list holds the address itself, whatever company the mail
+    // is for: no mail link is prepared and no mail receipt is taken for it. A
+    // list that cannot be read (also before its migration has run) stops nothing
+    // here; the company row's own opt-out below still applies.
+    const mailTarget = mailEvent?.recipient ?? contactEmail ?? existing?.contact_email;
+    if ((mailEvent || preparingQuick) && mailTarget) {
+      const suppressed = await getKostnadsfriSuppression(mailTarget).catch((error: unknown) => {
+        logKostnadsfriFailure("read the suppression list", error);
+        return null;
+      });
+      if (suppressed) {
+        return NextResponse.json(
+          { success: false, error: "The address unsubscribed before this mail", code: "address_suppressed" },
+          { status: 409 },
+        );
+      }
+    }
     if (existing) {
       if (preparingQuick) {
         const retry = (await quickRetry(existing)) ?? (await quickPrepare(existing));
@@ -647,12 +680,16 @@ export async function GET(request: NextRequest) {
     const rows = rowBatch.slice(0, pageLimit);
     // Only the entitlements for the rows on this page, not the whole table.
     const slugs = rows.map((row) => row.slug);
-    const [generations, quickBuilders, stepsResult, accountSaved] = await Promise.all([
+    const [generations, quickBuilders, stepsResult, accountSaved, rowSuppressions, suppressionList] = await Promise.all([
       getKostnadsfriGenerationBySlug(slugs).catch(() => null),
       getKostnadsfriQuickBuilderBySlug(rows),
       getKostnadsfriRegisterSteps({ days: REGISTER_WINDOW_DAYS, slugs }).catch(() => null),
       getKostnadsfriAccountSavedBySlug(slugs).catch(() => null),
+      // Exact lookup for the rows on this page, so a capped list never hides a row's own block.
+      findKostnadsfriSuppressions(rows.map((row) => row.contact_email)).catch(() => null),
+      listKostnadsfriSuppressions(SUPPRESSION_LIST_LIMIT).catch(() => null),
     ]);
+    const suppressionsAvailable = rowSuppressions !== null && suppressionList !== null;
     const visitsBySlug = new Map((visitStats?.perSlug ?? []).map((stat) => [stat.slug, stat]));
     return NextResponse.json({
       success: true,
@@ -665,6 +702,8 @@ export async function GET(request: NextRequest) {
             (generations ? { state: "not-started", completedAt: null, siteId: null } : undefined),
           steps: stepsResult ? (stepsResult.bySlug.get(row.slug) ?? NO_REGISTER_STEPS) : null,
           accountSaved: accountSaved ? (accountSaved.get(row.slug) ?? false) : null,
+          addressSuppressedAt:
+            rowSuppressions?.get(kostnadsfriSuppressionKey(row.contact_email) ?? "")?.suppressedAt ?? null,
         }),
       ),
       registry: {
@@ -692,6 +731,12 @@ export async function GET(request: NextRequest) {
         windowDays: REGISTER_WINDOW_DAYS,
         checkedAt,
         complete: stepsResult?.complete === true,
+      },
+      suppressions: {
+        available: suppressionsAvailable,
+        checkedAt,
+        complete: suppressionsAvailable && suppressionList.complete,
+        addresses: suppressionsAvailable ? suppressionList.addresses : [],
       },
     });
   } catch (error: unknown) {
