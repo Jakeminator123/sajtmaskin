@@ -97,6 +97,18 @@ export function isCatalogueRegistry(registry: string): boolean {
   return Boolean(getRegistryDescriptor(registry));
 }
 
+/**
+ * True when the registry's own entry in `config/community-registries.json`
+ * marks a licence that is not `verified` (today `@klarhimmel`, `@weinc`).
+ * Read from the field, never from names: a registry marked verified later
+ * passes by itself, a new unverified one is held out. A registry without the
+ * field, our own and the official one pass.
+ */
+export function catalogueLicenceUnverified(namespace: string): boolean {
+  const license = getRegistryDescriptor(namespace)?.license;
+  return Boolean(license && license.status !== "verified");
+}
+
 /** One line about a registry's licence, from its descriptor. */
 export function catalogueLicenceNote(namespace: string): string {
   if (namespace === OFFICIAL_REGISTRY) return "MIT (shadcn/ui)";
@@ -240,8 +252,21 @@ function error(message: string, summary: string): LibraryToolResult {
   return { ok: false, value: { error: message }, summary };
 }
 
-export function createSajtmaskinToolProvider(options: { catalog?: ComponentCatalog } = {}): LibraryToolProvider {
+export interface SajtmaskinToolOptions {
+  catalog?: ComponentCatalog;
+  /**
+   * Registries this caller never shows (the customer's preparation passes
+   * `catalogueLicenceUnverified`). Absent: every switched-on registry, as before.
+   */
+  excludeRegistry?: (namespace: string) => boolean;
+}
+
+export function createSajtmaskinToolProvider(options: SajtmaskinToolOptions = {}): LibraryToolProvider {
   const catalog = options.catalog ?? createComponentCatalog();
+  const exclude = options.excludeRegistry;
+  const excluded = (id: string) => Boolean(exclude?.(componentNamespaceOf(id) ?? ""));
+  // With an exclusion the search reads more hits, so the ones kept still fill the list.
+  const searchLimit = exclude ? SAJTMASKIN_SEARCH_MAX_HITS * 2 : SAJTMASKIN_SEARCH_MAX_HITS;
   return {
     id: "sajtmaskin",
     async tools() {
@@ -259,8 +284,10 @@ export function createSajtmaskinToolProvider(options: { catalog?: ComponentCatal
         for (const phrase of phrases) {
           if (found.size >= SAJTMASKIN_SEARCH_MAX_HITS) break;
           context.signal.throwIfAborted();
-          const hits = await catalog.search(phrase, { limit: SAJTMASKIN_SEARCH_MAX_HITS }).catch(() => []);
-          for (const hit of hits) if (!found.has(hit.id) && found.size < SAJTMASKIN_SEARCH_MAX_HITS) found.set(hit.id, hit);
+          const hits = await catalog.search(phrase, { limit: searchLimit }).catch(() => []);
+          for (const hit of hits) {
+            if (!found.has(hit.id) && found.size < SAJTMASKIN_SEARCH_MAX_HITS && !excluded(hit.id)) found.set(hit.id, hit);
+          }
         }
         const hits = [...found.values()].map(searchHit);
         const registries = [...new Set(hits.map((hit) => hit.registry))];
@@ -276,6 +303,9 @@ export function createSajtmaskinToolProvider(options: { catalog?: ComponentCatal
         const id = typeof args.id === "string" ? args.id.trim() : "";
         if (!componentIdSchema.safeParse(id).success) {
           return error("Okänt id. Använd ett exakt id ur sajtmaskin_search_components.", `Okänt id ${id.slice(0, 80)}`);
+        }
+        if (excluded(id)) {
+          return error("Registret används inte här: användningsrätten är inte verifierad.", `${id}: registret används inte här`);
         }
         const read = await readComponentForAgent(id, { signal: context.signal, catalog }).catch(() => null);
         if (!read) return error(`Källan för ${id} gick inte att läsa.`, `${id}: gick inte att läsa`);

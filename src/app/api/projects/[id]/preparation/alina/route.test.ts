@@ -23,6 +23,8 @@ const mocks = vi.hoisted(() => ({
   studioRun: vi.fn(),
   presentation: vi.fn(),
   sketch: vi.fn(),
+  actualSketch: null as null | typeof import("@/lib/alina-library/sketch/tools.server").createSketchToolProvider,
+  sajtmaskin: vi.fn(),
   record: vi.fn(),
   dbTouched: vi.fn(),
 }));
@@ -86,8 +88,12 @@ vi.mock("@/lib/alina-library/providers/studio.server", async () => {
   );
   return { ...actual, createStudioToolProvider: () => ({ id: "studio", tools: mocks.studioTools, run: mocks.studioRun }) };
 });
-vi.mock("@/lib/alina-library/providers/sajtmaskin.server", () => ({
-  createSajtmaskinToolProvider: () => ({ id: "sajtmaskin", tools: async () => [], run: vi.fn() }),
+vi.mock("@/lib/alina-library/providers/sajtmaskin.server", async () => ({
+  // The licence rule runs for real on `config/community-registries.json`; the catalogue is a stand-in.
+  ...(await vi.importActual<typeof import("@/lib/alina-library/providers/sajtmaskin.server")>(
+    "@/lib/alina-library/providers/sajtmaskin.server",
+  )),
+  createSajtmaskinToolProvider: mocks.sajtmaskin,
 }));
 vi.mock("@/lib/alina-library/providers/presentation.server", async () => {
   const actual = await vi.importActual<typeof import("@/lib/alina-library/providers/presentation.server")>(
@@ -95,7 +101,14 @@ vi.mock("@/lib/alina-library/providers/presentation.server", async () => {
   );
   return { ...actual, createPresentationToolProvider: mocks.presentation };
 });
-vi.mock("@/lib/alina-library/sketch/tools.server", () => ({ createSketchToolProvider: mocks.sketch }));
+// The sketch tools run for real by default (nothing they do reaches a database); a test may stand in.
+vi.mock("@/lib/alina-library/sketch/tools.server", async () => {
+  const actual = await vi.importActual<typeof import("@/lib/alina-library/sketch/tools.server")>(
+    "@/lib/alina-library/sketch/tools.server",
+  );
+  mocks.actualSketch = actual.createSketchToolProvider;
+  return { ...actual, createSketchToolProvider: mocks.sketch };
+});
 
 import { createEmptySketch } from "@/lib/alina-library/sketch/operations";
 import { POST } from "./route";
@@ -179,7 +192,8 @@ beforeEach(() => {
     tools: async () => [tool("present_proposals"), tool("write_build_directive")],
     run: vi.fn(async () => ({ ok: true, value: {}, summary: "ok" })),
   }));
-  mocks.sketch.mockReturnValue(null);
+  mocks.sketch.mockImplementation((...args: Parameters<NonNullable<typeof mocks.actualSketch>>) => mocks.actualSketch!(...args));
+  mocks.sajtmaskin.mockImplementation(() => ({ id: "sajtmaskin", tools: async () => [], run: vi.fn() }));
   mocks.run.mockImplementation(async (input: RunLibraryTurnInput) => {
     input.emit({ type: "round", round: 1 });
     input.emit({ type: "trace", event: { round: 1, tool: "library_search_registries", args: { query: "hero" }, ok: true, ms: 1, bytes: 1, truncated: false, summary: "1 träff" } });
@@ -401,7 +415,7 @@ describe("Alina i förberedelsen: turen", () => {
       isNewSession: true,
       userName: "Eva",
       userId: USER,
-      sketchTools: false,
+      sketchTools: true,
       surface: { kind: "preparation", projectId: PROJECT, preparationRevision: 4 },
     });
     expect(input.project).toContain("Kundens mål: Fler bokningar");
@@ -426,9 +440,9 @@ describe("Alina i förberedelsen: turen", () => {
   it("erbjuder kunden bara de granskade verktygen och nekar ett annat namn", async () => {
     await lines(await POST(request(), context));
     const input = mocks.run.mock.calls[0][0] as RunLibraryTurnInput;
-    expect(input.providers.map((provider) => provider.id)).toEqual(["studio", "sajtmaskin", "presentation"]);
+    expect(input.providers.map((provider) => provider.id)).toEqual(["studio", "sajtmaskin", "presentation", "sketch"]);
     const offered = (await Promise.all(input.providers.map((provider) => provider.tools()))).flat().map((t) => t.function.name);
-    expect(offered).toEqual(["library_search_registries", "present_proposals"]);
+    expect(offered).toEqual(["library_search_registries", "present_proposals", "sketch_read", "sketch_apply"]);
     const presentation = input.providers[2] as LibraryToolProvider;
     const refused = await presentation.run("write_build_directive", {}, { signal: new AbortController().signal, emit: vi.fn() });
     expect(refused.ok).toBe(false);
@@ -452,12 +466,56 @@ describe("Alina i förberedelsen: turen", () => {
       return { ok: true, usage };
     });
     const events = await lines(await POST(request(), context));
-    expect(mocks.sketch).toHaveBeenCalledWith(sketch, { readSource: expect.any(Function) });
+    expect(mocks.sketch).toHaveBeenCalledWith(sketch, { readSource: expect.any(Function), refuseSource: expect.any(Function) });
     expect(events.find((event) => event.type === "sketch")).toMatchObject({ baseRevision: 7, label: "Lade till bokning" });
     const input = mocks.run.mock.calls[0][0] as RunLibraryTurnInput;
     expect(input.sketchTools).toBe(true);
     const sketchTools = (await input.providers[3].tools()).map((t) => t.function.name);
     expect(sketchTools).toEqual(["sketch_read", "sketch_apply"]);
+  });
+
+  /** Lets the stubbed turn call `sketch_apply` the way the loop does: through the provider, with the turn's emit. */
+  function applyInTurn(ops: unknown[], results: { ok: boolean }[] = []) {
+    mocks.run.mockImplementationOnce(async (input: RunLibraryTurnInput) => {
+      const sketchProvider = input.providers.find((provider) => provider.id === "sketch");
+      if (!sketchProvider) throw new Error("no sketch tools");
+      results.push(await sketchProvider.run("sketch_apply", { ops }, { signal: new AbortController().signal, emit: input.emit }));
+      input.emit({ type: "done", usage });
+      return { ok: true, usage };
+    });
+    return results;
+  }
+
+  it("utan skiss i utkastet: en tom skiss med startsidan, och Alinas första skiss blir ett förslag som inte sparas", async () => {
+    // The default draft has no sketch (`draftBasis()`).
+    applyInTurn([
+      { op: "add_part", kind: "section", title: "Välkommen", route: "/", source: { registry: "@tailark-oss", name: "mist-hero-section-1" } },
+      { op: "add_part", kind: "section", title: "Boka tid", route: "/" },
+    ]);
+    const events = await lines(await POST(request({ question: "Föreslå en första skiss" }), context));
+
+    const started = mocks.sketch.mock.calls[0][0];
+    expect(started).toMatchObject({ routes: [{ path: "/" }], parts: [] });
+    const input = mocks.run.mock.calls[0][0] as RunLibraryTurnInput;
+    expect(input.sketchTools).toBe(true);
+    const sketchEvent = events.find((event) => event.type === "sketch");
+    expect(sketchEvent).toMatchObject({ type: "sketch", baseRevision: 4 });
+    const parts = sketchEvent?.type === "sketch" ? sketchEvent.sketch.parts : [];
+    expect(parts.map((part) => [part.title, part.route])).toEqual([["Välkommen", "/"], ["Boka tid", "/"]]);
+    // Only read: the draft is never written here (the stand-in has no write, and the database is never touched).
+    expect(mocks.readDraft).toHaveBeenCalledTimes(1);
+    expect(mocks.dbTouched).not.toHaveBeenCalled();
+  });
+
+  it.each(["@klarhimmel", "@weinc"])("lägger aldrig till en del ur %s (licensen inte verifierad), och söker utan det", async (registry) => {
+    const results = applyInTurn([{ op: "add_part", kind: "section", title: "Galleri", route: "/", source: { registry, name: "gallery-grid" } }]);
+    const events = await lines(await POST(request({ question: "Lägg till ett galleri" }), context));
+    expect(results[0]).toMatchObject({ ok: false, value: { failed: { index: 0, reason: expect.stringContaining("inte verifierad") } } });
+    expect(events.some((event) => event.type === "sketch")).toBe(false);
+
+    const { excludeRegistry } = mocks.sajtmaskin.mock.calls[0][0] as { excludeRegistry: (namespace: string) => boolean };
+    expect(excludeRegistry(registry)).toBe(true);
+    for (const kept of ["@tailark-oss", "@shadcnblocks", "@sajtmaskin"]) expect(excludeRegistry(kept)).toBe(false);
   });
 
   it("fortsätter samtalet med biljetten, men en biljett från ett annat projekt gäller inte", async () => {
