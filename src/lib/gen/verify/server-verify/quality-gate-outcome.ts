@@ -79,11 +79,12 @@ export function qualityGateStopVerdict(outcome: QualityGateOutcome): QualityGate
 }
 
 /**
- * F2 on #2254: an `our_fault` verdict that the customer's code can bring
- * about, because one of its failing checks is an install on our tooling (a
- * lifecycle script or an `.npmrc` can produce npm's text for every one of the
- * five kinds). The stop then counts in the cap of ten
- * (`QualityGateStopCause`); undefined for every other outcome.
+ * An `our_fault` verdict that the customer's code can bring about, because
+ * one of its failing checks is an install on our tooling (a lifecycle script
+ * or an `.npmrc` can produce npm's text for every one of the five kinds). The
+ * stop costs 0 and counts in no cap of the customer's; since PR E it is the
+ * reason the guard on our cost journals (`QualityGateStopCause`). Undefined
+ * for every other outcome.
  */
 export function qualityGateStopCause(outcome: QualityGateOutcome): QualityGateStopCause | undefined {
   if (outcome.kind !== "failed") return undefined;

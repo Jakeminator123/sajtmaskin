@@ -14,7 +14,7 @@ import {
 import { completeServerPostchecks, isTerminalServerResumeFailureForRevision, readServerRepairBudget, readServerResumeControl, recordServerResumeHold,
   reserveServerResumeAttempt, settleServerResumeAttempt, type ServerResumeControlSnapshot, type ServerResumeHold,
   type ServerRepairBudgetSnapshot } from "@/lib/db/services/server-repair-budget";
-import { settleExistingGenerationBillingIfPresent, settleFailedOrder, type QualityGateStopCause, type QualityGateStopVerdict } from "@/lib/db/services/generation-billing";
+import { admitOurCostRunForChat, ourCostOrderStopKey, settleExistingGenerationBillingIfPresent, settleFailedOrder, type QualityGateStopCause, type QualityGateStopVerdict } from "@/lib/db/services/generation-billing";
 import { flushPendingUsageWrites, getLlmUsageContext, runWithLlmUsageContext } from "@/lib/observability/llm-usage";
 import { prepareVersionImages } from "../version-image-validation";
 import { ensureVersionPreview, persistVersionPreviewOutcome, type VersionPreviewReceipt } from "@/lib/gen/preview/ensure-version-preview";
@@ -191,9 +191,9 @@ export type VersionVerificationOutcome =
   /**
    * `gateVerdict` (D04): set only where this run failed the version row for
    * good, saying whether the gate rejected the code or our own verification
-   * broke. The postcheck chain hands it to settlement. `gateStopCause` (F2
-   * on #2254, SM-226): with `our_fault`, an install that failed on our
-   * tooling, so the stop counts in the cap of ten.
+   * broke. The postcheck chain hands it to settlement. `gateStopCause`
+   * (SM-226): with `our_fault`, an install that failed on our tooling, the
+   * reason the guard on our cost journals (PR E).
    */
   | { kind: "stop"; reason: string; retryable: boolean; vmGatePassed?: boolean; promoted?: false;
       gateVerdict?: QualityGateStopVerdict; gateStopCause?: QualityGateStopCause }
@@ -264,7 +264,7 @@ export async function runVersionPostchecks(input: VersionPostchecksInput): Promi
   let quickBillingOwner: string | undefined;
   const quickVerification: { terminalRevision?: string } = {};
   // D04: the verdict of a run that failed the version for good, for the ordinary settlement.
-  // F2 on #2254: `cause` when the lane's `our_fault` was an install on our tooling (the cap of ten).
+  // `cause` when the lane's `our_fault` was an install on our tooling (the guard's reason, PR E).
   const billingStop: { verdict?: QualityGateStopVerdict; cause?: QualityGateStopCause } = {};
   let failedProductClaim: Parameters<typeof reopenFailedProductPostcheckRun>[0] | null = null;
   const backgroundTypecheck: { pending: { snapshot: VersionFilesSnapshot; imported: boolean } | null } = { pending: null };
@@ -1319,6 +1319,21 @@ export async function verifyVersionUnderLease(params: HeldVersionVerificationInp
               projectId: f3ReadinessContext.projectId,
             }
           : null,
+      // PR E (the owner's decision 2026-12-14): after a gate that failed only
+      // on our tooling, a fixer the loop's check did not show a code error for
+      // runs at our cost; the internal guard refuses it at its limit. Only
+      // checked here: the chain runs one build at a time per account, and its
+      // `our_fault` stop is counted by the settlement under the same key.
+      ...(ourToolingFailure && {
+        beforeFixer: async ({ codeCheck }: { codeCheck: "reproduced" | "not_reproduced" | "undecided" }) =>
+          codeCheck === "reproduced" ? null : admitOurCostRunForChat({
+            chatId,
+            versionId,
+            runKey: getLlmUsageContext().claimKey ?? ourCostOrderStopKey(versionId),
+            reason: ourToolingFailure.installTooling ? "install_tooling" : "our_tooling",
+            reserve: false,
+          }),
+      }),
     });
     if (repairOutcome.stop) {
       outcome = { kind: "stop", ...repairOutcome.stop };

@@ -66,7 +66,9 @@ import {
   type RepairAttemptResult,
   type RepairCodeCheck,
   type RepairErrorManifest,
+  type RunRepairLoopParams,
 } from "../repair-loop";
+import type { OurCostGuardRefusal } from "@/lib/db/services/our-cost-guard";
 import {
   isCurrentIntegrationMigrationHold,
   isNonTerminalVerificationState,
@@ -120,7 +122,13 @@ interface ServerRepairLoopOutcome {
   codeCheck?: RepairCodeCheck;
   /** The loop stopped without a repair because the fixer's provider failed. */
   fixerProviderFault?: true;
+  /** PR E: the guard on our cost refused the fixer; the row was failed without a fixer call. */
+  ourCostGuard?: OurCostGuardRefusal;
 }
+
+/** The row's summary when the guard on our cost refused the fixer (PR E). */
+export const OUR_COST_GUARD_REPAIR_SUMMARY =
+  "Server repair not run: the limit for repairs at our cost was reached. Nothing was charged.";
 
 class RepairLeaseLost extends Error {}
 class RepairDeadlineExceeded extends Error {}
@@ -190,6 +198,12 @@ export async function tryServerRepairLoop(params: {
    * version-global `repair_available` flag.
    */
   repairProvenance?: RepairProvenance;
+  /**
+   * PR E: the guard on runs at our cost, asked once before the first fixer
+   * pass (`RunRepairLoopParams.beforeFixer`). A refusal fails the row without
+   * a fixer call and is returned as `ourCostGuard`.
+   */
+  beforeFixer?: RunRepairLoopParams["beforeFixer"];
 }): Promise<ServerRepairLoopOutcome> {
   const {
     chatId,
@@ -211,6 +225,7 @@ export async function tryServerRepairLoop(params: {
     repairDeadlineEpochMs,
     f3Readiness = null,
     repairProvenance,
+    beforeFixer,
   } = params;
   const checkRepairDeadline = (deadline = repairDeadlineEpochMs) => {
     if (deadline !== undefined && Date.now() >= deadline) {
@@ -772,6 +787,7 @@ export async function tryServerRepairLoop(params: {
         passIndex: event.passIndex,
       }),
     onAttemptPromotion: tryPromoteAfterGate,
+    ...(beforeFixer && { beforeFixer }),
   });
   } catch (error) {
     if (!(error instanceof RepairLeaseLost) && !(error instanceof RepairDeadlineExceeded)) throw error;
@@ -783,6 +799,7 @@ export async function tryServerRepairLoop(params: {
   const loopSignals = {
     ...(loopResult.codeCheck && { codeCheck: loopResult.codeCheck }),
     ...(loopResult.fixerProviderFault && { fixerProviderFault: true as const }),
+    ...(loopResult.ourCostGuard && { ourCostGuard: loopResult.ourCostGuard }),
   };
 
   if (!loopResult.promoted && !loopResult.stopped && repairDeadlineEpochMs !== undefined &&
@@ -904,6 +921,20 @@ export async function tryServerRepairLoop(params: {
       fixerModel,
       loopResult.errorManifest,
     );
+    return {
+      reverifyCurrent: false,
+      contextCasMiss: false,
+      buildOriginated,
+      integrationMigrationHoldApplied: false,
+      ...loopSignals,
+    };
+  }
+
+  // PR E: the guard on our cost refused the fixer. The row ends as after a
+  // fixer that could not repair it, without any fixer call; the caller settles
+  // the run as ours (its own `codeCheck` says no code error was shown).
+  if (loopResult.ourCostGuard && finalizeAction !== "skip_stale_base") {
+    await failVersionVerification(versionId, OUR_COST_GUARD_REPAIR_SUMMARY, runId).catch(() => null);
     return {
       reverifyCurrent: false,
       contextCasMiss: false,

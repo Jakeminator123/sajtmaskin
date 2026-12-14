@@ -2226,8 +2226,8 @@ describe("POST quality-gate", () => {
     });
 
     // SM-224: an install that failed on our own tooling, which the host marks
-    // repairable, is our fault too; one that failed on the code is not. F2 on
-    // #2254: the former is named, so its stop counts in the cap of ten.
+    // repairable, is our fault too; one that failed on the code is not. The
+    // former is named, as the guard on our cost's reason (PR E).
     it.each([
       ["timeout", "our_fault", "install_tooling"],
       ["missing_package", "rejected", undefined],

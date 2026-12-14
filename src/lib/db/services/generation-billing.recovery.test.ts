@@ -251,13 +251,24 @@ describe("generation billing recovery", () => {
   // closes the request's own open repair and nothing else. An order that is
   // still open keeps its right to a verdict: the conflict never writes
   // `recovered`, and never reads or touches the order's key.
-  it("SM-196: a customer's stop of a repair in place closes only its open repair, never the version's order", async () => {
+  // SM-231 (PR E): it also notes the stopped request, once, on a marker that
+  // is charged now, so a later verdict that waives the version still charges
+  // that repair's own usage (the owner's decision 2026-12-12).
+  it("SM-196 and SM-231: a customer's stop of a repair in place closes only its open repair and notes the request on a charged marker", async () => {
     await establishGenerationBilling({
       chatId: "chat-1", versionId: "version-stopped", userId: "user-1", claimKey: "claim-fix", recoveredAfterStreamAbort: true,
     });
     const conflict = renderSql((conflictConfigs[0]?.set as Record<string, unknown>).price_breakdown);
-    expect(conflict.sql).toBe(`"generation_billings"."price_breakdown" - 'qualitygateopenrepair'`);
-    expect(conflict.params).toEqual([]);
+    const flat = conflict.sql.replace(/\s+/g, " ");
+    expect(flat).toMatch(/^case when "generation_billings"\."free_generation_applied" is not true/);
+    expect(flat).toContain(`and "generation_billings"."campaign_entitlement_id" is null`);
+    expect(flat).toContain(`("generation_billings"."price_breakdown" ->> 'streaminterruptionwaived') is distinct from 'true'`);
+    expect(flat).toContain(`("generation_billings"."price_breakdown" -> 'qualitygatestop') is null`);
+    expect(flat).toContain(`@> jsonb_build_array($1::text)`);
+    expect(flat).toContain(`then (coalesce("generation_billings"."price_breakdown", '{}'::jsonb) - 'qualitygateopenrepair') || jsonb_build_object(`);
+    expect(flat).toContain(`'qualitygatecustomerstoppedrepairs'`);
+    expect(flat).toMatch(/else "generation_billings"\."price_breakdown" - 'qualitygateopenrepair' end$/);
+    expect(conflict.params).toEqual(["claim-fix", "claim-fix"]);
     expect(conflict.sql).not.toContain("'claimkey'");
     expect(conflict.sql).not.toContain("qualitygateorder");
     expect(conflict.sql).not.toContain("recovered");

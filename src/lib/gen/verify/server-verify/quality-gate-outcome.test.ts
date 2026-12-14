@@ -66,9 +66,10 @@ describe("qualityGateStopVerdict (D04, SM-224)", () => {
   });
 });
 
-// F2 på #2254: kundens kod kan framkalla vårt installfel (livscykelskript,
-// `.npmrc`), så ett sådant `our_fault` namnges och räknas i taket på tio.
-describe("qualityGateStopCause (F2 på #2254)", () => {
+// Kundens kod kan framkalla vårt installfel (livscykelskript, `.npmrc`), så
+// ett sådant `our_fault` namnges; sedan PR E är det skälet i skyddet mot
+// omtag på vår bekostnad, aldrig i kundens tak.
+describe("qualityGateStopCause", () => {
   const cause = (...checks: QualityGateCheckResult[]) =>
     qualityGateStopCause({ kind: "failed", evidence: evidence(checks), hostAdvisories: [] });
   const tooling: QualityGateCheckResult = { check: "build", passed: false, repairable: false, exitCode: 1, output: "ENOSPC" };

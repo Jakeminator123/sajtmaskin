@@ -93,7 +93,7 @@ export function qualityGateRefusedCode(results: readonly GateResultRow[] | null 
  * tooling's or configuration's (`repairable: false`) or an install that
  * failed on our tooling (`toolingInstallFailureKind`, SM-224). `installTooling`
  * says one of them is such an install, which the customer's code can bring
- * about (F2 on #2254, the cap of ten). Null when nothing failed or a failed
+ * about (the reason the guard on our cost journals, PR E). Null when nothing failed or a failed
  * check says the code is at fault. One reading for the gate path
  * (`qualityGateStopVerdict`) and the server-verify repair lane (SM-226).
  */

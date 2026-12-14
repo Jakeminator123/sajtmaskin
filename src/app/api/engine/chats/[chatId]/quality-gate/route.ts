@@ -117,7 +117,7 @@ async function handlePOST(req: Request, ctx: { params: Promise<{ chatId: string 
       }
       // D04: the gate's verdict on a version it failed for good, settled while this route still holds the lease.
       const qualityGateVerdict = qualityGateStopVerdict(outcome);
-      // F2 on #2254: an install on our tooling counts in the cap of ten.
+      // An install on our tooling is named for the guard on our cost (PR E), never a cap of the customer's.
       const stopCause = qualityGateStopCause(outcome);
       await settle({
         quickVerificationTerminal: ["failed", "promotion_blocked", "superseded"].includes(outcome.kind),

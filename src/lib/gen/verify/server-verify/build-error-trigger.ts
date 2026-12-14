@@ -8,6 +8,7 @@ import {
 import { DEPLOY_REPAIR_ORIGIN, type RepairProvenance } from "@/lib/db/repair-files-payload";
 import type { QualityGateRepairRequest, QualityGateStopVerdict } from "@/lib/db/services/generation-billing";
 import type { QualityGateOpenRepair } from "@/lib/db/services/quality-gate-order";
+import type { OurCostGuardRefusal } from "@/lib/db/services/our-cost-guard";
 import { holdVersionForIntegrationMigration } from "@/lib/db/chat-repository/version-lifecycle";
 import { REPAIR_ABORTED_SUMMARY } from "@/lib/gen/verify/repair-abort-copy";
 import {
@@ -119,6 +120,12 @@ export type BuildErrorRepairOutcome = {
    * `our_fault` when paid, and the caller gives its booking back.
    */
   ourCost?: true;
+  /**
+   * PR E (`SM-223`): the guard on our cost refused the deploy repair's fixer
+   * (three per version, ten per account in 24 hours). No fixer ran; the run is
+   * settled as ours and not counted again.
+   */
+  ourCostGuard?: OurCostGuardRefusal;
 };
 
 export type BuildErrorRepairInput = {
@@ -266,6 +273,13 @@ export async function triggerBuildErrorRepair(params: BuildErrorRepairInput): Pr
     // Our cost also when the loop saved a repair or gave no verdict: a paid
     // request is stopped on its own (once; a stop above already counts).
     if (ourCost && repairRequest) await settleOurFaultRepair(chatId, versionId, repairRequest, "build_error_repair_our_cost");
+    // PR E (`SM-223`): a fixer run at our cost counts in the internal guard
+    // (the same row the guard reserved before the fixer); a run the guard
+    // refused ran no fixer and is not counted. A gate that passed the code
+    // unchanged ran no fixer either.
+    if (ourCost && !held.ourCostGuard && held.codeCheck !== "not_reproduced") {
+      await recordDeployRepairAtOurCost(chatId, versionId, deployRepairRunKey(versionId, lease.runId, repairRequest));
+    }
     if (openRepairMark && repairRequest && !held.repairAvailable) {
       await restoreDeployRepairOpen(chatId, versionId, repairRequest, openRepairMark.previous);
     }
@@ -273,7 +287,8 @@ export async function triggerBuildErrorRepair(params: BuildErrorRepairInput): Pr
       skippedReason: held.skippedReason, verification,
       ...(held.codeCheck && { codeCheck: held.codeCheck }),
       ...(held.fixerProviderFault && { fixerProviderFault: true as const }),
-      ...(ourCost && { ourCost: true as const }) };
+      ...(ourCost && { ourCost: true as const }),
+      ...(held.ourCostGuard && { ourCostGuard: held.ourCostGuard }) };
   } finally {
     await releaseVerifyLease(versionId, lease.runId);
     inflight.delete(versionId);
@@ -329,6 +344,50 @@ async function settleOurFaultRepair(chatId: string, versionId: string, repairReq
   }
 }
 
+/**
+ * PR E (`SM-223`): the deploy repair's run in the guard on our cost: its
+ * request's claim key, so the reservation before the fixer and the stop the
+ * settlement writes are the same row; without a request, this lease's run.
+ */
+function deployRepairRunKey(versionId: string, runId: string, repairRequest?: QualityGateRepairRequest): string {
+  return repairRequest?.claimKey ?? `deploy-repair:${versionId}:${runId}`;
+}
+
+const DEPLOY_REPAIR_OUR_COST_REASON = "deploy_repair_our_cost";
+
+/** Counts a deploy repair run at our cost in the guard. Never throws. */
+async function recordDeployRepairAtOurCost(chatId: string, versionId: string, runKey: string): Promise<void> {
+  try {
+    const { recordOurCostRunForChat } = await import("@/lib/db/services/generation-billing");
+    await recordOurCostRunForChat({ chatId, versionId, runKey, reason: DEPLOY_REPAIR_OUR_COST_REASON });
+  } catch (error) {
+    console.error("[build-error-repair] Could not count the run at our cost:", error);
+  }
+}
+
+/**
+ * The guard before the deploy repair's fixer: only a run that will be at our
+ * cost (the loop did not reproduce a code error) is reserved, or refused at
+ * a limit. A reproduced code error follows the repair rule and is never
+ * refused here. Fail-open.
+ */
+async function admitDeployRepairAtOurCost(
+  chatId: string,
+  versionId: string,
+  runKey: string,
+  codeCheck: RepairCodeCheck,
+): Promise<OurCostGuardRefusal | null> {
+  if (codeCheck === "reproduced") return null;
+  try {
+    const { admitOurCostRunForChat } = await import("@/lib/db/services/generation-billing");
+    return await admitOurCostRunForChat({ chatId, versionId, runKey, reason: DEPLOY_REPAIR_OUR_COST_REASON,
+      reserve: true });
+  } catch (error) {
+    console.error("[build-error-repair] Guard on our cost unavailable; the repair goes ahead:", error);
+    return null;
+  }
+}
+
 const REPAIR_INTERRUPTED_SUMMARY = "Server repair stopped before it could finish. Retry shortly.";
 
 async function releaseRepairingRow(
@@ -343,7 +402,11 @@ async function releaseRepairingRow(
     // Our time budget ran out or our lease was lost, and the row is back to
     // `pending` without a verdict: the deploy repair's own paid request is our
     // cost (as SM-180), so the fixer's usage leaves the charge now.
-    if (repairRequest) await settleOurFaultRepair(chatId, versionId, repairRequest, "build_error_repair_interrupted");
+    // PR E: and the run counts in the guard on our cost.
+    if (repairRequest) {
+      await settleOurFaultRepair(chatId, versionId, repairRequest, "build_error_repair_interrupted");
+      await recordDeployRepairAtOurCost(chatId, versionId, deployRepairRunKey(versionId, runId, repairRequest));
+    }
     return;
   }
   const failed = await failVersionVerificationIfUnleased(versionId, REPAIR_INTERRUPTED_SUMMARY, {
@@ -383,7 +446,10 @@ export async function repairBuildErrorUnderLease(
   let reverifyCurrent = false;
   let reverifyFromContextCasMiss = false;
   // The loop's signals for the deploy repair's cost (set inside `execute`).
-  const loopSignals: { codeCheck?: RepairCodeCheck; fixerProviderFault?: true } = {};
+  const loopSignals: { codeCheck?: RepairCodeCheck; fixerProviderFault?: true; ourCostGuard?: OurCostGuardRefusal } = {};
+  // PR E (`SM-223`): the manual deploy repair asks the guard on our cost
+  // before its fixer; the automatic preview repair is not a customer's run.
+  const deployRepair = repairProvenance?.origin === DEPLOY_REPAIR_ORIGIN;
   // #260 Codex P2: this loop is always build-originated; carry that into the
   // post-supersede re-verify so the current files' gate keeps `build`.
   // #260 Codex P2 / Bugbot (no stuck `repairing` / no fail of B on crash): the
@@ -542,9 +608,14 @@ export async function repairBuildErrorUnderLease(
       repairProvenance,
       repairAuthority: force ? "manual" : "automatic",
       contextRetryUsed: params.contextRetryUsed,
+      ...(deployRepair && {
+        beforeFixer: ({ codeCheck }: { codeCheck: RepairCodeCheck }) =>
+          admitDeployRepairAtOurCost(chatId, versionId, deployRepairRunKey(versionId, runId, repairRequest), codeCheck),
+      }),
     });
     if (repairOutcome.codeCheck) loopSignals.codeCheck = repairOutcome.codeCheck;
     if (repairOutcome.fixerProviderFault) loopSignals.fixerProviderFault = true;
+    if (repairOutcome.ourCostGuard) loopSignals.ourCostGuard = repairOutcome.ourCostGuard;
     if (repairOutcome.stop) {
       verification = { kind: "stop", ...repairOutcome.stop };
       if (repairOutcome.stop.reason === "lease_lost" || repairOutcome.stop.reason === "time_budget_exceeded") {

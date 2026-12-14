@@ -599,9 +599,9 @@ describe("ONE generation/cron postchecks core", () => {
     expect(billing.settleExistingGenerationBillingIfPresent).toHaveBeenCalledExactlyOnceWith({
       chatId: "c", versionId: "v", userId: "u", qualityGateVerdict: "our_fault", repairRequest: CHAIN_REQUEST });
   });
-  // SM-224 and F2 on #2254: an install on our tooling is our fault, named so
-  // the stop counts in the cap of ten.
-  it("an install that failed on our tooling is our fault, named as such for the cap of ten", async () => {
+  // SM-224 and PR E: an install on our tooling is our fault, named so the
+  // internal guard on our cost journals its cause (never the cap of ten).
+  it("an install that failed on our tooling is our fault, named as such for the guard on our cost", async () => {
     policy.postChecks.willRunQualityGate = true;
     const check = { check: "install", passed: false, exitCode: 1, repairable: true, durationMs: 1,
       output: "npm install --no-audit --include=dev failed with exit code 1 (timeout)" };
@@ -634,7 +634,7 @@ describe("ONE generation/cron postchecks core", () => {
       ["the install alone", [install], "undecided"],
       ["the install and a tooling-only lint", [install, lint], "undecided"],
       ["the install, with no check of its own from the loop", [install], undefined],
-    ] as const)("%s: the repair loop runs, and its failed row is our fault, named for the cap of ten", async (_label, results, codeCheck) => {
+    ] as const)("%s: the repair loop runs, and its failed row is our fault, named for the guard on our cost", async (_label, results, codeCheck) => {
       const loop = failGate([...results], codeCheck);
       expect(await runVersionPostchecks(input)).toEqual({ kind: "stop", reason: "repair_settled", retryable: false,
         gateVerdict: "our_fault", gateStopCause: "install_tooling" });
@@ -642,6 +642,32 @@ describe("ONE generation/cron postchecks core", () => {
       expect(billing.settleExistingGenerationBillingIfPresent).toHaveBeenCalledExactlyOnceWith({
         chatId: "c", versionId: "v", userId: "u", qualityGateVerdict: "our_fault", qualityGateStopCause: "install_tooling",
         repairRequest: CHAIN_REQUEST });
+    });
+    // PR E (the owner's decision 2026-12-14): the loop's fixer after a gate
+    // that failed only on our tooling runs at our cost, so the chain asks the
+    // internal guard first; a refusal ends as the same `our_fault` stop.
+    it("asks the guard on our cost before the fixer, and a refusal still ends as our fault", async () => {
+      const refusal = { scope: "account" as const, runs: 10, reopensAt: new Date("2026-12-15T10:00:00.000Z") };
+      const admit = vi.spyOn(billing, "admitOurCostRunForChat").mockResolvedValue(refusal);
+      const loop = failGate([install], "undecided");
+      const answers: unknown[] = [];
+      loop.mockImplementation(async (params: { beforeFixer?: (signal: { codeCheck: "reproduced" | "undecided" }) => Promise<unknown> }) => {
+        answers.push(await params.beforeFixer?.({ codeCheck: "reproduced" }));
+        const refused = await params.beforeFixer?.({ codeCheck: "undecided" });
+        answers.push(refused);
+        return { ...loopSettled("undecided"), ourCostGuard: refused } as never;
+      });
+
+      expect(await runVersionPostchecks(input)).toEqual({ kind: "stop", reason: "repair_settled", retryable: false,
+        gateVerdict: "our_fault", gateStopCause: "install_tooling" });
+      expect(answers).toEqual([null, refusal]);
+      expect(admit).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ chatId: "c", versionId: "v",
+        reason: "install_tooling", reserve: false }));
+    });
+    it("passes no guard to a loop after a gate that refused the code", async () => {
+      const loop = failGate([install, typecheck], "undecided");
+      await runVersionPostchecks(input);
+      expect(loop.mock.calls[0]![0]).not.toHaveProperty("beforeFixer");
     });
     it("a check that failed on the code beside the install is a rejection, as before", async () => {
       failGate([install, typecheck], "undecided");

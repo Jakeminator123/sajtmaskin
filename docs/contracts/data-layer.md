@@ -228,7 +228,12 @@ sparandet ändrar någon fils sökväg eller innehåll (N3 på #2230).
 som strömmen sparade och fällde efter ett stopp som inte var vårt fel (N2 på
 #2230): bara av insert, i stället för `open`. Konfliktgrenen (en reparation på
 plats som kunden avbröt) tar bort `qualityGateOpenRepair` och lämnar
-beställningens läge orört (`SM-196`).
+beställningens läge orört (`SM-196`). På en markör som debiteras just då
+(`free_generation_applied` inte sant, ingen kampanj, inget
+`streamInterruptionWaived` och inget `qualityGateStop`) lägger den dessutom
+begärans nyckel, en gång, i `qualityGateCustomerStoppedRepairs`; settlement
+debiterar den nyckelns usage också när ett senare utslag ger versionen
+undantaget (`SM-231`, PR E).
 En markör utan nyckeln är från före införandet och får aldrig ett utslag
 (`SM-193`). Settlement avräknar markören till 0 credits, sätter
 `free_generation_applied = false` och status `quality_gate_rejected_unbilled`
@@ -341,7 +346,7 @@ till requestens claim-nyckel.
 är en rad per accepterad bygg- eller reparationsorder som slutat utan version
 och kostat 0 enligt F07, för kontots tak på fem. `source =
 'f07-repeated-order'` är samma rad för ett slut som kunden själv kan upprepa,
-för taket på tio (`SM-214`); ett `our_fault`-stopp på vårt installverktyg, som kundens kod kan framkalla, skriver också en sådan rad med `reason = 'install_tooling'`, en gång per skrivet stopp och med `install-tooling:<version>:<uuid>` i stället för claimKey, och kostar fortfarande 0 (F2 på #2254, `QualityGateStopCause`), och `source = 'f07-unbilled-journal'` för ett
+för taket på tio (`SM-214`), och `source = 'f07-unbilled-journal'` för ett
 slut efter vårt kastade fel och för varje slut i en systemstartad autofix som
 servern verifierat, som bara journalförs och som inget tak läser.
 Raden kräver ingen migrering: `id` är `f07-unbilled:` plus sha256 av
@@ -364,11 +369,28 @@ andra läsarna filtrerar på sin egen källa eller sitt eget id (`build-request.
 den publika handoff-API:n (`getPromptHandoffByIdForOwner`,
 `consumePromptHandoffForOwner` i `projects.ts`) vägrar varje id med `:`. Alla
 privata radtyper har ett sådant prefix (`build_request:`, `f07-unbilled:`,
-`prep_draft:`, `prep:`), och API:n delar bara ut id utan kolon (nanoid,
-`guided_`/`audit_` plus hex), så en kund kan aldrig sätta `consumed_at` på en
-privat rad. En kontosammanslagning (`kostnadsfri-account.ts`) flyttar raderna
-med kontot. Skrivningen är fail-open: ett fel loggas och strömmen slutar som
-förut, och taket missar då den ordern.
+`our-cost:`, `prep_draft:`, `prep:`), och API:n delar bara ut id utan kolon
+(nanoid, `guided_`/`audit_` plus hex), så en kund kan aldrig sätta
+`consumed_at` på en privat rad. En kontosammanslagning
+(`kostnadsfri-account.ts`) flyttar raderna med kontot. Skrivningen är
+fail-open: ett fel loggas och strömmen slutar som förut, och taket missar då
+den ordern.
+
+`prompt_handoffs` med `source = 'our-cost-run'` och `'our-cost-refused'` är
+skyddet mot omtag på vår bekostnad (PR E, ägarbeslutet 2026-12-14,
+[our-cost-guard.ts](../../src/lib/db/services/our-cost-guard.ts)), utan
+migrering. `id` är `our-cost:` plus sha256 av `[user_id, körningens nyckel]`
+(begärans claimKey, `order-stop:<version>` för ett stopp av versionens
+beställning, annars en nyckel per körning), `prompt` är tom och `payload` är
+`{ chatId, versionId, reason }`. `our-cost-run` är en körning på vår bekostnad;
+skyddet räknar kontots rader med `created_at` inom det senaste dygnet och
+`consumed_at IS NULL`, per version (`payload.versionId`, högst 3) och per
+konto (högst 10), under `pg_advisory_xact_lock` per konto. `our-cost-refused`
+är journalen för en körning som skyddet nekade, med `scope` och `runs` i
+`payload`; den bär körningens eget id, så en senare skrivning av samma körning
+räknar den aldrig, och inget läser den som räknad. En reserverad körning som
+inte slutade på vår bekostnad får `consumed_at` och `payload.releasedAt`.
+Adminöppningen av kundens spärrar rör inte raderna.
 
 `prompt_handoffs` med `source = 'build-preparation-draft'` och
 `'build-preparation'` är byggunderlaget

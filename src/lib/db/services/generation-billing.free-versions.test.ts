@@ -32,9 +32,9 @@ vi.mock("./kostnadsfri-campaign", () => ({
 const unbilledReopen = vi.hoisted(() =>
   vi.fn(async (_input: unknown, _now?: Date, _executor?: unknown) => ({ released: 0 })));
 /**
- * F2 on #2254: the rows of the cap of ten in `prompt_handoffs`, written here
- * by the cap's own writer's rule (one row per account and run key) and read by
- * the cap's real reader through the fake below.
+ * The rows of the caps in `prompt_handoffs`, written here by the caps' own
+ * writer's rule (one row per account and run key) and read by the caps' real
+ * reader through the fake below. PR E: an `our_fault` stop never writes one.
  */
 const handoffs = vi.hoisted(() => [] as Array<Record<string, unknown>>);
 const unbilledRecord = vi.hoisted(() => vi.fn(async (input: {
@@ -50,6 +50,19 @@ vi.mock("./unbilled-order-block", async (importOriginal) => ({
   ...await importOriginal<typeof import("./unbilled-order-block")>(),
   reopenUnbilledOrderBuildBlock: unbilledReopen,
   recordUnbilledOrder: unbilledRecord,
+}));
+/**
+ * PR E: the internal guard's counted runs, by its writer's rule (one row per
+ * account and run key). The guard's SQL has its own tests.
+ */
+const ourCostRuns = vi.hoisted(() => [] as Array<Record<string, unknown>>);
+vi.mock("./our-cost-guard", async (importOriginal) => ({
+  ...await importOriginal<typeof import("./our-cost-guard")>(),
+  recordOurCostRun: async (input: { userId: string; versionId: string; runKey: string; reason: string }) => {
+    if (ourCostRuns.some((row) => row.user_id === input.userId && row.run_key === input.runKey)) return false;
+    ourCostRuns.push({ user_id: input.userId, version_id: input.versionId, run_key: input.runKey, reason: input.reason });
+    return true;
+  },
 }));
 /** SM-202: restore groups by version; a version outside any group is alone. The SQL has its own tests. */
 const restoreGroups = vi.hoisted(() => new Map<string, string[]>());
@@ -352,8 +365,7 @@ fake.db = {
 const billing = await import("./generation-billing");
 const order = await import("./quality-gate-order");
 const waivedRepair = await import("@/lib/api/engine/chats/waived-version-repair");
-const { accountBuildBlockResponse, readAccountBuildBlock } = await import("@/lib/credits/quality-gate-build-block");
-const { REPEATED_ORDER_BUILD_BLOCK_CODE } = await import("./unbilled-order-block");
+const { readAccountBuildBlock } = await import("@/lib/credits/quality-gate-build-block");
 
 const USER = "user_h25";
 const CHAT = "chat_h25";
@@ -451,6 +463,7 @@ function resetState() {
   state.locks.clear();
   state.trace = [];
   handoffs.length = 0;
+  ourCostRuns.length = 0;
   restoreGroups.clear();
   txSeq = 0;
 }
@@ -1278,6 +1291,38 @@ describe("D04: en version som kvalitetsgrinden slutligt stoppar", () => {
     return settleStop(versionId, verdict);
   };
 
+  // SM-231 (PR E, fynd F1 on #2274): the customer stopped a repair in place
+  // while the order was open (the conflict notes the request, SQL in the
+  // recovery test). A later rejection stops the order and gives the build
+  // back, but the stopped repair's own usage stays charged (the owner's
+  // decision 2026-12-12: the customer's own stop is charged).
+  describe("SM-231: kundens avbrutna reparation på plats", () => {
+    const twoCalls = calculateCustomerCharge({ providerCostMicroUsd: 2 * COST_MICRO_USD, ...PRICING }).credits;
+
+    it("en senare underkänd kontroll ger tillbaka bygget men inte den avbrutna reparationens egen kostnad", async () => {
+      seedUser({ diamonds: 100, free_generation_available: false });
+      seedOrder("v1", { free_generation_eligible: false,
+        price_breakdown: { qualityGateOrder: "open", qualityGateCustomerStoppedRepairs: ["fix"] } });
+      repairUsage("v1", "fix");
+      expect(await settle("v1")).toMatchObject({ status: "charged", creditsCharged: twoCalls });
+      expect(breakdown("v1").qualityGateCustomerStoppedRepairs).toEqual(["fix"]);
+
+      expect(await stopped("v1")).toMatchObject({ status: "charged", creditsCharged: EXPECTED_CHARGE,
+        creditsRefundedThisRun: twoCalls - EXPECTED_CHARGE });
+      expect(user()).toMatchObject({ diamonds: 100 - EXPECTED_CHARGE });
+      expect(breakdown("v1")).toMatchObject({ qualityGateStop: "rejected", qualityGateCustomerStoppedRepairs: ["fix"] });
+    });
+
+    it("utan en avbruten reparation ger samma underkännande tillbaka allt, som förut", async () => {
+      seedUser({ diamonds: 100, free_generation_available: false });
+      seedOrder("v1", { free_generation_eligible: false });
+      repairUsage("v1", "fix");
+      expect(await settle("v1")).toMatchObject({ creditsCharged: twoCalls });
+      expect(await stopped("v1")).toMatchObject({ status: REJECTED, creditsCharged: 0 });
+      expect(user()).toMatchObject({ diamonds: 100 });
+    });
+  });
+
   describe("punkt A: kostar 0 och tar ingen gratisversion, exakt en gång", () => {
     it("ger tillbaka det som debiterades medan kontrollen pågick, och vår kostnad står kvar i usage och på markören", async () => {
       seedUser({ diamonds: 100, free_generation_available: false });
@@ -1662,62 +1707,64 @@ describe("D04: en version som kvalitetsgrinden slutligt stoppar", () => {
     });
   });
 
-  // F2 on #2254 (the coordinator's decision, the owner is asked afterwards):
-  // an `our_fault` stop on our install tooling, which the customer's code can
-  // bring about, still costs 0 but counts in the cap of ten (G4); every other
-  // `our_fault` counts in no cap.
-  describe("F2 på #2254: vårt installfel räknas i taket på tio", () => {
+  // PR E (the owner's decision 2026-12-14, replacing F2 on #2254): our
+  // install tooling's stop, which the customer's code can bring about, costs
+  // 0 and counts in none of the customer's caps (G1, G2); like every
+  // `our_fault` stop it counts once in the internal guard on our cost.
+  describe("PR E: vårt installfel räknas bara i det interna skyddet, aldrig i taket på tio", () => {
     const stopOnOurTooling = (versionId: string, cause: "install_tooling" | null = "install_tooling",
-      verdict: "rejected" | "our_fault" = "our_fault") => {
+      verdict: "rejected" | "our_fault" = "our_fault", repairRequest?: { claimKey: string; ordinaryPaid: true }) => {
       if (!state.billings.has(versionId)) seedOrder(versionId);
       gateRow(versionId, "failed");
       return billing.settleGenerationBilling({ chatId: CHAT, versionId, userId: USER, isTest: false,
-        qualityGateVerdict: verdict, ...(cause && { qualityGateStopCause: cause }) });
+        qualityGateVerdict: verdict, ...(cause && { qualityGateStopCause: cause }),
+        ...(repairRequest && { repairRequest }) });
     };
 
-    it("tio installfel samma dygn: det elfte bygget nekas med takets vanliga svar, och inget av dem debiteras", async () => {
+    it("elva installfel samma dygn: inget bygge nekas, inget debiteras, och alla står i skyddet", async () => {
       seedUser({ diamonds: 100, free_generation_available: false });
-      for (let i = 1; i <= 9; i++) {
+      for (let i = 1; i <= 11; i++) {
         expect(await stopOnOurTooling(`t${i}`)).toMatchObject({ status: OUR_FAULT, creditsCharged: 0 });
       }
       expect(await readAccountBuildBlock(USER)).toBeNull();
 
-      await stopOnOurTooling("t10");
-      const block = await readAccountBuildBlock(USER);
-      expect(block).toMatchObject({ blocked: true, kind: "repeated_orders", orders: 10 });
-      const refusal = accountBuildBlockResponse(block!);
-      expect(refusal.status).toBe(403);
-      expect(await refusal.json()).toMatchObject({ code: REPEATED_ORDER_BUILD_BLOCK_CODE, limitReached: true });
-
-      // Never charged, and the quality gate's block of three is not touched.
+      // Never charged, no row of the caps, and the block of three is not touched.
       expect(user()).toMatchObject({ diamonds: 100 });
       expect(state.transactions.filter((row) => row.type === "generation_usage")).toEqual([]);
-      expect(handoffs.map((row) => row.reason)).toEqual(Array(10).fill(billing.INSTALL_TOOLING_STOP_REASON));
+      expect(handoffs).toEqual([]);
       expect(await billing.getQualityGateBuildBlock(USER)).toEqual({ blocked: false });
+      expect(ourCostRuns).toHaveLength(11);
+      expect(ourCostRuns[0]).toEqual({ user_id: USER, version_id: "t1", run_key: "order-stop:t1", reason: "install_tooling" });
     });
 
-    it("räknas en gång per stopp; övriga our_fault och ett underkännande räknas inte här", async () => {
+    it("räknas en gång per stopp, också övriga our_fault; ett underkännande räknas inte i skyddet", async () => {
       seedUser({ diamonds: 100, free_generation_available: false });
       await stopOnOurTooling("t1");
       await stopOnOurTooling("t1");
       await stopOnOurTooling("o1", null);
       await stopOnOurTooling("r1", "install_tooling", "rejected");
-      expect(handoffs).toEqual([expect.objectContaining({ user_id: USER, kind: "repeated", reason: "install_tooling" })]);
+      expect(ourCostRuns).toEqual([
+        expect.objectContaining({ version_id: "t1", reason: "install_tooling" }),
+        expect.objectContaining({ version_id: "o1", run_key: "order-stop:o1", reason: "our_fault" }),
+      ]);
+      expect(handoffs).toEqual([]);
     });
 
-    it("reparationsruttens betalda begäran som grinden vägrade på vårt verktyg räknas också, en gång", async () => {
+    it("en namngiven begäran räknas på sin egen nyckel, samma rad som reservationen före fixern", async () => {
+      seedUser({ diamonds: 100, free_generation_available: false });
+      await stopOnOurTooling("d1", null, "our_fault", { claimKey: "deploy-req", ordinaryPaid: true });
+      expect(ourCostRuns).toEqual([expect.objectContaining({ version_id: "d1", run_key: "deploy-req" })]);
+    });
+
+    it("reparationsruttens betalda begäran stoppas som vårt fel utan rad här: rutten räknar sin körning själv", async () => {
       seedUser({ diamonds: 100 });
       state.chatOwner = USER;
-      seedOrder("a", { free_generation_eligible: false, claim_keys: ["base", "dep", "prov"],
+      seedOrder("a", { free_generation_eligible: false, claim_keys: ["base", "dep"],
         price_breakdown: { qualityGateOrder: "approved" } });
-      const interrupted = (claimKey: string, cause?: "install_tooling") => billing.settleRepairInterruptedByOurFault({
-        chatId: CHAT, versionId: "a", repairRequest: { claimKey, ordinaryPaid: true },
-        source: "repair_route_our_tooling", ...(cause && { cause }) });
-
-      expect(await interrupted("dep", "install_tooling")).toBe(true);
-      expect(await interrupted("dep", "install_tooling")).toBe(false);
-      expect(await interrupted("prov")).toBe(true);
-      expect(handoffs).toEqual([expect.objectContaining({ user_id: USER, kind: "repeated", reason: "install_tooling" })]);
+      expect(await billing.settleRepairInterruptedByOurFault({ chatId: CHAT, versionId: "a",
+        repairRequest: { claimKey: "dep", ordinaryPaid: true }, source: "repair_route_our_tooling" })).toBe(true);
+      expect(handoffs).toEqual([]);
+      expect(ourCostRuns).toEqual([]);
     });
   });
 
