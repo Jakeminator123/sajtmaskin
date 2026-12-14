@@ -8,6 +8,7 @@ import {
   classifyProviderError,
   isInfrastructureError,
   isOurFault,
+  isRequestTooLarge,
   OUR_FAULT_PERMANENT_SV,
   OUR_FAULT_TRANSIENT_SV,
   OUTPUT_TRUNCATED_SV,
@@ -230,6 +231,27 @@ describe("classifyProviderError (B3)", () => {
 // Kvotfel 2026-12-09: a spent account balance reached the customer as
 // "OpenAI-kvoten slut. Fyll på i ditt OpenAI-konto." The key and the account
 // are Sajtmaskin's; the customer can do nothing about either.
+// SM-214: a request the provider refused as too long or too large is one the
+// customer can repeat, so its ending counts toward the cap of ten.
+describe("isRequestTooLarge", () => {
+  it.each([
+    ["the provider's too-long code", { code: "context_length_exceeded", message: "This model's maximum context length" }],
+    ["a 413 without a code", { status: 413, message: "Request Entity Too Large" }],
+  ])("reads %s, also after a second classification of the public text", (_label, error) => {
+    const classified = classifyProviderError(error);
+    expect(isRequestTooLarge(classified)).toBe(true);
+    expect(isRequestTooLarge(classifyProviderError({ message: classified.userMessage }))).toBe(true);
+  });
+
+  it.each([
+    ["an unclassified error", new Error("unexpected state")],
+    ["a provider fault", { status: 503, message: "Service Unavailable" }],
+    ["a cut answer", { code: "output_truncated", message: "cut" }],
+  ])("never reads %s", (_label, error) => {
+    expect(isRequestTooLarge(classifyProviderError(error))).toBe(false);
+  });
+});
+
 describe("customer text for a provider fault", () => {
   const CREDIT_PROMISE = /drar inget|kostar inget|debiteras inte|ditt konto|credits?\b/i;
   const providerFaultErrors: Array<[string, unknown]> = [

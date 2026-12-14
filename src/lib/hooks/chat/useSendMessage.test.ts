@@ -1367,6 +1367,63 @@ describe("useSendMessage outcome contract", () => {
     else expect(capturedBody?.meta).not.toHaveProperty("acceptPaidRepair");
   });
 
+  // SM-201, SM-215: the builder's automatic autofix asks the server to verify
+  // it; only an autofix pinned to its version carries the ask.
+  it.each([
+    ["an autofix pinned to its version", "autofix", "ver_css", true],
+    ["an inline send", "inline", "ver_css", false],
+    ["an autofix without a pinned version", "autofix", undefined, false],
+  ] as const)("sends meta.systemAutofix only for %s", async (_label, sourceKind, override, expected) => {
+    fetchMock.mockImplementation(async (_url: string, init?: RequestInit) => {
+      capturedBody = JSON.parse(String(init?.body));
+      return new Response(null, { status: 200 });
+    });
+    handleSseStream.mockResolvedValue(undefined);
+    const { result } = createHarness({ activeVersionId: "ver_css", latestKnownVersionId: "ver_css" });
+    await send(result, "AUTO-FIX REQUEST — TARGETED REPAIR", {
+      promptSourceMeta: { sourceKind, isTechnical: true, preservePayload: true },
+      systemAutofix: true,
+      ...(override && { engineBaseVersionIdOverride: override }),
+    });
+    if (expected) expect(capturedBody?.meta).toMatchObject({ systemAutofix: true });
+    else expect(capturedBody?.meta).not.toHaveProperty("systemAutofix");
+  });
+
+  // The paid-repair offer resends the automatic fix's options with
+  // acceptPaidRepair: that is the customer's own order, never the system's.
+  it("never asks for a system autofix on a paid repair the customer accepted", async () => {
+    fetchMock.mockImplementation(async (_url: string, init?: RequestInit) => {
+      capturedBody = JSON.parse(String(init?.body));
+      return new Response(null, { status: 200 });
+    });
+    handleSseStream.mockResolvedValue(undefined);
+    const { result } = createHarness({ activeVersionId: "ver_css", latestKnownVersionId: "ver_css" });
+    await send(result, "AUTO-FIX REQUEST — TARGETED REPAIR", {
+      promptSourceMeta: { sourceKind: "autofix", isTechnical: true, preservePayload: true },
+      systemAutofix: true,
+      acceptPaidRepair: true,
+      engineBaseVersionIdOverride: "ver_css",
+    });
+    expect(capturedBody?.meta).toMatchObject({ acceptPaidRepair: true });
+    expect(capturedBody?.meta).not.toHaveProperty("systemAutofix");
+  });
+
+  it("settles a 409 system_autofix_unverified quietly: nothing ran, nothing to retry", async () => {
+    const refusal = "Den automatiska rättningen startades inte: versionen har ändrats eller är redan kontrollerad. Inget debiterades.";
+    fetchMock.mockResolvedValue(jsonResponse(409, { error: refusal, reason: "system_autofix_unverified" }));
+    const { result, messagesBox } = createHarness({ activeVersionId: "ver_css", latestKnownVersionId: "ver_css" });
+    expect(await send(result, "AUTO-FIX REQUEST — TARGETED REPAIR", {
+      promptSourceMeta: { sourceKind: "autofix", isTechnical: true, preservePayload: true },
+      systemAutofix: true,
+      engineBaseVersionIdOverride: "ver_css",
+    })).toEqual({ status: "rejected", reason: "system_autofix_unverified", turnRecorded: false });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(handleSseStream).not.toHaveBeenCalled();
+    expect(toast.error).not.toHaveBeenCalled();
+    expect(messagesBox.current.some((message) => message.role === "user")).toBe(false);
+    expect(messagesBox.current.some((message) => message.isStreaming)).toBe(false);
+  });
+
   // Fynd 1: Alina's start is decided by the server; the client never resends or rebuilds it.
   describe("Alina's start (options.quickStartId)", () => {
     const START_ID = "6f1c2a8e-3b4d-4e5f-8a9b-0c1d2e3f4a5b";

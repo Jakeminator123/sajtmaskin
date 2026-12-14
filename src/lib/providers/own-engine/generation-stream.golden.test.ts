@@ -307,6 +307,28 @@ describe("createOwnEngineGenerationStream (golden SSE)", () => {
       expect(establishGenerationBillingMock).not.toHaveBeenCalled();
       expect(settleGenerationBillingMock).not.toHaveBeenCalled();
     });
+
+    // SM-214: the reverted follow-up is not the customer's failure (fynd 3 on
+    // #2237), so it stays out of the five, but its model cost cannot repeat
+    // freely: the customer can repeat it, so it counts toward the cap of ten
+    // (the coordinator's decision 2026-12-14), after the order completed.
+    it("counts toward the cap of ten, never toward the five", async () => {
+      finalizeAndSaveVersionMock.mockRejectedValueOnce(reverted());
+      const onCompleted = vi.fn(async () => {});
+      const unbilled = vi.fn(async (_reason: string, _kind: "counted" | "repeated" | "journal") => {});
+      await collectSseEvents(createOwnEngineGenerationStream(params({ onCompleted, onUnbilledWithoutVersion: unbilled })));
+      expect(unbilled).toHaveBeenCalledExactlyOnceWith("change_not_applied", "repeated");
+      expect(onCompleted.mock.invocationCallOrder[0]!).toBeLessThan(unbilled.mock.invocationCallOrder[0]!);
+    });
+
+    it("does not count a reverted follow-up after the customer's stop", async () => {
+      finalizeAndSaveVersionMock.mockRejectedValueOnce(reverted());
+      const unbilled = vi.fn(async (_reason: string, _kind: "counted" | "repeated" | "journal") => {});
+      await collectSseEvents(createOwnEngineGenerationStream(params({
+        abortSignal: AbortSignal.abort(), onUnbilledWithoutVersion: unbilled,
+      })));
+      expect(unbilled).not.toHaveBeenCalled();
+    });
   });
 
   it("emits chatId, meta, forwarded content, then done with version after pipeline done", async () => {
@@ -1793,7 +1815,7 @@ describe("createOwnEngineGenerationStream (golden SSE)", () => {
     };
     const doneOf = (events: Array<{ event: string; data: unknown }>) =>
       events.find((event) => event.event === "done")?.data as Record<string, unknown> | undefined;
-    const unbilledSpy = () => vi.fn(async (_reason: string) => {});
+    const unbilledSpy = () => vi.fn(async (_reason: string, _kind: "counted" | "repeated" | "journal") => {});
     const emptyGeneration = async (chatId: string) => {
       const { EmptyGenerationError } = await import("@/lib/gen/stream/finalize-version");
       finalizeAndSaveVersionMock.mockRejectedValue(new EmptyGenerationError(chatId, null));
@@ -1835,6 +1857,18 @@ describe("createOwnEngineGenerationStream (golden SSE)", () => {
           silentModel: true,
         }) + formatSSEEvent("done", { promptTokens: 2, completionTokens: 0 }));
       }],
+      // SM-214: finalize refused the model's answer after a full call, like the
+      // form scope (c): typed, so it counts instead of ending as a thrown error.
+      ["g: a registry block section finalize could not verify", "registry_block_unverified", async (chatId: string) => {
+        const { RegistryBlockUnverifiedError } = await import("@/lib/gen/stream/finalize-version/errors");
+        finalizeAndSaveVersionMock.mockRejectedValue(new RegistryBlockUnverifiedError("section"));
+        return withPipeline(chatId, formatSSEEvent("content", { text: "code" }) + formatSSEEvent("done", {}));
+      }],
+      ["h: a registry block result finalize could not verify", "registry_block_unverified", async (chatId: string) => {
+        const { RegistryBlockUnverifiedError } = await import("@/lib/gen/stream/finalize-version/errors");
+        finalizeAndSaveVersionMock.mockRejectedValue(new RegistryBlockUnverifiedError("result"));
+        return withPipeline(chatId, formatSSEEvent("content", { text: "code" }) + formatSSEEvent("done", {}));
+      }],
     ])("%s costs 0 and takes no free version", async (_label, reason, setup) => {
       const chatId = `chat_f07_${reason}`;
       const { commit, once } = chargeSpy();
@@ -1856,28 +1890,51 @@ describe("createOwnEngineGenerationStream (golden SSE)", () => {
       // F07 step 5: the order ended for good at cost 0, so the account's cap
       // hears it exactly once, with the ending's reason.
       expect(unbilled).toHaveBeenCalledOnce();
-      expect(unbilled).toHaveBeenCalledWith(doneOf(events)?.reason);
+      expect(unbilled).toHaveBeenCalledWith(doneOf(events)?.reason, "counted");
     });
+
+    it.each(["section", "result"] as const)(
+      "tells the customer why a registry block (%s) gave no version (SM-214)",
+      async (check) => {
+        const { RegistryBlockUnverifiedError } = await import("@/lib/gen/stream/finalize-version/errors");
+        const error = new RegistryBlockUnverifiedError(check);
+        finalizeAndSaveVersionMock.mockRejectedValue(error);
+        const events = await collectSseEvents(createOwnEngineGenerationStream({
+          ...withPipeline(`chat_sm214_${check}`, formatSSEEvent("content", { text: "code" }) + formatSSEEvent("done", {})),
+          commitCredits: chargeSpy().once,
+        }));
+        expect(events.find((event) => event.event === "error")?.data).toEqual({ message: error.message });
+        expect(doneOf(events)).toMatchObject({ reason: "registry_block_unverified", buildRequestOutcome: "failed" });
+        expect(error.message).toBe(check === "section"
+          ? "Kundens befintliga innehåll i den valda sektionen kunde inte verifieras för monteringen."
+          : "Det valda registerblocket kunde inte verifieras i resultatfilerna.");
+      },
+    );
 
     // The coordinator's decision on fynd 2 in the review of #2237 (not the
     // owner's words): an ending after a thrown error, or after a pipeline error
     // that is not the model's own outcome, still costs 0 but is not counted
-    // toward the account's cap. Such an error is more often ours.
+    // toward the five. Such an error is more often ours. The coordinator's
+    // decision 2026-12-14 (SM-214): a request the provider refused as too long
+    // or too large, which the customer can repeat, counts toward the cap of
+    // ten; any other such ending goes to the journal only and never blocks.
     it.each([
-      ["finalize throwing in the fallback flush (prob 03)", "stream_ended_without_version", (chatId: string) => {
+      ["finalize throwing in the fallback flush (prob 03)", "stream_ended_without_version", "journal", (chatId: string) => {
         finalizeAndSaveVersionMock.mockRejectedValue(new Error("persist exploded"));
         return withPipeline(chatId, formatSSEEvent("content", { text: '```tsx file="app/page.tsx"\nexport default 1\n```' }));
       }],
-      ["finalize throwing at done and again in the fallback flush", "stream_ended_without_version", (chatId: string) => {
+      ["finalize throwing at done and again in the fallback flush", "stream_ended_without_version", "journal", (chatId: string) => {
         finalizeAndSaveVersionMock.mockRejectedValue(new Error("persist exploded"));
         return withPipeline(chatId, formatSSEEvent("content", { text: '```tsx file="app/page.tsx"\nexport default 1\n```' }) +
           formatSSEEvent("done", {}));
       }],
-      ["an unclassified pipeline error (prob 07)", "stream_ended_empty_output", (chatId: string) =>
+      ["an unclassified pipeline error (prob 07)", "stream_ended_empty_output", "journal", (chatId: string) =>
         withPipeline(chatId, formatSSEEvent("error", { message: "Something unexpected" }))],
-      ["a request the provider refused as too long", "stream_ended_empty_output", (chatId: string) =>
+      ["a request the provider refused as too long", "stream_ended_empty_output", "repeated", (chatId: string) =>
         withPipeline(chatId, formatSSEEvent("error", { message: "Underlaget blev för långt.", code: "context_length_exceeded" }))],
-      ["a stream that threw in our code", "stream_ended_empty_output", (chatId: string) => ({
+      ["a request the provider refused as too large (413)", "stream_ended_empty_output", "repeated", (chatId: string) =>
+        withPipeline(chatId, formatSSEEvent("error", { message: "Request too large", status: 413 }))],
+      ["a stream that threw in our code", "stream_ended_empty_output", "journal", (chatId: string) => ({
         ...providerFaultParams(chatId, {}),
         pipelineStream: new ReadableStream<Uint8Array>({
           start(controller) {
@@ -1885,7 +1942,15 @@ describe("createOwnEngineGenerationStream (golden SSE)", () => {
           },
         }),
       })],
-    ])("%s costs 0 but is not counted toward the account's cap", async (_label, reason, setup) => {
+      ["a thrown request-too-long error", "stream_ended_empty_output", "repeated", (chatId: string) => ({
+        ...providerFaultParams(chatId, {}),
+        pipelineStream: new ReadableStream<Uint8Array>({
+          start(controller) {
+            controller.error(Object.assign(new Error("too long"), { code: "context_length_exceeded" }));
+          },
+        }),
+      })],
+    ] as const)("%s costs 0, stays out of the five and is told as %s", async (_label, reason, kind, setup) => {
       const chatId = `chat_f07_error_${reason}`;
       const { commit, once } = chargeSpy();
       const unbilled = unbilledSpy();
@@ -1901,7 +1966,7 @@ describe("createOwnEngineGenerationStream (golden SSE)", () => {
       // Not classified as ours: the campaign guard counts the turn as before.
       expect(logGenerationMock.mock.calls.filter((call) => String(call[5] ?? "").startsWith(OUR_FAULT_LOG_PREFIX)))
         .toHaveLength(0);
-      expect(unbilled).not.toHaveBeenCalled();
+      expect(unbilled).toHaveBeenCalledExactlyOnceWith(reason, kind);
     });
 
     it("charges the customer's own stop (Avbryt) as before, once", async () => {

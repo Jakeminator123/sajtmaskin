@@ -45,7 +45,7 @@ type StreamParams = Parameters<typeof createOwnEngineGenerationStream>[0];
 
 const commitCredits = vi.fn();
 /** F07 step 5: the account's cap hears only a final order at cost 0. */
-const onUnbilled = vi.fn(async (_reason: string) => {});
+const onUnbilled = vi.fn(async (_reason: string, _kind: "counted" | "repeated" | "journal") => {});
 
 function streamParams(chatId: string, pipelineStream: ReadableStream<Uint8Array>): StreamParams {
   return {
@@ -283,6 +283,6 @@ describe("infrastructureFault utan version (granskningen av #2124, k4; F07)", ()
     expect(onOurFault).not.toHaveBeenCalled();
     // A final order at cost 0 that was not our fault: counted toward the cap, once.
     expect(onUnbilled).toHaveBeenCalledOnce();
-    expect(onUnbilled).toHaveBeenCalledWith("partial_file_output");
+    expect(onUnbilled).toHaveBeenCalledWith("partial_file_output", "counted");
   });
 });

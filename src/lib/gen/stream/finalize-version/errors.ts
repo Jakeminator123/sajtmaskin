@@ -39,6 +39,26 @@ export class CustomerFormReplacementScopeError extends Error {
 }
 
 /**
+ * `SM-214`: finalize could not verify the customer's accepted registry block
+ * in the model's answer, either the chosen section on the page (`section`) or
+ * the block's source in the result files (`result`). Like its sibling above,
+ * the model's delivery refused after a full call, before anything was saved:
+ * the order ends without a version at cost 0 and counts toward the account's
+ * cap (`generation-stream.ts`), unlike a plain thrown error.
+ */
+export class RegistryBlockUnverifiedError extends Error {
+  readonly check: "section" | "result";
+
+  constructor(check: "section" | "result") {
+    super(check === "section"
+      ? "Kundens befintliga innehåll i den valda sektionen kunde inte verifieras för monteringen."
+      : "Det valda registerblocket kunde inte verifieras i resultatfilerna.");
+    this.name = "RegistryBlockUnverifiedError";
+    this.check = check;
+  }
+}
+
+/**
  * The merge guards reverted every file of a follow-up, so the version would
  * be a copy of its base. Ägarbeslut 2026-12-10: no new version and no charge
  * (neither credits nor the campaign's free turn). Finalize has saved only the

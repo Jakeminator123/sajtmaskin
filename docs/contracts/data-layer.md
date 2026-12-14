@@ -326,13 +326,20 @@ till requestens claim-nyckel.
 `prompt_handoffs` med `source = 'f07-unbilled-order'` (F07 steg 5,
 [unbilled-order-block.ts](../../src/lib/db/services/unbilled-order-block.ts))
 är en rad per accepterad bygg- eller reparationsorder som slutat utan version
-och kostat 0 enligt F07, för kontots tak. Raden kräver ingen migrering: `id` är
-`f07-unbilled:` plus sha256 av `[user_id, körningens claimKey]`, så
-primärnyckeln räknar en körning en gång. `prompt` är tom, och `payload` är
-`{ chatId, reason, buildRequestId? }`. Taket räknar kontots rader med källan
-och prefixet, `created_at` inom det senaste dygnet och `consumed_at IS NULL`.
-En admin som öppnar spärren sätter `consumed_at` och `payload.releasedAt` och
-`releasedBy` i en sats, i samma transaktion som kvalitetsspärrens öppning
+och kostat 0 enligt F07, för kontots tak på fem. `source =
+'f07-repeated-order'` är samma rad för ett slut som kunden själv kan upprepa,
+för taket på tio (`SM-214`), och `source = 'f07-unbilled-journal'` för ett
+slut efter vårt kastade fel och för varje slut i en systemstartad autofix som
+servern verifierat, som bara journalförs och som inget tak läser.
+Raden kräver ingen migrering: `id` är `f07-unbilled:` plus sha256 av
+`[user_id, körningens claimKey]` för alla tre källorna, så primärnyckeln
+skriver en körning en gång och under en källa. `prompt` är tom, och `payload`
+är `{ chatId, reason, buildRequestId? }`. Taken läser kontots rader med de två
+takkällorna och prefixet, `created_at` inom det senaste dygnet och
+`consumed_at IS NULL`, i en fråga, och räknar källorna var för sig. En admin
+som öppnar spärren sätter `consumed_at` och `payload.releasedAt` och
+`releasedBy` på de två takkällornas rader i en sats, i samma transaktion som
+kvalitetsspärrens öppning
 (`reopenAccountBuildBlocks`). Läsningen går via `idx_prompt_handoffs_user`, som
 finns i `schema.ts` och `add-performance-indexes.mjs` men inte i `db-init.mjs`;
 utan det avgränsar `idx_prompt_handoffs_created_at` läsningen till dygnet.
@@ -374,6 +381,18 @@ och projekt, annat `id` än nyckelns eget) där
 `stopRequested` är `true`. `acceptBuildRequest` skriver `preparation.id` vid
 antagningen (PR C). Ett kvitto som misslyckades, stoppades eller är en
 gravsten låser inte, och ett anspråk som aldrig blev en order tas över.
+
+`engine_version_error_logs` med `id = 'customer-files-edit:' || version_id`
+(`category = 'customer-edit:files'`, `SM-201`,
+[customer-files-edit.ts](../../src/lib/db/services/customer-files-edit.ts)) är
+serverns post om att kunden sparat en egen ändring av versionens kod genom
+`/files`. Den skrivs i sparningens transaktion efter versionsraden
+(`updateVersionFiles` med `customerEdit`), en gång per version (`ON CONFLICT
+(id) DO NOTHING`), och bara när sparningen ändrar en fils sökväg eller innehåll.
+Id:t avgör, aldrig kategorin: en diagnostik genom `/error-log` får ett nanoid
+utan `:`. Repair-passens städning undantar kategorin. En systemstartad autofix
+verifieras bara på en version utan posten, och för en gaffling bara när
+föräldern inte heller har den. Ingen migrering.
 
 ### Säkerhets-strikthet (constraints i DB:n)
 

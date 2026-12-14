@@ -14,6 +14,7 @@ import { assertDbConfigured } from "./shared";
 import type { VersionErrorLog } from "./shared";
 import { appendBugRegisterEntries } from "@/lib/logging/bug-register";
 import { classifyVersionDefect } from "@/lib/logging/version-defect-signature";
+import { CUSTOMER_FILES_EDIT_LOG_CATEGORY } from "./customer-files-edit";
 
 type VersionErrorLogPayload = {
   chatId: string;
@@ -57,6 +58,8 @@ export type ProductPostcheckCommitResult =
  */
 export const PRUNE_EXEMPT_CATEGORIES = [
   SERVER_REPAIR_BUDGET_LOG_CATEGORY,
+  // SM-201: the record of the customer's own file save must outlive repair passes.
+  CUSTOMER_FILES_EDIT_LOG_CATEGORY,
   "f3-readiness:missing-env",
   "preview:client-error",
   "server-repair:phase",
