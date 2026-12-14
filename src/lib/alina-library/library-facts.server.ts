@@ -322,20 +322,40 @@ export async function readLibraryItemSource(
 }
 
 /**
+ * Whether the library actually answered the compatibility check and the
+ * dependency resolution of an item it returned. A failed or timed-out call
+ * still gives a source (`unknown`, no dependency files) for a preview; a
+ * caller that freezes the source (the sketch's confirmation) must not take
+ * that for the library's answer.
+ */
+export interface LibraryItemSourceChecks {
+  compatibility: boolean;
+  dependencies: boolean;
+}
+
+function compatibilityAnswered(assess: PromiseSettledResult<LibraryCallResult>): boolean {
+  return assess.status === "fulfilled" && assess.value.ok && isRecord(assess.value.value) &&
+    Array.isArray(assess.value.value.items) && assess.value.value.items.some(isRecord);
+}
+
+/**
  * `readLibraryItemSource` plus whether a missing item is the library's own
- * answer (`definitive`) or a failed read (unreachable, timed out).
+ * answer (`definitive`) or a failed read (unreachable, timed out), and which
+ * of the item's checks the library answered (`checks`; both true for
+ * Sajtmaskin's catalogue and for a missing item).
  */
 export async function readLibraryItemSourceWithStatus(
   ref: LibraryItemRef,
   signal: AbortSignal,
   options: ItemSourceOptions = {},
-): Promise<{ source: LibraryItemSource; definitive: boolean }> {
+): Promise<{ source: LibraryItemSource; definitive: boolean; checks: LibraryItemSourceChecks }> {
   const normalized = normalizeLibraryRef(ref);
   if (isCatalogueRegistry(normalized.registry)) {
     const source = await readCatalogueItemSource(normalized, { signal });
     return {
       source: options.primitives === false ? source : await withCataloguePrimitives(source, signal),
       definitive: true,
+      checks: { compatibility: true, dependencies: true },
     };
   }
   const args = itemArgs(normalized);
@@ -352,6 +372,7 @@ export async function readLibraryItemSourceWithStatus(
     return {
       source: { ref: normalized, facts: read.facts, files: [], dependencyFiles: [], npm: [], warnings: [] },
       definitive: read.definitive,
+      checks: { compatibility: true, dependencies: true },
     };
   }
 
@@ -385,6 +406,10 @@ export async function readLibraryItemSourceWithStatus(
       warnings,
     },
     definitive: true,
+    checks: {
+      compatibility: compatibilityAnswered(assess),
+      dependencies: resolved.status === "fulfilled" && resolved.value.ok && isRecord(resolved.value.value),
+    },
   };
 }
 

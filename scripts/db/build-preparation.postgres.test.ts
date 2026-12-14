@@ -25,8 +25,9 @@ import { Pool } from "pg";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 
 import * as schema from "../../src/lib/db/schema";
+import { buildSketch } from "../../src/lib/alina-library/sketch/test-helpers";
 import { DEFAULT_INIT_BUILD_CHOICES } from "../../src/lib/builder/init-build-choices";
-import type { PreparationBasisV1 } from "../../src/lib/builder/preparation/types";
+import type { FrozenSourcesV1, FrozenSourceV1, PreparationBasisV1 } from "../../src/lib/builder/preparation/types";
 import {
   checkDbEnvTarget,
   loadDbTargets,
@@ -41,8 +42,14 @@ vi.mock("@/lib/db/client", () => ({
   },
   dbConfigured: true,
 }));
-// The facts are not this contract's subject: no project_data row, no facts.
-vi.mock("@/lib/projects/business-facts-loader", () => ({ readBusinessFactsForProject: async () => null }));
+// The facts are not this contract's subject: no project_data row; a test that changes them sets `factsState.next`.
+const factsState = vi.hoisted(() => ({ next: null as unknown }));
+vi.mock("@/lib/projects/business-facts-loader", () => ({ readBusinessFactsForProject: async () => factsState.next }));
+// The sketch's sources (L4 PR E): the library is never called here; the frozen JSON and its read-back are this file's subject.
+const sources = vi.hoisted(() => ({ next: null as unknown }));
+vi.mock("@/lib/builder/preparation/sources.server", () => ({
+  resolveSketchSources: async () => ({ ok: true, sources: sources.next }),
+}));
 
 if (existsSync(".env.local")) loadEnvFile({ path: ".env.local", override: false, quiet: true });
 
@@ -207,6 +214,97 @@ describe.skipIf(!target.url)("the build basis against real Postgres (delivery 2,
       confirmed: { revision: 1, digest: saved.digest, id: confirmed.id, startedBy: key } });
     expect(prep.confirmedPreparationPayloadSchema.safeParse(await rawPayload(confirmed.id)).success).toBe(true);
     expect(await claim(owner, 1, key)).toEqual({ ok: false, reason: "unconfirmed_changes" });
+  });
+
+  it("freezes the sketch's sources in row 2, reads them back strictly, hands them to the claim, and reconfirms on a change (L4 PR E)", async () => {
+    const owner = await newProject("sources");
+    const sketch = buildSketch([
+      { op: "add_part", kind: "section", title: "Hero", source: { registry: "@magicui", name: "marquee" } },
+    ], "Kafé Linnea");
+    const withSketch: PreparationBasisV1 = { ...basis(), entry: "lab", sketch };
+    const source = (contentDigest: string): FrozenSourceV1 => ({
+      item: "@magicui/marquee", ref: { registry: "@magicui", name: "marquee" }, provider: "studio", type: "registry:block",
+      contentDigest, fileDigests: { "components/marquee.tsx": contentDigest, "@shadcn/button#components/ui/button.tsx": "e".repeat(64) },
+      npm: ["motion"], registryDependencies: ["button"], license: "MIT (allowed)", compatibility: "candidate", complete: true,
+      warnings: ["Beroendet «button» är delat."], use: "reference", reason: "Licens MIT.", chars: 1_234,
+    });
+    const frozen = (contentDigest: string): FrozenSourcesV1 =>
+      ({ v: 1, items: [source(contentDigest)], digest: contentDigest.replace(/./gu, "d"), budgetChars: 42_000 });
+    const saved = await service.savePreparationDraft(owner, { baseRevision: null, saveId: randomUUID(), by: "customer", basis: withSketch });
+    if (!saved.ok) throw new Error("fixture save was stale");
+
+    sources.next = frozen("a".repeat(64));
+    const first = await service.confirmPreparation(owner, { revision: 1, digest: saved.digest });
+    const ack = !first.ok && first.reason === "capacity" ? first.capacity.digest : undefined;
+    const one = await service.confirmPreparation(owner, { revision: 1, digest: saved.digest, acknowledgedCapacity: ack });
+    if (!one.ok) throw new Error(`confirm failed: ${one.reason}`);
+    const stored = await rawPayload(one.id);
+    expect(stored?.sources).toEqual(frozen("a".repeat(64)));
+    expect(prep.confirmedPreparationPayloadSchema.safeParse(stored).success).toBe(true);
+    expect(await claim(owner, 1, randomUUID())).toMatchObject({ ok: true, frozen: { id: one.id, sources: frozen("a".repeat(64)) } });
+
+    // Changed at the library: one more confirmation of the same revision gives a new immutable row.
+    sources.next = { ...frozen("b".repeat(64)), digest: "c".repeat(64) };
+    const two = await service.confirmPreparation(owner, { revision: 1, digest: saved.digest, acknowledgedCapacity: ack });
+    if (!two.ok) throw new Error(`reconfirm failed: ${two.reason}`);
+    expect(two.id).not.toBe(one.id);
+    expect((await rawPayload(one.id))?.sources).toEqual(frozen("a".repeat(64)));
+    expect((await rawPayload(service.preparationDraftId(owner.projectId)))?.confirmed).toMatchObject({ id: two.id, startedBy: null });
+
+    // A row written before L4 PR E has no sources key: it still reads and starts.
+    await pool.query("update prompt_handoffs set payload = payload - 'sources' where id = $1", [two.id]);
+    expect(await claim(owner, 1, randomUUID())).toMatchObject({ ok: true, frozen: { id: two.id, sources: null } });
+  });
+
+  // Review F2 of L4 PR E (G7): a started revision is never confirmed again under a new id, against real receipts.
+  it("refuses to confirm a started revision again when a source changed; the second start is refused (G7)", async () => {
+    const owner = await newProject("g7_sources");
+    const sketch = buildSketch([
+      { op: "add_part", kind: "section", title: "Hero", source: { registry: "@magicui", name: "marquee" } },
+    ], "Kafé Linnea");
+    const item = (contentDigest: string): FrozenSourcesV1 => ({ v: 1, budgetChars: 42_000, digest: contentDigest.replace(/./gu, "d"),
+      items: [{ item: "@magicui/marquee", ref: { registry: "@magicui", name: "marquee" }, provider: "studio", type: null,
+        contentDigest, fileDigests: { "a.tsx": contentDigest }, npm: [], registryDependencies: [], license: "MIT",
+        compatibility: "candidate", complete: true, warnings: [], use: "reference", reason: "Licens MIT.", chars: 10 }] });
+    const saved = await service.savePreparationDraft(owner, { baseRevision: null, saveId: randomUUID(), by: "customer",
+      basis: { ...basis(), entry: "lab", sketch } });
+    if (!saved.ok) throw new Error("fixture save was stale");
+    sources.next = item("a".repeat(64));
+    const first = await service.confirmPreparation(owner, { revision: 1, digest: saved.digest });
+    const ack = !first.ok && first.reason === "capacity" ? first.capacity.digest : undefined;
+    const one = await service.confirmPreparation(owner, { revision: 1, digest: saved.digest, acknowledgedCapacity: ack });
+    if (!one.ok) throw new Error(`confirm failed: ${one.reason}`);
+    const [k1, k2] = [randomUUID(), randomUUID()];
+    expect(await claim(owner, 1, k1)).toMatchObject({ ok: true });
+    await admit(owner, k1, one.id);
+
+    sources.next = { ...item("b".repeat(64)), digest: "c".repeat(64) };
+    expect(await service.confirmPreparation(owner, { revision: 1, digest: saved.digest, acknowledgedCapacity: ack }))
+      .toEqual({ ok: false, reason: "already_started", id: one.id, startedBy: k1 });
+    const rows = await pool.query("select id from prompt_handoffs where project_id = $1 and source = $2",
+      [owner.projectId, service.PREPARATION_SOURCE]);
+    expect(rows.rows).toEqual([{ id: one.id }]);
+    expect(await claim(owner, 1, k2)).toEqual({ ok: false, reason: "already_started", startedBy: k1 });
+  });
+
+  it("refuses to confirm a built revision again when the facts changed; the second start is refused (G7)", async () => {
+    const owner = await newProject("g7_facts");
+    const saved = await save(owner, null);
+    const { id } = await confirm(owner, 1, saved.digest);
+    const [k1, k2] = [randomUUID(), randomUUID()];
+    expect(await claim(owner, 1, k1)).toMatchObject({ ok: true });
+    await receipts.completeBuildRequest(await admit(owner, k1, id), randomUUID());
+
+    factsState.next = { hours: { mode: "unspecified", week: null },
+      contact: { phone: "040-12 34 56", email: null, orgNumber: null, address: null }, lastSetAt: "2026-12-14T06:00:00.000Z" };
+    try {
+      expect(await service.confirmPreparation(owner, { revision: 1, digest: saved.digest }))
+        .toEqual({ ok: false, reason: "already_started", id, startedBy: k1 });
+      expect((await rawPayload(service.preparationDraftId(owner.projectId)))?.confirmed).toMatchObject({ id, startedBy: k1 });
+      expect(await claim(owner, 1, k2)).toMatchObject({ ok: false });
+    } finally {
+      factsState.next = null;
+    }
   });
 
   it("lets exactly one of simultaneous claims by different keys through", async () => {
