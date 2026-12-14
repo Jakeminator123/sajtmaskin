@@ -420,6 +420,29 @@ describe("detectFollowUpCapabilities — booking", () => {
     expect(ordersHostedBooking(prompt)).toBe(false);
   });
 
+  // SM-218: a name right after the noun, or a genitive right before it, names a
+  // system someone already runs, not an order for Cal.com.
+  it.each([
+    "Länka till bokningssystemet Timma",
+    "Lägg till en länk till bokningssystemet Timma",
+    "Visa bokningssystemet Bokadirekt på sajten",
+    "Vi tar bokningar via Bokadirekts bokningssystem",
+    "Lägg till en knapp till Bokadirekts bokningssystem",
+    "Add a button to Timma's booking system",
+  ])("SM-218: a named or genitive booking system is no order: «%s»", (prompt) => {
+    expect(ordersHostedBooking(prompt)).toBe(false);
+  });
+
+  it.each([
+    // A pointing-back order still wins over the name.
+    "Vi har bokningssystemet Timma men vill ha ett nytt",
+    // «I» is no name.
+    "We want a booking system I can manage myself",
+    "Lägg till ett bokningssystem",
+  ])("SM-218: an order is kept next to a name: «%s»", (prompt) => {
+    expect(ordersHostedBooking(prompt)).toBe(true);
+  });
+
   // Second review of #2239 (head 6230364b1): a pointing-back order is read in
   // the next sentence part only, and a swap word only right before the noun.
   // Known limit, not locked here: «Vi använder Timma som bokningssystem. Vår

@@ -469,6 +469,32 @@ describe("ChatInterface draft retention", () => {
       expect(readPendingBuilderDraft()).toMatchObject({ text: "Bygg en annan sajt" });
     });
 
+    // SM-217: the restored draft left storage when the page loaded. Leaving
+    // again while the chat still loads (its version state unknown) must save
+    // the text and Byggval back, or they are gone before any saved start.
+    it("saves a restored chat draft again when the page leaves before the chat's version state is known", async () => {
+      window.history.replaceState({}, "", "/builder?project=proj_1&chatId=chat_1");
+      setCurrentInitBuildChoices(CHOSEN);
+      savePendingBuilderDraft({ text: "Bygg enligt planen", returnTo: "/builder?project=proj_1&chatId=chat_1", ...pendingInitDraftChoices(null) });
+      resetInitBuildChoices(); // the page reloads: the module starts over
+      const view = render(<ChatInterface chatId="chat_1" />);
+      const textarea = screen.getByLabelText("Skriv en uppdatering") as HTMLTextAreaElement;
+      await waitFor(() => expect(textarea.value).toBe("Bygg enligt planen"));
+      expect(readPendingBuilderDraft()).toBeNull(); // consumed on mount
+      act(() => { window.dispatchEvent(new Event("pagehide")); });
+      expect(readPendingBuilderDraft()).toMatchObject({
+        text: "Bygg enligt planen", returnTo: "/builder?project=proj_1&chatId=chat_1",
+        initBuildChoices: { pageCount: 3, siteType: "landing", tone: "warm" },
+      });
+
+      // Once the chat turns out to have its version, the text is an ordinary
+      // follow-up and nothing is kept on leaving.
+      sessionStorage.clear();
+      view.rerender(<ChatInterface chatId="chat_1" chatHasVersion />);
+      act(() => { window.dispatchEvent(new Event("pagehide")); });
+      expect(readPendingBuilderDraft()).toBeNull();
+    });
+
     it("saves nothing on leaving an existing chat or an empty composer", () => {
       window.history.replaceState({}, "", "/builder?project=proj_1&chatId=chat_1");
       const existing = render(<ChatInterface chatId="chat_1" />);

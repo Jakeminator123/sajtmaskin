@@ -11,7 +11,7 @@ import {
  * brief, and generation work.
  */
 import { detachGenerationFromClient, followClientAfterAll, generationAbortSignal, keepGenerationCleanupAlive, runWithGenerationWork, watchGenerationStop } from "@/lib/gen/stream/generation-work";
-import { agentBuildOrderPart, appendAgentBuildReferences } from "@/lib/openclaw/agent-build-order";
+import { AGENT_ORDER_CAPACITY_MESSAGE, agentBuildOrderPart, appendAgentBuildReferences } from "@/lib/openclaw/agent-build-order";
 import { registryReferenceCustomerOrder } from "@/lib/openclaw/component-proposal";
 import { registryChoiceCustomerOrder } from "@/lib/openclaw/registry-choice";
 import { hasVerifiedRegistryChoice, readRegistryChoiceBase, readRegistryChoicePreviousSourceParts, registryBlockInstructions, resolveAcceptedRegistryBlock, wasRegistryChoiceSubmitted } from "@/lib/openclaw/registry-choice.server";
@@ -205,6 +205,15 @@ export async function handleMessageStreamRequest(
         let message = requestedMessage;
         let system = requestSystem;
         let parsedMeta = parseChatRequestMeta(meta);
+        // Alina's order over a cap is refused whole before chat lookup, locks,
+        // credits or model work: never cut into a smaller build.
+        if (parsedMeta.buildOrderRejection) {
+          return attachSessionCookie(NextResponse.json({
+            error: parsedMeta.buildOrderRejection.reason,
+            message: AGENT_ORDER_CAPACITY_MESSAGE,
+            overflow: parsedMeta.buildOrderRejection.overflow,
+          }, { status: 422 }));
+        }
         const autofixOrder = parsedMeta.promptSourceKind === "autofix" ? parsedMeta.buildOrder : undefined;
         const firstRepairOrder = meta?.postBuildRepairFilesRevision || meta?.postBuildRepairExecution
           ? undefined : autofixOrder;

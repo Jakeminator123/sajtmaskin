@@ -292,6 +292,18 @@ const RETIRED_ID_LEDGER = Object.freeze([
   "SM-208",
   "SM-211",
   "SM-221",
+  // 2026-12-14: blockerarnas restomgang. Kampanjvagens bundna chatt utan
+  // version har samma tidsgrans som importvagen; ett aterstallt utkast sparas
+  // igen medan chattens versionslage ar okant; ett namn eller en genitiv vid
+  // bokningssystemet ar kundens system; db-init skapar handoff-indexet per
+  // konto; vardens installfel har ett kontraktstest; en senare promoted eller
+  // succeeded lyfter ett error fran checks.failed.
+  "SM-216",
+  "SM-217",
+  "SM-218",
+  "SM-219",
+  "SM-225",
+  "SM-230",
   // Samma dag, betalreparationen: en aterstallning nollar inte versionens
   // reparationstak, byggaren minns versionstakets avslag till `reopensAt`, och
   // servergranskningens reparationsslinga ger `our_fault` efter vart

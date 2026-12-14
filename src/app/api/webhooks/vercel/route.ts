@@ -203,6 +203,10 @@ export async function POST(req: Request) {
     ...(liveUrl ? { url: liveUrl } : {}),
     ...(inspectorUrl ? { inspectorUrl } : {}),
     ...(projectId ? { vercelProjectId: projectId } : {}),
+    // SM-230: a later `promoted`/`succeeded` lifts an `error` from failed checks.
+    ...(type === "deployment.promoted" || type === "deployment.succeeded"
+      ? { liftErrorOfVercelDeployment: deploymentId }
+      : {}),
   });
 
   // A3: ett asynkront Vercel-build-fel (efter accepterad deploy) loggas
