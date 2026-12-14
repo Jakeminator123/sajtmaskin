@@ -706,6 +706,8 @@ export async function finalizeAndSaveVersion(
   );
   const focusedOutcome = focusedIllustration && previousFiles
     ? assessFocusedIllustration(focusedIllustration, previousFiles, turnSummaryFiles) : undefined;
+  // L4 PR G: a follow-up's change to the effect list was put back (the base's file is pinned).
+  const siteEffectsKept = Boolean(previousFiles?.length) && Boolean(pinnedFileOutcomes?.some((outcome) => outcome.restored));
   const useSavedFilesForReceipt = Boolean(focusedIllustration || rejectedStructural?.length);
   let savedChanges = contentForVersion;
   if (useSavedFilesForReceipt) {
@@ -741,7 +743,7 @@ export async function finalizeAndSaveVersion(
       capabilitiesNotAdded: Boolean(orchestrationStreamMeta?.interpretationFallback),
       previewBlocked: Boolean(previewBlockingReason),
       // L4 PR G: a follow-up's change to the effect list was put back (the base's file is pinned): say so.
-      siteEffectsKept: Boolean(previousFiles?.length) && Boolean(pinnedFileOutcomes?.some((outcome) => outcome.restored)),
+      siteEffectsKept,
       // "The review could not run" is not something it found: leave that
       // marker out, or a provider hiccup reads as a defect in the site.
       unresolvedFindings: [
@@ -755,13 +757,15 @@ export async function finalizeAndSaveVersion(
   });
   // Ägarbeslut 2026-12-10: when the guards reverted every file of a follow-up,
   // the version would be a copy of its base. Save only the receipt; no new
-  // version, no charge, no postchecks. Same check as `done`
-  // (`generation-stream-post-finalize.ts`) and the receipt. Never on a repair
-  // of an existing version (`targetVersionId`) or on a first build.
+  // version, no charge, no postchecks. Same check as the receipt
+  // (`describeRevertedChange`). Never on a repair of an existing version
+  // (`targetVersionId`) or on a first build. The pin of the base's effect
+  // list is such a guard too: a follow-up whose only change was to
+  // `lib/site-effects.ts` saves no copy of its base.
   const changeNotApplied = !targetVersionId && repairPassIndex === 0 &&
     buildSpec?.generationMode === "followUp" &&
-    ((rejectedShrinks?.length ?? 0) > 0 || (rejectedStructural?.length ?? 0) > 0)
-    ? describeRevertedChange({ files: turnSummaryFiles, previousFiles, rejectedShrinks, rejectedStructural })
+    ((rejectedShrinks?.length ?? 0) > 0 || (rejectedStructural?.length ?? 0) > 0 || siteEffectsKept)
+    ? describeRevertedChange({ files: turnSummaryFiles, previousFiles, rejectedShrinks, rejectedStructural, siteEffectsKept })
     : null;
   if (changeNotApplied) {
     const receiptMessage = await chatRepo.addMessage(chatId, "assistant", contentForMessage);

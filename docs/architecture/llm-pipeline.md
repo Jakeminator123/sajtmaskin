@@ -1020,6 +1020,11 @@ som vakterna backade helt (`change_not_applied`) kostade 0 redan före F07
 3 i #2237, inte ägarens ord): backningen är vårt systems underkännande av
 modellens ändring, inte kundens fel, och fem sådana på ett dygn ska inte låsa en
 kund. Den räknas mot taket på tio, utom efter vårt fel eller kundens stopp.
+Effektlistans lås räknas som en sådan vakt: var följdändringens enda ändring
+effektlistan (`lib/site-effects.ts`), som finalize lägger tillbaka från basen,
+blir den `change_not_applied` i stället för en kopia av basen
+(`describeRevertedChange` i
+[turn-summary.ts](../../src/lib/gen/stream/turn-summary.ts)).
 
 **Tak på tio för slut som kunden kan upprepa (`SM-214`).** Samordnarens beslut
 2026-12-14 på granskningen av #2244, inte ägarens ord: efter tio order per

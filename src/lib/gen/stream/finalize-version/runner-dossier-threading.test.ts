@@ -255,8 +255,11 @@ describe("the sketch receipt → the saved version", () => {
     expect(readSketchBuildReceipt(options?.uiParts)).toMatchObject({ checked: false, parts: [] });
   });
 
+  // The follow-up also changed the page, so a version is saved. Put back as
+  // its only change, the follow-up saves no copy of its base
+  // (`runner-change-not-applied.test.ts`).
   it("a follow-up whose change to the effect list was put back says so", async () => {
-    const previousFiles = [page, lightbox, effects];
+    const previousFiles = [{ ...page, content: "export default function Page(){return <section />}" }, lightbox, effects];
     const followUp = decidedInput({ buildSpec: { ...decidedInput().buildSpec, generationMode: "followUp" } as never });
     const { content } = await saved(followUp, { previousFiles, previousVersionId: "base-version" });
     expect(content).toContain(SITE_EFFECTS_KEPT_NOTE);
