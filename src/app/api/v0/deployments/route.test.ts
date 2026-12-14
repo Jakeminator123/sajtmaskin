@@ -787,7 +787,7 @@ describe("POST /api/v0/deployments", () => {
       expect(res.status).toBe(409);
       expect(await res.json()).toEqual({
         error:
-          "En publicering av den här versionen pågår redan. Vänta tills den är klar och försök sedan igen. Inga credits drogs för det här försöket.",
+          "En publicering av den här versionen pågår redan. Försök igen om några minuter. Inga credits drogs för det här försöket.",
         code: "DEPLOY_ALREADY_IN_PROGRESS",
         inProgressDeploymentId: "dep_first",
         retryable: true,
