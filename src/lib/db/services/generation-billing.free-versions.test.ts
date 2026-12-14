@@ -251,10 +251,12 @@ function createScope(txId: number) {
     }),
     // D04, fynd F1: the promotion's approval of the order (quality-gate-order.ts).
     // One UPDATE that takes the marker's row lock and reads the row again once it has it.
+    // SM-198: the same UPDATE closes the open repair, also on an order that is no longer open.
     execute: async (query: SQL) => {
       await tick();
       const { sql, params } = dialect.sqlToQuery(query);
-      if (!(sql.includes("UPDATE generation_billings") && sql.includes("->> 'qualityGateOrder' = 'open'"))) {
+      if (!(sql.includes("UPDATE generation_billings") && sql.includes("->> 'qualityGateOrder' = 'open'") &&
+        sql.includes("- 'qualityGateOpenRepair'") && sql.includes("-> 'qualityGateOpenRepair' IS NOT NULL"))) {
         throw new Error(`unexpected statement: ${sql}`);
       }
       // F07 (R1): the customer's own save closes the open order the same way.
@@ -264,14 +266,18 @@ function createScope(txId: number) {
       await lock(`generation_billings:${versionId}`);
       const row = view("generation_billings", versionId!);
       const breakdown = (row?.price_breakdown as Row | null) ?? null;
-      if (!row || breakdown?.qualityGateOrder !== "open") return { rowCount: 0 };
+      const orderOpen = breakdown?.qualityGateOrder === "open";
+      if (!row || !breakdown || (!orderOpen && breakdown.qualityGateOpenRepair == null)) return { rowCount: 0 };
+      const { qualityGateOpenRepair: _closed, ...rest } = breakdown;
       writes.push({
         table: "generation_billings",
         key: versionId!,
         changes: {
-          price_breakdown: edited
-            ? { ...breakdown, qualityGateOrder: "edited", qualityGateEditedAt: at }
-            : { ...breakdown, qualityGateOrder: "approved", qualityGateApprovedAt: at },
+          price_breakdown: !orderOpen
+            ? rest
+            : edited
+              ? { ...rest, qualityGateOrder: "edited", qualityGateEditedAt: at }
+              : { ...rest, qualityGateOrder: "approved", qualityGateApprovedAt: at },
         },
       });
       return { rowCount: 1 };
@@ -2647,6 +2653,309 @@ describe("D04: en version som kvalitetsgrinden slutligt stoppar", () => {
         seedOrder("o");
         expect(await capOf("o")).toEqual({ capped: false });
       });
+    });
+  });
+
+  // SM-198: a paid repair a verdict from outside its own request fails (the
+  // watchdog, `/quality-gate`, a chain resumed under a new key, a deploy
+  // repair aborting a hung row) costs 0 too: the verdict stops the version's
+  // open repair, the request whose result is on the version now.
+  describe("SM-198: ett utslag utan begärans nyckel fäller den öppna reparationen", () => {
+    type OrderTx = { execute: (query: SQL) => Promise<unknown> };
+    const inTx = (fn: (tx: OrderTx) => Promise<unknown>) =>
+      (fake.db as { transaction: (fn: (tx: OrderTx) => Promise<unknown>) => Promise<unknown> }).transaction(fn);
+    const twoRowsCharge = calculateCustomerCharge({ providerCostMicroUsd: 2 * COST_MICRO_USD, ...PRICING }).credits;
+    /**
+     * What `establishGenerationBilling`'s conflict branch writes when the
+     * stream commits an autofix in place: the request becomes the open repair
+     * (the SQL itself is proven in the Postgres lane).
+     */
+    const committedInPlace = (versionId: string, claimKey: string) => {
+      const row = state.billings.get(versionId)!;
+      row.price_breakdown = { ...(row.price_breakdown as Row), qualityGateOpenRepair: { claimKey } };
+    };
+    /** An approved order whose noted autofix `fix` overwrote it in place and was charged. */
+    const notedAutofixOnApprovedOrder = async (versionId = "a") => {
+      seedUser({ diamonds: 100 });
+      seedOrder(versionId, { free_generation_eligible: false, claim_keys: ["base"], price_breakdown: { qualityGateOrder: "approved" } });
+      await billing.noteOrdinaryRepairRequest({ versionId, chatId: CHAT, claimKey: "fix" });
+      committedInPlace(versionId, "fix");
+      repairUsage(versionId, "fix");
+      await settle(versionId);
+      expect(state.billings.get(versionId)).toMatchObject({ credits_charged: twoRowsCharge });
+      gateRow(versionId, "failed");
+    };
+    const gaveBackTheRepair = (versionId = "a") => {
+      expect(state.billings.get(versionId)).toMatchObject({ credits_charged: EXPECTED_CHARGE });
+      expect(refunds()).toEqual([expect.objectContaining({ amount: twoRowsCharge - EXPECTED_CHARGE })]);
+      expect(user()).toMatchObject({ diamonds: 100 - EXPECTED_CHARGE });
+    };
+
+    it("vakthunden (vårt fel, ingen begäran) fäller den noterade autofixen och stänger den", async () => {
+      await notedAutofixOnApprovedOrder();
+      // The settlement's rewrite of the breakdown keeps the open repair.
+      expect(order.readQualityGateOpenRepair(breakdown("a"))).toEqual({ claimKey: "fix" });
+
+      await billing.settleFailedOrder({ chatId: CHAT, versionId: "a", userId: USER, verdict: "our_fault", source: "stale_verification" });
+
+      expect(billing.readQualityGateRepairStops(breakdown("a"))).toEqual([
+        { claimKey: "fix", verdict: "our_fault", stoppedAt: expect.any(String) },
+      ]);
+      expect(breakdown("a")).toMatchObject({ qualityGateOrder: "approved" });
+      expect(breakdown("a")).not.toHaveProperty("qualityGateOpenRepair");
+      gaveBackTheRepair();
+      // Our fault never counts toward the version's repair cap or the block.
+      expect(await billing.getQualityGateBuildBlock(USER)).toEqual({ blocked: false });
+    });
+
+    it("/quality-gate:s utslag utan begäran fäller den öppna autofixen, en gång", async () => {
+      await notedAutofixOnApprovedOrder();
+      const routeSettle = () => billing.settleGenerationBillingAfterVerification({
+        chatId: CHAT, versionId: "a", userId: USER, qualityGateVerdict: "rejected" });
+
+      await Promise.all([routeSettle(), routeSettle()]);
+
+      expect(billing.readQualityGateRepairStops(breakdown("a"))).toEqual([expect.objectContaining({ claimKey: "fix", verdict: "rejected" })]);
+      gaveBackTheRepair();
+    });
+
+    it("en kedja som återupptagits under en ny nyckel fäller den öppna autofixen, inte den nya nyckeln", async () => {
+      await notedAutofixOnApprovedOrder();
+
+      await billing.settleGenerationBilling({ chatId: CHAT, versionId: "a", userId: USER, isTest: false,
+        qualityGateVerdict: "rejected", repairRequest: { claimKey: "resumed-run" } });
+
+      expect(billing.readQualityGateRepairStops(breakdown("a")).map((stop) => stop.claimKey)).toEqual(["fix"]);
+      gaveBackTheRepair();
+    });
+
+    it("deployreparationens avbrott av en hängd rad fäller den betalda reparation som körde där", async () => {
+      seedUser({ diamonds: 100 });
+      seedOrder("a", { free_generation_eligible: false, claim_keys: ["base", "dep"], price_breakdown: { qualityGateOrder: "approved" } });
+      // The deploy repair (or the repair route) marks its paid request under the lease.
+      expect(await billing.markQualityGateOpenRepair({ chatId: CHAT, versionId: "a",
+        repairRequest: { claimKey: "dep", ordinaryPaid: true } })).toEqual({ previous: null });
+      repairUsage("a", "dep");
+      await settle("a");
+      gateRow("a", "failed");
+
+      await billing.settleFailedOrder({ chatId: CHAT, versionId: "a", userId: USER, verdict: "our_fault", source: "build_error_repair_aborted" });
+
+      expect(billing.readQualityGateRepairStops(breakdown("a"))).toEqual([expect.objectContaining({ claimKey: "dep", verdict: "our_fault" })]);
+      gaveBackTheRepair();
+    });
+
+    it("en betald bokning på en stoppad version fälls av vakthunden som vårt fel, och räknas inte i spärren", async () => {
+      seedUser({ diamonds: 100 });
+      await stopped("v");
+      await book("v", "r1");
+      await book("v", "r2");
+      expect(await book("v", "r3", true)).toBe("paid");
+      committedInPlace("v", "r3");
+      for (const key of ["r1", "r2", "r3"]) repairUsage("v", key);
+      await settle("v");
+      expect(user()).toMatchObject({ diamonds: 100 - EXPECTED_CHARGE });
+      expect(order.readQualityGateOpenRepair(breakdown("v"))).toEqual({ claimKey: "r3" });
+
+      await billing.settleFailedOrder({ chatId: CHAT, versionId: "v", userId: USER, verdict: "our_fault", source: "stale_verification" });
+
+      expect(billing.readQualityGateRepairStops(breakdown("v"))).toEqual([
+        expect.objectContaining({ claimKey: "r3", verdict: "our_fault", acceptedPaid: true }),
+      ]);
+      expect(user()).toMatchObject({ diamonds: 100 });
+      expect(await billing.getQualityGateBuildBlock(USER)).toEqual({ blocked: false });
+    });
+
+    it("stoppar ingenting när den öppna reparationen är gratis, okänd för markören eller versionen inte är fälld", async () => {
+      seedUser({ diamonds: 100 });
+      seedOrder("a", { free_generation_eligible: false, claim_keys: ["base", "free-run"], price_breakdown: { qualityGateOrder: "approved" } });
+      // A repair the route ran without the paid word (a free one) is marked without it.
+      await billing.markQualityGateOpenRepair({ chatId: CHAT, versionId: "a", repairRequest: { claimKey: "free-run" } });
+      gateRow("a", "failed");
+      await billing.settleFailedOrder({ chatId: CHAT, versionId: "a", userId: USER, verdict: "rejected", source: "test" });
+      // A request the stream committed but never noted as a repair (a retry of the build's own commit).
+      committedInPlace("a", "base");
+      await billing.settleFailedOrder({ chatId: CHAT, versionId: "a", userId: USER, verdict: "rejected", source: "test" });
+      // A noted autofix whose version is not failed now.
+      await billing.noteOrdinaryRepairRequest({ versionId: "a", chatId: CHAT, claimKey: "fix" });
+      committedInPlace("a", "fix");
+      gateRow("a", "verifying");
+      await billing.settleFailedOrder({ chatId: CHAT, versionId: "a", userId: USER, verdict: "rejected", source: "test" });
+
+      expect(breakdown("a")).not.toHaveProperty("qualityGateRepairStops");
+      expect(refunds()).toEqual([]);
+    });
+
+    it("en öppen beställning fälls som förut, och stoppet stänger den öppna reparationen", async () => {
+      seedUser({ diamonds: 100, free_generation_available: false });
+      seedOrder("o", { claim_keys: ["base"] });
+      await billing.noteOrdinaryRepairRequest({ versionId: "o", chatId: CHAT, claimKey: "fix" });
+      committedInPlace("o", "fix");
+      await stopped("o");
+
+      expect(breakdown("o")).toMatchObject({ qualityGateOrder: "stopped", qualityGateStop: "rejected" });
+      expect(breakdown("o")).not.toHaveProperty("qualityGateOpenRepair");
+      expect(breakdown("o")).not.toHaveProperty("qualityGateRepairStops");
+    });
+
+    it("ett godkännande och kundens egen ändring stänger den öppna reparationen, också på en beställning som inte är öppen", async () => {
+      await notedAutofixOnApprovedOrder("a");
+      gateRow("a", "passed", "promoted");
+      await inTx((tx) => order.markQualityGateOrderApproved(tx, "a", new Date()));
+      expect(breakdown("a")).not.toHaveProperty("qualityGateOpenRepair");
+      expect(breakdown("a")).toMatchObject({ qualityGateOrder: "approved" });
+
+      seedOrder("b", { free_generation_eligible: false, claim_keys: ["base"], price_breakdown: { qualityGateOrder: "approved" } });
+      await billing.noteOrdinaryRepairRequest({ versionId: "b", chatId: CHAT, claimKey: "fix" });
+      committedInPlace("b", "fix");
+      await inTx((tx) => order.markQualityGateOrderEdited(tx, "b", new Date()));
+      // The approved order stays approved; only the open repair is closed.
+      expect(breakdown("b")).toMatchObject({ qualityGateOrder: "approved" });
+      expect(breakdown("b")).not.toHaveProperty("qualityGateEditedAt");
+      expect(breakdown("b")).not.toHaveProperty("qualityGateOpenRepair");
+
+      // A later verdict on either finds no open repair.
+      for (const versionId of ["a", "b"]) {
+        gateRow(versionId, "failed");
+        await billing.settleFailedOrder({ chatId: CHAT, versionId, userId: USER, verdict: "rejected", source: "test" });
+        expect(breakdown(versionId)).not.toHaveProperty("qualityGateRepairStops");
+      }
+    });
+
+    it("nästa reparation som skriver versionen ersätter den öppna, så den tidigare fälls inte i dess ställe", async () => {
+      await notedAutofixOnApprovedOrder();
+      await billing.markQualityGateOpenRepair({ chatId: CHAT, versionId: "a", repairRequest: { claimKey: "free-run" } });
+
+      await billing.settleFailedOrder({ chatId: CHAT, versionId: "a", userId: USER, verdict: "rejected", source: "test" });
+
+      expect(breakdown("a")).not.toHaveProperty("qualityGateRepairStops");
+      expect(order.readQualityGateOpenRepair(breakdown("a"))).toEqual({ claimKey: "free-run" });
+    });
+
+    it("ett namngivet stopp av en annan begäran lämnar den öppna reparationen kvar", async () => {
+      await notedAutofixOnApprovedOrder();
+      await billing.noteOrdinaryRepairRequest({ versionId: "a", chatId: CHAT, claimKey: "cut" });
+      // SM-180: our provider cut another autofix short; it names itself.
+      await billing.recordOurFaultRepairInterruption({ chatId: CHAT, versionId: "a", claimKey: "cut" });
+
+      expect(billing.readQualityGateRepairStops(breakdown("a")).map((stop) => stop.claimKey)).toEqual(["cut"]);
+      expect(order.readQualityGateOpenRepair(breakdown("a"))).toEqual({ claimKey: "fix" });
+    });
+
+    it("markerar aldrig en markör i en annan chatt eller en kampanjplats", async () => {
+      seedOrder("c", { campaign_entitlement_id: "ent_1", campaign_phase: "first" });
+      seedOrder("d");
+      expect(await billing.markQualityGateOpenRepair({ chatId: CHAT, versionId: "c", repairRequest: { claimKey: "k" } })).toBeNull();
+      expect(await billing.markQualityGateOpenRepair({ chatId: "other", versionId: "d", repairRequest: { claimKey: "k" } })).toBeNull();
+      expect(await billing.markQualityGateOpenRepair({ chatId: CHAT, versionId: "missing", repairRequest: { claimKey: "k" } })).toBeNull();
+      expect(breakdown("c")).not.toHaveProperty("qualityGateOpenRepair");
+      expect(breakdown("d")).not.toHaveProperty("qualityGateOpenRepair");
+    });
+
+    // Point 5 of the review of #2246: a route that marked itself open and then
+    // wrote nothing must not keep the place of the paid autofix whose code is
+    // still on the version.
+    describe("punkt 5: platsen går tillbaka när reparationen inte skrev något", () => {
+      it("markeringen svarar med den reparation den ersatte, och återställningen ger platsen tillbaka", async () => {
+        await notedAutofixOnApprovedOrder();
+        const marked = await billing.markQualityGateOpenRepair({ chatId: CHAT, versionId: "a",
+          repairRequest: { claimKey: "route", ordinaryPaid: true } });
+        expect(marked).toEqual({ previous: { claimKey: "fix" } });
+
+        expect(await billing.restoreQualityGateOpenRepair({ chatId: CHAT, versionId: "a", claimKey: "route",
+          previous: marked!.previous })).toBe(true);
+        expect(order.readQualityGateOpenRepair(breakdown("a"))).toEqual({ claimKey: "fix" });
+
+        // A later verdict that names no request stops the autofix again.
+        await billing.settleFailedOrder({ chatId: CHAT, versionId: "a", userId: USER, verdict: "rejected", source: "test" });
+        expect(billing.readQualityGateRepairStops(breakdown("a")).map((stop) => stop.claimKey)).toEqual(["fix"]);
+        gaveBackTheRepair();
+      });
+
+      it("återställer också efter rutens eget stopp av sin begäran", async () => {
+        await notedAutofixOnApprovedOrder();
+        // The route's preflight put its key on the marker.
+        const row = state.billings.get("a")!;
+        row.claim_keys = [...(row.claim_keys as string[]), "route"];
+        const marked = await billing.markQualityGateOpenRepair({ chatId: CHAT, versionId: "a",
+          repairRequest: { claimKey: "route", ordinaryPaid: true } });
+        await billing.recordOurFaultRepairInterruption({ chatId: CHAT, versionId: "a", claimKey: "route", ordinaryPaid: true });
+        expect(breakdown("a")).not.toHaveProperty("qualityGateOpenRepair");
+
+        expect(await billing.restoreQualityGateOpenRepair({ chatId: CHAT, versionId: "a", claimKey: "route",
+          previous: marked!.previous })).toBe(true);
+        expect(order.readQualityGateOpenRepair(breakdown("a"))).toEqual({ claimKey: "fix" });
+      });
+
+      it("tar bort sin egen plats när det inte fanns någon före", async () => {
+        seedOrder("a", { free_generation_eligible: false, claim_keys: ["base"], price_breakdown: { qualityGateOrder: "approved" } });
+        const marked = await billing.markQualityGateOpenRepair({ chatId: CHAT, versionId: "a", repairRequest: { claimKey: "route" } });
+        expect(marked).toEqual({ previous: null });
+
+        expect(await billing.restoreQualityGateOpenRepair({ chatId: CHAT, versionId: "a", claimKey: "route",
+          previous: null })).toBe(true);
+        expect(breakdown("a")).not.toHaveProperty("qualityGateOpenRepair");
+      });
+
+      it("lämnar platsen orörd efter ett godkännande eller en nyare reparation", async () => {
+        await notedAutofixOnApprovedOrder();
+        const marked = await billing.markQualityGateOpenRepair({ chatId: CHAT, versionId: "a", repairRequest: { claimKey: "route" } });
+        await billing.markQualityGateOpenRepair({ chatId: CHAT, versionId: "a", repairRequest: { claimKey: "newer" } });
+        expect(await billing.restoreQualityGateOpenRepair({ chatId: CHAT, versionId: "a", claimKey: "route",
+          previous: marked!.previous })).toBe(false);
+        expect(order.readQualityGateOpenRepair(breakdown("a"))).toEqual({ claimKey: "newer" });
+
+        gateRow("a", "passed", "promoted");
+        await inTx((tx) => order.markQualityGateOrderApproved(tx, "a", new Date()));
+        expect(await billing.restoreQualityGateOpenRepair({ chatId: CHAT, versionId: "a", claimKey: "newer",
+          previous: { claimKey: "fix" } })).toBe(false);
+        expect(breakdown("a")).not.toHaveProperty("qualityGateOpenRepair");
+      });
+
+      it("återställer inte en tidigare reparation som redan är fälld", async () => {
+        await notedAutofixOnApprovedOrder();
+        await billing.settleFailedOrder({ chatId: CHAT, versionId: "a", userId: USER, verdict: "rejected", source: "test" });
+        expect(billing.readQualityGateRepairStops(breakdown("a")).map((stop) => stop.claimKey)).toEqual(["fix"]);
+        await billing.markQualityGateOpenRepair({ chatId: CHAT, versionId: "a", repairRequest: { claimKey: "route" } });
+
+        expect(await billing.restoreQualityGateOpenRepair({ chatId: CHAT, versionId: "a", claimKey: "route",
+          previous: { claimKey: "fix" } })).toBe(true);
+        expect(breakdown("a")).not.toHaveProperty("qualityGateOpenRepair");
+      });
+    });
+
+    // Points 1 and 4 of the review of #2246: a route's paid request that our
+    // fault ended (its time budget, its lease, the fixer's provider) is stopped
+    // as `our_fault` and settled at once.
+    it("en betald begäran som vårt fel avbröt fälls som vårt fel och avräknas direkt", async () => {
+      seedUser({ diamonds: 100 });
+      seedOrder("a", { free_generation_eligible: false, claim_keys: ["base", "dep"], price_breakdown: { qualityGateOrder: "approved" } });
+      repairUsage("a", "dep");
+      await settle("a");
+      expect(state.billings.get("a")).toMatchObject({ credits_charged: twoRowsCharge });
+      // The row went back to `pending`: no verdict, the version is not failed.
+      gateRow("a", "pending");
+      // No caller names the account: settlement resolves it from the chat.
+      state.chatOwner = USER;
+
+      expect(await billing.settleRepairInterruptedByOurFault({ chatId: CHAT, versionId: "a",
+        repairRequest: { claimKey: "dep", ordinaryPaid: true }, source: "build_error_repair_interrupted" })).toBe(true);
+
+      expect(billing.readQualityGateRepairStops(breakdown("a"))).toEqual([expect.objectContaining({ claimKey: "dep", verdict: "our_fault" })]);
+      gaveBackTheRepair();
+      expect(await billing.getQualityGateBuildBlock(USER)).toEqual({ blocked: false });
+      // Once: a second call stops nothing.
+      expect(await billing.settleRepairInterruptedByOurFault({ chatId: CHAT, versionId: "a",
+        repairRequest: { claimKey: "dep", ordinaryPaid: true }, source: "build_error_repair_interrupted" })).toBe(false);
+    });
+
+    it("en gratis begäran har inget att ge tillbaka", async () => {
+      seedUser({ diamonds: 100 });
+      seedOrder("a", { free_generation_eligible: false, claim_keys: ["base", "free-run"], price_breakdown: { qualityGateOrder: "approved" } });
+
+      expect(await billing.settleRepairInterruptedByOurFault({ chatId: CHAT, versionId: "a",
+        repairRequest: { claimKey: "free-run" }, source: "repair_route_provider_fault" })).toBe(false);
+      expect(breakdown("a")).not.toHaveProperty("qualityGateRepairStops");
     });
   });
 

@@ -709,3 +709,74 @@ describe("runRepairLoop — TF-IDF error-log RAG producer coverage (best-effort)
     expect(appendErrorLogEvent).toHaveBeenCalledTimes(5);
   });
 });
+
+// Samordnarens beslut 2026-12-14 (review of #2246, points 2 and 4): the loop
+// says whether its own checks reproduced the failure before any fixer call,
+// and whether a fixer call failed at the provider.
+describe("runRepairLoop — the code check before the fixer and the fixer's provider fault", () => {
+  const brokenPage = file("app/page.tsx", `export default function Page( {) {\n  return <main />;\n}`);
+  const fixerProviderDown = { ...fixerSucceedsWithChange, fixedContent: validPage, fixedFiles: [], success: false,
+    providerFault: true as const };
+  const base = { failedOutputs: [gateFailure], contextLines: [], maxLlmPasses: 1, llmTimeoutMs: 1_000,
+    enableTargetedRepair: false };
+
+  beforeEach(() => {
+    runLlmFixer.mockReset();
+    validateGeneratedCode.mockClear();
+  });
+
+  it("not_reproduced: our gate passed the unchanged code, and no fixer ran", async () => {
+    const result = await runRepairLoop({ ...base, initialContent: validPage,
+      onAttemptPromotion: async () => ({ promoted: true }) });
+
+    expect(result).toMatchObject({ promoted: true, method: "deterministic", codeCheck: "not_reproduced" });
+    expect(runLlmFixer).not.toHaveBeenCalled();
+  });
+
+  it("reproduced: our gate refused the code before the fixer", async () => {
+    runLlmFixer.mockResolvedValue(fixerSucceedsWithChange);
+    const result = await runRepairLoop({ ...base, initialContent: validPage,
+      onAttemptPromotion: async (_content, method) =>
+        method === "deterministic" ? { promoted: false, codeRefused: true as const } : { promoted: false } });
+
+    expect(result).toMatchObject({ promoted: false, codeCheck: "reproduced" });
+    expect(result).not.toHaveProperty("fixerProviderFault");
+  });
+
+  it("reproduced: esbuild found syntax errors, without a deterministic gate", async () => {
+    runLlmFixer.mockResolvedValue(fixerSucceedsWithChange);
+    const promote = vi.fn(async (_content: string, method: RepairMethod) => ({ promoted: method === "llm" }));
+    const result = await runRepairLoop({ ...base, failedOutputs: [], initialContent: brokenPage,
+      onAttemptPromotion: promote });
+
+    expect(result).toMatchObject({ promoted: true, codeCheck: "reproduced" });
+    expect(promote.mock.calls.some(([, method]) => method === "deterministic")).toBe(false);
+  });
+
+  it("undecided: the gate gave no verdict on the code (could not run, or only our tooling failed)", async () => {
+    runLlmFixer.mockResolvedValue(fixerSucceedsWithChange);
+    const result = await runRepairLoop({ ...base, initialContent: validPage,
+      onAttemptPromotion: async (content, method) => ({ promoted: method === "llm" && content === validPageEdited }) });
+
+    expect(result).toMatchObject({ promoted: true, codeCheck: "undecided" });
+    expect(result).not.toHaveProperty("fixerProviderFault");
+  });
+
+  it("a fixer call the provider failed is reported when the loop ends without a repair", async () => {
+    runLlmFixer.mockResolvedValue(fixerProviderDown);
+    const result = await runRepairLoop({ ...base, initialContent: validPage,
+      onAttemptPromotion: async (_content, method) =>
+        method === "deterministic" ? { promoted: false, codeRefused: true as const } : { promoted: false } });
+
+    expect(result).toMatchObject({ promoted: false, codeCheck: "reproduced", fixerProviderFault: true });
+  });
+
+  it("a fixer failure that is not the provider's is not reported", async () => {
+    runLlmFixer.mockResolvedValue({ ...fixerProviderDown, providerFault: undefined });
+    const result = await runRepairLoop({ ...base, initialContent: validPage,
+      onAttemptPromotion: async () => ({ promoted: false }) });
+
+    expect(result.promoted).toBe(false);
+    expect(result).not.toHaveProperty("fixerProviderFault");
+  });
+});

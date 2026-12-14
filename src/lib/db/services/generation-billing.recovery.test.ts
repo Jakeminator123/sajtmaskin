@@ -216,10 +216,44 @@ describe("generation billing recovery", () => {
       price_breakdown: { streamInterruptionWaived: true },
     });
     // A retry or an in-place repair keeps what the existing marker holds: a
-    // paid marker never gains the waiver, a waived one never loses it.
+    // paid marker never gains the waiver, a waived one never loses it. The
+    // conflict only names its request as the open repair (SM-198).
     const conflictSet = conflictConfigs[0]?.set as Record<string, unknown>;
-    expect(conflictSet).not.toHaveProperty("price_breakdown");
+    const conflictBreakdown = renderSql(conflictSet.price_breakdown);
+    expect(conflictBreakdown.sql).toContain("'qualitygateopenrepair'");
+    expect(conflictBreakdown.sql).not.toContain("streaminterruptionwaived");
     expect(conflictSet).not.toHaveProperty("free_generation_eligible");
+  });
+
+  // SM-198: the stream's commit of a repair in place makes its request the
+  // version's open repair, only through the conflict branch: the insert is
+  // a new order, whose verdict stops the order itself.
+  it("names the committing request as the open repair on a conflict, never on the insert or for markerless post-processing", async () => {
+    await establishGenerationBilling({ chatId: "chat-1", versionId: "version-a", userId: "user-1", claimKey: "claim-fix" });
+
+    const [marker] = insertedValues.filter((values) => "version_id" in values);
+    expect(marker?.price_breakdown).toEqual({ qualityGateOrder: "open" });
+    const conflict = renderSql((conflictConfigs[0]?.set as Record<string, unknown>).price_breakdown);
+    expect(conflict.sql).toMatch(
+      /coalesce\("generation_billings"\."price_breakdown", '\{\}'::jsonb\) \|\| jsonb_build_object\(\s*'qualitygateopenrepair', jsonb_build_object\('claimkey', \$\d+::text\)\s*\)/,
+    );
+    expect(conflict.params).toEqual(["claim-fix"]);
+
+    await establishGenerationBilling({
+      chatId: "chat-1", versionId: "version-h", userId: "user-1", claimKey: "claim-route", usageStartsAtNow: true, freeGenerationEligible: false,
+    });
+    await establishGenerationBilling({ chatId: "chat-1", versionId: "version-k", userId: "user-1" });
+    expect(conflictConfigs[1]?.set).not.toHaveProperty("price_breakdown");
+    expect(conflictConfigs[2]?.set).not.toHaveProperty("price_breakdown");
+  });
+
+  it("closes the open repair with the order when the stream stop was not our fault", async () => {
+    await establishGenerationBilling({
+      chatId: "chat-1", versionId: "version-stopped", userId: "user-1", claimKey: "claim-fix", recoveredAfterStreamAbort: true,
+    });
+    const conflict = renderSql((conflictConfigs[0]?.set as Record<string, unknown>).price_breakdown);
+    expect(conflict.sql).toMatch(/\(case[\s\S]+end\) - 'qualitygateopenrepair'$/);
+    expect(conflict.sql).not.toContain("'claimkey'");
   });
 
   // Granskningsfynd på #2201: the log line counts waived versions, so the

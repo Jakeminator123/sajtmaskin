@@ -5,9 +5,21 @@ import { db } from "@/lib/db/client";
 import { deployments } from "@/lib/db/schema";
 import { withRateLimit } from "@/lib/rate-limit";
 import { requireNotBot } from "@/lib/bot-protection";
-import { getEngineVersionForChatByIdForRequest } from "@/lib/tenant";
-import { runDeployBuildRepair } from "@/lib/deploy/deploy-repair";
+import { getEngineVersionForChatByIdForRequest, getRequestUserId } from "@/lib/tenant";
+import { runDeployBuildRepair, type DeployRepairStatus } from "@/lib/deploy/deploy-repair";
 import { isDeployRepairForDeployment } from "@/lib/db/repair-files-payload";
+import { FREE_GENERATION_ACCOUNT_PROMISE } from "@/lib/credits/pricing";
+import {
+  getLlmUsageContext,
+  runWithLlmUsageContext,
+  safeUsageOwnerId,
+  setLlmUsageContext,
+} from "@/lib/observability/llm-usage";
+import {
+  prepareRepairBilling,
+  releaseRepairBooking,
+  type RepairBooking,
+} from "@/lib/api/engine/chats/repair-billing-preflight";
 
 export const runtime = "nodejs";
 // Synkron repair-loop (LLM-pass + preview-host verify). Håll linje med den
@@ -22,7 +34,36 @@ export const maxDuration = 950;
 const requestSchema = z.object({
   chatId: z.string().min(1, "chatId is required").max(128),
   deploymentId: z.string().min(1, "deploymentId is required").max(128),
+  /** As in the repair route: the caller agreed to pay for a repair past a waived version's free ones. */
+  acceptPaidRepair: z.boolean().optional(),
 });
+
+/**
+ * SM-199: a free booking goes back when the repair delivered nothing, as in
+ * the repair route: it never started (another job holds the version, no
+ * files, no quality gate, a newer version) or ended in our own failure (lost
+ * lease, time budget, a crash, the fixer's provider). Samordnarens beslut
+ * 2026-12-14: a repair that ran at our cost (no code error before the fixer,
+ * or a check that could not decide) gives back a paid booking too. A loop that
+ * ran on a code error and saved a repair, or could not fix the build, used its
+ * slot.
+ */
+function deployRepairUsedItsBooking(result: {
+  status: DeployRepairStatus;
+  ourFault?: true;
+  notCodeError?: true;
+}): boolean {
+  if (result.ourFault || result.notCodeError) return false;
+  return result.status === "repair_available" || result.status === "failed";
+}
+
+/** The deploy repair ran at our cost: its booking goes back, also a paid one. */
+function deployRepairRanAtOurCost(result: { ourFault?: true; notCodeError?: true }): boolean {
+  return result.ourFault === true || result.notCodeError === true;
+}
+
+const NOT_CODE_ERROR_MESSAGE =
+  "Felet finns inte i sajtens kod: vår byggkontroll bygger versionen som den är. Det var troligen ett tillfälligt fel hos värdtjänsten (register, nätverk eller kvot). Acceptera och publicera om. Reparationen kostade ingenting.";
 
 /**
  * A3 — "Publicera om med fix".
@@ -35,9 +76,28 @@ const requestSchema = z.object({
  * Låst beslut Ö3: promota ALDRIG, redeploya ALDRIG. Idempotent per
  * `deploymentId` + deploy-repair-origin — inte per versionsglobal
  * `repair_available`.
+ *
+ * SM-199: fixerns modellanrop är en reparation som alla andra. Rutten kör
+ * reparationsruttens kostnadskontroll (`prepareRepairBilling`: versionens tak,
+ * bokning på en avskriven version, kreditgrinden med fixerns startkrav och
+ * kontots spärr för en betald bokning) innan loopen startar, och loopens usage
+ * står på versionen under den här begärans nyckel, så den avräknas som
+ * reparationsruttens. Ett utslag i loopen namnger begäran (R2, SM-198).
+ * Samordnarens beslut 2026-12-14: regeln gäller bara ett kodfel. Loopen bygger
+ * versionen oförändrad med vår kontroll innan fixern körs; går den igenom är
+ * felet inte sajtens kod och inget bokas eller debiteras. Kan kontrollen inte
+ * avgöra det, eller fallerar fixerns leverantör, körs reparationen på vår
+ * bekostnad.
  */
 export async function POST(req: Request) {
-  return withRateLimit(req, "deployment:repair", async () => {
+  // A request of its own, so the fixer's usage rows get this request's key.
+  return withRateLimit(req, "deployment:repair", () => runWithLlmUsageContext({}, async () => {
+    let booking: RepairBooking | null = null;
+    let bookedVersionId: string | null = null;
+    const releaseUnusedBooking = async (options: { includePaid?: boolean } = {}) => {
+      if (booking && bookedVersionId) await releaseRepairBooking(bookedVersionId, booking, options);
+      booking = null;
+    };
     try {
       const botError = requireNotBot(req);
       if (botError) return botError;
@@ -50,7 +110,18 @@ export async function POST(req: Request) {
           { status: 400 },
         );
       }
-      const { chatId, deploymentId } = parsed.data;
+      const { chatId, deploymentId, acceptPaidRepair } = parsed.data;
+      const usageOwnerId = await safeUsageOwnerId(() => getRequestUserId(req));
+      if (!usageOwnerId || usageOwnerId.startsWith("guest:")) {
+        return NextResponse.json(
+          {
+            success: false,
+            error: `Skapa ett konto eller logga in för att fortsätta bygga. ${FREE_GENERATION_ACCOUNT_PROMISE}`,
+            requiresAuth: true,
+          },
+          { status: 401 },
+        );
+      }
 
       // Deployment-raden är källan till VILKEN version som failade. Klientens
       // aktiva version kan ha hunnit bli en nyare follow-up (särskilt efter
@@ -74,6 +145,8 @@ export async function POST(req: Request) {
       if (!scoped || deployment.chatId !== scoped.chat.id) {
         return NextResponse.json({ error: "Deployment not found" }, { status: 404 });
       }
+      // The fixer's usage belongs to the version, as the repair route's does.
+      setLlmUsageContext({ chatId, versionId, userId: usageOwnerId });
 
       // Repair är bara meningsfullt för en FAILAD publicering.
       if (deployment.status !== "error") {
@@ -106,6 +179,22 @@ export async function POST(req: Request) {
         });
       }
 
+      // SM-199: the repair route's billing preflight, before any lease or
+      // model call. The version was published, so it is finalized.
+      const claimKey = getLlmUsageContext().claimKey;
+      const preflight = await prepareRepairBilling(req, {
+        chatId,
+        versionId,
+        chat: scoped.chat,
+        claimKey,
+        acceptPaidRepair: acceptPaidRepair === true,
+      });
+      if (!preflight.ok) return preflight.response;
+      booking = preflight.booking;
+      bookedVersionId = versionId;
+      const respond = (body: Record<string, unknown>, init?: ResponseInit) =>
+        NextResponse.json(preflight.notice ? { ...body, notice: preflight.notice } : body, init);
+
       const inspectorNote = deployment.inspectorUrl
         ? ` Byggdetaljer: ${deployment.inspectorUrl}`
         : "";
@@ -118,20 +207,30 @@ export async function POST(req: Request) {
         deploymentId,
         vercelDeploymentId: deployment.vercelDeploymentId,
         fallbackMessage,
+        // R2 / SM-198: the loop's verdict names this request, and it is the
+        // version's open repair while the loop runs.
+        ...(claimKey && {
+          repairRequest: { claimKey, ...(preflight.paidClaimKey && { ordinaryPaid: true }) },
+        }),
       });
+      if (!deployRepairUsedItsBooking(result)) {
+        await releaseUnusedBooking({ includePaid: deployRepairRanAtOurCost(result) });
+      }
 
       switch (result.status) {
         case "repair_available":
-          return NextResponse.json({
+          return respond({
             status: "repair_available",
             versionId,
             summary: result.summary ?? null,
             repairAvailableAt: result.repairAvailableAt ?? null,
-            message:
-              "En fix är klar. Granska och acceptera reparationen, publicera sedan om.",
+            ...(result.notCodeError && { notCodeError: true }),
+            message: result.notCodeError
+              ? NOT_CODE_ERROR_MESSAGE
+              : "En fix är klar. Granska och acceptera reparationen, publicera sedan om.",
           });
         case "repairing":
-          return NextResponse.json(
+          return respond(
             {
               status: "repairing",
               code: "REPAIR_IN_PROGRESS",
@@ -140,7 +239,7 @@ export async function POST(req: Request) {
             { status: 409 },
           );
         case "superseded":
-          return NextResponse.json(
+          return respond(
             {
               status: "superseded",
               code: "NEWER_VERSION_EXISTS",
@@ -150,7 +249,7 @@ export async function POST(req: Request) {
             { status: 409 },
           );
         case "unavailable":
-          return NextResponse.json(
+          return respond(
             {
               status: "unavailable",
               code: "REPAIR_UNAVAILABLE",
@@ -161,7 +260,7 @@ export async function POST(req: Request) {
           );
         case "failed":
         default:
-          return NextResponse.json({
+          return respond({
             status: "failed",
             versionId,
             message:
@@ -169,8 +268,9 @@ export async function POST(req: Request) {
           });
       }
     } catch (err) {
+      await releaseUnusedBooking();
       console.error("[deploy-repair] Error:", err);
       return NextResponse.json({ error: "Deploy repair failed" }, { status: 500 });
     }
-  });
+  }));
 }

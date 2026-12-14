@@ -74,7 +74,19 @@ export type RepairAttemptResult<TPayload = unknown> = {
   /** Caller-owned terminal/no-op outcome: stop without another LLM or gate attempt. */
   stop?: true;
   payload?: TPayload;
+  /** The gate ran and refused the code itself (a failure that is not advisory and not our tooling's). */
+  codeRefused?: true;
 };
+
+/**
+ * Whether the loop's own checks reproduced the failure before any fixer call
+ * (samordnarens beslut 2026-12-14, SM-199 follow-up): `reproduced` when the
+ * code has esbuild syntax errors or the deterministic gate refused it,
+ * `not_reproduced` when that gate passed the unchanged code, `undecided`
+ * otherwise (the gate could not run, refused only on our tooling, or the
+ * deterministic pass changed the code before it passed).
+ */
+export type RepairCodeCheck = "reproduced" | "not_reproduced" | "undecided";
 
 export type RunRepairLoopResult<TPayload = unknown> = {
   promoted: boolean;
@@ -88,6 +100,13 @@ export type RunRepairLoopResult<TPayload = unknown> = {
   improvedSyntax: boolean;
   noContext: boolean;
   errorManifest: RepairErrorManifest;
+  /** See {@link RepairCodeCheck}. */
+  codeCheck?: RepairCodeCheck;
+  /**
+   * The loop stopped without a repair because a fixer call failed at the
+   * provider or in our infrastructure (`FixerResult.providerFault`).
+   */
+  fixerProviderFault?: true;
   /**
    * Blocking preflight findings a repair pass created that did not exist
    * before it. Set only when the pass was rolled back
@@ -744,8 +763,12 @@ export async function runRepairLoop<TPayload = unknown>(
     projectContent: content,
   });
 
+  // Syntax errors are the code's own; otherwise the deterministic gate below
+  // decides whether the failure is reproduced before any fixer call.
+  let codeCheck: RepairCodeCheck = syntaxResult.valid ? "undecided" : "reproduced";
   if (syntaxResult.valid) {
     const deterministic = await params.onAttemptPromotion(content, "deterministic");
+    if (deterministic.codeRefused) codeCheck = "reproduced";
     if (deterministic.stop) {
       return {
         promoted: false,
@@ -758,6 +781,7 @@ export async function runRepairLoop<TPayload = unknown>(
         improvedSyntax: false,
         noContext: false,
         errorManifest,
+        codeCheck,
       };
     }
     if (deterministic.promoted) {
@@ -789,6 +813,8 @@ export async function runRepairLoop<TPayload = unknown>(
         improvedSyntax: false,
         noContext: false,
         errorManifest,
+        // The gate passed the code as it was: the failure is not in it.
+        codeCheck: prepass.changed ? "undecided" : "not_reproduced",
       };
     }
   }
@@ -829,6 +855,7 @@ export async function runRepairLoop<TPayload = unknown>(
       improvedSyntax: false,
       noContext: true,
       errorManifest,
+      codeCheck,
     };
   }
 
@@ -842,6 +869,12 @@ export async function runRepairLoop<TPayload = unknown>(
   let llmPasses = 0;
   let earlyStopReason: RepairEarlyStopReason = null;
   let fixerDeadlineStopped = false;
+  let fixerProviderFault = false;
+  /** What every result after the fixer stage reports; a repair that promoted reports no provider fault. */
+  const loopSignals = (promoted: boolean) => ({
+    codeCheck,
+    ...(!promoted && fixerProviderFault && { fixerProviderFault: true as const }),
+  });
   // Blocking preflight findings per pass. A pass that trades one blocker for a
   // new one is rolled back; a blocker that survives two passes stops the loop
   // instead of buying a third identical round.
@@ -1121,6 +1154,8 @@ export async function runRepairLoop<TPayload = unknown>(
     const timedOut = fixerResult.aborted === true;
 
     if (!fixerResult.success && !fixerResult.partial) {
+      // The provider or our infrastructure failed the call: our cost.
+      if (fixerResult.providerFault) fixerProviderFault = true;
       // LLM produced no mergeable output. Deterministic pre-pass progress
       // (import-repair, dep-completer, etc.) still lives in `content` —
       // do NOT classify that as `no_improvement`. Fall through to the final
@@ -1270,6 +1305,7 @@ export async function runRepairLoop<TPayload = unknown>(
           errorManifest: groupedAfterFix.errorManifest,
           introducedBlockers,
           unresolvedBlockers,
+          ...loopSignals(false),
         };
       }
       if (midPromote.promoted) {
@@ -1293,6 +1329,7 @@ export async function runRepairLoop<TPayload = unknown>(
           errorManifest: groupedAfterFix.errorManifest,
           introducedBlockers,
           unresolvedBlockers,
+          ...loopSignals(true),
         };
       }
       priorAttemptNotes.push(
@@ -1395,6 +1432,7 @@ export async function runRepairLoop<TPayload = unknown>(
         errorManifest: finalErrorManifest,
         introducedBlockers,
         unresolvedBlockers,
+        ...loopSignals(promoted.promoted),
       };
     }
   }
@@ -1430,5 +1468,6 @@ export async function runRepairLoop<TPayload = unknown>(
     errorManifest: finalErrorManifest,
     introducedBlockers,
     unresolvedBlockers,
+    ...loopSignals(false),
   };
 }
