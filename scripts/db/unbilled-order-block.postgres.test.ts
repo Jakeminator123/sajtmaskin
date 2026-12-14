@@ -196,7 +196,7 @@ describe.skipIf(!target.url)("the cap on unbilled orders against real Postgres (
     await Promise.all(Array.from({ length: 5 }, (_, index) => record(userId, `run_${index}`)));
 
     expect(await billing.reopenAccountBuildBlocks({ userId, actorId: "admin_1" }))
-      .toEqual({ released: 0, unbilledOrdersReleased: 5 });
+      .toEqual({ released: 0, versionRepairCapsReleased: 0, unbilledOrdersReleased: 5 });
     expect(await block.getUnbilledOrderBuildBlock(userId)).toEqual({ blocked: false });
   });
 
