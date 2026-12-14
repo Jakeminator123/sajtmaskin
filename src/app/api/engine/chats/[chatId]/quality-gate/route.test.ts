@@ -162,7 +162,6 @@ vi.mock("@/lib/gen/verify/server-verify-log-meta", () => ({
 }));
 
 import { POST } from "./route";
-import { GATE_LANE_STOPPED_SUMMARY } from "@/lib/gen/verify/gate-code-refusal";
 import {
   DESIGN_PREVIEW_QUALITY_GATE_CHECKS,
   INTEGRATIONS_BUILD_QUALITY_GATE_CHECKS,
@@ -1637,12 +1636,10 @@ describe("POST quality-gate", () => {
     expect(failVersionVerification).not.toHaveBeenCalled();
     expect(promoteVersion).not.toHaveBeenCalled();
     // The optimistic `verifying` transition is reverted to `pending` so the
-    // readiness watchdog can't later false-RED a row with no running job. T1
-    // on #2290: the lane started, so the summary says so; the watchdog's later
-    // stop counts with the gate's other stops on our tooling.
+    // readiness watchdog can't later false-RED a row with no running job.
     expect(resetVersionVerificationToPending).toHaveBeenCalledWith(
       "ver-1",
-      GATE_LANE_STOPPED_SUMMARY,
+      undefined,
       "run-1",
     );
     // The distributed lease is still released in the `finally`.

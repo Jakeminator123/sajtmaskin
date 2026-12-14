@@ -22,7 +22,6 @@ import "@/lib/logging/event-bus-subscribers";
 import "@/lib/logging/event-bus-error-log-sink";
 import { warnLog } from "@/lib/utils/debug";
 import type { VisualQAResult } from "../visual-qa";
-import { GATE_LANE_STOPPED_SUMMARY } from "../gate-code-refusal";
 import {
   describeQualityGateVerification,
   isQualityGateConfigured,
@@ -724,8 +723,7 @@ function emitPromotionAdvisories(
 async function classifyGateError(run: GateRun, err: unknown, verifyLaneStarted: boolean): Promise<QualityGateOutcome> {
   const { versionId, runId } = run;
   if (err instanceof VerificationDeadlineExceeded) {
-    // T1 on #2290: the lane started on the customer's files and did not finish.
-    if (verifyLaneStarted) await resetVersionVerificationToPending(versionId, GATE_LANE_STOPPED_SUMMARY, runId).catch(() => null);
+    if (verifyLaneStarted) await resetVersionVerificationToPending(versionId, undefined, runId).catch(() => null);
     return { kind: "time_budget_exceeded" };
   }
   // Unreachable verify lane (network / timeout / HTTP 4xx-5xx / disk-full):
@@ -738,11 +736,8 @@ async function classifyGateError(run: GateRun, err: unknown, verifyLaneStarted: 
     // leaving the row `verifying` with no running job would let the
     // readiness stale-verification watchdog later mark it `failed` (a
     // delayed false-RED). Reset to `pending` so the version honestly reads
-    // "awaiting verification, retryable" instead. T1 on #2290: a lost lane
-    // (also our own client timeout on a job that hangs) started on the
-    // customer's files; a gate that is not configured never did.
-    await resetVersionVerificationToPending(versionId,
-      err instanceof QualityGateUnavailableError && verifyLaneStarted ? GATE_LANE_STOPPED_SUMMARY : undefined, runId).catch(
+    // "awaiting verification, retryable" instead.
+    await resetVersionVerificationToPending(versionId, undefined, runId).catch(
       (resetErr) => {
         console.warn(
           "[quality-gate] Failed to reset version to pending after unavailable verify lane:",

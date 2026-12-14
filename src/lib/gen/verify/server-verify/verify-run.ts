@@ -71,7 +71,7 @@ import {
   releaseVerifyLease,
 } from "./lease";
 import { logQualityGateFailuresBestEffort, partitionServerVerifyFailures } from "./failures";
-import { GATE_LANE_STOPPED_SUMMARY, gateFailedOnlyOnOurTooling } from "../gate-code-refusal";
+import { gateFailedOnlyOnOurTooling } from "../gate-code-refusal";
 import { tryServerRepairLoop } from "./repair-execution";
 import {
   evaluateServerOwnedF3Readiness,
@@ -647,9 +647,6 @@ export async function verifyVersionUnderLease(params: HeldVersionVerificationInp
   // staleness before failing (staleBaseNoOp lives inside tryServerRepairLoop and
   // is lost when it throws).
   let baseFilesJsonForRecovery: string | null = null;
-  // T1 on #2290: the gate's verify lane started on the customer's files, so a
-  // reset to `pending` after it carries `GATE_LANE_STOPPED_SUMMARY`.
-  let gateLaneStarted = false;
 
   const execute = async (): Promise<void> => {
   try {
@@ -780,8 +777,7 @@ export async function verifyVersionUnderLease(params: HeldVersionVerificationInp
     // tests the SAME project the preview VM runs — never a scaffold-merged
     // variant with force-pinned baseline dependency versions.
     const evaluation = await evaluateVersionGateSnapshot({ chatId, versionId, snapshot, forceBuildCheck,
-      verifyDeadlineEpochMs: params.verifyDeadlineEpochMs,
-      beforeVerify: async () => { gateLaneStarted = true; } });
+      verifyDeadlineEpochMs: params.verifyDeadlineEpochMs });
     if (!evaluation) {
       outcome = { kind: "stop", reason: "quality_gate_disabled", retryable: false };
       await resetVersionVerificationToPending(versionId, undefined, runId).catch(() => null);
@@ -1344,8 +1340,7 @@ export async function verifyVersionUnderLease(params: HeldVersionVerificationInp
     if (repairOutcome.stop) {
       outcome = { kind: "stop", ...repairOutcome.stop };
       if (repairOutcome.stop.reason === "time_budget_exceeded") {
-        // T1 on #2290: the gate ran on the customer's files and the run did not finish.
-        await resetVersionVerificationToPending(versionId, GATE_LANE_STOPPED_SUMMARY, runId).catch(() => null);
+        await resetVersionVerificationToPending(versionId, undefined, runId).catch(() => null);
       }
       return;
     }
@@ -1362,21 +1357,16 @@ export async function verifyVersionUnderLease(params: HeldVersionVerificationInp
     reverifyForceBuildCheck = repairOutcome.buildOriginated;
     if (repairOutcome.integrationMigrationHoldApplied) return;
   } catch (err) {
-    // T1 on #2290: a reset after the gate's lane started on the customer's
-    // files says so; a gate that never started (a deadline before the lane,
-    // a gate that is not configured) keeps the default summary.
-    const laneStoppedSummary = gateLaneStarted ? GATE_LANE_STOPPED_SUMMARY : undefined;
     if (err instanceof VerificationDeadlineExceeded) {
       outcome = { kind: "stop", reason: "time_budget_exceeded", retryable: true };
-      await resetVersionVerificationToPending(versionId, laneStoppedSummary, runId).catch(() => null);
+      await resetVersionVerificationToPending(versionId, undefined, runId).catch(() => null);
     } else if (err === REVERIFY_CURRENT_CONTEXT) {
       // Return supersession to the coordinator. No fail/green signal belongs
       // to the old context and this core never acquires a replacement lease.
     } else if (err instanceof QualityGateUnavailableError || err instanceof QualityGateNotConfiguredError) {
       outcome = { kind: "stop", reason: err instanceof QualityGateNotConfiguredError ? "quality_gate_disabled" : "quality_gate_unavailable",
         retryable: err instanceof QualityGateUnavailableError };
-      await resetVersionVerificationToPending(versionId,
-        err instanceof QualityGateUnavailableError ? laneStoppedSummary : undefined, runId).catch(() => null);
+      await resetVersionVerificationToPending(versionId, undefined, runId).catch(() => null);
     } else {
       console.error("[server-verify] Error:", err);
       // #260 Codex P2 / Bugbot (no fail of B from a stale repair): staleBaseNoOp

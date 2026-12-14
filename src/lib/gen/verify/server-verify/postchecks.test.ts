@@ -29,7 +29,6 @@ import * as buildRepair from "./build-error-trigger";
 import * as repairExec from "./repair-execution";
 import { runVersionPostchecks, triggerServerVerification, verifyVersionUnderLease } from "./verify-run";
 import { DESIGN_PREVIEW_QUALITY_GATE_CHECKS, INTEGRATIONS_BUILD_QUALITY_GATE_CHECKS } from "../quality-gate-checks";
-import { GATE_LANE_STOPPED_SUMMARY } from "../gate-code-refusal";
 
 describe("ONE generation/cron postchecks core", () => {
   const NOW = 1_700_000_000_000;
@@ -687,26 +686,6 @@ describe("ONE generation/cron postchecks core", () => {
       expect(billing.settleExistingGenerationBillingIfPresent).toHaveBeenCalledExactlyOnceWith({
         chatId: "c", versionId: "v", userId: "u", qualityGateVerdict: "our_fault", qualityGateStopCause: "gate_tooling",
         repairRequest: CHAIN_REQUEST });
-    });
-    // T1 on #2290: a lane lost after the gate started on the customer's files
-    // (also our own client timeout on a `next build` that hangs) resets the
-    // row with the summary the watchdog counts as a gate stop; no verdict now.
-    it("a lane lost after the gate started resets the row with the gate's summary, no verdict", async () => {
-      policy.serverVerify = { run: true, reason: "verify" };
-      vi.mocked(gate.runQualityGateOnExportable).mockRejectedValue(
-        new gate.QualityGateUnavailableError("verify timed out", true));
-      expect(await runVersionPostchecks(input)).toMatchObject({ kind: "stop", reason: "quality_gate_unavailable",
-        retryable: true });
-      expect(repo.resetVersionVerificationToPending).toHaveBeenCalledWith("v", GATE_LANE_STOPPED_SUMMARY, "holder");
-      expect(billing.settleExistingGenerationBillingIfPresent).toHaveBeenCalledExactlyOnceWith({
-        chatId: "c", versionId: "v", userId: "u" });
-    });
-    it("a deadline before the gate's lane started keeps the default summary: the gate never ran", async () => {
-      expect(await verifyVersionUnderLease({ chatId: "c", versionId: "v", holderRunId: "holder",
-        snapshot: snapshot() as never, verifyDeadlineEpochMs: Date.now() - 1 })).toMatchObject({
-        reason: "time_budget_exceeded", retryable: true });
-      expect(repo.resetVersionVerificationToPending).toHaveBeenCalledWith("v", undefined, "holder");
-      expect(gate.runQualityGateOnExportable).not.toHaveBeenCalled();
     });
     it("passes no guard to a loop after a gate that refused the code", async () => {
       const loop = failGate([install, typecheck], "undecided");
