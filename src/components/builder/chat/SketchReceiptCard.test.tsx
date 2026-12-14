@@ -176,6 +176,29 @@ describe("SketchReceiptCard: den renderade kontrollen", () => {
     expect(screen.getAllByText("Finns på sidan")).toHaveLength(1);
   });
 
+  // Pilot 2 (2026-12-14): galleridelen visade «Inga bilder har publicerats ännu» och kortet sa «Finns på sidan».
+  it("kallar aldrig ett galleri utan bilder «Finns på sidan»: delen och funktionen säger att innehållet saknas", () => {
+    const gallery: SketchBuildReceiptV1 = { ...BUILT,
+      parts: [
+        { id: "p1", kind: "section", title: "Hero", route: "/", item: null, static: "marked", use: "on_page", deferredBecause: null },
+        { id: "p2", kind: "section", title: "Bildgalleri – tidigare arbeten", route: "/", item: null, static: "marked", use: "on_page",
+          deferredBecause: null, dossierId: "gallery-lightbox" },
+      ],
+      functions: [{ id: "gallery-lightbox", label: "Bildgalleri med lightbox", use: "used" }] };
+    const rendered: SketchRenderReceiptV1 = { ...RENDERED,
+      parts: [
+        { id: "p1", render: "present", desktop: "present", mobile: "present", reachable: true },
+        { id: "p2", render: "present_empty", desktop: "present_empty", mobile: "present_empty", reachable: true },
+      ],
+      functions: [{ id: "gallery-lightbox", render: "present_empty", needsSetup: false }] };
+    render(<SketchReceiptCard freshness="current" receipt={gallery} rendered={rendered} defaultOpen />);
+    expect(screen.getByText("1 av 2 delar syns på sidan").className).toContain("amber");
+    const empty = "Finns på sidan men saknar innehåll: inga bilder att öppna";
+    expect(within(rowOf("Bildgalleri – tidigare arbeten")).getByText(empty).className).toContain("amber");
+    expect(within(rowOf("Bildgalleri med lightbox")).getByText(empty).className).toContain("amber");
+    expect(screen.getAllByText("Finns på sidan")).toHaveLength(1);
+  });
+
   it("visar aldrig en vald funktion som bara finns som fil som levererad", () => {
     render(<SketchReceiptCard freshness="current" receipt={BUILT} rendered={RENDERED} defaultOpen />);
     const gallery = rowOf("Bildgalleri med lightbox");

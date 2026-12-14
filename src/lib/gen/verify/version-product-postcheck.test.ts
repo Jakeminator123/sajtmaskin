@@ -512,7 +512,8 @@ describe("rendered sketch receipt", () => {
     const response = await runVersionProductPostcheck(input);
 
     expect(mocks.crawl).toHaveBeenCalledWith(expect.objectContaining({ sketchRenderPlan: {
-      parts: [{ id: "p1", route: "/", item: null }, { id: "p3", route: "/galleri", item: null }], routes: ["/", "/galleri"],
+      // The clicked gallery's part is looked for with its images (pilot 2).
+      parts: [{ id: "p1", route: "/", item: null }, { id: "p3", route: "/galleri", item: null, content: "images" }], routes: ["/", "/galleri"],
     } }));
     expect(mocks.replacePart).toHaveBeenCalledTimes(1);
     const [write] = mocks.replacePart.mock.calls[0];
