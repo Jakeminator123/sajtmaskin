@@ -5,8 +5,10 @@
  *
  * - `"init-choices"` (L2's start, `InitBuildChoices`): pages
  *   `MAX_PAGE_COUNT_CHOICE`, dossier ids `MAX_INIT_DOSSIER_IDS`, the order as
- *   the chat message (`MAX_CHAT_MESSAGE_CHARS`). The choices have no component
- *   field, so a component only travels as description.
+ *   the chat message (`MAX_CHAT_MESSAGE_CHARS`), counted with the customer's
+ *   requirements block (`preparedOrderText`), as the start sends it. The
+ *   choices have no component field, so a component only travels as
+ *   description.
  * - `"agent-order"` (the agent's `start_build`, the sketch's order in PR B and
  *   L4): `MAX_AGENT_CAPABILITIES`, `MAX_AGENT_COMPONENTS` and
  *   `START_BUILD_PROMPT_MAX_CHARS`, which that transport cuts silently today.
@@ -14,13 +16,19 @@
  * Effects are carried by the site's effects module and never count as
  * functions; an effect tied to a capability counts once among the functions.
  * A hard connection is always deferred and never counted or built (F2 mute).
+ *
+ * The sketch (PR B) is counted only for `"agent-order"`, the transport that
+ * carries it. The `"init-choices"` start does not read `basis.sketch` (L4 does),
+ * so there the sketch adds one deferred item that says so, and nothing else:
+ * a basis without a sketch gets the same report as before.
  */
 import { MAX_INIT_DOSSIER_IDS, MAX_PAGE_COUNT_CHOICE } from "@/lib/builder/init-build-choices";
 import { MAX_CHAT_MESSAGE_CHARS } from "@/lib/builder/prompt-limits";
 import { MAX_AGENT_CAPABILITIES, MAX_AGENT_COMPONENTS } from "@/lib/openclaw/agent-build-order";
 import { START_BUILD_PROMPT_MAX_CHARS } from "@/lib/openclaw/text-field-actions";
 import { preparationDigest } from "./digest";
-import { sketchCapacityInput } from "./sketch-basis";
+import { preparedOrderText } from "./order-text";
+import { sketchCapacityInput, type SketchCapacityInput } from "./sketch-basis";
 import type { CapacityItem, CapacityReport, CapacityTransport, PreparationBasisV1 } from "./types";
 
 type TransportLimits = { pages: number; softFunctions: number; components: number; orderText: number };
@@ -99,12 +107,46 @@ function componentsItem(components: string[], limit: number): CapacityItem {
   };
 }
 
-function orderTextItem(length: number, limit: number): CapacityItem {
-  return length <= limit
-    ? { key: "orderText", limit, requested: length, outcome: "fits", ids: [], customerText: "Beställningstexten ryms." }
-    : { key: "orderText", limit, requested: length, outcome: "rejected", ids: [],
-        customerText: `Beställningen är ${length} tecken, och bygget tar högst ${limit}. Korta den innan ni bekräftar.` };
+type OrderTextSource = "prompt" | "requirements" | "sketch";
+
+function orderTextItem(length: number, limit: number, source: OrderTextSource): CapacityItem {
+  if (length <= limit) {
+    return { key: "orderText", limit, requested: length, outcome: "fits", ids: [], customerText: "Beställningstexten ryms." };
+  }
+  const customerText = {
+    prompt: `Beställningen är ${length} tecken, och bygget tar högst ${limit}. Korta den innan ni bekräftar.`,
+    requirements: `Beställningen med era krav är ${length} tecken, och bygget tar högst ${limit}. Korta texten eller kraven innan ni bekräftar.`,
+    sketch: `Byggordern från skissen blir ${length} tecken, och bygget tar högst ${limit}. ` +
+      "Ta bort delar eller korta anteckningarna i skissen innan ni bekräftar.",
+  }[source];
+  return { key: "orderText", limit, requested: length, outcome: "rejected", ids: [], customerText };
 }
+
+/**
+ * The order text the transport sends: for `init-choices` the customer's text
+ * with the requirements block (#2251); for `agent-order` the longer of the
+ * customer's text and the order compiled from the sketch (PR B).
+ */
+function orderTextOf(basis: PreparationBasisV1, transport: CapacityTransport, limit: number, sketchOrderChars: number | null): CapacityItem {
+  if (transport === "init-choices") {
+    const text = preparedOrderText(basis);
+    return orderTextItem(text.length, limit, text !== basis.prompt ? "requirements" : "prompt");
+  }
+  const sketchLonger = sketchOrderChars !== null && sketchOrderChars > basis.prompt.length;
+  return orderTextItem(sketchLonger ? sketchOrderChars : basis.prompt.length, limit, sketchLonger ? "sketch" : "prompt");
+}
+
+/** `init-choices` with a sketch: the start does not carry it, and the customer is told so before confirming. */
+function sketchNotCarriedItem(parts: number): CapacityItem {
+  return {
+    key: "sketch", limit: null, requested: parts, outcome: "deferred", ids: [],
+    customerText: "Skissen följer inte med i detta bygge. Dess sidor, delar, funktioner och effekter byggs i ett senare steg.",
+  };
+}
+
+const NO_SKETCH: SketchCapacityInput = {
+  routes: [], parts: [], soft: [], hard: [], effects: [], components: [], orderChars: null,
+};
 
 /**
  * The capacity report for one basis and transport. Pure: the same basis and
@@ -116,7 +158,8 @@ export function evaluatePreparationCapacity(
   transport: CapacityTransport,
 ): CapacityReport {
   const limits = limitsFor(transport);
-  const sketch = sketchCapacityInput(basis.sketch);
+  // Only the agent order carries the sketch; the init start does not read it (see the header).
+  const sketch = transport === "agent-order" ? sketchCapacityInput(basis.sketch) : NO_SKETCH;
   const hard = unique(sketch.hard);
   const hardSet = new Set(hard);
   const soft = unique([
@@ -134,7 +177,8 @@ export function evaluatePreparationCapacity(
     },
     hardConnectionsItem(hard),
     componentsItem(unique(sketch.components), limits.components),
-    orderTextItem(basis.prompt.length, limits.orderText),
+    orderTextOf(basis, transport, limits.orderText, sketch.orderChars ?? null),
+    ...(transport === "init-choices" && basis.sketch ? [sketchNotCarriedItem(basis.sketch.parts.length)] : []),
   ];
   return { transport, items, digest: preparationDigest({ transport, items }) };
 }

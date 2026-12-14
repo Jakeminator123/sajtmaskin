@@ -1,6 +1,6 @@
 // @vitest-environment node
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { LibraryChatEvent } from "./contract";
+import type { LibraryTurnEvent } from "./contract";
 import type { LibraryToolProvider, LibraryToolResult } from "./tool-provider";
 
 const usageMock = vi.hoisted(() => ({ record: vi.fn() }));
@@ -84,7 +84,7 @@ function fakeProvider(run?: (name: string, args: Record<string, unknown>) => Pro
 }
 
 function turn(overrides: Partial<Parameters<typeof runLibraryTurn>[0]> = {}) {
-  const events: LibraryChatEvent[] = [];
+  const events: LibraryTurnEvent[] = [];
   const { provider, state } = fakeProvider();
   const promise = runLibraryTurn({
     question: "Vilken FAQ passar en tandläkare?",
@@ -259,7 +259,7 @@ describe("runLibraryTurn", () => {
     fetchMock
       .mockResolvedValueOnce(completion({ calls: [searchCall("c1", "x")] }))
       .mockResolvedValueOnce(completion({ text: "Klart." }));
-    const events: LibraryChatEvent[] = [];
+    const events: LibraryTurnEvent[] = [];
     await runLibraryTurn({
       question: "Visa allt.",
       lane: "balanced",
@@ -286,7 +286,7 @@ describe("runLibraryTurn", () => {
     fetchMock
       .mockResolvedValueOnce(completion({ calls: [searchCall("c1", "x")] }))
       .mockResolvedValueOnce(completion({ text: "Det gick inte, men här är ett svar." }));
-    const events: LibraryChatEvent[] = [];
+    const events: LibraryTurnEvent[] = [];
     const outcome = await runLibraryTurn({
       question: "Sök.",
       lane: "fast",

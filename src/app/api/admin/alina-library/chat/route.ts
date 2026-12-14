@@ -5,6 +5,7 @@ import {
   LIBRARY_LIMITS,
   type LibraryChatEvent,
   type LibraryLane,
+  type LibraryTurnEvent,
 } from "@/lib/alina-library/contract";
 import { isLibraryConfigured, libraryProblemText } from "@/lib/alina-library/library-client.server";
 import { readExistingLibraryItemSource } from "@/lib/alina-library/library-facts.server";
@@ -38,6 +39,8 @@ const requestSchema = z.strictObject({
   project: z.string().max(LIBRARY_PROJECT_MAX_CHARS).optional(),
   /** Passed through untouched; the sketch provider validates it. */
   sketch: z.unknown().optional(),
+  /** The build basis revision the lab read the sketch from; echoed on every `sketch` event. */
+  baseRevision: z.number().int().min(1).nullable().optional(),
 });
 
 /**
@@ -110,9 +113,12 @@ export async function POST(request: NextRequest) {
         start(controller) {
           let ended = false;
           let closed = false;
-          const emit = (event: LibraryChatEvent) => {
+          const baseRevision = parsed.data.baseRevision ?? null;
+          const emit = (turnEvent: LibraryTurnEvent) => {
             if (closed || ended) return;
-            if (event.type === "done" || event.type === "error") ended = true;
+            if (turnEvent.type === "done" || turnEvent.type === "error") ended = true;
+            // A sketch change says which revision it was made from, so a late one cannot overwrite a newer save.
+            const event: LibraryChatEvent = turnEvent.type === "sketch" ? { ...turnEvent, baseRevision } : turnEvent;
             try {
               controller.enqueue(encoder.encode(`${JSON.stringify(event)}\n`));
             } catch {

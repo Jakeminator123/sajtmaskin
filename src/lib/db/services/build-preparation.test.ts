@@ -10,23 +10,23 @@ vi.mock("@/lib/db/client", async () => {
 });
 const facts = vi.hoisted(() => ({ read: vi.fn() }));
 vi.mock("@/lib/projects/business-facts-loader", () => ({ readBusinessFactsForProject: facts.read }));
-const sketch = vi.hoisted(() => ({
-  input: { routes: [] as string[], soft: [] as string[], hard: [] as string[],
-    effects: [] as { id: string; capabilityId?: string | null }[], components: [] as string[] },
-}));
-vi.mock("@/lib/builder/preparation/sketch-basis", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("@/lib/builder/preparation/sketch-basis")>()),
-  sketchCapacityInput: () => sketch.input,
+// A small chat message cap, so a rejected order text is reachable at confirmation (the real one is 800 000).
+const CHAT_CAP = vi.hoisted(() => 5_000);
+vi.mock("@/lib/builder/prompt-limits", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/builder/prompt-limits")>()),
+  MAX_CHAT_MESSAGE_CHARS: CHAT_CAP,
 }));
 
+import { createEmptySketch } from "@/lib/alina-library/sketch/operations";
 import { DEFAULT_INIT_BUILD_CHOICES } from "@/lib/builder/init-build-choices";
 import type { PreparationBasisV1 } from "@/lib/builder/preparation/types";
 import type { BusinessFactsPersisted } from "@/lib/projects/business-facts-schema";
-import { BUILD_REQUEST_SOURCE, identifyBuildRequest } from "./build-request";
+import { BUILD_REQUEST_DEAD_AFTER_SECONDS, BUILD_REQUEST_SOURCE, identifyBuildRequest } from "./build-request";
 import { preparationFakeDb as fake } from "./build-preparation.fake-db";
 import {
   claimPreparationStart,
   confirmPreparation,
+  findOtherLivePreparationOrder,
   PREPARATION_DRAFT_SOURCE,
   PREPARATION_SOURCE,
   preparationDraftId,
@@ -69,14 +69,14 @@ const insertsInto = (prefix: string) =>
  * (`payload.preparation.id`); `payload` adds what `failBuildRequest`,
  * `stopBuildRequest` or `completeBuildRequest` merge into it later.
  */
-function receiptFor(key: string, preparationId: string | null, payload: Record<string, unknown> = {}, who = owner) {
+function receiptFor(key: string, preparationId: string | null, payload: Record<string, unknown> = {}, who = owner, createdAt?: number) {
   const order = identifyBuildRequest(
     new Request("https://example.test/api/engine/chats/stream", { headers: { "x-build-request-id": key } }),
     who.userId, who.projectId, {},
   )!;
   fake.rows.set(order.id, { id: order.id, prompt: "", source: BUILD_REQUEST_SOURCE, project_id: who.projectId,
     user_id: who.userId, session_id: null, payload: { digest: "a".repeat(64), pending: true, requestKey: key,
-      ...(preparationId && { preparation: { id: preparationId } }), ...payload } });
+      ...(preparationId && { preparation: { id: preparationId } }), ...payload }, ...(createdAt && { created_at: createdAt }) });
 }
 
 async function confirmedRevision(b = basis()) {
@@ -92,7 +92,6 @@ beforeEach(() => {
   fake.projectOwners.set(owner.projectId, owner.userId);
   facts.read.mockReset();
   facts.read.mockResolvedValue(null);
-  sketch.input = { routes: [], soft: [], hard: [], effects: [], components: [] };
 });
 
 describe("saving the draft", () => {
@@ -254,14 +253,15 @@ describe("confirming a revision", () => {
   });
 
   it("needs the customer's acknowledgement of a deferred class, and refuses a rejected one", async () => {
-    sketch.input = { ...sketch.input, hard: ["stripe-checkout"] };
-    const saved = await savePreparationDraft(owner, { baseRevision: null, saveId: SAVE_A, by: "customer", basis: basis() });
+    // The init start does not carry a sketch: a basis with one gets a deferred item the customer must see.
+    const withSketch = basis({ sketch: createEmptySketch("Kafé Linnea") });
+    const saved = await savePreparationDraft(owner, { baseRevision: null, saveId: SAVE_A, by: "customer", basis: withSketch });
     if (!saved.ok) throw new Error("save failed");
 
     const unacknowledged = await confirmPreparation(owner, { revision: 1, digest: saved.digest });
     expect(unacknowledged).toMatchObject({ ok: false, reason: "capacity" });
     const report = !unacknowledged.ok && unacknowledged.reason === "capacity" ? unacknowledged.capacity : null;
-    expect(report?.items.find((item) => item.key === "hardConnections")).toMatchObject({ outcome: "deferred", ids: ["stripe-checkout"] });
+    expect(report?.items.find((item) => item.key === "sketch")).toMatchObject({ outcome: "deferred" });
     expect(confirmedRows()).toHaveLength(0);
 
     expect(await confirmPreparation(owner, { revision: 1, digest: saved.digest, acknowledgedCapacity: "0".repeat(64) }))
@@ -270,8 +270,9 @@ describe("confirming a revision", () => {
     expect(acknowledged).toMatchObject({ ok: true, capacity: report });
     expect(confirmedRows()[0]?.payload?.capacity).toEqual(report);
 
-    sketch.input = { ...sketch.input, soft: Array.from({ length: 65 }, (_, i) => `function-${i}`) };
-    await savePreparationDraft(owner, { baseRevision: 1, saveId: SAVE_B, by: "customer", basis: basis({ prompt: "Ny" }) });
+    await savePreparationDraft(owner, {
+      baseRevision: 1, saveId: SAVE_B, by: "customer", basis: basis({ prompt: "x".repeat(CHAT_CAP + 1) }),
+    });
     const draft = await readPreparationDraft(owner);
     const rejected = await confirmPreparation(owner, { revision: 2, digest: draft!.digest, acknowledgedCapacity: report!.digest });
     expect(rejected).toMatchObject({ ok: false, reason: "capacity" });
@@ -378,7 +379,8 @@ describe("claiming the confirmed revision for a start", () => {
   // The review of 1ac0172c8, finding 3, and the coordinator's addition 2.
   it.each([
     ["failed (failBuildRequest, cost 0)", { failed: true }],
-    ["stopped by the customer after admission", { stopRequested: true }],
+    ["was stopped and settled without a version", { stopRequested: true, settled: true }],
+    ["was stopped and completed without a version", { stopRequested: true, pending: false }],
     ["stopped, then ended as a stopped build does", { stopRequested: true, failed: true, settled: true }],
   ])("lets a new key take over when the order on the confirmation %s", async (_, ended) => {
     const confirmed = await confirmedRevision();
@@ -387,6 +389,34 @@ describe("claiming the confirmed revision for a start", () => {
 
     expect(await claimPreparationStart(owner, { revision: 1, buildRequestKey: KEY_2 })).toMatchObject({ ok: true });
     expect(draftRow()?.payload?.confirmed).toMatchObject({ startedBy: KEY_2 });
+  });
+
+  // Review of #2251, F2: Avbryt frees the account at once, but the stopped build still runs, saves what it has
+  // and is charged. Until it has ended the confirmation stays locked; a receipt that outlived its build does not.
+  it("refuses a new key while the stopped order's build still runs, and lets one in once it outlived it", async () => {
+    const confirmed = await confirmedRevision();
+    await claimPreparationStart(owner, { revision: 1, buildRequestKey: KEY_1 });
+    receiptFor(KEY_1, confirmed.id, { stopRequested: true });
+
+    expect(await claimPreparationStart(owner, { revision: 1, buildRequestKey: KEY_2 }))
+      .toEqual({ ok: false, reason: "already_started", startedBy: KEY_1 });
+    expect(await findOtherLivePreparationOrder(owner, confirmed.id, KEY_2)).toEqual({ requestKey: KEY_1 });
+
+    receiptFor(KEY_1, confirmed.id, { stopRequested: true }, owner, Date.now() - (BUILD_REQUEST_DEAD_AFTER_SECONDS + 60) * 1000);
+    expect(await findOtherLivePreparationOrder(owner, confirmed.id, KEY_2)).toBeNull();
+    expect(await claimPreparationStart(owner, { revision: 1, buildRequestKey: KEY_2 })).toMatchObject({ ok: true });
+  });
+
+  // The review of PR A (påverkan 2), fixed in PR C: Avbryt pressed, but the build still finished and was charged.
+  it("refuses a new key when the stopped order on the confirmation still saved a version", async () => {
+    const confirmed = await confirmedRevision();
+    await claimPreparationStart(owner, { revision: 1, buildRequestKey: KEY_1 });
+    receiptFor(KEY_1, confirmed.id, { stopRequested: true, pending: false, versionId: "version-1" });
+
+    expect(await claimPreparationStart(owner, { revision: 1, buildRequestKey: KEY_2 }))
+      .toEqual({ ok: false, reason: "already_started", startedBy: KEY_1 });
+    expect(await findOtherLivePreparationOrder(owner, confirmed.id, KEY_2)).toEqual({ requestKey: KEY_1 });
+    expect(await claimPreparationStart(owner, { revision: 1, buildRequestKey: KEY_1 })).toMatchObject({ ok: true });
   });
 
   it("treats a stop before admission (the receipt's tombstone) as no live order", async () => {
@@ -405,6 +435,38 @@ describe("claiming the confirmed revision for a start", () => {
     receiptFor(KEY_3, confirmed.id, {}, { userId: "user-2", projectId: owner.projectId });
 
     expect(await claimPreparationStart(owner, { revision: 1, buildRequestKey: KEY_2 })).toMatchObject({ ok: true });
+  });
+});
+
+// PR C: the check after admission, for two keys that both passed the claim before either receipt existed.
+describe("another live order on the confirmation after admission", () => {
+  it("lets exactly one of two admitted keys build: the one that looks first and finds none", async () => {
+    const confirmed = await confirmedRevision();
+    expect(await claimPreparationStart(owner, { revision: 1, buildRequestKey: KEY_1 })).toMatchObject({ ok: true });
+    expect(await claimPreparationStart(owner, { revision: 1, buildRequestKey: KEY_2 })).toMatchObject({ ok: true });
+    receiptFor(KEY_1, confirmed.id);
+    // KEY_1 looks before KEY_2's receipt exists: it builds.
+    expect(await findOtherLivePreparationOrder(owner, confirmed.id, KEY_1)).toBeNull();
+    receiptFor(KEY_2, confirmed.id);
+    // KEY_2 finds KEY_1's order, fails its own receipt (as the stream does) and builds nothing.
+    expect(await findOtherLivePreparationOrder(owner, confirmed.id, KEY_2)).toEqual({ requestKey: KEY_1 });
+    receiptFor(KEY_2, confirmed.id, { failed: true });
+    expect(await findOtherLivePreparationOrder(owner, confirmed.id, KEY_1)).toBeNull();
+    expect(await claimPreparationStart(owner, { revision: 1, buildRequestKey: KEY_3 }))
+      .toMatchObject({ ok: false, reason: "already_started" });
+  });
+
+  it.each([
+    ["failed", { failed: true }],
+    ["stopped and settled without a version", { stopRequested: true, settled: true }],
+  ])("does not count an order that %s, the caller's own, or one of another confirmation or account", async (_, ended) => {
+    const confirmed = await confirmedRevision();
+    receiptFor(KEY_1, confirmed.id);
+    receiptFor(KEY_2, confirmed.id, ended);
+    receiptFor(KEY_3, "prep:" + "0".repeat(64));
+    expect(await findOtherLivePreparationOrder(owner, confirmed.id, KEY_1)).toBeNull();
+    receiptFor(KEY_3, confirmed.id, {}, { userId: "user-2", projectId: owner.projectId });
+    expect(await findOtherLivePreparationOrder(owner, confirmed.id, KEY_1)).toBeNull();
   });
 });
 

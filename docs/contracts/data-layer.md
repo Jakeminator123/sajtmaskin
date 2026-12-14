@@ -380,10 +380,21 @@ raden med de andra. `consumed_at` används inte. Startens anspråk
 (`claimPreparationStart`) vägras varje nyckel så länge en annan order lever på
 bekräftelsen: ett byggkvitto (`source = 'engine-build-request'`, samma konto
 och projekt, annat `id` än nyckelns eget) där
-`payload->'preparation'->>'id'` är bekräftelsens id och varken `failed` eller
-`stopRequested` är `true`. `acceptBuildRequest` skriver `preparation.id` vid
-antagningen (PR C). Ett kvitto som misslyckades, stoppades eller är en
-gravsten låser inte, och ett anspråk som aldrig blev en order tas över.
+`payload->'preparation'->>'id'` är bekräftelsens id och `failed` inte är
+`true`. Ett stoppat kvitto (`stopRequested`) låser så länge bygget kan köra
+(`pending`, inte `settled`, och kvittoaliasets `created_at` yngre än
+`BUILD_REQUEST_DEAD_AFTER_SECONDS`) och när det fått ett `versionId`, eftersom
+det stoppade bygget sparar det som finns och debiteras.
+`acceptBuildRequest` skriver `preparation: { id, revision, digest }` vid
+antagningen (PR C), både vid första `INSERT` och när ett dött kvitto väcks
+under samma nyckel. Ett kvitto som misslyckades, en gravsten och ett stopp
+som slutat utan version låser inte, och ett anspråk som aldrig blev en order
+tas över.
+Anspråk och antagning är två satser, så efter sin egen antagning letar
+starten efter en annan levande order på bekräftelsen
+(`findOtherLivePreparationOrder`); hittar den en markeras det egna kvittot
+`failed` och svaret är 409. Ett dött, omarkerat kvitto låser andra nycklar
+tills samma nyckel startar om eller kunden sparar och bekräftar på nytt.
 
 `engine_version_error_logs` med `id = 'customer-files-edit:' || version_id`
 (`category = 'customer-edit:files'`, `SM-201`,
