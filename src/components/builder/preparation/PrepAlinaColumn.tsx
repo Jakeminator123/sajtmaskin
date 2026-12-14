@@ -31,6 +31,7 @@ import {
   type SketchEffectState,
   type SketchPart,
 } from "@/lib/alina-library/sketch/model";
+import { MAX_PAGE_COUNT_CHOICE } from "@/lib/builder/init-build-choices";
 import type { PreparationAlinaProposal, PreparationController } from "@/lib/builder/preparation/use-preparation";
 import type { PreparationBasisV1 } from "@/lib/builder/preparation/types";
 
@@ -184,9 +185,24 @@ export function describeSketchChange(current: LibrarySketch | null, next: Librar
   return lines;
 }
 
+const pagesText = (count: number) => (count === 1 ? "1 sida" : `${count} sidor`);
+
+/**
+ * The sketch's page count goes before Byggval's at the start (`sketch-build-plan.ts`):
+ * said on the card when the first build would make another number of pages than chosen.
+ */
+export function sketchPageCountNote(sketch: LibrarySketch | null, chosen: number): string | null {
+  if (!sketch || chosen < 1) return null;
+  const built = Math.min(sketch.routes.length, MAX_PAGE_COUNT_CHOICE);
+  if (built === chosen) return null;
+  return `Med skissen blir första bygget ${pagesText(built)}; i Byggval valde du ${pagesText(chosen)}. Skissen gäller före Byggval.`;
+}
+
 function proposalLines(proposal: PreparationAlinaProposal, basis: PreparationBasisV1): { title: string; lines: string[] } {
   if ("sketch" in proposal.patch) {
-    return { title: "Ändring på skissen", lines: describeSketchChange(basis.sketch, proposal.patch.sketch ?? null) };
+    const next = proposal.patch.sketch ?? null;
+    const pages = sketchPageCountNote(next, basis.choices.pageCount);
+    return { title: "Ändring på skissen", lines: [...describeSketchChange(basis.sketch, next), ...(pages ? [pages] : [])] };
   }
   const known = new Set(basis.suggestions.map((item) => item.id));
   const fresh = (proposal.patch.suggestions ?? []).filter((item) => !known.has(item.id));

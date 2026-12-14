@@ -196,9 +196,50 @@ describe("which source a customer site may use (Q1)", () => {
   it("a missing Studio item is none; a catalogue block is reference, except a preview-only registry in production", () => {
     expect(sourceUse(facts({ exists: false }), "@magicui/x", "preview").use).toBe("none");
     expect(sourceUse(facts({ license: null }), "@tailark-oss/hero-1", "production").use).toBe("reference");
-    expect(sourceUse(facts({}), "@klarhimmel/hero", "preview").use).toBe("reference");
     expect(sourceUse(facts({}), "@klarhimmel/hero", "production"))
       .toEqual({ use: "none", reason: "Registret finns bara i förhandsmiljön, inte i produktion." });
+  });
+
+  it("a registry whose licence is marked but not verified is never a model, whatever the case of its name (owner decision 2026-12-14)", () => {
+    const unverified = { use: "none", reason: "Registrets licens är inte verifierad, så blocket används inte som förlaga." };
+    for (const item of ["@klarhimmel/hero", "@KlarHimmel/hero", "@weinc/menu"]) {
+      expect(sourceUse(facts({}), item, "preview")).toEqual(unverified);
+    }
+    // No licence field, and our own registry: as before.
+    expect(sourceUse(facts({}), "@tailark-oss/hero-1", "preview").use).toBe("reference");
+    expect(sourceUse(facts({}), "@shadcnblocks/hero1", "preview").use).toBe("reference");
+    expect(sourceUse(facts({}), "@sajtmaskin/saas-hero", "preview").use).toBe("reference");
+  });
+});
+
+describe("a part already on the sketch from a registry with an unverified licence", () => {
+  it("is frozen as none without reading its code, and the confirmation builds the rest and says so", async () => {
+    catalogue.gallery = { title: "Galleri", files: [{ path: "components/gallery.tsx", content: code("Gallery") }] };
+    const sketch = buildSketch([
+      { op: "add_part", kind: "section", title: "Hero", source: { registry: "@tailark-oss", name: "hero-1" } },
+      { op: "add_part", kind: "section", title: "Galleri", source: { registry: "@KlarHimmel", name: "gallery" } },
+    ], "Frisören");
+    const sources = await resolved(sketch);
+    expect(sources.items.map((source) => [source.item, source.use])).toEqual([
+      ["@tailark-oss/hero-1", "reference"],
+      ["@klarhimmel/gallery", "none"],
+    ]);
+    expect(sources.items[1]).toMatchObject({ reason: expect.stringContaining("inte verifierad"), chars: 0, fileDigests: {} });
+    // Neither the catalogue nor the registry was asked for it.
+    expect(new Set(mocks.known.mock.calls.map(([id]) => id))).toEqual(new Set(["@tailark-oss/hero-1"]));
+    expect(new Set(mocks.registry.mock.calls.map(([, name]) => name))).toEqual(new Set(["hero-1"]));
+
+    const report = initReport(basis(sketch), sources);
+    const row = report.items.find((item) => item.key === "sources")!;
+    expect(row).toMatchObject({ outcome: "reduced", ids: ["@klarhimmel/gallery"] });
+    expect(row.customerText).toContain("@klarhimmel/gallery följer med utan källa");
+    expect(capacityRejects(report)).toBe(false);
+
+    // At the start only the model is read again; the part without one is never seeded.
+    mocks.known.mockClear();
+    const seeds = await readSourceSeeds(sources, signal, { env: "preview" });
+    expect(seeds.ok).toBe(true);
+    expect(new Set(mocks.known.mock.calls.map(([id]) => id))).toEqual(new Set(["@tailark-oss/hero-1"]));
   });
 });
 

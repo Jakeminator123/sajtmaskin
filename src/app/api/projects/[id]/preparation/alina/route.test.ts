@@ -507,7 +507,18 @@ describe("Alina i förberedelsen: turen", () => {
     expect(mocks.dbTouched).not.toHaveBeenCalled();
   });
 
-  it.each(["@klarhimmel", "@weinc"])("lägger aldrig till en del ur %s (licensen inte verifierad), och söker utan det", async (registry) => {
+  it("startskissen har kundens färgläge ur Byggval; «Auto» behåller skissens förval", async () => {
+    mocks.readDraft.mockResolvedValue({ revision: 4, digest: "d".repeat(64), basis: { ...draftBasis(), choices: { colorMode: "dark" } } });
+    await lines(await POST(request(), context));
+    expect(mocks.sketch.mock.calls[0][0]).toMatchObject({ routes: [{ path: "/" }], parts: [], tokens: { mode: "dark" } });
+
+    mocks.sketch.mockClear();
+    mocks.readDraft.mockResolvedValue({ revision: 4, digest: "d".repeat(64), basis: { ...draftBasis(), choices: { colorMode: "auto" } } });
+    await lines(await POST(request(), context));
+    expect(mocks.sketch.mock.calls[0][0]).toMatchObject({ tokens: { mode: "light" } });
+  });
+
+  it.each(["@klarhimmel", "@weinc", "@KlarHimmel"])("lägger aldrig till en del ur %s (licensen inte verifierad), och söker utan det", async (registry) => {
     const results = applyInTurn([{ op: "add_part", kind: "section", title: "Galleri", route: "/", source: { registry, name: "gallery-grid" } }]);
     const events = await lines(await POST(request({ question: "Lägg till ett galleri" }), context));
     expect(results[0]).toMatchObject({ ok: false, value: { failed: { index: 0, reason: expect.stringContaining("inte verifierad") } } });

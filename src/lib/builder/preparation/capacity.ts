@@ -11,7 +11,8 @@
  *   description.
  * - `"agent-order"` (the agent's `start_build`, the sketch's order in PR B and
  *   L4): `MAX_AGENT_CAPABILITIES`, `MAX_AGENT_COMPONENTS` and
- *   `START_BUILD_PROMPT_MAX_CHARS`, which that transport cuts silently today.
+ *   `START_BUILD_PROMPT_MAX_CHARS`. That transport rejects an order over
+ *   them whole (`agent_order_capacity`), never cut.
  *
  * Effects are carried by the site's effects module and never count as
  * functions; an effect tied to a capability counts once among the functions.

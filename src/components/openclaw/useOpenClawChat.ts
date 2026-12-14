@@ -46,7 +46,7 @@ import {
   reserveArmedHandshakeWake,
   settleArmedHandshakeWake,
 } from "@/lib/openclaw/debug/armed-continuation";
-import { parseOpenClawMessage } from "@/lib/openclaw/text-field-actions";
+import { agentOrderCapacityModelNote, parseOpenClawMessage } from "@/lib/openclaw/text-field-actions";
 import {
   readActiveBuilderTarget,
   readBuilderAnchor,
@@ -433,7 +433,9 @@ export function useOpenClawChat() {
               : "") +
             // A proposal made against an older version has no usable card; the
             // model must not send the customer back to it.
-            staleProposalModelNote(m, proposalView),
+            staleProposalModelNote(m, proposalView) +
+            // A start_build over a cap was rejected, never cut: Alina gets the tool error.
+            agentOrderCapacityModelNote(m),
         })),
         { maxMessages: OPENCLAW_CHAT_MAX_MESSAGES },
       ));
