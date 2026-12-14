@@ -234,15 +234,18 @@ export async function createVerificationToken(userId: string): Promise<string> {
   return token;
 }
 
+/**
+ * Bara sha256 av inkommet värde jämförs. Kolumnen själv godtas aldrig som
+ * token: den som har läst databasen ska inte kunna använda hashen som länk.
+ */
 export async function getUserByVerificationToken(token: string): Promise<User | null> {
   assertDbConfigured();
-  const tokenHash = hashVerificationToken(token);
   const rows = await db
     .select()
     .from(users)
     .where(
       and(
-        or(eq(users.verification_token, tokenHash), eq(users.verification_token, token)),
+        eq(users.verification_token, hashVerificationToken(token)),
         gt(users.verification_token_expires, new Date()),
       ),
     )
@@ -286,7 +289,7 @@ export async function verifyEmailWithPassword(token: string, passwordHash: strin
     updated_at: new Date(),
   }).where(and(
     eq(users.email_verified, false),
-    or(eq(users.verification_token, hashVerificationToken(token)), eq(users.verification_token, token)),
+    eq(users.verification_token, hashVerificationToken(token)),
     gt(users.verification_token_expires, new Date()),
   )).returning({ id: users.id });
   return rows.length === 1;
