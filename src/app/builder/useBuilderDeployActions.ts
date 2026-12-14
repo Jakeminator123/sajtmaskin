@@ -567,8 +567,11 @@ export function useBuilderDeployActions({
       } else if (data.status === "repairing") {
         toast(data.message || "En reparation körs redan. Försök igen strax.");
       } else {
+        // SM-199: the repair's cost check answers 409 with `error` (the
+        // version's repair cap, a waived version's free repairs used).
         toast.error(
           data.message ||
+            data.error ||
             "Reparationen kunde inte åtgärda bygget. Försök igen eller redigera manuellt.",
         );
       }

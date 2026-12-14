@@ -20,6 +20,14 @@ export function restoreGuidedInit(
     colorMode: parsed.colorModeHint ?? choices.colorMode,
     style: parsed.styleChoiceHint ?? choices.style,
   });
+  // An inspiration card belongs to the variant it was picked under. A turn
+  // that picks another variant, site type or style (the client drops its
+  // variant for the last two) takes its own card, or none, never the order's.
+  const variantContextChanged =
+    (explicit?.variantId !== undefined && explicit.variantId !== inherited.variantId) ||
+    (explicit?.scaffoldId !== undefined && explicit.scaffoldId !== inherited.scaffoldId) ||
+    (parsed.styleChoiceHint != null && parsed.styleChoiceHint !== choices.style);
+  if (variantContextChanged) delete inherited.inspirationTemplateId;
   const raw = (requestMeta ?? {}) as Record<string, unknown>;
   const clearDossiers = Array.isArray(raw.dossierIds) && raw.dossierIds.length === 0;
   const currentExclusions = initDossierIdsSchema.safeParse(raw.excludedDossierIds).data;

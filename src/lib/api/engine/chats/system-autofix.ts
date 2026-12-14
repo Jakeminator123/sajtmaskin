@@ -11,7 +11,8 @@ import { validateFiles } from "@/lib/utils/css-validator";
  * the base is the chat's newest version at the revision the server read, that
  * revision comes from our own generation or repair (a normal version, never a
  * quick edit, restore, import or campaign draft, and no save of the customer's
- * own on it or on the version it was forked from: `customer-files-edit.ts`),
+ * own on it, on the version it was forked from or on any base it was built
+ * on: `customer-files-edit.ts` carries the record to every such version),
  * its own CSS check of those files finds errors, and no earlier turn carries a
  * receipt for that version and revision. Then the server writes the repair
  * prompt from its own findings, never from the client's text or the files'

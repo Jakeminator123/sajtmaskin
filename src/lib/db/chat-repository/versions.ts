@@ -12,6 +12,7 @@ import type { Message, Version } from "./types";
 import { uuid, toRow, loadVersionById } from "./internal";
 import { isServerPostcheckResumeDue, writeServerFinalizeBootstrap, type ServerFinalizeBootstrap } from "../services/server-repair-budget";
 import { SERVER_REPAIR_BUDGET_LOG_CATEGORY } from "../services/version-errors";
+import { carryCustomerFilesEdit } from "../services/customer-files-edit";
 import { isCurrentIntegrationMigrationHold } from "@/lib/gen/verify/stale-verification";
 import { readQuickBuilderBillingEntitlementId } from "@/lib/kostnadsfri/quick-builder-campaign";
 import {
@@ -118,6 +119,12 @@ async function insertDraftVersionRow(
     lifecycleStage?: "design" | "integrations";
     /** When set, F3 row pointing at the F2 version it was forked from. */
     parentVersionId?: string | null;
+    /**
+     * The version these files were built from (follow-up, quick edit,
+     * restore). With `parentVersionId`, the bases whose record of a customer
+     * save the new version carries ({@link carryCustomerFilesEdit}).
+     */
+    sourceVersionId?: string | null;
     /** Fast Edit Lane provenance ("quick_edit") or null for normal versions. */
     editKind?: string | null;
     /**
@@ -179,6 +186,13 @@ async function insertDraftVersionRow(
             ) ON CONFLICT (chat_id, version_number) DO NOTHING RETURNING id`,
     );
     if (inserted.rows.length > 0) {
+      // SM-201, the rests (b) and (c) on #2244: a customer's save on a base
+      // stays with every version built on it.
+      await carryCustomerFilesEdit(executor, {
+        chatId: params.chatId,
+        versionId: id,
+        sourceVersionIds: [params.sourceVersionId, params.parentVersionId],
+      });
       return loadVersionById(executor, id);
     }
   }
@@ -302,6 +316,7 @@ export async function addAssistantMessageAndCreateDraftVersion(
       previewUrl,
       lifecycleStage,
       parentVersionId,
+      sourceVersionId: sourceId,
       editKind,
       selectedDossierEnvKeys,
     });
@@ -518,7 +533,7 @@ export async function createDraftVersion(
     selectedDossierEnvKeys?: string[] | null;
   },
 ): Promise<Version> {
-  return insertDraftVersionRow(db, {
+  const params = {
     chatId,
     messageId,
     filesJson,
@@ -527,7 +542,12 @@ export async function createDraftVersion(
     parentVersionId: lifecycle?.parentVersionId,
     editKind: lifecycle?.editKind,
     selectedDossierEnvKeys: lifecycle?.selectedDossierEnvKeys,
-  });
+  };
+  // A fork carries its parent's record of a customer save in the same
+  // transaction as the new row, never one without the other.
+  return params.parentVersionId
+    ? db.transaction((tx) => insertDraftVersionRow(tx as unknown as typeof db, params))
+    : insertDraftVersionRow(db, params);
 }
 
 export async function getLatestVersion(chatId: string): Promise<Version | null> {

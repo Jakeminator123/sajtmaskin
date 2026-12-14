@@ -118,9 +118,9 @@ export async function updateVersionFiles(
      * ({@link markQualityGateOrderEdited}). A row that had failed before the
      * save keeps its order open: that order failed before the change. So does
      * a save that changes no file's path or content (N3 on #2230). Not on the
-     * lock-timeout heal path. Every save that changes the code also leaves the
-     * server's record of the customer's edit in the same transaction, failed
-     * row or not (`SM-201`, {@link recordCustomerFilesEdit}).
+     * lock-timeout heal path. Every save that changes `files_json` at all
+     * also leaves the server's record of the customer's edit in the same
+     * transaction, failed row or not (`SM-201`, {@link recordCustomerFilesEdit}).
      */
     customerEdit?: boolean;
   },
@@ -286,15 +286,17 @@ export async function updateVersionFiles(
         sql`SELECT verification_state, files_json FROM engine_versions WHERE id = ${versionId} FOR UPDATE`,
       ));
       const written = await tx.update(engineVersions).set(setValues).where(where);
+      if ((written.rowCount ?? 0) === 0 || locked.filesJson === filesJson) return written;
+      const editedAt = new Date();
+      // SM-201: the version is the customer's from now on, whatever its
+      // verdict; no system autofix is verified on it (`system-autofix.ts`).
+      // Every save that moves `files_revision` (md5 of `files_json`) leaves
+      // the record, a new serialization or language too: the rest (a) on
+      // #2244.
+      await recordCustomerFilesEdit(tx, versionId, editedAt);
       // N3 on #2230: a save that changes no code leaves the order open.
-      if ((written.rowCount ?? 0) > 0 && changesFileContents(locked.filesJson, filesJson)) {
-        const editedAt = new Date();
-        // SM-201: the version is the customer's from now on, whatever its
-        // verdict; no system autofix is verified on it (`system-autofix.ts`).
-        await recordCustomerFilesEdit(tx, versionId, editedAt);
-        if (locked.verificationState !== "failed") {
-          await markQualityGateOrderEdited(tx, versionId, editedAt);
-        }
+      if (locked.verificationState !== "failed" && changesFileContents(locked.filesJson, filesJson)) {
+        await markQualityGateOrderEdited(tx, versionId, editedAt);
       }
       return written;
     });

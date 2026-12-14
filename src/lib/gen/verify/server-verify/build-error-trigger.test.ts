@@ -29,8 +29,12 @@ const persistF3ReadinessHold = vi.hoisted(() => vi.fn());
 const holdVersionForIntegrationMigration = vi.hoisted(() => vi.fn());
 const readServerRepairBudget = vi.hoisted(() => vi.fn());
 const settleFailedOrder = vi.hoisted(() => vi.fn());
+const markQualityGateOpenRepair = vi.hoisted(() => vi.fn());
+const restoreQualityGateOpenRepair = vi.hoisted(() => vi.fn());
+const settleRepairInterruptedByOurFault = vi.hoisted(() => vi.fn());
 // F07: this entry (a deploy repair) records the verdict itself; loaded on use.
-vi.mock("@/lib/db/services/generation-billing", () => ({ settleFailedOrder }));
+vi.mock("@/lib/db/services/generation-billing", () => ({ settleFailedOrder, markQualityGateOpenRepair,
+  restoreQualityGateOpenRepair, settleRepairInterruptedByOurFault }));
 vi.mock("@/lib/db/services/server-repair-budget", () => ({ readServerRepairBudget }));
 
 vi.mock("@/lib/db/chat-repository-pg", () => ({
@@ -127,6 +131,231 @@ beforeEach(() => {
   persistF3ReadinessHold.mockResolvedValue(undefined);
   holdVersionForIntegrationMigration.mockResolvedValue("applied");
   settleFailedOrder.mockResolvedValue(undefined);
+  markQualityGateOpenRepair.mockResolvedValue({ previous: null });
+  restoreQualityGateOpenRepair.mockResolvedValue(true);
+  settleRepairInterruptedByOurFault.mockResolvedValue(true);
+});
+
+// SM-198/SM-199: the manual deploy repair's own request, after the route's
+// billing preflight. Its loop's verdicts name it (R2), and it is the
+// version's open repair once the loop starts, so a verdict that names no
+// request (the watchdog, a later run aborting this hung row) stops it too.
+describe("triggerBuildErrorRepair — deployreparationens egen begäran (SM-198, SM-199)", () => {
+  const repairRequest = { claimKey: "deploy-req", ordinaryPaid: true };
+  const runWithRequest = () => triggerBuildErrorRepair({ chatId, versionId, force: true, repairRequest,
+    buildError: { stage: "vercel-deploy", message: "boom" } });
+
+  it("markerar begäran som öppen reparation innan loopen kör och namnger den i loopens utslag", async () => {
+    tryServerRepairLoop.mockResolvedValue({ reverifyCurrent: false, buildOriginated: true });
+
+    await runWithRequest();
+
+    expect(markQualityGateOpenRepair).toHaveBeenCalledExactlyOnceWith({ chatId, versionId, repairRequest });
+    expect(markQualityGateOpenRepair.mock.invocationCallOrder[0]).toBeLessThan(tryServerRepairLoop.mock.invocationCallOrder[0]!);
+    expect(settleFailedOrder).toHaveBeenCalledExactlyOnceWith({ chatId, versionId, verdict: "rejected",
+      source: "build_error_repair", repairRequest });
+  });
+
+  it("namnger begäran när loopen kraschar (vårt fel)", async () => {
+    tryServerRepairLoop.mockRejectedValue(new Error("repair exploded"));
+
+    await runWithRequest();
+
+    expect(settleFailedOrder).toHaveBeenCalledExactlyOnceWith({ chatId, versionId, verdict: "our_fault",
+      source: "build_error_repair", repairRequest });
+  });
+
+  it.each(["lease_lost", "time_budget_exceeded"] as const)("namnger begäran när %s fäller raden", async (reason) => {
+    resetVersionVerificationToPending.mockResolvedValue(null);
+    failVersionVerificationIfUnleased.mockResolvedValue({ applied: true });
+    tryServerRepairLoop.mockResolvedValue({ stop: { reason, retryable: true }, reverifyCurrent: false });
+
+    await repairBuildErrorUnderLease({ chatId, versionId, holderRunId: "holder", snapshot: snapshot(BASE_FILES_JSON) as never,
+      force: true, repairRequest, buildError: { stage: "vercel-deploy", message: "boom" } });
+
+    expect(settleFailedOrder).toHaveBeenCalledWith({ chatId, versionId, verdict: "our_fault",
+      source: "build_error_repair_interrupted", repairRequest });
+  });
+
+  it("namnger inte sin egen begäran när den avbryter en tidigare körnings hängda rad: den öppna reparationen tar det", async () => {
+    getVersionById.mockResolvedValue({ id: versionId, verification_state: "repairing", files_revision: "rev-a" });
+    failVersionVerificationIfUnleased.mockResolvedValueOnce({ applied: true });
+    tryServerRepairLoop.mockResolvedValue({ reverifyCurrent: true, buildOriginated: true });
+
+    await runWithRequest();
+
+    expect(settleFailedOrder).toHaveBeenCalledExactlyOnceWith({ chatId, versionId, verdict: "our_fault",
+      source: "build_error_repair_aborted" });
+  });
+
+  it("ger platsen tillbaka när loopen aldrig startar (F3-hold) och markerar ingenting utan begäran (automatisk reparation)", async () => {
+    const previous = { claimKey: "autofix-req", ordinaryPaid: true };
+    markQualityGateOpenRepair.mockResolvedValue({ previous });
+    getVersionFilesSnapshot.mockResolvedValue({ ...snapshot(BASE_FILES_JSON), lifecycleStage: "integrations" });
+    evaluateServerOwnedF3Readiness.mockResolvedValue({ ready: false, ok: false, reason: "missing_env", retryable: false });
+    await runWithRequest();
+    expect(tryServerRepairLoop).not.toHaveBeenCalled();
+    expect(restoreQualityGateOpenRepair).toHaveBeenCalledExactlyOnceWith({ chatId, versionId,
+      claimKey: "deploy-req", previous });
+    vi.clearAllMocks();
+
+    getVersionFilesSnapshot.mockResolvedValue(snapshot(BASE_FILES_JSON));
+    tryServerRepairLoop.mockResolvedValue({ reverifyCurrent: false, buildOriginated: true });
+    await run();
+    expect(tryServerRepairLoop).toHaveBeenCalled();
+    expect(markQualityGateOpenRepair).not.toHaveBeenCalled();
+    expect(settleFailedOrder).toHaveBeenCalledWith({ chatId, versionId, verdict: "rejected", source: "build_error_repair" });
+  });
+
+  it("en markering som misslyckas stoppar inte reparationen", async () => {
+    markQualityGateOpenRepair.mockRejectedValue(new Error("db down"));
+    tryServerRepairLoop.mockResolvedValue({ reverifyCurrent: false, buildOriginated: true });
+
+    const outcome = await runWithRequest();
+
+    expect(outcome.started).toBe(true);
+    expect(tryServerRepairLoop).toHaveBeenCalledTimes(1);
+  });
+
+  // Point 1 of the review of #2246: the ordinary case, where the row goes
+  // back to `pending` without a verdict.
+  it.each(["lease_lost", "time_budget_exceeded"] as const)(
+    "stoppar begäran som vårt fel när %s lämnar tillbaka raden till pending",
+    async (reason) => {
+      tryServerRepairLoop.mockResolvedValue({ stop: { reason, retryable: true }, reverifyCurrent: false,
+        codeCheck: "reproduced" });
+
+      await repairBuildErrorUnderLease({ chatId, versionId, holderRunId: "holder", snapshot: snapshot(BASE_FILES_JSON) as never,
+        force: true, repairRequest, buildError: { stage: "vercel-deploy", message: "boom" } });
+
+      expect(resetVersionVerificationToPending).toHaveBeenCalledWith(versionId, expect.any(String), "holder");
+      expect(settleRepairInterruptedByOurFault).toHaveBeenCalledExactlyOnceWith({ chatId, versionId, repairRequest,
+        source: "build_error_repair_interrupted" });
+      expect(failVersionVerificationIfUnleased).not.toHaveBeenCalled();
+      expect(settleFailedOrder).not.toHaveBeenCalled();
+    },
+  );
+
+  it("utan begäran (automatisk reparation) går raden till pending utan stopp", async () => {
+    tryServerRepairLoop.mockResolvedValue({ stop: { reason: "time_budget_exceeded", retryable: true },
+      reverifyCurrent: false });
+
+    await repairBuildErrorUnderLease({ chatId, versionId, holderRunId: "holder", snapshot: snapshot(BASE_FILES_JSON) as never,
+      force: true, buildError: { stage: "next-build", message: "boom" } });
+
+    expect(settleRepairInterruptedByOurFault).not.toHaveBeenCalled();
+  });
+
+  it("ger platsen tillbaka till den reparation den ersatte när loopen inte sparade något", async () => {
+    const previous = { claimKey: "autofix-req", ordinaryPaid: true };
+    markQualityGateOpenRepair.mockResolvedValue({ previous });
+    tryServerRepairLoop.mockResolvedValue({ reverifyCurrent: false, buildOriginated: true, codeCheck: "reproduced" });
+
+    await runWithRequest();
+
+    expect(restoreQualityGateOpenRepair).toHaveBeenCalledExactlyOnceWith({ chatId, versionId,
+      claimKey: "deploy-req", previous });
+    expect(settleFailedOrder.mock.invocationCallOrder[0]).toBeLessThan(
+      restoreQualityGateOpenRepair.mock.invocationCallOrder[0]!);
+  });
+
+  it("behåller platsen när loopen sparade en reparation", async () => {
+    tryServerRepairLoop.mockImplementation(async (input: { onRepairAvailable: (payload: unknown) => void }) => {
+      input.onRepairAvailable({ versionId, summary: "fixed", repairAvailableAt: "2026-12-14T00:00:00.000Z" });
+      return { reverifyCurrent: false, buildOriginated: true, codeCheck: "reproduced" };
+    });
+
+    const outcome = await runWithRequest();
+
+    expect(outcome.repairAvailable).toBe(true);
+    expect(restoreQualityGateOpenRepair).not.toHaveBeenCalled();
+  });
+});
+
+// Samordnarens beslut 2026-12-14: the deploy repair follows the repair rule
+// only for a code error its loop reproduced before the fixer ran.
+describe("triggerBuildErrorRepair — deployreparationen och kodfelet (samordnarens beslut 2026-12-14)", () => {
+  const repairRequest = { claimKey: "deploy-req", ordinaryPaid: true };
+  const deployRun = (withRequest = true) => triggerBuildErrorRepair({ chatId, versionId, force: true,
+    repairProvenance: { origin: "deploy-repair", deploymentId: "dep-1" },
+    ...(withRequest && { repairRequest }),
+    buildError: { stage: "vercel-deploy", message: "boom" } });
+
+  it("ett kodfel som loopen återskapade följer reparationsregeln: `rejected`, inget vårt fel", async () => {
+    tryServerRepairLoop.mockResolvedValue({ reverifyCurrent: false, buildOriginated: true, codeCheck: "reproduced" });
+
+    const outcome = await deployRun();
+
+    expect(outcome.ourCost).toBeUndefined();
+    expect(settleFailedOrder).toHaveBeenCalledExactlyOnceWith({ chatId, versionId, verdict: "rejected",
+      source: "build_error_repair", repairRequest });
+    expect(settleRepairInterruptedByOurFault).not.toHaveBeenCalled();
+  });
+
+  it("en kontroll som inte kunde avgöra kör fixern på vår bekostnad: `our_fault` och begäran stoppas", async () => {
+    tryServerRepairLoop.mockResolvedValue({ reverifyCurrent: false, buildOriginated: true, codeCheck: "undecided" });
+
+    const outcome = await deployRun();
+
+    expect(outcome).toMatchObject({ started: true, ourCost: true, codeCheck: "undecided" });
+    expect(settleFailedOrder).toHaveBeenCalledExactlyOnceWith({ chatId, versionId, verdict: "our_fault",
+      source: "build_error_repair", repairRequest });
+    expect(settleRepairInterruptedByOurFault).toHaveBeenCalledExactlyOnceWith({ chatId, versionId, repairRequest,
+      source: "build_error_repair_our_cost" });
+  });
+
+  it("fixerns leverantörsfel är vårt fel också när koden återskapades (punkt 4)", async () => {
+    tryServerRepairLoop.mockResolvedValue({ reverifyCurrent: false, buildOriginated: true, codeCheck: "reproduced",
+      fixerProviderFault: true });
+
+    const outcome = await deployRun();
+
+    expect(outcome).toMatchObject({ ourCost: true, fixerProviderFault: true });
+    expect(settleFailedOrder).toHaveBeenCalledWith(expect.objectContaining({ verdict: "our_fault" }));
+    expect(settleRepairInterruptedByOurFault).toHaveBeenCalledOnce();
+  });
+
+  it("ett fel som vår byggkontroll inte återskapade är inget kodfel: ingen fixer, inget utslag, vår kostnad", async () => {
+    tryServerRepairLoop.mockImplementation(async (input: { onRepairAvailable: (payload: unknown) => void }) => {
+      input.onRepairAvailable({ versionId, summary: null, repairAvailableAt: "2026-12-14T00:00:00.000Z" });
+      return { reverifyCurrent: false, buildOriginated: true, codeCheck: "not_reproduced" };
+    });
+
+    const outcome = await deployRun();
+
+    expect(outcome).toMatchObject({ repairAvailable: true, ourCost: true, codeCheck: "not_reproduced" });
+    expect(settleRepairInterruptedByOurFault).toHaveBeenCalledOnce();
+    expect(restoreQualityGateOpenRepair).not.toHaveBeenCalled();
+  });
+
+  it("en krasch i loopen innan kontrollen svarat är vår kostnad", async () => {
+    tryServerRepairLoop.mockRejectedValue(new Error("repair exploded"));
+
+    const outcome = await deployRun();
+
+    expect(outcome.ourCost).toBe(true);
+    expect(settleFailedOrder).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ verdict: "our_fault" }));
+  });
+
+  it("utan begäran stoppas ingen begäran, men utslaget blir ändå vårt", async () => {
+    tryServerRepairLoop.mockResolvedValue({ reverifyCurrent: false, buildOriginated: true, codeCheck: "undecided" });
+
+    await deployRun(false);
+
+    expect(settleFailedOrder).toHaveBeenCalledExactlyOnceWith({ chatId, versionId, verdict: "our_fault",
+      source: "build_error_repair" });
+    expect(settleRepairInterruptedByOurFault).not.toHaveBeenCalled();
+  });
+
+  it("gäller bara deployreparationen: den automatiska vägen behåller `rejected`", async () => {
+    tryServerRepairLoop.mockResolvedValue({ reverifyCurrent: false, buildOriginated: true, codeCheck: "undecided" });
+
+    const outcome = await run();
+
+    expect(outcome.ourCost).toBeUndefined();
+    expect(settleFailedOrder).toHaveBeenCalledExactlyOnceWith({ chatId, versionId, verdict: "rejected",
+      source: "build_error_repair" });
+  });
 });
 
 describe("triggerBuildErrorRepair — terminalt tillstånd efter krasch", () => {

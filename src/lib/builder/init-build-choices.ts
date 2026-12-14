@@ -413,6 +413,23 @@ export function buildInitBuildChoicesInstructions(choices: InitBuildChoices): st
   return directives.join(" ");
 }
 
+/**
+ * One edit of the customer's choices. A new site type or style drops the
+ * variant, and an inspiration card never outlives the variant it was picked
+ * under: when `variantId` changes or goes, the card goes too, unless the same
+ * edit picks a new card. A full replacement (hydration, a restored draft) is
+ * not an edit and keeps its own pair.
+ */
+export function editInitBuildChoices(current: InitBuildChoices, partial: Partial<InitBuildChoices>): InitBuildChoices {
+  const next = { ...current, ...partial };
+  if (next.siteType !== current.siteType || next.style !== current.style) delete next.variantId;
+  const cardPicked = "inspirationTemplateId" in partial && next.inspirationTemplateId !== current.inspirationTemplateId;
+  if (!next.variantId || (next.variantId !== current.variantId && !cardPicked) || !next.inspirationTemplateId) {
+    delete next.inspirationTemplateId;
+  }
+  return next;
+}
+
 // ─────────────────────────────────────────────────────────────────────────
 // Delad store (modul-singleton) — EN källa för aktuella val.
 //

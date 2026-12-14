@@ -497,6 +497,25 @@ describe("PreviewPanelInitControls — färdiga utseenden (looks)", () => {
     expect(onDesignThemeChange).not.toHaveBeenCalled();
   });
 
+  it.each([
+    ["stil", "Stil", "Affärsmässig"],
+    ["sajttyp", "Typ av sajt", "Landningssida"],
+  ])("tar bort inspirationskortet med varianten vid byte av %s (krav från #2247)", (_label, row, option) => {
+    setCurrentInitBuildChoices({
+      ...getCurrentInitBuildChoices(),
+      siteType: "portfolio",
+      style: "minimal",
+      variantId: "portfolio-minimal",
+      inspirationTemplateId: "XOMN4texeRO",
+    });
+    render(<ControlledControls />);
+    openMoreChoices();
+    fireEvent.click(within(choiceRow(row)).getByRole("radio", { name: option }));
+    expect(getCurrentInitBuildChoices()).not.toHaveProperty("variantId");
+    expect(getCurrentInitBuildChoices()).not.toHaveProperty("inspirationTemplateId");
+    expect(buildInitBuildChoicesMeta(getCurrentInitBuildChoices())).not.toHaveProperty("inspirationTemplateId");
+  });
+
   it("skickar looket hela vägen: meta → parsat preset → palett och varumärkesfärger", () => {
     const parsed = parseChatRequestMeta({ designTheme: "look-sera", colorModeHint: "dark" });
     expect(parsed.designThemePreset).toBe("look-sera");

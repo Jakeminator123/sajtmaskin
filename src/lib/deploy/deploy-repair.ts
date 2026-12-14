@@ -18,6 +18,7 @@ import { isQualityGateConfigured } from "@/lib/gen/verify/preview-quality-gate";
 import { withRepairPhaseSignal } from "@/lib/gen/verify/repair-phase-signal";
 import { getVercelDeploymentBuildLogText } from "@/lib/vercel/vercel-deploy";
 import { DEPLOY_REPAIR_ORIGIN } from "@/lib/db/repair-files-payload";
+import type { QualityGateRepairRequest } from "@/lib/db/services/generation-billing";
 
 export type DeployRepairStatus =
   /** En repair sparades och väntar på accept + manuell ompublicering. */
@@ -37,6 +38,18 @@ export interface RunDeployBuildRepairResult {
   repairAvailableAt?: string | null;
   /** Rådsignal från `triggerBuildErrorRepair` — endast för loggning/debug. */
   skippedReason?: string;
+  /**
+   * SM-199: loopen kördes på vår bekostnad: vårt eget fel (en krasch, fixerns
+   * leverantör) eller ett fel som loopen inte kunde visa ligger i koden innan
+   * fixern körde (samordnarens beslut 2026-12-14). Bokningen lämnas tillbaka.
+   */
+  ourFault?: true;
+  /**
+   * Samordnarens beslut 2026-12-14: vår byggkontroll klarade versionens kod
+   * som den var, så felet ligger inte i sajtens kod (värdtjänstens register,
+   * nät, kvot eller en incident). Ingen fixer kördes.
+   */
+  notCodeError?: true;
 }
 
 export interface RunDeployBuildRepairParams {
@@ -48,6 +61,12 @@ export interface RunDeployBuildRepairParams {
   vercelDeploymentId?: string | null;
   /** Feltext som redan finns (från deploy-error-loggen), fallback för kontext. */
   fallbackMessage: string;
+  /**
+   * SM-198/SM-199: route:ns begäran, efter dess kostnadskontroll (`ordinaryPaid`
+   * när kreditgrinden släppte in den som betald). Loopens utslag namnger den,
+   * och den är versionens öppna reparation medan loopen kör.
+   */
+  repairRequest?: QualityGateRepairRequest;
 }
 
 /**
@@ -59,7 +78,7 @@ export interface RunDeployBuildRepairParams {
 export async function runDeployBuildRepair(
   params: RunDeployBuildRepairParams,
 ): Promise<RunDeployBuildRepairResult> {
-  const { chatId, versionId, deploymentId, vercelDeploymentId, fallbackMessage } = params;
+  const { chatId, versionId, deploymentId, vercelDeploymentId, fallbackMessage, repairRequest } = params;
 
   // Repair kräver DB + konfigurerad kvalitetskontroll (preview-host verify).
   // Skilj detta miljöfall från "redan igång" (inflight) så UI:t inte felaktigt
@@ -114,13 +133,17 @@ export async function runDeployBuildRepair(
     onRepairAvailable: (payload) => {
       repairPayloadRef.current = payload;
     },
+    ...(repairRequest && { repairRequest }),
   });
 
+  const ourCost = outcome.ourCost === true;
   if (outcome.repairAvailable && repairPayloadRef.current) {
     return {
       status: "repair_available",
       summary: repairPayloadRef.current.summary,
       repairAvailableAt: repairPayloadRef.current.repairAvailableAt,
+      ...(ourCost && { ourFault: true as const }),
+      ...(outcome.codeCheck === "not_reproduced" && { notCodeError: true as const }),
     };
   }
 
@@ -131,7 +154,8 @@ export async function runDeployBuildRepair(
     outcome.verification?.kind === "stop" &&
     (outcome.verification.reason === "lease_lost" || outcome.verification.reason === "time_budget_exceeded")
   ) {
-    return { status: "unavailable", skippedReason: outcome.verification.reason };
+    // Our time budget or our lease: the loop's run is our cost.
+    return { status: "unavailable", skippedReason: outcome.verification.reason, ourFault: true };
   }
 
   switch (outcome.skippedReason) {
@@ -148,6 +172,9 @@ export async function runDeployBuildRepair(
       return { status: "unavailable", skippedReason: outcome.skippedReason };
     default:
       // Loopen kördes (started) men sparade ingen repair → kunde inte fixa.
-      return { status: outcome.started ? "failed" : "unavailable" };
+      if (!outcome.started) return { status: "unavailable" };
+      return ourCost || (outcome.verification?.kind === "stop" && outcome.verification.gateVerdict === "our_fault")
+        ? { status: "failed", ourFault: true }
+        : { status: "failed" };
   }
 }

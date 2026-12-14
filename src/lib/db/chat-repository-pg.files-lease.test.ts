@@ -382,7 +382,7 @@ describe("updateVersionFiles — the customer's own save closes an open order (F
   });
 
   // SM-201 (the second correction round on #2244): every save that changes
-  // the code leaves the server's record of the customer's edit, in the same
+  // `files_json` leaves the server's record of the customer's edit, in the same
   // transaction after the write, failed row or not. No system autofix is
   // verified on that version afterwards.
   const recordsEdit = () => rendered().findIndex((s) => s.includes("insert into engine_version_error_logs"));
@@ -396,7 +396,21 @@ describe("updateVersionFiles — the customer's own save closes an open order (F
     expect(statements[recordsEdit()]).toContain("from engine_versions");
   });
 
-  it("records nothing for a save that changes no code, matched no row, or is not the customer's", async () => {
+  // The rest (a) on #2244: `files_revision` is the md5 of all of `files_json`,
+  // so a save that only reserializes, adds a language or drops a flag moves
+  // the revision too, and leaves the record while the order stays open.
+  it.each([
+    ["another serialization", '[ {"content":"A", "path":"app/page.tsx", "language":"tsx"} ]', FILES],
+    ["a locked flag dropped (PUT)", '[{"path":"app/page.tsx","content":"A","locked":true}]', FILES],
+    ["a language filled in (PUT, PATCH)", FILES, '[{"path":"app/page.tsx","content":"A","language":"tsx"}]'],
+  ])("records the customer's edit when the same code is saved with %s", async (_label, before, after) => {
+    lockedFiles.value = before;
+    await updateVersionFiles("ver-1", after, { invalidateVerification: true, customerEdit: true });
+    expect(recordsEdit()).toBeGreaterThan(rendered().indexOf("files_update"));
+    expect(rendered().some((s) => s.includes("generation_billings"))).toBe(false);
+  });
+
+  it("records nothing for a save that leaves files_json as it was, matched no row, or is not the customer's", async () => {
     lockedFiles.value = FILES;
     await updateVersionFiles("ver-1", FILES, { invalidateVerification: true, customerEdit: true });
     lockedFiles.value = '[{"path":"app/page.tsx","content":"before"}]';
