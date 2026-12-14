@@ -27,6 +27,7 @@ import { prepareCredits } from "@/lib/credits/server";
 import { InsufficientCreditsError } from "@/lib/db/services/transactions";
 import { getVersionFilesSnapshot } from "@/lib/gen/version-manager";
 import { logDeployError } from "@/lib/deploy/deploy-error-log";
+import { DeploymentInProgressError } from "@/lib/deploy/deployment-in-progress";
 import { recordDeployResultForVersion } from "@/lib/db/services/generation-telemetry";
 import {
   resolveDeployReleaseGate,
@@ -654,10 +655,36 @@ export async function POST(req: Request) {
         imageStrategy: resolvedImageStrategy,
       });
 
-      const deploymentId = await createDeploymentRecord({
-        chatId,
-        versionId,
-      });
+      // SM-228 (G10): en publicering i taget per version. Raden skapas under ett
+      // lås per version, och pågår redan en publicering av versionen nekas
+      // anropet här, före debiteringen och Vercel-anropet. Gäller också två
+      // flikar och en egen API-klient; inget hänger på vad klienten skickar.
+      let deploymentId: string;
+      try {
+        deploymentId = await createDeploymentRecord({
+          chatId,
+          versionId,
+        });
+      } catch (claimErr) {
+        if (claimErr instanceof DeploymentInProgressError) {
+          console.info("[deploy] publish already in progress", {
+            chatId,
+            versionId,
+            inProgressDeploymentId: claimErr.deploymentId,
+          });
+          return NextResponse.json(
+            {
+              error:
+                "En publicering av den här versionen pågår redan. Vänta tills den är klar och försök sedan igen. Inga credits drogs för det här försöket.",
+              code: "DEPLOY_ALREADY_IN_PROGRESS",
+              inProgressDeploymentId: claimErr.deploymentId,
+              retryable: true,
+            },
+            { status: 409 },
+          );
+        }
+        throw claimErr;
+      }
 
       // Pengaväg: track whether the credit debit landed so we can refund it if
       // the (irreversible) Vercel deploy fails after we charged. `deploymentDelivered`

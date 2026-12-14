@@ -16,6 +16,15 @@ export const CREDIT_PACKAGES = [
     popular: false,
     /** Rabatt mot listpriset per credit, i hela procent. Visas som «Spara N %». */
     savings: 0,
+    /**
+     * Tidigare priser i kronor för samma antal credits som i dag. Visas aldrig
+     * för kunden. En checkout lever upp till 24 h och betalar priset den
+     * skapades med, så ett prisbyte som behåller antalet credits lägger det
+     * gamla priset här, annars nekar webhooken köpet (`amount_mismatch`) och
+     * kunden betalar utan att få credits. Ändras antalet credits flyttar den
+     * gamla storleken i stället till `PREVIOUS_CREDIT_PACKAGE_SIZES`.
+     */
+    previousPrices: [] as readonly number[],
   },
   {
     id: "popular",
@@ -24,6 +33,7 @@ export const CREDIT_PACKAGES = [
     price: 360,
     popular: true,
     savings: 10,
+    previousPrices: [] as readonly number[],
   },
   {
     id: "pro",
@@ -32,6 +42,7 @@ export const CREDIT_PACKAGES = [
     price: 720,
     popular: false,
     savings: 15,
+    previousPrices: [] as readonly number[],
   },
 ] as const;
 
