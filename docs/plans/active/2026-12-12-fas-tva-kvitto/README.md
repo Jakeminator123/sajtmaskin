@@ -1,236 +1,252 @@
-# Fas två: kvitto per kriterium
+# Fas två: kvitto och överlämning
 
-Status: active (fas två inte stängd och inte kodklar: 36 blockerare öppna i koden; två riktiga byggen körda på preview; inget på `master`)
-Avstämd 2026-12-14 mot `preview` `cf26200f5` (efter #2270): varje rad nedan är
-prövad mot koden på den commiten, mot bugglistan och mot mergade PR:er. Där
-bara samordnarens körlogg utanför repot är stöd står «antagande». Äldre
-versioner av filen (med merge-SHA per PR för #2191–#2241) finns i git.
+Status: active (previewleveransen inte accepterad: pilotbyggena är inte körda; fas två inte klar; inget på `master`)
+Skrivet 2026-12-14 som slutkvitto för avslutningsomgången, mot `preview`
+`04f558aef` (efter #2284) med öppna PR:ar avlästa på GitHub samma kväll.
+Läget per rad är prövat mot koden, bugglistan och PR:ernas granskningar; där
+bara samordnarens körlogg utanför repot (`C:\Users\jakem\dev\samlad-plan-korning\`)
+är stöd står «körlogg». Äldre versioner av filen finns i git.
 
-Det här är ett kvitto, ingen plan. Planerna är ägarens dokument 02 (kriterierna
-B1–B10 och K1–K6), 05, 06 och 07 (sex leveranser) i
-`Desktop\granskning-sajtmaskin`, utanför repot. Besluten står i
-[beslutsregistret](../../../decisions/README.md) och felen i
-[bugglistan](../../../../BUG-SWARM-BACKLOG.md). Filen skrivs om när läget
-ändras; git är historiken.
+Nästa agent fortsätter härifrån utan chatthistorik. Planerna är ägarens
+dokument 02, 05, 06 och 07 i `Desktop\granskning-sajtmaskin` (utanför repot).
+Besluten står i [beslutsregistret](../../../decisions/README.md), felen i
+[bugglistan](../../../../BUG-SWARM-BACKLOG.md).
 
-## 1. Läget i tre delar
+## 1. Tre lägen
 
-| Del | Läge | Bevis |
+| Läge | Svar | Vad som saknas |
 |---|---|---|
-| Kod på `preview` | **Inte kodklar.** 36 buggrader och F22 är öppna blockerare (avsnitt 2 och 3). Av de 42 buggrader som stått som blockerare sedan kvittot 2026-12-13 (34 då, 8 tillkomna) är 6 stängda (`SM-198`, `SM-199`, `SM-201`, `SM-214`, `SM-215`, `SM-224`), alltså 14 % räknat i antal rader. Leverans 4 del G, H2 och I samt leverans 5 del O är inte byggda | `RETIRED_ID_LEDGER` i `scripts/dev/check-bug-backlog.mjs`; varje öppen rad läst på `cf26200f5` |
-| Liveprov | **Två riktiga byggen på preview**, båda via byggarens förberedelse: M1 (skript, 0,72 USD) och M2 (startytan i webbläsare, 0,74 USD). Båda gratisversioner. Ej körda: mejlvägarna (B2), skissbygget (M3), betalt bygge med credits, pilot | Samordnarens körlogg (avsnitt 4); inte i repot |
-| Produktion | **Inget av fas två är på `master`.** `origin/master` = `cd44711aa` (#2208, 2026-12-12) | `git log origin/master`, avläst 2026-12-14 |
+| Previewleveransen accepterad | **Nej** | Pilot 1 och pilot 2 är inte körda (avsnitt 5). Kriterium 3 och 6 och delar av 1 och 7 i avslutslistan väntar på öppna PR:ar (avsnitt 2) |
+| Hela fas två klar | **Nej** | Allt ovan, plus PR E (`SM-223`, `SM-231`), de uppskjutna raderna i avsnitt 4, mejlvägarnas prov (B2) och mätningen av kundresan (K6) |
+| Redo för produktion | **Nej** | Promote bara på ägarens ord; därefter checklistan i avsnitt 6. `origin/master` står på `cd44711aa` (#2208, 2026-12-12) |
 
-Kriterierna med samma metod som förut (helt = 1, delvis = ½, inte påbörjat =
-0, 16 kriterier): 4 helt, 11 delvis, 1 inte påbörjat = 9,5 / 16 ≈ 59 %,
-oförändrat. Inget kriterium byter nivå: varje delvis-kriterium har kvar minst
-en öppen rad, och de två byggena prövar byggarens väg, inte mejlvägarna som
-B1, B2 och B8 gäller.
+## 2. Låst avslutslista (ägarbeslut 2026-12-14 cirka 14:00)
 
-## 2. Betalning: avstämning
-
-Påverkan 1–5. Bevisraderna gäller `cf26200f5`. «Slutsats ur koden» betyder att
-felet är läst men inte kört.
-
-### Stängt sedan förra kvittot
-
-| Id | Vad | Stängd av | Bevis |
+| # | Kriterium | PR och merge-SHA | Läge |
 |---|---|---|---|
-| `SM-198` | Betald reparation fälld av ett utslag utanför sin begäran debiterades | #2246 `d767871c2` | Ledgern; beslutsraden 2026-12-14 om deployreparationen |
-| `SM-199` | «Publicera om med fix» körde fixern utan kreditgrind | #2246 | Ledgern; `src/app/api/v0/deployments/repair/route.ts` |
-| `SM-201` | Spärrat konto gick förbi spärren med egen klient | #2244 `6bf44f501`, #2249 `bb8c9d205` | Ledgern; `src/lib/api/engine/chats/system-autofix.ts` |
-| `SM-214` | Slut efter fel som inte räknas saknade tak | #2244 | Ledgern; tak tio i `src/lib/db/services/unbilled-order-block.ts`. Resten (vårt kastade fel) godtagen, avsnitt 6 |
-| `SM-215` | Klientens autofix räknades i kundens tak | #2244 | Ledgern |
-| `SM-224` | Vårt installfel gav `rejected` i grindvägen | #2254 `e35e6f98b` | Ledgern; `src/lib/gen/verify/quality-gate-outcome.ts` |
-| G7 | En bekräftad revision kunde ge två debiterade byggen (avbrutet bygge, ombekräftelse, anspråkets fönster) | #2251 `2d2b0bd6a`, #2256 `8f8cd199c`, #2262 `2d63055a2` | Radlås i `src/lib/db/services/build-preparation.ts:389`; `scripts/db/build-preparation.postgres.test.ts`; M1: andra start 409, samma nyckel utan ny debitering (antagande: körloggen) |
+| 1 | Kundens första skiss via Alina, genom ytan | #2278 `a2efbb721`, #2283 `272ab13a5`; #2285 öppen | Kod mergad; #2285 rättar licensregeln (F1, påverkan 3) och startskissens sidantal och färgläge (F2, påverkan 2) före pilot 2. Inte visat med en riktig fråga till Alina |
+| 2 | Mejlunderlaget når bygget | #2276 `d0ac908ec` | Kod mergad. Visas först i pilot 1, som väntar på ägarens besked om Hög |
+| 3 | Beställda delar fungerar, galleriet inräknat | #2284 `04f558aef`; #2281 öppen | Orsaken belagd: en klickad funktion utan plats i skissen fick ingen monteringsrad. #2284 monterar den (väg A, mergad); #2281 redovisar vad som renderas (öppen). Visas i pilot 2 |
+| 4 | Aktuellt skisskvitto | #2263 `ead128a16`, #2279 `e63d72141` | **Klart i koden.** Ändrade filer ger «Behöver kontrolleras igen» |
+| 5 | Effektbrytaren | #2275 `2c3aef676` | **Klart.** Brytarprovet 13:30 (körlogg): av och på utan modellanrop, 0 credits, läget står kvar efter omladdning |
+| 6 | Skydd mot kapade beställningar (del I) | #2286 öppen | En för stor order avvisas hel. Inte granskad |
+| 7 | Betalnings- och kostnadsskydd | #2273 `fd7452135`, #2274 `31afac822`, #2277 `11fa8855f`; #2280 öppen; PR E inte startad | Delvis: se avsnitt 4 |
 
-### Öppet
+## 3. PR:ar 2026-12-14
 
-| Id | Vad | Påverkan | Bevis |
+Mergade till `preview` (alla med oberoende granskning och grön CI enligt
+kommentarerna på PR:erna):
+
+| PR | Merge-SHA | Innehåll |
+|---|---|---|
+| #2228 | `ea89b226a` | Alinas adminlabb och registerbibliotek |
+| #2243, #2251, #2252 | `525793d35`, `2d2b0bd6a`, `5b242eaf5` | Bekräftat byggunderlag (L2 A, C, B) |
+| #2244, #2249 | `6bf44f501`, `bb8c9d205` | Kostnadstaken, `SM-201`, `SM-214`, `SM-215` |
+| #2245 | `1ad287f32` | Effektbrytarens server (H1) |
+| #2246 | `d767871c2` | Reparationsvägarna, `SM-198`, `SM-199` |
+| #2247, #2248, #2250 | `65addacc9`, `ff710660c`, `27f226b56` | Katalog, bekräftade val, valmodellen (J, K, L) |
+| #2254 | `e35e6f98b` | Betalresterna, `SM-224` |
+| #2255, #2269 | `5657b3adb`, `b486e45f5` | Startytan (M) och uppföljningen |
+| #2256, #2257, #2260, #2261, #2262, #2270 | `8f8cd199c`, `fdd4309cf`, `27ae98e33`, `dcdbf6e21`, `2d63055a2`, `cf26200f5` | Skissen till bygget (L4 D, E, F) och resterna |
+| #2259 | `7465f88e0` | Alina i förberedelsen (N) |
+| #2253 | `2edc43f6a` | Spärrlistan per mejladress |
+| #2258 | `543eb22f7` | Bugglistan F-01 till F-30 |
+| #2271 | `b62653a37` | Studios protokollfel fryses inte som saknad källa |
+| #2273 | `fd7452135` | `SM-228`, prisbyte med samma antal credits |
+| #2263 | `ead128a16` | Skisskvittot (G) |
+| #2274 | `31afac822` | `SM-196`, `SM-206` (delvis), `SM-208`, `SM-211`, `SM-221` |
+| #2275 | `2c3aef676` | Effektbrytaren i kortet (H2), arbetskortet (fynd 9) |
+| #2277 | `11fa8855f` | Prisbytet mot Postgres, publiceringsspärren 360 s |
+| #2278 | `a2efbb721` | Alinas egen inställning i förberedelsen |
+| #2279 | `e63d72141` | Kvittot bundet till kontrollerade filer (N4) |
+| #2276 | `d0ac908ec` | Del O: mejlkundens förifyllnad och spärren `preparation_unsupported_entry` |
+| #2283 | `272ab13a5` | Alinas första skiss från tomt utkast |
+| #2284 | `04f558aef` | Monteringsrad för bekräftad funktion (väg A) |
+
+Öppna (avläst på GitHub innan push; se PR:en för senare läge):
+
+| PR | Head | Innehåll | CI | Granskning |
+|---|---|---|---|---|
+| #2281 | `05cb77b9b` | Renderad kontroll (L4-kontraktet §5 B) | Röd eller pågår | Ingen |
+| #2285 | `52e4547b7` | Alinas uppföljning F1, F2 | Röd eller pågår | Ingen |
+| #2280 | `30818ea3c` | PR C: `SM-226`, `SM-202`, `SM-195`, `SM-204`, effektlistan | Röd (`quality-tests`) | Ingen |
+| #2282 | `245ea6adb` | PR D: `SM-216`–`SM-219`, `SM-225`, `SM-230`, del av `SM-190` | Röd (`quality-tests`) | Ingen |
+| #2286 | `c02675b05` | Del I | Röd | Ingen |
+| #2272 | – | Det här kvittot | – | – |
+
+Dessutom #2039 (promptcache, parkerad) och fem Dependabot-PR:er (#2264–#2268).
+
+## 4. Varje kvarvarande buggrad och blockerare
+
+Utfall: **rättad** (PR), **i öppen PR**, **inte tillämplig**, **godtagen**
+(samordnarens beslut för piloten) eller **uppskjuten** (skäl, ansvarig,
+konsekvens för piloten). Ansvarig för allt uppskjutet är nästa agent om inget
+annat står. Påverkan 1–5.
+
+### Betalning och kostnad
+
+| Id | Påverkan | Utfall | Skäl och konsekvens för piloten |
 |---|---|---|---|
-| `SM-228` | Två samtidiga publiceringar av samma version debiteras båda | 2 | `src/app/api/v0/deployments/_route/post.ts:657`, `:682` |
-| Effektlistan | En följdändring som bara ändrar effektlistan återställs, men `changeNotApplied` ser inte det: en debiterad version kan bli identisk med basen | 2 (skattning) | `src/lib/gen/stream/finalize-version/runner.ts:757-761`; `restored` i `src/lib/gen/stream/finalize-merge.ts:147`. Ingen buggrad |
-| Studio «not found» | Ett protokollfel från Studio fryses som saknad källa i 15 min; kunden kan betala för ett bygge utan blocket | 2 | `src/lib/alina-library/library-client.server.ts:303-305`, `library-facts.server.ts:195`. Utkast #2271 rättar. Ingen buggrad |
-| Prisbyte | Ett prisbyte som behåller antalet credits ger 409 `amount_mismatch` för köp som pågår: betalt utan credits | 2 (bara vid prisbyte) | `src/app/api/stripe/webhook/credit-payment.ts:17-31`, `:79`; `src/lib/billing/credit-packages.ts:72`. Ingen buggrad; larmet saknar mottagare |
-| `SM-223` | Deployreparationens oavgjorda väg saknar tak (kostnadsloop för oss); tidsgräns i slutgrinden gratis men tidsbudget före grinden debiteras | 2 | `src/lib/gen/verify/server-verify/build-error-trigger.ts:254-268`. Väntar på ägaren |
-| `SM-226` | Vårt installfel i servergranskningen ger `rejected` och räknas i spärren på tre | 2 | `src/lib/gen/verify/server-verify/failures.ts:41-57`; `verify-run.ts:1322` |
-| `SM-178` | Med grinden av räknas mejllänkens versioner som misslyckade (latent: grinden är på) | 2 | `src/lib/db/services/kostnadsfri-campaign.ts:347-353` |
-| `SM-093` | Återupptagning som slutar `superseded`/`starting` saknar tak i upp till sju dagar | 2 | `src/lib/db/services/server-repair-budget.ts:102`, `:107`, `:518` |
-| `SM-192` | Utslag som inte kunde skrivas: stoppad version debiteras ändå | 2 | `src/lib/db/services/generation-billing.ts:2013-2047`. Kräver migrering |
-| `SM-202` | Återställning nollar versionens reparationstak | 2 | `versions/route.ts:496-504`; `repair-billing-preflight.ts:118-120` |
-| `SM-193`–`SM-197`, `SM-203`–`SM-206`, `SM-210`, `SM-213` | Kantfall i F07 (utslag, stopp, tak, admin) | 1 | Rader i bugglistan, alla lästa på `cf26200f5` |
-| `SM-167` | Kundens stopp avbryter inte Sajtagentens reparation | 1 | `src/lib/openclaw/openclaw-store.ts:519-530` |
-| `SM-220`–`SM-222`, `SM-225` | Deployreparationens betalerbjudande, Postgres-test, text, formatkontrakt | 1 | Rader i bugglistan |
-| `SM-207`, `SM-208`, `SM-211`, `SM-212` | Egenkostnaden i journalen (ingen kundeffekt) | 1 | `generation-billing.ts:1563`, `:1569`, `:2120`, `:2436` |
-| Manuell reparation | Ett kastat fel lämnar tillbaka gratisbokningen också när reparationen sparats | 1 | `src/app/api/engine/chats/[chatId]/repair/route.ts:1063-1069`; avsiktligt sedan #2246 och #2254, beslutsfråga |
-| Liveprov | Betalt bygge med credits är aldrig kört; Stripe-nyckelns typ på preview är inte avläst | 3 | Avsnitt 5 (b) |
+| `SM-228` | 2 | Rättad, #2273 | – |
+| Prisbyte med samma credits | 2 | Rättad, #2273 och #2277 | – |
+| Studios «not found» | 2 | Rättad, #2271 | – |
+| `SM-196`, `SM-208`, `SM-211`, `SM-221` | 1–2 | Rättade, #2274 | – |
+| `SM-212` | 1 | Inte tillämplig | Granskningen av #2274 visade vägen onåbar; raden stängs i PR E |
+| `SM-226`, `SM-202`, `SM-195`, `SM-204`, effektlistan (`changeNotApplied`) | 2 | I öppen PR, #2280 | Mergas inte: piloterna gör ingen reparation eller följdändring, ingen följd |
+| `SM-225` | 1 | I öppen PR, #2282 | – |
+| `SM-223` | 2 | Uppskjuten till PR E | Ägarbeslutet 11:40 (internt omtagsskydd) är inte byggt. Piloten kör ingen deployreparation; risken är vår kostnad |
+| `SM-231` | 2 | Uppskjuten till PR E | F1 ur granskningen av #2274: en senare underkänd kontroll återbetalar också kundens avbrutna reparation på plats. Id:t är reserverat; raden förs in i bugglistan av PR E (nästa lediga blir då `SM-232`). Piloten avbryter ingen reparation |
+| Manuella reparationens återlämning | 1 | Uppskjuten till PR E | Gratisbokningen lämnas tillbaka vid kastat fel också efter sparad reparation (`[chatId]/repair/route.ts`); vår kostnad, ingen kundeffekt |
+| `SM-206` (rest) | 1 | Uppskjuten | En markör utan `user_id` kan inte återöppnas av admin |
+| `SM-192` | 2 | Uppskjuten | Kräver migrering och DB-mandat; träffar bara vid databasavbrott direkt efter en fällning |
+| `SM-193` | 1 | Uppskjuten till promote | Engångsskript (DB-besked) eller beslut att låta övergången gå; gäller bara versioner byggda före släppet |
+| `SM-194` | 1 | Uppskjuten | Kräver schemalagd sopning (arkitekturbeslut); kunden kan köra om |
+| `SM-093` | 2 | Uppskjuten | Kräver tak för `superseded`; en version kan stå `pending` men ingen debiteras |
+| `SM-178` | 2 | Uppskjuten | Latent: grinden är på i alla miljöer |
+| `SM-205`, `SM-210` | 1 | Uppskjutna | Kräver beslut (lås, efterdebitering); båda till kundens fördel eller marginella |
+| `SM-222` | 1 | Uppskjuten | Text i deployreparationen; ingen deployreparation i piloten |
+| `SM-167`, `SM-197`, `SM-203`, `SM-207`, `SM-213`, `SM-220` | 1 | Godtagna för piloten | Samordnarens beslut; raderna står kvar öppna |
 
-## 3. Övriga blockerare (B- och K-kriterier)
+### Övriga blockerare
 
-| Id | Kriterium | Vad | Påverkan | Läge på `cf26200f5` |
+| Id | Påverkan | Utfall | Skäl och konsekvens för piloten |
+|---|---|---|---|
+| F22 | 2 | Rättad på preview | Ägarbeslut 11:40; Vercel Preview `false` (avsnitt 7). Development och Production orörda |
+| Fynd 9, arbetskortet | 3 | Rättad, #2275 | Verifierat i brytarprovet |
+| Klickad funktion som bara fil | 3 | Rättad i #2284 (montering); redovisningen i öppen PR #2281 | Pilot 2 visar om galleriet monteras |
+| `SM-216`, `SM-217`, `SM-218`, `SM-219` (koden), `SM-230`, `SM-190` (snabbändringen) | 1–2 | I öppen PR, #2282 | `SM-217` kan tappa text vid omladdning under laddning; piloterna laddar inte om |
+| `SM-190` (följdflödet) | 2 | Uppskjuten | Pilotens företag är påhittade; ingen registergata |
+| `SM-191` | 1 | Godtagen | Gäller bara flikar öppnade före #2216 |
+| `SM-229` | 2 | Uppskjuten | Kräver ändring i `versions/route.ts`; ingen väg förbi grinden; piloten återställer inget |
+| `SM-154` | 2 | Uppskjuten | Fem filer; testkontot har 70 credits och får därför gratistaket 8 projekt (antalet projekt på kontot inte avläst) |
+| `SM-155` | 2 | Uppskjuten | Kräver migrering |
+| `SM-176` | 2 | Uppskjuten | Gäller klassiska wizarden; pilot 1 går via `/q` |
+| `SM-181` | 1 | Uppskjuten | Kräver hostdeploy och ny gästbild |
+
+### Buggrader utanför fas tvås kriterier
+
+| Id | Utfall | Skäl (ingen följd för piloten) |
+|---|---|---|
+| `SM-136` | Uppskjuten | Projektlistans prestanda |
+| `SM-141`, `SM-142`, `SM-145` | Uppskjutna | Hostens startsida och omladdning; kräver hostdeploy |
+| `SM-151`, `SM-152`, `SM-153`, `SM-179` | Uppskjutna | Texter, radbrytning, kontrast, mallord |
+| `SM-165` | Uppskjuten | Kräver migrering |
+| `SM-168`, `SM-169` | Uppskjutna | Interna skript |
+| `SM-227` | Uppskjuten | Mailchimp-kärnan är låst; migreringsplan är ägarfråga |
+
+Bugglistan har 46 öppna rader på `04f558aef`; alla står ovan.
+
+### Rester ur granskningarna
+
+| PR | Påverkan 2–3 | Påverkan 1 (samlat) |
+|---|---|---|
+| #2263 | – | R2–R4 |
+| #2271 | T1 (2), S4 (2): Studios bestående nej med vissa ord ger 503 tills kunden tar bort delen. Godtagna | T2, S5 |
+| #2273, #2277 | D1 (1–2): dör publiceringen mellan rad och Vercel-id släpps en ny, debiterad publicering in efter 360 s | F2–F4, T1–T3, D2 |
+| #2274 | F1 = `SM-231` | F2, F3 |
+| #2275 | Rest 2 (2): «Förhandsvisningen är klar» under en reparation med tom buss | 3, 4, 6, 7 |
+| #2276 | F1 (2): spärren `preparation_unsupported_entry` träffar också klassiska lösenordsvägens projekt; inget debiteras, «Bygg direkt» fungerar | F2, F3 |
+| #2278 | – | N1, N2 |
+| #2279 | K1 (2): gammalt grönt i högst 60 s; K3 (2): ingen brytare på inaktuellt kort; K4 (1–2) | K5–K8 |
+| #2283 | F1 (3), F2 (2): i #2285. F3 (2): äldre förslagskort kan backa skissen | F4 |
+| #2284 | K1 (3): funktion utanför skissen kan i #2281 få högst «används i koden, inte kontrollerad på sidan»; godtagen (samordnaren), avläses i webbläsaren i pilot 2. K2 (2), K5 (2) | K3, K4 (1–2) |
+| Brytarprovet | «Sparad som ny version» syns inte i kortet (3); brytaren liten på mobil (2); «Tona in vid scroll» syns knappt (2); `parent_version_id` pekar på v1 (2) | Omstart av förhandsvisningen vid första bytet |
+
+Rester med påverkan 1–2 får inga egna PR:ar i omgången (ägarbeslut 14:00).
+Påverkan 3 är uppskjutna till nästa agent.
+
+## 5. Piloterna
+
+Bygg-ja (ägaren 2026-12-14 11:07): M3 och högst två pilotbyggen på preview,
+nivå Mellan, sammanlagt högst 20 USD leverantörskostnad med Alina och omtag.
+Använt: M3 0,65 USD (körlogg). **Kvar: 19,35 USD.** Fler byggen kräver nytt ja.
+
+| Pilot | Förberett i DEV (körlogg) | Kundens val | Skattning | Väntar på |
 |---|---|---|---|---|
-| F22 | Drift | Prewarm är på i alla tre miljöer mot beslutet «behålls av» | 2 | Väntar på ägaren; inte avläst här |
-| `SM-217` | B4 | Återställd text och byggval kan försvinna före sparad start | 2 | `src/components/builder/chat/ChatInterface.tsx:637`, `:700` |
-| `SM-216` | B3 | Klassiska kampanjvägen: `in-progress` utan tidsgräns | 2 | `src/lib/kostnadsfri/mail-register-contract.ts:113-120` |
-| `SM-218` | B7 | Ett namn efter «bokningssystem» ger Cal.com | 2 | `src/lib/builder/follow-up-capability-vocabulary.ts:172-178` |
-| `SM-176` | B5 | Två flikar i klassiska wizarden ger två projekt | 2 | `src/components/kostnadsfri/kostnadsfri-page.tsx:273-292` |
-| `SM-154`, `SM-155` | B5 | Projekttaket följer saldot; ombygge av äldre projekt spärras | 2 | `src/lib/projects/project-limit.ts:36-41`; `project-cap.ts:55` |
-| `SM-190`, `SM-191` | B9 | Gatuspärren i Alinas snabbändring | 2, 1 | `src/app/api/engine/chats/[chatId]/quick-edit/route.ts:220-223` |
-| `SM-181` | B10 | Fingeravtrycket läser inte `npm-shrinkwrap.json` | 1 | `preview-host/src/runtime/package-install.js:940-953`; kräver hostdeploy |
-| Klickad funktion som fil | B7 | En klickad funktion (galleriet i M1 och M2) kan ligga som fil utan att visas; ingen kontroll fäller det | 3 | Ingen kontroll på `cf26200f5`; skisskvittot (#2263, utkast) och den renderade kontrollen ska fånga det |
+| 1, mejlvägen | Testinbjudan `kostnadsfri_pages.id = 107` («Testsalongen Pilot Ett AB»), skapad via previews `POST /api/kostnadsfri` utan sändning; länken bara i körmappen | Eget svar, mål «Skicka en fråga», stil «Redaktionell», utseende «Mörk, färger 2», bort Bokning, Hitta hit och Om oss, lägg till Vanliga frågor, «Bygg vår sajt» | Hög 1,33 USD (p90 1,71) | **Ägarfråga:** mejlvägen bygger alltid på Hög (`src/app/builder/page-controller/useQuickStartFollowup.ts:29`), bygg-jaet gäller Mellan. Körs inte förrän ägaren sagt att Hög duger |
+| 2, inloggad med Alinas skiss och galleri | Testcredits +70 på testkontot `BzPBN15hhMcDaoD1TMI9e` (`transactions.id = Y9ck4tbbmc8aSVQ9bwfow`, `admin_credit`, journalförd) | Nytt projekt → «Förbered» → galleri → Alina: «Föreslå en första skiss för startsidan» → «Tillämpa» (sista kortet) → «Sparat» → Mellan → «Bekräfta och bygg» | Mellan 0,38 USD (p90 0,52) + Alina 0,03–0,08 per fråga | #2281 och #2285 mergade och driftsatta (#2284 är inne); kontrollera `alina.available` på deployen |
 
-Utanför fas tvås kriterier (min bedömning, ingen visar debitering, kvot eller
-upprepad kostnad): `SM-136`, `SM-141`, `SM-142`, `SM-145`, `SM-151`–`SM-153`,
-`SM-165`, `SM-168`, `SM-169`, `SM-179`, `SM-227`, `SM-229`, `SM-230`.
-`SM-219` står under produktion i avsnitt 5 (c). Bugglistan har 51 öppna rader:
-36 blockerare, 15 utanför.
+Mät per bygge enligt plan 07 §10: commit, revision, nivå, anrop, tid,
+leverantörskostnad och kunddebitering. Kriterium 3 avläses i webbläsaren
+(#2284 K1).
 
-## 4. Kriterierna B1–B10 och K1–K6
-
-«Provat» betyder riktigt bygge. M1 och M2 är byggarens förberedelse på
-preview, inte mejlvägarna.
-
-| Kriterium | Läge | Nytt sedan 2026-12-13 | Provat | Kvar |
-|---|---|---|---|---|
-| B1 samma överlämning för mejlkunder | Helt i koden | – | Nej | Mejlvägarnas prov (B2) |
-| B2 kortlänk, reservlänk och kod | Delvis | – | Nej | Inget mejlprov kört |
-| B3 skilda händelser, import ej AI-bygge | Delvis | – | Nej | `SM-216` |
-| B4 krav följer UI → start → brief → sida | Delvis | Bekräftat underlag på servern och start från bekräftad revision (#2243, #2251, #2252); bekräftade val vinner över tolkningen (#2248); startytan (#2255, #2269); skissen fryses och når starten (#2256, #2257, #2260) | M1, M2: bortval, «ingen webbshop», kravets rubrik och karta höll (antagande: körloggen) | `SM-217`; mejlvägen |
-| B5 inga dubbla projekt eller extra kvot | Delvis | En revision ger ett bygge (G7, avsnitt 2) | M1: andra start 409 (antagande) | `SM-154`, `SM-155`, `SM-176` |
-| B6 bransch med samma kontrakt i båda repona | Helt | – | Tester | JakobScrape saknar CI |
-| B7 uttrycklig funktion blir synlig demofunktion | Delvis | Katalog och inspiration (#2247), förberedelsens funktionslista (#2250) | M1, M2: karta användes; galleriet låg som fil utan att visas | `SM-218`; klickad funktion som fil; fri text som «bokning av tid» ger ingen funktion och ingen signal |
-| B8 en sida förval, tre som tak | Helt | – | M2: en sida med ankarlänkar | Mejlvägen |
-| B9 verifierade kontaktuppgifter | Delvis | – | Nej | `SM-190`, `SM-191` |
-| B10 test, debitering och kvot per kvalitets- och retryfall | Delvis | #2244, #2246, #2249, #2254 (avsnitt 2) | Gratisversion, 0 credits i M1 och M2; inget fel- eller retryfall live | Avsnitt 2 |
-| K1 körnings-id genom kedjan | Delvis | – | Nej | Kedjan inte mätt |
-| K2 egenkostnad skild från kundkostnad | Delvis | – | M1, M2: kostnad per fas avläst i `llm_usage` (antagande) | `SM-207`, `SM-208`, `SM-211`, `SM-212` |
-| K3 modell, nivå, prisversion fryses | Helt för nya rader | – | – | Alinas standardväg `unknown` |
-| K4 kvot- och avdragsregel per strömfel | Delvis | Som B10 | Nej | Som B10 |
-| K5 begripliga startkrav och paketvärde | Delvis | – | Nej | Nivån och kostnaden syns inte vid bekräftelsen (fynd ur M2) |
-| K6 hela kundresan utan dubbelräkning | Inte påbörjat | – | Nej | Mät efter piloten |
-
-## 5. Det som återstår
-
-### (a) Kod på `preview`
-
-| Vad | Läge |
-|---|---|
-| Blockerarna i avsnitt 2 och 3 | 36 buggrader och F22 öppna; ungefär hälften ryms i små PR:er utan migrering, resten kräver migrering, hostdeploy eller beslut (skattning) |
-| Leverans 4 del G: skisskvittot (del på sidan, inte bara fil) och kvittokortet | #2263, utkast, granskning pågår |
-| Leverans 4 del H2: effektbrytaren i kvittokortet | Byggs efter G; servern finns (#2245), ingen klient anropar rutten |
-| Renderad kvittokontroll (L4-kontraktet §5 B: `sketch_part` i produktkontrollen, desktop och mobil, nåbar från `/`) | Inte byggd; egen PR före acceptansbygget |
-| Leverans 4 del I: Alinas agent-order utan kapning (`overflow` i `agent-build-order.ts`) | Inte byggd; efter acceptansbygget |
-| Leverans 5 del O: mejlkundens förifyllnad (`basisFromQuickStart` → PUT `by: "prefill"`) | Inte byggd; schemat tar emot `prefill`, ingen anropare |
-| Chattkortet «Arbetar med din sajt» står kvar efter klart bygge (fynd ur M2, påverkan 3) | Orsaken är inte fastställd: meddelandets id stämmer på `cf26200f5`, så ett annat villkor faller (antagande). Prövas i webbläsare före rättning |
-| Studios protokollfel som saknad källa | #2271, utkast |
-
-### (b) Liveprov
-
-| Prov | Läge |
-|---|---|
-| M1: bygge från bekräftat underlag | Gjort 2026-12-14 (0,72 USD, 6 anrop, gratisversion) |
-| M2: samma via startytan | Gjort 2026-12-14 (0,74 USD, 6 anrop, gratisversion) |
-| M3: skissbygge på Mellan, brytaren av och på utan nytt bygge | Inte kört; kräver ägarens ja (skattning cirka 3 USD, 2–6). Skisser bekräftade före #2260 måste bekräftas om |
-| Pilot: ett mejllänksbygge med skiss och ett betalt bygge med credits | Inte kört; kräver ägarens ja |
-| Mejlvägarna enligt [provrecepten](../../../runbooks/provrecept-mejlvagar.md) (B2) | Inte kört |
-| Mätningar: `guest-verify-deps`, byggtid, prewarm, kundresan (K6) | Inte gjorda |
-| Inloggat samtal med Alina i adminlabbet på preview | Inte gjort |
-
-### (c) Kvar till produktion
+## 6. Kvar till produktion (efter ägarens ord om promote)
 
 | Steg | När | Läge |
 |---|---|---|
-| Promote `preview` → `master` | Bara på ägarens ord | Inte gjort; F07 steg 4 och 5 går tillsammans |
-| GitHub-token: `scripts/db/encrypt-github-tokens.ts --apply` mot PROD | Först efter promote (koden före #2258 dekrypterar inte) | Kört i DEV (1 rad, 0 kvar); inte i PROD |
-| Spärrlistan: kör om bara `INSERT … SELECT … ON CONFLICT DO NOTHING` (rad 20–35 i `src/lib/db/migrations/add-kostnadsfri-mail-suppressions.sql`) mot PROD, och läs dashens Render-logg tills raden «Spärrlistan tog inte emot alla «nej tack»» upphör | Efter promote | Migreringen körd i DEV och PROD 2026-12-14 (antagande: sidosessionens överlämning) |
-| `SM-193`: markörer utan `qualityGateOrder` | Vid promote | Engångsskript (DB-mandat) eller beslut att låta övergången gå |
-| `SM-219`: `idx_prompt_handoffs_user` saknas i `db-init.mjs` | Före promote | Om indexet finns i DEV och PROD är inte avläst |
-| F23: schemalagd serveråterupptagning | Efter beslut | Inget schema för `/api/engine/postchecks` i `vercel.json` |
-| Gatewayn får `TOOLS.md` från #2221 och #2239 | Vid release från `master` | – |
-| Upstash betalnivå (D05) | – | Ägarens kort |
-| Loopia: `LOOPIA_SE_RESELLER_TARIFF` | – | Saknas |
+| Promote `preview` → `master` | Ägarens ord | Inte gjort. F07 steg 4 och 5 går tillsammans |
+| GitHub-token: `scripts/db/encrypt-github-tokens.ts` mot PROD (torrkörning, `--apply`, torrkörning) | Först efter promote; koden före #2258 dekrypterar inte | Kört i DEV (1 rad, 0 kvar) |
+| Spärrlistan: kör om bara `INSERT … SELECT … ON CONFLICT DO NOTHING` (rad 20–35 i `src/lib/db/migrations/add-kostnadsfri-mail-suppressions.sql`) mot PROD; läs dashens Render-logg tills «Spärrlistan tog inte emot alla «nej tack»» upphör | Efter promote | Migreringen körd i DEV och PROD (sidosessionens överlämning) |
+| `ALINA_PREPARATION_AUDIENCE` | – | Lämnas osatt i Production (förvalet stängt, ägarbeslut) |
+| `SM-193` | Vid promote | Engångsskript eller beslut |
+| `SM-219`: indexet i DEV och PROD | Före promote | Koden i #2282; om indexet finns i databaserna är inte avläst |
+| F23: schemalagd serveråterupptagning | Efter beslut | Inget schema i `vercel.json` |
+| Gatewayns `TOOLS.md` (#2221, #2239) | Vid release från `master` | – |
 | Sessioner utan lösenordets fingeravtryck | Upp till 7 dygn efter promote | Gäller tills de löper ut |
 
-## 6. Samordnarens beslut (inte ägarens ord)
+## 7. Miljö och testdata som omgången ändrat
 
-Ägaren har delegerat avvägningar och gränsvärden till samordnaren (2026-12-11,
-2026-12-12, 2026-12-14). Besluten gäller piloten på preview och står i
-[beslutsregistret](../../../decisions/README.md) där de rör pris:
-
-- Tak fem order utan version per konto och dygn; tak tio för slut kunden kan
-  upprepa; vårt eget kastade fel spärrar aldrig, och upprepad kostnad efter det
-  har inget tak (godtaget för piloten, skattning 1–3 USD per försök).
-- Deployreparationen följer reparationsregeln bara vid kodfel; annars vår
-  kostnad.
-- Gratis systemautofix bara på kod från vår egen generering.
-- Fel i vårt installverktyg är gratis men räknas i taket tio (försiktigt val,
-  ägarfråga nedan).
-- Start från bekräftat underlag: bara klick räknas; klick vinner över
-  uteslutning i fri text; inget kapas tyst; ett avbrutet bygge låser tills det
-  är klart.
-- L4: förlaga bara med licens MIT, Apache-2.0, ISC eller BSD; taket två block
-  gäller Alinas `start_build`, inte skissdelar; inget prisavdrag för saknad del.
-- L5: 30 Alina-frågor per projekt och dygn, 90 per konto och dygn i
-  förberedelsen.
-- Godtagna rester: `in-progress` faller tillbaka efter 30 minuter (klassiska
-  vägen är `SM-216`); två kända falska bokningsorder (#2239); text på
-  välkomstsidan efter «Ny chatt» utan omladdning sparas inte.
-
-## 7. Väntar på ägarens ord
-
-1. Promote till `master`, och därmed stegen i 5 (c).
-2. Provbyggen: M3 och piloten (5 b); coachens förslag om stående ja med tak 20
-   USD är inte besvarat.
-3. F22: prewarm av eller på.
-4. Installfel i taket tio (#2254), och `SM-223` med tidsgräns kontra
-   tidsbudget.
-5. Manuella reparationsvägen: gratisbokningen tillbaka vid kastat fel efter
-   sparad reparation.
-6. Produktfrågor ur M1: ska verifieraren fälla en klickad funktion som inte
-   visas, och ska startytan säga vad fri text inte ger?
-7. Publikinställningen som öppnar både röstavataren och Alina i förberedelsen
-   (#2259 F6).
-8. Ur bugglistans genomgång (#2258): Mailchimp-kärnans migreringsplan
-   (`SM-227`); radering av gamla publika exportzippar; Stripe-nyckelns typ på
-   preview; omkörning av Resend-dossierns bevis; extern övervakning mot
-   `/api/health?probe=1`.
-9. Upstash betalnivå och Loopias tariff.
-
-## 8. Driftsatt i dag
-
-| Tjänst | Release | Avläst |
+| Ändring | Var | Återställning |
 |---|---|---|
-| Vercel preview | `cf26200f5` (#2270), Vercels commitstatus `success` 09:26 UTC | 2026-12-14, `gh api …/commits/cf26200f5/status` |
-| Vercel produktion | `master` `cd44711aa` (#2208) | 2026-12-14, `origin/master` |
-| Fly `vm-fly-jakem` (preview-host, gästbild) | v81, 2026-12-12 07:50 UTC; ingen nyare | 2026-12-14, `fly releases` |
-| Render `openclaw-sajtagenten` (gatewayn) | `dep-dcegtr8jo6nc73c1ii3g` från `cd44711aa`, live sedan 2026-12-12 | 2026-12-14, Render CLI |
-| Render `sajtmaskin-dash` (JakobScrape) | `dep-dcfrj8h42hec738onlog` från `741a99580` (JakobScrape #42), live 2026-12-14 09:43 UTC | 2026-12-14, Render CLI och `gh pr list` |
+| `SAJTMASKIN_PREVIEW_PREWARM=false` | Vercel Preview (2026-12-14 11:50) | Sätt `true` |
+| `ALINA_PREPARATION_AUDIENCE=accounts` | Vercel Preview (2026-12-14 13:55) | Ta bort posten (förvalet är stängt) |
+| Testkonto `BzPBN15hhMcDaoD1TMI9e` med projekten från M1, M2, M3 och förberedelseproven | DEV (`users`, adress under `example.com`) | Ta bort kontot med projekt, chattar och versioner när piloterna är klara |
+| Testinbjudan `kostnadsfri_pages.id = 107` | DEV | `delete from kostnadsfri_pages where id = 107`, efter pilot 1 också kampanjkonto, projekt, chatt, versioner och trattrader |
+| Testcredits +70, `transactions.id = Y9ck4tbbmc8aSVQ9bwfow` | DEV | Motpost med samma tjänst (`createTransaction`) |
 
-Öppna PR:er mot `preview` (2026-12-14): #2263 (G), #2271 (Studios
-protokollfel), #2039 (promptcache, parkerad) och fem Dependabot-PR:er.
+Posterna i Vercel är avlästa med `vercel env ls` (bara namn och miljö). Raderna
+i DEV står i körloggen och är inte avlästa här.
 
-## 9. Inte visat i koden, följs upp
+## 8. Kriterierna B1–B10 och K1–K6
 
-| Punkt | Varför den står här |
-|---|---|
-| Postgres-test för två samtidiga gratisbokningar och vaktens JSON-fråga | Saknas; `SM-221` gäller två andra funktioner |
-| Avräkningens SQL mot en riktig shadow-rad (#2217) | Bara enhetstest |
-| Röstturens tidsgräns 90 s mot gatewayn (#2220) | Inte mätt |
-| Tappat svar från Vercel efter accepterad deploy: kunden återbetalas och sajten kan gå live | Antagande ur granskningen av #2258, inte kört |
-| Tabellen `domain_orders` i DEV och PROD (#2241) | Inte avläst |
-| Ostadigt test `src/components/kostnadsfri/quick-demo-page.test.tsx:779` | Händelseordning; rött ibland i tung CI |
-| JakobScrape: README om «Sida genererad», GitGuardian-incident 43121277 | Samordnarens bedömning, inte prövad här |
+Samma metod som tidigare kvitton (helt = 1, delvis = ½, 16 kriterier): 4 helt,
+11 delvis, 1 inte påbörjat = 9,5 / 16, oförändrat. Inget kriterium byter nivå:
+varje delvis-kriterium har kvar en rad i avsnitt 4 eller ett ej kört prov.
 
-## 10. Nästa agent läser först
+| Kriterium | Läge | Provat (riktigt bygge) | Kvar |
+|---|---|---|---|
+| B1, B2 mejlvägarna | Helt i koden / delvis | Nej | Pilot 1 och provrecepten |
+| B3 skilda händelser | Delvis | Nej | `SM-216` (#2282) |
+| B4 krav följer UI → sida | Delvis | M1, M2, M3 (körlogg) | `SM-217` (#2282); mejlvägen |
+| B5 inga dubbla projekt eller kvot | Delvis | M1: andra start 409 (körlogg) | `SM-154`, `SM-155`, `SM-176` |
+| B6 bransch i båda repona | Helt | Tester | JakobScrape saknar CI |
+| B7 uttrycklig funktion syns | Delvis | M1, M2: galleriet bara fil; M3: kvittot visar det | #2281, pilot 2; `SM-218` (#2282) |
+| B8 en sida förval | Helt | M2, M3 | Mejlvägen |
+| B9 verifierade kontaktuppgifter | Delvis | Nej | `SM-190`, `SM-191` |
+| B10, K4 debitering och kvot | Delvis | Gratisversioner i M1–M3; inget fel- eller betalfall live | Avsnitt 4; pilot 2 är första betalda bygget |
+| K1 körnings-id | Delvis | Nej | Kedjan inte mätt |
+| K2 egenkostnad | Delvis | Kostnad per fas avläst i M1–M3 (körlogg) | `SM-207` godtagen |
+| K3 modell och nivå fryses | Helt för nya rader | – | Alinas standardväg `unknown` |
+| K5 startkrav och paketvärde | Delvis | Nej | Kalibrering |
+| K6 hela kundresan | Inte påbörjat | Nej | Mät efter piloterna |
+
+## 9. Nästa uppgifter, i ordning
+
+1. Läs PR-läget på nytt (`gh pr list`, `git log origin/preview`): avsnitt 3 är
+   en avläsning.
+2. Merga i den här ordningen, var och en efter oberoende granskning på exakt
+   head och grön CI: #2281 → #2285 → #2280 → #2282 → #2286.
+3. Fråga ägaren en gång om Hög duger för pilot 1 (avsnitt 5).
+4. Pilot 2 när #2281 och #2285 är driftsatta; pilot 1 efter ägarens
+   svar. Inom 19,35 USD, Mellan.
+5. PR E: `SM-223`, `SM-231` (för in raden), installfel ur taket tio och ett
+   internt omtagsskydd enligt ägarbeslutet 11:40, stäng `SM-212`, manuella
+   reparationens återlämning.
+6. Påverkan 3 ur avsnitt 4: #2284 K1, brytarprovets «Sparad som ny version».
+7. Uppskjutna rader i avsnitt 4 i påverkansordning: `SM-229`, `SM-154`,
+   `SM-093`, `SM-176`, `SM-178`, `SM-190` (följdflödet), `SM-222`.
+8. Ta bort testdata i avsnitt 7 efter piloterna; ta bort mergade arbetsträd
+   med `npm run worktree:remove`.
+9. Skriv om det här kvittot med piloternas utfall. Promote och avsnitt 6 bara
+   på ägarens ord.
+
+## 10. Läs först
 
 1. Det här kvittot.
 2. [Bugglistan](../../../../BUG-SWARM-BACKLOG.md) och `npm run check:bug-backlog`.
-3. [Beslutsregistret](../../../decisions/README.md), raderna 2026-12-12 till
-   2026-12-14 och Avgjorda frågor 2026-12-12.
-4. [`llm-pipeline.md`](../../../architecture/llm-pipeline.md#fel-avbrott-och-debitering-per-händelse),
-   fel, avbrott och debitering.
+3. [Beslutsregistret](../../../decisions/README.md): raderna 2026-12-14 och
+   [Öppna frågor till ägaren](../../../decisions/README.md#öppna-frågor-till-ägaren).
+4. [`llm-pipeline.md`](../../../architecture/llm-pipeline.md#fel-avbrott-och-debitering-per-händelse).
 5. [Provrecepten](../../../runbooks/provrecept-mejlvagar.md).
-
-Därefter vid behov ägarens dokument 02, 05, 06 och 07 i
-`Desktop\granskning-sajtmaskin`. Livekod och aktuella tester avgör vad som är
-gjort.
+6. Körloggen utanför repot: `C:\Users\jakem\dev\samlad-plan-korning\PLAN.md`,
+   `BETALFALL.md`, `prov\pilot-1\PLAN.md`, `prov\pilot-2\PLAN.md`.
