@@ -36,8 +36,13 @@ import {
   SEED_MIN_ITEM_CHARS,
   type ComponentSeed,
 } from "@/lib/openclaw/component-source.server";
+import { createComponentCatalog } from "@/lib/openclaw/component-proposal-catalog.server";
 import { REGISTRY_CHOICES } from "@/lib/openclaw/registry-choice";
+import { componentNamespaceOf } from "@/lib/openclaw/registry-item-id";
+import type { RegistryReferenceSourceReader } from "@/lib/openclaw/registry-reference.server";
+import { hasRegistryKey, readRegistryItemSource } from "@/lib/shadcn/community-registry-fetch";
 import { currentRegistryEnvironment, getRegistryDescriptor } from "@/lib/shadcn/registry-descriptors";
+import type { ShadcnRegistryItem } from "@/lib/shadcn/registry-types";
 import { preparationDigest } from "./digest";
 import type { FrozenSourcesV1, FrozenSourceV1, SourceUse } from "./types";
 
@@ -123,11 +128,55 @@ type ItemRead = {
   title: string;
   /** The item's own files with content: the `reference` seed. */
   files: ComponentSourceFile[];
+  /** Set when the read itself decided (a catalogue block we do not have): overrides `sourceUse`. */
+  verdict?: { use: "none"; reason: string };
 };
 
 type ReadResult = { ok: true; read: ItemRead } | { ok: false };
 
-function catalogueFacts(item: string, read: NonNullable<Awaited<ReturnType<typeof readComponentSeedSource>>>): LibraryItemFacts {
+type CatalogueSeed = NonNullable<Awaited<ReturnType<typeof readComponentSeedSource>>>;
+
+/**
+ * A catalogue block, with why it is missing when it is. `missing` is a lasting
+ * answer (the block or its registry is not there for this site, or our
+ * configuration lacks the registry's key): the part is frozen as `none` and
+ * the customer acknowledges it, so it never locks the confirmation.
+ * `unreadable` is a read that failed while the block should be there (a
+ * thrown catalogue, a registry that did not answer): our failure, retry.
+ */
+async function readCatalogueSeed(ref: LibraryItemRef, item: string, signal: AbortSignal, env: SourceEnvironment): Promise<
+  { status: "ok"; seed: CatalogueSeed } | { status: "missing"; reason: string } | { status: "unreadable" }
+> {
+  const descriptor = getRegistryDescriptor(ref.registry);
+  if (!descriptor || (env === "production" && descriptor.availability === "preview-only")) {
+    return { status: "missing", reason: "Registret finns bara i förhandsmiljön, inte i produktion." };
+  }
+  if (!componentNamespaceOf(item)) {
+    return { status: "missing", reason: "Registret är inte påslaget för förslag i den här miljön." };
+  }
+  if (descriptor.auth && !hasRegistryKey(descriptor) && !descriptor.publicItems?.includes(ref.name)) {
+    return { status: "missing", reason: "Registret kräver en nyckel som inte finns i den här miljön." };
+  }
+  const catalog = createComponentCatalog();
+  const known = await catalog.read(item);
+  if (!known) return { status: "missing", reason: "Blocket finns inte i Sajtmaskins katalog." };
+  let answer: ShadcnRegistryItem | null = null;
+  // The registry's own read, observed: an item without code is a lasting answer, no answer is a failed read.
+  const read: RegistryReferenceSourceReader = async (namespace, name, readSignal) => {
+    answer = await readRegistryItemSource(namespace, name, { signal: readSignal });
+    return answer;
+  };
+  const seed = await readComponentSeedSource(item, { signal, catalog, read });
+  if (seed) return { status: "ok", seed };
+  if (signal.aborted) throw signal.reason;
+  const files = (answer as ShadcnRegistryItem | null)?.files;
+  if (files && !files.some((file) => typeof file.content === "string" && file.content.trim())) {
+    return { status: "missing", reason: "Blocket har ingen källkod i registret." };
+  }
+  return { status: "unreadable" };
+}
+
+function catalogueFacts(item: string, read: CatalogueSeed): LibraryItemFacts {
   return {
     exists: true, type: null, description: null,
     fileCount: read.files.length, files: read.files.map((file) => file.path),
@@ -153,19 +202,20 @@ const MISSING: LibraryItemFacts = {
 
 /**
  * Reads one item. `{ ok: false }` is a read that failed on our side: the
- * caller refuses. A preview-only registry in production is not read at all.
+ * caller refuses. A lasting answer (missing, not switched on here, no code,
+ * our missing key) is frozen as `none` with its reason.
  */
 async function readItem(ref: LibraryItemRef, signal: AbortSignal, env: SourceEnvironment): Promise<ReadResult> {
   const item = libraryItemId(ref);
   const namespace = ref.registry;
   if (isCatalogueRegistry(namespace)) {
-    if (env === "production" && getRegistryDescriptor(namespace)?.availability === "preview-only") {
-      return { ok: true, read: absent(ref, item, "catalogue", { ...MISSING, exists: true }) };
-    }
     // The same read the build's seeds use: a licensed block's code is read on the server and never leaves it.
-    const read = await readComponentSeedSource(item, { signal });
-    // A switched-on catalogue block that cannot be read is our failure, not the customer's choice.
-    if (!read) return { ok: false };
+    const catalogue = await readCatalogueSeed(ref, item, signal, env);
+    if (catalogue.status === "unreadable") return { ok: false };
+    if (catalogue.status === "missing") {
+      return { ok: true, read: { ...absent(ref, item, "catalogue", MISSING), verdict: { use: "none", reason: catalogue.reason } } };
+    }
+    const read = catalogue.seed;
     const files = read.files;
     const facts = catalogueFacts(item, read);
     return {
@@ -180,9 +230,11 @@ async function readItem(ref: LibraryItemRef, signal: AbortSignal, env: SourceEnv
       },
     };
   }
-  const { source, definitive } = await readLibraryItemSourceWithStatus(ref, signal);
+  const { source, definitive, checks } = await readLibraryItemSourceWithStatus(ref, signal);
   if (!definitive) return { ok: false };
   if (!source.facts.exists) return { ok: true, read: absent(ref, item, "studio", source.facts) };
+  // A compatibility check or dependency resolution that failed is never frozen as `unknown` or as «no dependencies».
+  if (!checks.compatibility || !checks.dependencies) return { ok: false };
   const files = source.files.flatMap((file) => (file.content.trim() ? [{ path: file.path, content: file.content }] : []));
   return {
     ok: true,
@@ -269,8 +321,8 @@ export async function resolveSketchSources(
 
   let left = budgetChars;
   const items = results.map((result): FrozenSourceV1 => {
-    const { frozen, facts } = (result as { ok: true; read: ItemRead }).read;
-    const verdict = sourceUse(facts, frozen.item, env);
+    const { frozen, facts, verdict: decided } = (result as { ok: true; read: ItemRead }).read;
+    const verdict = decided ?? sourceUse(facts, frozen.item, env);
     if (verdict.use !== "reference") return { ...frozen, ...verdict };
     if (frozen.chars > left) {
       return { ...frozen, use: "structure",

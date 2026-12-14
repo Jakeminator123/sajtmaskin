@@ -2,17 +2,21 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 // Kontraktet §7 prov 4 (L4 PR E). Biblioteket (`callLibraryTool`, mönster
-// `library-facts.server.test.ts`) och katalogens läsning är stubbade: inga
+// `library-facts.server.test.ts`), katalogens uppslag och registrets läsning
+// är stubbade; `readComponentSeedSource` körs på riktigt ovanpå dem. Inga
 // nätanrop mot Studio eller registren, inga modellanrop.
-const mocks = vi.hoisted(() => ({ call: vi.fn(), catalogue: vi.fn() }));
+const mocks = vi.hoisted(() => ({ call: vi.fn(), known: vi.fn(), registry: vi.fn() }));
 vi.mock("@/lib/env", () => ({ getServerEnv: () => ({}) }));
 vi.mock("@/lib/alina-library/library-client.server", async (original) => ({
   ...(await original<typeof import("@/lib/alina-library/library-client.server")>()),
   callLibraryTool: mocks.call,
 }));
-vi.mock("@/lib/openclaw/component-source.server", async (original) => ({
-  ...(await original<typeof import("@/lib/openclaw/component-source.server")>()),
-  readComponentSeedSource: mocks.catalogue,
+vi.mock("@/lib/openclaw/component-proposal-catalog.server", () => ({
+  createComponentCatalog: () => ({ read: mocks.known, search: async () => [] }),
+}));
+vi.mock("@/lib/shadcn/community-registry-fetch", async (original) => ({
+  ...(await original<typeof import("@/lib/shadcn/community-registry-fetch")>()),
+  readRegistryItemSource: mocks.registry,
 }));
 
 import type { LibraryItemFacts } from "@/lib/alina-library/contract";
@@ -43,11 +47,19 @@ type StudioItem = {
   registryDependencies?: string[];
   missing?: boolean;
   down?: boolean;
+  /** One library call that fails: a tool error, as an overloaded Studio gives it. */
+  failTool?: "assess_compatibility" | "resolve_dependencies";
 };
 
 /** Library answers per item name, as Studio 4.1 gives them (`library-facts.server.ts` header). */
 let studio: Record<string, StudioItem> = {};
-let catalogue: Record<string, { title: string; files: { path: string; content: string }[] } | null> = {};
+/**
+ * Catalogue blocks per name. `unknown`: the catalogue does not have it;
+ * `down`: the registry gave no answer; `throws`: the catalogue lookup threw;
+ * `empty`: the registry answered with an item without code.
+ */
+type CatalogueItem = { title: string; files: { path: string; content: string }[]; state?: "unknown" | "down" | "throws" | "empty" };
+let catalogue: Record<string, CatalogueItem> = {};
 
 function libraryAnswers() {
   mocks.call.mockImplementation(async (tool: string, args: Record<string, unknown>) => {
@@ -55,6 +67,7 @@ function libraryAnswers() {
     const entry = studio[ref.name];
     if (!entry || entry.down) throw new LibraryClientError("timeout", "Library call timed out");
     if (entry.missing) return toolError(`HTTP 404 från ${ref.registry}`);
+    if (entry.failTool === tool) return toolError("Internt fel i biblioteket, försök igen.");
     const id = `${ref.registry}/${ref.name}`;
     const item = { id, registry: ref.registry, name: ref.name, type: "registry:block", dependencies: ["motion"],
       registryDependencies: entry.registryDependencies ?? [], files: entry.files, license: entry.license };
@@ -67,9 +80,16 @@ function libraryAnswers() {
       dependencies: ["motion"], warnings: [], complete: true,
     });
   });
-  mocks.catalogue.mockImplementation(async (itemId: string) => {
+  mocks.known.mockImplementation(async (itemId: string) => {
     const entry = catalogue[itemId.split("/")[1]!];
-    return entry ? { ...entry, dependencies: ["lucide-react"], registryDependencies: ["button"] } : null;
+    if (entry?.state === "throws") throw new Error("catalogue index unreachable");
+    return entry && entry.state !== "unknown" ? { id: itemId, title: entry.title } : null;
+  });
+  mocks.registry.mockImplementation(async (_namespace: string, name: string) => {
+    const entry = catalogue[name];
+    if (!entry || entry.state === "down") return null;
+    return { name, dependencies: ["lucide-react"], registryDependencies: ["button"],
+      files: (entry.state === "empty" ? [{ path: "x.tsx", content: " " }] : entry.files).map((file) => ({ ...file, type: "registry:block" })) };
   });
 }
 
@@ -104,7 +124,8 @@ async function resolved(sketch = sketchWith(), options: Parameters<typeof resolv
 
 beforeEach(() => {
   mocks.call.mockReset();
-  mocks.catalogue.mockReset();
+  mocks.known.mockReset();
+  mocks.registry.mockReset();
   studio = {
     marquee: { license: { spdx: "MIT", status: "allowed" }, files: [{ path: "components/marquee.tsx", content: code("Marquee") }] },
     "team-1": { license: { spdx: "GPL-3.0" }, files: [{ path: "components/team.tsx", content: code("Team") }] },
@@ -190,7 +211,7 @@ describe("freezing at confirmation", () => {
     const report = evaluatePreparationCapacity(basis(sketchWith()), "init-choices", sources);
     const row = report.items.find((item) => item.key === "sources")!;
     expect(row).toMatchObject({ outcome: "reduced", limit: heroChars + 10, ids: ["@magicui/marquee", "@reui/team-1"] });
-    expect(row.customerText).toMatch(/^1 del följer med med sin källkod som förlaga\. @magicui\/marquee följer med som uppbyggnad utan kod: /);
+    expect(row.customerText).toMatch(/^1 del fryses inför skissbygget med sin källkod som förlaga\. @magicui\/marquee fryses inför skissbygget som uppbyggnad utan kod: /);
     expect(capacityNeedsAcknowledgement(report)).toBe(true);
     expect(capacityRejects(report)).toBe(false);
     // Without sources, the report is exactly the one before L4 PR E.
@@ -203,21 +224,59 @@ describe("freezing at confirmation", () => {
     expect(await resolveSketchSources(sketchWith(), signal, { env: "preview" }))
       .toEqual({ ok: false, reason: "sources_unreadable", items: ["@magicui/marquee"] });
     studio.marquee!.down = false;
-    catalogue["hero-1"] = null;
-    expect(await resolveSketchSources(sketchWith(), signal, { env: "preview" }))
-      .toEqual({ ok: false, reason: "sources_unreadable", items: ["@tailark-oss/hero-1"] });
+    // A block the catalogue has but whose registry did not answer, or a catalogue that threw: our failure.
+    for (const state of ["down", "throws"] as const) {
+      catalogue["hero-1"]!.state = state;
+      expect(await resolveSketchSources(sketchWith(), signal, { env: "preview" }))
+        .toEqual({ ok: false, reason: "sources_unreadable", items: ["@tailark-oss/hero-1"] });
+    }
 
     mocks.call.mockClear();
-    mocks.catalogue.mockClear();
+    mocks.known.mockClear();
+    mocks.registry.mockClear();
     const plain = buildSketch([{ op: "add_part", kind: "section", title: "Fri text" }]);
     expect(await resolveSketchSources(plain, signal)).toEqual({ ok: true, sources: null });
     expect(mocks.call).not.toHaveBeenCalled();
-    expect(mocks.catalogue).not.toHaveBeenCalled();
+    expect(mocks.known).not.toHaveBeenCalled();
+    expect(mocks.registry).not.toHaveBeenCalled();
   });
 
   it("freezes an item the library does not have as none, without refusing", async () => {
     studio.marquee!.missing = true;
     expect((await resolved()).items[1]).toMatchObject({ use: "none", chars: 0, fileDigests: {} });
+  });
+
+  // Review F1: a lasting answer about a catalogue block is `none` with its reason, never a 503 that locks the confirmation.
+  it.each([
+    ["unknown", "Blocket finns inte i Sajtmaskins katalog."],
+    ["empty", "Blocket har ingen källkod i registret."],
+  ] as const)("freezes a catalogue block that is %s as none with its reason", async (state, reason) => {
+    catalogue["hero-1"]!.state = state;
+    expect((await resolved()).items[0]).toMatchObject({ item: "@tailark-oss/hero-1", use: "none", reason, chars: 0 });
+  });
+
+  it("freezes a block from a registry our configuration cannot read here as none: missing key, preview-only in production", async () => {
+    vi.stubEnv("SHADCNBLOCKS_API_KEY", "");
+    const sketch = buildSketch([
+      { op: "add_part", kind: "section", title: "Priser", source: { registry: "@shadcnblocks", name: "pricing3" } },
+      { op: "add_part", kind: "section", title: "Galleri", source: { registry: "@klarhimmel", name: "gallery-1" } },
+    ]);
+    const sources = await resolved(sketch, { env: "production" });
+    expect(sources.items.map(({ item, use, reason }) => ({ item, use, reason }))).toEqual([
+      { item: "@shadcnblocks/pricing3", use: "none", reason: "Registret kräver en nyckel som inte finns i den här miljön." },
+      { item: "@klarhimmel/gallery-1", use: "none", reason: "Registret finns bara i förhandsmiljön, inte i produktion." },
+    ]);
+    expect(mocks.registry).not.toHaveBeenCalled();
+    const report = evaluatePreparationCapacity(basis(sketch), "init-choices", sources);
+    expect(report.items.find((item) => item.key === "sources")).toMatchObject({ outcome: "reduced", ids: ["@shadcnblocks/pricing3", "@klarhimmel/gallery-1"] });
+    vi.unstubAllEnvs();
+  });
+
+  // Review F3: a failed compatibility check or dependency resolution is never frozen as `unknown` or «no dependencies».
+  it.each(["assess_compatibility", "resolve_dependencies"] as const)("refuses when Studio's %s fails", async (tool) => {
+    studio.marquee!.failTool = tool;
+    expect(await resolveSketchSources(sketchWith(), signal, { env: "preview" }))
+      .toEqual({ ok: false, reason: "sources_unreadable", items: ["@magicui/marquee"] });
   });
 
   it("lists each item once even when several parts use it", () => {

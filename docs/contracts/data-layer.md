@@ -375,7 +375,10 @@ också `sources` (L4 PR E, `sources.server.ts`): per post digests per fil,
 skäl, aldrig källkod. Då täcker `confirmationDigest` även källornas digest, så
 ändrade källor ger en ny bekräftelse; utan källor är formeln oförändrad och
 nyckeln saknas, som i äldre rader. En källa som inte går att läsa nekar
-bekräftelsen innan något skrivs. Båda läses och skrivs på primärnyckeln med
+bekräftelsen innan något skrivs. Starten jämför bara innehållet: en
+licensändring mellan bekräftelse och start upptäcks inte. En revision som
+har en levande order eller ett kvitto med version bekräftas inte igen under
+nytt id (409 `preparation_already_started`). Båda läses och skrivs på primärnyckeln med
 konto, projekt och källa, och projektet måste fortfarande vara kontots. En ny
 rad skrivs med `INSERT … SELECT` ur projektets rad `FOR SHARE`, så en
 kontoflytt antingen hinner först (ingen rad skrivs) eller väntar och flyttar

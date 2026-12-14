@@ -160,16 +160,15 @@ function sourcesItem(sources: FrozenSourcesV1): CapacityItem {
   const structure = sources.items.filter((source) => source.use === "structure");
   const none = sources.items.filter((source) => source.use === "none");
   const requested = sources.items.reduce((sum, source) => sum + (source.use === "none" ? 0 : source.chars), 0);
+  // «Fryses inför skissbygget», not «följer med»: the start reads the sources only from L4 PR F on.
+  const referenceLine = `${reference.length} ${reference.length === 1 ? "del fryses" : "delar fryses"} inför skissbygget med sin källkod som förlaga.`;
   if (!structure.length && !none.length) {
-    return {
-      key: "sources", limit: sources.budgetChars, requested, outcome: "fits", ids: [],
-      customerText: `${reference.length} ${reference.length === 1 ? "del följer" : "delar följer"} med med sin källkod som förlaga.`,
-    };
+    return { key: "sources", limit: sources.budgetChars, requested, outcome: "fits", ids: [], customerText: referenceLine };
   }
   const lines = [
-    ...(reference.length ? [`${reference.length} ${reference.length === 1 ? "del följer" : "delar följer"} med med sin källkod som förlaga.`] : []),
-    ...structure.map((source) => `${source.item} följer med som uppbyggnad utan kod: ${source.reason}`),
-    ...none.map((source) => `${source.item} byggs från delens namn och anteckning: ${source.reason}`),
+    ...(reference.length ? [referenceLine] : []),
+    ...structure.map((source) => `${source.item} fryses inför skissbygget som uppbyggnad utan kod: ${source.reason}`),
+    ...none.map((source) => `${source.item} fryses inför skissbygget utan källa och byggs från delens namn och anteckning: ${source.reason}`),
   ];
   return {
     key: "sources", limit: sources.budgetChars, requested, outcome: "reduced",

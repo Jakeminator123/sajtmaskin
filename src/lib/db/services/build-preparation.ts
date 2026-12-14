@@ -144,23 +144,24 @@ async function insertWhileOwned(
  * never `receiptOutlivedItsBuild()`, which names the outer table. The
  * caller's own order is not another one: its receipt replays. Scoped by the
  * receipt's columns, not by an id computed from a holder, so an account move
- * takes the lock along.
+ * takes the lock along. Without a key (a confirmation, not a start) every
+ * live order counts.
  */
-function otherLiveOrder(owner: PreparationOwner, confirmationId: string, key: string) {
+function otherLiveOrder(owner: PreparationOwner, confirmationId: string, key: string | null) {
   const receipt = alias(promptHandoffs, "receipt");
   const where = and(
     eq(receipt.source, BUILD_REQUEST_SOURCE),
     eq(receipt.user_id, owner.userId),
     eq(receipt.project_id, owner.projectId),
     sql`${receipt.payload}->'preparation'->>'id' = ${confirmationId}`,
-    ne(receipt.id, buildReceiptId(owner, key)),
+    key === null ? undefined : ne(receipt.id, buildReceiptId(owner, key)),
     sql`coalesce(${receipt.payload}->>'failed', '') <> 'true'`,
     sql`(coalesce(${receipt.payload}->>'stopRequested', '') <> 'true' or ${receipt.payload}->>'versionId' is not null or (${receipt.payload}->>'pending' = 'true' and coalesce(${receipt.payload}->>'settled', '') <> 'true' and ${receipt.created_at} > now() - ${BUILD_REQUEST_DEAD_AFTER_SECONDS} * interval '1 second'))`,
   )!;
   return { receipt, where };
 }
 
-function noOtherLiveOrder(owner: PreparationOwner, confirmationId: string, key: string): SQL {
+function noOtherLiveOrder(owner: PreparationOwner, confirmationId: string, key: string | null): SQL {
   const { receipt, where } = otherLiveOrder(owner, confirmationId, key);
   return notExists(db.select({ one: sql`1` }).from(receipt).where(where));
 }
@@ -185,6 +186,13 @@ export async function findOtherLivePreparationOrder(
   if (!row) return null;
   const requestKey = (row.payload as Record<string, unknown> | null)?.requestKey;
   return { requestKey: typeof requestKey === "string" ? requestKey : null };
+}
+
+/** Whether any order (any key) builds, or built, from this confirmation: the lock `otherLiveOrder` describes. */
+async function liveOrderOn(owner: PreparationOwner, confirmationId: string): Promise<boolean> {
+  const { receipt, where } = otherLiveOrder(owner, confirmationId, null);
+  const [row] = await db.select({ payload: receipt.payload }).from(receipt).where(where).limit(1);
+  return Boolean(row);
 }
 
 function parseStored<T>(schema: z.ZodType<T>, value: unknown, what: string): T {
@@ -282,7 +290,9 @@ export type ConfirmPreparationResult =
   | { ok: false; reason: "stale"; current: PreparationDraftPayload | null }
   | { ok: false; reason: "capacity"; capacity: CapacityReport }
   | { ok: false; reason: "facts_unreadable" }
-  | { ok: false; reason: "sources_unreadable"; items: string[] };
+  | { ok: false; reason: "sources_unreadable"; items: string[] }
+  /** The revision builds, or was built, from its confirmation `id` (G7): it is not confirmed again. */
+  | { ok: false; reason: "already_started"; id: string; startedBy?: string };
 
 /** How long the confirmation waits for the sketch's sources before it refuses (our failure, nothing frozen). */
 export const PREPARATION_SOURCES_TIMEOUT_MS = 25_000;
@@ -315,7 +325,9 @@ async function readConfirmationSources(basis: PreparationBasisV1): Promise<
  * stops it; a deferred or reduced class needs `acknowledgedCapacity` equal to
  * the report's digest. Sources or facts that cannot be read refuse it before
  * anything is written. Confirming the same revision with the same facts and
- * sources again writes nothing.
+ * sources again writes nothing; confirming it under a new id (changed facts
+ * or sources) is refused with `already_started` while an order builds, or
+ * built, from the current confirmation (G7).
  */
 export async function confirmPreparation(
   owner: PreparationOwner,
@@ -348,6 +360,11 @@ export async function confirmPreparation(
   const id = preparationConfirmationId(owner.projectId, draft.revision, confirmationDigest);
   const done = { ok: true as const, id, revision: draft.revision, digest: draft.digest, capacity };
   if (draft.confirmed?.id === id) return done;
+  // G7: a revision that builds, or was built, from its confirmation is never confirmed again under a new id,
+  // whatever changed it (the facts, or the sketch's sources): the new id would carry no lock.
+  const current = draft.confirmed;
+  const sameRevision = current?.revision === draft.revision && current.digest === draft.digest;
+  if (current && sameRevision && await liveOrderOn(owner, current.id)) return alreadyStarted(current);
 
   const frozen: ConfirmedPreparationPayload = {
     v: 1, revision: draft.revision, digest: draft.digest, confirmationDigest, basis: draft.basis, facts, capacity,
@@ -368,13 +385,27 @@ export async function confirmPreparation(
       sql`${promptHandoffs.payload}->>'digest' = ${draft.digest}`,
       // Never re-point the same confirmation: that would drop a start's claim on it.
       sql`(${promptHandoffs.payload}->'confirmed'->>'id') is distinct from ${id}`,
+      // Only from the pointer read above, and (G7) never away from a confirmation an order was admitted on
+      // since: the check above and this statement are one decision.
+      sql`(${promptHandoffs.payload}->'confirmed'->>'id') is not distinct from ${current?.id ?? null}::text`,
+      current && sameRevision ? noOtherLiveOrder(owner, current.id, null) : undefined,
     ))
     .returning({ id: promptHandoffs.id });
   if (pointed.length) return done;
-  // A save landed in between, or a parallel confirm pointed the draft first.
+  // A save landed in between, a parallel confirm pointed the draft first, or an order was admitted meanwhile.
   const latest = await readPreparationDraft(owner);
   if (latest?.confirmed?.id === id && latest.revision === draft.revision && latest.digest === draft.digest) return done;
+  const now = latest?.confirmed;
+  if (now && now.revision === draft.revision && now.digest === draft.digest && latest.digest === draft.digest &&
+    await liveOrderOn(owner, now.id)) {
+    return alreadyStarted(now);
+  }
   return { ok: false, reason: "stale", current: latest };
+}
+
+function alreadyStarted(confirmation: PreparationConfirmation): ConfirmPreparationResult {
+  return { ok: false, reason: "already_started", id: confirmation.id,
+    ...(confirmation.startedBy && { startedBy: confirmation.startedBy }) };
 }
 
 export type ClaimPreparationStartResult =

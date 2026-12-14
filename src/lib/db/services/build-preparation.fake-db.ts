@@ -7,7 +7,8 @@
  * `scripts/db/build-preparation.postgres.test.ts` runs the same statements
  * against Postgres (the Postgres lane), which is what proves this fake right.
  * The frozen sources (L4 PR E) travel inside the confirmation's `payload`
- * through the same INSERT, so they add no statement shape here.
+ * through the same INSERT. The confirmation's G7 guard adds the keyless
+ * live-order lookup and the pointer's `is not distinct from` condition.
  */
 import { drizzle } from "drizzle-orm/pg-proxy";
 
@@ -34,8 +35,12 @@ const INSERT_WHILE_OWNED =
   `from "app_projects" where ("app_projects"."id" = $5 and "app_projects"."user_id" = $6) for share ` +
   `on conflict ("id") do nothing returning "id"`;
 
-/** `otherLiveOrder` as rendered: another live receipt on the confirmation. */
-const LIVE_ORDER = String.raw`\("receipt"\."source" = \$(\d+) and "receipt"\."user_id" = \$(\d+) and "receipt"\."project_id" = \$(\d+) and "receipt"\."payload"->'preparation'->>'id' = \$(\d+) and "receipt"\."id" <> \$(\d+) and coalesce\("receipt"\."payload"->>'failed', ''\) <> 'true' and \(coalesce\("receipt"\."payload"->>'stopRequested', ''\) <> 'true' or "receipt"\."payload"->>'versionId' is not null or \("receipt"\."payload"->>'pending' = 'true' and coalesce\("receipt"\."payload"->>'settled', ''\) <> 'true' and "receipt"\."created_at" > now\(\) - \$(\d+) \* interval '1 second'\)\)\)`;
+/**
+ * `otherLiveOrder` as rendered: another live receipt on the confirmation. The
+ * `<>` on the receipt id is absent when no key is given (a confirmation asks
+ * about every order, L4 PR E); its group is then undefined.
+ */
+const LIVE_ORDER = String.raw`\("receipt"\."source" = \$(\d+) and "receipt"\."user_id" = \$(\d+) and "receipt"\."project_id" = \$(\d+) and "receipt"\."payload"->'preparation'->>'id' = \$(\d+)(?: and "receipt"\."id" <> \$(\d+))? and coalesce\("receipt"\."payload"->>'failed', ''\) <> 'true' and \(coalesce\("receipt"\."payload"->>'stopRequested', ''\) <> 'true' or "receipt"\."payload"->>'versionId' is not null or \("receipt"\."payload"->>'pending' = 'true' and coalesce\("receipt"\."payload"->>'settled', ''\) <> 'true' and "receipt"\."created_at" > now\(\) - \$(\d+) \* interval '1 second'\)\)\)`;
 // A single-table select names the column without the alias.
 const SELECT_LIVE_ORDER = new RegExp(String.raw`^select "payload" from ${ROW} "receipt" where ${LIVE_ORDER} limit \$(\d+)$`);
 
@@ -55,7 +60,7 @@ export function createPreparationFakeDb() {
       (receipt.created_at ?? now) > now - Number(param(params, m[6]!)) * 1000;
     return receipt.source === param(params, m[1]!) && receipt.user_id === param(params, m[2]!) &&
       receipt.project_id === param(params, m[3]!) && preparation?.id === param(params, m[4]!) &&
-      receipt.id !== param(params, m[5]!) && String(payload.failed) !== "true" &&
+      (m[5] === undefined || receipt.id !== param(params, m[5])) && String(payload.failed) !== "true" &&
       (String(payload.stopRequested) !== "true" || (payload.versionId ?? null) !== null || stillRunning);
   });
 
@@ -96,6 +101,8 @@ export function createPreparationFakeDb() {
     take(new RegExp(String.raw`${ROW}\."payload"->>'digest' = \$(\d+)`), (m) => row.payload?.digest === param(params, m[1]));
     take(new RegExp(String.raw`\(${ROW}\."payload"->'confirmed'->>'id'\) is distinct from \$(\d+)`), (m) =>
       (confirmed()?.id ?? null) !== param(params, m[1]));
+    take(new RegExp(String.raw`\(${ROW}\."payload"->'confirmed'->>'id'\) is not distinct from \$(\d+)::text`), (m) =>
+      (confirmed()?.id ?? null) === (param(params, m[1]) ?? null));
     take(new RegExp(String.raw`${ROW}\."payload"->'confirmed'->>'id' = \$(\d+)`), (m) =>
       confirmed()?.id === param(params, m[1]));
     if (rest.replace(/[()\s]|\band\b/g, "") !== "") throw new Error(`Fake DB: unknown predicate in ${rest}`);
