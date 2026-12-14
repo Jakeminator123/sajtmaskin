@@ -213,6 +213,22 @@ describe("readLibraryItemSourceWithStatus", () => {
     expect(unreachable.definitive).toBe(false);
   });
 
+  // L4 PR E, granskningens F3: den som fryser källan ska se att bedömningen eller upplösningen inte lästes.
+  it("säger om kompatibilitetsbedömningen och beroendeupplösningen faktiskt lästes", async () => {
+    expect((await readLibraryItemSourceWithStatus({ registry: "@shadcn", name: "accordion" }, signal)).checks)
+      .toEqual({ compatibility: true, dependencies: true });
+    libraryAnswers({
+      assess_compatibility: async () => {
+        throw new LibraryClientError("timeout", "slow");
+      },
+    });
+    expect((await readLibraryItemSourceWithStatus({ registry: "@shadcn", name: "accordion" }, signal)).checks)
+      .toEqual({ compatibility: false, dependencies: true });
+    libraryAnswers({ resolve_dependencies: async () => toolError("Internt fel.") });
+    expect((await readLibraryItemSourceWithStatus({ registry: "@shadcn", name: "accordion" }, signal)).checks)
+      .toEqual({ compatibility: true, dependencies: false });
+  });
+
   it("varnar när beroendena inte gick att lösa men visar ändå källan", async () => {
     libraryAnswers({
       resolve_dependencies: async () => {
