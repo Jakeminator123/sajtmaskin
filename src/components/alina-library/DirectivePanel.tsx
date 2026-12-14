@@ -1,19 +1,20 @@
 "use client";
 
 import { useMemo, useState } from "react";
-import { Cable, Check, ChevronRight, CircleAlert, Copy, X } from "lucide-react";
+import { Cable, Check, ChevronRight, CircleAlert, Copy, ListPlus, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
 import type { LibraryBuildDirective } from "@/lib/alina-library/contract";
-import { directiveToBuildOrder } from "@/lib/alina-library/build-order";
-import type { LibrarySketch } from "@/lib/alina-library/sketch/model";
+import { sketchOrderText } from "@/lib/alina-library/build-order";
+import type { LibrarySketch, SketchOp } from "@/lib/alina-library/sketch/model";
 import { SKETCH_EFFECTS, SKETCH_EFFECT_IDS, type SketchEffectId } from "@/lib/alina-library/sketch/model";
 import { compileSketchDirective } from "@/lib/alina-library/sketch/compile";
+import { directiveToSketchOps, type DirectiveToSketchResult } from "@/lib/alina-library/sketch/from-directive";
+import { SITE_EFFECTS_PATH, renderSiteEffectsModule } from "@/lib/alina-library/sketch/markers";
 import { cn } from "@/lib/utils";
 import { AlinaFace, SourceChip } from "./lab-bits";
 import { DIRECTIVE_ACTION_LABEL, plural, routeLabel } from "./lab-text";
-
-type Origin = "sketch" | "alina";
+import type { ApplyResult } from "./use-library-lab";
 
 function effectName(id: string): string {
   return (SKETCH_EFFECT_IDS as readonly string[]).includes(id) ? SKETCH_EFFECTS[id as SketchEffectId].label : id;
@@ -128,10 +129,19 @@ function Steps({ directive, sketch }: { directive: LibraryBuildDirective; sketch
   );
 }
 
-function BuildOrder({ directive, sketch }: { directive: LibraryBuildDirective; sketch: LibrarySketch | undefined }) {
+/**
+ * The sketch's order text and the files that follow it as given. The sketch
+ * build carries pages and functions in its own fields (L4), so the agent
+ * order's references and limits are not shown here.
+ */
+function BuildOrder({ directive, sketch }: { directive: LibraryBuildDirective; sketch: LibrarySketch }) {
   const order = useMemo(() => {
     try {
-      return { ok: true as const, value: directiveToBuildOrder(directive, sketch) };
+      return {
+        ok: true as const,
+        prompt: sketchOrderText(directive),
+        files: [{ path: SITE_EFFECTS_PATH, content: renderSiteEffectsModule(sketch) }],
+      };
     } catch (error) {
       return { ok: false as const, message: error instanceof Error ? error.message : "Okänt fel" };
     }
@@ -144,12 +154,7 @@ function BuildOrder({ directive, sketch }: { directive: LibraryBuildDirective; s
       </p>
     );
   }
-  const { prompt, files, references, notes } = order.value;
-  const refGroups: [string, string[]][] = [
-    ["Byggblock", references.components],
-    ["Paket", references.packages],
-    ["Funktioner", references.capabilities],
-  ];
+  const { prompt, files } = order;
   return (
     <div className="space-y-6">
       <section aria-labelledby="order-prompt" className="space-y-2">
@@ -170,45 +175,6 @@ function BuildOrder({ directive, sketch }: { directive: LibraryBuildDirective; s
           {prompt}
         </pre>
       </section>
-      <div className="grid gap-6 lg:grid-cols-2">
-        <section aria-labelledby="order-refs" className="space-y-2">
-          <h3 id="order-refs" className="text-sm font-medium">
-            Referenser
-          </h3>
-          <dl className="space-y-2 text-xs">
-            {refGroups.map(([label, list]) => (
-              <div key={label} className="grid grid-cols-[90px_minmax(0,1fr)] gap-3">
-                <dt className="text-muted-foreground">{label}</dt>
-                <dd className="flex flex-wrap gap-1">
-                  {list.length ? (
-                    list.map((x) => (
-                      <span key={x} className="bg-foreground/[0.06] rounded px-1.5 py-0.5 font-mono text-[11px]">
-                        {x}
-                      </span>
-                    ))
-                  ) : (
-                    <span className="text-muted-foreground">Inga</span>
-                  )}
-                </dd>
-              </div>
-            ))}
-          </dl>
-        </section>
-        <section aria-labelledby="order-notes" className="space-y-2">
-          <h3 id="order-notes" className="text-sm font-medium">
-            Att tänka på
-          </h3>
-          {notes.length ? (
-            <ul className="text-muted-foreground list-disc space-y-1 pl-5 text-xs leading-5">
-              {notes.map((n) => (
-                <li key={n}>{n}</li>
-              ))}
-            </ul>
-          ) : (
-            <p className="text-muted-foreground text-xs">Inget särskilt.</p>
-          )}
-        </section>
-      </div>
       <section aria-labelledby="order-files" className="space-y-2">
         <h3 id="order-files" className="text-sm font-medium">
           Filer som följer med {files.length ? <span className="text-muted-foreground font-normal">({files.length})</span> : null}
@@ -237,9 +203,106 @@ function BuildOrder({ directive, sketch }: { directive: LibraryBuildDirective; s
   );
 }
 
+type Applied = { directive: LibraryBuildDirective; count: number; unmapped: DirectiveToSketchResult["unmapped"] };
+
+/**
+ * «Alina skrev»: a directive Alina wrote freely in the conversation. It is
+ * never a build order of its own: «Lägg in i skissen» turns it into sketch
+ * operations (`directiveToSketchOps`), and the build is made from the sketch
+ * the customer confirms. What the sketch cannot take is listed, never cut.
+ */
+function AlinaDirectiveBox({
+  directive,
+  sketch,
+  apply,
+  locked,
+  emphasised,
+}: {
+  directive: LibraryBuildDirective;
+  sketch: LibrarySketch;
+  apply?: (ops: SketchOp[], target: string) => ApplyResult;
+  locked: boolean;
+  emphasised: boolean;
+}) {
+  const [applied, setApplied] = useState<Applied | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const done = applied?.directive === directive ? applied : null;
+  const mapped = useMemo(() => directiveToSketchOps(directive, sketch), [directive, sketch]);
+  const unmapped = done ? done.unmapped : mapped.unmapped;
+  const disabled = !apply || locked || done !== null || mapped.ops.length === 0;
+
+  return (
+    <section
+      aria-labelledby="alina-directive-head"
+      className={cn(
+        "border-brand-teal/30 bg-brand-teal/[0.03] mb-6 space-y-3 rounded-xl border px-4 py-3",
+        emphasised && "ring-brand-teal/40 ring-2",
+      )}
+    >
+      <div className="flex items-start gap-2.5">
+        <AlinaFace size={20} />
+        <div className="min-w-0 flex-1 space-y-1">
+          <h3 id="alina-directive-head" className="text-sm font-medium">
+            Alina skrev en byggorder i samtalet
+          </h3>
+          <p className="text-muted-foreground text-[13px] leading-5">
+            {directive.summary} Den byggs bara genom skissen: lägg in den, se över delarna och bekräfta skissen.
+          </p>
+        </div>
+      </div>
+      <div className="flex flex-wrap items-center gap-3">
+        <Button
+          type="button"
+          size="sm"
+          className="gap-1.5"
+          disabled={disabled}
+          onClick={() => {
+            if (!apply) return;
+            setError(null);
+            const result = apply(mapped.ops, "directive");
+            if (result.ok) setApplied({ directive, count: mapped.ops.length, unmapped: mapped.unmapped });
+            else setError(result.reason);
+          }}
+        >
+          {done ? <Check aria-hidden="true" /> : <ListPlus aria-hidden="true" />}
+          {done ? "Inlagd i skissen" : "Lägg in i skissen"}
+        </Button>
+        <span className="text-muted-foreground text-xs" aria-live="polite">
+          {done
+            ? `${plural(done.count, "ändring", "ändringar")} lades in.`
+            : mapped.ops.length
+              ? `${plural(mapped.ops.length, "ändring", "ändringar")} går att lägga in.`
+              : "Inget i byggordern går att lägga in i skissen."}
+          {locked && !done ? " Vänta tills Alina har svarat." : ""}
+        </span>
+      </div>
+      {error ? (
+        <p role="alert" className="text-brand-warm flex items-start gap-2 text-xs">
+          <CircleAlert className="mt-0.5 size-3.5 shrink-0" aria-hidden="true" />
+          {error}
+        </p>
+      ) : null}
+      {unmapped.length ? (
+        <div className="space-y-1.5">
+          <h4 className="text-xs font-medium">Kom inte med i skissen</h4>
+          <ul className="text-muted-foreground list-disc space-y-1 pl-5 text-xs leading-5">
+            {unmapped.map((item, index) => (
+              <li key={`${item.step}-${index}`}>
+                {item.step ? `Steg ${item.step}: ` : ""}
+                {item.reason}
+              </li>
+            ))}
+          </ul>
+        </div>
+      ) : null}
+    </section>
+  );
+}
+
 /**
  * "Starta riktiga sidan": the sketch compiled into the exact build directive
  * and the order text for the code model, for review. The lab starts nothing.
+ * Alina's own directive is shown above it, to be put on the sketch.
  */
 export function DirectivePanel({
   open,
@@ -247,21 +310,21 @@ export function DirectivePanel({
   sketch,
   alinaDirective,
   initialOrigin = "sketch",
+  apply,
+  locked = false,
 }: {
   open: boolean;
   onOpenChange(open: boolean): void;
   sketch: LibrarySketch;
   alinaDirective: LibraryBuildDirective | null;
-  initialOrigin?: Origin;
+  /** `alina` when the panel was opened from Alina's directive: her box is emphasised. */
+  initialOrigin?: "sketch" | "alina";
+  /** The lab's `apply`: puts Alina's directive on the sketch as the customer. */
+  apply?: (ops: SketchOp[], target: string) => ApplyResult;
+  /** True while Alina is answering: the sketch takes no change then. */
+  locked?: boolean;
 }) {
-  const [origin, setOrigin] = useState<Origin>(initialOrigin);
-  const [wasOpen, setWasOpen] = useState(open);
   const [tab, setTab] = useState<"steps" | "order">("steps");
-  // Each time the panel opens it starts from the directive it was opened for.
-  if (wasOpen !== open) {
-    setWasOpen(open);
-    if (open) setOrigin(initialOrigin);
-  }
   const compiled = useMemo(() => {
     if (!open) return null;
     try {
@@ -271,8 +334,7 @@ export function DirectivePanel({
     }
   }, [open, sketch]);
 
-  const showAlina = origin === "alina" && alinaDirective !== null;
-  const directive = showAlina ? alinaDirective : compiled?.ok ? compiled.value : null;
+  const directive = compiled?.ok ? compiled.value : null;
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
@@ -295,30 +357,6 @@ export function DirectivePanel({
             </Button>
           </div>
           <div className="flex flex-wrap items-center gap-3">
-            {alinaDirective ? (
-              <div role="group" aria-label="Vems byggorder" className="bg-foreground/[0.05] flex rounded-lg p-0.5">
-                {(
-                  [
-                    ["sketch", "Från skissen"],
-                    ["alina", "Alina skrev"],
-                  ] as const
-                ).map(([value, label]) => (
-                  <button
-                    key={value}
-                    type="button"
-                    aria-pressed={origin === value}
-                    onClick={() => setOrigin(value)}
-                    className={cn(
-                      "focus-visible:ring-ring inline-flex items-center gap-1.5 rounded-md px-3 py-1 text-xs transition-colors focus-visible:ring-2 focus-visible:outline-none",
-                      origin === value ? "bg-background text-foreground ring-border shadow-xs ring-1" : "text-muted-foreground hover:text-foreground",
-                    )}
-                  >
-                    {value === "alina" ? <AlinaFace size={14} /> : null}
-                    {label}
-                  </button>
-                ))}
-              </div>
-            ) : null}
             <div role="tablist" aria-label="Visa" className="flex gap-4">
               {(
                 [
@@ -343,19 +381,21 @@ export function DirectivePanel({
             </div>
             {directive ? (
               <span className="text-muted-foreground ml-auto text-xs">
-                {plural(directive.steps.length, "steg", "steg")}
-                {directive.sketchRevision !== null ? `, skissens version ${directive.sketchRevision}` : ", fritt skriven"}
+                {plural(directive.steps.length, "steg", "steg")}, skissens version {directive.sketchRevision}
               </span>
             ) : null}
           </div>
         </div>
         <div className="scrollbar-thin min-h-0 flex-1 overflow-y-auto px-6 py-6">
           <div className="mx-auto max-w-3xl">
-            {showAlina ? (
-              <p className="text-brand-teal mb-5 flex items-center gap-2 text-xs">
-                <AlinaFace size={18} />
-                Alina skrev den här byggordern själv i samtalet.
-              </p>
+            {alinaDirective ? (
+              <AlinaDirectiveBox
+                directive={alinaDirective}
+                sketch={sketch}
+                apply={apply}
+                locked={locked}
+                emphasised={initialOrigin === "alina"}
+              />
             ) : null}
             {!directive ? (
               <p className="text-brand-warm flex items-start gap-2 text-sm">
@@ -365,7 +405,7 @@ export function DirectivePanel({
             ) : tab === "steps" ? (
               <Steps directive={directive} sketch={sketch} />
             ) : (
-              <BuildOrder directive={directive} sketch={showAlina ? undefined : sketch} />
+              <BuildOrder directive={directive} sketch={sketch} />
             )}
           </div>
         </div>

@@ -415,6 +415,8 @@ export function LibraryLab({
           sketch={sketch}
           alinaDirective={state.alinaDirective?.directive ?? null}
           initialOrigin={directiveOrigin}
+          apply={lab.apply}
+          locked={locked}
         />
         <TraceDrawer
           open={traceQuestionsOpen}

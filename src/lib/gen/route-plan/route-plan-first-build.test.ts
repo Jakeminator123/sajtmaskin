@@ -4,6 +4,9 @@ import { renderRoutePlanBlock } from "../system-prompt/sections/routing-and-tool
 import { buildTurnSummaryReceipt } from "../stream/turn-summary";
 import { buildPersistedOrchestrationSnapshot } from "../orchestration-snapshot";
 import { ALINA_PLAN_KEYS, alinaPlanPageTopics, buildAlinaPlan } from "@/lib/kostnadsfri/alina-plan";
+import { acceptanceFrozen } from "@/lib/builder/preparation/__fixtures__/sketch-acceptance";
+import { lockBriefPagesToSketch, planSketchBuild, sketchDossierResolver } from "@/lib/builder/preparation/sketch-build-plan";
+import { getAllDossiers } from "../dossiers/registry";
 import { buildSuggestedPagesContext } from "@/lib/openclaw/suggested-pages-context";
 import { linkSuggestedPagesToAnchors, scopeOnePageDelivery } from "./one-page-delivery";
 import { DEFAULT_FIRST_BUILD_PAGE_COUNT, MAX_ROUTES_PER_GENERATION } from "./page-ceiling";
@@ -513,6 +516,55 @@ describe("first build: the mail link's chosen parts are the suggestions (F6)", (
     // A follow-up has no suggestions, campaign or not.
     const followUp = buildRoutePlan({ ...BASE, campaignFirstBuild: true, generationMode: "followUp", existingRoutePaths: ["/"] });
     expect(followUp.suggestedPagesSource).toBeUndefined();
+  });
+});
+
+// L4 PR D, prov 2: the sketch build sends the confirmed order, the plan's
+// `routeLine` and `pageCount`, and its `pageTopics`. The route plan must keep
+// exactly the sketch's kept routes and save the rest as suggestions, whatever
+// the brief or the order's own words plan.
+describe("first build: the locked sketch's pages (L4 PR D)", () => {
+  const plan = planSketchBuild(acceptanceFrozen(), { dossierFor: sketchDossierResolver(getAllDossiers()) })!;
+  const kept = plan.keptRoutes.map(({ path }) => path);
+  const sketchParams = (order: string, brief: Record<string, unknown> | null) => {
+    const message = [order, plan.routeLine].join("\n\n");
+    return {
+      ...BASE, prompt: message, originalCustomerPrompt: message, brief: brief && lockBriefPagesToSketch(brief, plan),
+      pageCountHint: plan.choices.pageCount, pageTopics: plan.pageTopics,
+    };
+  };
+
+  it.each([
+    ["without a brief", ORDER, null],
+    ["with a brief that plans other pages", ORDER, BRIEF_WITH_TOPICS],
+    ["when the order names other pages", `${ORDER} Vi vill ha en sida för priser och en sida för kontakt.`, BRIEF],
+  ])("keeps exactly the kept routes %s, in both page readings", (_label, order, brief) => {
+    expect(kept).toEqual(["/", "/meny", "/kontakt"]);
+    for (const mode of ["keyword", "interpretation"] as const) {
+      const routePlan = planRoutesWithShadow(sketchParams(order, brief), { mode: () => mode }).plan;
+      expect(paths(routePlan), mode).toEqual(kept);
+      expect(routePlan.suggestedPages, mode).toEqual(plan.pageTopics);
+      expect(routePlan.suggestedPagesSource, mode).toBe("customer-parts");
+    }
+  });
+
+  it("needs the brief locked to the sketch: an unlocked brief's pages win the page count", () => {
+    const unlocked = buildRoutePlan({ ...sketchParams(ORDER, null), brief: BRIEF_WITH_TOPICS });
+    expect(paths(unlocked)).not.toEqual(kept);
+    expect(lockBriefPagesToSketch(BRIEF_WITH_TOPICS, plan).pages).toEqual([
+      BRIEF.pages[0],
+      { name: "Meny", path: "/meny", sections: [] },
+      { name: "Kontakt", path: "/kontakt", sections: [] },
+    ]);
+  });
+
+  it("names the page over the limit as a section on / with its anchor, never as a link", () => {
+    const routePlan = buildRoutePlan(sketchParams(ORDER, null));
+    const block = renderRoutePlanBlock({
+      routePlan, buildSpec: null, isFollowUp: false, chatId: null, userPrompt: ORDER, resolvedScaffold: null,
+    }).join("\n");
+    expect(block).toContain('id="om-oss"');
+    expect(block).toContain("Never link to `/om-oss`");
   });
 });
 
