@@ -5,7 +5,11 @@ const getUserByEmail = vi.hoisted(() => vi.fn());
 const createVerificationToken = vi.hoisted(() => vi.fn());
 const sendVerificationEmail = vi.hoisted(() => vi.fn());
 
-vi.mock("@/lib/db/services/users", () => ({ getUserByEmail, createVerificationToken }));
+vi.mock("@/lib/db/services/users", () => ({
+  VERIFICATION_TOKEN_EXPIRY_HOURS: 24,
+  getUserByEmail,
+  createVerificationToken,
+}));
 vi.mock("@/lib/email/send", () => ({ sendVerificationEmail }));
 vi.mock("@/lib/rate-limit", () => ({
   withRateLimit: (_req: Request, _bucket: string, handler: () => Promise<Response>) => handler(),

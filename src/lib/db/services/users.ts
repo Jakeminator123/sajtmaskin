@@ -209,7 +209,8 @@ export function isAdminEmail(email: string): boolean {
 
 // --- Email verification ---
 
-const VERIFICATION_TOKEN_EXPIRY_HOURS = 24;
+/** Verifieringslänkens livslängd. Mejlet läser samma värde. */
+export const VERIFICATION_TOKEN_EXPIRY_HOURS = 24;
 
 function hashVerificationToken(token: string): string {
   return createHash("sha256").update(token).digest("hex");

@@ -9,6 +9,7 @@ const sendVerificationEmail = vi.hoisted(() => vi.fn());
 vi.mock("@/lib/auth/auth", () => ({ registerUser }));
 
 vi.mock("@/lib/db/services/users", () => ({
+  VERIFICATION_TOKEN_EXPIRY_HOURS: 24,
   isAdminEmail,
   createVerificationToken,
 }));
@@ -115,7 +116,7 @@ describe("POST /api/auth/register", () => {
     expect(sendVerificationEmail).toHaveBeenCalledWith(
       "customer@example.test",
       "verification-token",
-      expect.objectContaining({ returnTo: null }),
+      expect.objectContaining({ returnTo: null, validHours: 24 }),
     );
   });
 
