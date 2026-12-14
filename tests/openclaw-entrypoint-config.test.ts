@@ -279,16 +279,21 @@ describe.skipIf(!shell)("docker-entrypoint.sh config generation", { timeout: 30_
       "low",
       "high",
     ]);
-    expect(config.tools).toEqual({
+    const chatTools = {
       profile: "minimal",
       allow: ["session_status"],
       deny: ["gateway", "presence"],
+    };
+    expect(config.tools).toEqual({
+      ...chatTools,
+      codeMode: { enabled: "auto", executor: "quickjs" },
     });
     expect(config.agents.defaults.skipBootstrap).toBe(true);
     expect(config.agents.defaults.skills).toEqual([]);
     for (const [id, agent] of Object.entries(config.agents.entries)) {
       expect(agent.skills).toEqual(id === "alina-init" ? ["guida-sajtbygge"] : []);
-      expect(agent.tools).toEqual(config.tools);
+      // No agent-level Code Mode object: every agent inherits the global one.
+      expect(agent.tools).toEqual(chatTools);
     }
     const alina = config.agents.entries["alina-init"];
     expect(alina.workspace).not.toBe(config.agents.entries.sajtagenten.workspace);
@@ -605,5 +610,48 @@ describe("generate-config.mjs memory footprint (2 GiB Render gateway)", () => {
     for (const id of ["openai", "anthropic", "device-pair", "memory-core"]) {
       expect(entries[id]?.enabled).not.toBe(false);
     }
+  });
+});
+
+// Customer text reaches the agents. `node:vm` is documented by OpenClaw as
+// trusted host execution, and the pre-compaction flush writes notes into a
+// workspace that every account shares.
+describe("generate-config.mjs isolation between customers", () => {
+  function generate() {
+    const dir = mkdtempSync(path.join(tmpdir(), "openclaw-isolation-"));
+    sandboxes.push(dir);
+    const configFile = path.join(dir, "openclaw.json");
+    const stdout = execFileSync(process.execPath, [CONFIG_GENERATOR, configFile, dir], {
+      env: { NODE_ENV: "test", OPENCLAW_GATEWAY_TOKEN: "test-token" },
+      stdio: "pipe",
+      encoding: "utf8",
+    });
+    const config = JSON.parse(readFileSync(configFile, "utf8")) as {
+      tools: { codeMode?: { enabled?: unknown; executor?: unknown } };
+      agents: {
+        defaults: { compaction?: { memoryFlush?: { enabled?: unknown } } };
+        entries: Record<string, { tools: { codeMode?: unknown } }>;
+      };
+      plugins?: { entries?: Record<string, { enabled?: boolean }> };
+    };
+    return { config, stdout };
+  }
+
+  it("runs Code Mode cells in the QuickJS guest and keeps per-model activation", () => {
+    const { config, stdout } = generate();
+    // Without `enabled` an authored Code Mode object turns Code Mode off.
+    expect(config.tools.codeMode).toEqual({ enabled: "auto", executor: "quickjs" });
+    for (const agent of Object.values(config.agents.entries)) {
+      expect(agent.tools.codeMode).toBeUndefined();
+    }
+    // A disabled or denied plugin would make every Code Mode run fail.
+    expect(config.plugins?.entries?.["code-mode-quickjs"]?.enabled).not.toBe(false);
+    expect(stdout).toContain("codeMode=auto/quickjs");
+  });
+
+  it("turns off the pre-compaction memory flush", () => {
+    const { config, stdout } = generate();
+    expect(config.agents.defaults.compaction).toEqual({ memoryFlush: { enabled: false } });
+    expect(stdout).toContain("memoryFlush=off");
   });
 });
