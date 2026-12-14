@@ -6,7 +6,7 @@
  */
 import { describe, expect, it } from "vitest";
 import type { QualityGateCheckResult } from "../preview-quality-gate";
-import { qualityGateStopVerdict, type QualityGateEvidence } from "./quality-gate-outcome";
+import { qualityGateStopCause, qualityGateStopVerdict, type QualityGateEvidence } from "./quality-gate-outcome";
 
 const evidence = (checks: QualityGateCheckResult[]): QualityGateEvidence => ({
   passed: false,
@@ -63,5 +63,29 @@ describe("qualityGateStopVerdict (D04, SM-224)", () => {
   it("en blockerad promotion är rejected; andra utfall ger inget utslag", () => {
     expect(qualityGateStopVerdict({ kind: "promotion_blocked", evidence: evidence([typecheck]) })).toBe("rejected");
     expect(qualityGateStopVerdict({ kind: "time_budget_exceeded" })).toBeUndefined();
+  });
+});
+
+// F2 på #2254: kundens kod kan framkalla vårt installfel (livscykelskript,
+// `.npmrc`), så ett sådant `our_fault` namnges och räknas i taket på tio.
+describe("qualityGateStopCause (F2 på #2254)", () => {
+  const cause = (...checks: QualityGateCheckResult[]) =>
+    qualityGateStopCause({ kind: "failed", evidence: evidence(checks), hostAdvisories: [] });
+  const tooling: QualityGateCheckResult = { check: "build", passed: false, repairable: false, exitCode: 1, output: "ENOSPC" };
+
+  it.each(["timeout", "network", "out_of_memory", "killed_by_signal:SIGKILL", "no_output"])(
+    "vårt installfel (%s) namnges som install_tooling",
+    (reason) => {
+      expect(cause(install(reason))).toBe("install_tooling");
+      expect(cause(tooling, install(reason))).toBe("install_tooling");
+    },
+  );
+
+  it("övriga `our_fault`, rejected och andra utfall namnges inte", () => {
+    expect(cause(tooling)).toBeUndefined();
+    expect(cause(install("missing_package"))).toBeUndefined();
+    expect(cause(install("timeout"), typecheck)).toBeUndefined();
+    expect(qualityGateStopCause({ kind: "promotion_blocked", evidence: evidence([typecheck]) })).toBeUndefined();
+    expect(qualityGateStopCause({ kind: "time_budget_exceeded" })).toBeUndefined();
   });
 });

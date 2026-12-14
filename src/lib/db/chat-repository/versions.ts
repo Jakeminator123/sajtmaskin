@@ -128,8 +128,9 @@ async function insertDraftVersionRow(
     /** Fast Edit Lane provenance ("quick_edit") or null for normal versions. */
     editKind?: string | null;
     /**
-     * The files are the customer's own (a ZIP or GitHub import). Such a
-     * version, like a quick edit, gets its own record of a customer save.
+     * The files are the customer's own (a ZIP or GitHub import, or the
+     * customer's quick edit). Such a version gets its own record of a
+     * customer save.
      */
     customerFiles?: boolean;
     /**
@@ -191,12 +192,13 @@ async function insertDraftVersionRow(
             ) ON CONFLICT (chat_id, version_number) DO NOTHING RETURNING id`,
     );
     if (inserted.rows.length > 0) {
-      // G6 (the rests after #2249): a quick edit takes the customer's text and
-      // files (`replace_content`), and a ZIP or GitHub import is the customer's
-      // code, so either version gets its own record in this transaction, not
-      // only what it carries. A template or campaign import is our own code
-      // and gets none.
-      if (params.editKind === "quick_edit" || params.customerFiles === true) {
+      // G6 (the rests after #2249): the customer's quick edit takes the
+      // customer's text and files (`replace_content`), and a ZIP or GitHub
+      // import is the customer's code, so either version gets its own record
+      // in this transaction, not only what it carries. A template or campaign
+      // import is our own code and gets none, nor does a quick edit we make
+      // (the site-effects toggle, F5 on #2254).
+      if (params.customerFiles === true) {
         await recordCustomerFilesEdit(executor, id, new Date());
       }
       // SM-201, the rests (b) and (c) on #2244: a customer's save on a base
@@ -228,6 +230,11 @@ export async function addAssistantMessageAndCreateDraftVersion(
     parentVersionId?: string | null;
     /** Fast Edit Lane provenance ("quick_edit") or null for normal versions. */
     editKind?: string | null;
+    /**
+     * The customer's own edit (the quick-edit route, never the site-effects
+     * toggle): the version gets its own record of a customer save (G6).
+     */
+    customerFiles?: boolean;
     /** Actual resolved file source, separate from the F3 anchor and minor-version group. */
     sourceVersionId?: string | null;
     sourceFilesRevision?: string | null;
@@ -331,6 +338,7 @@ export async function addAssistantMessageAndCreateDraftVersion(
       parentVersionId,
       sourceVersionId: sourceId,
       editKind,
+      customerFiles: options.customerFiles === true,
       selectedDossierEnvKeys,
     });
     const serverParts: Record<string, unknown>[] = [];

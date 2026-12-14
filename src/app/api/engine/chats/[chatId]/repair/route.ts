@@ -14,6 +14,7 @@ import {
   restoreQualityGateOpenRepair,
   settleFailedOrder,
   settleRepairInterruptedByOurFault,
+  type QualityGateStopCause,
   type QualityGateStopVerdict,
 } from "@/lib/db/services/generation-billing";
 import type { QualityGateOpenRepair } from "@/lib/db/services/quality-gate-order";
@@ -220,8 +221,9 @@ async function handlePOST(req: Request, ctx: { params: Promise<{ chatId: string 
   // (no context), or it ended in our own failure. A paid booking goes back
   // only when the credit gate refused it or the run ended in our own failure
   // (the fixer's provider, a gate that refused only on our install tooling,
-  // an unreachable verify lane or a crash: P2 on the final review of #2246);
-  // otherwise it is charged like any ordinary repair.
+  // an unreachable verify lane or a crash before any verdict and before a
+  // saved repair: P2 on the final review of #2246, F1 on #2254); otherwise it
+  // is charged like any ordinary repair.
   let bookedRepair: RepairBooking | null = null;
   let repairCapNotice: string | null = null;
   const repairResult = (body: Record<string, unknown>) =>
@@ -245,8 +247,9 @@ async function handlePOST(req: Request, ctx: { params: Promise<{ chatId: string 
   //
   // N1 on #2230: the route runs on the caller's own request and context, so
   // it never gives `our_fault`. The caller can bring about an empty context or
-  // a long run (a large context makes every fixer pass slower); a crash is
-  // ours since P2 on the final review of #2246 (the catch below, no verdict).
+  // a long run (a large context makes every fixer pass slower); a crash before
+  // any verdict and before a saved repair is ours since P2 on the final review
+  // of #2246 (the catch below, F1 on #2254).
   // The route gives `rejected` only when its own checks
   // refused the code in this run (the post-repair gate failed a check, a
   // protected file is missing, or the server's syntax check found errors);
@@ -289,8 +292,10 @@ async function handlePOST(req: Request, ctx: { params: Promise<{ chatId: string 
   // deploy repair. On a waived version the stop reads the request's key in the
   // paid bookings (`writeQualityGateRepairStop`), which the release removes,
   // so a release first would leave no `our_fault` stop.
+  // F2 on #2254: `cause` names an install that failed on our tooling, which
+  // the customer's code can bring about, so the stop counts in the cap of ten.
   let ourFaultSettled = false;
-  const settleOurFaultRun = async (versionId: string, source: string) => {
+  const settleOurFaultRun = async (versionId: string, source: string, cause?: QualityGateStopCause) => {
     if (ourFaultSettled) return;
     ourFaultSettled = true;
     if (resolvedChatId && paidRepairClaimKey && dbConfigured) {
@@ -299,6 +304,7 @@ async function handlePOST(req: Request, ctx: { params: Promise<{ chatId: string 
         versionId,
         repairRequest: { claimKey: paidRepairClaimKey, ordinaryPaid: true },
         source,
+        ...(cause && { cause }),
       });
     }
     await releaseBookedRepair({ includePaid: true });
@@ -834,7 +840,7 @@ async function handlePOST(req: Request, ctx: { params: Promise<{ chatId: string 
         // verdict (the gate could not run, or it passed and the save failed).
         // M1 on #2246: a gate that refused only on our install tooling is ours.
         if (failedNoContext && ourToolingRefusal()) {
-          await settleOurFaultRun(currentVersionId, "repair_route_our_tooling");
+          await settleOurFaultRun(currentVersionId, "repair_route_our_tooling", "install_tooling");
         } else if (failedNoContext) {
           await settleFailedVersion(currentVersionId, routeVerdict());
         }
@@ -951,8 +957,8 @@ async function handlePOST(req: Request, ctx: { params: Promise<{ chatId: string 
     const providerFault = loopResult.fixerProviderFault === true && !loopResult.promoted;
     const ourFault = providerFault || (!loopResult.promoted && ourToolingRefusal(syntaxRefused));
     if (ourFault) {
-      await settleOurFaultRun(currentVersionId,
-        providerFault ? "repair_route_provider_fault" : "repair_route_our_tooling");
+      if (providerFault) await settleOurFaultRun(currentVersionId, "repair_route_provider_fault");
+      else await settleOurFaultRun(currentVersionId, "repair_route_our_tooling", "install_tooling");
     }
 
     if (!loopResult.promoted && dbConfigured && !staleBaseNoOp) {
@@ -1043,16 +1049,23 @@ async function handlePOST(req: Request, ctx: { params: Promise<{ chatId: string 
   } catch (err) {
     console.error("[repair] Error:", err);
     // P2 on the final review of #2246 (G1): a throw that reaches here is our
-    // own failure, never the caller's: our code threw, or the verify lane was
-    // unreachable or ran past its deadline (`QualityGateUnavailableError`,
-    // below). It is settled like the fixer's provider fault: a paid request is
-    // stopped as `our_fault`, the booking goes back (also a paid one), and the
-    // version gets no verdict. What the route refuses as the caller's (an
-    // invalid body, no account, a refused preflight) answers before any
-    // booking and never throws, so nothing of it is settled here.
-    if (internalVersionId) {
+    // own failure: our code threw, or the verify lane was unreachable or ran
+    // past its deadline (`QualityGateUnavailableError`, below). It is settled
+    // like the fixer's provider fault: a paid request is stopped as
+    // `our_fault`, the booking goes back (also a paid one), and the version
+    // gets no verdict. What the route refuses as the caller's (an invalid body,
+    // no account, a refused preflight) answers before any booking and never
+    // throws, so nothing of it is settled here.
+    // F1 on the review of #2254 (N1): only when no check of this run had
+    // refused the code and no repair was saved. A verdict the route already
+    // has stays (`rejected`, counted as before), and a saved repair is charged
+    // as before; then only a free booking goes back.
+    const caughtVerdict = routeVerdict();
+    if (internalVersionId && caughtVerdict === null && !repairSaved) {
       await settleOurFaultRun(internalVersionId,
         err instanceof QualityGateUnavailableError ? "repair_route_gate_unavailable" : "repair_route_crash");
+    } else {
+      await releaseBookedRepair();
     }
     // #260 Codex P2 (no fail of B from a stale repair): a crash must NOT finalize
     // the user's newer edit B as failed from the abandoned stale repair(A).
@@ -1076,7 +1089,13 @@ async function handlePOST(req: Request, ctx: { params: Promise<{ chatId: string 
     // readiness watchdog still backstops a chronically unverifiable version)
     // and surface a retryable 503 instead of a hard 500.
     if (err instanceof QualityGateUnavailableError) {
-      if (dbConfigured && internalVersionId && !staleBaseNoOp) {
+      if (dbConfigured && internalVersionId && !staleBaseNoOp && caughtVerdict) {
+        // F1 on the review of #2254: a check of this run had already refused
+        // the code before the lane was lost, so the version is failed with
+        // that verdict, not reset to `pending`.
+        await failAfterRepair(internalVersionId, "Repair could not re-verify the code; an earlier check refused it.",
+          caughtVerdict);
+      } else if (dbConfigured && internalVersionId && !staleBaseNoOp) {
         await resetVersionVerificationToPending(internalVersionId, undefined, leaseRunId).catch(
           (resetErr) => {
             console.warn(
@@ -1097,10 +1116,10 @@ async function handlePOST(req: Request, ctx: { params: Promise<{ chatId: string 
       );
     }
     if (dbConfigured && internalVersionId && !staleBaseNoOp) {
-      // P2 on the final review of #2246: the crash is ours (settled above), so
-      // no verdict, also when the route's gate had refused the code earlier in
-      // this run (G2: our failure never counts toward the customer's block).
-      await failAfterRepair(internalVersionId, "Repair crashed unexpectedly.", null);
+      // F07 (N1 on #2230), F1 on the review of #2254: `rejected` when the
+      // route's checks had already refused the code in this run, else no
+      // verdict (a crash with no verdict is ours, settled above).
+      await failAfterRepair(internalVersionId, "Repair crashed unexpectedly.", caughtVerdict);
     }
     return NextResponse.json({ error: "Repair failed" }, { status: 500 });
   } finally {

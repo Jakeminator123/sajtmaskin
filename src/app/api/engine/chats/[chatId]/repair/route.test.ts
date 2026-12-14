@@ -2563,8 +2563,9 @@ describe("POST repair — F07 verdicts come from the route's own checks", () => 
       check: "install", passed: false, repairable: true, exitCode: 1,
       output: `npm install --no-audit --include=dev failed with exit code 1 (${reason})`,
     }] });
+    // F2 on #2254: named as an install on our tooling, so the stop counts in the cap of ten.
     const ourTooling = { chatId: "chat-1", versionId: "ver-1", repairRequest: PAID_REQUEST,
-      source: "repair_route_our_tooling" };
+      source: "repair_route_our_tooling", cause: "install_tooling" };
     const fixerRan = async (opts: LoopOptions) => {
       await opts.onAttemptPromotion(CANDIDATE, "deterministic");
       await opts.onAttemptPromotion(CANDIDATE, "llm");
@@ -2727,14 +2728,26 @@ describe("POST repair — F07 verdicts come from the route's own checks", () => 
     expect(settleFailedOrder).toHaveBeenCalledExactlyOnceWith(rejected);
   });
 
-  // P2 on the final review of #2246 (G1, G2): a crash is our failure, also
-  // after the gate refused the code earlier in the run. The paid request is
-  // stopped as our fault (it costs 0) and the version gets no verdict.
-  it.each([
-    ["the gate refused the code", GATE_REFUSES],
-    ["the gate could not run", GATE_COULD_NOT_RUN],
-  ])("a crash after %s: our fault, no verdict", async (_label, gate) => {
-    shouldPromoteAfterRepair.mockResolvedValue(gate);
+  // F1 on the review of #2254 (N1): a verdict the route already has stays.
+  it("a crash after the gate refused the code: rejected, never our fault", async () => {
+    runRepairLoop.mockImplementation(async (opts: LoopOptions) => {
+      await opts.onAttemptPromotion(CANDIDATE, "deterministic");
+      throw new Error("boom after the gate");
+    });
+
+    const res = await post(GATE_CONTEXT);
+
+    expect(res.status).toBe(500);
+    expect(failVersionVerification).toHaveBeenCalledWith("ver-1", "Repair crashed unexpectedly.", "run-1");
+    expect(settleFailedOrder).toHaveBeenCalledExactlyOnceWith(rejected);
+    expect(settleRepairInterruptedByOurFault).not.toHaveBeenCalled();
+  });
+
+  // P2 on the final review of #2246 (G1): a crash before any verdict and
+  // before a saved repair is our failure. The paid request is stopped as our
+  // fault (it costs 0) and the version gets no verdict.
+  it("a crash after the gate could not run: our fault, no verdict", async () => {
+    shouldPromoteAfterRepair.mockResolvedValue(GATE_COULD_NOT_RUN);
     runRepairLoop.mockImplementation(async (opts: LoopOptions) => {
       await opts.onAttemptPromotion(CANDIDATE, "deterministic");
       throw new Error("boom after the gate");
@@ -2747,6 +2760,45 @@ describe("POST repair — F07 verdicts come from the route's own checks", () => 
     expect(settleRepairInterruptedByOurFault).toHaveBeenCalledExactlyOnceWith({ chatId: "chat-1", versionId: "ver-1",
       repairRequest: PAID_REQUEST, source: "repair_route_crash" });
     expect(settleFailedOrder).not.toHaveBeenCalled();
+  });
+
+  // F1 on the review of #2254: once a repair is saved, a later throw is no
+  // exception from the charge; the saved repair is charged as before.
+  it("a crash after a saved repair: no our-fault stop, no verdict", async () => {
+    shouldPromoteAfterRepair.mockResolvedValue({ promote: true, results: [] });
+    saveRepairedFiles.mockResolvedValueOnce({ status: "saved", version: { id: "ver-1" } });
+    runRepairLoop.mockImplementation(async (opts: LoopOptions) => {
+      await opts.onAttemptPromotion(CANDIDATE, "deterministic");
+      throw new Error("boom after the save");
+    });
+
+    const res = await post(GATE_CONTEXT);
+
+    expect(res.status).toBe(500);
+    expect(saveRepairedFiles).toHaveBeenCalledTimes(1);
+    expect(settleRepairInterruptedByOurFault).not.toHaveBeenCalled();
+    expect(settleFailedOrder).not.toHaveBeenCalled();
+  });
+
+  // F1 on the review of #2254: the lane was lost after a check of this run
+  // had refused the code, so the version is failed with that verdict (counted
+  // as before) instead of going back to `pending`.
+  it("an unreachable verify lane after the gate refused the code: rejected, the version is failed", async () => {
+    shouldPromoteAfterRepair.mockResolvedValueOnce(GATE_REFUSES)
+      .mockRejectedValue(new QualityGateUnavailableError("fetch failed", true));
+    runRepairLoop.mockImplementation(async (opts: LoopOptions) => {
+      await opts.onAttemptPromotion(CANDIDATE, "deterministic");
+      await opts.onAttemptPromotion(CANDIDATE, "llm");
+      return loopResult();
+    });
+
+    const res = await post(GATE_CONTEXT);
+
+    expect(res.status).toBe(503);
+    expect(failVersionVerification).toHaveBeenCalledWith("ver-1", expect.stringContaining("could not re-verify"), "run-1");
+    expect(settleFailedOrder).toHaveBeenCalledExactlyOnceWith(rejected);
+    expect(resetVersionVerificationToPending).not.toHaveBeenCalled();
+    expect(settleRepairInterruptedByOurFault).not.toHaveBeenCalled();
   });
 
   it("an unreachable verify lane on an ordinary paid repair: our fault, the row goes back to pending", async () => {

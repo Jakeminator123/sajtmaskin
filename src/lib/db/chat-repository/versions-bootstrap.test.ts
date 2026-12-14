@@ -477,10 +477,7 @@ describe("atomic trusted new finalize bootstrap", () => {
 
   it.each([undefined, "quick_edit"])("does not bootstrap a generic/manual writer (%s)", async (editKind) => {
     await addAssistantMessageAndCreateDraftVersion("chat", "manual", "[]", { editKind });
-    // A quick edit writes the version's own customer-files-edit record (G6).
-    expect(state.order).toEqual(editKind === "quick_edit"
-      ? ["message", "version", "own_record", "commit"]
-      : ["message", "version", "commit"]);
+    expect(state.order).toEqual(["message", "version", "commit"]);
     expect(state.receipts).toEqual([]); expect(eligible).not.toHaveBeenCalled();
   });
 
@@ -552,7 +549,8 @@ describe("atomic trusted new finalize bootstrap", () => {
       const root = await addAssistantMessageAndCreateDraftVersion("chat", "initial", "[]");
       state.order = [];
       const quick = await addAssistantMessageAndCreateDraftVersion("chat", "quick", "[]", {
-        editKind: "quick_edit", sourceVersionId: root.version.id, sourceFilesRevision: root.version.files_revision,
+        editKind: "quick_edit", customerFiles: true, sourceVersionId: root.version.id,
+        sourceFilesRevision: root.version.files_revision,
       });
       expect(state.order).toEqual(["message", "version", "own_record", "carry", "commit"]);
       expect(state.ownRecords).toEqual([expect.arrayContaining([record(quick.version.id), quick.version.id])]);
@@ -560,6 +558,20 @@ describe("atomic trusted new finalize bootstrap", () => {
       await addAssistantMessageAndCreateDraftVersion("chat", "restore", "[]", { editKind: "restore", sourceVersionId: root.version.id });
       await addAssistantMessageAndCreateDraftVersion("chat", "follow-up", "[]", { sourceVersionId: root.version.id });
       expect(state.ownRecords).toHaveLength(1);
+    });
+
+    // F5 on #2254: the site-effects toggle saves through the quick-edit lane,
+    // but it is our change, so it writes no record and a free system autofix
+    // on a follow-up still runs.
+    it("the site-effects toggle (a quick edit without the customer's flag) writes no record", async () => {
+      const root = await addAssistantMessageAndCreateDraftVersion("chat", "initial", "[]");
+      const toggle = await addAssistantMessageAndCreateDraftVersion("chat", "effects", "[]", {
+        editKind: "quick_edit", sourceVersionId: root.version.id, sourceFilesRevision: root.version.files_revision,
+      });
+      expect(state.ownRecords).toEqual([]);
+      const onToggle = await addAssistantMessageAndCreateDraftVersion("chat", "follow-up", JSON.stringify([broken]),
+        { sourceVersionId: toggle.version.id });
+      expect(systemAutofixFor(onToggle.version)).not.toBeNull();
     });
 
     it("a follow-up on the customer's import is never a verified system autofix; one on a template import still is", async () => {
@@ -579,9 +591,10 @@ describe("atomic trusted new finalize bootstrap", () => {
       const root = await addAssistantMessageAndCreateDraftVersion("chat", "initial", JSON.stringify([broken]));
       expect(systemAutofixFor(root.version)).not.toBeNull();
       const quick = await addAssistantMessageAndCreateDraftVersion("chat", "quick", "[]", {
-        editKind: "quick_edit", sourceVersionId: root.version.id, sourceFilesRevision: root.version.files_revision,
+        editKind: "quick_edit", customerFiles: true, sourceVersionId: root.version.id,
+        sourceFilesRevision: root.version.files_revision,
       });
-      const onQuick = await addAssistantMessageAndCreateDraftVersion("chat", "follow-up", JSON.stringify([broken]),
+      const onQuick =await addAssistantMessageAndCreateDraftVersion("chat", "follow-up", JSON.stringify([broken]),
         { sourceVersionId: quick.version.id });
       expect(systemAutofixFor(onQuick.version)).toBeNull();
 

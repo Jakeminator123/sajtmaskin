@@ -197,13 +197,15 @@ describe.skipIf(!target.url)("kundens filsparning mot riktig Postgres", () => {
     expect(await systemAutofixFor(onTemplate.version)).not.toBeNull();
   }, 60_000);
 
-  // G6: en snabbändring tar kundens text och filer, så den får en egen rad, och
+  // G6: kundens snabbändring (snabbändringsrutten sätter `customerFiles`, F5 på
+  // #2254) tar kundens text och filer, så den får en egen rad, och
   // ett följdbygge på den eller på en återställning av den nekas autofix.
   it("snabbändringen får en egen rad; följdbygget på den och på en återställning av den nekas autofix", async () => {
     const base = await versions.addAssistantMessageAndCreateDraftVersion(chatId, "bas", files("vår generering"));
     expect(await receipts(base.version.id)).toEqual([]);
     const quick = await versions.addAssistantMessageAndCreateDraftVersion(chatId, "snabbändring", files("kundens text"), {
       editKind: "quick_edit",
+      customerFiles: true,
       sourceVersionId: base.version.id,
       sourceFilesRevision: base.version.files_revision,
     });

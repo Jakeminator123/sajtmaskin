@@ -3,7 +3,7 @@
  * response exists. The HTTP route and the postcheck chain are two projections
  * of it (`qualityGateHttpResponse` and `verificationOutcomeFromQualityGate`).
  */
-import type { QualityGateStopVerdict } from "@/lib/db/services/generation-billing";
+import type { QualityGateStopCause, QualityGateStopVerdict } from "@/lib/db/services/generation-billing";
 import { toolingInstallFailureKind } from "../gate-code-refusal";
 import type { VisualQAResult } from "../visual-qa";
 import type { QualityGateCheckResult } from "../preview-quality-gate";
@@ -80,6 +80,20 @@ export function qualityGateStopVerdict(outcome: QualityGateOutcome): QualityGate
     failing.every((check) => check.repairable === false || toolingInstallFailureKind(check) !== null)
     ? "our_fault"
     : "rejected";
+}
+
+/**
+ * F2 on #2254: an `our_fault` verdict that the customer's code can bring
+ * about, because one of its failing checks is an install on our tooling (a
+ * lifecycle script or an `.npmrc` can produce npm's text for every one of the
+ * five kinds). The stop then counts in the cap of ten
+ * (`QualityGateStopCause`); undefined for every other outcome.
+ */
+export function qualityGateStopCause(outcome: QualityGateOutcome): QualityGateStopCause | undefined {
+  if (qualityGateStopVerdict(outcome) !== "our_fault" || outcome.kind !== "failed") return undefined;
+  return outcome.evidence.checks.some((check) => !check.passed && toolingInstallFailureKind(check) !== null)
+    ? "install_tooling"
+    : undefined;
 }
 
 function stopped(reason: string, retryable: boolean, vmGatePassed = false): VersionVerificationOutcome {

@@ -31,9 +31,25 @@ vi.mock("./kostnadsfri-campaign", () => ({
 /** The cap on orders without a version (F07 step 5) has its own tests; here only its place in the admin's transaction. */
 const unbilledReopen = vi.hoisted(() =>
   vi.fn(async (_input: unknown, _now?: Date, _executor?: unknown) => ({ released: 0 })));
+/**
+ * F2 on #2254: the rows of the cap of ten in `prompt_handoffs`, written here
+ * by the cap's own writer's rule (one row per account and run key) and read by
+ * the cap's real reader through the fake below.
+ */
+const handoffs = vi.hoisted(() => [] as Array<Record<string, unknown>>);
+const unbilledRecord = vi.hoisted(() => vi.fn(async (input: {
+  userId: string; chatId: string; runKey: string; reason: string; kind?: string;
+}) => {
+  if (handoffs.some((row) => row.user_id === input.userId && row.run_key === input.runKey)) return false;
+  handoffs.push({ user_id: input.userId, run_key: input.runKey, reason: input.reason, kind: input.kind,
+    source: input.kind === "repeated" ? "f07-repeated-order" : input.kind === "journal" ? "f07-unbilled-journal" : "f07-unbilled-order",
+    created_at: new Date() });
+  return true;
+}));
 vi.mock("./unbilled-order-block", async (importOriginal) => ({
   ...await importOriginal<typeof import("./unbilled-order-block")>(),
   reopenUnbilledOrderBuildBlock: unbilledReopen,
+  recordUnbilledOrder: unbilledRecord,
 }));
 
 const dialect = new PgDialect();
@@ -118,6 +134,12 @@ function createScope(txId: number) {
     }
     // The classic campaign's entitlement and chat; no test here grants one.
     if (table === "kostnadsfri_campaign_entitlements" || table === "engine_chats") return [];
+    // F2 on #2254: the account's rows of the two caps (never the journal), all inside the window.
+    if (table === "prompt_handoffs") {
+      return handoffs
+        .filter((row) => row.user_id === params[0] && row.source !== "f07-unbilled-journal")
+        .map((row) => project(row, projection));
+    }
     if (table === "deployments") {
       return state.deployments
         .filter((row) => row.version_id === params[0] && row.status === params[1])
@@ -317,6 +339,8 @@ fake.db = {
 const billing = await import("./generation-billing");
 const order = await import("./quality-gate-order");
 const waivedRepair = await import("@/lib/api/engine/chats/waived-version-repair");
+const { accountBuildBlockResponse, readAccountBuildBlock } = await import("@/lib/credits/quality-gate-build-block");
+const { REPEATED_ORDER_BUILD_BLOCK_CODE } = await import("./unbilled-order-block");
 
 const USER = "user_h25";
 const CHAT = "chat_h25";
@@ -413,6 +437,7 @@ function resetState() {
   state.chatOwner = null;
   state.locks.clear();
   state.trace = [];
+  handoffs.length = 0;
   txSeq = 0;
 }
 
@@ -1620,6 +1645,65 @@ describe("D04: en version som kvalitetsgrinden slutligt stoppar", () => {
       state.failSettlementLocks = 2;
       expect(await settleStop("v1")).toMatchObject({ status: REJECTED, creditsRefundedThisRun: EXPECTED_CHARGE });
       expect(refunds()).toHaveLength(1);
+    });
+  });
+
+  // F2 on #2254 (the coordinator's decision, the owner is asked afterwards):
+  // an `our_fault` stop on our install tooling, which the customer's code can
+  // bring about, still costs 0 but counts in the cap of ten (G4); every other
+  // `our_fault` counts in no cap.
+  describe("F2 på #2254: vårt installfel räknas i taket på tio", () => {
+    const stopOnOurTooling = (versionId: string, cause: "install_tooling" | null = "install_tooling",
+      verdict: "rejected" | "our_fault" = "our_fault") => {
+      if (!state.billings.has(versionId)) seedOrder(versionId);
+      gateRow(versionId, "failed");
+      return billing.settleGenerationBilling({ chatId: CHAT, versionId, userId: USER, isTest: false,
+        qualityGateVerdict: verdict, ...(cause && { qualityGateStopCause: cause }) });
+    };
+
+    it("tio installfel samma dygn: det elfte bygget nekas med takets vanliga svar, och inget av dem debiteras", async () => {
+      seedUser({ diamonds: 100, free_generation_available: false });
+      for (let i = 1; i <= 9; i++) {
+        expect(await stopOnOurTooling(`t${i}`)).toMatchObject({ status: OUR_FAULT, creditsCharged: 0 });
+      }
+      expect(await readAccountBuildBlock(USER)).toBeNull();
+
+      await stopOnOurTooling("t10");
+      const block = await readAccountBuildBlock(USER);
+      expect(block).toMatchObject({ blocked: true, kind: "repeated_orders", orders: 10 });
+      const refusal = accountBuildBlockResponse(block!);
+      expect(refusal.status).toBe(403);
+      expect(await refusal.json()).toMatchObject({ code: REPEATED_ORDER_BUILD_BLOCK_CODE, limitReached: true });
+
+      // Never charged, and the quality gate's block of three is not touched.
+      expect(user()).toMatchObject({ diamonds: 100 });
+      expect(state.transactions.filter((row) => row.type === "generation_usage")).toEqual([]);
+      expect(handoffs.map((row) => row.reason)).toEqual(Array(10).fill(billing.INSTALL_TOOLING_STOP_REASON));
+      expect(await billing.getQualityGateBuildBlock(USER)).toEqual({ blocked: false });
+    });
+
+    it("räknas en gång per stopp; övriga our_fault och ett underkännande räknas inte här", async () => {
+      seedUser({ diamonds: 100, free_generation_available: false });
+      await stopOnOurTooling("t1");
+      await stopOnOurTooling("t1");
+      await stopOnOurTooling("o1", null);
+      await stopOnOurTooling("r1", "install_tooling", "rejected");
+      expect(handoffs).toEqual([expect.objectContaining({ user_id: USER, kind: "repeated", reason: "install_tooling" })]);
+    });
+
+    it("reparationsruttens betalda begäran som grinden vägrade på vårt verktyg räknas också, en gång", async () => {
+      seedUser({ diamonds: 100 });
+      state.chatOwner = USER;
+      seedOrder("a", { free_generation_eligible: false, claim_keys: ["base", "dep", "prov"],
+        price_breakdown: { qualityGateOrder: "approved" } });
+      const interrupted = (claimKey: string, cause?: "install_tooling") => billing.settleRepairInterruptedByOurFault({
+        chatId: CHAT, versionId: "a", repairRequest: { claimKey, ordinaryPaid: true },
+        source: "repair_route_our_tooling", ...(cause && { cause }) });
+
+      expect(await interrupted("dep", "install_tooling")).toBe(true);
+      expect(await interrupted("dep", "install_tooling")).toBe(false);
+      expect(await interrupted("prov")).toBe(true);
+      expect(handoffs).toEqual([expect.objectContaining({ user_id: USER, kind: "repeated", reason: "install_tooling" })]);
     });
   });
 
