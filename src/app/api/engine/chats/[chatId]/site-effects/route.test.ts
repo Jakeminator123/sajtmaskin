@@ -428,12 +428,10 @@ describe("the switch's import graph (prov 9)", () => {
   });
 
   it("adds no model SDK and no fixer to what the quick-edit route already loads", () => {
+    // The sketch modules are already in the quick-edit graph: the version
+    // repository refreshes the sketch receipt (`versions.ts` → `sketch-parts`, #2263).
     expect(added.map((file) => path.relative(SRC, file).replace(/\\/g, "/")).sort()).toEqual([
       "app/api/engine/chats/[chatId]/site-effects/route.ts",
-      "lib/alina-library/sketch/markers.ts",
-      "lib/alina-library/sketch/model.ts",
-      "lib/alina-library/sketch/sequence.ts",
-      "lib/alina-library/sketch/tokens.ts",
       "lib/gen/site-effects/patch.server.ts",
     ]);
     expect(modelImports(switchGraph, added)).toEqual([]);

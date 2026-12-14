@@ -48,6 +48,16 @@ describe("canonical preview reconciliation", () => {
     expect(pending.tool.state).toBe("input-streaming");
   });
 
+  it("treats an empty-bus idle status like verifying: released only with a visible preview", () => {
+    const idle = { ...canonical, status: "idle" as const };
+    const parts = [pending];
+    expect(reconcileCanonicalPreviewParts(parts, { ...context, canonical: idle, previewVisible: false })).toBe(parts);
+    const released = reconcileCanonicalPreviewParts(parts, { ...context, canonical: idle, previewVisible: true });
+    expect(getActiveAgentLogLabel(released, { includePipelineProgress: false })).toBeNull();
+    expect(hasPendingVerification(released)).toBe(true);
+    expect(hasGenerationWarnings(released)).toBe(false);
+  });
+
   it("keeps the preview step while verifying when the preview is not visible", () => {
     const parts = [pending];
     expect(

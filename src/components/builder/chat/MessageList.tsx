@@ -42,6 +42,7 @@ import { Streamdown } from "streamdown";
 import { STREAMDOWN_PLAIN_COMPONENTS } from "./message-markdown";
 import { GenerationSurface } from "./GenerationSurface";
 import { SketchReceiptCard } from "./SketchReceiptCard";
+import { sketchEffectControl } from "./SketchEffectSwitch";
 import { readSketchBuildReceipt } from "@/lib/gen/verify/sketch-receipt";
 import { useFullBuildLog, useFullBuildLogGesture } from "@/lib/builder/full-build-log";
 import { isGenerationReviewPart, reconcileCanonicalPreviewParts, type CanonicalGenerationStatus, type GenerationTurnKind } from "./generation-surface-state";
@@ -99,6 +100,8 @@ interface MessageListProps {
   canonicalVersionStatus?: CanonicalGenerationStatus | null;
   /** The active version's live preview is on screen (preview lifecycle `live`). */
   previewVisible?: boolean;
+  /** The shown version is the chat's newest: only then may the receipt's effect switches edit it. */
+  activeVersionIsLatest?: boolean;
   messages?: Array<ChatMessage>;
   showStructuredParts?: boolean;
   onQuickReply?: (text: string, options?: { planMode?: boolean }) => Promise<void> | void;
@@ -161,6 +164,7 @@ const MessageListComponent = ({
   versionId = null,
   canonicalVersionStatus = null,
   previewVisible = false,
+  activeVersionIsLatest = false,
   messages: externalMessages = [],
   showStructuredParts = false,
   onQuickReply,
@@ -566,7 +570,8 @@ const MessageListComponent = ({
             isStreaming: Boolean(message.isStreaming || isStreaming),
             isCurrentTurn: !hasUserAfterCurrentMessage && !messages.slice(messageIndex + 1).some((next) => next.role === "assistant"),
             canonical: canonicalVersionStatus,
-            previewVisible,
+            // «Visar version N» counts too: the session stays pending while the check runs (fynd 9).
+            previewVisible: previewVisible || previewShowsVersion,
           });
           // Approval starts codegen, so it must fail closed on the same canonical
           // awaiting-input assessment as the inline reply UI. BuildPlanCard
@@ -851,7 +856,11 @@ const MessageListComponent = ({
                   <UserMessage content={textContent} showInternalDetails={showInternalDetails} />
                 )}
 
-                {sketchReceipt ? <SketchReceiptCard receipt={sketchReceipt} superseded={sketchReceiptSuperseded} /> : null}
+                {sketchReceipt ? <SketchReceiptCard receipt={sketchReceipt} superseded={sketchReceiptSuperseded}
+                  // PR H2: switches only on the newest build's receipt while the chat's newest version is shown.
+                  renderEffectControl={chatId && versionId && activeVersionIsLatest && messageIndex === lastGenMessageIndex
+                    ? sketchEffectControl({ chatId, versionId, receipt: sketchReceipt, disabled: isStreaming || quickReplyDisabled })
+                    : undefined} /> : null}
 
                 {showStructuredParts && message.role === "assistant" && sources.length > 0 && (
                   <Sources>
