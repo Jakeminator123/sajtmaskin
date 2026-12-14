@@ -81,6 +81,20 @@ export function sketchDossierResolver(
   };
 }
 
+/** A dossier by id, or null when the catalogue does not know it. */
+export type SketchDossierLookup = (dossierId: string) => { id: string; hard: boolean; label: string } | null;
+
+/** A lookup over the dossier catalogue by id (the confirmed functions outside the sketch). */
+export function sketchDossierLookup(
+  entries: readonly Pick<DossierEntry, "id" | "class" | "label">[],
+): SketchDossierLookup {
+  const byId = new Map(entries.map((entry) => [entry.id, entry]));
+  return (dossierId) => {
+    const entry = byId.get(dossierId);
+    return entry ? { id: entry.id, hard: entry.class === "hard", label: entry.label } : null;
+  };
+}
+
 /**
  * Capability ids the sketch's effects name without a dossier of their own
  * (`scroll-parallax`, `pointer-parallax`): the only ids outside the dossier
@@ -176,6 +190,12 @@ export type SketchPlanInput = Pick<FrozenPreparation, "id" | "revision" | "diges
 
 export type SketchPlanDeps = {
   dossierFor: SketchDossierResolver;
+  /**
+   * The catalogue by id, for the functions the customer clicked before the
+   * sketch that have no part in it. Without it the order names none of them
+   * (the order's ban on functions outside the sketch then stands as before).
+   */
+  dossierById?: SketchDossierLookup;
   /** The seeds PR E read for this confirmation (`readSourceSeeds`); null without any. */
   sourceSeeds?: string | null;
 };
@@ -396,6 +416,20 @@ export function planSketchBuild(frozen: SketchPlanInput, deps: SketchPlanDeps): 
     return [...(own?.kind === "dossier" ? [own.id] : []), ...effects];
   }));
   const dossierIds = unique([...(basisChoices.dossierIds ?? []), ...sketchDossiers]);
+  // Leverans 4: a function the customer clicked before the sketch, with no part
+  // in it (also none on a later page), is still ordered. Without a place of its
+  // own it goes on the start page. One needing the customer's own account keeps
+  // its own rules, so it is not named here.
+  const placedInSketch = new Set([
+    ...[...status.values()].flatMap((own) => ("id" in own ? [own.id] : [])),
+    ...sketch.parts.flatMap((part) => part.effects.flatMap((effect) => SKETCH_EFFECTS[effect.id].dossierId ?? [])),
+  ]);
+  const outsideSketch = unique(basisChoices.dossierIds ?? [])
+    .filter((id) => !excluded.has(id) && !placedInSketch.has(id))
+    .flatMap((id) => {
+      const dossier = deps.dossierById?.(id);
+      return dossier && !dossier.hard ? [dossier] : [];
+    });
   if (dossierIds.length > MAX_INIT_DOSSIER_IDS) {
     report.push({
       key: "functions", outcome: "rejected", ids: dossierIds.slice(MAX_INIT_DOSSIER_IDS),
@@ -469,9 +503,16 @@ export function planSketchBuild(frozen: SketchPlanInput, deps: SketchPlanDeps): 
   const orderText = [
     `LOCKED SKETCH (confirmed by the customer, basis revision ${frozen.revision})`,
     "Build exactly the pages, sections and parts below, in the order given. The sketch wins over any other page plan, "
-      + "brief or guess: add no pages, sections or functions it does not list, and leave none of its parts out.",
+      + "brief or guess: add no pages, sections or functions it does not list, "
+      + (outsideSketch.length ? "except the CONFIRMED FUNCTIONS OUTSIDE THE SKETCH below, " : "")
+      + "and leave none of its parts out.",
     "",
     sketchOrderText(directive),
+    ...(outsideSketch.length
+      ? ["", "CONFIRMED FUNCTIONS OUTSIDE THE SKETCH: the customer chose these before the sketch and they have no part in it. "
+        + "Build each one on the start page (/) as its own section after the sketch's sections, with the function's own "
+        + `component (Confirmed Functions To Mount): ${outsideSketch.map((dossier) => `${dossier.label} (${dossier.id})`).join(", ")}.`]
+      : []),
     ...(deselectedEffects.length
       ? ["", `DESELECTED BLOCKS: the customer deselected ${unique(deselectedEffects.map((item) => item.dossierId)).join(", ")}. `
         + "Do not install or import them; build the effects that name them by hand, without the block."]
@@ -573,7 +614,7 @@ export type SketchPlanCapacity = {
 export function sketchPlanCapacity(
   basis: PreparationBasisV1,
   revision: number,
-  deps: Pick<SketchPlanDeps, "dossierFor">,
+  deps: Pick<SketchPlanDeps, "dossierFor" | "dossierById">,
 ): SketchPlanCapacity | null {
   const plan = planSketchBuild({ id: "", revision, digest: "", basis }, deps);
   if (!plan) return null;

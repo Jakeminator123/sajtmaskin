@@ -11,7 +11,7 @@ import {
   evaluatePreparationCapacity,
 } from "@/lib/builder/preparation/capacity";
 import { preparationDigest } from "@/lib/builder/preparation/digest";
-import type { SketchDossierResolver } from "@/lib/builder/preparation/sketch-build-plan";
+import type { SketchDossierLookup, SketchDossierResolver } from "@/lib/builder/preparation/sketch-build-plan";
 import {
   confirmedPreparationPayloadSchema,
   preparationBasisSchema,
@@ -430,12 +430,13 @@ async function confirmationSketchPlan(basis: PreparationBasisV1, revision: numbe
  * sources: a basis without a sketch never needs it. The start and the
  * confirmation read it from here, so both plan from the same catalogue.
  */
-export async function sketchDossierCatalogue(): Promise<{ dossierFor: SketchDossierResolver }> {
-  const [{ getAllDossiers }, { sketchDossierResolver }] = await Promise.all([
+export async function sketchDossierCatalogue(): Promise<{ dossierFor: SketchDossierResolver; dossierById?: SketchDossierLookup }> {
+  const [{ getAllDossiers }, { sketchDossierResolver, sketchDossierLookup }] = await Promise.all([
     import("@/lib/gen/dossiers/registry"),
     import("@/lib/builder/preparation/sketch-build-plan"),
   ]);
-  return { dossierFor: sketchDossierResolver(getAllDossiers()) };
+  const entries = getAllDossiers();
+  return { dossierFor: sketchDossierResolver(entries), dossierById: sketchDossierLookup(entries) };
 }
 
 /**
