@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   createUnsubscribeToken,
+  kostnadsfriSuppressionKey,
   normalizeUnsubscribeEmail,
   unsubscribedAtFromExtra,
   unsubscribeUrl,
@@ -35,5 +36,13 @@ describe("kostnadsfri unsubscribe token", () => {
     );
     expect(unsubscribedAtFromExtra({ openclaw: { roleLabel: "hemligt" } })).toBeNull();
     expect(normalizeUnsubscribeEmail("  John@Sajtmaskin.SE ")).toBe("john@sajtmaskin.se");
+  });
+
+  it("gives the suppression list the token's own normalization as key, and no key for junk", () => {
+    const token = createUnsubscribeToken({ email: "  Ada@Acme.se ", slug: "acme-ab" }, ENV);
+    expect(kostnadsfriSuppressionKey("ADA@acme.SE  ")).toBe(verifyUnsubscribeToken(token, ENV)?.email);
+    for (const junk of [null, undefined, "", "   ", "ada", "@acme.se", "ada@", "ada@@acme.se", "ada @acme.se", `${"a".repeat(320)}@a.se`]) {
+      expect(kostnadsfriSuppressionKey(junk), String(junk)).toBeNull();
+    }
   });
 });

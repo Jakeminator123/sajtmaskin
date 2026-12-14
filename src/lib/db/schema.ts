@@ -772,6 +772,18 @@ export const kostnadsfriFunnelEvents = pgTable(
   }),
 );
 
+/**
+ * Spärrlista per mejladress för kostnadsfri-utskicken (2026-12-14). `email` är
+ * normaliserad (`normalizeUnsubscribeEmail`) och är nyckeln, så spärren gäller
+ * oavsett slug och också när företagsraden saknas. Första spärren gäller; en
+ * rad skrivs aldrig över. Källor: `KOSTNADSFRI_SUPPRESSION_SOURCES`.
+ */
+export const kostnadsfriMailSuppressions = pgTable("kostnadsfri_mail_suppressions", {
+  email: text("email").primaryKey(),
+  suppressed_at: timestamptz("suppressed_at").defaultNow().notNull(),
+  source: text("source").notNull(),
+});
+
 export const kostnadsfriMailFeedback = pgTable("kostnadsfri_mail_feedback", {
   message_id: text("message_id").notNull().references(() => kostnadsfriMailEvents.message_id, { onDelete: "cascade" }),
   kind: text("kind").notNull(),
