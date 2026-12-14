@@ -53,6 +53,8 @@ type StudioItem = {
   failTool?: "assess_compatibility" | "resolve_dependencies";
   /** One library call that never answers (timed out). */
   downTool?: "assess_compatibility" | "resolve_dependencies";
+  /** One library call that Studio answers with its own error that may pass (`isError`, «Internt fel.»). */
+  brokenTool?: "assess_compatibility" | "resolve_dependencies";
 };
 
 /** Library answers per item name, as Studio 4.1 gives them (`library-facts.server.ts` header). */
@@ -78,6 +80,7 @@ function libraryAnswers() {
     if (!entry || entry.down) throw new LibraryClientError("timeout", "Library call timed out");
     if (entry.missing) return toolError(`HTTP 404 från ${ref.registry}`);
     if (entry.downTool === tool) throw new LibraryClientError("timeout", "Library call timed out");
+    if (entry.brokenTool === tool) return toolError("Internt fel.");
     if (entry.failTool === tool) {
       return tool === "assess_compatibility"
         ? ok({ items: [], failures: [{ item: `${ref.registry}/${ref.name}`, error: "Posten kan inte bedömas." }], complete: false })
@@ -319,6 +322,20 @@ describe("freezing at confirmation", () => {
     expect(await resolveSketchSources(sketchWith(), signal, { env: "preview" }))
       .toEqual({ ok: false, reason: "sources_unreadable", items: ["@magicui/marquee"] });
   });
+
+  // P1 on #2261: Studio's own error that may pass («Internt fel.») is our retry, never a frozen no; the next try freezes.
+  it.each(["assess_compatibility", "resolve_dependencies"] as const)(
+    "refuses when Studio's %s fails with an error that may pass, and freezes once it answers",
+    async (tool) => {
+      studio.marquee!.brokenTool = tool;
+      expect(await resolveSketchSources(sketchWith(), signal, { env: "preview" }))
+        .toEqual({ ok: false, reason: "sources_unreadable", items: ["@magicui/marquee"] });
+      studio.marquee!.brokenTool = undefined;
+      expect((await resolved()).items[1]).toMatchObject({
+        item: "@magicui/marquee", compatibility: "candidate", use: "reference", complete: true, warnings: [],
+      });
+    },
+  );
 
   // N2 on #2256: Studio's own no is its answer, frozen with the reason; it never gives a 503 on every attempt.
   it("freezes Studio's own no on the compatibility check as unknown with the reason", async () => {

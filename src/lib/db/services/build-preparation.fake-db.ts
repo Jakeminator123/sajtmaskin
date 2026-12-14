@@ -47,8 +47,9 @@ const INSERT_WHILE_OWNED =
 const LIVE_ORDER = String.raw`\("receipt"\."source" = \$(\d+) and "receipt"\."user_id" = \$(\d+) and "receipt"\."project_id" = \$(\d+) and "receipt"\."payload"->'preparation'->>'id' = \$(\d+)(?: and "receipt"\."id" <> \$(\d+))? and coalesce\("receipt"\."payload"->>'failed', ''\) <> 'true' and \(coalesce\("receipt"\."payload"->>'stopRequested', ''\) <> 'true' or "receipt"\."payload"->>'versionId' is not null or \("receipt"\."payload"->>'pending' = 'true' and coalesce\("receipt"\."payload"->>'settled', ''\) <> 'true' and "receipt"\."created_at" > now\(\) - \$(\d+) \* interval '1 second'\)\)\)`;
 // A single-table select names the column without the alias.
 const SELECT_LIVE_ORDER = new RegExp(String.raw`^select "payload" from ${ROW} "receipt" where ${LIVE_ORDER} limit \$(\d+)$`);
-/** `movePointerUnderLock` (N4): the transaction's idle timeout, then the draft row's lock. */
+/** `movePointerUnderLock` (N4): the transaction's idle timeout and lock timeout (R1 on #2262), then the draft row's lock. */
 const SET_IDLE_TIMEOUT = "select set_config('idle_in_transaction_session_timeout', $1, true)";
+const SET_LOCK_TIMEOUT = "select set_config('lock_timeout', $1, true)";
 const SELECT_FOR_UPDATE = new RegExp(String.raw`^select "id" from ${ROW} where (.*) for update$`);
 
 export function createPreparationFakeDb() {
@@ -143,7 +144,7 @@ export function createPreparationFakeDb() {
   const proxy = drizzle(async (text: string, params: unknown[]) => {
     statements.push({ text, params });
     beforeAnswer?.(text);
-    if (text === SET_IDLE_TIMEOUT) return { rows: [] };
+    if (text === SET_IDLE_TIMEOUT || text === SET_LOCK_TIMEOUT) return { rows: [] };
     const lock = SELECT_FOR_UPDATE.exec(text);
     if (lock) {
       return { rows: [...rows.values()].filter((row) => evaluateWhere(lock[1]!, params, row)).map((row) => [row.id]) };

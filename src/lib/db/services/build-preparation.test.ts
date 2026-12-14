@@ -616,12 +616,58 @@ describe("moving the pointer away from the same revision (N4)", () => {
     expect(run.slice(begin)).toEqual([
       "begin",
       "select set_config('idle_in_transaction_session_timeout', $1, true)",
+      "select set_config('lock_timeout', $1, true)",
       expect.stringMatching(/^select "id" from "prompt_handoffs" where .* for update$/),
       expect.stringMatching(/^update "prompt_handoffs" set "payload" = jsonb_set\("prompt_handoffs"\."payload", '\{confirmed\}'.* not exists \(select 1 from "prompt_handoffs" "receipt" where /),
       "commit",
     ]);
-    expect(fake.statements.find((s) => s.text.startsWith("select set_config"))?.params).toEqual(["5000"]);
+    expect(fake.statements.filter((s) => s.text.startsWith("select set_config")).map((s) => s.params)).toEqual([["5000"], ["5000"]]);
     expect(draftRow()?.payload?.confirmed).toEqual({ revision: 1, digest: first.digest, id: again.ok && again.id, startedBy: null });
+  });
+
+  // R1 on #2262: a lock wait that runs out (55P03, wrapped by drizzle) is a «try again», never a 500 or a moved pointer.
+  it("answers busy when the draft row's lock wait runs out, rolls back, and confirms on the next try", async () => {
+    facts.read.mockResolvedValue(businessFacts("040-12 34 56", "2026-12-01T10:00:00.000Z"));
+    const first = await confirmedRevision();
+    expect(await claimPreparationStart(owner, { revision: 1, buildRequestKey: KEY_1 })).toMatchObject({ ok: true });
+    facts.read.mockResolvedValue(businessFacts("040-65 43 21", "2026-12-02T10:00:00.000Z"));
+    const pointerBefore = structuredClone(draftRow()?.payload?.confirmed);
+    fake.onStatement((text) => {
+      if (text.endsWith(" for update")) {
+        throw Object.assign(new Error("Failed query"), {
+          cause: Object.assign(new Error("canceling statement due to lock timeout"), { code: "55P03" }),
+        });
+      }
+    });
+    const from = fake.statements.length;
+
+    expect(await confirmPreparation(owner, { revision: 1, digest: first.digest })).toEqual({ ok: false, reason: "busy" });
+    const run = texts(from);
+    expect(run.slice(run.indexOf("begin"))).toEqual([
+      "begin",
+      "select set_config('idle_in_transaction_session_timeout', $1, true)",
+      "select set_config('lock_timeout', $1, true)",
+      expect.stringMatching(/ for update$/),
+      "rollback",
+    ]);
+    expect(draftRow()?.payload?.confirmed).toEqual(pointerBefore);
+
+    fake.onStatement(() => undefined);
+    const again = await confirmPreparation(owner, { revision: 1, digest: first.digest });
+    expect(again).toMatchObject({ ok: true });
+    expect(draftRow()?.payload?.confirmed).toEqual({ revision: 1, digest: first.digest, id: again.ok && again.id, startedBy: null });
+  });
+
+  it("throws any other failure under the lock as before", async () => {
+    facts.read.mockResolvedValue(businessFacts("040-12 34 56", "2026-12-01T10:00:00.000Z"));
+    const first = await confirmedRevision();
+    facts.read.mockResolvedValue(businessFacts("040-65 43 21", "2026-12-02T10:00:00.000Z"));
+    fake.onStatement((text) => {
+      if (text.endsWith(" for update")) throw Object.assign(new Error("deadlock detected"), { code: "40P01" });
+    });
+    // drizzle wraps the driver's error (`cause`), as it does the 55P03 above.
+    await expect(confirmPreparation(owner, { revision: 1, digest: first.digest }))
+      .rejects.toMatchObject({ cause: { code: "40P01" } });
   });
 
   it("keeps the pointer on an order admitted after the confirmation's first look, while it waits for the lock", async () => {
