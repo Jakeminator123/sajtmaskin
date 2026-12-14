@@ -1073,8 +1073,25 @@ export type SketchRenderTarget = {
    * it unverified, never missing, and its item is never read.
    */
   unsure?: true;
-  /** A part the visitor opens (a dialog, a lightbox): not laid out until opened, so not shown is unverified. */
+  /** A part the visitor opens (a dialog): not laid out until opened, so not shown is unverified. */
   opens?: true;
+  /**
+   * What the part must show to count as delivered, from the clicked function
+   * it builds (`SKETCH_PART_CONTENT`). `images`: at least one laid-out image
+   * inside a button or link, the thumbnail a visitor opens.
+   */
+  content?: SketchPartContent;
+};
+
+export type SketchPartContent = "images";
+
+/**
+ * Clicked functions that are not delivered by their frame alone. Pilot 2
+ * (2026-12-14): the gallery's section rendered with «Inga bilder har
+ * publicerats ännu» and read as present.
+ */
+export const SKETCH_PART_CONTENT: Readonly<Record<string, SketchPartContent>> = {
+  "gallery-lightbox": "images",
 };
 
 export type SketchRenderPlan = { parts: SketchRenderTarget[]; routes: string[] };
@@ -1091,6 +1108,8 @@ export type SketchRenderObservation = {
   items: Record<string, SketchRenderSeen>;
   /** Site routes the page links to. Read for reachability from the start page. */
   links: string[];
+  /** Parts with a `content` need whose laid-out marker element shows none of it. */
+  empty?: string[];
 };
 
 function sketchRoute(route: string): string {
@@ -1114,6 +1133,7 @@ export function createSketchRenderPlan(receipt: SketchBuildReceiptV1 | null | un
     .map((part): SketchRenderTarget => {
       const unsure = part.static !== "marked" &&
         (part.use === "unverified" || (part.item !== null && (itemCounts.get(part.item) ?? 0) > 1));
+      const content = part.dossierId ? SKETCH_PART_CONTENT[part.dossierId] : undefined;
       return {
         id: part.id,
         route: sketchRoute(part.route),
@@ -1122,6 +1142,7 @@ export function createSketchRenderPlan(receipt: SketchBuildReceiptV1 | null | un
         item: part.static === "marked" || unsure ? null : part.item,
         ...(unsure && { unsure: true as const }),
         ...(part.kind === "modal" && { opens: true as const }),
+        ...(content && { content }),
       };
     });
   if (!parts.length) return undefined;
@@ -1131,6 +1152,8 @@ export function createSketchRenderPlan(receipt: SketchBuildReceiptV1 | null | un
 function seenIn(target: SketchRenderTarget, observation: SketchRenderObservation | undefined): SketchRenderOutcome {
   if (!observation) return "unverified";
   const seen = observation.parts[target.id] ?? (target.item ? observation.items[target.item] : undefined);
+  // A frame without the content its function needs is not the function (pilot 2: an empty gallery).
+  if (seen === "shown" && target.content && observation.empty?.includes(target.id)) return "present_empty";
   if (seen === "shown") return "present";
   // A closed dialog is how a working one looks before the visitor opens it.
   if (target.opens) return "unverified";
@@ -1143,6 +1166,7 @@ function bothViewports(desktop: SketchRenderOutcome, mobile: SketchRenderOutcome
   if (!read.length) return "unverified";
   if (read.every((outcome) => outcome === "present")) return "present";
   if (read.every((outcome) => outcome === "missing")) return "missing";
+  if (read.includes("present_empty")) return "present_empty";
   return "present_hidden";
 }
 
@@ -1150,7 +1174,8 @@ function bothViewports(desktop: SketchRenderOutcome, mobile: SketchRenderOutcome
  * Each part on desktop and mobile, and whether its page is linked from the
  * start page. A part laid out on every viewport read is `present`; one that is
  * in the page but not laid out, laid out on one viewport only, or on a page the
- * start page does not link to is `present_hidden`; absent wherever read is
+ * start page does not link to is `present_hidden`; laid out without the
+ * content its function needs on a viewport read is `present_empty`; absent wherever read is
  * `missing`; a page that was not read leaves it `unverified`, as does an
  * absent part the code check was not sure of and a dialog not shown. Pure.
  */
@@ -1196,6 +1221,7 @@ function sketchRenderFunction(
     ? receipt.parts.flatMap((part) => (part.dossierId === fn.id && parts.get(part.id) ? [parts.get(part.id)!] : []))
     : [];
   const render: SketchRenderOutcome = own.some(({ render }) => render === "present") ? "present"
+    : own.some(({ render }) => render === "present_empty") ? "present_empty"
     : own.some(({ render }) => render === "present_hidden") ? "present_hidden"
     : "unverified";
   return { id: fn.id, render, needsSetup };

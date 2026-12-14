@@ -73,6 +73,8 @@ const FUNCTION_TEXT: Record<SketchFunctionUse, { text: string; tone: Tone }> = {
 const RENDER_TEXT: Record<Exclude<SketchRenderOutcome, "unverified">, { text: string; tone: Tone }> = {
   present: { text: "Finns på sidan", tone: "ok" },
   present_hidden: { text: "Finns i koden men syntes inte på sidan", tone: "warn" },
+  // Pilot 2: a gallery without images is a frame, not the function.
+  present_empty: { text: "Finns på sidan men saknar innehåll: inga bilder att öppna", tone: "warn" },
   missing: { text: "Saknas på sidan", tone: "warn" },
 };
 const NOT_CHECKED_ON_PAGE = "inte kontrollerad på sidan";

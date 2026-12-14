@@ -22,6 +22,13 @@ describe("readSketchRenderReceipt", () => {
     expect(readSketchRenderReceipt([{ ...sketchRenderReceiptPart(RENDERED), filesRevision: 3 }])).toBeNull();
   });
 
+  it("reads a part that showed without its content back as present_empty, never as present", () => {
+    const empty: SketchRenderReceiptV1 = { ...RENDERED,
+      parts: [{ id: "p1", render: "present_empty", desktop: "present_empty", mobile: "present", reachable: true }],
+      functions: [{ id: "gallery-lightbox", render: "present_empty", needsSetup: false }] };
+    expect(readSketchRenderReceipt([sketchRenderReceiptPart(empty)])).toEqual(empty);
+  });
+
   it("never reads an unknown outcome, or a row of a run that did not read the site, as seen", () => {
     const odd = { ...sketchRenderReceiptPart(RENDERED), parts: [{ id: "p1", render: "shown", desktop: "present" }] };
     expect(readSketchRenderReceipt([odd])?.parts[0]).toEqual(

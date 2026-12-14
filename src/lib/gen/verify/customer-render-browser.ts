@@ -289,6 +289,7 @@ export async function collectCustomerRenderObservation(input: {
  * other viewport) is `hidden`. The item marker stands in only for parts whose
  * code lost the part marker, and never on a tag that carries another part's
  * marker. On the start page the page's own links are read for reachability.
+ * A shown part with a `content` need and none of it inside is listed in `empty`.
  * Null when the page is not the expected route, shows the error overlay, or
  * the read fails: the route then stays unread, never "missing".
  */
@@ -323,11 +324,22 @@ export async function collectSketchRenderObservation(input: {
         !elements.length ? null : elements.some((element) => laidOut(element)) ? "shown" : "hidden";
       // A quoted attribute value: only the quote and the backslash need escaping.
       const quoted = (value: string) => `"${value.replace(/["\\]/g, "\\$&")}"`;
+      // `images`: an image inside a laid-out button or link, the thumbnail a visitor opens
+      // (the opener's box, not the image's: a lazy image below the fold may have none yet).
+      const hasOpenableImage = (element: Element) => Array.from(element.querySelectorAll("img")).slice(0, 200)
+        .some((image) => {
+          const opener = image.closest("button,a[href],[role=button]");
+          return Boolean(opener && element.contains(opener)) && laidOut(opener!);
+        });
       const parts: Record<string, "shown" | "hidden"> = {};
       const items: Record<string, "shown" | "hidden"> = {};
+      const empty: string[] = [];
       for (const target of targets) {
-        const own = read(Array.from(document.querySelectorAll(`[${partAttribute}=${quoted(target.id)}]`)).slice(0, 20));
+        const marked = Array.from(document.querySelectorAll(`[${partAttribute}=${quoted(target.id)}]`)).slice(0, 20);
+        const own = read(marked);
         if (own) parts[target.id] = own;
+        if (own === "shown" && target.content === "images" &&
+            !marked.some((element) => laidOut(element) && hasOpenableImage(element))) empty.push(target.id);
         if (!target.item || own || items[target.item]) continue;
         // A tag with the part's own marker was read above; one with another part's marker is that part's.
         const stand = read(Array.from(document.querySelectorAll(`[${itemAttribute}=${quoted(target.item)}]`))
@@ -337,7 +349,7 @@ export async function collectSketchRenderObservation(input: {
       const links = readLinks
         ? Array.from(document.querySelectorAll<HTMLAnchorElement>("a[href]")).slice(0, 400).map((anchor) => anchor.href)
         : [];
-      return { parts, items, links };
+      return { parts, items, links, empty };
     }, { partAttribute: PART_ATTRIBUTE, itemAttribute: ITEM_ATTRIBUTE, targets, readLinks: expectedRoute === "/" });
     const links = Array.from(new Set(seen.links.flatMap((href) => {
       try {
@@ -347,7 +359,7 @@ export async function collectSketchRenderObservation(input: {
         return [];
       }
     })));
-    return { route: expectedRoute, viewport, parts: seen.parts, items: seen.items, links };
+    return { route: expectedRoute, viewport, parts: seen.parts, items: seen.items, links, empty: seen.empty };
   } catch {
     return null;
   }
