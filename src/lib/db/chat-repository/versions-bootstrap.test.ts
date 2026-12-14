@@ -82,6 +82,11 @@ vi.mock("../client", () => ({
           // F-01: a restore copies its source's gate evidence; no record of a customer save.
           return { rows: [], rowCount: 0 };
         }
+        if (query.sql.includes("INSERT INTO engine_version_error_logs") && query.sql.includes("'rootVersionId'")) {
+          // SM-202 and SM-232: a restore or quick edit records its source for the repair cap.
+          state.order.push("source_receipt");
+          return { rows: [], rowCount: 0 };
+        }
         if (query.sql.includes("INSERT INTO engine_version_error_logs")) {
           // The carry reads its bases' records; the version's own record reads the version row.
           const own = !query.sql.includes("FROM engine_version_error_logs source");
@@ -608,7 +613,7 @@ describe("atomic trusted new finalize bootstrap", () => {
         editKind: "quick_edit", customerFiles: true, sourceVersionId: root.version.id,
         sourceFilesRevision: root.version.files_revision,
       });
-      expect(state.order).toEqual(["message", "version", "own_record", "carry", "commit"]);
+      expect(state.order).toEqual(["message", "version", "own_record", "carry", "source_receipt", "commit"]);
       expect(state.ownRecords).toEqual([expect.arrayContaining([record(quick.version.id), quick.version.id])]);
 
       await addAssistantMessageAndCreateDraftVersion("chat", "restore", "[]", {

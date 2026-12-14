@@ -427,6 +427,12 @@ export async function addAssistantMessageAndCreateDraftVersion(
       await copyRestoreGateEvidence(executor, chatId, restoreSource.id, version.id);
       // SM-202: the copy shares the source's repair cap, so a restore never resets it.
       await recordRestoreSource(executor, { chatId, versionId: version.id, sourceVersionId: restoreSource.id });
+    } else if (editKind === "quick_edit" && sourceId) {
+      // SM-232: a quick edit (also the site-effects toggle) shares its source's
+      // repair cap the same way; the source was read under lock above.
+      await recordRestoreSource(executor, {
+        chatId, versionId: version.id, sourceVersionId: sourceId, kind: "quick_edit",
+      });
     }
     const serverParts: Record<string, unknown>[] = [];
     if (options.confirmedHeroOrder) {

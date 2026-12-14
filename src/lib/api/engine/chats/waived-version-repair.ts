@@ -71,12 +71,13 @@ export async function withStreamInterruptionRepairCapNotice(response: Response):
 }
 
 /**
- * SM-200 and SM-202: the version's repair cap, for every entry that runs a
- * repair (the repair route, the deploy repair and the autofix stream). A
- * restore copies a version into a new one without a marker, so the cap counts
- * the stops of the version's whole restore group (`restore-lineage.ts`): a
- * restore (or rollback) never resets it, and a markerless restore reads it
- * too. A markerless version outside any group has no stops and is not read.
+ * SM-200, SM-202 and SM-232: the version's repair cap, for every entry that
+ * runs a repair (the repair route, the deploy repair and the autofix stream).
+ * A restore or a quick edit copies a version into a new one without a marker,
+ * so the cap counts the stops of the version's whole restore group
+ * (`restore-lineage.ts`): a restore (or rollback) or quick edit never resets
+ * it, and a markerless copy reads it too. A markerless version outside any
+ * group has no stops and is not read.
  * Throws on a database error; the callers refuse untracked work.
  */
 export async function readVersionRepairCap(input: {
