@@ -10,6 +10,9 @@ import { describe, expect, it, vi } from "vitest";
 import type { ChatMessage } from "@/lib/builder/types";
 import { sketchReceiptPart, type SketchBuildReceiptV1 } from "@/lib/gen/verify/sketch-receipt";
 import { sketchRenderReceiptPart, type SketchRenderReceiptV1 } from "@/lib/gen/verify/sketch-render-receipt";
+import {
+  assessSketchRender, buildSketchRenderReceipt, createSketchRenderPlan, type SketchRenderObservation,
+} from "@/lib/gen/verify/customer-render-evidence";
 
 vi.mock("streamdown", () => ({
   Streamdown: ({ children }: { children?: ReactNode }) => <div>{children}</div>,
@@ -255,6 +258,28 @@ describe("SketchReceiptCard: den renderade kontrollen", () => {
     expect(screen.getByText("Delarna är inte kontrollerade på sidan ännu.")).toBeTruthy();
     expect(screen.queryByText("Finns på sidan")).toBeNull();
     expect(screen.getByText("5 av 5 delar i koden")).toBeTruthy();
+  });
+
+  // K3 on #2281: the browser opens nothing. A dialog or lightbox it did not see is neither missing nor delivered.
+  it("säger att en del som besökaren öppnar visas när den öppnas, varken saknad eller levererad", () => {
+    const receipt: SketchBuildReceiptV1 = { ...BUILT, functions: [], parts: [
+      { id: "p1", kind: "section", title: "Hero", route: "/", item: null, static: "marked", use: "on_page", deferredBecause: null },
+      { id: "p4", kind: "modal", title: "Bildvisare", route: "/", item: null, static: "marked", use: "on_page", deferredBecause: null },
+      { id: "p7", kind: "modal", title: "Bokningsdialog", route: "/", item: null, static: "marked", use: "on_page", deferredBecause: null },
+    ] };
+    // p4 is mounted only when opened; p7 is in the page but closed.
+    const page = (viewport: SketchRenderObservation["viewport"]): SketchRenderObservation =>
+      ({ route: "/", viewport, parts: { p1: "shown", p7: "hidden" }, items: {}, links: [] });
+    const parts = assessSketchRender({ plan: createSketchRenderPlan(receipt)!, observations: [page("desktop"), page("mobile")] });
+    expect(parts.map(({ id, render }) => [id, render])).toEqual([["p1", "present"], ["p4", "unverified"], ["p7", "unverified"]]);
+    const rendered = buildSketchRenderReceipt({ versionId: "v1", filesRevision: "rev1", receipt, parts, needsSetup: () => false });
+    render(<SketchReceiptCard freshness="current" receipt={receipt} rendered={rendered} defaultOpen />);
+    for (const title of ["Bildvisare", "Bokningsdialog"]) {
+      expect(within(rowOf(title)).getByText("Visas när besökaren öppnar den, inte kontrollerad på sidan").className)
+        .not.toContain("emerald");
+    }
+    expect(screen.queryByText("Saknas på sidan")).toBeNull();
+    expect(screen.getByText("1 av 3 delar syns på sidan")).toBeTruthy();
   });
 });
 

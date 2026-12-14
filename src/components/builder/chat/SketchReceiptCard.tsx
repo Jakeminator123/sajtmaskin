@@ -93,11 +93,15 @@ function renderedPart(part: Pick<SketchReceiptPart, "id">, rendered: SketchRende
  * given with «inte kontrollerad på sidan», never green.
  */
 export function sketchPartDelivery(
-  part: Pick<SketchReceiptPart, "id" | "use" | "deferredBecause">,
+  part: Pick<SketchReceiptPart, "id" | "kind" | "use" | "deferredBecause">,
   rendered?: SketchRenderReceiptV1 | null,
 ): Delivery {
   if (part.use === "deferred") return { text: sketchPartStatusText(part), tone: "muted" };
   const row = renderedPart(part, rendered);
+  if (!row && rendered?.checked && part.kind === "modal" && part.use === "on_page") {
+    // The browser does not open it; a closed dialog is neither delivered nor missing.
+    return { text: `Visas när besökaren öppnar den, ${NOT_CHECKED_ON_PAGE}`, tone: "muted" };
+  }
   if (row) {
     if (row.render !== "missing" && row.reachable === false) {
       return { text: "Finns, men sidan går inte att nå från startsidan", tone: "warn" };

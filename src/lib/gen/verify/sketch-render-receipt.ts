@@ -24,7 +24,9 @@ export const SKETCH_RENDER_PART_TYPE = "sketch-render-receipt";
  *   view-specific copy), shown on one viewport only, or its page is not linked
  *   from the start page;
  * - `missing`: not in the rendered page at all;
- * - `unverified`: the page was not read.
+ * - `unverified`: the page was not read, or what it showed is no evidence:
+ *   a part the visitor opens and has not opened, or one whose own marker is
+ *   absent and that the code check could not tie to anything of its own.
  */
 export type SketchRenderOutcome = "present" | "present_hidden" | "missing" | "unverified";
 

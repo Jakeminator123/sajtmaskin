@@ -37,7 +37,6 @@ import {
   assessCustomerRender, buildSketchRenderReceipt, createCustomerRenderPlan, createSketchRenderPlan,
   readAcceptedRegistryRenderTarget, readObservedOpeningHours, type CustomerRenderReceipt,
 } from "./customer-render-evidence";
-import { replaceVersionMessageUiPart } from "@/lib/db/chat-repository/messages";
 import { getDossierById } from "@/lib/gen/dossiers/registry";
 import { readSketchBuildReceipt, type SketchBuildReceiptV1 } from "./sketch-receipt";
 import { SKETCH_RENDER_PART_TYPE, sketchRenderReceiptPart } from "./sketch-render-receipt";
@@ -243,6 +242,9 @@ async function saveSketchRenderReceipt(input: {
       reason: parts ? null : input.result.skipped ? input.result.skippedReason ?? "skipped" : "no_part_to_read",
       needsSetup: functionNeedsCustomerSetup,
     });
+    // Loaded here, not at module top: the messages repository opens the DB
+    // client on import, and callers of this module load without a database.
+    const { replaceVersionMessageUiPart } = await import("@/lib/db/chat-repository/messages");
     await replaceVersionMessageUiPart({
       chatId: input.chatId,
       versionId: input.versionId,

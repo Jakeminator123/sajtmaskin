@@ -579,6 +579,28 @@ describe("sketch parts in the rendered page", () => {
     expect(result.find(({ id }) => id === "p3")?.reachable).toBeNull();
   });
 
+  // B2 on #2281 (R1 on #2263): the browser keeps one answer per library item.
+  it("never lets one library item stand in for two parts, nor for a part the code check was not sure of", () => {
+    const receipt: SketchBuildReceiptV1 = { ...RECEIPT, functions: [], parts: [
+      // Two parts from the same item, no part markers: the code check could not tell them apart.
+      { id: "p1", kind: "section", title: "Tjänster", route: "/", item: "@sajtmaskin/card", static: "item_only", use: "unverified", deferredBecause: null },
+      { id: "p2", kind: "section", title: "Priser", route: "/", item: "@sajtmaskin/card", static: "item_only", use: "unverified", deferredBecause: null },
+      // Its own item, but the code check was not sure of its page.
+      { id: "p3", kind: "section", title: "Meny", route: "/", item: "@sajtmaskin/menu", static: "item_only", use: "unverified", deferredBecause: null },
+    ] };
+    const plan = createSketchRenderPlan(receipt)!;
+    expect(plan.parts.map(({ id, item }) => [id, item])).toEqual([["p1", null], ["p2", null], ["p3", null]]);
+    // Only one of the two card parts is built: the page has the item once.
+    const items = { "@sajtmaskin/card": "shown", "@sajtmaskin/menu": "shown" } as const;
+    const result = assessSketchRender({ plan, observations: [
+      seen("/", "desktop", {}, { items }), seen("/", "mobile", {}, { items }),
+    ] });
+    expect(result.map(({ id, render }) => [id, render])).toEqual([["p1", "unverified"], ["p2", "unverified"], ["p3", "unverified"]]);
+    // A part's own marker still answers for it.
+    const own = assessSketchRender({ plan, observations: [seen("/", "desktop", { p2: "shown" }), seen("/", "mobile", { p2: "shown" })] });
+    expect(own.find(({ id }) => id === "p2")?.render).toBe("present");
+  });
+
   it("makes a clicked function that is only a file missing, and gives a function needing the customer's account its own flag", () => {
     const parts = assessSketchRender({ plan: createSketchRenderPlan(RECEIPT)!, observations: [
       seen("/", "desktop", { p1: "shown", p4: "shown" }, { links: ["/galleri", "/meny"] }),

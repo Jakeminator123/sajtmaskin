@@ -1066,6 +1066,15 @@ export type SketchRenderTarget = {
   route: string;
   /** The library item, looked for only when the code does not carry the part's own marker. */
   item: string | null;
+  /**
+   * Its own marker is the only evidence, and without it the part is not
+   * known: the code check was not sure of it, or its library item builds
+   * another part too (the browser keeps one answer per item). Absent leaves
+   * it unverified, never missing, and its item is never read.
+   */
+  unsure?: true;
+  /** A part the visitor opens (a dialog, a lightbox): not laid out until opened, so not shown is unverified. */
+  opens?: true;
 };
 
 export type SketchRenderPlan = { parts: SketchRenderTarget[]; routes: string[] };
@@ -1096,15 +1105,25 @@ function sketchRoute(route: string): string {
  */
 export function createSketchRenderPlan(receipt: SketchBuildReceiptV1 | null | undefined): SketchRenderPlan | undefined {
   if (!receipt) return undefined;
+  // Counted over every part, as the code check does (`sketch-parts.ts`): a deferred part's item is still its own.
+  const itemCounts = new Map<string, number>();
+  for (const { item } of receipt.parts) if (item) itemCounts.set(item, (itemCounts.get(item) ?? 0) + 1);
   const parts = receipt.parts
     .filter((part) => part.use !== "deferred" && /^p\d{1,4}$/.test(part.id))
     .slice(0, MAX_SKETCH_RENDER_PARTS)
-    .map((part) => ({
-      id: part.id,
-      route: sketchRoute(part.route),
-      // A marked part answers only for itself; the item stands in when the marker was lost (contract risk 2).
-      item: part.static === "marked" ? null : part.item,
-    }));
+    .map((part): SketchRenderTarget => {
+      const unsure = part.static !== "marked" &&
+        (part.use === "unverified" || (part.item !== null && (itemCounts.get(part.item) ?? 0) > 1));
+      return {
+        id: part.id,
+        route: sketchRoute(part.route),
+        // A marked part answers only for itself; the item stands in when the marker was lost (contract risk 2),
+        // but only for a part it can stand in for alone (R1 on #2263, B2 on #2281).
+        item: part.static === "marked" || unsure ? null : part.item,
+        ...(unsure && { unsure: true as const }),
+        ...(part.kind === "modal" && { opens: true as const }),
+      };
+    });
   if (!parts.length) return undefined;
   return { parts, routes: Array.from(new Set(parts.map(({ route }) => route))) };
 }
@@ -1112,7 +1131,11 @@ export function createSketchRenderPlan(receipt: SketchBuildReceiptV1 | null | un
 function seenIn(target: SketchRenderTarget, observation: SketchRenderObservation | undefined): SketchRenderOutcome {
   if (!observation) return "unverified";
   const seen = observation.parts[target.id] ?? (target.item ? observation.items[target.item] : undefined);
-  return seen === "shown" ? "present" : seen === "hidden" ? "present_hidden" : "missing";
+  if (seen === "shown") return "present";
+  // A closed dialog is how a working one looks before the visitor opens it.
+  if (target.opens) return "unverified";
+  if (seen === "hidden") return "present_hidden";
+  return target.unsure ? "unverified" : "missing";
 }
 
 function bothViewports(desktop: SketchRenderOutcome, mobile: SketchRenderOutcome): SketchRenderOutcome {
@@ -1128,7 +1151,8 @@ function bothViewports(desktop: SketchRenderOutcome, mobile: SketchRenderOutcome
  * start page. A part laid out on every viewport read is `present`; one that is
  * in the page but not laid out, laid out on one viewport only, or on a page the
  * start page does not link to is `present_hidden`; absent wherever read is
- * `missing`; a page that was not read leaves it `unverified`. Pure.
+ * `missing`; a page that was not read leaves it `unverified`, as does an
+ * absent part the code check was not sure of and a dialog not shown. Pure.
  */
 export function assessSketchRender(input: {
   plan: SketchRenderPlan;
