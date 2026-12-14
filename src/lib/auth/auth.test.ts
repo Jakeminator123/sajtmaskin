@@ -7,7 +7,7 @@ import {
   SESSION_COOKIE_HOST_NAME,
   SESSION_COOKIE_LEGACY_NAME,
 } from "./host-cookies";
-import { getTokenFromRequestEdge } from "./edge-auth";
+import { getTokenFromRequestEdge, verifyTokenEdge } from "./edge-auth";
 import { SECRETS } from "@/lib/config";
 
 const claimUnclaimedSessionProjects = vi.hoisted(() => vi.fn());
@@ -431,6 +431,151 @@ describe("server-component auth cookie reader", () => {
         }),
       ),
     ).resolves.toBeNull();
+  });
+});
+
+function signClaims(claims: unknown, secret = "unit-test-jwt-secret"): string {
+  const header = Buffer.from(JSON.stringify({ alg: "HS256", typ: "JWT" })).toString("base64url");
+  const body = Buffer.from(JSON.stringify(claims)).toString("base64url");
+  const signature = crypto.createHmac("sha256", secret).update(`${header}.${body}`).digest("base64url");
+  return `${header}.${body}.${signature}`;
+}
+
+function bearer(token: string): Request {
+  return new Request("http://localhost/api/auth/me", {
+    headers: { authorization: `Bearer ${token}` },
+  });
+}
+
+// F-03 (SM-166): en session ska inte överleva att lösenordet byts.
+describe("session password fingerprint", () => {
+  let auth: typeof import("./auth");
+  let users: typeof import("@/lib/db/services/users");
+
+  beforeAll(async () => {
+    auth = await import("./auth");
+    users = await import("@/lib/db/services/users");
+  });
+
+  beforeEach(() => {
+    vi.mocked(users.getUserById).mockReset();
+  });
+
+  it("signs a short keyed fingerprint of the hash into new tokens, never the hash", () => {
+    const hash = auth.hashPassword("first-password");
+    const token = auth.createToken("user_1", "one@example.com", hash);
+    const payload = auth.verifyToken(token);
+
+    expect(payload?.pwf).toBe(auth.passwordFingerprint("user_1", hash));
+    expect(payload?.pwf).toHaveLength(22);
+    const [salt, digest] = hash.split(":");
+    const body = Buffer.from(token.split(".")[1], "base64url").toString();
+    expect(body).not.toContain(salt);
+    expect(body).not.toContain(digest.slice(0, 16));
+  });
+
+  it("signs out a session issued before the password was changed", async () => {
+    const oldHash = auth.hashPassword("first-password");
+    const token = auth.createToken("user_1", "one@example.com", oldHash);
+    // Återställning och «välj lösenord» skriver alltid en ny hash med nytt salt.
+    const newHash = auth.hashPassword("first-password");
+    vi.mocked(users.getUserById).mockResolvedValue({ id: "user_1", password_hash: newHash } as never);
+
+    await expect(auth.getCurrentUser(bearer(token))).resolves.toBeNull();
+    mockIncomingHeaders({ cookie: `${AUTH_COOKIE_LEGACY_NAME}=${token}` });
+    await expect(auth.getCurrentUserFromCookies()).resolves.toBeNull();
+  });
+
+  it("keeps the session while the stored hash is unchanged", async () => {
+    const hash = auth.hashPassword("first-password");
+    const token = auth.createToken("user_1", "one@example.com", hash);
+    vi.mocked(users.getUserById).mockResolvedValue({ id: "user_1", password_hash: hash } as never);
+
+    await expect(auth.getCurrentUser(bearer(token))).resolves.toMatchObject({ id: "user_1" });
+  });
+
+  it("keeps a campaign or Google session that has no password", async () => {
+    const token = auth.createToken("user_campaign", "kampanj@example.com");
+    vi.mocked(users.getUserById).mockResolvedValue({ id: "user_campaign", password_hash: null } as never);
+
+    await expect(auth.getCurrentUser(bearer(token))).resolves.toMatchObject({ id: "user_campaign" });
+  });
+
+  it("accepts a token from before the fingerprint until it expires", async () => {
+    const now = Math.floor(Date.now() / 1000);
+    const legacy = signClaims({ userId: "user_1", email: "one@example.com", iat: now, exp: now + 60 });
+    vi.mocked(users.getUserById).mockResolvedValue({
+      id: "user_1",
+      password_hash: auth.hashPassword("whatever"),
+    } as never);
+
+    await expect(auth.getCurrentUser(bearer(legacy))).resolves.toMatchObject({ id: "user_1" });
+  });
+
+  it("refuses a fingerprint that does not match the row", async () => {
+    const now = Math.floor(Date.now() / 1000);
+    const hash = auth.hashPassword("first-password");
+    const wrong = signClaims({
+      userId: "user_1",
+      email: "one@example.com",
+      iat: now,
+      exp: now + 60,
+      pwf: auth.passwordFingerprint("user_2", hash),
+    });
+    vi.mocked(users.getUserById).mockResolvedValue({ id: "user_1", password_hash: hash } as never);
+
+    await expect(auth.getCurrentUser(bearer(wrong))).resolves.toBeNull();
+  });
+});
+
+// 6A-08, 13A-13, 6B-12: proxyn och Node-vägen ska godta exakt samma token.
+describe("proxy and Node path accept the same tokens", () => {
+  let auth: typeof import("./auth");
+
+  beforeAll(async () => {
+    auth = await import("./auth");
+  });
+
+  const now = Math.floor(Date.now() / 1000);
+  const base = { userId: "user_1", email: "one@example.com", iat: now, exp: now + 60 };
+  const alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
+  const valid = signClaims(base);
+  const lastChar = valid.at(-1)!;
+  const nonCanonical = `${valid.slice(0, -1)}${alphabet[alphabet.indexOf(lastChar) + 1]}`;
+  const flipAt = valid.lastIndexOf(".") + 5;
+  const tampered = `${valid.slice(0, flipAt)}${valid[flipAt] === "A" ? "B" : "A"}${valid.slice(flipAt + 1)}`;
+
+  const cases: Array<{ name: string; token: string; accepted: boolean }> = [
+    { name: "a valid token", token: valid, accepted: true },
+    { name: "a valid token with a fingerprint", token: signClaims({ ...base, pwf: "A".repeat(22) }), accepted: true },
+    { name: "a token without exp", token: signClaims({ userId: "user_1", email: "one@example.com", iat: now }), accepted: false },
+    { name: "a token over the length cap", token: signClaims({ ...base, pad: "a".repeat(9_000) }), accepted: false },
+    { name: "an expired token", token: signClaims({ ...base, iat: 1, exp: 2 }), accepted: false },
+    { name: "exp before iat", token: signClaims({ ...base, exp: now + 10, iat: now + 20 }), accepted: false },
+    { name: "a fractional iat", token: signClaims({ ...base, iat: now + 0.5 }), accepted: false },
+    { name: "an empty email", token: signClaims({ ...base, email: "" }), accepted: false },
+    { name: "a fingerprint of the wrong length", token: signClaims({ ...base, pwf: "short" }), accepted: false },
+    { name: "an array payload", token: signClaims([base]), accepted: false },
+    { name: "another secret", token: signClaims(base, "some-other-secret"), accepted: false },
+    { name: "a tampered signature", token: tampered, accepted: false },
+    { name: "a non-canonical signature encoding", token: nonCanonical, accepted: false },
+  ];
+
+  it.each(cases)("$name", async ({ token, accepted }) => {
+    const node = auth.verifyToken(token);
+    const proxy = await verifyTokenEdge(token, "unit-test-jwt-secret");
+
+    if (accepted) {
+      expect(node?.userId).toBe("user_1");
+      expect(proxy).toEqual(node);
+    } else {
+      expect(node).toBeNull();
+      expect(proxy).toBeNull();
+    }
+  });
+
+  it("refuses everything in the proxy when the secret is empty", async () => {
+    await expect(verifyTokenEdge(signClaims(base, ""), "")).resolves.toBeNull();
   });
 });
 

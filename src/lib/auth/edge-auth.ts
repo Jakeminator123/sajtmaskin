@@ -1,78 +1,58 @@
 /**
- * Edge-compatible JWT verification and admin check.
+ * JWT verification and admin check for the proxy.
  *
- * Uses Web Crypto API (globalThis.crypto.subtle) — safe for Next.js
- * middleware which runs on Edge Runtime (no Node.js crypto module).
+ * Uses Web Crypto (globalThis.crypto.subtle), like the rest of the proxy's
+ * import graph. Structure, claims, expiry and the length cap come from
+ * `session-token.ts`, shared with the Node path in `auth.ts`, so the two
+ * checks accept exactly the same tokens (6A-08, 13A-13, 6B-12).
  *
- * Mirrors the HS256 JWT format produced by auth.ts:
- *   header.payload.signature  (base64url-encoded, HMAC-SHA256)
+ * The password fingerprint (`pwf`, F-03) is not checked here: the proxy
+ * never reads the user row. Every route that serves account data goes
+ * through `getCurrentUser`, which does.
  */
 
 import { getAuthTokenFromRequest } from "@/lib/auth/host-cookies";
+import {
+  base64UrlToBytes,
+  parseSessionClaims,
+  splitSessionToken,
+  type SessionTokenClaims,
+} from "@/lib/auth/session-token";
 
-interface JWTPayload {
-  userId: string;
-  email: string;
-  iat: number;
-  exp: number;
-}
-
-function base64UrlDecode(input: string): Uint8Array {
-  let base64 = input.replace(/-/g, "+").replace(/_/g, "/");
-  while (base64.length % 4 !== 0) base64 += "=";
-  const binary = atob(base64);
-  const bytes = new Uint8Array(binary.length);
-  for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
-  return bytes;
-}
-
-function base64UrlEncode(bytes: Uint8Array): string {
-  let binary = "";
-  for (const b of bytes) binary += String.fromCharCode(b);
-  return btoa(binary).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
-}
-
-async function importHmacKey(secret: string): Promise<CryptoKey> {
-  const enc = new TextEncoder();
+async function importHmacVerifyKey(secret: string): Promise<CryptoKey> {
   return crypto.subtle.importKey(
     "raw",
-    enc.encode(secret),
+    new TextEncoder().encode(secret),
     { name: "HMAC", hash: "SHA-256" },
     false,
-    ["sign", "verify"],
+    ["verify"],
   );
 }
 
 /**
- * Verify a HS256 JWT using Web Crypto and return the payload, or null on failure.
+ * Verify a HS256 JWT and return the claims, or null on failure.
+ * `crypto.subtle.verify` compares the MAC in constant time; the old string
+ * comparison (`!==`) did not.
  */
 export async function verifyTokenEdge(
   token: string,
   jwtSecret: string,
-): Promise<JWTPayload | null> {
+): Promise<SessionTokenClaims | null> {
   try {
-    const parts = token.split(".");
-    if (parts.length !== 3) return null;
-    const [header, body, signature] = parts;
+    if (!jwtSecret) return null;
+    const parts = splitSessionToken(token);
+    if (!parts) return null;
 
-    const key = await importHmacKey(jwtSecret);
-    const enc = new TextEncoder();
-    const data = enc.encode(`${header}.${body}`);
-
-    const expectedSig = new Uint8Array(
-      await crypto.subtle.sign("HMAC", key, data),
+    const key = await importHmacVerifyKey(jwtSecret);
+    const valid = await crypto.subtle.verify(
+      "HMAC",
+      key,
+      base64UrlToBytes(parts.signature),
+      new TextEncoder().encode(parts.signingInput),
     );
-    const expectedB64 = base64UrlEncode(expectedSig);
+    if (!valid) return null;
 
-    if (signature !== expectedB64) return null;
-
-    const payloadBytes = base64UrlDecode(body);
-    const payloadStr = new TextDecoder().decode(payloadBytes);
-    const payload = JSON.parse(payloadStr) as JWTPayload;
-
-    if (payload.exp < Math.floor(Date.now() / 1000)) return null;
-
-    return payload;
+    return parseSessionClaims(parts.body);
   } catch {
     return null;
   }
