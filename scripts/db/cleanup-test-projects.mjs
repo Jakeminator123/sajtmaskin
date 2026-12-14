@@ -18,12 +18,14 @@
  * Tuning:
  *   --keep N              Keep N most recent projects per user (default 4)
  *
- * Cascading delete täcks helt av FK-kedjan efter
- * `add-cascade-engine-chats-project.sql`: en enda `DELETE FROM app_projects`
- * cascade:ar via app_projects → project_data, project_files, images,
- * company_profiles, engine_chats → engine_messages, engine_versions,
+ * FK-kedjan efter `add-cascade-engine-chats-project.sql` tar det mesta: en
+ * `DELETE FROM app_projects` cascade:ar via app_projects → project_data,
+ * project_files, images, engine_chats → engine_messages, engine_versions,
  * engine_generation_logs, engine_version_error_logs, generation_telemetry,
  * version_comments, version_approvals.
+ *
+ * `company_profiles.project_id` saknar FK (text-kolumn): raderas explicit,
+ * annars blir bolagsnamn, analys och rösttranskript kvar (F-16).
  *
  * `domain_orders.project_id` saknar FK (text-kolumn) och är finansiella
  * records — raderas explicit eftersom de annars blir dangling.
@@ -234,8 +236,8 @@ async function projectsWithSubscriptions(projectIds) {
 /**
  * Cascading delete inom en transaktion. Efter migrationerna
  * `add-cascade-to-engine-fks.sql` och `add-cascade-engine-chats-project.sql`
- * räcker det med två DELETE: en för domain_orders (text utan FK) och en
- * för app_projects (cascade:ar resten).
+ * räcker det med tre DELETE: domain_orders och company_profiles (text utan
+ * FK) och app_projects (cascade:ar resten).
  */
 async function deleteProjectsCascade(projectIds) {
   const client = await pool.connect();
@@ -243,6 +245,10 @@ async function deleteProjectsCascade(projectIds) {
     await client.query("BEGIN");
     await client.query(
       `DELETE FROM domain_orders WHERE project_id = ANY($1::text[])`,
+      [projectIds],
+    );
+    await client.query(
+      `DELETE FROM company_profiles WHERE project_id = ANY($1::text[])`,
       [projectIds],
     );
     await client.query(
