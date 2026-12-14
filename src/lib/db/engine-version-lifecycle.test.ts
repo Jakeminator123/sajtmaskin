@@ -10,6 +10,7 @@ import {
   canExposeEnginePreview,
   selectPreferredEngineVersion,
   resolveQualityTier,
+  resolveRestoredVersionLifecycle,
 } from "./engine-version-lifecycle";
 
 describe("isServerVerifyExpectedForLifecycle", () => {
@@ -309,5 +310,78 @@ describe("selectPreferredEngineVersion", () => {
 describe("canExposeEnginePreview — superseded", () => {
   it("allows preview of a superseded version (neutral, like an old pending version)", () => {
     expect(canExposeEnginePreview({ verificationState: "superseded" })).toBe(true);
+  });
+});
+
+// F-01 (bugglistan 2026-12-14): återställ/rollback skapade en rad med
+// standardvärdena, så en underkänd version kunde återställas och publiceras.
+describe("resolveRestoredVersionLifecycle", () => {
+  const STAGES = ["design", "integrations"] as const;
+  const STATES = [
+    "pending", "verifying", "repairing", "repair_available", "passed", "failed", "superseded",
+  ] as const;
+  const RELEASES = ["draft", "promoted"] as const;
+  const sources = STAGES.flatMap((lifecycleStage) =>
+    STATES.flatMap((verificationState) =>
+      RELEASES.map((releaseState) => ({
+        lifecycleStage,
+        parentVersionId: lifecycleStage === "integrations" ? "design_parent" : null,
+        verificationState,
+        releaseState,
+        verificationSummary: "källans sammanfattning",
+      })),
+    ),
+  );
+
+  it.each(sources)(
+    "never makes the copy more publishable than its source (%o)",
+    (source) => {
+      const restored = resolveRestoredVersionLifecycle(source);
+      const copy = { ...restored, releaseState: "draft" };
+      const sourceGate = resolveDeployReleaseGate(source).allowed;
+      const copyGate = resolveDeployReleaseGate(copy).allowed;
+      if (copyGate) expect(sourceGate).toBe(true);
+      // En godkänd version går att publicera efter återställning som förut.
+      if (source.verificationState !== "failed" && (
+        source.verificationState === "passed" || source.releaseState === "promoted" ||
+        source.lifecycleStage === "design"
+      )) {
+        expect(copyGate).toBe(true);
+      }
+    },
+  );
+
+  it("keeps a failed design version failed, with its summary", () => {
+    expect(resolveRestoredVersionLifecycle({
+      lifecycleStage: "design", verificationState: "failed", releaseState: "draft",
+      verificationSummary: "Typkontrollen föll",
+    })).toEqual({
+      lifecycleStage: "design", parentVersionId: null,
+      verificationState: "failed", verificationSummary: "Typkontrollen föll",
+    });
+  });
+
+  it("keeps the F3 stage and parent, and a promoted source becomes passed (never promoted)", () => {
+    expect(resolveRestoredVersionLifecycle({
+      lifecycle_stage: "integrations", parent_version_id: "design_parent",
+      verification_state: "passed", release_state: "promoted", verification_summary: null,
+    })).toEqual({
+      lifecycleStage: "integrations", parentVersionId: "design_parent",
+      verificationState: "passed", verificationSummary: null,
+    });
+  });
+
+  it("does not draw a design copy as a quick edit (no parent on design rows)", () => {
+    expect(resolveRestoredVersionLifecycle({
+      lifecycleStage: "design", parentVersionId: "quick_edit_parent", verificationState: "pending",
+    })).toMatchObject({ lifecycleStage: "design", parentVersionId: null, verificationState: "pending" });
+  });
+
+  it("an unproven F3 source stays unpublishable as a copy", () => {
+    const copy = resolveRestoredVersionLifecycle({
+      lifecycleStage: "integrations", parentVersionId: "p", verificationState: "repair_available",
+    });
+    expect(copy.verificationState).toBe("pending");
+    expect(resolveDeployReleaseGate(copy).allowed).toBe(false);
   });
 });

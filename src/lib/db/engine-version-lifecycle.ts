@@ -245,6 +245,53 @@ export function resolveDeployReleaseGate(
   return { allowed: true };
 }
 
+export type RestoredVersionLifecycle = {
+  lifecycleStage: EngineVersionLifecycleStage;
+  parentVersionId: string | null;
+  verificationState: Extract<EngineVersionVerificationState, "pending" | "passed" | "failed">;
+  verificationSummary: string | null;
+};
+
+/**
+ * Livscykel för en återställd rad (återställ/rollback i versionshistoriken).
+ *
+ * Återställningen kopierar källans filer till en NY rad. Utan arv fick raden
+ * standardvärdena (`design`, `pending`, ingen förälder), så en underkänd
+ * version kunde återställas och publiceras förbi kvalitetsgrinden och en
+ * F3-version kunde bli en design-rad som slapp ReleaseGate (bugglistan F-01).
+ * Kopian ärver därför källans stadium, F3-förälder och grindutfall och blir
+ * aldrig mer publicerbar än källan:
+ * - `failed` förblir `failed` (med källans sammanfattning).
+ * - `passed` eller `promoted` blir `passed`: samma bytes (samma
+ *   `files_revision`) har redan bevisats gröna. `release_state` ärvs aldrig;
+ *   kopian är ett utkast tills den själv promotas.
+ * - Allt annat blir `pending`, precis som en ny rad.
+ * Förälder sätts bara för F3, eftersom en design-rad med förälder ritas som en
+ * snabbredigering i historiken.
+ */
+export function resolveRestoredVersionLifecycle(
+  source: EngineVersionLifecycleLike & {
+    verificationSummary?: string | null;
+    verification_summary?: string | null;
+  },
+): RestoredVersionLifecycle {
+  const lifecycleStage = resolveEngineVersionLifecycleStage(source);
+  const parentVersionId =
+    lifecycleStage === "integrations"
+      ? (source.parentVersionId ?? source.parent_version_id ?? null)
+      : null;
+  const verificationState = source.verificationState ?? source.verification_state ?? null;
+  const releaseState = source.releaseState ?? source.release_state ?? null;
+  const summary = source.verificationSummary ?? source.verification_summary ?? null;
+  if (verificationState === "failed") {
+    return { lifecycleStage, parentVersionId, verificationState: "failed", verificationSummary: summary };
+  }
+  if (verificationState === "passed" || releaseState === "promoted") {
+    return { lifecycleStage, parentVersionId, verificationState: "passed", verificationSummary: summary };
+  }
+  return { lifecycleStage, parentVersionId, verificationState: "pending", verificationSummary: null };
+}
+
 export function canExposeEnginePreview(
   version: EngineVersionLifecycleLike | null | undefined,
 ): boolean {

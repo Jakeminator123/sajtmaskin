@@ -98,6 +98,53 @@ describe("generateBackofficeFiles", () => {
     expect(authRoute).toContain('typeof (body as { password?: unknown }).password !== "string"');
   });
 
+  it("only links and calls routes that the generator itself creates (F-22)", () => {
+    for (const manifest of [emptyManifest, populatedManifest]) {
+      const generated = generateBackofficeFiles(manifest, "säker-lösenfras");
+      const paths = new Set(generated.files.map((file) => file.path));
+      const pages = generated.files.filter((file) => file.path.endsWith("page.tsx"));
+
+      const pageTargets = new Set<string>();
+      const apiTargets = new Set<string>();
+      for (const page of pages) {
+        for (const match of page.content.matchAll(/(?:href[:=]\s*|router\.push\()"(\/backoffice[^"]*)"/g)) {
+          pageTargets.add(match[1]);
+        }
+        for (const match of page.content.matchAll(/fetch\("(\/api\/backoffice\/[^"]+)"/g)) {
+          apiTargets.add(match[1]);
+        }
+      }
+
+      expect(pageTargets.size).toBeGreaterThan(0);
+      expect(apiTargets.size).toBeGreaterThan(0);
+      for (const target of pageTargets) {
+        expect(paths, `länk ${target} saknar genererad sida`).toContain(
+          `app${target}/page.tsx`,
+        );
+      }
+      for (const target of apiTargets) {
+        expect(paths, `anrop ${target} saknar genererad rutt`).toContain(
+          `app${target}/route.ts`,
+        );
+      }
+
+      const dashboard = generated.files.find(
+        (file) => file.path === "app/backoffice/dashboard/page.tsx",
+      )?.content;
+      expect(dashboard).not.toContain("/backoffice/products");
+      expect(dashboard).not.toContain("/backoffice/settings");
+
+      const imagesPage = generated.files.find(
+        (file) => file.path === "app/backoffice/images/page.tsx",
+      )?.content;
+      expect(imagesPage).not.toContain("/api/backoffice/upload");
+      expect(imagesPage).toContain('fetch("/api/backoffice/content", {\n        method: "PUT"');
+
+      expect(generated.envExample).not.toMatch(/CLOUDINARY|AWS_S3/);
+      expect(generated.setupInstructions).not.toContain("Produkter");
+    }
+  });
+
   it("matches the pre-split master output byte for byte", () => {
     const cases = [
       generateBackofficeFiles(emptyManifest),
@@ -108,11 +155,12 @@ describe("generateBackofficeFiles", () => {
 
     // Golden hashes for the complete generated artifact.
     // Change them only together with an intentional generator behavior change.
+    // Senast ändrade av F-22: inga menyval eller anrop till rutter som inte genereras.
     expect(cases.map(digest)).toEqual([
-      "db8eadbcddca10c3113baa90ee4b6940141e7456f07002815eebb1e73a7328fb",
-      "4cc20cc51a56361aed4e47a792be83f456ea1d646117e15c403e36de424245ab",
-      "8ec642e61d99c486fa5c433b921519fee40e7ecd4f1c92168023bf4cdae11960",
-      "74eb446a604282c4965cf3f0eca4f656a73037ec94a97eccd8fc8353832516e3",
+      "06ef8c7578579ee1a04280a4e72911c352a35412d28ec8a2e5681d5bd719cfbd",
+      "8fa7ab77e80b8c3d6fecaaa1ad9cf40abe87b8512e2db5755d3b8306d939cbd1",
+      "e4ed44f93a1727da49aa0f55779ce4b1372f2b17f9f79a1893d33f38ef12503f",
+      "6d31edcd0246569b9b8cc0757cff1a98cae9a672f97c78ceb205cef6a85aaf93",
     ]);
   });
 });
