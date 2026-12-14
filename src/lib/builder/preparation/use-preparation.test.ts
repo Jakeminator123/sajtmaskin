@@ -1,3 +1,4 @@
+import { StrictMode } from "react";
 import { act, renderHook } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
@@ -138,7 +139,7 @@ afterEach(() => {
   }
 });
 
-function useServer(initial?: { revision: number; basis: PreparationBasisV1 }) {
+function startServer(initial?: { revision: number; basis: PreparationBasisV1 }) {
   server = fakeServer(initial);
   vi.stubGlobal("fetch", server.fetchMock);
   return server;
@@ -146,7 +147,7 @@ function useServer(initial?: { revision: number; basis: PreparationBasisV1 }) {
 
 describe("usePreparation: the mirror (prov 4)", () => {
   it("saves a burst of store changes as one PUT after the debounce, from the revision it last saw", async () => {
-    useServer();
+    startServer();
     const { result } = open();
     await settle();
     expect(server.calls.map(({ method }) => method)).toEqual(["GET"]);
@@ -173,7 +174,7 @@ describe("usePreparation: the mirror (prov 4)", () => {
   });
 
   it("saves a non-store field the same way, once", async () => {
-    useServer();
+    startServer();
     const { result } = open();
     await settle();
     act(() => result.current.update({ prompt: "En hemsida för ett kafé" }));
@@ -187,7 +188,7 @@ describe("usePreparation: the mirror (prov 4)", () => {
   });
 
   it("loads the draft into the store when the customer has changed nothing, and saves nothing", async () => {
-    useServer({ revision: 3, basis: basisWith({ siteType: "landing", style: "warm" }, { prompt: "Kafé Lindgren" }) });
+    startServer({ revision: 3, basis: basisWith({ siteType: "landing", style: "warm" }, { prompt: "Kafé Lindgren" }) });
     const { result } = open();
     await settle();
 
@@ -199,7 +200,7 @@ describe("usePreparation: the mirror (prov 4)", () => {
   });
 
   it("keeps the customer's own change from before the open and saves it on top of the draft", async () => {
-    useServer({ revision: 2, basis: basisWith({ style: "warm" }) });
+    startServer({ revision: 2, basis: basisWith({ style: "warm" }) });
     customerPicks({ style: "minimal" });
     const { result } = open();
     await settle();
@@ -212,7 +213,7 @@ describe("usePreparation: the mirror (prov 4)", () => {
   });
 
   it("does not let a late GET answer overwrite a change the customer made meanwhile", async () => {
-    useServer({ revision: 1, basis: basisWith({ style: "warm" }, { prompt: "Kafé Lindgren" }) });
+    startServer({ revision: 1, basis: basisWith({ style: "warm" }, { prompt: "Kafé Lindgren" }) });
     server.state.holdGet = true;
     open();
     await settle();
@@ -233,7 +234,7 @@ describe("usePreparation: the mirror (prov 4)", () => {
   });
 
   it("stops in stale with the server's basis on 409 and overwrites neither side", async () => {
-    useServer({ revision: 1, basis: basisWith({ style: "warm" }) });
+    startServer({ revision: 1, basis: basisWith({ style: "warm" }) });
     const { result } = open();
     await settle();
     // Another tab saves revision 2.
@@ -260,7 +261,7 @@ describe("usePreparation: the mirror (prov 4)", () => {
   });
 
   it("loads the server's side into the store when the customer keeps it", async () => {
-    useServer({ revision: 1, basis: basisWith({ style: "warm" }) });
+    startServer({ revision: 1, basis: basisWith({ style: "warm" }) });
     const { result } = open();
     await settle();
     server.state.draft = { revision: 2, basis: basisWith({ style: "corporate" }), lastSaveId: "other-tab" };
@@ -276,7 +277,7 @@ describe("usePreparation: the mirror (prov 4)", () => {
   });
 
   it("reads again when the tab is shown, and does not poll", async () => {
-    useServer({ revision: 1, basis: basisWith({ style: "warm" }) });
+    startServer({ revision: 1, basis: basisWith({ style: "warm" }) });
     open();
     await settle();
     await settle(10 * 60_000);
@@ -292,7 +293,7 @@ describe("usePreparation: the mirror (prov 4)", () => {
   });
 
   it("reads and saves nothing while closed", async () => {
-    useServer();
+    startServer();
     open({ enabled: false });
     customerPicks({ style: "warm" });
     await settle(10 * PREPARATION_SAVE_DEBOUNCE_MS);
@@ -300,11 +301,138 @@ describe("usePreparation: the mirror (prov 4)", () => {
   });
 });
 
+describe("usePreparation: a first draft that answers after the customer's change (F1, #2250)", () => {
+  const draftChoices = {
+    siteType: "landing" as const,
+    style: "warm" as const,
+    variantId: "landing-warm",
+    inspirationTemplateId: "XOMN4texeRO",
+    dossierIds: ["gallery-lightbox"],
+  };
+
+  async function openWithHeldDraft() {
+    startServer({ revision: 1, basis: basisWith(draftChoices, { prompt: "Kafé Lindgren" }) });
+    server.state.holdGet = true;
+    const hook = open();
+    await settle();
+    return hook;
+  }
+
+  async function release() {
+    await act(async () => {
+      server.releaseGets();
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    await settle(PREPARATION_SAVE_DEBOUNCE_MS);
+  }
+
+  it("keeps the draft's choices when the customer only edited a field outside the store", async () => {
+    const { result } = await openWithHeldDraft();
+    act(() => result.current.update({ prompt: "Ett kafé med uteservering" }));
+    await release();
+
+    expect(server.puts()).toHaveLength(1);
+    expect(server.puts()[0].body).toMatchObject({
+      baseRevision: 1,
+      basis: { prompt: "Ett kafé med uteservering", choices: draftChoices },
+    });
+    expect(getCurrentInitBuildChoices()).toMatchObject(draftChoices);
+  });
+
+  it("takes only the choice the customer changed in the open panel; the rest come from the draft", async () => {
+    await openWithHeldDraft();
+    customerPicks({ tone: "playful" });
+    await release();
+
+    expect(server.puts()).toHaveLength(1);
+    expect(server.puts()[0].body).toMatchObject({
+      basis: { prompt: "Kafé Lindgren", choices: { ...draftChoices, tone: "playful" } },
+    });
+  });
+
+  it("drops the draft's variant and card when the customer's change is a new style", async () => {
+    await openWithHeldDraft();
+    customerPicks({ style: "bold" });
+    await release();
+
+    const choices = (server.puts()[0].body!.basis as PreparationBasisV1).choices;
+    expect(choices).toMatchObject({ siteType: "landing", style: "bold", dossierIds: ["gallery-lightbox"] });
+    expect(choices).not.toHaveProperty("variantId");
+    expect(choices).not.toHaveProperty("inspirationTemplateId");
+  });
+
+  it("keeps the whole store when the customer changed the choices before the panel opened, as on a normal open", async () => {
+    customerPicks({ style: "minimal" });
+    await openWithHeldDraft();
+    customerPicks({ tone: "warm" });
+    await release();
+
+    const choices = (server.puts()[0].body!.basis as PreparationBasisV1).choices;
+    expect(choices).toMatchObject({ siteType: "auto", style: "minimal", tone: "warm" });
+    expect(choices).not.toHaveProperty("variantId");
+  });
+});
+
+describe("usePreparation: a change in its debounce is saved on leaving (F2, #2250)", () => {
+  it("saves at once on unmount", async () => {
+    startServer({ revision: 1, basis: basisWith({ style: "warm" }) });
+    const { result, unmount } = open();
+    await settle();
+    act(() => result.current.update({ prompt: "Sista ändringen" }));
+    await settle(300);
+    unmount();
+    await settle(10 * PREPARATION_SAVE_DEBOUNCE_MS);
+
+    expect(server.puts()).toHaveLength(1);
+    expect(server.puts()[0].body).toMatchObject({ baseRevision: 1, basis: { prompt: "Sista ändringen" } });
+  });
+
+  it("saves at once when the panel closes, and the reopened panel knows the revision", async () => {
+    startServer({ revision: 1, basis: basisWith({ style: "warm" }) });
+    const { result, rerender } = open();
+    await settle();
+    act(() => result.current.update({ prompt: "Sista ändringen" }));
+    rerender({ projectId: PROJECT, enabled: false });
+    await settle(10 * PREPARATION_SAVE_DEBOUNCE_MS);
+    expect(server.puts()).toHaveLength(1);
+    expect(result.current).toMatchObject({ revision: 2, dirty: false });
+
+    rerender({ projectId: PROJECT, enabled: true });
+    await settle(10 * PREPARATION_SAVE_DEBOUNCE_MS);
+    expect(server.puts()).toHaveLength(1);
+  });
+
+  it("sends one PUT in StrictMode, none at mount", async () => {
+    startServer({ revision: 1, basis: basisWith({ style: "warm" }) });
+    const { result, unmount } = renderHook(() => usePreparation({ projectId: PROJECT, enabled: true }), { wrapper: StrictMode });
+    await settle();
+    expect(server.puts()).toHaveLength(0);
+    act(() => result.current.update({ prompt: "Sista ändringen" }));
+    unmount();
+    await settle(10 * PREPARATION_SAVE_DEBOUNCE_MS);
+    expect(server.puts()).toHaveLength(1);
+  });
+
+  it("sends nothing on leaving while stale", async () => {
+    startServer({ revision: 1, basis: basisWith({ style: "warm" }) });
+    const { result, unmount } = open();
+    await settle();
+    server.state.draft = { revision: 2, basis: basisWith({ style: "corporate" }), lastSaveId: "other-tab" };
+    customerPicks({ style: "bold" });
+    await settle(PREPARATION_SAVE_DEBOUNCE_MS);
+    expect(result.current.status).toBe("stale");
+    act(() => result.current.update({ prompt: "Efter 409" }));
+    unmount();
+    await settle(10 * PREPARATION_SAVE_DEBOUNCE_MS);
+    expect(server.puts()).toHaveLength(1);
+  });
+});
+
 describe("usePreparation: the guest's return (prov 5)", () => {
   const resumeSaveId = "0b5c1f6e-8a3d-4c2b-9e7f-1a2b3c4d5e6f";
 
   it("saves the first draft once, with the save id kept over the sign-in", async () => {
-    useServer();
+    startServer();
     // ChatInterface restored the guest's choices from the pending draft.
     customerPicks({ siteType: "portfolio", style: "minimal" });
     const first = open({ resumeSaveId });
@@ -327,7 +455,7 @@ describe("usePreparation: the guest's return (prov 5)", () => {
   });
 
   it("resends a lost answer with the same save id and gets the same revision", async () => {
-    useServer();
+    startServer();
     customerPicks({ style: "warm" });
     server.state.dropNextPutAnswer = true;
     const { result } = open({ resumeSaveId });
@@ -346,7 +474,7 @@ describe("usePreparation: Alina proposes (prov 6)", () => {
   const suggestion = { id: "s1", text: "Lägg till öppettider", by: "alina" as const };
 
   it("turns a late change from an older revision into a proposal, without a request", async () => {
-    useServer({ revision: 2, basis: basisWith({ style: "warm" }) });
+    startServer({ revision: 2, basis: basisWith({ style: "warm" }) });
     const { result } = open();
     await settle();
 
@@ -368,7 +496,7 @@ describe("usePreparation: Alina proposes (prov 6)", () => {
   });
 
   it("saves a change from the current revision as Alina's, and proposes it when the server turns it away", async () => {
-    useServer({ revision: 2, basis: basisWith({ style: "warm" }) });
+    startServer({ revision: 2, basis: basisWith({ style: "warm" }) });
     const { result } = open();
     await settle();
 
@@ -394,7 +522,7 @@ describe("usePreparation: Alina proposes (prov 6)", () => {
   });
 
   it("proposes while the customer's own change waits", async () => {
-    useServer({ revision: 2, basis: basisWith({ style: "warm" }) });
+    startServer({ revision: 2, basis: basisWith({ style: "warm" }) });
     const { result } = open();
     await settle();
     customerPicks({ style: "bold" });
@@ -411,7 +539,7 @@ describe("usePreparation: Alina proposes (prov 6)", () => {
 
 describe("usePreparation: confirm", () => {
   it("saves the waiting change first, then confirms that revision", async () => {
-    useServer({ revision: 1, basis: basisWith({ style: "warm" }) });
+    startServer({ revision: 1, basis: basisWith({ style: "warm" }) });
     const { result } = open();
     await settle();
     customerPicks({ style: "bold" });

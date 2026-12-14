@@ -27,6 +27,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   DEFAULT_INIT_BUILD_CHOICES,
   MAX_PAGE_COUNT_CHOICE,
+  editInitBuildChoices,
   getCurrentInitBuildChoices,
   getCustomerInitBuildChoices,
   normalizeInitDossierExclusions,
@@ -133,6 +134,9 @@ type View = {
   error: string | null;
   proposals: PreparationAlinaProposal[];
 };
+
+/** `leaving`: the panel closes or unmounts; the waiting change is sent anyway. */
+type FlushOptions = { leaving?: boolean };
 
 type PutResult =
   | { kind: "ok"; revision: number; digest: string }
@@ -262,9 +266,13 @@ export function usePreparation({
   const resumeRef = useRef<string | null>(resumeSaveId);
   /** The non-store fields the customer edited on this page (kept when a first draft arrives late). */
   const editedFieldsRef = useRef(new Set<keyof PreparationBasisPatch>());
+  /** The choice fields the customer changed while the panel was open (merged onto a late first draft). */
+  const editedChoiceFieldsRef = useRef(new Set<keyof InitBuildChoices>());
+  /** The customer had changed the choices before the panel opened: then the store wins whole, as on a normal open. */
+  const choicesChangedBeforeOpenRef = useRef(false);
   /** Set while the hook writes the store itself, so it is not read as the customer's change. */
   const applyingRef = useRef(false);
-  const flushRef = useRef<() => Promise<void>>(async () => {});
+  const flushRef = useRef<(options?: FlushOptions) => Promise<void>>(async () => {});
 
   useEffect(() => {
     if (resumeSaveId && viewRef.current.server.revision === null) resumeRef.current = resumeSaveId;
@@ -310,6 +318,7 @@ export function usePreparation({
 
   const put = useCallback(async (
     body: { baseRevision: number | null; saveId: string; by: PreparationAuthor; basis: PreparationBasisV1 },
+    keepalive = false,
   ): Promise<PutResult> => {
     if (!projectId) return { kind: "error", message: "Projektet saknas." };
     try {
@@ -317,6 +326,8 @@ export function usePreparation({
         method: "PUT",
         headers: { "content-type": "application/json" },
         body: JSON.stringify(body),
+        // A save sent while the panel closes may outlive the page.
+        ...(keepalive && { keepalive: true }),
       });
       const json = await readJson(response);
       if (response.ok && typeof json.revision === "number" && typeof json.digest === "string") {
@@ -329,13 +340,15 @@ export function usePreparation({
     }
   }, [projectId]);
 
-  const flush = useCallback(async (): Promise<void> => {
+  const flush = useCallback(async (options: FlushOptions = {}): Promise<void> => {
     clearTimer();
-    if (!projectId || !enabled) return;
+    if (!projectId || (!enabled && !options.leaving)) return;
     if (inFlightRef.current) {
       // One request at a time; the change goes out when this one has answered.
       await inFlightRef.current;
-      return flushRef.current();
+      // Another project's state may have replaced this one meanwhile.
+      if (options.leaving && projectRef.current !== projectId) return;
+      return flushRef.current(options);
     }
     const start = viewRef.current;
     if (!start.dirty || start.status === "stale") return;
@@ -353,10 +366,16 @@ export function usePreparation({
     const saveId = pendingSaveRef.current.id;
     const sentSeq = editSeqRef.current;
     const epoch = epochRef.current;
+    // A save sent on leaving still lands in this project's state (a reopened
+    // panel reads it); any other answer belongs to the epoch that sent it.
+    const stillCurrent = () => (options.leaving ? projectRef.current === projectId : epoch === epochRef.current);
     publish({ status: "saving", error: null });
     const run = (async () => {
-      const result = await put({ baseRevision: start.server.revision, saveId, by: "customer", basis: parsed.data });
-      if (epoch !== epochRef.current) return;
+      const result = await put(
+        { baseRevision: start.server.revision, saveId, by: "customer", basis: parsed.data },
+        Boolean(options.leaving),
+      );
+      if (!stillCurrent()) return;
       if (result.kind === "ok") {
         pendingSaveRef.current = null;
         const dirty = editSeqRef.current !== sentSeq;
@@ -429,9 +448,21 @@ export function usePreparation({
         // The first answer came after the change: it is saved on top of this
         // draft, which keeps every field the customer has not edited here.
         const edited = Object.fromEntries([...editedFieldsRef.current].map((field) => [field, current.local[field]]));
+        // The choices too: untouched, they are the draft's; changed in the open
+        // panel, only those fields are the customer's (a new style or site
+        // type drops the draft's variant and card); changed before the panel
+        // opened, the store wins whole, as on a normal open.
+        if (getCustomerInitBuildChoices() === undefined) {
+          loadChoicesIntoStore(draft.basis.choices);
+        } else if (!choicesChangedBeforeOpenRef.current && editedChoiceFieldsRef.current.size > 0) {
+          const store = basisChoicesFromStore(getCurrentInitBuildChoices());
+          const picked = Object.fromEntries([...editedChoiceFieldsRef.current].map((field) => [field, store[field]]));
+          loadChoicesIntoStore(editInitBuildChoices(draft.basis.choices, picked));
+        }
         publish({
           facts, confirmed, status: keepStatus(),
           local: { ...withoutChoices(draft.basis), ...edited },
+          choices: basisChoicesFromStore(getCurrentInitBuildChoices()),
           server: { revision: draft.revision, digest: draft.digest, basis: draft.basis },
         });
         if (!timerRef.current) schedule();
@@ -459,7 +490,21 @@ export function usePreparation({
     if (customerChanged && choicesKey(store) !== choicesKey(draft.basis.choices)) markDirty();
   }, [enabled, loadChoicesIntoStore, markDirty, projectId, publish, schedule]);
 
-  // Open, close and project change: a fresh epoch drops every older answer.
+  /**
+   * Close, unmount or project change: a fresh epoch drops every older answer,
+   * and a change still in its debounce is sent now instead of lost. Only a
+   * waiting timer counts, so StrictMode's extra mount and cleanup (nothing
+   * waits yet) and the stale state (it keeps no timer) send nothing.
+   */
+  const leave = useCallback(() => {
+    const waiting = timerRef.current !== null;
+    epochRef.current += 1;
+    clearTimer();
+    const { dirty, status } = viewRef.current;
+    if (waiting && dirty && status !== "stale") void flushRef.current({ leaving: true });
+  }, [clearTimer]);
+
+  // Open, close and project change.
   useEffect(() => {
     epochRef.current += 1;
     clearTimer();
@@ -471,15 +516,16 @@ export function usePreparation({
       if (switched) {
         pendingSaveRef.current = null;
         editedFieldsRef.current.clear();
+        editedChoiceFieldsRef.current.clear();
         viewRef.current = initialView(entry);
       }
     }
+    if (viewRef.current.server.revision === null && !viewRef.current.dirty) {
+      choicesChangedBeforeOpenRef.current = getCustomerInitBuildChoices() !== undefined;
+    }
     void load();
-    return () => {
-      epochRef.current += 1;
-      clearTimer();
-    };
-  }, [clearTimer, enabled, entry, load, projectId]);
+    return leave;
+  }, [clearTimer, enabled, entry, leave, load, projectId]);
 
   // The store is the live truth for the choices: the customer's change there is saved.
   useEffect(() => {
@@ -488,7 +534,12 @@ export function usePreparation({
       if (applyingRef.current) return;
       // A reset after a build start, or a hydrated order, is not the customer's change.
       if (!getCustomerInitBuildChoices()) return;
-      if (choicesKey(getCurrentInitBuildChoices()) === JSON.stringify(viewRef.current.choices)) return;
+      const before = viewRef.current.choices;
+      const after = basisChoicesFromStore(getCurrentInitBuildChoices());
+      if (JSON.stringify(after) === JSON.stringify(before)) return;
+      for (const field of new Set([...Object.keys(before), ...Object.keys(after)]) as Set<keyof InitBuildChoices>) {
+        if (JSON.stringify(before[field]) !== JSON.stringify(after[field])) editedChoiceFieldsRef.current.add(field);
+      }
       markDirty();
     });
   }, [enabled, markDirty, projectId]);
