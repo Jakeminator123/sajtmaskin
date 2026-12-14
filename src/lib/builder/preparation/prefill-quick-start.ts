@@ -13,6 +13,10 @@
  *   `withoutContacts`, as in the mail's start prompt.
  * - The chosen sections become `requirements.include`, by the plan's label, in
  *   the plan's order. An id the plan does not know is left out.
+ * - The sections the cube preselected and the company unticked become
+ *   `requirements.exclude`, by the plan's label: the explicit deselections, as
+ *   in the mail's start prompt (`alinaPlanUntickedLabels`, pilot 1 fynd 1).
+ *   A section never preselected is no deselection.
  * - The cube's style is the builder's own `choices.style` (same ids). An
  *   unknown style is left out.
  * - An older client's «one page» tick is `choices.pageCount` 1.
@@ -35,7 +39,7 @@
 import { createHash } from "node:crypto";
 import { DEFAULT_INIT_BUILD_CHOICES, type InitBuildChoices } from "@/lib/builder/init-build-choices";
 import { parseSketch } from "@/lib/alina-library/sketch/schema";
-import { buildAlinaPlan } from "@/lib/kostnadsfri/alina-plan";
+import { alinaPlanUntickedLabels, buildAlinaPlan } from "@/lib/kostnadsfri/alina-plan";
 import { buildAlinaQuestions } from "@/lib/kostnadsfri/alina-questions";
 import { capText, cleanText, type AlinaCompanyFacts } from "@/lib/kostnadsfri/alina-start-prompt";
 import { readAlinaStyle } from "@/lib/kostnadsfri/alina-style";
@@ -106,6 +110,16 @@ function sectionIncludes(record: QuickStartRecord, site: QuickSite): string[] {
     });
 }
 
+/** The cube's preselected sections the company unticked, by the plan's label. */
+function sectionExcludes(record: QuickStartRecord, site: QuickSite): string[] {
+  if (!record.sections?.length) return [];
+  return alinaPlanUntickedLabels(alinaPlanSiteFor(site), record.answers, record.sections)
+    .flatMap((label) => {
+      const text = cleanText(label);
+      return text ? [text] : [];
+    });
+}
+
 function addressSuggestion(value: unknown): PreparationRegisterAddressSuggestion | null {
   const parsed = addressSchema.safeParse(value);
   if (!parsed.success) return null;
@@ -126,6 +140,7 @@ export function basisFromQuickStart(input: QuickStartPrefillInput): PreparationB
   const { record, site } = input;
   const goals = answerGoals(record, site);
   const include = sectionIncludes(record, site);
+  const exclude = sectionExcludes(record, site);
   const style = readAlinaStyle(record.style)?.id;
   const sketch = input.sketch === undefined || input.sketch === null ? null : parseSketch(input.sketch);
   const choices: InitBuildChoices = {
@@ -141,7 +156,7 @@ export function basisFromQuickStart(input: QuickStartPrefillInput): PreparationB
     prompt: orderText(input.company),
     choices,
     theme: { designThemePreset: null, themeColors: null },
-    requirements: { goals, tone: null, include, exclude: [] },
+    requirements: { goals, tone: null, include, exclude },
     suggestions: [],
     factSuggestions: { registerAddress: addressSuggestion(input.registerAddress) },
     sketch,

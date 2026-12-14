@@ -329,19 +329,44 @@ export function alinaPlanUntickedCapabilities(
   answers: ReadonlyArray<AlinaPlanAnswer>,
   ids: ReadonlyArray<string>,
 ): string[] {
+  return untickedSections(site, answers, ids).flatMap((section) => PART_CAPABILITY[section.id as SectionId] ?? []);
+}
+
+/**
+ * The parts the cube preselected and the visitor unticked, by the label the
+ * visitor saw, in the plan's order: the explicit deselections the mail's
+ * first message names (pilot 1 fynd 1, 2026-12-14). Same rule and same `site`
+ * as `alinaPlanUntickedCapabilities`: a part never preselected is no
+ * deselection, and a stored choice the plan no longer matches gives none.
+ */
+export function alinaPlanUntickedLabels(
+  site: AlinaPlanSite,
+  answers: ReadonlyArray<AlinaPlanAnswer>,
+  ids: ReadonlyArray<string>,
+): string[] {
+  return untickedSections(site, answers, ids).map((section) => section.label);
+}
+
+function untickedSections(
+  site: AlinaPlanSite,
+  answers: ReadonlyArray<AlinaPlanAnswer>,
+  ids: ReadonlyArray<string>,
+): AlinaPlanSection[] {
   if (ids.length === 0) return [];
   const plan = buildAlinaPlan(site, answers);
   if (ids.some((id) => !plan.some((section) => section.id === id))) return [];
   const picked = new Set(ids);
-  return plan
-    .filter((section) => section.selected && !picked.has(section.id))
-    .flatMap((section) => PART_CAPABILITY[section.id as SectionId] ?? []);
+  return plan.filter((section) => section.selected && !section.locked && !picked.has(section.id));
+}
+
+/** «Bokning, Om oss och Kontakt». */
+export function joinPlanLabels(labels: ReadonlyArray<string>): string {
+  return labels.length > 1 ? `${labels.slice(0, -1).join(", ")} och ${labels.at(-1)}` : (labels[0] ?? "");
 }
 
 /** «Startsida, Tjänster, Tidigare jobb och Kontakt». */
 export function alinaPlanLabels(site: AlinaPlanSite, answers: ReadonlyArray<AlinaPlanAnswer>, ids: ReadonlyArray<string>): string {
-  const labels = alinaPlanBuildHints(site, answers, ids).map((section) => section.label);
-  return labels.length > 1 ? `${labels.slice(0, -1).join(", ")} och ${labels.at(-1)}` : (labels[0] ?? "");
+  return joinPlanLabels(alinaPlanBuildHints(site, answers, ids).map((section) => section.label));
 }
 
 /** How many of the parts the first build makes into pages, the start page included: the route plan's first-build default. */

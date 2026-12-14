@@ -124,8 +124,11 @@ mejlkoppling och hamnar under «utan mejlkoppling» i adminens tratt.
 ort finns; telefonnumret, gatuadressen och kontaktpersonen («Provperson
 Testsson») finns inte; en
 saknad uppgift är en märkt platshållare; en sida (`/`) med de valda delarna
-som avsnitt. Första meddelandet i chatten har svaren från flik 1 under egen
-rubrik och «Sajten ska ha: …» utan den urkryssade delen.
+som avsnitt, och ingen menypunkt eller länk till den urkryssade delen. Första
+meddelandet i chatten har svaren från flik 1 under egen rubrik, «Sajten ska ha:
+…» utan den urkryssade delen och «Vi har valt bort: …» med den
+(`composeAlinaStartPrompt`). Förberedelsens utkast (`updatedBy: "prefill"`) har
+samma del under `requirements.exclude`.
 
 **Var utfallet läses**
 

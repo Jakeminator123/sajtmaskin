@@ -77,14 +77,25 @@ function listLine(label: string, items: readonly string[]): string | null {
   return items.length ? `${label}: ${items.join("; ")}` : null;
 }
 
+/** A project's name is the customer's text: one line, short. */
+const CONTEXT_NAME_MAX_CHARS = 120;
+
 /**
- * The project as Alina reads it, from the server's own draft and facts only.
- * Requirements and facts first, so a long order text cannot push them out.
+ * The project as Alina reads it, from the project's own name and the server's
+ * own draft and facts only. The name first, so she knows which project the
+ * question is about (pilot 2 F4); then requirements and facts, so a long order
+ * text cannot push them out.
  */
-export function preparationContext(basis: PreparationBasisV1 | null, facts: PreparationFacts | null): string {
+export function preparationContext(
+  basis: PreparationBasisV1 | null,
+  facts: PreparationFacts | null,
+  projectName: string | null = null,
+): string {
   const requirements = basis?.requirements;
   const prompt = basis?.prompt.trim() ?? "";
+  const name = projectName?.replace(/\s+/gu, " ").trim().slice(0, CONTEXT_NAME_MAX_CHARS) ?? "";
   return [
+    name ? `Projektets namn: ${name}` : null,
     ...(requirements
       ? [
           listLine("Kundens mål", requirements.goals),

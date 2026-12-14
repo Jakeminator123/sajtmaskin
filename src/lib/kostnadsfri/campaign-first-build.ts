@@ -352,7 +352,7 @@ function floorLines(input: CampaignFirstBuildInput, site: QuickSite): string[] {
     EXTRA_SECTION_RULE,
     // SKISSGOLV2 T3: an unticked part is never built, not as one of the new sections either.
     ...(unchosen.length > 0
-      ? [`The company left these parts of the cube unticked: ${unchosen.map((label) => quoted(label, 60)).join(", ")}. Add no section for them, not as a new section either.`]
+      ? [`The company left these parts of the cube unticked: ${unchosen.map((label) => quoted(label, 60)).join(", ")}. Add no section, menu item or link for them, not as a new section either.`]
       : []),
   ];
 }

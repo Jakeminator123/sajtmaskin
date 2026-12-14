@@ -263,6 +263,13 @@ describe("usePreparation: the mirror (prov 4)", () => {
     customerPicks({ tone: "playful" });
     await settle(10 * PREPARATION_SAVE_DEBOUNCE_MS);
     expect(server.puts()).toHaveLength(1);
+    // Saving now says so (a question to Alina waits for it, pilot 2 F3).
+    let outcome: Awaited<ReturnType<typeof result.current.saveNow>> | undefined;
+    await act(async () => {
+      outcome = await result.current.saveNow();
+    });
+    expect(outcome).toEqual({ status: "stale" });
+    expect(server.puts()).toHaveLength(1);
 
     act(() => result.current.resolveStale("mine"));
     await settle();
@@ -537,6 +544,20 @@ describe("usePreparation: the guest's return (prov 5)", () => {
     expect(server.puts()).toHaveLength(1);
   });
 
+  it("says when saving now leaves the change unsaved (pilot 2 F3)", async () => {
+    startServer();
+    const { result } = open();
+    await settle();
+    customerPicks({ style: "warm" });
+    server.state.dropNextPutAnswer = true;
+    let outcome: Awaited<ReturnType<typeof result.current.saveNow>> | undefined;
+    await act(async () => {
+      outcome = await result.current.saveNow();
+    });
+    expect(outcome).toEqual({ status: "error", message: "Underlaget kunde inte sparas. Kontrollera anslutningen." });
+    expect(result.current).toMatchObject({ status: "error", dirty: true });
+  });
+
   it("resends a lost answer with the same save id and gets the same revision", async () => {
     startServer();
     customerPicks({ style: "warm" });
@@ -546,7 +567,11 @@ describe("usePreparation: the guest's return (prov 5)", () => {
     expect(result.current.status).toBe("error");
     expect(server.state.draft?.revision).toBe(1);
 
-    await act(() => result.current.saveNow());
+    let outcome: Awaited<ReturnType<typeof result.current.saveNow>> | undefined;
+    await act(async () => {
+      outcome = await result.current.saveNow();
+    });
+    expect(outcome).toEqual({ status: "saved" });
     expect(server.puts().map(({ body }) => body!.saveId)).toEqual([resumeSaveId, resumeSaveId]);
     expect(result.current).toMatchObject({ status: "idle", revision: 1, dirty: false });
     expect(server.state.draft?.revision).toBe(1);

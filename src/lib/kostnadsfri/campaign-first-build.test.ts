@@ -189,7 +189,7 @@ describe("buildCampaignFirstBuildContext", () => {
     // A preselected part the company took out has no section, and the list says so.
     expect(text.split("\n").filter((line) => /^\d+\. /.test(line)).join("\n")).not.toContain("«Tidigare jobb»");
     // Every part left unticked on the cube is named, preselected or not, so none comes back as a new section (T3).
-    expect(text).toContain("The company left these parts of the cube unticked: «Tidigare jobb», «Om oss», «Var vi arbetar», «Vanliga frågor». Add no section for them, not as a new section either.");
+    expect(text).toContain("The company left these parts of the cube unticked: «Tidigare jobb», «Om oss», «Var vi arbetar», «Vanliga frågor». Add no section, menu item or link for them, not as a new section either.");
     // The first build is one page (ägarbeslut 2026-12-10): every section stands on it.
     expect(text).toContain("This first build makes the start page only");
     // Unknown ids never become instructions: the draft alone is the floor, as without a plan.
@@ -639,14 +639,14 @@ describe("the draft's sections as the start page's floor, in the context", () =>
     expect(text).not.toContain("«Det här är bra att ha med.»");
     expect(text).not.toMatch(/«Om [^»]+\.» \(the draft's about/);
     expect(text).toContain("«Från första samtal till färdigt jobb.» (the draft's steps");
-    expect(text).toContain("The company left these parts of the cube unticked: «Offertförfrågan», «Om oss», «Var vi arbetar», «Vanliga frågor». Add no section for them, not as a new section either.");
+    expect(text).toContain("The company left these parts of the cube unticked: «Offertförfrågan», «Om oss», «Var vi arbetar», «Vanliga frågor». Add no section, menu item or link for them, not as a new section either.");
     expect(list(buildCampaignFirstBuildContext({ ...input, sections }))).toHaveLength(5);
   });
 
   it("names a part that was never ticked too, so the build cannot add it as a new section (T3)", () => {
     // Bygg leaves «Vanliga frågor» unticked by default; the build added it as a new section on staging (S1).
     const text = sectionList(buildCampaignFirstBuildContext(input));
-    expect(text).toContain("The company left these parts of the cube unticked: «Var vi arbetar», «Vanliga frågor». Add no section for them, not as a new section either.");
+    expect(text).toContain("The company left these parts of the cube unticked: «Var vi arbetar», «Vanliga frågor». Add no section, menu item or link for them, not as a new section either.");
     // Every part ticked: no such line. No plan: no such line either.
     expect(sectionList(buildCampaignFirstBuildContext({ ...input, sections: buildAlinaPlan(site).map((part) => part.id) }))).not.toContain("unticked");
     expect(sectionList(buildCampaignFirstBuildContext({ ...input, sections: [] }))).not.toContain("unticked");
@@ -899,7 +899,7 @@ describe("the draft's photographs (FOTO)", () => {
         expect(block.filter((line) => /^\d+\. /.test(line)), name).toHaveLength(floor.sections.length);
         expect(block, name).toContain(EXTRA_SECTION_RULE);
         expect(block.at(-1), name).toBe(floor.unchosen.length > 0
-          ? `The company left these parts of the cube unticked: ${floor.unchosen.map((label) => `«${label}»`).join(", ")}. Add no section for them, not as a new section either.`
+          ? `The company left these parts of the cube unticked: ${floor.unchosen.map((label) => `«${label}»`).join(", ")}. Add no section, menu item or link for them, not as a new section either.`
           : EXTRA_SECTION_RULE);
         if (sections.length < partsOf(one.answers).length && floor.unchosen.length > 0) unticked += 1;
         if (photos.length > 0) {

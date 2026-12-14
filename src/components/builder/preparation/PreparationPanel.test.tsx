@@ -79,6 +79,8 @@ type ServerOptions = {
   confirmAnswer?: { status: number; body: unknown };
   /** L5c PR N: the GET says this account can ask Alina. */
   alina?: boolean;
+  /** The one test that asks her: her route answers with this NDJSON and may be called. */
+  alinaAnswer?: string;
 };
 
 function fakeServer(options: ServerOptions = {}) {
@@ -115,13 +117,16 @@ function fakeServer(options: ServerOptions = {}) {
         capacity: options.capacityFirst ? DEFERRED_PAGE : { transport: "init-choices", items: [], digest: "0".repeat(64) },
       });
     }
+    if (url === `${ROUTE}/alina` && method === "POST" && options.alinaAnswer !== undefined) {
+      return new Response(options.alinaAnswer, { status: 200, headers: { "content-type": "application/x-ndjson" } });
+    }
     if (url === "/api/dossiers/catalog") return respond(200, catalogResponse());
     if (url.startsWith("/api/builder/init-catalog")) return respond(200, INIT_CATALOG);
     if (url === `/api/projects/${PROJECT}/preferences`) return respond(200, { success: true, business: null, lastSetAt: null });
     if (url === `/api/projects/${PROJECT}/chat`) return respond(200, { chatId: "chat_started" });
     return respond(404, { error: "not_found" });
   });
-  return { state, calls, fetchMock, puts: () => calls.filter((call) => call.method === "PUT") };
+  return { state, calls, fetchMock, options, puts: () => calls.filter((call) => call.method === "PUT") };
 }
 
 let server: ReturnType<typeof fakeServer>;
@@ -170,7 +175,11 @@ beforeEach(() => {
 
 afterEach(() => {
   // Every test: only the basis, the static catalogs and the company facts were called.
+  // The one test that asks Alina (pilot 2 F3) may call her route, after the customer's question only.
+  const alinaRoute = `${ROUTE}/alina`;
+  const asksAlina = server?.options.alinaAnswer !== undefined;
   for (const call of server?.calls ?? []) {
+    if (asksAlina && call.url === alinaRoute && call.method === "POST") continue;
     for (const pattern of FORBIDDEN) expect(call.url).not.toMatch(pattern);
     expect(ALLOWED.some((pattern) => pattern.test(call.url))).toBe(true);
   }
@@ -607,6 +616,37 @@ describe("PreparationPanel: Alina's column (L5c PR N)", () => {
     fireEvent.keyDown(screen.getByRole("region", { name: "Förbered bygget" }), { key: "Escape" });
     await settle();
     expect(getPreparationAlinaShown()).toBe(false);
+  });
+
+  it("saves the text written before «Förbered» into the draft before her question, not on open (pilot 2 F3)", async () => {
+    const answer = [
+      { type: "session", session: "t1" },
+      { type: "answer", text: "Hej!" },
+      { type: "done", usage: { lane: "fast", rounds: 1, toolCalls: 0, promptTokens: 1, completionTokens: 1, ms: 1 } },
+    ].map((event) => JSON.stringify(event)).join("\n");
+    startServer({ alina: true, alinaAnswer: `${answer}\n` });
+    renderWelcome();
+    fireEvent.click(screen.getByRole("button", { name: /^Förbered/ }));
+    await settle();
+    // Opening still saves nothing (contract §3.2).
+    expect(server.puts()).toHaveLength(0);
+
+    fireEvent.change(screen.getByLabelText("Din fråga till Alina"), { target: { value: "Föreslå en första skiss" } });
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Fråga Alina" }));
+    });
+    await settle();
+
+    const order = server.calls.map(({ method, url }) => `${method} ${url}`);
+    const put = order.indexOf(`PUT ${ROUTE}`);
+    const question = order.indexOf(`POST ${ROUTE}/alina`);
+    expect(put).toBeGreaterThanOrEqual(0);
+    expect(question).toBeGreaterThan(put);
+    // The draft Alina's route reads holds the customer's own text.
+    expect((server.puts()[0].body!.basis as PreparationBasisV1).prompt).toBe("Ett kafé i Malmö med uteservering");
+    expect(server.state.basis?.prompt).toBe("Ett kafé i Malmö med uteservering");
+    expect(screen.getByText("Hej!")).toBeTruthy();
+    expect(start).not.toHaveBeenCalled();
   });
 
   it("hides the column outside her audience; the rest of the preparation works as before", async () => {

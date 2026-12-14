@@ -22,7 +22,7 @@ export function preparationError(status: number, error: string, message: string,
 export async function resolvePreparationOwner(
   request: Request,
   projectIdParam: string,
-): Promise<{ owner: PreparationOwner; user: PreparationUser } | { response: NextResponse }> {
+): Promise<{ owner: PreparationOwner; user: PreparationUser; projectName: string | null } | { response: NextResponse }> {
   const user = await getCurrentUser(request);
   if (!user?.id) {
     return { response: preparationError(401, "unauthorized", "Logga in för att spara och bekräfta byggunderlaget.") };
@@ -38,6 +38,8 @@ export async function resolvePreparationOwner(
     owner: { userId: user.id, projectId: project.id },
     // An unsaved campaign account carries the company's name, not a person's (as `alina-local.ts`).
     user: { id: user.id, name: isUnclaimedCampaignAccount(user) ? null : user.name ?? null, email: user.email ?? null },
+    // Alina's question names the project it is about (pilot 2 F4, 2026-12-14).
+    projectName: typeof project.name === "string" && project.name.trim() ? project.name.trim() : null,
   };
 }
 
