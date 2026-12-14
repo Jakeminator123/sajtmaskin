@@ -77,7 +77,10 @@ Aktuella checklistor per lane ägs av
    (`src/lib/gen/verify/tier3-readiness.ts` — saknad env → 412
    `tier3_env_not_ready`; saknad F2-parent / L2-dom
    `blocked`/`pending`/`indeterminate`/`superseded` → 409; L6 `running`-claim
-   är `pending`) innan VM-ReleaseGate.
+   är `pending`) innan VM-ReleaseGate. En version i `repair_available` (en
+   sparad reparation väntar på att accepteras) svarar 409
+   `repair_awaiting_acceptance` före leasen, utan utslag (ägarbeslut
+   2026-12-14, `SM-195`).
    Samma funktion körs i `triggerServerVerification` och
    `triggerBuildErrorRepair` under lease mot exakt `filesRevision`:
    före första F3-gaten, efter varje reparation och omedelbart före

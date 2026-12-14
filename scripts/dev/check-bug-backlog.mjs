@@ -307,7 +307,7 @@ const RETIRED_ID_LEDGER = Object.freeze([
   // Samma dag, betalreparationen: en aterstallning nollar inte versionens
   // reparationstak, byggaren minns versionstakets avslag till `reopensAt`, och
   // servergranskningens reparationsslinga ger `our_fault` efter vart
-  // installfel. (SM-195 ar bara delvis ratt och star kvar oppen.)
+  // installfel. (SM-195 rattades dar bara delvis; se sist i listan.)
   "SM-202",
   "SM-204",
   "SM-226",
@@ -323,6 +323,12 @@ const RETIRED_ID_LEDGER = Object.freeze([
   "SM-212",
   "SM-223",
   "SM-231",
+  // Samma dag, agarbeslutet om SM-194 och SM-195: en version som
+  // reparationsrutten fallt utan utslag stangs inte av sig sjalv (godtaget som
+  // det ar, SM-194), och ett tomt /repair eller ett direkt /quality-gate pa en
+  // repair_available-version svarar 409 utan utslag (SM-195).
+  "SM-194",
+  "SM-195",
 ]);
 
 /**

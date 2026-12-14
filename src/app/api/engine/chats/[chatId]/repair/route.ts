@@ -169,6 +169,36 @@ function codeProjectToFiles(content: string): CodeFile[] {
   return parseCodeProject(content).files;
 }
 
+/**
+ * SM-195 (the owner's decision 2026-12-14): a request whose repair context
+ * names no error, no failed check, no error line and no visual finding (the
+ * gate's timing in `qualityGateMeta` and `scaffoldRetry` name none). On a
+ * `repair_available` version such a call has nothing to repair; it would only
+ * run the gate on the files the saved repair replaces.
+ */
+function repairContextNamesNoError(context: z.infer<typeof repairContextSchema>): boolean {
+  const hasLine = (lines: string[] | undefined) => lines?.some((line) => line.trim()) ?? false;
+  return !context.qualityGate?.length && !context.visualQA?.length &&
+    !hasLine(context.currentVersionErrors) && !hasLine(context.previousVersionErrors);
+}
+
+/**
+ * SM-195: an empty call on a version with a saved repair awaiting acceptance
+ * answers 409 and leaves the version, its order and every count as they were.
+ */
+function repairAwaitingAcceptanceResponse() {
+  return NextResponse.json(
+    {
+      success: false,
+      error:
+        "Versionen har en sparad reparation som väntar på att accepteras. Acceptera den, eller skicka felet som ska repareras.",
+      code: "repair_awaiting_acceptance",
+      retryable: false,
+    },
+    { status: 409 },
+  );
+}
+
 function normalizeRepairContextLines(lines: string[] | undefined, label: string): string[] {
   if (!Array.isArray(lines) || lines.length === 0) return [];
   return lines
@@ -404,6 +434,15 @@ async function handlePOST(req: Request, ctx: { params: Promise<{ chatId: string 
       return NextResponse.json({ error: "Version not found for chat" }, { status: 404 });
     }
 
+    // SM-195 (the owner's decision 2026-12-14): an empty call on a version
+    // with a saved repair is refused before the billing preflight, the lease
+    // and any write: no booking, no claim key, no verdict, no count. The
+    // same refusal is read again under the lease (below).
+    const emptyRepairRequest = repairContextNamesNoError(repairContext);
+    if (emptyRepairRequest && scopedVersion.version.verification_state === "repair_available") {
+      return repairAwaitingAcceptanceResponse();
+    }
+
     internalVersionId = scopedVersion.version.id;
 
     // A current generation gets its completion marker from successful
@@ -468,6 +507,13 @@ async function handlePOST(req: Request, ctx: { params: Promise<{ chatId: string 
     if (!snapshot || snapshot.files.length === 0) {
       await releaseBookedRepair();
       return NextResponse.json({ error: "No files found for version" }, { status: 404 });
+    }
+    // SM-195: a repair saved after the read above. Nothing has run or been
+    // marked yet, so any booking goes back, also a paid one; the finally only
+    // releases the lease.
+    if (emptyRepairRequest && snapshot.verificationState === "repair_available") {
+      await releaseBookedRepair({ includePaid: true });
+      return repairAwaitingAcceptanceResponse();
     }
     const codeFiles = snapshot.files;
     versionFailedBeforeRepair = snapshot.verificationState === "failed";
@@ -864,9 +910,9 @@ async function handlePOST(req: Request, ctx: { params: Promise<{ chatId: string 
         // M1 on #2246: a gate that refused only on our install tooling is ours.
         // SM-195: without repair context nothing was repaired, so a refusal
         // stops the order only on a version that was already failed before
-        // this call; a `repair_available` or `pending` version gets no verdict
-        // (its order stays open and is charged as before), so an empty call
-        // can never turn an offered repair into a stop with two free repairs.
+        // this call; a `pending` version gets no verdict (its order stays
+        // open and is charged as before). An empty call on a `repair_available`
+        // version never gets here: it is refused with 409 above.
         if (failedNoContext && ourToolingRefusal()) {
           await settleOurFaultRun(currentVersionId, "repair_route_our_tooling");
         } else if (failedNoContext) {
