@@ -87,3 +87,22 @@ export function qualityGateRefusedCode(results: readonly GateResultRow[] | null 
     ) === true
   );
 }
+
+/**
+ * D04: the gate failed, and only on our side. Every failed check is our
+ * tooling's or configuration's (`repairable: false`) or an install that
+ * failed on our tooling (`toolingInstallFailureKind`, SM-224). `installTooling`
+ * says one of them is such an install, which the customer's code can bring
+ * about (F2 on #2254, the cap of ten). Null when nothing failed or a failed
+ * check says the code is at fault. One reading for the gate path
+ * (`qualityGateStopVerdict`) and the server-verify repair lane (SM-226).
+ */
+export function gateFailedOnlyOnOurTooling(
+  results: readonly GateResultRow[] | null | undefined,
+): { installTooling: boolean } | null {
+  const failing = results?.filter((result) => !result.passed) ?? [];
+  if (failing.length === 0) return null;
+  const installTooling = failing.filter((result) => toolingInstallFailureKind(result) !== null);
+  if (!failing.every((result) => result.repairable === false || installTooling.includes(result))) return null;
+  return { installTooling: installTooling.length > 0 };
+}

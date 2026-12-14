@@ -640,7 +640,12 @@ två:
   `SM-224`). Vårt avbrott är vår kostnad (05 §3D). Installfelet kan kundens
   kod framkalla (livscykelskript, `.npmrc`), så ett sådant stopp räknas i
   taket på tio (F2 på #2254, `QualityGateStopCause`); övriga `our_fault`
-  räknas i inget tak.
+  räknas i inget tak. Samma läsning gäller när servergranskningens
+  reparationsslinga slutar med versionen fälld (`repair_settled` i
+  `verifyVersionUnderLease`): föll grinden bara på vårt verktyg
+  (`gateFailedOnlyOnOurTooling`) och återskapade slingan inget kodfel före
+  fixern (`codeCheck` är inte `reproduced`), blir utslaget `our_fault`, med
+  orsaken install när en install var bland felen (`SM-226`).
 
 Ägarna klassar på samma sätt och avräknar medan de ännu håller versionslåset:
 efterkontrollkedjan
@@ -677,7 +682,7 @@ aldrig kastar:
 | --- | --- |
 | Hårda preflight-fel vid finalize: [runner.ts](../../src/lib/gen/stream/finalize-version/runner.ts) fäller raden och kedjan stannar på `snapshot_ineligible` | `rejected`, skrivet av debiteringen vid finalize (`qualityGateVerdict` i [credits-handler.ts](../../src/lib/api/engine/chats/credits-handler.ts)) innan usage kopplas. En version som vårt avbrott bröt får inget, och en återställd version som strömmen fällde efter ett stopp som inte var vårt fel stängs (`recovered`, se nedan) |
 | Vakthunden ([settle-stale-verification.ts](../../src/lib/gen/verify/settle-stale-verification.ts)) fäller en version som fastnat | `our_fault` |
-| Reparationsrutten (`/api/engine/chats/[chatId]/repair`) | Aldrig `our_fault`: kunden styr anropet och sammanhanget (N1 på #2230). `rejected` när ruttens egna kontroller underkänt koden i körningen: grinden föll på en kontroll av koden, en skyddad fil saknas, eller serverns syntaxkontroll hittade fel. Ett verktygs- eller konfigurationsfel (`repairable: false`, som kedjan och `/quality-gate` kallar vårt fel) och en rådgivande varning är ingen vägran (punkt D, fynd D1 på #2230). Det gäller också vid saknat sammanhang och tidsgränsen. Annars inget utslag: beställningen står öppen och debiteras som förut. En krasch i ruttens kod och en verifieringsmaskin som inte nås ger inget utslag, och en betald begäran stoppas då som `our_fault` (P2 på slutgranskningen av #2246); hade en kontroll i körningen redan underkänt koden står `rejected` kvar, och efter en sparad reparation debiteras den som förut (F1 på #2254) |
+| Reparationsrutten (`/api/engine/chats/[chatId]/repair`) | Aldrig `our_fault`: kunden styr anropet och sammanhanget (N1 på #2230). `rejected` när ruttens egna kontroller underkänt koden i körningen: grinden föll på en kontroll av koden, en skyddad fil saknas, eller serverns syntaxkontroll hittade fel. Ett verktygs- eller konfigurationsfel (`repairable: false`, som kedjan och `/quality-gate` kallar vårt fel) och en rådgivande varning är ingen vägran (punkt D, fynd D1 på #2230). Det gäller också vid tidsgränsen. Utan sammanhang (tomt `repairContext`, ingen fixer körs) ger en vägran `rejected` bara när versionen redan var `failed` före anropet; en `repair_available`- eller `pending`-version fälls då utan utslag (`SM-195`, delvis rättad: ett andra tomt anrop och `/quality-gate` ger fortfarande `rejected`). Annars inget utslag: beställningen står öppen och debiteras som förut. En krasch i ruttens kod och en verifieringsmaskin som inte nås ger inget utslag, och en betald begäran stoppas då som `our_fault` (P2 på slutgranskningen av #2246); hade en kontroll i körningen redan underkänt koden står `rejected` kvar, och efter en sparad reparation debiteras den som förut (F1 på #2254) |
 | Omverifieringen som reparationsrutten startar (`triggerServerVerification`) och deploy-reparationen (`triggerBuildErrorRepair` i [build-error-trigger.ts](../../src/lib/gen/verify/server-verify/build-error-trigger.ts)) | Grindens utslag; `our_fault` när en tidigare reparation dog, eller när en reparation avbröts och raden inte kunde gå tillbaka till `pending`. Deployreparationens utslag i loopen namnger dess begäran (`SM-198`) |
 | En krasch i efterkontrollkedjan (`postchecks_unavailable`) | `our_fault` |
 
@@ -876,15 +881,24 @@ igen {tid}; du kan ändra själv eller kontakta oss.» Texten lovar inget nytt
 bygge, eftersom kontots spärr kan hålla samtidigt.
 (`qualityGateVersionRepairCapResponse` i
 [quality-gate-build-block.ts](../../src/lib/credits/quality-gate-build-block.ts)).
+Byggaren visar avslaget en gång och minns versionen till `reopensAt`; den
+automatiska autofixen försöker inte igen förrän dess, men kundens eget klick
+når servern (`SM-204`, `useAutoFix.ts` och `useSendMessage.ts`).
 Taket läses utan lås: en reparation som fortfarande kör har inget utslag ännu,
 så samtidiga reparationer av samma version kan gå en bit över taket. Kan taket
 inte läsas nekas reparationen med 503, som när bokningen inte kan skrivas.
 Taket läses bara på reparationens egen chatt; en annan chatts version ger
-inget tak. Kvarvarande risk (`SM-202`): taket räknas per markör, och en
-återställning ger en ny version utan markör och därmed ny räkning, så en
-skriptad API-klient kan köra tre fällda reparationer per återställning till
-kostnad 0 utan att kontot spärras. Ingen regression: före taket fanns ingen
-gräns alls.
+inget tak. En återställning (restore eller rollback) nollar inte taket
+(`SM-202`): den återställda versionen får i samma transaktion ett kvitto på sin
+källa (kategorin `restore:source` i `engine_version_error_logs`, som rensningen
+aldrig tar; [restore-lineage.ts](../../src/lib/db/services/restore-lineage.ts),
+ingen migrering), och taket räknas ihop över alla versioner i chatten som
+återställts från samma rot: källan, kedjor av återställningar och syskon
+(`readVersionRepairCap` i
+[waived-version-repair.ts](../../src/lib/api/engine/chats/waived-version-repair.ts)),
+också på en återställd version som ännu saknar markör. En återställning gjord
+före kvittot räknas för sig, och en ny version som kunden bygger vidare på
+räknas för sig, som förut.
 
 **Autofix som vårt fel bröt (`SM-180`, F07 steg 2).** Bryter leverantören,
 vår databas eller vårt nätverk en autofix på plats av en version som redan har
@@ -1020,6 +1034,11 @@ som vakterna backade helt (`change_not_applied`) kostade 0 redan före F07
 3 i #2237, inte ägarens ord): backningen är vårt systems underkännande av
 modellens ändring, inte kundens fel, och fem sådana på ett dygn ska inte låsa en
 kund. Den räknas mot taket på tio, utom efter vårt fel eller kundens stopp.
+Effektlistans lås räknas som en sådan vakt: var följdändringens enda ändring
+effektlistan (`lib/site-effects.ts`), som finalize lägger tillbaka från basen,
+blir den `change_not_applied` i stället för en kopia av basen
+(`describeRevertedChange` i
+[turn-summary.ts](../../src/lib/gen/stream/turn-summary.ts)).
 
 **Tak på tio för slut som kunden kan upprepa (`SM-214`).** Samordnarens beslut
 2026-12-14 på granskningen av #2244, inte ägarens ord: efter tio order per
@@ -1152,10 +1171,11 @@ Kända begränsningar:
   av resten, som vid andra byggen.
 - Återöppningen har inget gränssnitt i admin, bara API-anropet.
 - Restfynden från granskningen av #2230 står i bugglistan: en `failed` rad
-  utan utslag stängs inte av sig själv (`SM-194`), reparationsrutten med tomt
-  sammanhang kan göra en `repair_available`-version slutligt underkänd
-  (`SM-195`) och återbetalningen utan konto väntar på kontots nästa byggstart
-  (`SM-197`).
+  utan utslag stängs inte av sig själv (`SM-194`), två tomma anrop till
+  reparationsrutten eller ett anrop till `/quality-gate` kan fortfarande göra en
+  `repair_available`-version slutligt underkänd (`SM-195`) och återbetalningen
+  utan konto väntar på kontots nästa byggstart (`SM-197`). En snabbändring
+  nollar versionens reparationstak (`SM-232`).
 - SM-178 (snabbstartens försök när grinden är avstängd) är en annan mekanism
   och ändras inte här.
 

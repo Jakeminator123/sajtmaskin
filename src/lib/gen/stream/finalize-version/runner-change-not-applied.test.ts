@@ -16,6 +16,7 @@ vi.mock("@/lib/db/client", () => ({
 
 const { finalizeAndSaveVersion } = await import("./runner");
 const { ChangeNotAppliedError } = await import("./errors");
+const { SITE_EFFECTS_KEPT_NOTE } = await import("../turn-summary");
 
 function input(generationMode: "init" | "followUp"): GenerationFinalizeInput {
   const routePlan: RoutePlan = {
@@ -58,13 +59,18 @@ const base = [
 ];
 const reverted = [{ file: "app/page.tsx", droppedElements: [{ kind: "svg-block", label: "inline SVG illustration" }] }];
 
-function prepared(files: typeof base, rejectedStructural: typeof reverted) {
+function prepared(
+  files: typeof base,
+  rejectedStructural: typeof reverted,
+  pinnedFiles?: Array<{ path: string; digest: string; restored: boolean }>,
+) {
   return {
     contentForVersion: files.map((file) => "```tsx file=" + file.path + "\n" + file.content + "\n```").join("\n"),
     filesJson: JSON.stringify(files), preflightResult: { postMergeFixes: [], previewStart: { canStartPreview: true } },
     preflightIssues: [], preflightFileCount: files.length, previewBlockingReason: null, finalizedFilesForPreview: files,
     scaffoldRetry: null, verifierBlockingFindings: [], rejectedShrinks: [], rejectedStructural,
     selectedDossierEnvKeys: [], crossFileStubs: [], stepTelemetry: {}, repairLedger: { exportInvocations: () => [] },
+    ...(pinnedFiles && { pinnedFiles }),
   } as never;
 }
 
@@ -78,9 +84,10 @@ describe("a follow-up whose every change the guards reverted (ägarbeslut 2026-1
     generationMode?: "init" | "followUp";
     previousFiles?: typeof base | undefined;
     targetVersionId?: string;
+    pinnedFiles?: Array<{ path: string; digest: string; restored: boolean }>;
   } = {}) {
     vi.spyOn(fastPath, "runFinalizeFastPath").mockResolvedValue(
-      prepared(overrides.files ?? base, overrides.rejectedStructural ?? reverted));
+      prepared(overrides.files ?? base, overrides.rejectedStructural ?? reverted, overrides.pinnedFiles));
     const addMessage = vi.spyOn(chatRepo, "addMessage").mockResolvedValue({ id: "msg_receipt" } as never);
     const logGeneration = vi.spyOn(chatRepo, "logGeneration").mockResolvedValue({} as never);
     const create = vi.spyOn(chatRepo, "addAssistantMessageAndCreateDraftVersion").mockRejectedValue(stop);
@@ -127,6 +134,40 @@ describe("a follow-up whose every change the guards reverted (ägarbeslut 2026-1
     await expect(result).rejects.toBe(stop);
     expect(create).toHaveBeenCalledTimes(1);
     expect(addMessage).not.toHaveBeenCalled();
+  });
+
+  // L4 PR G: finalize puts the base's `lib/site-effects.ts` back over a
+  // follow-up's rewrite. When that was the follow-up's only change, the saved
+  // project is its base file for file: no copy of the base, no charge.
+  describe("the pinned effect list", () => {
+    const effects = { path: "lib/site-effects.ts", language: "ts", content: "export const siteEffects = [];" };
+    const withEffects = [...base, effects];
+    const restoredPin = [{ path: "lib/site-effects.ts", digest: "e".repeat(64), restored: true }];
+
+    it("a follow-up whose only change was put back saves only the receipt", async () => {
+      const { result, addMessage, create, update } = run({
+        files: withEffects, previousFiles: withEffects, rejectedStructural: [], pinnedFiles: restoredPin });
+      const error = await result.catch((caught: unknown) => caught);
+      expect(error).toBeInstanceOf(ChangeNotAppliedError);
+      expect(error).toMatchObject({ baseVersionId: "ver_base", reason: SITE_EFFECTS_KEPT_NOTE });
+      expect(create).not.toHaveBeenCalled();
+      expect(update).not.toHaveBeenCalled();
+      const content = String(addMessage.mock.calls[0]?.[2]);
+      expect(content).toContain(`Jag kunde inte genomföra ändringen. Sajten är kvar som förut. ${SITE_EFFECTS_KEPT_NOTE}`);
+      // The note is said once.
+      expect(content.split(SITE_EFFECTS_KEPT_NOTE)).toHaveLength(2);
+    });
+
+    it.each([
+      ["another saved change", { files: [{ ...base[0], content: "export default function Page() { return <main />; }" }, base[1], effects] }],
+      ["a pin that was not put back", { pinnedFiles: [{ ...restoredPin[0]!, restored: false }] }],
+    ])("still creates a version with %s", async (_label, overrides) => {
+      const { result, addMessage, create } = run({
+        files: withEffects, previousFiles: withEffects, rejectedStructural: [], pinnedFiles: restoredPin, ...overrides });
+      await expect(result).rejects.toBe(stop);
+      expect(create).toHaveBeenCalledTimes(1);
+      expect(addMessage).not.toHaveBeenCalled();
+    });
   });
 
   it("still updates the target version on a repair pass", async () => {

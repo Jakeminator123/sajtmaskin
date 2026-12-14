@@ -1369,20 +1369,28 @@ export type QualityGateVersionRepairCap =
  * The cap lifts when enough stops leave the window (`reopensAt`) or an admin
  * reopens the account. No marker, no stops: not capped. A marker of another
  * chat is never read (fynd V2 on #2232).
+ *
+ * SM-202: `restoreGroupVersionIds` are the versions of the same restore group
+ * (`readRestoreGroupVersionIds` in `restore-lineage.ts`); their stops count
+ * together, so a restore or rollback never resets the cap.
  */
 export async function getQualityGateVersionRepairCap(
-  input: { versionId: string; chatId: string },
+  input: { versionId: string; chatId: string; restoreGroupVersionIds?: readonly string[] },
   now = new Date(),
 ): Promise<QualityGateVersionRepairCap> {
   assertDbConfigured();
   const since = new Date(now.getTime() - QUALITY_GATE_BUILD_BLOCK_WINDOW_MS).toISOString();
+  const versionIds = [...new Set([input.versionId, ...(input.restoreGroupVersionIds ?? [])])];
   const rows = await db
     .select({ chatId: generationBillings.chat_id, priceBreakdown: generationBillings.price_breakdown })
     .from(generationBillings)
-    .where(eq(generationBillings.version_id, input.versionId))
-    .limit(1);
-  const marker = rows[0]?.chatId === input.chatId ? rows[0] : undefined;
-  const stops = rejectedRepairStopTimes(marker?.priceBreakdown, since, { acceptedPaidOnly: false })
+    .where(versionIds.length === 1
+      ? eq(generationBillings.version_id, input.versionId)
+      : or(...versionIds.map((versionId) => eq(generationBillings.version_id, versionId))))
+    .limit(versionIds.length);
+  const stops = rows
+    .filter((marker) => marker.chatId === input.chatId)
+    .flatMap((marker) => rejectedRepairStopTimes(marker.priceBreakdown, since, { acceptedPaidOnly: false }))
     .map((stoppedAt) => Date.parse(stoppedAt))
     .filter((time) => Number.isFinite(time))
     .sort((a, b) => a - b);
@@ -2724,6 +2732,8 @@ export async function settleFailedOrder(input: {
   versionId: string;
   userId?: string | null;
   verdict: QualityGateStopVerdict;
+  /** SM-226: with `our_fault`, an install that failed on our tooling ({@link QualityGateStopCause}). */
+  cause?: QualityGateStopCause;
   /** Which path failed the version, for the log line. */
   source: string;
   repairRequest?: QualityGateRepairRequest;
@@ -2734,6 +2744,7 @@ export async function settleFailedOrder(input: {
       versionId: input.versionId,
       userId: input.userId ?? null,
       qualityGateVerdict: input.verdict,
+      ...(input.cause && { qualityGateStopCause: input.cause }),
       ...(input.repairRequest && { repairRequest: input.repairRequest }),
       ordinaryOnly: true,
     });

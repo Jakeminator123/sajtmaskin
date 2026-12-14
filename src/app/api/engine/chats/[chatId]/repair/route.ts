@@ -260,6 +260,10 @@ async function handlePOST(req: Request, ctx: { params: Promise<{ chatId: string 
   // M1 on #2246: the gate refused only because the install failed on our own
   // tooling (`toolingInstallFailureKind`), never on the code.
   let routeGateOurTooling = false;
+  // SM-195: the version was already failed before this call (read under the
+  // lease, before the row is marked repairing). A run without repair context
+  // gives its refusal as a verdict only then (the no-context exit below).
+  let versionFailedBeforeRepair = false;
   const routeVerdict = (syntaxErrorsRemain = false): QualityGateStopVerdict | null =>
     routeGateRefused || missingProtectedGate.block || syntaxErrorsRemain ? "rejected" : null;
   // F07 step 2 (R2): this request's key when it runs as a paid repair (the
@@ -448,6 +452,7 @@ async function handlePOST(req: Request, ctx: { params: Promise<{ chatId: string 
       return NextResponse.json({ error: "No files found for version" }, { status: 404 });
     }
     const codeFiles = snapshot.files;
+    versionFailedBeforeRepair = snapshot.verificationState === "failed";
     // #260 / P2 #5: the exact files_json this repair is based on. saveRepairedFiles
     // binds its write to it so a concurrent user edit is never clobbered.
     const baseFilesJson = snapshot.filesJson;
@@ -839,10 +844,15 @@ async function handlePOST(req: Request, ctx: { params: Promise<{ chatId: string 
         // our fault. `rejected` when the route's gate failed the code, else no
         // verdict (the gate could not run, or it passed and the save failed).
         // M1 on #2246: a gate that refused only on our install tooling is ours.
+        // SM-195: without repair context nothing was repaired, so a refusal
+        // stops the order only on a version that was already failed before
+        // this call; a `repair_available` or `pending` version gets no verdict
+        // (its order stays open and is charged as before), so an empty call
+        // can never turn an offered repair into a stop with two free repairs.
         if (failedNoContext && ourToolingRefusal()) {
           await settleOurFaultRun(currentVersionId, "repair_route_our_tooling", "install_tooling");
         } else if (failedNoContext) {
-          await settleFailedVersion(currentVersionId, routeVerdict());
+          await settleFailedVersion(currentVersionId, versionFailedBeforeRepair ? routeVerdict() : null);
         }
         // NB: `loopResult` is in TDZ here — this callback fires from inside
         // the awaited `runRepairLoop(...)` call below, so the outer

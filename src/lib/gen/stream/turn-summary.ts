@@ -297,16 +297,22 @@ function guardReasonSentence(
  * 2026-12-09). Returns the owner-facing reason, or `null` when anything was
  * saved, no guard fired, or there is no previous project to compare with.
  * Shared by the receipt and the `done` event so the two cannot disagree.
+ *
+ * The pin of the base's effect list (`siteEffectsKept`, L4 PR G) counts as a
+ * guard: a follow-up whose only change was to `lib/site-effects.ts`, which
+ * finalize put back, is a copy of its base too.
  */
 export function describeRevertedChange(input: {
   files: ReadonlyArray<TurnSummaryFile>;
   previousFiles?: ReadonlyArray<TurnSummaryFile> | null;
   rejectedShrinks?: ReadonlyArray<{ file: string }> | null;
   rejectedStructural?: ReadonlyArray<RejectedStructuralFile> | null;
+  siteEffectsKept?: boolean;
 }): { reason: string } | null {
   const shrinks = input.rejectedShrinks ?? [];
   const structural = input.rejectedStructural ?? [];
-  if (shrinks.length === 0 && structural.length === 0) return null;
+  const guarded = shrinks.length > 0 || structural.length > 0;
+  if (!guarded && !input.siteEffectsKept) return null;
   const previousFiles = input.previousFiles ?? [];
   if (previousFiles.length === 0 || input.files.length === 0) return null;
   const changes = summarizeVersionChanges(input.files, previousFiles);
@@ -314,7 +320,11 @@ export function describeRevertedChange(input: {
   // A dropped file is a change too, even though the receipt does not list it.
   const saved = new Set(input.files.map(({ path }) => normalizePath(path)));
   if (previousFiles.some(({ path }) => !saved.has(normalizePath(path)))) return null;
-  return { reason: guardReasonSentence(structural, shrinks.length > 0) };
+  const reasons = [
+    ...(guarded ? [guardReasonSentence(structural, shrinks.length > 0)] : []),
+    ...(input.siteEffectsKept ? [SITE_EFFECTS_KEPT_NOTE] : []),
+  ];
+  return { reason: reasons.join(" ") };
 }
 
 function listFiles(paths: ReadonlyArray<string>): string {
@@ -489,7 +499,7 @@ export function buildTurnSummaryReceipt(input: TurnSummaryInput): {
   // file names for the details drawer.
   const reverted = isRepair || isInit
     ? null
-    : describeRevertedChange({ files, previousFiles, rejectedShrinks, rejectedStructural });
+    : describeRevertedChange({ files, previousFiles, rejectedShrinks, rejectedStructural, siteEffectsKept });
   let nothingChanged = false;
 
   if (isRepair) {
@@ -577,7 +587,8 @@ export function buildTurnSummaryReceipt(input: TurnSummaryInput): {
       ? "En beställd borttagning, ersättning eller flytt återstår att rätta."
       : `${unfulfilledStructuralEdits} beställda borttagningar, ersättningar eller flyttar återstår att rätta.`);
   }
-  if (siteEffectsKept && !isRepair && !isInit) addOutcome(SITE_EFFECTS_KEPT_NOTE);
+  // A reverted change already gives the note as its reason.
+  if (siteEffectsKept && !isRepair && !isInit && !reverted) addOutcome(SITE_EFFECTS_KEPT_NOTE);
   if (focusedIllustration === "unchanged") {
     addOutcome("Den markerade illustrationen är kvar som den var.");
   } else if (focusedIllustration === "unverified") {

@@ -795,6 +795,43 @@ describe("useAutoFix", () => {
     expect(sendMessage).toHaveBeenCalledTimes(2);
   });
 
+  // SM-204: the version repair cap's refusal (SM-200) is remembered too, until
+  // the cap lifts, so the automatic fix neither retries nor shows it again.
+  it("SM-204: stops automatic fixes of a version whose repair cap holds, until reopensAt", async () => {
+    vi.setSystemTime(new Date("2026-12-14T10:00:00.000Z"));
+    const CAPPED: SendMessageOutcome = {
+      status: "rejected", reason: "quality_gate_version_repair_cap", turnRecorded: false,
+      reopensAt: "2026-12-14T12:00:00.000Z",
+    };
+    const sendMessage = vi.fn(async (): Promise<SendMessageOutcome> => CAPPED);
+    const { result } = renderHook(() => useAutoFix(sendMessage));
+    const fix = (reason: string, manual = false) => act(async () => {
+      result.current.autoFixHandlerRef.current({
+        chatId: "chat_1", versionId: "ver_failed", reasons: [reason], ...(manual && { manual: true }),
+      });
+      await vi.runAllTimersAsync();
+    });
+
+    await fix("build failed");
+    expect(sendMessage).toHaveBeenCalledTimes(1);
+
+    await fix("typecheck failed");
+    expect(sendMessage).toHaveBeenCalledTimes(1);
+
+    // A click still reaches the server, which answers with the same cap.
+    await fix("typecheck failed", true);
+    expect(sendMessage).toHaveBeenCalledTimes(2);
+
+    vi.setSystemTime(new Date("2026-12-14T11:59:00.000Z"));
+    await fix("lint failed");
+    expect(sendMessage).toHaveBeenCalledTimes(2);
+
+    sendMessage.mockResolvedValue(STARTED);
+    vi.setSystemTime(new Date("2026-12-14T12:00:01.000Z"));
+    await fix("lint failed");
+    expect(sendMessage).toHaveBeenCalledTimes(3);
+  });
+
   it("does not get stuck 'busy' when a pending timer is cancelled by re-render", async () => {
     const sendMessage1 = vi.fn(async () => STARTED);
     const sendMessage2 = vi.fn(async () => STARTED);

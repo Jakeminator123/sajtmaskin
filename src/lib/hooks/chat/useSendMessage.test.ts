@@ -1408,6 +1408,29 @@ describe("useSendMessage outcome contract", () => {
     expect(capturedBody?.meta).not.toHaveProperty("systemAutofix");
   });
 
+  // SM-204: the version repair cap's 403 (SM-200) comes back as its own
+  // reason with the time the cap lifts, so the automatic fix can remember it.
+  it("SM-204: a 403 quality_gate_version_repair_cap is a rejection with reopensAt, shown once", async () => {
+    const refusal = "Den här versionen har reparerats tre gånger det senaste dygnet utan att klara den tekniska kvalitetskontrollen.";
+    fetchMock.mockResolvedValue(jsonResponse(403, {
+      success: false, error: refusal, code: "quality_gate_version_repair_cap", limitReached: true,
+      reopensAt: "2026-12-14T12:00:00.000Z",
+    }));
+    const { result, messagesBox } = createHarness({ activeVersionId: "ver_capped", latestKnownVersionId: "ver_capped" });
+    expect(await send(result, "AUTO-FIX REQUEST — TARGETED REPAIR", {
+      promptSourceMeta: { sourceKind: "autofix", isTechnical: true, preservePayload: true },
+      engineBaseVersionIdOverride: "ver_capped",
+    })).toEqual({
+      status: "rejected", reason: "quality_gate_version_repair_cap", turnRecorded: false,
+      reopensAt: "2026-12-14T12:00:00.000Z",
+    });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(handleSseStream).not.toHaveBeenCalled();
+    expect(toast.error).toHaveBeenCalledExactlyOnceWith(refusal);
+    expect(messagesBox.current.some((message) => message.role === "user")).toBe(false);
+    expect(messagesBox.current.some((message) => message.isStreaming)).toBe(false);
+  });
+
   it("settles a 409 system_autofix_unverified quietly: nothing ran, nothing to retry", async () => {
     const refusal = "Den automatiska rättningen startades inte: versionen har ändrats eller är redan kontrollerad. Inget debiterades.";
     fetchMock.mockResolvedValue(jsonResponse(409, { error: refusal, reason: "system_autofix_unverified" }));

@@ -51,6 +51,12 @@ vi.mock("./unbilled-order-block", async (importOriginal) => ({
   reopenUnbilledOrderBuildBlock: unbilledReopen,
   recordUnbilledOrder: unbilledRecord,
 }));
+/** SM-202: restore groups by version; a version outside any group is alone. The SQL has its own tests. */
+const restoreGroups = vi.hoisted(() => new Map<string, string[]>());
+vi.mock("./restore-lineage", () => ({
+  readRestoreGroupVersionIds: async ({ versionId }: { versionId: string }) => restoreGroups.get(versionId) ?? [versionId],
+  RESTORE_SOURCE_LOG_CATEGORY: "restore:source",
+}));
 
 const dialect = new PgDialect();
 const state = {
@@ -204,6 +210,13 @@ function createScope(txId: number) {
               row.version_id !== excluded,
           ).length;
         return [{ used }];
+      }
+      // SM-202: the repair cap of a restore group reads every member's marker at once.
+      if (projection && "priceBreakdown" in projection && params.length > 1 && sql.includes(" or ")) {
+        return params.flatMap((id) => {
+          const row = view("generation_billings", String(id));
+          return row ? [project(row, projection)] : [];
+        });
       }
       const row = view("generation_billings", String(params[0]));
       return row ? [project(row, projection)] : [];
@@ -438,6 +451,7 @@ function resetState() {
   state.locks.clear();
   state.trace = [];
   handoffs.length = 0;
+  restoreGroups.clear();
   txSeq = 0;
 }
 
@@ -2652,6 +2666,45 @@ describe("D04: en version som kvalitetsgrinden slutligt stoppar", () => {
           chatId: "another-chat", versionId: "a", claimKey: "foreign", acceptPaid: false,
         })).resolves.toEqual({ kind: "none", openOrder: false });
         expect(billing.readQualityGateRepairRequests(breakdown("a"))).toEqual(["fix1", "fix2", "fix3"]);
+      });
+
+      // SM-202: a restore (or rollback) copies the version into a new one. The
+      // cap counts the stops of the whole restore group, so neither the copy
+      // nor a second copy of the same source starts over at zero, and the
+      // source counts its copies' stops too. Another chat's marker never counts.
+      it("SM-202: en återställning nollar inte taket; gruppens stopp räknas ihop", async () => {
+        seedUser({ diamonds: 100, free_generation_available: false });
+        await approvedVersion("src");
+        await approvedVersion("copy1");
+        await approvedVersion("copy2");
+        const group = ["src", "copy1", "copy2"];
+        for (const id of group) restoreGroups.set(id, group);
+        await failedAutofix("src", "fix1");
+        await failedAutofix("copy1", "fix2");
+        // Two in the group: none of its versions is capped yet, each alone has fewer.
+        expect(await capOf("copy2")).toEqual({ capped: false });
+        await failedAutofix("copy1", "fix3");
+
+        const firstStop = billing.readQualityGateRepairStops(breakdown("src"))[0]!;
+        const expected = {
+          capped: true, rejections: 3,
+          reopensAt: new Date(Date.parse(firstStop.stoppedAt) + billing.QUALITY_GATE_BUILD_BLOCK_WINDOW_MS),
+        };
+        // Each version alone has fewer than three; the group has three.
+        expect(await capOf("copy1")).toEqual({ capped: false });
+        for (const id of group) {
+          expect(await billing.getQualityGateVersionRepairCap({ versionId: id, chatId: CHAT, restoreGroupVersionIds: group }))
+            .toEqual(expected);
+        }
+        // The stream's autofix reads the group: a fresh copy is refused before any work, and so is the source.
+        await expectCapRefusal(await autofixBooking("copy2", "fix4"), expected.reopensAt);
+        await expectCapRefusal(await autofixBooking("src", "fix5"), expected.reopensAt);
+        expect(billing.readQualityGateRepairRequests(breakdown("copy2"))).toEqual([]);
+        // Not counted toward the account's block, as before.
+        expect(await billing.getQualityGateBuildBlock(USER)).toEqual({ blocked: false });
+        // A version of another chat in the list is never read (V2 on #2232).
+        expect(await billing.getQualityGateVersionRepairCap({ versionId: "copy2", chatId: "another-chat",
+          restoreGroupVersionIds: group })).toEqual({ capped: false });
       });
 
       it("räknar reparationsruttens vanliga betalda reparationer med strömmens autofixar", async () => {

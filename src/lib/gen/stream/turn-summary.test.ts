@@ -6,9 +6,11 @@ import {
   buildTurnSummaryReceipt,
   CAPABILITIES_NOT_ADDED_NOTE,
   composePersistedAssistantContent,
+  describeRevertedChange,
   extractUsefulModelProse,
   hasCapabilitiesNotAddedNote,
   hasModelProseSummary,
+  SITE_EFFECTS_KEPT_NOTE,
   summarizeVersionChanges,
   TURN_SUMMARY_TECHNICAL_PREFIX,
 } from "./turn-summary";
@@ -608,5 +610,26 @@ describe("capabilities not added (D2)", () => {
     for (const note of Object.values(CAPABILITIES_NOT_ADDED_NOTE)) {
       expect(note).not.toMatch(/tolk|interpret|capabilit|förmåg|dossier/i);
     }
+  });
+});
+
+// L4 PR G: the pin of the base's effect list counts as a guard. A follow-up
+// whose only change, to `lib/site-effects.ts`, was put back is its base.
+describe("describeRevertedChange with the effect list put back", () => {
+  const base = [file("app/page.tsx", "export default function Page() { return <main />; }"),
+    file("lib/site-effects.ts", "export const siteEffects = [];")];
+
+  it("reports the base kept, with the note as its reason, said once in the receipt", () => {
+    expect(describeRevertedChange({ files: base, previousFiles: base, siteEffectsKept: true }))
+      .toEqual({ reason: SITE_EFFECTS_KEPT_NOTE });
+    const receipt = buildTurnSummary({ generationMode: "followUp", files: base, previousFiles: base, siteEffectsKept: true }) ?? "";
+    expect(receipt).toContain(`Sajten är kvar som förut. ${SITE_EFFECTS_KEPT_NOTE}`);
+    expect(receipt.split(SITE_EFFECTS_KEPT_NOTE)).toHaveLength(2);
+  });
+
+  it("is no revert when another file was saved, or when nothing was put back", () => {
+    const changed = [file("app/page.tsx", "export default function Page() { return <main>Ny</main>; }"), base[1]!];
+    expect(describeRevertedChange({ files: changed, previousFiles: base, siteEffectsKept: true })).toBeNull();
+    expect(describeRevertedChange({ files: base, previousFiles: base })).toBeNull();
   });
 });

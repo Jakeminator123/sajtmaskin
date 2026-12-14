@@ -13,8 +13,13 @@ const establishGenerationBilling = vi.hoisted(() => vi.fn());
 const appendGenerationBillingClaimKey = vi.hoisted(() => vi.fn());
 const prepareCredits = vi.hoisted(() => vi.fn());
 const paidRepairBuildBlockRefusal = vi.hoisted(() => vi.fn());
+const readRestoreGroupVersionIds = vi.hoisted(() => vi.fn());
 
 vi.mock("@/lib/db/client", () => ({ dbConfigured: true }));
+vi.mock("@/lib/db/services/restore-lineage", () => ({
+  readRestoreGroupVersionIds,
+  RESTORE_SOURCE_LOG_CATEGORY: "restore:source",
+}));
 vi.mock("@/lib/db/services/generation-billing", async (importOriginal) => ({
   ...await importOriginal<typeof import("@/lib/db/services/generation-billing")>(),
   getGenerationBillingMarkerPolicy,
@@ -56,6 +61,7 @@ beforeEach(() => {
   appendGenerationBillingClaimKey.mockResolvedValue(undefined);
   prepareCredits.mockResolvedValue({ ok: true, user: { id: "user_1" }, isTest: false });
   paidRepairBuildBlockRefusal.mockResolvedValue(null);
+  readRestoreGroupVersionIds.mockImplementation(async ({ versionId }: { versionId: string }) => [versionId]);
 });
 
 describe("prepareRepairBilling (SM-199)", () => {
@@ -139,6 +145,62 @@ describe("prepareRepairBilling (SM-199)", () => {
     expect(result.ok).toBe(false);
     if (!result.ok) expect(await result.response.json()).toMatchObject({ code: "quality_gate_version_repair_cap", limitReached: true });
     expect(prepareCredits).not.toHaveBeenCalled();
+  });
+
+  // SM-202: en återställning (restore eller rollback) skapar en ny version utan
+  // markör. Taket räknas på hela återställningsgruppen, så återställningen
+  // nollar det inte, och en markörlös kopia läser det också.
+  describe("taket efter en återställning (SM-202)", () => {
+    const restoredInput = { ...deployInput, versionId: "ver_restored", verificationState: "failed" };
+    const reopensAt = new Date("2026-12-15T00:00:00Z");
+
+    it("en markörlös återställd version nekas när gruppens stopp når taket, före kreditgrind och markör", async () => {
+      getGenerationBillingMarkerPolicy.mockResolvedValueOnce(null);
+      readRestoreGroupVersionIds.mockResolvedValueOnce(["ver_restored", "ver_source", "ver_sibling"]);
+      getQualityGateVersionRepairCap.mockResolvedValueOnce({ capped: true, rejections: 3, reopensAt });
+      const result = await prepareRepairBilling(req, restoredInput);
+      expect(readRestoreGroupVersionIds).toHaveBeenCalledWith({ chatId: "chat_1", versionId: "ver_restored" });
+      expect(getQualityGateVersionRepairCap).toHaveBeenCalledExactlyOnceWith({ versionId: "ver_restored", chatId: "chat_1",
+        restoreGroupVersionIds: ["ver_restored", "ver_source", "ver_sibling"] });
+      expect(result.ok).toBe(false);
+      if (!result.ok) {
+        expect(result.response.status).toBe(403);
+        expect(await result.response.json()).toMatchObject({ code: "quality_gate_version_repair_cap", limitReached: true });
+      }
+      expect(prepareCredits).not.toHaveBeenCalled();
+      expect(establishGenerationBilling).not.toHaveBeenCalled();
+    });
+
+    it("källan med markör räknar också sina återställda kopiors stopp", async () => {
+      readRestoreGroupVersionIds.mockResolvedValueOnce(["ver_1", "ver_restored"]);
+      getQualityGateVersionRepairCap.mockResolvedValueOnce({ capped: true, rejections: 3, reopensAt });
+      const result = await prepareRepairBilling(req, deployInput);
+      expect(getQualityGateVersionRepairCap).toHaveBeenCalledExactlyOnceWith({ versionId: "ver_1", chatId: "chat_1",
+        restoreGroupVersionIds: ["ver_1", "ver_restored"] });
+      expect(result.ok).toBe(false);
+      expect(prepareCredits).not.toHaveBeenCalled();
+    });
+
+    it("en markörlös version utan grupp läser inget tak, som förut", async () => {
+      getGenerationBillingMarkerPolicy.mockResolvedValueOnce(null);
+      const result = await prepareRepairBilling(req, restoredInput);
+      expect(getQualityGateVersionRepairCap).not.toHaveBeenCalled();
+      expect(result).toMatchObject({ ok: true, paidClaimKey: "req_1" });
+    });
+
+    it("en version med markör utan grupp läser taket på sin egen markör, som förut", async () => {
+      await prepareRepairBilling(req, deployInput);
+      expect(getQualityGateVersionRepairCap).toHaveBeenCalledExactlyOnceWith({ versionId: "ver_1", chatId: "chat_1" });
+    });
+
+    it("gruppen som inte går att läsa ger 503 och inget arbete", async () => {
+      getGenerationBillingMarkerPolicy.mockResolvedValueOnce(null);
+      readRestoreGroupVersionIds.mockRejectedValueOnce(new Error("db blink"));
+      const result = await prepareRepairBilling(req, restoredInput);
+      expect(result.ok).toBe(false);
+      if (!result.ok) expect(await result.response.json()).toMatchObject({ code: "billing_preflight_unavailable" });
+      expect(prepareCredits).not.toHaveBeenCalled();
+    });
   });
 
   it("svarar 503 och lämnar tillbaka bokningen när kontrollen inte kan slutföras", async () => {

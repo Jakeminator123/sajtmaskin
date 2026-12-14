@@ -71,6 +71,7 @@ import {
   releaseVerifyLease,
 } from "./lease";
 import { logQualityGateFailuresBestEffort, partitionServerVerifyFailures } from "./failures";
+import { gateFailedOnlyOnOurTooling } from "../gate-code-refusal";
 import { tryServerRepairLoop } from "./repair-execution";
 import {
   evaluateServerOwnedF3Readiness,
@@ -190,9 +191,12 @@ export type VersionVerificationOutcome =
   /**
    * `gateVerdict` (D04): set only where this run failed the version row for
    * good, saying whether the gate rejected the code or our own verification
-   * broke. The postcheck chain hands it to settlement.
+   * broke. The postcheck chain hands it to settlement. `gateStopCause` (F2
+   * on #2254, SM-226): with `our_fault`, an install that failed on our
+   * tooling, so the stop counts in the cap of ten.
    */
-  | { kind: "stop"; reason: string; retryable: boolean; vmGatePassed?: boolean; promoted?: false; gateVerdict?: QualityGateStopVerdict }
+  | { kind: "stop"; reason: string; retryable: boolean; vmGatePassed?: boolean; promoted?: false;
+      gateVerdict?: QualityGateStopVerdict; gateStopCause?: QualityGateStopCause }
   | { kind: "superseded"; cause: "files" | "context" | "newer_version"; forceBuildCheck: boolean; contextRetryUsed: boolean };
 
 export type HeldVersionVerificationInput = ServerVerificationInput & {
@@ -217,7 +221,7 @@ export async function triggerServerVerification(params: ServerVerificationInput)
     // for good gets the verdict here; only an open order is stopped.
     if (outcome.kind === "stop" && !outcome.retryable && outcome.gateVerdict) {
       await settleFailedOrder({ chatId: params.chatId, versionId: params.versionId, verdict: outcome.gateVerdict,
-        source: "server_reverification" });
+        source: "server_reverification", ...(outcome.gateStopCause && { cause: outcome.gateStopCause }) });
     }
     return outcome;
   } finally {
@@ -541,7 +545,9 @@ export async function runVersionPostchecks(input: VersionPostchecksInput): Promi
         // D04: only the run's own verdict on a version it failed for good, never `!retryable` alone.
         if (outcome.kind === "stop" && !outcome.retryable) {
           billingStop.verdict = outcome.gateVerdict ?? laneVerdict;
-          if (!outcome.gateVerdict && laneCause) billingStop.cause = laneCause;
+          // SM-226: the verify lane names its own cause; the gate lane's is `laneCause`.
+          const cause = outcome.gateVerdict ? outcome.gateStopCause : laneCause;
+          if (cause) billingStop.cause = cause;
         }
         if (attemptId !== undefined) {
           const result = await settleServerResumeAttempt(budgetTarget(), attemptId,
@@ -1271,6 +1277,9 @@ export async function verifyVersionUnderLease(params: HeldVersionVerificationInp
       return;
     }
 
+    // SM-226: read before the loop, as the gate path does (`qualityGateStopVerdict`):
+    // the gate failed only on our side, an install our tooling broke among it.
+    const ourToolingFailure = gateFailedOnlyOnOurTooling(gateResult.results);
     checkVerificationDeadline(params.verifyDeadlineEpochMs);
     const repairOutcome = await tryServerRepairLoop({
       chatId,
@@ -1318,8 +1327,14 @@ export async function verifyVersionUnderLease(params: HeldVersionVerificationInp
       }
       return;
     }
-    // D04: the repair loop ended; when it left the row `failed`, the code was rejected.
-    outcome = { kind: "stop", reason: "repair_settled", retryable: false, gateVerdict: "rejected" };
+    // D04: the repair loop ended; when it left the row `failed`, the code was
+    // rejected. SM-226: unless the gate failed only on our tooling and the
+    // loop's own check before its fixer did not reproduce a code error
+    // (`codeCheck`): then the code was never judged, and the stop is ours.
+    outcome = ourToolingFailure && repairOutcome.codeCheck !== "reproduced"
+      ? { kind: "stop", reason: "repair_settled", retryable: false, gateVerdict: "our_fault",
+          ...(ourToolingFailure.installTooling && { gateStopCause: "install_tooling" as const }) }
+      : { kind: "stop", reason: "repair_settled", retryable: false, gateVerdict: "rejected" };
     reverifyCurrent = repairOutcome.reverifyCurrent;
     reverifyFromContextCasMiss = repairOutcome.contextCasMiss === true;
     reverifyForceBuildCheck = repairOutcome.buildOriginated;
