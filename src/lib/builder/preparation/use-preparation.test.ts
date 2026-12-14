@@ -38,13 +38,19 @@ function basisWith(choices: Partial<InitBuildChoices>, rest: Partial<Preparation
 
 /** The preparation routes as L2 answers them: revisions, idempotent save ids, 409 with `current`. */
 function fakeServer(initial?: { revision: number; basis: PreparationBasisV1 }) {
-  const state: { draft: Draft | null; holdGet: boolean; dropNextPutAnswer: boolean } = {
+  const state: { draft: Draft | null; holdGet: boolean; holdPut: boolean; dropNextPutAnswer: boolean } = {
     draft: initial ? { ...initial, lastSaveId: "seed" } : null,
     holdGet: false,
+    holdPut: false,
     dropNextPutAnswer: false,
   };
   const calls: Call[] = [];
   const heldGets: Array<() => void> = [];
+  const heldPuts: Array<() => void> = [];
+  /** The save is done when it arrives; only its answer waits (as a slow network). */
+  const answer = (response: Response) => state.holdPut
+    ? new Promise<Response>((resolve) => heldPuts.push(() => resolve(response)))
+    : response;
   const getBody = () => ({
     draft: state.draft && {
       revision: state.draft.revision,
@@ -69,13 +75,13 @@ function fakeServer(initial?: { revision: number; basis: PreparationBasisV1 }) {
       const current = state.draft;
       const sameSave = current && current.lastSaveId === body.saveId &&
         JSON.stringify(current.basis) === JSON.stringify(body.basis);
-      if (sameSave) return respond(200, { revision: current.revision, digest: digestOf(current.revision) });
+      if (sameSave) return answer(respond(200, { revision: current.revision, digest: digestOf(current.revision) }));
       if ((current?.revision ?? null) !== body.baseRevision) {
-        return respond(409, {
+        return answer(respond(409, {
           error: "preparation_stale",
           message: "Underlaget har ändrats sedan det lästes. Läs in det igen.",
           current: current && { revision: current.revision, digest: digestOf(current.revision), basis: current.basis },
-        });
+        }));
       }
       const revision = (current?.revision ?? 0) + 1;
       state.draft = { revision, basis: body.basis as PreparationBasisV1, lastSaveId: String(body.saveId) };
@@ -83,7 +89,7 @@ function fakeServer(initial?: { revision: number; basis: PreparationBasisV1 }) {
         state.dropNextPutAnswer = false;
         throw new TypeError("network");
       }
-      return respond(200, { revision, digest: digestOf(revision) });
+      return answer(respond(200, { revision, digest: digestOf(revision) }));
     }
     if (url === `${ROUTE}/confirm` && method === "POST" && body && state.draft) {
       if (body.revision !== state.draft.revision) return respond(409, { error: "preparation_stale", message: "stale" });
@@ -100,6 +106,7 @@ function fakeServer(initial?: { revision: number; basis: PreparationBasisV1 }) {
     fetchMock,
     puts: () => calls.filter((call) => call.method === "PUT"),
     releaseGets: () => heldGets.splice(0).forEach((release) => release()),
+    releasePuts: () => heldPuts.splice(0).forEach((release) => release()),
   };
 }
 
@@ -425,6 +432,78 @@ describe("usePreparation: a change in its debounce is saved on leaving (F2, #225
     unmount();
     await settle(10 * PREPARATION_SAVE_DEBOUNCE_MS);
     expect(server.puts()).toHaveLength(1);
+  });
+});
+
+describe("usePreparation: a save that answers after the panel closed (F7, #2250)", () => {
+  /** A save is sent and its answer held; the customer changes again within the debounce. */
+  async function saveInFlightThenChangeAgain() {
+    startServer({ revision: 1, basis: basisWith({ style: "warm" }) });
+    const hook = open();
+    await settle();
+    server.state.holdPut = true;
+    act(() => hook.result.current.update({ prompt: "Första ändringen" }));
+    await settle(PREPARATION_SAVE_DEBOUNCE_MS);
+    expect(server.puts()).toHaveLength(1);
+    act(() => hook.result.current.update({ prompt: "Sista ändringen" }));
+    return hook;
+  }
+
+  async function answerHeldSaves() {
+    server.state.holdPut = false;
+    await act(async () => {
+      server.releasePuts();
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    await settle(10 * PREPARATION_SAVE_DEBOUNCE_MS);
+  }
+
+  it("sends the change on unmount from the revision the held save got", async () => {
+    const { unmount } = await saveInFlightThenChangeAgain();
+    unmount();
+    await answerHeldSaves();
+
+    expect(server.puts()).toHaveLength(2);
+    expect(server.puts()[1].body).toMatchObject({ baseRevision: 2, basis: { prompt: "Sista ändringen" } });
+    expect(server.state.draft).toMatchObject({ revision: 3, basis: { prompt: "Sista ändringen" } });
+  });
+
+  it("shows no stale state when the closed panel opens again, and keeps the customer's latest basis", async () => {
+    const { result, rerender } = await saveInFlightThenChangeAgain();
+    rerender({ projectId: PROJECT, enabled: false });
+    await answerHeldSaves();
+    expect(server.puts()[1].body).toMatchObject({ baseRevision: 2 });
+
+    rerender({ projectId: PROJECT, enabled: true });
+    await settle(10 * PREPARATION_SAVE_DEBOUNCE_MS);
+    expect(result.current).toMatchObject({ status: "idle", revision: 3, dirty: false, stale: null });
+    expect(result.current.basis.prompt).toBe("Sista ändringen");
+    expect(server.puts()).toHaveLength(2);
+  });
+
+  it("moves the revision forward for Alina's held save too, and gives her change back as a proposal", async () => {
+    startServer({ revision: 1, basis: basisWith({ style: "warm" }) });
+    const { result, rerender } = open();
+    await settle();
+    server.state.holdPut = true;
+    const suggestion = { id: "s1", text: "Lägg till öppettider", by: "alina" as const };
+    let alina: Promise<"applied" | "proposal"> | undefined;
+    act(() => {
+      alina = result.current.submitAlinaChange({ baseRevision: 1, patch: { suggestions: [suggestion] } });
+    });
+    act(() => result.current.update({ prompt: "Kundens ändring" }));
+    rerender({ projectId: PROJECT, enabled: false });
+    await answerHeldSaves();
+
+    await expect(alina).resolves.toBe("proposal");
+    expect(server.puts().map(({ body }) => [body!.by, body!.baseRevision])).toEqual([["alina", 1], ["customer", 2]]);
+    expect(server.state.draft?.revision).toBe(3);
+
+    rerender({ projectId: PROJECT, enabled: true });
+    await settle(10 * PREPARATION_SAVE_DEBOUNCE_MS);
+    expect(result.current).toMatchObject({ status: "idle", revision: 3, stale: null });
+    expect(result.current.basis.suggestions).toEqual([]);
+    expect(result.current.proposals).toEqual([expect.objectContaining({ patch: { suggestions: [suggestion] } })]);
   });
 });
 

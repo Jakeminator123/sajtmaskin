@@ -340,6 +340,22 @@ export function usePreparation({
     }
   }, [projectId]);
 
+  /**
+   * An accepted save whose answer came after its epoch: recorded only for the
+   * same project and only forward (a newer revision this page already knows
+   * wins). Revision, digest and the basis that was saved; nothing else.
+   */
+  const recordSavedRevision = useCallback((
+    saved: { revision: number; digest: string },
+    basis: PreparationBasisV1,
+  ): boolean => {
+    if (projectRef.current !== projectId) return false;
+    const known = viewRef.current.server.revision;
+    if (known !== null && known >= saved.revision) return false;
+    publish({ server: { revision: saved.revision, digest: saved.digest, basis } });
+    return true;
+  }, [projectId, publish]);
+
   const flush = useCallback(async (options: FlushOptions = {}): Promise<void> => {
     clearTimer();
     if (!projectId || (!enabled && !options.leaving)) return;
@@ -375,7 +391,19 @@ export function usePreparation({
         { baseRevision: start.server.revision, saveId, by: "customer", basis: parsed.data },
         Boolean(options.leaving),
       );
-      if (!stillCurrent()) return;
+      if (!stillCurrent()) {
+        // The panel closed meanwhile. An accepted save of this project still
+        // moves the revision forward, so the next save (also the one sent on
+        // leaving) starts from it; the basis and choices in the view stay.
+        if (result.kind === "ok" && recordSavedRevision(result, parsed.data)) {
+          if (pendingSaveRef.current?.id === saveId) pendingSaveRef.current = null;
+          publish({
+            dirty: editSeqRef.current !== sentSeq,
+            ...(viewRef.current.status === "saving" && { status: "idle" as const }),
+          });
+        }
+        return;
+      }
       if (result.kind === "ok") {
         pendingSaveRef.current = null;
         const dirty = editSeqRef.current !== sentSeq;
@@ -396,7 +424,7 @@ export function usePreparation({
     } finally {
       if (inFlightRef.current === run) inFlightRef.current = null;
     }
-  }, [clearTimer, currentBasis, enabled, projectId, publish, put, schedule]);
+  }, [clearTimer, currentBasis, enabled, projectId, publish, put, recordSavedRevision, schedule]);
 
   useEffect(() => {
     flushRef.current = flush;
@@ -615,7 +643,15 @@ export function usePreparation({
     } finally {
       if (inFlightRef.current === settled) inFlightRef.current = null;
     }
-    if (epoch !== epochRef.current) return "proposal";
+    if (epoch !== epochRef.current) {
+      // The panel closed meanwhile: an accepted save still moves this
+      // project's revision forward (the next save starts from it), but the
+      // change is not applied to the view; the customer gets it as a proposal.
+      if (result.kind === "ok" && recordSavedRevision(result, parsed.data) && viewRef.current.status === "saving") {
+        publish({ status: "idle" });
+      }
+      return propose();
+    }
     if (result.kind !== "ok") {
       if (viewRef.current.status === "saving") publish({ status: "idle" });
       return propose();
@@ -626,7 +662,7 @@ export function usePreparation({
     if ("sketch" in patch && local.sketch === sentLocal.sketch) local.sketch = patch.sketch ?? null;
     publish({ status: "idle", local, server: { revision: result.revision, digest: result.digest, basis: parsed.data } });
     return "applied";
-  }, [currentBasis, enabled, projectId, publish, put]);
+  }, [currentBasis, enabled, projectId, publish, put, recordSavedRevision]);
 
   const applyProposal = useCallback((id: string) => {
     const proposal = viewRef.current.proposals.find((item) => item.id === id);
