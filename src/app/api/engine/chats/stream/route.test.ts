@@ -201,6 +201,9 @@ vi.mock("@/lib/credits/server", () => ({
 vi.mock("@/lib/db/services/kostnadsfri-campaign", () => ({
   bindKostnadsfriCampaignInitialChat,
 }));
+// Leverans 5 PR O: whether the project is an invitation's builder project (its read is tested beside it).
+const isCampaignInvitationProject = vi.hoisted(() => vi.fn(async (_projectId: string) => false));
+vi.mock("@/lib/db/services/kostnadsfri-preparation-prefill", () => ({ isCampaignInvitationProject }));
 
 vi.mock("@/lib/auth/session", () => ({
   ensureSessionIdFromRequest: () => ({ sessionId: "sess_1", setCookie: null }),
@@ -1104,6 +1107,7 @@ describe("POST /api/engine/chats/stream own-engine route (migrated from v0)", ()
       preparationService.otherLive.mockReset().mockResolvedValue(null);
       preparationService.hold.mockReset().mockResolvedValue(true);
       readSourceSeeds.mockReset().mockResolvedValue({ ok: true, seeds: null });
+      isCampaignInvitationProject.mockReset().mockResolvedValue(false);
     });
     afterEach(() => { currentUser.mockReset().mockResolvedValue(null); });
 
@@ -1203,6 +1207,41 @@ describe("POST /api/engine/chats/stream own-engine route (migrated from v0)", ()
       expect(buildOrders.fail).not.toHaveBeenCalledWith(firstOrder);
       expect(createChat).toHaveBeenCalledOnce();
       expect(createGenerationPipeline).toHaveBeenCalledOnce();
+    });
+
+    // Leverans 5 PR O: an invitation's project has its chat and its free first build via `quickStart`.
+    it("refuses a start from the basis in an invitation's project with 409 before the claim, the chat and the credits", async () => {
+      isCampaignInvitationProject.mockResolvedValueOnce(true);
+      const response = await preparedRequest();
+      expect(response.status).toBe(409);
+      const body = await response.json();
+      expect(body).toMatchObject({ reason: "preparation_unsupported_entry" });
+      expect(body.message).toMatch(/mejl/);
+      expect(body.message).toMatch(/Inget har dragits/);
+      expect(isCampaignInvitationProject).toHaveBeenCalledExactlyOnceWith("app_proj_1");
+      expect(preparationService.claim).not.toHaveBeenCalled();
+      expect(prepareCredits).not.toHaveBeenCalled();
+      expect(bindKostnadsfriCampaignInitialChat).not.toHaveBeenCalled();
+      expect(buildOrders.accept).not.toHaveBeenCalled();
+      expect(createChat).not.toHaveBeenCalled();
+      expect(createGenerationPipeline).not.toHaveBeenCalled();
+    });
+
+    it("asks about the invitation only for a start from the basis, and an ordinary project claims as before", async () => {
+      buildFinishes();
+      const prepared = await preparedRequest();
+      expect(prepared.status).toBe(200);
+      await prepared.text();
+      expect(isCampaignInvitationProject).toHaveBeenCalledExactlyOnceWith("app_proj_1");
+      expect(preparationService.claim).toHaveBeenCalledOnce();
+
+      isCampaignInvitationProject.mockClear();
+      preparationService.claim.mockClear();
+      buildFinishes("ver_plain");
+      const plain = await preparedRequest(OTHER_KEY, { preparation: undefined });
+      await plain.text();
+      expect(isCampaignInvitationProject).not.toHaveBeenCalled();
+      expect(preparationService.claim).not.toHaveBeenCalled();
     });
 
     it("refuses a guest with 401 and a start without an order key with 400, before any claim", async () => {
