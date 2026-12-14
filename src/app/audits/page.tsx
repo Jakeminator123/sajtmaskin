@@ -55,8 +55,9 @@ function AuditsPageInner() {
       const list = await getSavedAudits();
       setAudits(list);
     } catch (err: unknown) {
-      const message = err instanceof Error ? err.message : "Kunde inte ladda audits";
-      setError(message);
+      // Klientens och API:ts texter säger «audit»; sidan talar om analyser.
+      console.error("[audits] Kunde inte hämta listan:", err);
+      setError("Kunde inte hämta dina analyser. Försök igen om en stund.");
     } finally {
       setLoading(false);
     }
@@ -76,13 +77,14 @@ function AuditsPageInner() {
     try {
       const detail = await getSavedAudit(id);
       if (!detail.result) {
-        toast.error("Audit-resultatet kunde inte läsas.");
+        toast.error("Analysresultatet kunde inte läsas.");
         return;
       }
       setOpenResult(detail.result);
       setOpenUrl(detail.url);
     } catch (err: unknown) {
-      toast.error(err instanceof Error ? err.message : "Kunde inte öppna audit.");
+      console.error("[audits] Kunde inte öppna analysen:", err);
+      toast.error("Kunde inte öppna analysen. Försök igen.");
     } finally {
       setOpeningId(null);
     }
@@ -107,10 +109,11 @@ function AuditsPageInner() {
 
     try {
       await deleteSavedAudit(id);
-      toast.success("Audit borttagen.");
+      toast.success("Analysen är borttagen.");
     } catch (err: unknown) {
       setAudits(previous);
-      toast.error(err instanceof Error ? err.message : "Kunde inte ta bort audit.");
+      console.error("[audits] Kunde inte ta bort analysen:", err);
+      toast.error("Kunde inte ta bort analysen. Försök igen.");
     } finally {
       setIsDeleting(false);
     }
@@ -167,7 +170,7 @@ function AuditsPageInner() {
         {isInitialized && !isAuthenticated && (
           <div className="py-20 text-center">
             <Search className="mx-auto mb-4 h-16 w-16 text-gray-600" />
-            <h2 className="mb-2 text-xl font-semibold text-gray-300">Logga in för att se dina audits</h2>
+            <h2 className="mb-2 text-xl font-semibold text-gray-300">Logga in för att se dina analyser</h2>
             <p className="mb-6 text-gray-500">
               Sparade webbplatsanalyser kopplas till ditt konto.
             </p>
@@ -207,7 +210,7 @@ function AuditsPageInner() {
         {isAuthenticated && !loading && !error && audits.length === 0 && (
           <div className="py-20 text-center">
             <Search className="mx-auto mb-4 h-16 w-16 text-gray-600" />
-            <h2 className="mb-2 text-xl font-semibold text-gray-300">Inga sparade audits än</h2>
+            <h2 className="mb-2 text-xl font-semibold text-gray-300">Inga sparade analyser än</h2>
             <p className="mb-6 text-gray-500">
               Kör en webbplatsanalys på startsidan och tryck &quot;Spara&quot; i resultatet.
             </p>
@@ -267,7 +270,7 @@ function AuditsPageInner() {
                       e.currentTarget.blur();
                       openDeleteDialog(audit.id, audit.company_name || audit.domain);
                     }}
-                    aria-label={`Ta bort audit för ${audit.company_name || audit.domain}`}
+                    aria-label={`Ta bort analysen av ${audit.company_name || audit.domain}`}
                   >
                     <Trash2 className="h-4 w-4" />
                   </Button>
@@ -300,9 +303,9 @@ function AuditsPageInner() {
       >
         <AlertDialogContent>
           <AlertDialogHeader>
-            <AlertDialogTitle>Ta bort audit?</AlertDialogTitle>
+            <AlertDialogTitle>Ta bort analysen?</AlertDialogTitle>
             <AlertDialogDescription>
-              Är du säker på att du vill ta bort den sparade auditen för &quot;{deleteDialog.label}
+              Är du säker på att du vill ta bort den sparade analysen av &quot;{deleteDialog.label}
               &quot;? Denna åtgärd kan inte ångras.
             </AlertDialogDescription>
           </AlertDialogHeader>

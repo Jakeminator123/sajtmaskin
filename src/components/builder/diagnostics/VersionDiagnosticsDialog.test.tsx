@@ -16,6 +16,31 @@ afterEach(() => {
   dispatchAutoFixEventMock.mockReset();
 });
 
+describe("VersionDiagnosticsDialog — felbesked (F-27)", () => {
+  const props = { chatId: "c1", versionId: "v1", open: true, onOpenChange: vi.fn() };
+
+  it.each([
+    [404, { error: "Version not found" }, "Versionen hittades inte. Den kan ha tagits bort."],
+    [500, { error: "Failed to load version error logs" }, "Kunde inte ladda diagnostiken (HTTP 500). Försök igen."],
+    [503, { error: "Herovalet kunde inte hämtas. Försök igen.", retryable: true }, "Herovalet kunde inte hämtas. Försök igen."],
+  ])("visar ett svenskt besked för HTTP %s", async (status, body, expected) => {
+    vi.stubGlobal("fetch", vi.fn(async () => Response.json(body, { status })));
+    render(<VersionDiagnosticsDialog {...props} />);
+    expect(await screen.findByText(expected)).toBeTruthy();
+    expect(screen.queryByText(/Failed|not found/)).toBeNull();
+  });
+
+  it("visar ett svenskt besked när anropet inte når fram", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => {
+      throw new TypeError("Failed to fetch");
+    }));
+    render(<VersionDiagnosticsDialog {...props} />);
+    expect(
+      await screen.findByText("Kunde inte ladda diagnostiken. Kontrollera anslutningen och försök igen."),
+    ).toBeTruthy();
+  });
+});
+
 describe("VersionDiagnosticsDialog", () => {
   it("sends the current receipt's revision through the normal chat only on explicit confirmation", async () => {
     const revision = "a".repeat(32);
