@@ -15,6 +15,7 @@ import { uuid, toRow, loadVersionById } from "./internal";
 import { isServerPostcheckResumeDue, writeServerFinalizeBootstrap, type ServerFinalizeBootstrap } from "../services/server-repair-budget";
 import { SERVER_REPAIR_BUDGET_LOG_CATEGORY } from "../services/version-errors";
 import { carryCustomerFilesEdit, recordCustomerFilesEdit } from "../services/customer-files-edit";
+import { recordRestoreSource } from "../services/restore-lineage";
 import { isCurrentIntegrationMigrationHold } from "@/lib/gen/verify/stale-verification";
 import { readQuickBuilderBillingEntitlementId } from "@/lib/kostnadsfri/quick-builder-campaign";
 import {
@@ -420,7 +421,11 @@ export async function addAssistantMessageAndCreateDraftVersion(
         verificationSummary: restored.verificationSummary,
       }),
     });
-    if (restoreSource) await copyRestoreGateEvidence(executor, chatId, restoreSource.id, version.id);
+    if (restoreSource) {
+      await copyRestoreGateEvidence(executor, chatId, restoreSource.id, version.id);
+      // SM-202: the copy shares the source's repair cap, so a restore never resets it.
+      await recordRestoreSource(executor, { chatId, versionId: version.id, sourceVersionId: restoreSource.id });
+    }
     const serverParts: Record<string, unknown>[] = [];
     if (options.confirmedHeroOrder) {
       if (!version.files_revision || lifecycleStage !== "design" || editKind != null) {

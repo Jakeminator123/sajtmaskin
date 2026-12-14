@@ -13,6 +13,7 @@ const state = vi.hoisted(() => ({
   source: null as Record<string, unknown> | null,
   versionInsert: null as { sql: string; params: unknown[] } | null,
   evidenceCopy: null as { sql: string; params: unknown[] } | null,
+  restoreSource: null as { sql: string; params: unknown[] } | null,
 }));
 
 vi.mock("../client", () => ({ dbConfigured: true, db: {} }));
@@ -86,6 +87,12 @@ const tx = {
       state.order.push("carry:customer_files_edit");
       return { rows: [] };
     }
+    // SM-202: the copy records its source, so it shares the source's repair cap.
+    if (query.sql.includes("'restore_source'")) {
+      state.restoreSource = query;
+      state.order.push("record:restore_source");
+      return { rows: [] };
+    }
     if (query.sql.includes("INSERT INTO engine_version_error_logs")) {
       state.evidenceCopy = query;
       state.order.push("copy:gate_evidence");
@@ -125,6 +132,7 @@ describe("addAssistantMessageAndCreateDraftVersion — restore (F-01)", () => {
     state.inserts = [];
     state.versionInsert = null;
     state.evidenceCopy = null;
+    state.restoreSource = null;
     state.source = {
       id: "source", lifecycleStage: "design", parentVersionId: null, releaseState: "draft",
       verificationState: "failed", verificationSummary: "Typkontrollen föll", filesRevision: "rev-source",
@@ -141,7 +149,7 @@ describe("addAssistantMessageAndCreateDraftVersion — restore (F-01)", () => {
       parentVersionId: null,
       editKind: "restore",
     });
-    expect(state.order.slice(0, 6)).toEqual([
+    expect(state.order.slice(0, 7)).toEqual([
       "insert:engine_messages",
       "update:engine_chats",
       "source_lock:share",
@@ -150,7 +158,13 @@ describe("addAssistantMessageAndCreateDraftVersion — restore (F-01)", () => {
       // förblir nekad för den (#2244, #2249).
       "carry:customer_files_edit",
       "copy:gate_evidence",
+      // SM-202: kopian delar källans reparationstak, i samma transaktion.
+      "record:restore_source",
     ]);
+    const copyId = String(state.versionInsert!.params[0]);
+    expect(state.restoreSource!.params).toEqual(expect.arrayContaining([
+      `restore-source:${copyId}`, "chat_1", copyId, "restore:source", "source",
+    ]));
     const copy = state.evidenceCopy!;
     expect(copy.sql).toContain("SELECT");
     expect(copy.sql).toContain("FROM engine_version_error_logs");
@@ -208,5 +222,6 @@ describe("addAssistantMessageAndCreateDraftVersion — restore (F-01)", () => {
     });
     expect(state.order).not.toContain("source_lock:share");
     expect(state.evidenceCopy).toBeNull();
+    expect(state.restoreSource).toBeNull();
   });
 });

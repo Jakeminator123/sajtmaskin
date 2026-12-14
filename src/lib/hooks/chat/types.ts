@@ -485,6 +485,10 @@ export type ChatMessagingParams = {
  * - `system_autofix_unverified` — the server could not verify the builder's
  *   automatic fix (a newer version, a second attempt; 409, SM-201). Nothing
  *   ran or was charged; settled quietly.
+ * - `quality_gate_version_repair_cap` — the version's repair cap holds (403,
+ *   SM-200). Nothing ran or was charged; the server's text is shown once and
+ *   `reopensAt` says when the cap lifts, so the automatic fix leaves the
+ *   version alone until then (SM-204).
  */
 export type SendMessageRejectionReason =
   | "empty_message"
@@ -500,7 +504,8 @@ export type SendMessageRejectionReason =
   | "repair_cap_reached"
   | "quick_start_taken"
   | "unconfirmed_register_address"
-  | "system_autofix_unverified";
+  | "system_autofix_unverified"
+  | "quality_gate_version_repair_cap";
 
 /**
  * Outcome contract for `sendMessage` (BB#shadcn-lane1). The hook handles every
@@ -547,6 +552,11 @@ export type SendMessageOutcome =
        *   turn. Both failure modes were reported on #610.
        */
       turnRecorded: boolean;
+      /**
+       * SM-204: when a cap that refused this turn lifts (ISO time from the
+       * server), set on `quality_gate_version_repair_cap` when the server sent one.
+       */
+      reopensAt?: string;
     }
   | {
       status: "aborted";

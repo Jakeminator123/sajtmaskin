@@ -93,6 +93,13 @@ export function bindPendingBuildChat(scope: string, id: string, chatId: string) 
 export const REPAIR_CAP_REACHED_REASON = "repair_cap_reached";
 
 /**
+ * SM-204: `code` of the version repair cap's 403 (SM-200), the server's
+ * `QUALITY_GATE_VERSION_REPAIR_CAP_CODE`. Written out here so the client
+ * bundle never imports the billing service.
+ */
+export const VERSION_REPAIR_CAP_CODE = "quality_gate_version_repair_cap";
+
+/**
  * B9: Alinas tur förde in registrets obekräftade gatuadress; servern stoppade
  * den före allt arbete. Koden och klartexten har en källa, spärrens modul.
  */

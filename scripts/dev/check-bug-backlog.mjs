@@ -280,6 +280,15 @@ const RETIRED_ID_LEDGER = Object.freeze([
   // fingeravtryck sa att ett losenordsbyte stanger aldre inloggningar.
   "SM-149",
   "SM-166",
+  // Samma dag, betalreparationen: rutten utan sammanhang ger `rejected` bara
+  // pa en redan fald version, en aterstallning nollar inte versionens
+  // reparationstak, byggaren minns versionstakets avslag till `reopensAt`, och
+  // servergranskningens reparationsslinga ger `our_fault` efter vart
+  // installfel.
+  "SM-195",
+  "SM-202",
+  "SM-204",
+  "SM-226",
 ]);
 
 /**
