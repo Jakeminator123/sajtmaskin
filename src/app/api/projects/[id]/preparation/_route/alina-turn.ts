@@ -6,7 +6,9 @@
  */
 import { formatBusinessFactsForBrief } from "@/lib/builder/brief-business-facts";
 import type { PreparationBasisV1, PreparationFacts } from "@/lib/builder/preparation/types";
+import type { LibraryItemRef } from "@/lib/alina-library/contract";
 import { PRESENT_PROPOSALS_TOOL } from "@/lib/alina-library/providers/presentation.server";
+import { catalogueLicenceUnverified } from "@/lib/alina-library/providers/sajtmaskin.server";
 import { STUDIO_TOOL_PREFIX } from "@/lib/alina-library/providers/studio.server";
 
 /** The project context's parts, so the requirements and facts always fit before the order text. */
@@ -41,6 +43,18 @@ export const CUSTOMER_STUDIO_TOOLS: ReadonlySet<string> = new Set(
 export const CUSTOMER_PRESENTATION_TOOLS: ReadonlySet<string> = new Set([PRESENT_PROPOSALS_TOOL]);
 /** Reading and changing the sketch (every change becomes the customer's proposal); not compiling a directive. */
 export const CUSTOMER_SKETCH_TOOLS: ReadonlySet<string> = new Set(["sketch_read", "sketch_apply"]);
+
+/**
+ * Owner decision 2026-12-14: in the preparation Alina never proposes a part
+ * from a registry whose licence is marked but not verified
+ * (`catalogueLicenceUnverified`, read from the registry's own entry). The rest
+ * of the builder is not affected: only this route passes the rule in.
+ */
+export function preparationSourceRefusal(ref: LibraryItemRef): string | null {
+  return catalogueLicenceUnverified(ref.registry)
+    ? `${ref.registry} används inte i förberedelsen: användningsrätten är inte verifierad. Välj ett block ur ett annat register.`
+    : null;
+}
 
 function listLine(label: string, items: readonly string[]): string | null {
   return items.length ? `${label}: ${items.join("; ")}` : null;
