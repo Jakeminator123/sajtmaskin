@@ -125,6 +125,8 @@ export function evaluatePreparationCapacity(
     ...sketch.effects.flatMap((effect) => (effect.capabilityId ? [effect.capabilityId] : [])),
   ]).filter((id) => !hardSet.has(id));
   const routes = unique(sketch.routes);
+  // PR B: the agent order is compiled from the sketch, so neither that order nor the customer's text may pass the limit.
+  const orderChars = transport === "agent-order" ? Math.max(basis.prompt.length, sketch.orderChars ?? 0) : basis.prompt.length;
   const items: CapacityItem[] = [
     pagesItem(Math.max(basis.choices.pageCount, routes.length), routes, limits.pages),
     softFunctionsItem(soft, limits.softFunctions),
@@ -134,7 +136,7 @@ export function evaluatePreparationCapacity(
     },
     hardConnectionsItem(hard),
     componentsItem(unique(sketch.components), limits.components),
-    orderTextItem(basis.prompt.length, limits.orderText),
+    orderTextItem(orderChars, limits.orderText),
   ];
   return { transport, items, digest: preparationDigest({ transport, items }) };
 }

@@ -16,14 +16,18 @@ import {
   type LabState,
 } from "./lab-state";
 import {
+  basisWithSketch,
   browserStorage,
   labStorageKeys,
+  projectSketchStore,
   readStoredLane,
   readStoredProject,
   readStoredSketch,
   writeStoredLane,
   writeStoredProject,
   writeStoredSketch,
+  type ProjectBasis,
+  type ProjectSketchStore,
 } from "./lab-storage";
 import { SKETCH_LOCKED_TEXT } from "./lab-text";
 import { describeStreamError, type LibraryTransport } from "./library-stream";
@@ -32,8 +36,44 @@ export type ApplyResult =
   | { ok: true; sketch: LibrarySketch; addedId: string | null }
   | { ok: false; reason: string; needs: SketchPhase | null };
 
+/** A sketch change from Alina that was not applied, because the basis moved on after her question was asked. */
+export interface AlinaSketchProposal {
+  sketch: LibrarySketch;
+  label: string;
+  /** The basis revision her question was asked from. */
+  baseRevision: number | null;
+}
+
+/**
+ * Where the sketch is kept. `browser`: this browser only (no project).
+ * `project`: the project's build basis on the server, saved from the revision
+ * the lab last saw.
+ */
+export interface ProjectSketchState {
+  mode: "browser" | "project";
+  /** `stale`: the basis was saved from elsewhere; nothing is saved until `resolveStale`. */
+  status: "loading" | "ready" | "saving" | "stale" | "error";
+  /** The server revision the lab last read or saved; null before the project's first draft. */
+  revision: number | null;
+  message: string | null;
+  proposal: AlinaSketchProposal | null;
+}
+
+/** Customer changes are saved after this pause; Alina's in the same way. */
+export const PROJECT_SKETCH_SAVE_DEBOUNCE_MS = 600;
+
+const LATE_ALINA_TEXT =
+  "Skissen hade ändrats sedan frågan ställdes, så Alinas ändring är inte tillämpad. Den ligger som förslag ovanför skissen.";
+
 export interface LibraryLabController {
   state: LabState;
+  /** Where the sketch is kept and how its saving goes. */
+  projectSketch: ProjectSketchState;
+  /** Uses Alina's late change as the customer's own (saved on top of the current revision). */
+  applyAlinaProposal(): void;
+  dismissAlinaProposal(): void;
+  /** After a stale save: `server` loads the saved sketch, `mine` saves this one on top of it. */
+  resolveStale(keep: "server" | "mine"): void;
   /** The sketch as of now, also between renders (after an await). */
   current(): LibrarySketch;
   /** Starts a question. False when none was started: empty text, or Alina is still answering. */
@@ -62,11 +102,64 @@ export interface LibraryLabController {
 
 let questionCounter = 0;
 
-/** Wires the reducer to the transport, the sketch logic and browser storage. */
-export function useLibraryLab(options: { transport: LibraryTransport; storageNamespace?: string }): LibraryLabController {
+export interface UseLibraryLabOptions {
+  transport: LibraryTransport;
+  storageNamespace?: string;
+  /** The project whose build basis holds the sketch; without one the sketch stays in this browser. */
+  projectId?: string | null;
+  /** Reads and saves the project's basis. Defaults to the preparation routes. */
+  projectStore?: ProjectSketchStore;
+  saveDebounceMs?: number;
+}
+
+/** The sync with the project's basis, for one project id. Mutable: read between renders and after awaits. */
+interface ProjectSync {
+  projectId: string;
+  /** The server's revision as last read or saved; null before the first draft. */
+  server: ProjectBasis | null;
+  /** The sketch as last read or saved. Null until the first read succeeded: nothing is saved before that. */
+  saved: LibrarySketch | null;
+  status: ProjectSketchState["status"];
+  /** Who made the change that waits for its save. */
+  author: "customer" | "alina";
+  lastAlinaLabel: string;
+  inflight: Promise<void> | null;
+  timer: number | null;
+  /** The running question: the revision it was asked from, and that revision as this lab's own saves moved it. */
+  turn: { questionId: string; base: number | null; chain: number | null; noticed: boolean } | null;
+  stale: ProjectBasis | null;
+  proposal: AlinaSketchProposal | null;
+}
+
+const PROJECT_LOAD_ERROR = "Projektets skiss kunde inte läsas. Inget sparas förrän den gått att läsa.";
+const STALE_TEXT = "Skissen har sparats från annat håll sedan du läste den. Läs in den sparade, eller spara din över den.";
+
+/** True when Alina's change was made from the revision the lab still stands on. */
+function freshAlinaChange(sync: ProjectSync, questionId: string, baseRevision: number | null): boolean {
+  const turn = sync.turn;
+  return Boolean(
+    turn &&
+      turn.questionId === questionId &&
+      turn.base === baseRevision &&
+      (sync.server?.revision ?? null) === turn.chain,
+  );
+}
+
+/** Wires the reducer to the transport, the sketch logic and where the sketch is kept. */
+export function useLibraryLab(options: UseLibraryLabOptions): LibraryLabController {
   const { transport } = options;
+  const projectId = options.projectId?.trim() || null;
+  const store = options.projectStore ?? projectSketchStore;
+  const debounceMs = options.saveDebounceMs ?? PROJECT_SKETCH_SAVE_DEBOUNCE_MS;
   const keys = useMemo(() => labStorageKeys(options.storageNamespace), [options.storageNamespace]);
   const [state, dispatch] = useReducer(labReducer, undefined, () => initLabState(createEmptySketch()));
+  const [projectSketch, setProjectSketch] = useState<ProjectSketchState>(() => ({
+    mode: projectId ? "project" : "browser",
+    status: projectId ? "loading" : "ready",
+    revision: null,
+    message: null,
+    proposal: null,
+  }));
 
   // The reducer state as of the latest action, advanced in the same call as the
   // dispatch (the reducer is pure). Code that runs between renders, after an
@@ -74,6 +167,7 @@ export function useLibraryLab(options: { transport: LibraryTransport; storageNam
   // a stale turn. Every action goes through `send` so the two never part.
   const stateRef = useRef(state);
   const abortRef = useRef<AbortController | null>(null);
+  const syncRef = useRef<ProjectSync | null>(null);
   // Which storage keys have been read back. State, not a ref: the writes below
   // wait for the render that already holds what was read, so they never write
   // the empty start sketch over the stored one (a ref let that happen in the
@@ -82,26 +176,187 @@ export function useLibraryLab(options: { transport: LibraryTransport; storageNam
   const loaded = restored === keys;
 
   const send = useCallback((action: LabAction) => {
+    const before = stateRef.current.sketch.present;
     stateRef.current = labReducer(stateRef.current, action);
     dispatch(action);
+    const sync = syncRef.current;
+    // A load is what the server (or storage) already holds; every other change waits for its save.
+    if (sync && action.type !== "sketch/load" && stateRef.current.sketch.present !== before) {
+      sync.author = action.type === "event" || (action.type === "sketch/commit" && action.by === "alina") ? "alina" : "customer";
+    }
   }, []);
 
+  const publish = useCallback((sync: ProjectSync, patch: Partial<ProjectSketchState>) => {
+    if (syncRef.current !== sync) return;
+    setProjectSketch((previous) => ({
+      ...previous,
+      status: sync.status,
+      revision: sync.server?.revision ?? null,
+      proposal: sync.proposal,
+      ...patch,
+    }));
+  }, []);
+
+  /** Puts the server's revision on the board: what it holds is then what is saved. */
+  const adoptServer = useCallback(
+    (sync: ProjectSync, current: ProjectBasis | null) => {
+      sync.server = current;
+      const sketch = current?.basis.sketch ? parseSketch(current.basis.sketch) : null;
+      send({ type: "sketch/load", sketch: sketch ?? createEmptySketch(stateRef.current.sketch.present.name || undefined) });
+      sync.saved = stateRef.current.sketch.present;
+    },
+    [send],
+  );
+
+  const scheduleRef = useRef<(sync: ProjectSync) => void>(() => {});
+
+  /**
+   * Saves the waiting change now, one request at a time, from the revision the
+   * lab last saw. A stale answer never overwrites: the customer's own change
+   * waits for `resolveStale`; Alina's becomes a proposal and the saved sketch
+   * comes back.
+   */
+  const flush = useCallback(
+    async (sync: ProjectSync): Promise<void> => {
+      if (sync.timer !== null) {
+        window.clearTimeout(sync.timer);
+        sync.timer = null;
+      }
+      while (sync.inflight) await sync.inflight;
+      if (syncRef.current !== sync || sync.saved === null || sync.status === "stale") return;
+      const sketch = stateRef.current.sketch.present;
+      if (sketch === sync.saved) return;
+      const by = sync.author;
+      const baseRevision = sync.server?.revision ?? null;
+      const basis = basisWithSketch(sync.server?.basis ?? null, sketch);
+      sync.status = "saving";
+      publish(sync, {});
+      const run = (async () => {
+        const result = await store.save(sync.projectId, {
+          baseRevision,
+          saveId: globalThis.crypto.randomUUID(),
+          by,
+          basis,
+        });
+        if (syncRef.current !== sync) return;
+        if (result.ok) {
+          sync.server = { revision: result.revision, basis };
+          sync.saved = sketch;
+          if (sync.turn && sync.turn.chain === baseRevision) sync.turn.chain = result.revision;
+          sync.status = "ready";
+          publish(sync, { message: null });
+          return;
+        }
+        if (result.reason === "error") {
+          sync.status = "error";
+          publish(sync, { message: result.message });
+          return;
+        }
+        if (by === "alina") {
+          sync.proposal = { sketch, label: sync.lastAlinaLabel || "Alinas ändring", baseRevision };
+          adoptServer(sync, result.current);
+          sync.status = "ready";
+          publish(sync, { message: LATE_ALINA_TEXT });
+          return;
+        }
+        sync.stale = result.current;
+        sync.status = "stale";
+        publish(sync, { message: STALE_TEXT });
+      })();
+      sync.inflight = run;
+      try {
+        await run;
+      } finally {
+        if (sync.inflight === run) sync.inflight = null;
+      }
+      // A change made while the save ran goes out after it. (The status was set by the save that just ended.)
+      const after = sync.status as ProjectSketchState["status"];
+      if (syncRef.current === sync && after === "ready" && stateRef.current.sketch.present !== sync.saved) {
+        scheduleRef.current(sync);
+      }
+    },
+    [store, publish, adoptServer],
+  );
+
+  const schedule = useCallback(
+    (sync: ProjectSync) => {
+      if (sync.timer !== null) window.clearTimeout(sync.timer);
+      sync.timer = window.setTimeout(() => {
+        sync.timer = null;
+        void flush(sync);
+      }, debounceMs);
+    },
+    [flush, debounceMs],
+  );
+  useEffect(() => {
+    scheduleRef.current = schedule;
+  }, [schedule]);
+
   // Restore what this browser remembers, once, after the first paint (the
-  // server render cannot know it, so reading it earlier would mismatch).
+  // server render cannot know it, so reading it earlier would mismatch). With
+  // a project, the sketch comes from the project instead.
   useEffect(() => {
     const storage = browserStorage();
-    const sketch = readStoredSketch(storage, keys.sketch);
-    if (sketch) send({ type: "sketch/load", sketch });
+    if (!projectId) {
+      const sketch = readStoredSketch(storage, keys.sketch);
+      if (sketch) send({ type: "sketch/load", sketch });
+    }
     const lane = readStoredLane(storage, keys.lane);
     if (lane) send({ type: "lane", lane });
     const project = readStoredProject(storage, keys.project);
     if (project) send({ type: "project", project });
     setRestored(keys);
-  }, [keys, send]);
+  }, [keys, send, projectId]);
+
+  // Read the project's basis; until that succeeds nothing is saved, so a failed read never overwrites.
+  useEffect(() => {
+    if (!projectId) {
+      syncRef.current = null;
+      setProjectSketch({ mode: "browser", status: "ready", revision: null, message: null, proposal: null });
+      return;
+    }
+    const sync: ProjectSync = {
+      projectId,
+      server: null,
+      saved: null,
+      status: "loading",
+      author: "customer",
+      lastAlinaLabel: "",
+      inflight: null,
+      timer: null,
+      turn: null,
+      stale: null,
+      proposal: null,
+    };
+    syncRef.current = sync;
+    setProjectSketch({ mode: "project", status: "loading", revision: null, message: null, proposal: null });
+    void store.read(projectId).then((result) => {
+      if (syncRef.current !== sync) return;
+      if (!result.ok) {
+        sync.status = "error";
+        publish(sync, { message: result.message || PROJECT_LOAD_ERROR });
+        return;
+      }
+      adoptServer(sync, result.draft);
+      sync.status = "ready";
+      publish(sync, { message: null });
+    });
+    return () => {
+      // Leaving: a waiting change is still sent.
+      if (sync.timer !== null && sync.saved !== null) void flush(sync);
+      if (syncRef.current === sync) syncRef.current = null;
+    };
+  }, [projectId, store, publish, adoptServer, flush]);
 
   useEffect(() => {
-    if (loaded) writeStoredSketch(browserStorage(), keys.sketch, state.sketch.present);
-  }, [loaded, keys, state.sketch.present]);
+    if (loaded && !projectId) writeStoredSketch(browserStorage(), keys.sketch, state.sketch.present);
+  }, [loaded, keys, state.sketch.present, projectId]);
+
+  useEffect(() => {
+    const sync = syncRef.current;
+    if (!sync || sync.saved === null || sync.status === "stale" || sync.status === "loading") return;
+    if (state.sketch.present !== sync.saved) schedule(sync);
+  }, [state.sketch.present, schedule]);
 
   useEffect(() => {
     if (loaded) writeStoredLane(browserStorage(), keys.lane, state.lane);
@@ -120,7 +375,9 @@ export function useLibraryLab(options: { transport: LibraryTransport; storageNam
     (raw: string): boolean => {
       const text = raw.trim().slice(0, LIBRARY_LIMITS.maxQuestionChars);
       const current = stateRef.current;
-      if (!text || current.running) return false;
+      const sync = syncRef.current;
+      // While the project's sketch is being read, Alina would work on a sketch that is about to be replaced.
+      if (!text || current.running || sync?.status === "loading") return false;
       // The previous answer has ended (done or error) but its stream may still be closing: let it go.
       abortRef.current?.abort();
       questionCounter += 1;
@@ -139,7 +396,15 @@ export function useLibraryLab(options: { transport: LibraryTransport; storageNam
 
       void (async () => {
         try {
-          for await (const event of transport(request, controller.signal)) {
+          let sent = request;
+          if (sync) {
+            // The customer's waiting change is saved first, so the question is asked from the revision it made.
+            await flush(sync);
+            const base = sync.server?.revision ?? null;
+            sync.turn = { questionId, base, chain: base, noticed: false };
+            sent = { ...request, baseRevision: base };
+          }
+          for await (const event of transport(sent, controller.signal)) {
             if (controller.signal.aborted) break;
             if (event.type === "sketch") {
               const sketch = parseSketch(event.sketch);
@@ -151,6 +416,19 @@ export function useLibraryLab(options: { transport: LibraryTransport; storageNam
                   text: "Alina skickade en skiss som inte gick att läsa. Skissen är oförändrad.",
                 });
                 continue;
+              }
+              if (sync && syncRef.current === sync) {
+                if (!freshAlinaChange(sync, questionId, event.baseRevision ?? null)) {
+                  // Made from an older revision: shown as a proposal, never applied by itself.
+                  sync.proposal = { sketch, label: event.label, baseRevision: event.baseRevision ?? null };
+                  publish(sync, {});
+                  if (sync.turn && !sync.turn.noticed) {
+                    sync.turn.noticed = true;
+                    send({ type: "notice", questionId, tone: "info", text: LATE_ALINA_TEXT });
+                  }
+                  continue;
+                }
+                sync.lastAlinaLabel = event.label;
               }
               send({ type: "event", questionId, event: { ...event, sketch } });
               continue;
@@ -167,11 +445,12 @@ export function useLibraryLab(options: { transport: LibraryTransport; storageNam
           });
         } finally {
           if (abortRef.current === controller) abortRef.current = null;
+          if (sync?.turn?.questionId === questionId) sync.turn = null;
         }
       })();
       return true;
     },
-    [transport, send],
+    [transport, send, flush, publish],
   );
 
   const stop = useCallback(() => {
@@ -229,8 +508,43 @@ export function useLibraryLab(options: { transport: LibraryTransport; storageNam
 
   const current = useCallback(() => stateRef.current.sketch.present, []);
 
+  const applyAlinaProposal = useCallback(() => {
+    const sync = syncRef.current;
+    const proposal = sync?.proposal;
+    if (!sync || !proposal || stateRef.current.running) return;
+    sync.proposal = null;
+    send({ type: "sketch/commit", sketch: proposal.sketch, label: `Använde Alinas förslag: ${proposal.label}`, by: "customer" });
+    publish(sync, { message: null });
+  }, [send, publish]);
+
+  const dismissAlinaProposal = useCallback(() => {
+    const sync = syncRef.current;
+    if (!sync?.proposal) return;
+    sync.proposal = null;
+    publish(sync, { message: null });
+  }, [publish]);
+
+  const resolveStale = useCallback(
+    (keep: "server" | "mine") => {
+      const sync = syncRef.current;
+      if (!sync || sync.status !== "stale") return;
+      const server = sync.stale;
+      sync.stale = null;
+      if (keep === "server") adoptServer(sync, server);
+      else sync.server = server;
+      sync.status = "ready";
+      publish(sync, { message: null });
+      if (keep === "mine") void flush(sync);
+    },
+    [adoptServer, publish, flush],
+  );
+
   return {
     state,
+    projectSketch,
+    applyAlinaProposal,
+    dismissAlinaProposal,
+    resolveStale,
     current,
     ask,
     stop,

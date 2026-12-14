@@ -3,36 +3,40 @@
  * an English order text, the references `start_build` understands, and the
  * deterministic files the build must contain as given (the effect manifest).
  *
- * The wiring into the build chain is a later step. Today's `start_build`
- * carries at most 2 component ids (from Sajtmaskin's enabled namespaces only),
- * at most 6 capability ids and a 6 000 character prompt; whatever does not fit
- * travels in the prompt text and is named in `notes`.
+ * The wiring into the build chain is a later step (L4). The order's transport
+ * is the agent's `start_build` (`"agent-order"` in the build basis' capacity
+ * policy, `@/lib/builder/preparation/capacity`), and its limits are read from
+ * the same owners that policy reads: components and capabilities from
+ * `agent-build-order.ts`, the prompt from `text-field-actions.ts`. Nothing is
+ * cut here: what is over a limit stays in `references`, is listed in `over`
+ * and named in `notes`, so the step that sends the order decides with the
+ * customer instead of a silent `slice`.
  *
- * Client-safe.
+ * Client-safe (the capacity module itself is not: its digest needs `node:crypto`).
  */
 
+import { MAX_AGENT_CAPABILITIES, MAX_AGENT_COMPONENTS } from "@/lib/openclaw/agent-build-order";
+import { START_BUILD_PROMPT_MAX_CHARS } from "@/lib/openclaw/text-field-actions";
 import { libraryItemId, type LibraryBuildDirective, type LibraryDirectiveStep } from "./contract";
 import { quoted } from "./sketch/compile";
 import { SITE_EFFECTS_PATH, markerInstructions, renderSiteEffectsModule } from "./sketch/markers";
 import { SKETCH_EFFECTS, type LibrarySketch, type SketchEffectId } from "./sketch/model";
 
 export interface LibraryBuildOrder {
-  /** The order text for the code model. */
+  /** The order text for the code model, whole. */
   prompt: string;
   /**
-   * `components` lists every library item in step order, also beyond what
-   * `start_build` takes today; `notes` says which ones only travel in the text.
-   * `capabilities` is already cut to the limit.
+   * Every library item and capability in step order, also beyond what
+   * `start_build` takes today: `over` and `notes` say which ones do not fit.
    */
   references: { components: string[]; packages: string[]; capabilities: string[] };
+  /** What is over the agent order's limits. Reported, never cut. */
+  over: { components: string[]; capabilities: string[]; promptChars: number | null };
   /** Deterministic files the build must contain as given. */
   files: { path: string; content: string }[];
   /** Why something could not be carried in `references` (limits, unknown namespaces), in Swedish for the customer. */
   notes: string[];
 }
-
-/** Limits of today's `start_build` (`src/lib/openclaw/agent-build-order.ts`). */
-const START_BUILD_LIMITS = { components: 2, capabilities: 6, promptChars: 6_000 } as const;
 
 /**
  * A capability id written out in a free step: `capability: booking`,
@@ -89,12 +93,12 @@ export function directiveToBuildOrder(directive: LibraryBuildDirective, sketch?:
   const { steps } = directive;
 
   const components = unique(steps.flatMap((step) => (step.source ? [libraryItemId(step.source)] : [])));
+  const componentsOver = components.slice(MAX_AGENT_COMPONENTS);
   if (components.length) {
-    const beyond = components.slice(START_BUILD_LIMITS.components);
     notes.push(
-      `Bygget kan i dag ta emot högst ${START_BUILD_LIMITS.components} byggblock direkt, och bara från bibliotek som Sajtmaskin har slagit på. `
-      + (beyond.length
-        ? `${beyond.join(", ")} och byggblock från andra bibliotek följer bara med i ordertexten.`
+      `Bygget kan i dag ta emot högst ${MAX_AGENT_COMPONENTS} byggblock direkt, och bara från bibliotek som Sajtmaskin har slagit på. `
+      + (componentsOver.length
+        ? `${componentsOver.join(", ")} och byggblock från andra bibliotek följer bara med i ordertexten.`
         : "Byggblock från andra bibliotek följer bara med i ordertexten."),
     );
   }
@@ -109,11 +113,11 @@ export function directiveToBuildOrder(directive: LibraryBuildDirective, sketch?:
     else notes.push(`Steg ${index + 1} lägger till en funktion som Sajtmaskin inte känner igen. Den följer bara med i ordertexten.`);
   });
   const fromEffects = steps.flatMap((step) => step.effects.map(effectCapability)).filter((id): id is string => Boolean(id));
-  const allCapabilities = unique([...fromSteps, ...fromEffects]);
-  const capabilities = allCapabilities.slice(0, START_BUILD_LIMITS.capabilities);
-  if (allCapabilities.length > capabilities.length) {
+  const capabilities = unique([...fromSteps, ...fromEffects]);
+  const capabilitiesOver = capabilities.slice(MAX_AGENT_CAPABILITIES);
+  if (capabilitiesOver.length) {
     notes.push(
-      `Bygget kan i dag ta emot högst ${START_BUILD_LIMITS.capabilities} funktioner direkt. Resten följer bara med i ordertexten: ${allCapabilities.slice(capabilities.length).join(", ")}.`,
+      `Bygget kan i dag ta emot högst ${MAX_AGENT_CAPABILITIES} funktioner direkt. Välj vilka som ska med; de här ryms inte: ${capabilitiesOver.join(", ")}.`,
     );
   }
 
@@ -139,9 +143,10 @@ export function directiveToBuildOrder(directive: LibraryBuildDirective, sketch?:
       : []),
   ].join("\n");
 
-  if (prompt.length > START_BUILD_LIMITS.promptChars) {
+  const promptOver = prompt.length > START_BUILD_PROMPT_MAX_CHARS;
+  if (promptOver) {
     notes.push(
-      `Ordertexten är ${prompt.length} tecken, fler än de ${START_BUILD_LIMITS.promptChars} som bygget tar emot i dag. Den visas ändå hel här, och gränsen kan höjas när skissen kopplas till bygget.`,
+      `Ordertexten är ${prompt.length} tecken, fler än de ${START_BUILD_PROMPT_MAX_CHARS} som bygget tar emot i dag. Den visas ändå hel här, och gränsen kan höjas när skissen kopplas till bygget.`,
     );
   }
   if (sketch && directive.sketchRevision !== null && directive.sketchRevision !== sketch.revision) {
@@ -151,6 +156,7 @@ export function directiveToBuildOrder(directive: LibraryBuildDirective, sketch?:
   return {
     prompt,
     references: { components, packages, capabilities },
+    over: { components: componentsOver, capabilities: capabilitiesOver, promptChars: promptOver ? prompt.length : null },
     files: sketch ? [{ path: SITE_EFFECTS_PATH, content: renderSiteEffectsModule(sketch) }] : [],
     notes,
   };

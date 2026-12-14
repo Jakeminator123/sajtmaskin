@@ -38,7 +38,7 @@ export type PreparationBasisV1 = {
   /** Alina's unconfirmed suggestions. Never reach the build in L2. */
   suggestions: { id: string; text: string; by: "alina" }[];
   factSuggestions: { registerAddress: PreparationRegisterAddressSuggestion | null };
-  /** PR A: always `null`. PR B: the library sketch. */
+  /** The lab's library sketch, or `null` (`./sketch-basis`). Does not reach the build in L2. */
   sketch: SketchBasis;
 };
 
