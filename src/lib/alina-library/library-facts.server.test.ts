@@ -31,6 +31,10 @@ function ok(value: unknown): LibraryCallResult {
 function toolError(text: string): LibraryCallResult {
   return { ok: false, value: text, text, bytes: text.length };
 }
+/** A JSON-RPC error as `callLibraryTool` gives it back (Q1 on #2270). */
+function protocolError(text: string): LibraryCallResult {
+  return { ok: false, value: { error: text }, text, bytes: 0, protocolError: true };
+}
 
 const ACCORDION = {
   id: "@shadcn/accordion",
@@ -168,6 +172,39 @@ describe("readLibraryItemFacts", () => {
     expect(mocks.call).toHaveBeenCalledTimes(4);
   });
 
+  // Q1 on #2270: a protocol error or a «not found» that may pass is unread: never cached as a no.
+  it.each([
+    ["ett protokollfel med «not found»", protocolError("JSON-RPC error -32602: Tool get_registry_item not found")],
+    ["ett SDK-protokollfel som isError", toolError("MCP error -32602: Tool get_registry_item not found")],
+    ["«finns inte tillgänglig»", toolError("@shadcn/nope finns inte tillgänglig just nu.")],
+    ["«could not find upstream»", toolError("Could not find upstream registry for @shadcn.")],
+    ["ett allmänt «not found»", toolError("Not found")],
+    ["ett 404 inuti ett namn", toolError("Fel vid läsning av @shadcn/nope från /r/404-page.json.")],
+  ])("minns inte %s, utan frågar igen", async (_label, answer) => {
+    libraryAnswers({ get_registry_item: async () => answer });
+    expect((await readLibraryItemFacts({ registry: "@shadcn", name: "nope" }, signal)).exists).toBe(false);
+    await readLibraryItemFacts({ registry: "@shadcn", name: "nope" }, signal);
+    expect(mocks.call).toHaveBeenCalledTimes(4);
+  });
+
+  it("minns posten utan cache när bedömningen gav ett protokollfel eller ett tomt svar", async () => {
+    for (const assess of [protocolError("JSON-RPC error -32601: Method not found"), ok({ items: [], failures: [], complete: false })]) {
+      resetLibraryFactsCacheForTests();
+      mocks.call.mockClear();
+      libraryAnswers({ assess_compatibility: async () => assess });
+      expect((await readLibraryItemFacts({ registry: "@shadcn", name: "accordion" }, signal)).compatibility).toBe("unknown");
+      await readLibraryItemFacts({ registry: "@shadcn", name: "accordion" }, signal);
+      expect(mocks.call).toHaveBeenCalledTimes(4);
+    }
+  });
+
+  it("minns bibliotekets nej när det namnger posten", async () => {
+    libraryAnswers({ get_registry_item: async () => toolError('Registry item "nope" not found in @shadcn.') });
+    expect((await readLibraryItemFacts({ registry: "@shadcn", name: "nope" }, signal)).exists).toBe(false);
+    await readLibraryItemFacts({ registry: "@shadcn", name: "nope" }, signal);
+    expect(mocks.call).toHaveBeenCalledTimes(2);
+  });
+
   it("kastar vidare när frågan avbryts", async () => {
     libraryAnswers({
       get_registry_item: async () => {
@@ -211,6 +248,28 @@ describe("readLibraryItemSourceWithStatus", () => {
     });
     const unreachable = await readLibraryItemSourceWithStatus({ registry: "@magicui", name: "other" }, signal);
     expect(unreachable.definitive).toBe(false);
+  });
+
+  // Q1 on #2270: an unknown tool or a version mismatch says «not found» about the tool, not the item.
+  it("tar aldrig ett protokollfel för bibliotekets nej, vad texten än säger", async () => {
+    libraryAnswers({
+      get_registry_item: async () => protocolError("JSON-RPC error -32602: @magicui/nope not found"),
+    });
+    expect((await readLibraryItemSourceWithStatus({ registry: "@magicui", name: "nope" }, signal)).definitive).toBe(false);
+
+    libraryAnswers({
+      assess_compatibility: async () => protocolError("JSON-RPC error -32602: Tool assess_compatibility not found"),
+      resolve_dependencies: async () => toolError("MCP error -32601: Method not found"),
+    });
+    const { checks } = await readLibraryItemSourceWithStatus({ registry: "@shadcn", name: "accordion" }, signal);
+    expect(checks).toEqual({ compatibility: "unread", dependencies: "unread" });
+
+    libraryAnswers({
+      assess_compatibility: async () => toolError("@shadcn/accordion finns inte tillgänglig just nu."),
+      resolve_dependencies: async () => toolError("Could not find upstream for @shadcn/utils."),
+    });
+    expect((await readLibraryItemSourceWithStatus({ registry: "@shadcn", name: "accordion" }, signal)).checks)
+      .toEqual({ compatibility: "unread", dependencies: "unread" });
   });
 
   // L4 PR E, granskningens F3: den som fryser källan ska se att bedömningen eller upplösningen inte lästes.

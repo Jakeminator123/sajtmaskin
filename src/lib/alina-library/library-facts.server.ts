@@ -187,14 +187,44 @@ interface ItemRead {
   cacheable: boolean;
 }
 
+/** Words in a tool error that say it may pass: never the library's lasting no. */
+const PASSING_ERROR =
+  /tillgänglig|tillfällig|just nu|försök igen|uppströms|\bupstream\b|try again|temporar|unavailable|timed? ?out|tidsgräns|rate.?limit|internt fel|internal error/iu;
+/** A 404 for the item's file, or an item that is only a catalogue reference; not a 404 inside a path or a name. */
+const ITEM_GONE = /(?<![\w./-])404(?![\w./-])|katalogreferens/iu;
+
+function escapeRegExp(text: string): string {
+  return text.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&");
+}
+
+/** «@registry/name not found», «Beroendet @acme/x finns inte», «Item "nope" not found»: the phrase is about a named item. */
+function namedItemNotThere(text: string, ref: LibraryItemRef): boolean {
+  const id = `(?:@[a-z0-9][\\w.-]*\\/[\\w.-]+|(?<![\\w-])${escapeRegExp(ref.name)}(?![\\w-]))`;
+  const phrase = "(?:not found|finns inte)";
+  return new RegExp(
+    `${id}["'\`»]?[^.;:\\n]{0,40}?\\b${phrase}\\b|\\b${phrase}\\b\\s*:?\\s*["'\`«]?${id}`,
+    "iu",
+  ).test(text);
+}
+
 /**
- * A tool error that says the item (or a dependency it names) does not exist:
- * a stable answer. Other tool errors («Internt fel.», an on-demand registry
- * that failed) may pass, so they are never taken for the library's answer.
+ * The library's own lasting no: a tool error that says the item (or a
+ * dependency it names) is not there. Never a protocol failure (unknown tool or
+ * method, invalid arguments, a JSON-RPC error: `protocolError`, whatever its
+ * text says; Q1 on #2270), never a text that says it may pass («finns inte
+ * tillgänglig», «could not find upstream», «Internt fel.»), and never a general
+ * «not found» that names no item. Everything else is unread: retried, never
+ * frozen, never cached.
  */
-const NOT_FOUND_ANSWER = /\b404\b|katalogreferens|not found|finns inte/iu;
+function isLastingNo(result: LibraryCallResult, ref: LibraryItemRef): boolean {
+  if (result.ok || result.protocolError) return false;
+  const text = result.text;
+  if (PASSING_ERROR.test(text)) return false;
+  return ITEM_GONE.test(text) || namedItemNotThere(text, ref);
+}
 
 function readItem(
+  ref: LibraryItemRef,
   itemResult: PromiseSettledResult<LibraryCallResult>,
   assess: PromiseSettledResult<LibraryCallResult>,
 ): ItemRead {
@@ -204,14 +234,15 @@ function readItem(
   const { ok, value, text } = itemResult.value;
   if (!ok || !isRecord(value)) {
     const reason = text.trim() || "Biblioteket hittade inte posten.";
-    const definitive = NOT_FOUND_ANSWER.test(reason);
+    const definitive = isLastingNo(itemResult.value, ref);
     return { facts: missingFacts(reason), item: null, definitive, cacheable: definitive };
   }
   return {
     facts: factsFromItem(value, assess),
     item: value,
     definitive: true,
-    cacheable: assess.status === "fulfilled" && assess.value.ok,
+    // An unread compatibility check (thrown, a protocol error, an error that may pass, an empty answer) is asked again.
+    cacheable: compatibilityCheck(assess, ref) !== "unread",
   };
 }
 
@@ -236,7 +267,7 @@ export async function readLibraryItemFacts(ref: LibraryItemRef, signal: AbortSig
     callLibraryTool("assess_compatibility", { items: [args] }, signal),
   ]);
   rethrowAbort(signal, results);
-  const read = readItem(results[0], results[1]);
+  const read = readItem(normalized, results[0], results[1]);
   if (read.cacheable) cacheSet(key, read.facts);
   return read.facts;
 }
@@ -331,13 +362,13 @@ export async function readLibraryItemSource(
  * How the library answered one check of an item it returned:
  * - `answered`: it gave the assessment or the dependency graph.
  * - `refused`: it answered with its own lasting no: `failures` for the item,
- *   or a tool error (`isError`) that says the item or a dependency does not
- *   exist (`NOT_FOUND_ANSWER`). The source keeps `unknown` or the warning
+ *   or a tool error (`isError`) that says the item or a dependency it names
+ *   is not there (`isLastingNo`). The source keeps `unknown` or the warning
  *   with the reason, and a caller may freeze it.
- * - `unread`: the call never got a lasting answer: unreachable, timed out, or
- *   any other tool error, which may pass («Internt fel.»; P1 on #2261). A
- *   caller that freezes the source (the sketch's confirmation) must retry,
- *   never take that for the library's answer.
+ * - `unread`: the call never got a lasting answer: unreachable, timed out, a
+ *   protocol error (Q1 on #2270), or any other tool error, which may pass
+ *   («Internt fel.»; P1 on #2261). A caller that freezes the source (the
+ *   sketch's confirmation) must retry, never take that for the library's answer.
  */
 export type LibraryItemCheck = "answered" | "refused" | "unread";
 
@@ -346,22 +377,22 @@ export interface LibraryItemSourceChecks {
   dependencies: LibraryItemCheck;
 }
 
-/** A tool error, or an answer of an unknown shape: `refused` only when it says what does not exist. */
-function toolErrorCheck(result: LibraryCallResult): LibraryItemCheck {
-  return !result.ok && NOT_FOUND_ANSWER.test(result.text) ? "refused" : "unread";
+/** A tool error, or an answer of an unknown shape: `refused` only when it is the library's lasting no. */
+function toolErrorCheck(result: LibraryCallResult, ref: LibraryItemRef): LibraryItemCheck {
+  return isLastingNo(result, ref) ? "refused" : "unread";
 }
 
-function compatibilityCheck(assess: PromiseSettledResult<LibraryCallResult>): LibraryItemCheck {
+function compatibilityCheck(assess: PromiseSettledResult<LibraryCallResult>, ref: LibraryItemRef): LibraryItemCheck {
   if (assess.status === "rejected") return "unread";
   const { ok, value } = assess.value;
-  if (!ok || !isRecord(value)) return toolErrorCheck(assess.value);
+  if (!ok || !isRecord(value)) return toolErrorCheck(assess.value, ref);
   if (Array.isArray(value.items) && value.items.some(isRecord)) return "answered";
   return Array.isArray(value.failures) && value.failures.some(isRecord) ? "refused" : "unread";
 }
 
-function dependencyCheck(resolved: PromiseSettledResult<LibraryCallResult>): LibraryItemCheck {
+function dependencyCheck(resolved: PromiseSettledResult<LibraryCallResult>, ref: LibraryItemRef): LibraryItemCheck {
   if (resolved.status === "rejected") return "unread";
-  return resolved.value.ok && isRecord(resolved.value.value) ? "answered" : toolErrorCheck(resolved.value);
+  return resolved.value.ok && isRecord(resolved.value.value) ? "answered" : toolErrorCheck(resolved.value, ref);
 }
 
 /**
@@ -392,7 +423,7 @@ export async function readLibraryItemSourceWithStatus(
   ]);
   rethrowAbort(signal, results);
   const [itemResult, assess, resolved] = results;
-  const read = readItem(itemResult, assess);
+  const read = readItem(normalized, itemResult, assess);
   if (read.cacheable) cacheSet(cacheKey(normalized), read.facts);
   if (!read.item) {
     return {
@@ -432,7 +463,7 @@ export async function readLibraryItemSourceWithStatus(
       warnings,
     },
     definitive: true,
-    checks: { compatibility: compatibilityCheck(assess), dependencies: dependencyCheck(resolved) },
+    checks: { compatibility: compatibilityCheck(assess, normalized), dependencies: dependencyCheck(resolved, normalized) },
   };
 }
 
