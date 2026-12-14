@@ -9,6 +9,7 @@ import {
   getIndustryPalettes,
 } from "@/components/forms/color-palette-picker";
 import { useAuth } from "@/lib/auth/auth-store";
+import { useDialogFocusTrap } from "@/lib/hooks/use-dialog-focus-trap";
 import { formatPrompt } from "@/lib/builder/prompt-assist";
 import { MAX_PROMPT_HANDOFF_CHARS } from "@/lib/builder/prompt-limits";
 import {
@@ -609,6 +610,8 @@ export function PromptWizardModalV2({
     onComplete,
   ]);
 
+  const { ref: dialogRef, onKeyDown: onDialogKeyDown } = useDialogFocusTrap<HTMLDivElement>(isOpen);
+
   // Esc stänger guiden. Utkastet ligger kvar i localStorage (useWizardDraft),
   // så inget går förlorat — till skillnad från ett oavsiktligt bakgrundsklick.
   useEffect(() => {
@@ -629,6 +632,8 @@ export function PromptWizardModalV2({
 
       {/* Modal - same visual language as landing */}
       <div
+        ref={dialogRef}
+        onKeyDown={onDialogKeyDown}
         role="dialog"
         aria-modal="true"
         aria-label="Frågeguiden"
