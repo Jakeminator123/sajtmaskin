@@ -272,6 +272,9 @@ const RETIRED_ID_LEDGER = Object.freeze([
   // kostnadskontroll.
   "SM-198",
   "SM-199",
+  // Samma dag: en install som foll pa vart eget verktyg ger `our_fault`, inte
+  // `rejected`, i den automatiska kedjan och /quality-gate (betalresterna).
+  "SM-224",
 ]);
 
 /**

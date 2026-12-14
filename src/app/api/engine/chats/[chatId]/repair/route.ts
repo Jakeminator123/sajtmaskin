@@ -217,11 +217,11 @@ async function handlePOST(req: Request, ctx: { params: Promise<{ chatId: string 
   // an ordinary repair. A free booking goes back when the repair delivered
   // nothing: it never started (another job holds the version, the lease could
   // not be read, the version has no files), there was nothing to repair
-  // (no context), or it ended in our own failure (verify lane unreachable,
-  // crash). A paid booking goes back only when the credit gate refused it;
-  // otherwise it is charged like any ordinary repair, unless the fixer's
-  // provider failed or the gate refused only on our install tooling (our
-  // fault: it goes back too).
+  // (no context), or it ended in our own failure. A paid booking goes back
+  // only when the credit gate refused it or the run ended in our own failure
+  // (the fixer's provider, a gate that refused only on our install tooling,
+  // an unreachable verify lane or a crash: P2 on the final review of #2246);
+  // otherwise it is charged like any ordinary repair.
   let bookedRepair: RepairBooking | null = null;
   let repairCapNotice: string | null = null;
   const repairResult = (body: Record<string, unknown>) =>
@@ -244,9 +244,10 @@ async function handlePOST(req: Request, ctx: { params: Promise<{ chatId: string 
   // edited by the customer or stopped before). Never throws.
   //
   // N1 on #2230: the route runs on the caller's own request and context, so
-  // it never gives `our_fault`. The caller can bring about an empty context, a
-  // long run (a large context makes every fixer pass slower) or, as far as we
-  // can tell, a crash. The route gives `rejected` only when its own checks
+  // it never gives `our_fault`. The caller can bring about an empty context or
+  // a long run (a large context makes every fixer pass slower); a crash is
+  // ours since P2 on the final review of #2246 (the catch below, no verdict).
+  // The route gives `rejected` only when its own checks
   // refused the code in this run (the post-repair gate failed a check, a
   // protected file is missing, or the server's syntax check found errors);
   // otherwise no verdict, and the order stays open and is charged as before.
@@ -280,11 +281,18 @@ async function handlePOST(req: Request, ctx: { params: Promise<{ chatId: string 
     });
   };
   // Point 4 and M1 of the review of #2246: a run that ended in our fault (the
-  // fixer's provider, or a gate that refused only on our install tooling). A
-  // booking goes back, also a paid one; a paid request is stopped as
-  // `our_fault` (SM-180's rule), and the version gets no `rejected` verdict.
+  // fixer's provider, a gate that refused only on our install tooling, and
+  // since P2 on the final review an unreachable verify lane or a crash). A
+  // paid request is stopped as `our_fault` (SM-180's rule), a booking goes
+  // back, also a paid one, and the version gets no `rejected` verdict. Once
+  // per run (G10). P1 on the final review: the stop comes first, as in the
+  // deploy repair. On a waived version the stop reads the request's key in the
+  // paid bookings (`writeQualityGateRepairStop`), which the release removes,
+  // so a release first would leave no `our_fault` stop.
+  let ourFaultSettled = false;
   const settleOurFaultRun = async (versionId: string, source: string) => {
-    await releaseBookedRepair({ includePaid: true });
+    if (ourFaultSettled) return;
+    ourFaultSettled = true;
     if (resolvedChatId && paidRepairClaimKey && dbConfigured) {
       await settleRepairInterruptedByOurFault({
         chatId: resolvedChatId,
@@ -293,6 +301,7 @@ async function handlePOST(req: Request, ctx: { params: Promise<{ chatId: string 
         source,
       });
     }
+    await releaseBookedRepair({ includePaid: true });
   };
   const ourToolingRefusal = (syntaxErrorsRemain = false) =>
     routeGateOurTooling && routeVerdict(syntaxErrorsRemain) === null;
@@ -1033,9 +1042,18 @@ async function handlePOST(req: Request, ctx: { params: Promise<{ chatId: string 
     });
   } catch (err) {
     console.error("[repair] Error:", err);
-    // Our own failure (unreachable verify lane below, or a crash): a free
-    // booking goes back; a paid one is charged like any ordinary repair.
-    await releaseBookedRepair();
+    // P2 on the final review of #2246 (G1): a throw that reaches here is our
+    // own failure, never the caller's: our code threw, or the verify lane was
+    // unreachable or ran past its deadline (`QualityGateUnavailableError`,
+    // below). It is settled like the fixer's provider fault: a paid request is
+    // stopped as `our_fault`, the booking goes back (also a paid one), and the
+    // version gets no verdict. What the route refuses as the caller's (an
+    // invalid body, no account, a refused preflight) answers before any
+    // booking and never throws, so nothing of it is settled here.
+    if (internalVersionId) {
+      await settleOurFaultRun(internalVersionId,
+        err instanceof QualityGateUnavailableError ? "repair_route_gate_unavailable" : "repair_route_crash");
+    }
     // #260 Codex P2 (no fail of B from a stale repair): a crash must NOT finalize
     // the user's newer edit B as failed from the abandoned stale repair(A).
     // staleBaseNoOp may not be set yet if the throw preceded the promotion
@@ -1079,10 +1097,10 @@ async function handlePOST(req: Request, ctx: { params: Promise<{ chatId: string 
       );
     }
     if (dbConfigured && internalVersionId && !staleBaseNoOp) {
-      // F07 (N1 on #2230): a crash in a run the caller started and fed cannot
-      // be shown to be ours, so never `our_fault`: `rejected` only when the
-      // route's checks had already failed the code, else no verdict.
-      await failAfterRepair(internalVersionId, "Repair crashed unexpectedly.", routeVerdict());
+      // P2 on the final review of #2246: the crash is ours (settled above), so
+      // no verdict, also when the route's gate had refused the code earlier in
+      // this run (G2: our failure never counts toward the customer's block).
+      await failAfterRepair(internalVersionId, "Repair crashed unexpectedly.", null);
     }
     return NextResponse.json({ error: "Repair failed" }, { status: 500 });
   } finally {

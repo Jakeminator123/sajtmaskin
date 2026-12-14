@@ -560,10 +560,13 @@ vidare (`providerFault` i
 [llm-fixer.ts](../../src/lib/gen/autofix/llm-fixer.ts)), och en loop som
 slutar utan reparation efter ett sådant fel rapporterar det
 (`fixerProviderFault`). Detsamma gäller när reparationsruttens grind bara
-underkände på vår install och ingen kontroll i körningen underkände koden.
-Reparationsrutten lämnar då tillbaka bokningen, också
-en betald, stoppar en betald begäran som `our_fault` och ger versionen inget
-`rejected`.
+underkände på vår install och ingen kontroll i körningen underkände koden, och
+när ruttens egen kod kastar eller verifieringsmaskinen inte nås eller inte
+svarar i tid (P2 på slutgranskningen av #2246).
+Reparationsrutten stoppar då en betald begäran som `our_fault`, lämnar sedan
+tillbaka bokningen, också en betald, och ger versionen inget utslag. Stoppet
+kommer först, som i deployreparationen: på en version med undantag läser det
+begärans betalda bokning, som återlämningen tar bort (P1 på samma granskning).
 
 Klienten skickar aldrig `acceptPaidRepair` till deployreparationen
 (`useBuilderDeployActions.ts`). Den tredje deployreparationen på en version med
@@ -621,8 +624,10 @@ två:
   körningen startat (`QualityGateRunCrashedError` i
   [quality-gate-run.ts](../../src/lib/gen/verify/server-verify/quality-gate-run.ts),
   eller ett kast i efterkontrollkedjan), eller bara verktygs- och
-  konfigurationskontroller föll (`repairable: false`). Vårt avbrott är vår
-  kostnad (05 §3D).
+  konfigurationskontroller föll (`repairable: false`, eller en install som
+  föll på vårt verktyg enligt `toolingInstallFailureKind` i
+  [gate-code-refusal.ts](../../src/lib/gen/verify/gate-code-refusal.ts),
+  `SM-224`). Vårt avbrott är vår kostnad (05 §3D).
 
 Ägarna klassar på samma sätt och avräknar medan de ännu håller versionslåset:
 efterkontrollkedjan
@@ -659,7 +664,7 @@ aldrig kastar:
 | --- | --- |
 | Hårda preflight-fel vid finalize: [runner.ts](../../src/lib/gen/stream/finalize-version/runner.ts) fäller raden och kedjan stannar på `snapshot_ineligible` | `rejected`, skrivet av debiteringen vid finalize (`qualityGateVerdict` i [credits-handler.ts](../../src/lib/api/engine/chats/credits-handler.ts)) innan usage kopplas. En version som vårt avbrott bröt får inget, och en återställd version som strömmen fällde efter ett stopp som inte var vårt fel stängs (`recovered`, se nedan) |
 | Vakthunden ([settle-stale-verification.ts](../../src/lib/gen/verify/settle-stale-verification.ts)) fäller en version som fastnat | `our_fault` |
-| Reparationsrutten (`/api/engine/chats/[chatId]/repair`) | Aldrig `our_fault`: kunden styr anropet och sammanhanget (N1 på #2230). `rejected` när ruttens egna kontroller underkänt koden i körningen: grinden föll på en kontroll av koden, en skyddad fil saknas, eller serverns syntaxkontroll hittade fel. Ett verktygs- eller konfigurationsfel (`repairable: false`, som kedjan och `/quality-gate` kallar vårt fel) och en rådgivande varning är ingen vägran (punkt D, fynd D1 på #2230). Det gäller också vid saknat sammanhang, tidsgränsen och en krasch. Annars inget utslag: beställningen står öppen och debiteras som förut |
+| Reparationsrutten (`/api/engine/chats/[chatId]/repair`) | Aldrig `our_fault`: kunden styr anropet och sammanhanget (N1 på #2230). `rejected` när ruttens egna kontroller underkänt koden i körningen: grinden föll på en kontroll av koden, en skyddad fil saknas, eller serverns syntaxkontroll hittade fel. Ett verktygs- eller konfigurationsfel (`repairable: false`, som kedjan och `/quality-gate` kallar vårt fel) och en rådgivande varning är ingen vägran (punkt D, fynd D1 på #2230). Det gäller också vid saknat sammanhang och tidsgränsen. Annars inget utslag: beställningen står öppen och debiteras som förut. En krasch i ruttens kod och en verifieringsmaskin som inte nås ger inget utslag, och en betald begäran stoppas då som `our_fault` (P2 på slutgranskningen av #2246) |
 | Omverifieringen som reparationsrutten startar (`triggerServerVerification`) och deploy-reparationen (`triggerBuildErrorRepair` i [build-error-trigger.ts](../../src/lib/gen/verify/server-verify/build-error-trigger.ts)) | Grindens utslag; `our_fault` när en tidigare reparation dog, eller när en reparation avbröts och raden inte kunde gå tillbaka till `pending`. Deployreparationens utslag i loopen namnger dess begäran (`SM-198`) |
 | En krasch i efterkontrollkedjan (`postchecks_unavailable`) | `our_fault` |
 
@@ -668,8 +673,10 @@ Ett utslag som kunden kan framkalla med ett eget anrop blir aldrig `our_fault`
 servern själv sett i en körning den startat på egna uppgifter: vakthunden,
 deploy-reparationen och kedjan ovan. Reparationsruttens körning startas och
 matas av kunden; där kan stort eller tomt sammanhang, ett avbrutet anrop eller
-parallella anrop ge tidsgränsen eller kraschen, så den ger `rejected` (räknas i
-spärren) eller inget utslag.
+parallella anrop ge tidsgränsen, så den ger `rejected` (räknas i spärren) eller
+inget utslag. Ett kast i ruttens egen kod är sedan P2 på slutgranskningen av
+#2246 vårt fel (G1): inget utslag, och en betald begäran stoppas som
+`our_fault`, som fixerns leverantörsfel.
 
 **Bara en beställning som aldrig godkänts (fynd F1 på #2210).** Punkt A gäller
 en slutligt underkänd beställning. Markören bär beställningens läge
@@ -1034,7 +1041,11 @@ en serverägd rad med id `customer-files-edit:<version>` i
 ([customer-files-edit.ts](../../src/lib/db/services/customer-files-edit.ts)).
 En version som byggs på en bas med raden (uppföljning, snabbändring,
 återställning, gaffling) får en egen rad i samma transaktion som versionen, i
-varje led; repair-passens städning rör den inte. Då skriver servern reparationsprompten
+varje led; repair-passens städning rör den inte. Kundens egen kod får raden
+direkt, i samma transaktion som versionen: en ZIP- eller GitHub-import
+(`customerFiles` i `createDraftVersion`) och en snabbändring (`quick_edit`),
+som tar kundens text och filer. Mallens och kampanjens import är vår kod och
+får ingen (G6, resterna efter #2249). Då skriver servern reparationsprompten
 ur sina egna fynd (`buildAutoFixPrompt`), med bara regel, fil och rad, aldrig
 text ur filerna, släpper klientens text och systemprompt, och skriver kvittot
 (`sajtmaskin-system-autofix`) på kundturen. En tur formad som den automatiska

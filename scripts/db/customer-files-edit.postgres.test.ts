@@ -62,6 +62,16 @@ describe.skipIf(!target.url)("kundens filsparning mot riktig Postgres", () => {
   let versionFiles: typeof import("../../src/lib/db/chat-repository/version-files");
   let versions: typeof import("../../src/lib/db/chat-repository/versions");
   let versionErrors: typeof import("../../src/lib/db/services/version-errors");
+  let systemAutofix: typeof import("../../src/lib/api/engine/chats/system-autofix");
+  const brokenCss = { path: "app/globals.css", content: ":root {\n  --brand: ;\n}\n", language: "css" };
+  /** The system autofix's own decision on the chat's newest version, with the record read from Postgres. */
+  const systemAutofixFor = async (version: { id: string; files_revision: string | null; edit_kind?: string | null;
+    parent_version_id?: string | null }) => systemAutofix.verifySystemAutofix({
+    chatId, baseVersionId: version.id, latest: version,
+    base: { versionId: version.id, filesRevision: version.files_revision, files: [brokenCss] },
+    messages: [],
+    customerEdited: await edits.hasCustomerFilesEdit(systemAutofix.systemAutofixEditCheckVersionIds(version)),
+  });
 
   const receipts = async (versionId: string) =>
     (await pool.query<{ chat_id: string; version_id: string; category: string; meta: Record<string, unknown> }>(
@@ -86,6 +96,7 @@ describe.skipIf(!target.url)("kundens filsparning mot riktig Postgres", () => {
     versionFiles = await import("../../src/lib/db/chat-repository/version-files");
     versions = await import("../../src/lib/db/chat-repository/versions");
     versionErrors = await import("../../src/lib/db/services/version-errors");
+    systemAutofix = await import("../../src/lib/api/engine/chats/system-autofix");
   }, 60_000);
 
   afterAll(async () => {
@@ -153,5 +164,69 @@ describe.skipIf(!target.url)("kundens filsparning mot riktig Postgres", () => {
     await expect(edits.hasCustomerFilesEdit([fork.id])).resolves.toBe(true);
     expect(await receipts(fromClean.version.id)).toEqual([]);
     await expect(edits.hasCustomerFilesEdit([fromClean.version.id, cleanId])).resolves.toBe(false);
+  }, 60_000);
+
+  // G6 (resterna efter #2249): kundens ZIP- eller GitHub-import är kundens kod
+  // och får en egen rad i versionens transaktion; mallens import är vår och får
+  // ingen. Följdbygget ärver raden, så systemautofixen verifieras inte på den.
+  it("kundens import får en egen rad och följdbygget nekas autofix; mallimportens följdbygge verifieras", async () => {
+    const imported = await versions.createDraftVersion(chatId, null, files("kundens import"), undefined, {
+      editKind: "imported_repo",
+      customerFiles: true,
+    });
+    const template = await versions.createDraftVersion(chatId, null, files("mallens kod"), undefined, {
+      editKind: "imported_repo",
+    });
+    expect(await receipts(imported.id)).toEqual([
+      expect.objectContaining({ version_id: imported.id, meta: expect.objectContaining({ kind: "customer_files_edit" }) }),
+    ]);
+    expect(await receipts(template.id)).toEqual([]);
+
+    const onImport = await versions.addAssistantMessageAndCreateDraftVersion(chatId, "uppföljning", files("vår generering"), {
+      sourceVersionId: imported.id,
+    });
+    expect(await receipts(onImport.version.id)).toEqual([
+      expect.objectContaining({ meta: expect.objectContaining({ inheritedFrom: imported.id }) }),
+    ]);
+    expect(await systemAutofixFor(onImport.version)).toBeNull();
+
+    const onTemplate = await versions.addAssistantMessageAndCreateDraftVersion(chatId, "uppföljning", files("vår generering"), {
+      sourceVersionId: template.id,
+    });
+    expect(await receipts(onTemplate.version.id)).toEqual([]);
+    expect(await systemAutofixFor(onTemplate.version)).not.toBeNull();
+  }, 60_000);
+
+  // G6: en snabbändring tar kundens text och filer, så den får en egen rad, och
+  // ett följdbygge på den eller på en återställning av den nekas autofix.
+  it("snabbändringen får en egen rad; följdbygget på den och på en återställning av den nekas autofix", async () => {
+    const base = await versions.addAssistantMessageAndCreateDraftVersion(chatId, "bas", files("vår generering"));
+    expect(await receipts(base.version.id)).toEqual([]);
+    const quick = await versions.addAssistantMessageAndCreateDraftVersion(chatId, "snabbändring", files("kundens text"), {
+      editKind: "quick_edit",
+      sourceVersionId: base.version.id,
+      sourceFilesRevision: base.version.files_revision,
+    });
+    const [own] = await receipts(quick.version.id);
+    expect(own).toMatchObject({ version_id: quick.version.id, meta: { kind: "customer_files_edit", editedAt: expect.any(String) } });
+    expect(own!.meta).not.toHaveProperty("inheritedFrom");
+
+    const onQuick = await versions.addAssistantMessageAndCreateDraftVersion(chatId, "uppföljning", files("vår generering"), {
+      sourceVersionId: quick.version.id,
+    });
+    expect(await systemAutofixFor(onQuick.version)).toBeNull();
+
+    const restored = await versions.addAssistantMessageAndCreateDraftVersion(chatId, "återställning", files("kundens text"), {
+      editKind: "restore",
+      sourceVersionId: quick.version.id,
+      sourceFilesRevision: quick.version.files_revision,
+    });
+    const onRestore = await versions.addAssistantMessageAndCreateDraftVersion(chatId, "uppföljning", files("vår generering"), {
+      sourceVersionId: restored.version.id,
+    });
+    expect(await receipts(onRestore.version.id)).toEqual([
+      expect.objectContaining({ meta: expect.objectContaining({ inheritedFrom: restored.version.id }) }),
+    ]);
+    expect(await systemAutofixFor(onRestore.version)).toBeNull();
   }, 60_000);
 });

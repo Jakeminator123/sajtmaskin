@@ -2957,6 +2957,58 @@ describe("D04: en version som kvalitetsgrinden slutligt stoppar", () => {
         repairRequest: { claimKey: "free-run" }, source: "repair_route_provider_fault" })).toBe(false);
       expect(breakdown("a")).not.toHaveProperty("qualityGateRepairStops");
     });
+
+    // P1 and P2 on the final review of #2246: the repair route ends a paid
+    // booking that our failure cut short (a crash, an unreachable verify lane,
+    // the fixer's provider, our install tooling) the way the deploy repair
+    // does: the stop first, the booking back after. Here the route's two calls
+    // run against the real booking, stop and settlement.
+    describe("reparationsruttens eget fel på en betald bokning (P1, P2)", () => {
+      const paidThirdRepair = async () => {
+        seedUser({ diamonds: 100 });
+        await stopped("v");
+        await book("v", "r1");
+        await book("v", "r2");
+        expect(await book("v", "r3", true)).toBe("paid");
+        for (const key of ["r1", "r2", "r3"]) repairUsage("v", key);
+        // No caller names the account: settlement resolves it from the chat.
+        state.chatOwner = USER;
+      };
+      const stopAsOurFault = () => billing.settleRepairInterruptedByOurFault({ chatId: CHAT, versionId: "v",
+        repairRequest: { claimKey: "r3", ordinaryPaid: true }, source: "repair_route_crash" });
+      const giveBack = () => billing.releaseStreamInterruptionRepair({ versionId: "v", claimKey: "r3", includePaid: true });
+
+      it("utan rättningen (bara gratisbokningen tillbaka) debiteras den", async () => {
+        await paidThirdRepair();
+        await billing.releaseStreamInterruptionRepair({ versionId: "v", claimKey: "r3" });
+        await settle("v");
+        expect(user()).toMatchObject({ diamonds: 100 - EXPECTED_CHARGE });
+      });
+
+      it("stoppet först och bokningen sedan: kostar 0, journalförs som vårt fel en gång och räknas inte i taket", async () => {
+        await paidThirdRepair();
+        expect(await stopAsOurFault()).toBe(true);
+        await giveBack();
+        await settle("v");
+
+        expect(billing.readQualityGateRepairStops(breakdown("v"))).toEqual([
+          expect.objectContaining({ claimKey: "r3", verdict: "our_fault", acceptedPaid: true }),
+        ]);
+        expect(billing.readStreamInterruptionRepairs(breakdown("v")).paid).toEqual([]);
+        expect(user()).toMatchObject({ diamonds: 100 });
+        expect(state.transactions.filter((row) => row.type === "generation_usage")).toEqual([]);
+        expect(await billing.getQualityGateVersionRepairCap({ versionId: "v", chatId: CHAT })).toEqual({ capped: false });
+        // G10: once.
+        expect(await stopAsOurFault()).toBe(false);
+      });
+
+      it("bokningen först (ordningen före P1): stoppet hittar ingen betald bokning och skrivs inte", async () => {
+        await paidThirdRepair();
+        await giveBack();
+        expect(await stopAsOurFault()).toBe(false);
+        expect(breakdown("v")).not.toHaveProperty("qualityGateRepairStops");
+      });
+    });
   });
 
   // R3: the catch-up's «never throws» covers its own read too.

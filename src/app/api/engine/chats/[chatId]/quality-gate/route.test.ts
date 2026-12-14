@@ -2225,6 +2225,25 @@ describe("POST quality-gate", () => {
         expect.objectContaining({ qualityGateVerdict: "our_fault" }));
     });
 
+    // SM-224: an install that failed on our own tooling, which the host marks
+    // repairable, is our fault too; one that failed on the code is not.
+    it.each([
+      ["timeout", "our_fault"],
+      ["missing_package", "rejected"],
+    ])("passes on an install that failed with %s as %s", async (reason, verdict) => {
+      isQualityGateConfigured.mockReset().mockReturnValue(true);
+      runQualityGateChecks.mockResolvedValue({
+        results: [{ check: "install", passed: false, exitCode: 1, repairable: true, durationMs: 40,
+          output: `npm install --no-audit --include=dev failed with exit code 1 (${reason})` }],
+        verifyLaneDurationMs: 40, firstFailureCheck: "install", jobStartedAt: null, jobFinishedAt: null,
+      });
+      qualityGateAllPassed.mockReturnValue(false);
+
+      expect((await send()).status).toBe(200);
+      expect(settleGenerationBillingAfterVerification).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining({ qualityGateVerdict: verdict }));
+    });
+
     it("settles a crash after the lane started as our fault, ordinary markers only, and still answers 503", async () => {
       isQualityGateConfigured.mockReset().mockReturnValue(true);
       runQualityGateChecks.mockRejectedValue(new Error("lane parser blew up"));

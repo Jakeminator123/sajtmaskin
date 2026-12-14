@@ -2312,16 +2312,60 @@ describe("POST repair — gives a free repair back when it delivered nothing", (
     expect(releaseStreamInterruptionRepair).not.toHaveBeenCalled();
   });
 
-  it("and keeps a paid repair after a crash: it is charged like any ordinary repair", async () => {
+  // P2 on the final review of #2246 (G1): a crash or an unreachable verify
+  // lane is our failure, so a paid booking is no longer charged: the request
+  // is stopped as `our_fault` first (P1), then the booking goes back.
+  it.each([
+    ["the repair crashed", new Error("boom"), 500, "repair_route_crash"],
+    ["the verify lane was unreachable", new QualityGateUnavailableError("fetch failed", true), 503,
+      "repair_route_gate_unavailable"],
+  ])("and gives a paid repair back when %s: stopped as our fault first, then released", async (
+    _label, error, status, source,
+  ) => {
     bookStreamInterruptionRepair.mockResolvedValueOnce("paid");
     runRepairLoop.mockImplementation(async () => {
-      throw new Error("boom");
+      throw error;
     });
 
     const res = await post({ acceptPaidRepair: true });
 
-    expect(res.status).toBe(500);
-    expect(releaseStreamInterruptionRepair).not.toHaveBeenCalled();
+    expect(res.status).toBe(status);
+    expect(settleRepairInterruptedByOurFault).toHaveBeenCalledExactlyOnceWith({ chatId: "chat-1", versionId: "ver-1",
+      repairRequest: { claimKey: bookedClaimKey(), ordinaryPaid: true }, source });
+    expect(releaseStreamInterruptionRepair).toHaveBeenCalledExactlyOnceWith({ versionId: "ver-1",
+      claimKey: bookedClaimKey(), includePaid: true });
+    expect(settleRepairInterruptedByOurFault.mock.invocationCallOrder[0]).toBeLessThan(
+      releaseStreamInterruptionRepair.mock.invocationCallOrder[0]!);
+    expect(settleFailedOrder).not.toHaveBeenCalled();
+  });
+
+  // The billing service's own check (`writeQualityGateRepairStop`): on a waived
+  // version the stop is written only while the request is among the paid
+  // bookings, which the release removes. With the bookings kept here, the
+  // route's order decides whether the paid request is stopped (P1).
+  it("P1: the paid request is stopped while its booking still stands, so the stop is written", async () => {
+    const paid = new Set<string>();
+    const stops: string[] = [];
+    bookStreamInterruptionRepair.mockImplementationOnce(async ({ claimKey }: { claimKey: string }) => {
+      paid.add(claimKey);
+      return "paid";
+    });
+    releaseStreamInterruptionRepair.mockImplementation(async ({ claimKey }: { claimKey: string }) => {
+      paid.delete(claimKey);
+    });
+    settleRepairInterruptedByOurFault.mockImplementation(async ({ repairRequest }: { repairRequest: { claimKey: string } }) => {
+      if (!paid.has(repairRequest.claimKey)) return false;
+      stops.push(repairRequest.claimKey);
+      return true;
+    });
+    runRepairLoop.mockImplementation(async () => {
+      throw new Error("boom");
+    });
+
+    await post({ acceptPaidRepair: true });
+
+    expect(stops).toEqual([bookedClaimKey()]);
+    expect(paid.size).toBe(0);
   });
 });
 
@@ -2568,6 +2612,9 @@ describe("POST repair — F07 verdicts come from the route's own checks", () => 
         if (paid) {
           expect(settleRepairInterruptedByOurFault).toHaveBeenCalledExactlyOnceWith({ ...ourTooling,
             repairRequest: { claimKey: booked, ordinaryPaid: true } });
+          // P1: stopped while the booking still stands, then released.
+          expect(settleRepairInterruptedByOurFault.mock.invocationCallOrder[0]).toBeLessThan(
+            releaseStreamInterruptionRepair.mock.invocationCallOrder[0]!);
         } else {
           expect(settleRepairInterruptedByOurFault).not.toHaveBeenCalled();
         }
@@ -2680,7 +2727,14 @@ describe("POST repair — F07 verdicts come from the route's own checks", () => 
     expect(settleFailedOrder).toHaveBeenCalledExactlyOnceWith(rejected);
   });
 
-  it("a crash after the gate refused the code: rejected", async () => {
+  // P2 on the final review of #2246 (G1, G2): a crash is our failure, also
+  // after the gate refused the code earlier in the run. The paid request is
+  // stopped as our fault (it costs 0) and the version gets no verdict.
+  it.each([
+    ["the gate refused the code", GATE_REFUSES],
+    ["the gate could not run", GATE_COULD_NOT_RUN],
+  ])("a crash after %s: our fault, no verdict", async (_label, gate) => {
+    shouldPromoteAfterRepair.mockResolvedValue(gate);
     runRepairLoop.mockImplementation(async (opts: LoopOptions) => {
       await opts.onAttemptPromotion(CANDIDATE, "deterministic");
       throw new Error("boom after the gate");
@@ -2690,21 +2744,54 @@ describe("POST repair — F07 verdicts come from the route's own checks", () => 
 
     expect(res.status).toBe(500);
     expect(failVersionVerification).toHaveBeenCalledWith("ver-1", "Repair crashed unexpectedly.", "run-1");
-    expect(settleFailedOrder).toHaveBeenCalledExactlyOnceWith(rejected);
+    expect(settleRepairInterruptedByOurFault).toHaveBeenCalledExactlyOnceWith({ chatId: "chat-1", versionId: "ver-1",
+      repairRequest: PAID_REQUEST, source: "repair_route_crash" });
+    expect(settleFailedOrder).not.toHaveBeenCalled();
   });
 
-  it("a crash after the gate could not run: no verdict", async () => {
-    shouldPromoteAfterRepair.mockResolvedValue(GATE_COULD_NOT_RUN);
+  it("an unreachable verify lane on an ordinary paid repair: our fault, the row goes back to pending", async () => {
+    resetVersionVerificationToPending.mockResolvedValue({ id: "ver-1" });
+    shouldPromoteAfterRepair.mockRejectedValue(new QualityGateUnavailableError("fetch failed", true));
     runRepairLoop.mockImplementation(async (opts: LoopOptions) => {
       await opts.onAttemptPromotion(CANDIDATE, "deterministic");
-      throw new Error("boom after the gate");
+      return loopResult();
     });
 
     const res = await post(GATE_CONTEXT);
 
-    expect(res.status).toBe(500);
-    expect(failVersionVerification).toHaveBeenCalledWith("ver-1", "Repair crashed unexpectedly.", "run-1");
+    expect(res.status).toBe(503);
+    expect(resetVersionVerificationToPending).toHaveBeenCalledWith("ver-1", undefined, "run-1");
+    expect(settleRepairInterruptedByOurFault).toHaveBeenCalledExactlyOnceWith({ chatId: "chat-1", versionId: "ver-1",
+      repairRequest: PAID_REQUEST, source: "repair_route_gate_unavailable" });
+    expect(failVersionVerification).not.toHaveBeenCalled();
     expect(settleFailedOrder).not.toHaveBeenCalled();
+  });
+
+  it("a crash in a free repair has no request to stop", async () => {
+    getGenerationBillingMarkerPolicy.mockResolvedValue({
+      ...PAID_OPEN_MARKER, freeGenerationEligible: true, freeGenerationApplied: true });
+    runRepairLoop.mockImplementation(async () => {
+      throw new Error("boom");
+    });
+
+    expect((await post(GATE_CONTEXT)).status).toBe(500);
+    expect(settleRepairInterruptedByOurFault).not.toHaveBeenCalled();
+    expect(settleFailedOrder).not.toHaveBeenCalled();
+  });
+
+  // What the route refuses as the caller's answers before any booking, so the
+  // catch settles nothing for it.
+  it("a request refused before the booking, or a throw before it, settles nothing", async () => {
+    const invalid = await POST(req({ versionId: "ver-1" }), { params: Promise.resolve({ chatId: "chat-1" }) });
+    expect(invalid.status).toBe(400);
+
+    getEngineVersionForChatByIdForRequest.mockRejectedValueOnce(new Error("db blink"));
+    expect((await post(GATE_CONTEXT)).status).toBe(500);
+
+    expect(prepareCredits).not.toHaveBeenCalled();
+    expect(settleRepairInterruptedByOurFault).not.toHaveBeenCalled();
+    expect(releaseStreamInterruptionRepair).not.toHaveBeenCalled();
+    expect(failVersionVerification).not.toHaveBeenCalled();
   });
 
   // F07 step 2 (R2): a paid repair is its own order. The verdict names the
@@ -2841,6 +2928,9 @@ describe("POST repair — F07 verdicts come from the route's own checks", () => 
         includePaid: true });
       expect(settleRepairInterruptedByOurFault).toHaveBeenCalledWith(expect.objectContaining({
         repairRequest: { claimKey: booked, ordinaryPaid: true } }));
+      // P1 on the final review of #2246: the stop reads the booking, so it comes first.
+      expect(settleRepairInterruptedByOurFault.mock.invocationCallOrder[0]).toBeLessThan(
+        releaseStreamInterruptionRepair.mock.invocationCallOrder[0]!);
     });
 
     it("a free repair has no request to stop", async () => {

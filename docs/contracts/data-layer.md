@@ -389,7 +389,10 @@ serverns post om att kunden sparat en egen ändring av versionens kod genom
 `/files`. Den skrivs i sparningens transaktion efter versionsraden
 (`updateVersionFiles` med `customerEdit`), en gång per version (`ON CONFLICT
 (id) DO NOTHING`), när sparningen ändrar `files_json` (och därmed
-`files_revision`). En ny version vars bas (`sourceVersionId` eller
+`files_revision`). En version med kundens egen kod får posten i samma
+transaktion som versionsraden (`insertDraftVersionRow`): kundens ZIP- eller
+GitHub-import (`createDraftVersion` med `customerFiles`) och en snabbändring
+(`edit_kind = 'quick_edit'`); mallens och kampanjens import får ingen. En ny version vars bas (`sourceVersionId` eller
 `parentVersionId`) har posten får en egen i samma transaktion som
 versionsraden (`carryCustomerFilesEdit` i `insertDraftVersionRow`), så posten
 följer kedjan i varje led. Id:t avgör, aldrig kategorin: en diagnostik genom
