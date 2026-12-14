@@ -245,9 +245,10 @@ async function readItem(ref: LibraryItemRef, signal: AbortSignal, env: SourceEnv
   const { source, definitive, checks } = await readLibraryItemSourceWithStatus(ref, signal);
   if (!definitive) return { ok: false };
   if (!source.facts.exists) return { ok: true, read: absent(ref, item, "studio", source.facts) };
-  // A compatibility check or dependency resolution that got no answer is never frozen as `unknown` or as «no dependencies».
+  // A compatibility check or dependency resolution that got no lasting answer (also Studio's own error that may pass,
+  // P1 on #2261) is never frozen as `unknown` or as «no dependencies».
   if (checks.compatibility === "unread" || checks.dependencies === "unread") return { ok: false };
-  // Studio's own no is its answer: frozen as `unknown` (the facts already say so) or `complete: false`, with the reason.
+  // Studio's own lasting no is its answer: frozen as `unknown` (the facts already say so) or `complete: false`, with the reason.
   const warnings = [
     ...(checks.compatibility === "refused"
       ? [`Biblioteket bedömde inte kompatibiliteten: ${source.facts.compatibilityReasons[0] ?? "inget skäl angivet"}`]

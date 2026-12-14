@@ -187,6 +187,13 @@ interface ItemRead {
   cacheable: boolean;
 }
 
+/**
+ * A tool error that says the item (or a dependency it names) does not exist:
+ * a stable answer. Other tool errors («Internt fel.», an on-demand registry
+ * that failed) may pass, so they are never taken for the library's answer.
+ */
+const NOT_FOUND_ANSWER = /\b404\b|katalogreferens|not found|finns inte/iu;
+
 function readItem(
   itemResult: PromiseSettledResult<LibraryCallResult>,
   assess: PromiseSettledResult<LibraryCallResult>,
@@ -197,8 +204,7 @@ function readItem(
   const { ok, value, text } = itemResult.value;
   if (!ok || !isRecord(value)) {
     const reason = text.trim() || "Biblioteket hittade inte posten.";
-    // A 404 is a stable answer; other tool errors (an on-demand registry that failed) may pass.
-    const definitive = /\b404\b|katalogreferens|not found/iu.test(reason);
+    const definitive = NOT_FOUND_ANSWER.test(reason);
     return { facts: missingFacts(reason), item: null, definitive, cacheable: definitive };
   }
   return {
@@ -324,10 +330,12 @@ export async function readLibraryItemSource(
 /**
  * How the library answered one check of an item it returned:
  * - `answered`: it gave the assessment or the dependency graph.
- * - `refused`: it answered with its own no (`isError`, or `failures` without
- *   an item). That is the library's answer: the source keeps `unknown` or the
- *   warning with the reason, and a caller may freeze it.
- * - `unread`: the call never got an answer (unreachable, timed out). A
+ * - `refused`: it answered with its own lasting no: `failures` for the item,
+ *   or a tool error (`isError`) that says the item or a dependency does not
+ *   exist (`NOT_FOUND_ANSWER`). The source keeps `unknown` or the warning
+ *   with the reason, and a caller may freeze it.
+ * - `unread`: the call never got a lasting answer: unreachable, timed out, or
+ *   any other tool error, which may pass («Internt fel.»; P1 on #2261). A
  *   caller that freezes the source (the sketch's confirmation) must retry,
  *   never take that for the library's answer.
  */
@@ -338,16 +346,22 @@ export interface LibraryItemSourceChecks {
   dependencies: LibraryItemCheck;
 }
 
+/** A tool error, or an answer of an unknown shape: `refused` only when it says what does not exist. */
+function toolErrorCheck(result: LibraryCallResult): LibraryItemCheck {
+  return !result.ok && NOT_FOUND_ANSWER.test(result.text) ? "refused" : "unread";
+}
+
 function compatibilityCheck(assess: PromiseSettledResult<LibraryCallResult>): LibraryItemCheck {
   if (assess.status === "rejected") return "unread";
-  const answered = assess.value.ok && isRecord(assess.value.value) &&
-    Array.isArray(assess.value.value.items) && assess.value.value.items.some(isRecord);
-  return answered ? "answered" : "refused";
+  const { ok, value } = assess.value;
+  if (!ok || !isRecord(value)) return toolErrorCheck(assess.value);
+  if (Array.isArray(value.items) && value.items.some(isRecord)) return "answered";
+  return Array.isArray(value.failures) && value.failures.some(isRecord) ? "refused" : "unread";
 }
 
 function dependencyCheck(resolved: PromiseSettledResult<LibraryCallResult>): LibraryItemCheck {
   if (resolved.status === "rejected") return "unread";
-  return resolved.value.ok && isRecord(resolved.value.value) ? "answered" : "refused";
+  return resolved.value.ok && isRecord(resolved.value.value) ? "answered" : toolErrorCheck(resolved.value);
 }
 
 /**
