@@ -4,6 +4,7 @@ import { getCurrentUser } from "@/lib/auth/auth";
 import { getSessionIdFromRequest } from "@/lib/auth/session";
 import type { PreparationOwner } from "@/lib/db/services/build-preparation";
 import { getProjectByIdForOwner } from "@/lib/db/services/projects";
+import { isUnclaimedCampaignAccount } from "@/lib/kostnadsfri/campaign-account";
 
 const MAX_PROJECT_ID_CHARS = 200;
 
@@ -21,7 +22,7 @@ export function preparationError(status: number, error: string, message: string,
 export async function resolvePreparationOwner(
   request: Request,
   projectIdParam: string,
-): Promise<{ owner: PreparationOwner } | { response: NextResponse }> {
+): Promise<{ owner: PreparationOwner; user: PreparationUser } | { response: NextResponse }> {
   const user = await getCurrentUser(request);
   if (!user?.id) {
     return { response: preparationError(401, "unauthorized", "Logga in för att spara och bekräfta byggunderlaget.") };
@@ -33,8 +34,15 @@ export async function resolvePreparationOwner(
   if (!project || project.user_id !== user.id) {
     return { response: preparationError(404, "not_found", "Projektet hittades inte.") };
   }
-  return { owner: { userId: user.id, projectId: project.id } };
+  return {
+    owner: { userId: user.id, projectId: project.id },
+    // An unsaved campaign account carries the company's name, not a person's (as `alina-local.ts`).
+    user: { id: user.id, name: isUnclaimedCampaignAccount(user) ? null : user.name ?? null, email: user.email ?? null },
+  };
 }
+
+/** The signed-in account behind an owner: Alina's audience check and her greeting read it (L5c PR N). */
+export type PreparationUser = { id: string; name: string | null; email: string | null };
 
 /** A strict body or a 422 that names the issues. Unreadable JSON is a schema error too. */
 export async function readStrictBody<T>(

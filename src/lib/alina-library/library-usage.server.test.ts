@@ -7,6 +7,7 @@ vi.mock("@/lib/observability/llm-usage", () => ({ recordLlmUsage: mocks.record }
 import {
   libraryRoundTokens,
   LIBRARY_USAGE_WORKLOAD,
+  PREPARATION_USAGE_WORKLOAD,
   recordLibraryUsageRound,
 } from "./library-usage.server";
 
@@ -59,6 +60,36 @@ describe("library usage", () => {
         gatewayTotalTokens: 150,
       },
     });
+  });
+
+  it("skriver förberedelsens rad med egen workload och projektet i meta, fortfarande egenkostnad", () => {
+    recordLibraryUsageRound({
+      lane: "fast",
+      model: "openclaw:sajtagenten-fast",
+      usage: { prompt_tokens: 10, completion_tokens: 2 },
+      durationMs: 50,
+      ok: true,
+      userId: "user-1",
+      conversationId: "alina-def",
+      round: 1,
+      toolCalls: 0,
+      workload: PREPARATION_USAGE_WORKLOAD,
+      projectId: "project-1",
+      preparationRevision: 4,
+    });
+    expect(mocks.record.mock.calls[0][0]).toMatchObject({
+      workload: "alina_preparation",
+      chatId: null,
+      versionId: null,
+      meta: { surface: "alina_preparation", ownCost: true, projectId: "project-1", preparationRevision: 4 },
+    });
+    // The lab's row carries no project.
+    recordLibraryUsageRound({
+      lane: "fast", model: "m", usage: null, durationMs: 1, ok: true, userId: null,
+      conversationId: "alina-abc", round: 1, toolCalls: 0,
+    });
+    expect(mocks.record.mock.calls[1][0].meta).not.toHaveProperty("projectId");
+    expect(mocks.record.mock.calls[1][0].workload).toBe(LIBRARY_USAGE_WORKLOAD);
   });
 
   it("låter aldrig loggningen fälla frågan", () => {

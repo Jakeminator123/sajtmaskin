@@ -138,6 +138,13 @@ describe("rateLimit", () => {
     });
   });
 
+  it("caps Alina in the preparation at 30 questions per project and day (L5c PR N)", () => {
+    expect(RATE_LIMITS["alina:preparation:project-day"]).toEqual({
+      maxRequests: 30,
+      windowMs: 24 * 60 * 60 * 1000,
+    });
+  });
+
   it("gives public Unsplash operations explicit provider budgets", () => {
     expect(RATE_LIMITS["unsplash:search"]).toEqual({
       maxRequests: 30,

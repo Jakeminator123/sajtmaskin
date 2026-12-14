@@ -19,7 +19,12 @@ vi.mock("@/lib/config", () => ({ OPENCLAW: config, REDIS_KEY_PREFIX: "test:" }))
 import { resetMemoryRateLimitStoreForTests } from "@/lib/rate-limit";
 import {
   admitOpenClawChatTurn,
+  admitPreparationAlinaTurn,
   OPENCLAW_ACCOUNT_DAY_COPY,
+  PREPARATION_ALINA_ACCOUNT_DAY_CAP,
+  PREPARATION_ALINA_ACCOUNT_DAY_COPY,
+  PREPARATION_ALINA_PROJECT_DAY_COPY,
+  PREPARATION_ALINA_UNAVAILABLE_COPY,
   OPENCLAW_GUEST_DAY_COPY,
   OPENCLAW_GUEST_GLOBAL_COPY,
   OPENCLAW_GUEST_UNAVAILABLE_COPY,
@@ -151,6 +156,45 @@ describe("Alinas dygnstak (H04, ägarbeslut 2026-12-06)", () => {
 
     distributedLimit.mockRejectedValueOnce(new Error("redis down"));
     expect(await admitOpenClawChatTurn(fromIp("203.0.113.81"), "user-5")).toEqual({ ok: true });
+  });
+
+  it("L5c: the preparation allows 30 questions per project and 90 per account and day", async () => {
+    for (let project = 0; project < 3; project += 1) {
+      for (let turn = 0; turn < 30; turn += 1) {
+        expect(await admitPreparationAlinaTurn(`project-${project}`, "user-6")).toEqual({ ok: true });
+      }
+    }
+    expect(await admitPreparationAlinaTurn("project-0", "user-6")).toEqual({
+      ok: false, status: 429, message: PREPARATION_ALINA_PROJECT_DAY_COPY, code: "preparation_day_cap",
+    });
+    // A new project per question does not get past the account's 90.
+    expect(await admitPreparationAlinaTurn("project-3", "user-6")).toEqual({
+      ok: false, status: 429, message: PREPARATION_ALINA_ACCOUNT_DAY_COPY, code: "preparation_account_day_cap",
+    });
+    expect(PREPARATION_ALINA_ACCOUNT_DAY_CAP).toBe(90);
+    expect(await admitPreparationAlinaTurn("project-9", "user-7")).toEqual({ ok: true });
+  });
+
+  it("L5c: the preparation's caps fail closed when Upstash errors or times out, and on a production memory counter", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+    process.env.UPSTASH_REDIS_REST_URL = "https://redis.example";
+    process.env.UPSTASH_REDIS_REST_TOKEN = "secret";
+    const unavailable = { ok: false, status: 503, message: PREPARATION_ALINA_UNAVAILABLE_COPY, code: "alina_unavailable" };
+
+    distributedLimit.mockRejectedValueOnce(new Error("redis down"));
+    expect(await admitPreparationAlinaTurn("project-1", "user-8")).toEqual(unavailable);
+
+    distributedLimit.mockResolvedValueOnce({ success: true }).mockResolvedValueOnce({ success: true, reason: "timeout" });
+    expect(await admitPreparationAlinaTurn("project-1", "user-8")).toEqual(unavailable);
+
+    distributedLimit.mockResolvedValue({ success: true });
+    expect(await admitPreparationAlinaTurn("project-1", "user-8")).toEqual({ ok: true });
+    expect(distributedLimit.mock.calls.slice(-2)).toEqual([["project:project-1"], ["user:user-8"]]);
+
+    for (const name of ["UPSTASH_REDIS_REST_URL", "UPSTASH_REDIS_REST_TOKEN"]) delete process.env[name];
+    vi.stubEnv("NODE_ENV", "production");
+    process.env.SAJTMASKIN_RATE_LIMIT_ALLOW_MEMORY_IN_PROD = "1";
+    expect(await admitPreparationAlinaTurn("project-2", "user-9")).toEqual(unavailable);
   });
 
   it("H04: counts guests per IP and all guests together in Upstash", async () => {
