@@ -39,7 +39,7 @@ export type PreparationBasisV1 = {
   /** Alina's unconfirmed suggestions. Never reach the build in L2. */
   suggestions: { id: string; text: string; by: "alina" }[];
   factSuggestions: { registerAddress: PreparationRegisterAddressSuggestion | null };
-  /** The lab's library sketch, or `null` (`./sketch-basis`). Does not reach the build in L2. */
+  /** The lab's library sketch, or `null` (`./sketch-basis`). Reaches the build from L4 PR F (`planSketchBuild`). */
   sketch: SketchBasis;
 };
 
@@ -90,7 +90,7 @@ export type CapacityItemKey =
   | "hardConnections"
   | "components"
   | "orderText"
-  /** `init-choices` with a sketch: the start does not carry the sketch (L4 does). Deferred, never counted. */
+  /** `init-choices` with a sketch (L4 PR F): what the sketch build's plan reports besides pages, functions and connections. */
   | "sketch"
   /** The sketch's frozen sources (L4 PR E): parts that travel only as structure or description. Only with sources. */
   | "sources";

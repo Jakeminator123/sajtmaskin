@@ -7,6 +7,13 @@
  * id and every other meta field are dropped, so nothing can be slipped past
  * what the customer confirmed. No database, no model; the scaffold of a chosen
  * variant is read from the static variant registry.
+ *
+ * With a frozen sketch (L4 PR F) the sketch's plan (`planSketchBuild`) adds its
+ * structured choices (pages, colour mode, the functions its parts name) to the
+ * confirmed ones and its route line to the message; its order text, seeds,
+ * outline and page suggestions travel beside the request (`sketch`), for the
+ * create path to add after the orchestration. A basis without a sketch gives
+ * the same request as before, byte for byte.
  */
 import type { z } from "zod";
 import { detectRequestedDossierIds } from "@/lib/builder/dossier-id-request";
@@ -24,8 +31,11 @@ import type { ScaffoldId } from "@/lib/gen/scaffolds/types";
 import type { OrchestrationInput } from "@/lib/gen/orchestrate/types";
 import { MAX_CHAT_MESSAGE_CHARS } from "@/lib/builder/prompt-limits";
 import type { BusinessFactsPersisted } from "@/lib/projects/business-facts-schema";
+import type { SuggestedPage } from "@/lib/gen/route-plan/route-plan-types";
 import type { createChatSchema } from "@/lib/validations/chat-schemas";
+import { sketchStartChars } from "./capacity";
 import { preparedOrderText } from "./order-text";
+import { planSketchBuild, sketchPlanRejects, type SketchBuildPlanV1, type SketchPlanDeps } from "./sketch-build-plan";
 import type { FrozenPreparation } from "./types";
 
 type CreateChatOptions = Omit<z.infer<typeof createChatSchema>, "message">;
@@ -68,7 +78,37 @@ export type PreparedCreateRequest = {
   orchestration: typeof PREPARED_ORCHESTRATION_FLAGS;
   /** The facts frozen at confirmation (the claim refuses a start once they changed), never a new read. */
   businessFacts: BusinessFactsPersisted | null;
+  /** Only with a frozen sketch: what the create path adds besides the request. */
+  sketch?: PreparedSketchStart;
 };
+
+/** What finalize and the receipt (PR G) read of the sketch build (`GenerationInputPackage.sketchBuild`). */
+export type SketchBuildInput = Pick<SketchBuildPlanV1, "preparation" | "pinnedFiles" | "expect"> & {
+  /** The frozen sources' digest (`FrozenSourcesV1.digest`), null without any. */
+  sourcesDigest: string | null;
+};
+
+export type PreparedSketchStart = {
+  /** The locked sketch's order text: added after the orchestration, never detection input. */
+  orderText: string;
+  /** The frozen sources' seeds as read at the start, or null. Added after the order text. */
+  sourceSeeds: string | null;
+  /** For the brief's variant hints («LOCKED SKETCH»). */
+  briefOutline: string;
+  /** The sketch's pages over the limit, for the route plan. */
+  pageTopics: SuggestedPage[];
+  /** The plan's routes, for locking the brief's pages (`lockBriefPagesToSketch`). */
+  keptRoutes: SketchBuildPlanV1["keptRoutes"];
+  build: SketchBuildInput;
+};
+
+export type PreparedCreateRefusal =
+  | { ok: false; reason: "empty_prompt" | "capacity" }
+  /** The sketch's plan refuses (`sketchPlanRejects`): the customer's texts say what to change. */
+  | { ok: false; reason: "sketch_rejected"; items: string[] };
+
+/** The dossier catalogue and the seeds the start read (`readSourceSeeds`); needed only with a sketch. */
+export type PreparedSketchDeps = Pick<SketchPlanDeps, "dossierFor"> & { sourceSeeds: string | null };
 
 /**
  * Removes every block marker (`byggblocket … (id: x)`, `buildAddDossierMessage`)
@@ -91,28 +131,57 @@ export function keepChosenDossierMarkers(text: string, chosen: readonly string[]
 /**
  * The create request for a claimed start. `client` is the validated request;
  * only its run settings are kept. `appProjectId` is the owner-checked project.
- * An empty confirmed order text cannot start a build in L2 (the sketch reaches
- * the build only in L4). The requirements block joins the order text before
+ * An empty confirmed order text cannot start a build, also not with a sketch:
+ * the sketch's order text joins after the orchestration, so the message the
+ * orchestration reads needs the customer's own text. The requirements block joins the order text before
  * the markers are filtered, so a marker in it is filtered too. An order text
  * over the start's ceiling (confirmed before the requirements were counted at
  * confirmation) is refused, never cut.
+ *
+ * With a sketch, `sketchDeps` is required. The sketch's choices replace the
+ * basis' page count and colour mode and extend its clicks (the plan keeps the
+ * basis' own clicks first and the customer's deselections); the route line
+ * joins the message before the markers are filtered, so the filter covers the
+ * whole message. The customer's text, route line, order text and seeds are
+ * counted together against the confirmation's ceiling (`sketchStartChars`).
  */
 export function preparedCreateRequest(
   frozen: FrozenPreparation,
   client: CreateChatOptions,
   appProjectId: string,
-): { ok: true; request: PreparedCreateRequest } | { ok: false; reason: "empty_prompt" | "capacity" } {
+  sketchDeps?: PreparedSketchDeps,
+): { ok: true; request: PreparedCreateRequest } | PreparedCreateRefusal {
   const { basis } = frozen;
-  const choicesMeta = buildInitBuildChoicesMeta(basis.choices);
+  if (basis.sketch && !sketchDeps) throw new Error("A start with a sketch needs the dossier catalogue and its seeds.");
+  const plan = sketchDeps ? planSketchBuild(frozen, sketchDeps) : null;
+  if (plan && sketchPlanRejects(plan)) {
+    return { ok: false, reason: "sketch_rejected",
+      items: plan.report.filter((item) => item.outcome === "rejected").map((item) => item.customerText) };
+  }
+  const choices: InitBuildChoices = plan
+    ? {
+        ...basis.choices,
+        pageCount: plan.choices.pageCount,
+        colorMode: plan.choices.colorMode,
+        dossierIds: plan.choices.dossierIds,
+        excludedDossierIds: plan.choices.excludedDossierIds,
+        primaryDossierId: plan.choices.primaryDossierId,
+      }
+    : basis.choices;
+  const choicesMeta = buildInitBuildChoicesMeta(choices);
   const chosenIds = choicesMeta.dossierIds ?? [];
   if (!keepChosenDossierMarkers(basis.prompt, chosenIds).trim()) return { ok: false, reason: "empty_prompt" };
   // The same text and ceiling as the confirmation's capacity check (`capacity.ts`, `init-choices`).
   const orderText = preparedOrderText(basis);
   if (orderText.length > MAX_CHAT_MESSAGE_CHARS) return { ok: false, reason: "capacity" };
-  const message = keepChosenDossierMarkers(orderText, chosenIds).trim();
+  const message = keepChosenDossierMarkers(plan?.routeLine ? `${orderText}\n\n${plan.routeLine}` : orderText, chosenIds).trim();
+  if (plan && sketchStartChars({ customer: orderText.length, routeLine: plan.routeLine.length,
+    order: plan.orderText.length, seeds: plan.sourceSeeds?.length ?? 0 }) > MAX_CHAT_MESSAGE_CHARS) {
+    return { ok: false, reason: "capacity" };
+  }
 
   const { designThemePreset, themeColors } = basis.theme;
-  const scaffoldId = scaffoldForConfirmedVariant(basis.choices, choicesMeta.variantId) ?? choicesMeta.scaffoldId;
+  const scaffoldId = scaffoldForConfirmedVariant(choices, choicesMeta.variantId) ?? choicesMeta.scaffoldId;
   const meta: CreateChatMeta = {
     // The exact atlas picks (hero, variant, inspiration card, blocks), as the builder sends them.
     ...readInitCompositionChoices(choicesMeta),
@@ -134,7 +203,7 @@ export function preparedCreateRequest(
     ...(choicesMeta.complexityHint && { complexityHint: choicesMeta.complexityHint }),
     preparation: { revision: frozen.revision },
   };
-  const system = buildInitBuildChoicesInstructions(basis.choices);
+  const system = buildInitBuildChoicesInstructions(choices);
   const options: CreateChatOptions = {
     modelId: client.modelId,
     materializeImages: client.materializeImages,
@@ -154,6 +223,15 @@ export function preparedCreateRequest(
       briefHashFields: { preparationDigest: frozen.digest },
       orchestration: PREPARED_ORCHESTRATION_FLAGS,
       businessFacts: frozen.facts.business,
+      ...(plan && { sketch: {
+        orderText: plan.orderText,
+        sourceSeeds: plan.sourceSeeds,
+        briefOutline: plan.briefOutline,
+        pageTopics: plan.pageTopics,
+        keptRoutes: plan.keptRoutes,
+        build: { preparation: plan.preparation, pinnedFiles: plan.pinnedFiles, expect: plan.expect,
+          sourcesDigest: frozen.sources?.digest ?? null },
+      } }),
     },
   };
 }

@@ -157,6 +157,38 @@ describe("the campaign's first build → finalize", () => {
   });
 });
 
+// L4 PR F: only the sketch build's first version hands its pinned file to finalize.
+describe("the sketch build's pinned file → finalize", () => {
+  const pinned = { path: "lib/site-effects.ts", content: "export const siteEffects = {} as const;" };
+  const sketchBuild = {
+    preparation: { id: "prep:" + "b".repeat(64), revision: 2, digest: "a".repeat(64) },
+    pinnedFiles: [pinned], expect: {}, sourcesDigest: null,
+  } as unknown as NonNullable<GenerationFinalizeInput["sketchBuild"]>;
+  async function fastPathArgs(input: GenerationFinalizeInput, extra: Record<string, unknown> = {}) {
+    const stop = new Error("mocked finalize boundary");
+    const prepare = vi.spyOn(fastPath, "runFinalizeFastPath").mockRejectedValue(stop);
+    try {
+      await expect(finalizeAndSaveVersion({ accumulatedContent: "<main>Kafé</main>", chatId: "sketch-pins", model: "gpt-5.4",
+        resolvedScaffold: null, urlMap: {}, startedAt: Date.now(), runAutofix: false, generationInput: input, ...extra,
+      })).rejects.toBe(stop);
+      return prepare.mock.calls[0]![0];
+    } finally { prepare.mockRestore(); }
+  }
+
+  it("hands the frozen file on in the first build", async () => {
+    expect((await fastPathArgs(decidedInput({ sketchBuild }))).pinnedFiles).toEqual([pinned]);
+  });
+
+  it("hands nothing on with a base version, in a repair of a version, or without a sketch", async () => {
+    const previousFiles = [{ path: "app/page.tsx", content: "export default function Page(){return null}", language: "tsx" }];
+    for (const args of [
+      await fastPathArgs(decidedInput({ sketchBuild }), { previousFiles, previousVersionId: "base-version" }),
+      await fastPathArgs(decidedInput({ sketchBuild }), { targetVersionId: "existing-version", repairPassIndex: 1 }),
+      await fastPathArgs(decidedInput()),
+    ]) expect(args).not.toHaveProperty("pinnedFiles");
+  });
+});
+
 // D2, F2 on #2163: the safe default's flag goes from the build session's meta
 // to the receipt the customer reads; without it the card stays away.
 describe("safe default → the customer's card", () => {

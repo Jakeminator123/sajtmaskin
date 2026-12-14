@@ -552,6 +552,17 @@ export function sketchPlanRejects(plan: Pick<SketchBuildPlanV1, "report">): bool
   return plan.report.some((item) => item.outcome === "rejected");
 }
 
+export type SketchPlanCapacity = {
+  orderChars: number;
+  /** The route line joins the customer's message (`preparedCreateRequest`). */
+  routeLineChars: number;
+  outlineChars: number;
+  /** The confirmed clicks with the sketch's functions: `choices.dossierIds`. */
+  dossierIds: string[];
+  report: SketchPlanReportItem[];
+  rejects: boolean;
+};
+
 /**
  * What the sketch build asks of the confirmation, from an unconfirmed basis
  * (for PR F's capacity check, S4): the order text's length and the plan's
@@ -563,12 +574,14 @@ export function sketchPlanCapacity(
   basis: PreparationBasisV1,
   revision: number,
   deps: Pick<SketchPlanDeps, "dossierFor">,
-): { orderChars: number; outlineChars: number; report: SketchPlanReportItem[]; rejects: boolean } | null {
+): SketchPlanCapacity | null {
   const plan = planSketchBuild({ id: "", revision, digest: "", basis }, deps);
   if (!plan) return null;
   return {
     orderChars: plan.orderText.length,
+    routeLineChars: plan.routeLine.length,
     outlineChars: plan.briefOutline.length,
+    dossierIds: plan.choices.dossierIds ?? [],
     report: plan.report,
     rejects: sketchPlanRejects(plan),
   };

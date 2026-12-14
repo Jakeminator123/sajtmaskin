@@ -38,10 +38,15 @@ import {
   resolveDossierEnvScopeForFinalize,
 } from "@/lib/gen/preview/project-env-file";
 import {
+  enforcePinnedFiles,
+  mergePinnedOutcomes,
   nonTextFilePaths,
   prepareGeneratedProjectCandidate,
+  resolvePinnedFiles,
   serializeProjectCandidateForVerifier,
   updateEmittedFilesAfterRepair,
+  type PinnedFile,
+  type PinnedFileOutcome,
 } from "../finalize-merge";
 import {
   assertPreservedDossierVerbatimFiles,
@@ -156,6 +161,8 @@ export interface PreflightPhaseResult {
     capability?: string;
   }>;
   stepTelemetry: FinalizeStepTelemetry;
+  /** L4 PR F: the pinned files (`resolvePinnedFiles`), put back after every writer here. Absent without any. */
+  pinnedFiles?: PinnedFileOutcome[];
 }
 
 export async function runPreflightPhase(params: {
@@ -200,6 +207,8 @@ export async function runPreflightPhase(params: {
   importedRepoModeHint?: boolean | null;
   /** FOTO: the campaign draft's photo files, added to a first build's merge (`mergeGeneratedProjectFiles`). */
   campaignDraftPhotos?: CodeFile[];
+  /** L4 PR F: a first build's pinned files (the sketch's `lib/site-effects.ts`); a follow-up pins its base's. */
+  pinnedFiles?: PinnedFile[];
 }): Promise<PreflightPhaseResult> {
   const {
     chatId,
@@ -224,6 +233,7 @@ export async function runPreflightPhase(params: {
     repairScopeId,
     importedRepoModeHint,
     campaignDraftPhotos,
+    pinnedFiles,
   } = params;
   const canonicalForm = params.formReplacement?.canonicalFile;
   let contentForVersion = canonicalForm
@@ -249,9 +259,12 @@ export async function runPreflightPhase(params: {
     removedDossiers,
     routePlan,
     ...(campaignDraftPhotos?.length && { campaignDraftPhotos }),
+    ...(pinnedFiles?.length && { pinnedFiles }),
   };
   const inputCandidateForVerification = serializeProjectCandidateForVerifier(parseCodeProject(contentForVersion).files);
   let mergeResult = prepareGeneratedProjectCandidate({ ...mergeParams, contentForVersion, emittedFiles });
+  // L4 PR F: restored once in any pass here stays restored.
+  let pinnedOutcomes: PinnedFileOutcome[] | undefined = mergeResult.pinnedFiles;
 
   if (mergeResult.incompleteFiles?.length) {
     const issues = mergeResult.incompleteFiles.map(({ path, reason }) => `${path}: ${reason}`);
@@ -287,6 +300,7 @@ export async function runPreflightPhase(params: {
       emittedFiles,
       contentForVersion: serializeCodeProject(mergeVersionFilesWithWarnings(tentativeFiles, repairedFiles).files),
     });
+    pinnedOutcomes = mergePinnedOutcomes(pinnedOutcomes, mergeResult.pinnedFiles);
     if (mergeResult.incompleteFiles?.length) {
       throw new PartialFileOutputError(chatId, resolvedScaffold?.id ?? null,
         mergeResult.incompleteFiles.map(({ path, reason }) => `${path}: ${reason}`));
@@ -507,7 +521,9 @@ export async function runPreflightPhase(params: {
         preservedDossiers,
         removedDossiers,
         routePlan,
+        ...(pinnedFiles?.length && { pinnedFiles }),
       });
+      pinnedOutcomes = mergePinnedOutcomes(pinnedOutcomes, remergeResult.pinnedFiles);
       if (remergeResult.incompleteFiles?.length) {
         throw new PartialFileOutputError(chatId, resolvedScaffold?.id ?? null,
           remergeResult.incompleteFiles.map(({ path, reason }) => `${path}: ${reason}`));
@@ -644,6 +660,21 @@ export async function runPreflightPhase(params: {
     snapshot: preservedVerbatim,
   });
 
+  // L4 PR F: the post-merge fixers and the partial-file repair write after the
+  // merge, so the pinned files go back as given once more, in the persisted
+  // files and in the preview's.
+  const pins = resolvePinnedFiles({ previousFiles, pinnedFiles });
+  if (pins.length) {
+    const persisted = enforcePinnedFiles(JSON.parse(filesJson) as CodeFile[], pins);
+    if (persisted.outcomes.some(({ restored }) => restored)) {
+      filesJson = JSON.stringify(persisted.files);
+      devLogAppend("in-progress", { type: "pinned-file-restored", chatId, after: "preflight",
+        paths: persisted.outcomes.filter(({ restored }) => restored).map(({ path }) => path) });
+    }
+    if (finalizedFilesForPreview.length) finalizedFilesForPreview = enforcePinnedFiles(finalizedFilesForPreview, pins).files;
+    pinnedOutcomes = mergePinnedOutcomes(pinnedOutcomes, persisted.outcomes);
+  }
+
   const stepTelemetry = createFinalizeStepTelemetry(
     parseMergePreflightStartedAt,
     "done",
@@ -672,6 +703,7 @@ export async function runPreflightPhase(params: {
     selectedDossierEnvKeys: dossierEnvScope.envVars.map((envVar) => envVar.key),
     crossFileStubs,
     stepTelemetry,
+    ...(pinnedOutcomes?.length && { pinnedFiles: pinnedOutcomes }),
   };
 }
 
