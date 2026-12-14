@@ -51,6 +51,19 @@ describe("restore lineage (SM-202)", () => {
     expect(sql).toMatch(/'rootVersionId', COALESCE\(\s*\(SELECT source\.meta ->> 'rootVersionId'/);
     expect(params).toEqual([
       "restore-source:ver-copy", "chat-1", "ver-copy", RESTORE_SOURCE_LOG_CATEGORY,
+      "Restored from an earlier version; repairs count toward the same repair cap.", "restore_source",
+      "ver-source", "restore-source:ver-source", "chat-1", "ver-source",
+    ]);
+  });
+
+  it("writes a quick edit's record in the same category and id, so it joins its source's group (SM-232)", async () => {
+    const statements: unknown[] = [];
+    await recordRestoreSource({ execute: async (query) => { statements.push(query); } },
+      { chatId: "chat-1", versionId: "ver-edit", sourceVersionId: "ver-source", kind: "quick_edit" });
+    const { params } = render(statements[0]);
+    expect(params).toEqual([
+      "restore-source:ver-edit", "chat-1", "ver-edit", RESTORE_SOURCE_LOG_CATEGORY,
+      "Quick edit of an earlier version; repairs count toward the same repair cap.", "quick_edit_source",
       "ver-source", "restore-source:ver-source", "chat-1", "ver-source",
     ]);
   });

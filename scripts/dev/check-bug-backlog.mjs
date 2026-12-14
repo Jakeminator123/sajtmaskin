@@ -311,6 +311,9 @@ const RETIRED_ID_LEDGER = Object.freeze([
   "SM-202",
   "SM-204",
   "SM-226",
+  // En snabbandring (ocksa effektbrytaren) skriver samma kallkvitto och nollar
+  // inte versionens reparationstak.
+  "SM-232",
 ]);
 
 /**

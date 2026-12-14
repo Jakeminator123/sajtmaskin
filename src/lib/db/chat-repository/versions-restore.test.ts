@@ -87,8 +87,8 @@ const tx = {
       state.order.push("carry:customer_files_edit");
       return { rows: [] };
     }
-    // SM-202: the copy records its source, so it shares the source's repair cap.
-    if (query.sql.includes("'restore_source'")) {
+    // SM-202 and SM-232: the copy records its source, so it shares the source's repair cap.
+    if (query.sql.includes("'rootVersionId'")) {
       state.restoreSource = query;
       state.order.push("record:restore_source");
       return { rows: [] };
@@ -163,7 +163,7 @@ describe("addAssistantMessageAndCreateDraftVersion — restore (F-01)", () => {
     ]);
     const copyId = String(state.versionInsert!.params[0]);
     expect(state.restoreSource!.params).toEqual(expect.arrayContaining([
-      `restore-source:${copyId}`, "chat_1", copyId, "restore:source", "source",
+      `restore-source:${copyId}`, "chat_1", copyId, "restore:source", "restore_source", "source",
     ]));
     const copy = state.evidenceCopy!;
     expect(copy.sql).toContain("SELECT");
@@ -223,5 +223,22 @@ describe("addAssistantMessageAndCreateDraftVersion — restore (F-01)", () => {
     expect(state.order).not.toContain("source_lock:share");
     expect(state.evidenceCopy).toBeNull();
     expect(state.restoreSource).toBeNull();
+  });
+
+  // SM-232: en snabbändring (också effektbrytaren) kopierar källan utan
+  // markör, så den skriver samma källkvitto och delar källans reparationstak.
+  it("records a quick edit's source in its own transaction, so a quick edit never resets the repair cap", async () => {
+    await restore("rev-source", "quick_edit");
+    expect(insertedColumns()).toMatchObject({ editKind: "quick_edit", verificationState: "pending" });
+    const versionAt = state.order.indexOf("insert:engine_versions");
+    expect(versionAt).toBeGreaterThan(-1);
+    expect(state.order.indexOf("record:restore_source")).toBeGreaterThan(versionAt);
+    const copyId = String(state.versionInsert!.params[0]);
+    expect(state.restoreSource!.params).toEqual(expect.arrayContaining([
+      `restore-source:${copyId}`, "chat_1", copyId, "restore:source", "quick_edit_source", "source",
+    ]));
+    // A quick edit copies no gate evidence and books no billing marker.
+    expect(state.evidenceCopy).toBeNull();
+    expect(state.order.filter((step) => step.includes("generation_billings"))).toEqual([]);
   });
 });

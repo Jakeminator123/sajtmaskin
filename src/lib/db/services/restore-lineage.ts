@@ -19,6 +19,14 @@ import { db, dbConfigured } from "@/lib/db/client";
  * nanoid, which never contains `:`. Exempt from the repair-pass prune
  * (`PRUNE_EXEMPT_CATEGORIES` in `version-errors.ts`). A version restored
  * before this record existed has none and counts on its own, as before.
+ *
+ * `SM-232`: a quick edit (`edit_kind = 'quick_edit'`, the quick-edit route
+ * and the site-effects toggle) also copies a version into a new one without
+ * a marker, so it writes the same record, in its own transaction, and joins
+ * its source's group: a quick edit never resets the cap either, also on a
+ * quick edit of a quick edit or mixed with restores. Only `meta.kind` and the
+ * message tell the two apart; the group reads neither. A quick edit made
+ * before this record existed counts on its own, as before.
  */
 export const RESTORE_SOURCE_LOG_CATEGORY = "restore:source";
 
@@ -28,22 +36,37 @@ export function restoreSourceReceiptId(versionId: string): string {
   return `${RECEIPT_PREFIX}${versionId}`;
 }
 
+/** What copied the source into the new version. */
+export type VersionSourceKind = "restore" | "quick_edit";
+
+const SOURCE_RECEIPTS: Record<VersionSourceKind, { kind: string; message: string }> = {
+  restore: {
+    kind: "restore_source",
+    message: "Restored from an earlier version; repairs count toward the same repair cap.",
+  },
+  quick_edit: {
+    kind: "quick_edit_source",
+    message: "Quick edit of an earlier version; repairs count toward the same repair cap.",
+  },
+};
+
 /**
- * Writes the record in the restore's transaction, after the restored version
- * is inserted. The root is the source's own root when the source was itself
- * restored, otherwise the source.
+ * Writes the record in the restore's (or quick edit's) transaction, after the
+ * new version is inserted. The root is the source's own root when the source
+ * was itself restored or quick-edited, otherwise the source.
  */
 export async function recordRestoreSource(
   executor: { execute: (query: SQL) => PromiseLike<unknown> },
-  input: { chatId: string; versionId: string; sourceVersionId: string },
+  input: { chatId: string; versionId: string; sourceVersionId: string; kind?: VersionSourceKind },
 ): Promise<void> {
+  const receipt = SOURCE_RECEIPTS[input.kind ?? "restore"];
   await executor.execute(sql`
     INSERT INTO engine_version_error_logs (id, chat_id, version_id, level, category, message, meta)
     SELECT ${restoreSourceReceiptId(input.versionId)}::text, ${input.chatId}::text, ${input.versionId}::text, 'info',
            ${RESTORE_SOURCE_LOG_CATEGORY}::text,
-           'Restored from an earlier version; repairs count toward the same repair cap.',
+           ${receipt.message}::text,
            jsonb_build_object(
-             'kind', 'restore_source',
+             'kind', ${receipt.kind}::text,
              'sourceVersionId', ${input.sourceVersionId}::text,
              'rootVersionId', COALESCE(
                (SELECT source.meta ->> 'rootVersionId'
@@ -59,9 +82,9 @@ export async function recordRestoreSource(
 
 /**
  * The versions whose repair stops count toward this version's repair cap:
- * its restore root and every version restored from that root, the version
- * itself always included. Only the version when it was never restored and
- * nothing was restored from it. Throws on a database error; the caller
+ * its restore root and every version restored or quick-edited from that
+ * root, the version itself always included. Only the version when it was
+ * never restored or quick-edited and nothing was copied from it. Throws on a database error; the caller
  * refuses untracked work.
  */
 export async function readRestoreGroupVersionIds(input: { chatId: string; versionId: string }): Promise<string[]> {
