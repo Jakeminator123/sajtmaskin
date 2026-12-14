@@ -283,6 +283,15 @@ const RETIRED_ID_LEDGER = Object.freeze([
   // Samma dag: en publicering i taget per version, sa tva samtidiga
   // publiceringar av samma version inte debiteras bada (betalfelen).
   "SM-228",
+  // 2026-12-14: en reparation pa plats som kunden avbryter stanger bara sin
+  // egen begaran, aldrig versionens oppna bestallning; var egen kostnad som
+  // vantar pa ett pris tas upp av avstamningen en gang per ny pristabell, och
+  // larmet loggar samma innehallsversion som markoren; Postgres-fall for
+  // ruttens oppna reparation och stoppet for vart fel (betaljournalen).
+  "SM-196",
+  "SM-208",
+  "SM-211",
+  "SM-221",
   // Samma dag, betalreparationen: rutten utan sammanhang ger `rejected` bara
   // pa en redan fald version, en aterstallning nollar inte versionens
   // reparationstak, byggaren minns versionstakets avslag till `reopensAt`, och

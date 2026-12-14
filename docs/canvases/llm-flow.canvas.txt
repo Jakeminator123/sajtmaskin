@@ -63,7 +63,7 @@ type CanvasData = {
 const DATA: CanvasData = {
   "meta": {
     "repo": "Jakeminator123/sajtmaskin",
-    "commit": "2bd6239c3",
+    "commit": "a202ae5a8",
     "commitDate": "2026-12-14",
     "sinceDays": 14
   },
@@ -72,7 +72,7 @@ const DATA: CanvasData = {
     "openP0": 0,
     "openP1": 0,
     "openP2": 5,
-    "openP3": 41,
+    "openP3": 37,
     "blocked": 0,
     "shaky": 7,
     "evalExactHitPct": null
@@ -80,23 +80,6 @@ const DATA: CanvasData = {
   "processes": [
     {
       "name": "LLM-faser & runtime-sanning",
-      "status": "shaky",
-      "statusLabel": "Skakigt",
-      "tone": "warning",
-      "openBugs": 6,
-      "openByPrio": {
-        "P0": 0,
-        "P1": 0,
-        "P2": 0,
-        "P3": 6,
-        "other": 0
-      },
-      "churn": 51,
-      "summary": "Överblick: manifestets buildProfiles + phaseRouting, resolverade fixer/verifier per tier, inläst DEFAULT_MODEL_ID från catalog.ts, fas-readme under logs/llm-segmentts-and-index/rea",
-      "note": "6 oppna backlog-rader (P0:0 P1:0 P2:0 P3:6)"
-    },
-    {
-      "name": "Codegen core",
       "status": "shaky",
       "statusLabel": "Skakigt",
       "tone": "warning",
@@ -108,9 +91,26 @@ const DATA: CanvasData = {
         "P3": 5,
         "other": 0
       },
+      "churn": 53,
+      "summary": "Överblick: manifestets buildProfiles + phaseRouting, resolverade fixer/verifier per tier, inläst DEFAULT_MODEL_ID från catalog.ts, fas-readme under logs/llm-segmentts-and-index/rea",
+      "note": "5 oppna backlog-rader (P0:0 P1:0 P2:0 P3:5)"
+    },
+    {
+      "name": "Codegen core",
+      "status": "shaky",
+      "statusLabel": "Skakigt",
+      "tone": "warning",
+      "openBugs": 3,
+      "openByPrio": {
+        "P0": 0,
+        "P1": 0,
+        "P2": 0,
+        "P3": 3,
+        "other": 0
+      },
       "churn": 17,
       "summary": "Ordning och lista över Core Rules-fragment (= statisk systemprompt) för own-engine. Själva texterna ligger som filer under prompt-core/. Sidan husar också tre kringliggande config-",
-      "note": "5 oppna backlog-rader (P0:0 P1:0 P2:0 P3:5)"
+      "note": "3 oppna backlog-rader (P0:0 P1:0 P2:0 P3:3)"
     },
     {
       "name": "prompt-core",
@@ -185,17 +185,17 @@ const DATA: CanvasData = {
       "status": "shaky",
       "statusLabel": "Skakigt",
       "tone": "warning",
-      "openBugs": 37,
+      "openBugs": 36,
       "openByPrio": {
         "P0": 0,
         "P1": 0,
         "P2": 5,
-        "P3": 32,
+        "P3": 31,
         "other": 0
       },
-      "churn": 39,
+      "churn": 41,
       "summary": "Tier-2 VM-preview, F2/F3-livscykel (`engine_versions.lifecycle_stage`), repair/promotion, prompt-dumps och logg/telemetri för buildern. `done` kan bära `previewPending` och `previe",
-      "note": "37 oppna backlog-rader (P0:0 P1:0 P2:5 P3:32)"
+      "note": "36 oppna backlog-rader (P0:0 P1:0 P2:5 P3:31)"
     },
     {
       "name": "Eval",
@@ -220,16 +220,10 @@ const DATA: CanvasData = {
       "name": "Preview och versioner",
       "statusLabel": "Skakigt",
       "tone": "warning",
-      "reason": "37 oppna backlog-rader (P0:0 P1:0 P2:5 P3:32)"
+      "reason": "36 oppna backlog-rader (P0:0 P1:0 P2:5 P3:31)"
     },
     {
       "name": "LLM-faser & runtime-sanning",
-      "statusLabel": "Skakigt",
-      "tone": "warning",
-      "reason": "6 oppna backlog-rader (P0:0 P1:0 P2:0 P3:6)"
-    },
-    {
-      "name": "Codegen core",
       "statusLabel": "Skakigt",
       "tone": "warning",
       "reason": "5 oppna backlog-rader (P0:0 P1:0 P2:0 P3:5)"
@@ -245,6 +239,12 @@ const DATA: CanvasData = {
       "statusLabel": "Skakigt",
       "tone": "warning",
       "reason": "4 oppna backlog-rader (P0:0 P1:0 P2:0 P3:4)"
+    },
+    {
+      "name": "Codegen core",
+      "statusLabel": "Skakigt",
+      "tone": "warning",
+      "reason": "3 oppna backlog-rader (P0:0 P1:0 P2:0 P3:3)"
     }
   ],
   "topOpenRisks": [

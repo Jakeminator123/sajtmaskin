@@ -1784,7 +1784,8 @@ describe("D04: en version som kvalitetsgrinden slutligt stoppar", () => {
       seedVersion("other", { user_id: "user_other", price_breakdown: { qualityGateStop: "rejected", qualityGateStoppedAt: hoursAgo(1).toISOString() } });
       expect(await billing.getQualityGateBuildBlock(USER)).toMatchObject({ blocked: true });
 
-      expect(await billing.reopenQualityGateBuildBlock({ userId: USER, actorId: "admin_1" })).toEqual({ released: 3 });
+      expect(await billing.reopenQualityGateBuildBlock({ userId: USER, actorId: "admin_1" }))
+        .toEqual({ released: 3, versionRepairCapsReleased: 0 });
       expect(await billing.getQualityGateBuildBlock(USER)).toEqual({ blocked: false });
       for (const id of ["r1", "r2", "r3"]) {
         expect(state.billings.get(id)).toMatchObject({ status: REJECTED, credits_charged: 0 });
@@ -1826,7 +1827,7 @@ describe("D04: en version som kvalitetsgrinden slutligt stoppar", () => {
 
       unbilledReopen.mockResolvedValueOnce({ released: 2 });
       expect(await billing.reopenAccountBuildBlocks({ userId: USER, actorId: "admin_1" }))
-        .toEqual({ released: 3, unbilledOrdersReleased: 2 });
+        .toEqual({ released: 3, versionRepairCapsReleased: 0, unbilledOrdersReleased: 2 });
       expect(await billing.getQualityGateBuildBlock(USER)).toEqual({ blocked: false });
       // The cap's rows are written in the same transaction, at the same time.
       const [input, at, executor] = unbilledReopen.mock.calls.at(-1)!;
@@ -2545,7 +2546,9 @@ describe("D04: en version som kvalitetsgrinden slutligt stoppar", () => {
       await stopped("w");
       expect(await billing.getQualityGateBuildBlock(USER)).toMatchObject({ blocked: true, rejections: 3 });
 
-      expect(await billing.reopenQualityGateBuildBlock({ userId: USER, actorId: "admin-1" })).toEqual({ released: 3 });
+      // One stop on `v`: its cap did not hold, so none is lifted.
+      expect(await billing.reopenQualityGateBuildBlock({ userId: USER, actorId: "admin-1" }))
+        .toEqual({ released: 3, versionRepairCapsReleased: 0 });
       expect(await billing.getQualityGateBuildBlock(USER)).toEqual({ blocked: false });
       expect(breakdown("v")).toMatchObject({
         qualityGateBlockReleasedAt: expect.any(String),
@@ -2774,8 +2777,10 @@ describe("D04: en version som kvalitetsgrinden slutligt stoppar", () => {
         for (const key of ["fix1", "fix2", "fix3"]) await failedAutofix("a", key);
         expect(await capOf("a")).toMatchObject({ capped: true });
 
-        // None of them counts toward the block, so the block releases none.
-        expect(await billing.reopenQualityGateBuildBlock({ userId: USER, actorId: "admin-1" })).toEqual({ released: 0 });
+        // None of them counts toward the block, so the block releases none;
+        // the answer still says the version's cap was lifted (SM-206).
+        expect(await billing.reopenQualityGateBuildBlock({ userId: USER, actorId: "admin-1" }))
+          .toEqual({ released: 0, versionRepairCapsReleased: 1 });
         expect(breakdown("a")).toMatchObject({ qualityGateRepairStopsReleasedAt: expect.any(String) });
         expect(await capOf("a")).toEqual({ capped: false });
 
@@ -3568,6 +3573,27 @@ describe("SM-175: en modell utan pris", () => {
     errors.mockRestore();
   });
 
+  // SM-211 (rest R1 on #2235): the alarm names the version the marker
+  // carries, next to `MODEL_PRICE_VERSION`, so the log line and the marker match.
+  it("SM-211: larmet loggar samma innehållsversion som markören bär", async () => {
+    const errors = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    seedUser({ diamonds: 100, free_generation_available: false });
+    seedOrder("v1");
+    unpricedCall("v1");
+
+    try {
+      await settle("v1");
+      const carried = (state.billings.get("v1")?.price_breakdown as Row).unpricedAtPriceVersion;
+      expect(carried).toBe(billing.PRICE_TABLE_CONTENT_VERSION);
+      expect(errors).toHaveBeenCalledWith(
+        "[generation-billing] Model without a price in config/ai_models/pricing.json:",
+        expect.objectContaining({ priceVersion: MODEL_PRICE_VERSION, priceTableContentVersion: carried }),
+      );
+    } finally {
+      errors.mockRestore();
+    }
+  });
+
   it("larmar för ett misslyckat anrop utan pris men låter kundens pris och markören vara", async () => {
     const errors = vi.spyOn(console, "error").mockImplementation(() => undefined);
     seedUser({ diamonds: 100, free_generation_available: false });
@@ -3586,12 +3612,52 @@ describe("SM-175: en modell utan pris", () => {
     expect(await settle("v1")).toMatchObject({ status: "charged", creditsCharged: EXPECTED_CHARGE, unpricedModels: [] });
     const breakdown = state.billings.get("v1")?.price_breakdown as Row;
     expect(breakdown).toMatchObject({ unpricedModels: [], ownCostUnpricedModels: ["model-without-a-price"] });
+    // The customer's price waits for nothing: its SM-175 mark stays off.
     expect(breakdown).not.toHaveProperty("unpricedAtPriceVersion");
     expect(errors).toHaveBeenCalledWith(
       "[generation-billing] Model without a price in config/ai_models/pricing.json:",
       expect.objectContaining({ unpricedModels: [], ownCostUnpricedModels: ["model-without-a-price"] }),
     );
     errors.mockRestore();
+  });
+
+  // SM-208 (fynd F6 on #2235): our own cost waits for the model's price, so
+  // the marker carries the table's content version under its own key for the
+  // reconciliation (`ownCostUnpricedAtPriceVersion`); a settlement at a table
+  // that prices the model drops it with the models.
+  it("SM-208: märker markören när bara vår egen kostnad väntar på ett pris, och tar bort märket när priset finns", async () => {
+    const errors = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    seedUser({ diamonds: 100, free_generation_available: false });
+    seedOrder("v1");
+    const failedCall = {
+      ...state.usage.find((row) => row.id === "usage_v1")!,
+      id: "usage_v1_failed_unpriced",
+      model: "model-without-a-price",
+      cost_microusd: null,
+      pricing_version: null,
+      cost_breakdown: null,
+      ok: false,
+      error_code: "invalid_model_output",
+    };
+    state.usage.push(failedCall);
+
+    try {
+      expect(await settle("v1")).toMatchObject({ status: "charged", creditsCharged: EXPECTED_CHARGE });
+      expect(state.billings.get("v1")?.price_breakdown).toMatchObject({
+        ownCostUnpricedModels: ["model-without-a-price"],
+        ownCostUnpricedAtPriceVersion: billing.PRICE_TABLE_CONTENT_VERSION,
+      });
+
+      // The table now prices the model (a model the real table prices): the
+      // next settlement drops both keys, and the customer's price does not move.
+      Object.assign(failedCall, { model: Object.keys(priceTable.models)[0]! });
+      expect(await settle("v1")).toMatchObject({ status: "charged", creditsCharged: EXPECTED_CHARGE, creditsAddedThisRun: 0 });
+      const breakdown = state.billings.get("v1")?.price_breakdown as Row;
+      expect(breakdown).not.toHaveProperty("ownCostUnpricedModels");
+      expect(breakdown).not.toHaveProperty("ownCostUnpricedAtPriceVersion");
+    } finally {
+      errors.mockRestore();
+    }
   });
 
   it("tar bort märket och larmar inte när priset finns", async () => {

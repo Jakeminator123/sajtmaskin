@@ -204,9 +204,11 @@ export type GenerationBillingTarget = {
    * stop that was not our fault (Avbryt, a client that left, a cut answer, an
    * unknown error) and failed it. Such a build is charged as before
    * (ägarbeslut 2026-12-12), so the order is closed as `recovered`
-   * (quality-gate-order.ts): by the insert, and by a conflict on a marker
-   * whose order is still open (a repair in place of a version with a marker).
-   * Ignored with {@link interruptedByOurFault}, whose waiver decides instead.
+   * (quality-gate-order.ts) by the insert, when the marker is written now.
+   * SM-196: a conflict (a repair in place of a version with a marker) closes
+   * only its own request (the open repair), never the version's order: an
+   * order still open keeps its right to a verdict. Ignored with
+   * {@link interruptedByOurFault}, whose waiver decides instead.
    */
   recoveredAfterStreamAbort?: boolean;
   /**
@@ -617,8 +619,9 @@ export async function establishGenerationBilling(
   // (quality-gate-order.ts). Insert-only like the waiver: a conflict (retry,
   // a repair in place) never reopens an approved or stopped order.
   const qualityGateOrderOpen = !campaignEntitlementId && !streamInterruptionWaived && !input.usageStartsAtNow;
-  // F07 (N2 on #2230): a stream stop that was not our fault closes the order
-  // at the source, so no later verdict on any route gives the charge back.
+  // F07 (N2 on #2230): a stream stop that was not our fault closes a new
+  // order at the source (the insert below), so no later verdict on any route
+  // gives the charge back.
   const recoveredByCustomerStop = input.recoveredAfterStreamAbort === true && input.interruptedByOurFault !== true;
   const now = new Date();
   const recoveredAt = now.toISOString();
@@ -632,18 +635,13 @@ export async function establishGenerationBilling(
   // result it overwrote. Markerless post-processing (the repair route) marks
   // its own under the lease, so it never opens one here.
   const conflictBreakdown: SQL | null = recoveredByCustomerStop
-    // N2: only an order still open is closed; any other marker (approved,
-    // stopped, edited, campaign, waived, keyless) keeps its order. A stop
-    // that was not our fault is charged as before, so no verdict gives the
-    // request back either: its open repair is closed.
-    ? sql`(CASE
-        WHEN ${breakdown} ->> ${sql.raw(`'${QUALITY_GATE_ORDER_FIELD}'`)} = 'open'
-        THEN ${breakdown} || jsonb_build_object(
-          ${sql.raw(`'${QUALITY_GATE_ORDER_FIELD}'`)}, 'recovered',
-          ${sql.raw(`'${QUALITY_GATE_RECOVERED_AT_FIELD}'`)}, ${recoveredAt}::text
-        )
-        ELSE ${breakdown}
-      END) - ${openRepairField}`
+    // SM-196: the customer stopped a repair in place. That stop is charged
+    // as before, so no verdict gives the request back: its open repair is
+    // closed. The version's order is left as it is: one still open keeps its
+    // right to a verdict (a repair of an open order belongs to that order),
+    // and an approved, stopped, edited, campaign or keyless marker keeps its
+    // order too. Only the insert writes `recovered`.
+    ? sql`${breakdown} - ${openRepairField}`
     : openRepairClaimKey && !input.usageStartsAtNow
       ? sql`COALESCE(${breakdown}, '{}'::jsonb) || jsonb_build_object(
           ${openRepairField}, jsonb_build_object('claimKey', ${openRepairClaimKey}::text)
@@ -1463,16 +1461,26 @@ export async function getQualityGateBuildBlock(userId: string, now = new Date())
  * with stopped repair requests (R2) gets the time of the reopening, and its
  * requests stopped before it no longer count, neither toward the block nor
  * toward the version's repair cap (SM-200), which the reopening lifts too.
- * `released` counts the block's stops only.
+ * `released` counts the block's stops only; `versionRepairCapsReleased` the
+ * versions whose repair cap held and is lifted now (SM-206), so a reopening
+ * that only lifted a cap does not read as nothing.
  */
 export async function reopenQualityGateBuildBlock(input: {
   userId: string;
   actorId: string;
-}): Promise<{ released: number }> {
+}): Promise<QualityGateStopsRelease> {
   assertDbConfigured();
   const now = new Date();
   return db.transaction((tx) => releaseQualityGateStops(tx, input, now));
 }
+
+/** What an admin's reopening released (D04 point B, SM-200, SM-206). */
+export type QualityGateStopsRelease = {
+  /** The stops the account's build block counted. */
+  released: number;
+  /** The versions whose own repair cap held and is lifted. */
+  versionRepairCapsReleased: number;
+};
 
 /**
  * The admin's one action (POST `/api/admin/generation-billing`): the
@@ -1483,13 +1491,17 @@ export async function reopenQualityGateBuildBlock(input: {
 export async function reopenAccountBuildBlocks(input: {
   userId: string;
   actorId: string;
-}): Promise<{ released: number; unbilledOrdersReleased: number }> {
+}): Promise<QualityGateStopsRelease & { unbilledOrdersReleased: number }> {
   assertDbConfigured();
   const now = new Date();
   return db.transaction(async (tx) => {
     const qualityGate = await releaseQualityGateStops(tx, input, now);
     const unbilledOrders = await reopenUnbilledOrderBuildBlock(input, now, tx);
-    return { released: qualityGate.released, unbilledOrdersReleased: unbilledOrders.released };
+    return {
+      released: qualityGate.released,
+      versionRepairCapsReleased: qualityGate.versionRepairCapsReleased,
+      unbilledOrdersReleased: unbilledOrders.released,
+    };
   });
 }
 
@@ -1497,7 +1509,7 @@ async function releaseQualityGateStops(
   tx: Parameters<Parameters<typeof db.transaction>[0]>[0],
   input: { userId: string; actorId: string },
   now: Date,
-): Promise<{ released: number }> {
+): Promise<QualityGateStopsRelease> {
   const since = new Date(now.getTime() - QUALITY_GATE_BUILD_BLOCK_WINDOW_MS).toISOString();
   const rows = await tx
     .select({
@@ -1524,10 +1536,15 @@ async function releaseQualityGateStops(
     });
   }
   let released = rows.length;
+  let versionRepairCapsReleased = 0;
   for (const row of repairRows) {
     // Every stop the block counts is one the version's cap counts too.
-    if (rejectedRepairStopTimes(row.repairStopBreakdown, since, { acceptedPaidOnly: false }).length === 0) continue;
+    const versionCapStops = rejectedRepairStopTimes(row.repairStopBreakdown, since, { acceptedPaidOnly: false }).length;
+    if (versionCapStops === 0) continue;
     released += countedRepairStopTimes(row.repairStopBreakdown, since).length;
+    // SM-206: the version's cap held (`getQualityGateVersionRepairCap`, same
+    // window and release mark) and lifts now.
+    if (versionCapStops >= QUALITY_GATE_VERSION_REPAIR_CAP) versionRepairCapsReleased += 1;
     patch(row.id, row.repairStopBreakdown, { [QUALITY_GATE_REPAIR_STOPS_RELEASED_AT_FIELD]: now.toISOString() });
   }
   for (const [id, priceBreakdown] of patches) {
@@ -1536,7 +1553,7 @@ async function releaseQualityGateStops(
       .set({ price_breakdown: priceBreakdown, updated_at: now })
       .where(eq(generationBillings.id, id));
   }
-  return { released };
+  return { released, versionRepairCapsReleased };
 }
 
 type UsageRow = typeof llmUsage.$inferSelect;
@@ -1547,6 +1564,19 @@ type UsageRow = typeof llmUsage.$inferSelect;
  * leaves such a marker alone until new usage arrives or the table changes.
  */
 const UNPRICED_AT_PRICE_VERSION_FIELD = "unpricedAtPriceVersion";
+
+/**
+ * SM-208: the price table version a settlement used when our own cost waited
+ * for a model's price: a failed call that is only our cost
+ * (`ownCostUnpricedModels`). The customer's price never waits for it, so the
+ * marker's status does not either; the reconciliation takes such a marker up
+ * once when the table's content has changed since, and its settlement writes
+ * the field again or drops it. Its own key, so it never holds back the
+ * SM-175 retries of a customer price that is still incomplete.
+ */
+const OWN_COST_UNPRICED_AT_PRICE_VERSION_FIELD = "ownCostUnpricedAtPriceVersion";
+/** `price_breakdown` key: the models without a price among the calls that are only our cost (SM-170, SM-175). */
+const OWN_COST_UNPRICED_MODELS_FIELD = "ownCostUnpricedModels";
 
 /**
  * SM-175 (finding F3 on #2235): the version of the price table's models, read
@@ -1575,6 +1605,9 @@ function alarmUnpricedModels(target: { chatId: string; versionId: string }, quot
     unpricedModels: quote.unpricedModels,
     ownCostUnpricedModels: quote.ownCostUnpricedModels,
     priceVersion: MODEL_PRICE_VERSION,
+    // SM-211: the version the marker carries (`unpricedAtPriceVersion`,
+    // `ownCostUnpricedAtPriceVersion`), so the log line and the marker can be matched.
+    priceTableContentVersion: PRICE_TABLE_CONTENT_VERSION,
   });
 }
 
@@ -2459,7 +2492,13 @@ async function settleGenerationBillingOnce(
         price_breakdown: {
           calls: quote.breakdown,
           unpricedModels: quote.unpricedModels,
-          ...(quote.ownCostUnpricedModels.length > 0 && { ownCostUnpricedModels: quote.ownCostUnpricedModels }),
+          // SM-208: our own cost waits for a model's price; the version of the
+          // table it was settled at lets the reconciliation take the marker up
+          // once when that table changes.
+          ...(quote.ownCostUnpricedModels.length > 0 && {
+            [OWN_COST_UNPRICED_MODELS_FIELD]: quote.ownCostUnpricedModels,
+            [OWN_COST_UNPRICED_AT_PRICE_VERSION_FIELD]: PRICE_TABLE_CONTENT_VERSION,
+          }),
           estimatedModels: quote.estimatedModels,
           incompleteUsageIds: quote.incompleteUsageIds,
           // SM-175: the customer's price waits only for a model's price, so
@@ -2829,6 +2868,13 @@ export async function reattributeGenerationBillingUsage(input: {
  * count that no longer matches, or claimed usage not yet attached) or a model
  * or its price in the table has changed ({@link PRICE_TABLE_CONTENT_VERSION},
  * finding F3 on #2235); retrying it otherwise changes nothing.
+ *
+ * SM-208: a marker whose own cost waits for a model's price
+ * (`ownCostUnpricedModels`, whatever its status) is taken up when its
+ * `ownCostUnpricedAtPriceVersion` is not the table's current content version:
+ * once after the table changed, and once for a marker settled before the
+ * field existed. Its settlement writes the field again or drops it with the
+ * models, so it is not taken up again until the next change.
  */
 export function generationBillingReconciliationCandidateSql(): SQL {
   return sql`(
@@ -2841,6 +2887,10 @@ export function generationBillingReconciliationCandidateSql(): SQL {
     OR (
       gb.status IN ('unpriced', 'needs_reconciliation')
       AND (gb.price_breakdown ->> ${sql.raw(`'${UNPRICED_AT_PRICE_VERSION_FIELD}'`)}) IS DISTINCT FROM ${PRICE_TABLE_CONTENT_VERSION}::text
+    )
+    OR (
+      gb.price_breakdown -> ${sql.raw(`'${OWN_COST_UNPRICED_MODELS_FIELD}'`)} IS NOT NULL
+      AND (gb.price_breakdown ->> ${sql.raw(`'${OWN_COST_UNPRICED_AT_PRICE_VERSION_FIELD}'`)}) IS DISTINCT FROM ${PRICE_TABLE_CONTENT_VERSION}::text
     )
     OR gb.llm_calls <> (
       SELECT COUNT(*)::integer

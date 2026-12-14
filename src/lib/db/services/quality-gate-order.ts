@@ -18,6 +18,8 @@ import { sql, type SQL } from "drizzle-orm";
  *   failed it (`establishGenerationBilling`, F07 N2 on #2230). Such an order
  *   is charged as before (ägarbeslut 2026-12-12), so no later verdict, from
  *   the repair route, the quality-gate route or the chain, gives it back.
+ *   Written only when that marker is created: a repair in place the customer
+ *   stopped closes its own request, never the version's order (SM-196).
  *
  * Only an `open` order can be stopped (point A covers a finally rejected
  * order). An approved order is delivered: a later rejection, after the
@@ -62,9 +64,10 @@ export function readQualityGateOrder(priceBreakdown: unknown): QualityGateOrderS
  * (`recordOrderOrRepairStop`), with the same check that it was paid.
  *
  * Closed by an approval and by the customer's own change (below), by a stop
- * of the order or of this request, and replaced by the next repair that
- * writes the version. Every settlement carries it, since each usage row
- * settles the version long before any verdict.
+ * of the order or of this request, by the customer's stop of a repair in
+ * place (SM-196), and replaced by the next repair that writes the version.
+ * Every settlement carries it, since each usage row settles the version long
+ * before any verdict.
  */
 export const QUALITY_GATE_OPEN_REPAIR_FIELD = "qualityGateOpenRepair";
 
