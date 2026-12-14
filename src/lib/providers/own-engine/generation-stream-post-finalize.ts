@@ -323,6 +323,8 @@ export async function runOwnEngineStreamPostFinalize(params: {
           ? { crossFileStubs: finalized.crossFileStubs }
           : {}),
         ...(creditNotice ? { creditNotice } : {}),
+        // L4 PR G: the sketch receipt as saved on the message, so this tab's card matches a reload.
+        ...(finalized.sketchReceipt ? { sketchReceipt: finalized.sketchReceipt } : {}),
         warmTscSkipped: finalized.warmTscSkipped === true,
       }),
     ),

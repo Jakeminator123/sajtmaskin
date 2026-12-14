@@ -397,6 +397,34 @@ describe("runOwnEngineStreamPostFinalize (stream recovery)", () => {
     expect(donePayload()).not.toHaveProperty("creditNotice");
   });
 
+  it("L4 PR G: carries the saved sketch receipt on done, and omits it when the version has none", async () => {
+    const sketchReceipt = { type: "sketch-build-receipt", receipt: { v: 1 } };
+    const run = (extra: Record<string, unknown>) =>
+      runOwnEngineStreamPostFinalize({
+        sse: { enc: new TextEncoder(), safeEnqueue: () => {} },
+        chatId: "chat_1",
+        finalized: { ...finalized, ...extra } as never,
+        accumulatedContent: "prefix",
+        toolSignaledProviders: new Set(),
+        engineStartedAt: Date.now(),
+        requestDeadlineEpochMs: 1_700_000_900_000,
+        commitCredits: async () => {},
+        buildSpec: billingOrderBuildSpec,
+      });
+    const donePayload = () =>
+      formatSSEEventMock.mock.calls.filter(([event]) => event === "done").at(-1)?.[1] as
+        | Record<string, unknown>
+        | undefined;
+
+    await run({ sketchReceipt });
+    expect(donePayload()).toMatchObject({ versionId: "ver_1", sketchReceipt });
+
+    formatSSEEventMock.mockClear();
+    await run({});
+    expect(donePayload()).toBeDefined();
+    expect(donePayload()).not.toHaveProperty("sketchReceipt");
+  });
+
   it("does not emit done when the durable billing marker cannot be established", async () => {
     const onDoneEmitted = vi.fn();
     await expect(
