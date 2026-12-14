@@ -75,10 +75,25 @@ describe("GET /api/download", () => {
   it.each([
     `chatId=${"x".repeat(129)}&versionId=ver_1`,
     `chatId=chat_1&versionId=${"x".repeat(129)}`,
-    `chatId=chat_1&versionId=ver_1&password=${"x".repeat(257)}`,
   ])("rejects oversized GET fields before version lookup: %s", async (query) => {
     const res = await GET(new NextRequest(`http://localhost/api/download?${query}`));
     expect(res.status).toBe(400);
+    expect(getEngineVersionForChatByIdForRequest).not.toHaveBeenCalled();
+  });
+
+  // F-22 (bugglistan 2026-12-14): GET läste `password` ur adressen.
+  it.each([
+    "chatId=chat_1&versionId=ver_1&includeBackoffice=true&password=hemligt",
+    "chatId=chat_1&versionId=ver_1&password=",
+    `chatId=chat_1&versionId=ver_1&password=${"x".repeat(257)}`,
+  ])("refuses a password in the URL before any work: %s", async (query) => {
+    const res = await GET(new NextRequest(`http://localhost/api/download?${query}`));
+    expect(res.status).toBe(400);
+    expect(await res.json()).toEqual({
+      success: false,
+      error: "Lösenordet får inte skickas i adressen. Skicka det i en POST-begäran.",
+    });
+    expect(getCurrentUser).not.toHaveBeenCalled();
     expect(getEngineVersionForChatByIdForRequest).not.toHaveBeenCalled();
   });
 

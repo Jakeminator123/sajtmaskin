@@ -884,3 +884,40 @@ describe("remainingCreditsAfterCharge", () => {
     expect(remainingCreditsAfterCharge({ diamonds: 30, cost: 25, charged: false })).toBe(30);
   });
 });
+
+// F-11 (bugglistan 2026-12-14), G10: återbetalningen hade ingen nyckel, så ett
+// nytt försök efter ett fel kunde ge en andra återbetalning.
+describe("prepareCredits refund idempotency (F-11)", () => {
+  it("refunds under the same key as the charge it returns, so a retry never refunds twice", async () => {
+    getCurrentUser.mockResolvedValue(account({ diamonds: 500, free_generation_available: false }));
+    const check = await prepareCredits(new Request("https://example.test"), "deploy.production", {
+      target: "production",
+    });
+    expect(check.ok).toBe(true);
+    if (!check.ok) return;
+    expect(check.cost).toBeGreaterThan(0);
+    await check.commit({ rejectIfNegative: true, idempotencyKey: "deploy:dep_1" });
+    await check.refund();
+    await check.refund();
+
+    const [charge, ...refunds] = createTransaction.mock.calls;
+    expect(charge?.[6]).toEqual({ rejectIfNegative: true, idempotencyKey: "deploy:dep_1" });
+    expect(refunds).toHaveLength(2);
+    for (const refund of refunds) {
+      expect(refund[1]).toBe(`${charge?.[1]}_refund`);
+      expect(refund[2]).toBe(check.cost);
+      expect(refund[6]).toEqual({ idempotencyKey: "deploy:dep_1" });
+    }
+  });
+
+  it("refunds without a key when the charge had none (unchanged for keyless callers)", async () => {
+    getCurrentUser.mockResolvedValue(account({ diamonds: 500, free_generation_available: false }));
+    const check = await prepareCredits(new Request("https://example.test"), "deploy.production", {
+      target: "production",
+    });
+    if (!check.ok) throw new Error("expected an allowed deploy");
+    await check.commit({ rejectIfNegative: true });
+    await check.refund();
+    expect(createTransaction.mock.calls[1]?.[6]).toEqual({ idempotencyKey: null });
+  });
+});

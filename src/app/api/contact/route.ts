@@ -2,9 +2,9 @@
  * API Route: Contact form / feedback email
  * POST /api/contact
  *
- * Sends feedback/bug reports/questions to the team.
- * Uses Resend if RESEND_API_KEY is set, otherwise falls back to
- * logging the message (so the form still works in dev).
+ * Sends feedback/bug reports/questions to the team via Resend. Without
+ * RESEND_API_KEY nothing is sent, and the route says so (503) instead of
+ * reporting success for a message that only reached the log (F-21).
  *
  * Recipients: hej@sajtmaskin.se + erik@sajtstudio.se
  */
@@ -101,39 +101,42 @@ export async function POST(req: Request) {
 
       const resendKey = process.env.RESEND_API_KEY?.trim();
 
-      if (resendKey) {
-        // Send via Resend
-        const { Resend } = await import("resend");
-        const resend = new Resend(resendKey);
-
-        const { error: sendError } = await resend.emails.send({
-          from: FROM_ADDRESS,
-          to: RECIPIENTS,
-          replyTo: email,
-          subject: fullSubject,
-          html: htmlBody,
-        });
-
-        if (sendError) {
-          errorLog("CONTACT", "Resend send error", sendError);
-          return NextResponse.json(
-            { error: "Kunde inte skicka meddelandet. Försök igen." },
-            { status: 500 },
-          );
-        }
-
-        debugLog("CONTACT", "Email sent via Resend", {
-          to: RECIPIENTS,
-          subject: fullSubject,
-        });
-      } else {
-        // Fallback: log the message (dev environment)
-        console.info("[CONTACT] Email would be sent (no RESEND_API_KEY):", {
-          to: RECIPIENTS,
-          from: `${email} (${name})`,
-          subject: fullSubject,
-        });
+      if (!resendKey) {
+        // Nothing is queued, so the sender must not be told it was. The
+        // sender's address and message stay out of the log.
+        console.warn("[CONTACT] Not sent: RESEND_API_KEY is not configured.", { type });
+        return NextResponse.json(
+          {
+            error:
+              "Meddelandet kunde inte skickas just nu. Mejla hej@sajtmaskin.se direkt.",
+          },
+          { status: 503 },
+        );
       }
+
+      const { Resend } = await import("resend");
+      const resend = new Resend(resendKey);
+
+      const { error: sendError } = await resend.emails.send({
+        from: FROM_ADDRESS,
+        to: RECIPIENTS,
+        replyTo: email,
+        subject: fullSubject,
+        html: htmlBody,
+      });
+
+      if (sendError) {
+        errorLog("CONTACT", "Resend send error", sendError);
+        return NextResponse.json(
+          { error: "Kunde inte skicka meddelandet. Försök igen." },
+          { status: 500 },
+        );
+      }
+
+      debugLog("CONTACT", "Email sent via Resend", {
+        to: RECIPIENTS,
+        subject: fullSubject,
+      });
 
       return NextResponse.json({ success: true });
     } catch (err) {

@@ -18,6 +18,21 @@ import {
   type ProductPostcheckVerdict,
 } from "@/lib/gen/verify/product-postcheck-verdict";
 import type { ChatReadinessInfo } from "@/lib/chat-readiness";
+import { TYPICAL_GENERATION_CREDITS } from "@/lib/credits/pricing";
+import { SELECTABLE_MODEL_IDS } from "@/lib/models/catalog";
+
+/**
+ * Integrationsrundan är en ändring på chattens nivå och avräknas på uppmätta
+ * tokens. Knappen vet inte nivån, så den visar ändringens typiska spann över
+ * nivåerna kunden kan välja, ur prislistans egna tal i stället för en
+ * hårdkodad siffra som slutade stämma när priserna ändrades.
+ */
+export const F3_LLM_ROUND_CREDIT_SPAN = (() => {
+  const ranges = SELECTABLE_MODEL_IDS.map((tier) => TYPICAL_GENERATION_CREDITS.promptRefine[tier]);
+  const low = Math.min(...ranges.map((range) => range.low));
+  const high = Math.max(...ranges.map((range) => range.high));
+  return `${low}–${high} credits`;
+})();
 
 export interface PreviewPanelF3TriggerProps {
   chatId: string;
@@ -75,8 +90,9 @@ export interface PreviewPanelF3TriggerProps {
    * Ö4a: vilken väg `/finalize-design` tar för den aktiva versionen, buren av
    * readiness (`info.hasRealBuildIntegrations` = pending dossier OR
    * `hasRequiredRealBuildKeys(spec)`).
-   * `true` → `llm_ready` (LLM-runda, ~4–6 diamonds); `false` → `deterministic_release`
-   * (0 diamonds); `null`/`undefined` → okänd → ärlig villkorad kostnad i tooltipen.
+   * `true` → `llm_ready` (LLM-runda, {@link F3_LLM_ROUND_CREDIT_SPAN}); `false` →
+   * `deterministic_release` (0 credits); `null`/`undefined` → okänd → ärlig villkorad
+   * kostnad i tooltipen.
    * Härleds ALDRIG ur `buildBlockingKeys` här (den ljuger när nyckeln redan är ifylld).
    */
   requiresRealBuildKeys?: boolean | null;
@@ -367,16 +383,16 @@ export function PreviewPanelF3Trigger({
   // (`requiresRealBuildKeys`), inte från en gissning i UI:t.
   const costTag =
     requiresRealBuildKeys == null
-      ? "0 eller ~4–6 diamonds"
+      ? `0 eller ${F3_LLM_ROUND_CREDIT_SPAN}`
       : requiresRealBuildKeys
-        ? "~4–6 diamonds"
-        : "0 diamonds";
+        ? F3_LLM_ROUND_CREDIT_SPAN
+        : "0 credits";
   const enabledTitle =
     requiresRealBuildKeys === false
-      ? "Bygg integrationer — stämplar om designversionens filer till en publicerbar integrationsversion och kör ReleaseGate. Ingen LLM, ingen ny chatt (0 diamonds)."
+      ? "Bygg integrationer — stämplar om designversionens filer till en publicerbar integrationsversion och kör ReleaseGate. Ingen LLM, ingen ny chatt (0 credits)."
       : requiresRealBuildKeys === true
-        ? "Bygg integrationer — startar en LLM-runda som bygger riktig integrationskod (~4–6 diamonds). Byggnödvändiga nycklar efterfrågas före bygget; övriga kör i demo-läge tills du sparar dem under Byggblock."
-        : "Bygg integrationer — 0 diamonds om inga riktiga nycklar krävs (filerna stämplas bara om), annars ~4–6 diamonds för en LLM-runda som bygger riktig integrationskod.";
+        ? `Bygg integrationer — startar en LLM-runda som bygger riktig integrationskod (som en ändring: typiskt ${F3_LLM_ROUND_CREDIT_SPAN} beroende på nivå). Byggnödvändiga nycklar efterfrågas före bygget; övriga kör i demo-läge tills du sparar dem under Byggblock.`
+        : `Bygg integrationer — 0 credits om inga riktiga nycklar krävs (filerna stämplas bara om), annars en LLM-runda som bygger riktig integrationskod (som en ändring: typiskt ${F3_LLM_ROUND_CREDIT_SPAN} beroende på nivå).`;
   return (
     <Button
       type="button"

@@ -136,9 +136,11 @@ vi.mock("@/lib/projects/project-env-vars", () => ({
 // ur `engine_version_error_logs`. Default = inga rader (ingen advisory) så
 // övriga tester är opåverkade; fail-closed-testet låter läsningen kasta.
 const getEngineVersionErrorLogs = vi.hoisted(() => vi.fn());
+const createEngineVersionErrorLogs = vi.hoisted(() => vi.fn(async () => []));
 vi.mock("@/lib/db/services/version-errors", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/db/services/version-errors")>()),
   getEngineVersionErrorLogs,
+  createEngineVersionErrorLogs,
 }));
 
 const { GET, POST } = await import("./route");
@@ -679,6 +681,75 @@ describe("POST /api/v0/deployments", () => {
     // Kärnan i P1: refund körs trots att updateDeploymentStatus rejectar.
     expect(refund).toHaveBeenCalledTimes(1);
     expect(setProjectVercelLink).not.toHaveBeenCalled();
+  });
+
+  // F-11 (bugglistan 2026-12-14), G10: debiteringen saknade nyckel och en
+  // återbetalning som kastade loggades bara och försvann.
+  describe("deploy credit refund (F-11)", () => {
+    const deployRequest = () => new Request("http://localhost/api/v0/deployments", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ chatId: "chat_1", versionId: "ver_1" }),
+    });
+
+    it("keys the charge on the deployment row", async () => {
+      const commit = vi.fn(async () => undefined);
+      prepareCredits.mockImplementation(async () => ({ ok: true, commit, refund: vi.fn(async () => undefined) }));
+      createDeploymentRecord.mockResolvedValue("dep_keyed");
+      createVercelDeployment.mockRejectedValue(new Error("Vercel exploded"));
+
+      await POST(deployRequest());
+      expect(commit).toHaveBeenCalledExactlyOnceWith({
+        rejectIfNegative: true,
+        idempotencyKey: "deploy:dep_keyed",
+      });
+    });
+
+    it("retries a refund that failed once, without an alarm", async () => {
+      const alarm = vi.spyOn(console, "error").mockImplementation(() => {});
+      const refund = vi.fn<() => Promise<void>>()
+        .mockRejectedValueOnce(new Error("db blip"))
+        .mockResolvedValueOnce(undefined);
+      prepareCredits.mockImplementation(async () => ({ ok: true, commit: vi.fn(async () => undefined), refund }));
+      createDeploymentRecord.mockResolvedValue("dep_retry");
+      createVercelDeployment.mockRejectedValue(new Error("Vercel exploded"));
+
+      await POST(deployRequest());
+      expect(refund).toHaveBeenCalledTimes(2);
+      expect(alarm).not.toHaveBeenCalledWith("[credits] deploy_refund_failed", expect.anything(), expect.anything());
+      expect(createEngineVersionErrorLogs).not.toHaveBeenCalled();
+      alarm.mockRestore();
+    });
+
+    it("alarms and leaves a version log for manual correction when the refund keeps failing", async () => {
+      const alarm = vi.spyOn(console, "error").mockImplementation(() => {});
+      const refund = vi.fn(async () => { throw new Error("db down"); });
+      prepareCredits.mockImplementation(async () => ({
+        ok: true, commit: vi.fn(async () => undefined), refund, cost: 30, user: { id: "user_1" },
+      }));
+      createDeploymentRecord.mockResolvedValue("dep_stuck");
+      createVercelDeployment.mockRejectedValue(new Error("Vercel exploded"));
+
+      const res = await POST(deployRequest());
+      expect(res.status).toBeGreaterThanOrEqual(500);
+      expect(refund).toHaveBeenCalledTimes(2);
+      expect(alarm).toHaveBeenCalledWith(
+        "[credits] deploy_refund_failed",
+        { deploymentId: "dep_stuck", chatId: "chat_1", credits: 30, idempotencyKey: "deploy:dep_stuck" },
+        expect.any(Error),
+      );
+      expect(createEngineVersionErrorLogs).toHaveBeenCalledExactlyOnceWith(
+        [expect.objectContaining({
+          chatId: "chat_1",
+          versionId: "ver_1",
+          level: "error",
+          category: "deploy:credit-refund-failed",
+          meta: { deploymentId: "dep_stuck", userId: "user_1", credits: 30, idempotencyKey: "deploy:dep_stuck" },
+        })],
+        { lockTimeoutMs: 2_000 },
+      );
+      alarm.mockRestore();
+    });
   });
 
   // A#2 (tenant/security): the version + its engine chat are resolved through the

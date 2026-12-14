@@ -23,12 +23,12 @@ import {
   Clock,
   Download,
   ExternalLink,
+  FileArchive,
   GitBranch,
   Loader2,
   MessageSquare,
   Pin,
   RotateCcw,
-  UploadCloud,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
@@ -86,7 +86,7 @@ export function VersionHistory({
     selectedPreviewStatus,
     formatVersionTime,
     handleDownload,
-    handleExportToBlob,
+    handleDownloadShareableZip,
     handleOpenGitHubExport,
     handleDisconnectGitHub,
     handleTogglePin,
@@ -651,16 +651,16 @@ export function VersionHistory({
                     <Button
                       variant="ghost"
                       size="icon-sm"
-                      onClick={(e) => handleExportToBlob(e, version)}
+                      onClick={(e) => handleDownloadShareableZip(e, version)}
                       disabled={isExporting}
-                      title="Exportera bilder till bildlagring"
-                      aria-label="Exportera bilder till bildlagring"
+                      title="Ladda ner ZIP utan hemligheter (för att dela)"
+                      aria-label="Ladda ner ZIP utan hemligheter (för att dela)"
                       className="h-7 w-7"
                     >
                       {isExporting ? (
                         <Loader2 className="h-3 w-3 animate-spin" />
                       ) : (
-                        <UploadCloud className="h-3 w-3" />
+                        <FileArchive className="h-3 w-3" />
                       )}
                     </Button>
                     <Button

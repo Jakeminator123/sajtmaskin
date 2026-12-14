@@ -396,6 +396,43 @@ export function stripeProductionKeyIssues(env: {
   return issues;
 }
 
+const NON_PRODUCTION_VERCEL_ENVS = new Set(["preview", "development"]);
+
+/**
+ * F-05: live Stripe keys on Vercel preview or development would take real
+ * payments and register real domains (`resolveServerBillingMode`) from a
+ * branch deploy, against a database shared with dev. Returns the env keys
+ * that must be refused. Keyed to `VERCEL_ENV`, so CI or a local run without
+ * it, and any run without Stripe keys, is untouched. A `.env.local` pulled
+ * from Vercel carries `VERCEL_ENV=development` and is covered on purpose.
+ */
+export function stripeLiveKeysOutsideProduction(env: {
+  VERCEL_ENV?: string;
+  STRIPE_SECRET_KEY?: string;
+  NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY?: string;
+}): Array<"STRIPE_SECRET_KEY" | "NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY"> {
+  if (!NON_PRODUCTION_VERCEL_ENVS.has(env.VERCEL_ENV ?? "")) return [];
+  const refused: Array<"STRIPE_SECRET_KEY" | "NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY"> = [];
+  if (env.STRIPE_SECRET_KEY?.trim().startsWith("sk_live_")) refused.push("STRIPE_SECRET_KEY");
+  if (env.NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY?.trim().startsWith("pk_live_")) {
+    refused.push("NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY");
+  }
+  return refused;
+}
+
+/**
+ * F-25: TEST_USER_EMAIL/TEST_USER_PASSWORD are `local_only` in
+ * config/env-policy.json. The address is an admin with free builds and an
+ * env-managed login, so on Vercel preview and production it is dropped
+ * instead of granting that. Vercel "development" is what a pulled
+ * `.env.local` carries, so local runs keep it. The proxy mirrors this in
+ * `isAdminEmailEdge`, which reads process.env directly.
+ */
+export function isLocalOnlyTestUserIgnored(env: { VERCEL_ENV?: string }): boolean {
+  const vercelEnv = env.VERCEL_ENV?.trim().toLowerCase();
+  return vercelEnv === "preview" || vercelEnv === "production";
+}
+
 // ---------------------------------------------------------------------------
 // Lazy-validated singleton
 // ---------------------------------------------------------------------------
@@ -434,6 +471,28 @@ export function getServerEnv(): ServerEnv {
       console.error(`  ${issue}`);
     }
     throw new Error("Invalid server environment variables");
+  }
+
+  // The live key is dropped instead of failing the whole deploy: config.ts
+  // reads this at import, so a throw would take every route on preview down
+  // for a payments setting. Without the key, checkout reports "not
+  // configured" and nothing is charged.
+  for (const key of stripeLiveKeysOutsideProduction(result.data)) {
+    console.error(
+      `[env] ${key} is a live Stripe key on VERCEL_ENV=${result.data.VERCEL_ENV}; ignored. Use a test key outside production.`,
+    );
+    result.data[key] = undefined;
+  }
+
+  if (
+    isLocalOnlyTestUserIgnored(result.data) &&
+    (result.data.TEST_USER_EMAIL || result.data.TEST_USER_PASSWORD)
+  ) {
+    console.warn(
+      `[env] TEST_USER_EMAIL/TEST_USER_PASSWORD are local-only; ignored on VERCEL_ENV=${result.data.VERCEL_ENV}.`,
+    );
+    result.data.TEST_USER_EMAIL = undefined;
+    result.data.TEST_USER_PASSWORD = undefined;
   }
 
   _cached = result.data;

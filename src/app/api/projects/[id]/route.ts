@@ -6,11 +6,9 @@ import {
   renameProjectIfNameIs,
   updateProject,
 } from "@/lib/db/services/projects";
-import type { Project, ProjectData } from "@/lib/db/services/shared";
-import { getCache, setCache, deleteCache } from "@/lib/data/redis";
 import { getCurrentUser } from "@/lib/auth/auth";
 import { getSessionIdFromRequest } from "@/lib/auth/session";
-import { projectListOwnerSegment, projectListOwnerSegments } from "@/lib/projects/project-list-cache";
+import { readProjectDataCache, writeProjectDataCache } from "@/lib/projects/project-cache";
 
 interface RouteParams {
   params: Promise<{ id: string }>;
@@ -43,35 +41,34 @@ export async function GET(request: NextRequest, { params }: RouteParams) {
     }
     const user = await getCurrentUser(request);
     const sessionId = getSessionIdFromRequest(request);
-    const ownerKey = projectListOwnerSegment(user?.id ?? null, sessionId);
 
-    const cacheKey = `project:${id}:${ownerKey}`;
-    const cached = await getCache<{ project: Project; data: ProjectData }>(cacheKey);
-    if (cached) {
-      console.info("[API/projects/:id] Redis cache hit for", id);
-      return NextResponse.json({
-        success: true,
-        project: cached.project,
-        data: cached.data,
-        cached: true,
-      });
-    }
-
-    const project = await getProjectByIdForOwner(id, {
-      userId: user?.id ?? null,
-      sessionId,
-    });
+    // Ägaren prövas mot databasen också vid träff: ett gästprojekt som tagits
+    // över eller raderats ska sluta svaras direkt, inte när posten går ut.
+    // Cacheläsningen (och dess version) måste ske före `getProjectData`.
+    const [cached, project] = await Promise.all([
+      readProjectDataCache(id),
+      getProjectByIdForOwner(id, {
+        userId: user?.id ?? null,
+        sessionId,
+      }),
+    ]);
 
     if (!project) {
       return NextResponse.json({ success: false, error: "Project not found" }, { status: 404 });
     }
 
-    const projectData = await getProjectData(id);
+    if (cached.hit) {
+      console.info("[API/projects/:id] Redis cache hit for", id);
+      return NextResponse.json({
+        success: true,
+        project,
+        data: cached.value,
+        cached: true,
+      });
+    }
 
-    await Promise.all([
-      setCache(cacheKey, { project, data: projectData }, 120),
-      ...(user?.id && sessionId ? [deleteCache(`project:${id}:session:${sessionId}`)] : []),
-    ]);
+    const projectData = await getProjectData(id);
+    await writeProjectDataCache(id, cached.stamp, projectData);
 
     return NextResponse.json({
       success: true,
@@ -127,7 +124,6 @@ export async function PUT(request: NextRequest, { params }: RouteParams) {
     }
     const user = await getCurrentUser(request);
     const sessionId = getSessionIdFromRequest(request);
-    const ownerKeys = projectListOwnerSegments(user?.id ?? null, sessionId);
 
     const ownerScope = { userId: user?.id ?? null, sessionId };
     const existing = await getProjectByIdForOwner(id, ownerScope);
@@ -135,25 +131,16 @@ export async function PUT(request: NextRequest, { params }: RouteParams) {
       return NextResponse.json({ success: false, error: "Project not found" }, { status: 404 });
     }
 
-    const invalidateCaches = () =>
-      Promise.all([
-        deleteCache(`project:${id}`),
-        ...ownerKeys.map((ownerKey) => deleteCache(`project:${id}:${ownerKey}`)),
-        deleteCache("projects:list"),
-        ...ownerKeys.map((ownerKey) => deleteCache(`projects:list:${ownerKey}`)),
-      ]);
-
+    // Cachen nollas i `renameProjectIfNameIs` och `updateProject` (project-cache.ts).
     if (typeof ifNameIs === "string") {
       const renamed = await renameProjectIfNameIs(id, ifNameIs, body.name as string, ownerScope);
       if (!renamed) {
         return NextResponse.json({ success: true, renamed: false, project: existing });
       }
-      await invalidateCaches();
       return NextResponse.json({ success: true, renamed: true, project: renamed });
     }
 
     const updated = await updateProject(id, body, ownerScope);
-    await invalidateCaches();
 
     return NextResponse.json({ success: true, project: updated });
   } catch (error: unknown) {
@@ -177,7 +164,6 @@ export async function DELETE(request: NextRequest, { params }: RouteParams) {
     }
     const user = await getCurrentUser(request);
     const sessionId = getSessionIdFromRequest(request);
-    const ownerKeys = projectListOwnerSegments(user?.id ?? null, sessionId);
 
     const ownerScope = { userId: user?.id ?? null, sessionId };
     const existing = await getProjectByIdForOwner(id, ownerScope);
@@ -185,19 +171,12 @@ export async function DELETE(request: NextRequest, { params }: RouteParams) {
       return NextResponse.json({ success: false, error: "Project not found" }, { status: 404 });
     }
 
+    // Nollar ägarens listor (`deleteProject` → project-cache.ts).
     const deleted = await deleteProject(id, ownerScope);
 
     if (!deleted) {
       return NextResponse.json({ success: false, error: "Project not found" }, { status: 404 });
     }
-
-    // Invalidate caches so deleted project disappears immediately
-    await Promise.all([
-      deleteCache(`project:${id}`),
-      ...ownerKeys.map((ownerKey) => deleteCache(`project:${id}:${ownerKey}`)),
-      deleteCache("projects:list"),
-      ...ownerKeys.map((ownerKey) => deleteCache(`projects:list:${ownerKey}`)),
-    ]);
 
     return NextResponse.json({ success: true });
   } catch (error: unknown) {

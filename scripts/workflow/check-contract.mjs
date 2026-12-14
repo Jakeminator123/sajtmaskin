@@ -76,8 +76,10 @@ export const POLICY_FLOORS = Object.freeze({
   // SM-201 och SM-215 (serverns kvitto för systemstartad autofix) och SM-214
   // (tak på tio för slut utan version som kunden kan upprepa), sedan SM-198
   // och SM-199 (reparationsvägarna, #2246), sedan SM-224 (vårt installfel ger
-  // `our_fault` i kedjan och /quality-gate, betalresterna).
-  retiredBugIdsSha256: "a73f7bc44a5c2ea24633b2cfd5194fb310af905ada1f4d86d4feae409db166c5",
+  // `our_fault` i kedjan och /quality-gate, betalresterna), sedan SM-149
+  // (flikens projektnamn) och SM-166 (inloggningar efter lösenordsbyte) i
+  // genomgången av svärmrapporten.
+  retiredBugIdsSha256: "293f351ced4af2d8c0d8955df6543e258b119763abb785a2bdbd1142f617e9f1",
   // Canonical required PR-head checks and the workflow that may publish them.
   // GitHubs live ruleset is mergeägare; denna karta hindrar namnspoofing.
   requiredCheckOwners: REQUIRED_CHECK_OWNERS,

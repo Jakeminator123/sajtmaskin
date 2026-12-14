@@ -252,13 +252,13 @@ function main(): void {
 
   if (anyFailed) {
     console.error(
-      `[provision-warm-cache] One or more scaffolds failed — blocking typecheck/lint will remain fail-open for those. See message above.`,
+      `[provision-warm-cache] One or more scaffolds failed — the pre-VM typecheck (and the optional eslint diagnostics) will remain fail-open for those. See message above.`,
     );
     process.exit(2);
   }
 
   console.log(
-    `[provision-warm-cache] Done. Set SAJTMASKIN_PRE_VM_TYPECHECK=1 and SAJTMASKIN_BLOCKING_ESLINT=1 in .env.local to activate blocking passes.`,
+    `[provision-warm-cache] Done. Set SAJTMASKIN_PRE_VM_TYPECHECK=1 in .env.local to activate the pre-VM typecheck. SAJTMASKIN_BLOCKING_ESLINT=1 only turns on local eslint diagnostics: it never blocks, never starts repair and never affects promotion (docs/ENV.md).`,
   );
 }
 

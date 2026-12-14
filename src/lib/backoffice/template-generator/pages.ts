@@ -121,6 +121,8 @@ export function generateDashboardPage(manifest: ContentManifest): string {
   const imageCount = manifest.content.filter((c) => c.type === "image").length;
   const productCount = manifest.products.length;
 
+  // Menyn får bara peka på sidor som generatorn faktiskt skapar (se assemble.ts).
+  // Produkter och inställningar har ingen genererad sida, så de visas inte som val.
   return `"use client";
 
 import { useEffect, useState } from "react";
@@ -130,8 +132,6 @@ import {
   Type,
   Image,
   Palette,
-  Package,
-  Settings,
   LogOut,
   ChevronRight,
   RefreshCw
@@ -149,7 +149,7 @@ const MENU_ITEMS = [
     href: "/backoffice/images",
     icon: Image,
     label: "Bilder",
-    description: "Byt ut bilder på sajten",
+    description: "Byt bildadress för bilderna på sajten",
     count: ${imageCount}
   },
   {
@@ -157,24 +157,6 @@ const MENU_ITEMS = [
     icon: Palette,
     label: "Färger",
     description: "Anpassa färgtema",
-    count: null
-  },
-  ${
-    productCount > 0
-      ? `{
-    href: "/backoffice/products",
-    icon: Package,
-    label: "Produkter",
-    description: "Hantera produkter och priser",
-    count: ${productCount}
-  },`
-      : ""
-  }
-  {
-    href: "/backoffice/settings",
-    icon: Settings,
-    label: "Inställningar",
-    description: "Byt lösenord och mer",
     count: null
   },
 ];
@@ -499,6 +481,10 @@ export default function ContentPage() {
 
 /**
  * Generate the images editing page
+ *
+ * Bilder byts genom att ange en ny bildadress som sparas via den genererade
+ * innehållsrutten (PUT /api/backoffice/content). Generatorn skapar ingen
+ * uppladdningsrutt, så sidan får inte skicka filer till en rutt som saknas.
  */
 export function generateImagesPage(): string {
   return `"use client";
@@ -506,7 +492,7 @@ export function generateImagesPage(): string {
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
-import { ArrowLeft, Upload, Loader2, Check, Image as ImageIcon } from "lucide-react";
+import { ArrowLeft, Save, Loader2, Check, Image as ImageIcon } from "lucide-react";
 
 interface ImageItem {
   id: string;
@@ -514,11 +500,25 @@ interface ImageItem {
   context: string;
 }
 
+function isAllowedImageUrl(value: string): boolean {
+  const trimmed = value.trim();
+  if (trimmed.startsWith("/") && !trimmed.startsWith("//")) return true;
+  try {
+    const url = new URL(trimmed);
+    return url.protocol === "https:" || url.protocol === "http:";
+  } catch {
+    return false;
+  }
+}
+
 export default function ImagesPage() {
   const router = useRouter();
   const [images, setImages] = useState<ImageItem[]>([]);
+  const [drafts, setDrafts] = useState<Record<string, string>>({});
   const [isLoading, setIsLoading] = useState(true);
-  const [uploadingId, setUploadingId] = useState<string | null>(null);
+  const [savingId, setSavingId] = useState<string | null>(null);
+  const [savedId, setSavedId] = useState<string | null>(null);
+  const [errors, setErrors] = useState<Record<string, string>>({});
 
   useEffect(() => {
     fetch("/api/backoffice/auth")
@@ -540,31 +540,42 @@ export default function ImagesPage() {
       .finally(() => setIsLoading(false));
   }, [router]);
 
-  const handleUpload = async (id: string, file: File) => {
-    setUploadingId(id);
+  const handleSave = async (id: string) => {
+    const nextUrl = (drafts[id] ?? "").trim();
+    if (!isAllowedImageUrl(nextUrl)) {
+      setErrors((prev) => ({
+        ...prev,
+        [id]: "Ange en bildadress som börjar med https:// eller /.",
+      }));
+      return;
+    }
 
-    const formData = new FormData();
-    formData.append("file", file);
-    formData.append("contentId", id);
+    setSavingId(id);
+    setErrors((prev) => ({ ...prev, [id]: "" }));
 
     try {
-      const res = await fetch("/api/backoffice/upload", {
-        method: "POST",
-        body: formData,
+      const res = await fetch("/api/backoffice/content", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ updates: { [id]: nextUrl } }),
       });
-
-      const data = await res.json();
-      if (data.success) {
-        setImages((prev) =>
-          prev.map((img) =>
-            img.id === id ? { ...img, value: data.url } : img
-          )
-        );
+      if (!res.ok) {
+        throw new Error("Save failed with status " + res.status);
       }
+      setImages((prev) =>
+        prev.map((img) => (img.id === id ? { ...img, value: nextUrl } : img))
+      );
+      setDrafts((prev) => ({ ...prev, [id]: "" }));
+      setSavedId(id);
+      setTimeout(() => setSavedId(null), 2000);
     } catch (error) {
-      console.error("Upload failed:", error);
+      console.error("Image save failed:", error);
+      setErrors((prev) => ({
+        ...prev,
+        [id]: "Bilden sparades inte. Försök igen.",
+      }));
     } finally {
-      setUploadingId(null);
+      setSavingId(null);
     }
   };
 
@@ -620,27 +631,43 @@ export default function ImagesPage() {
                       <ImageIcon className="h-12 w-12" />
                     </div>
                   )}
-                  {uploadingId === image.id && (
+                  {savingId === image.id && (
                     <div className="absolute inset-0 bg-black/50 flex items-center justify-center">
                       <Loader2 className="h-8 w-8 text-white animate-spin" />
                     </div>
                   )}
                 </div>
-                <div className="p-4">
-                  <p className="text-sm text-gray-400 mb-3">{image.context}</p>
-                  <label className="flex items-center justify-center gap-2 px-4 py-2 bg-gray-800 hover:bg-gray-700 text-white rounded-lg cursor-pointer transition-colors">
-                    <Upload className="h-4 w-4" />
-                    Byt bild
+                <div className="p-4 space-y-3">
+                  <p className="text-sm text-gray-400">{image.context}</p>
+                  <label className="block text-sm text-gray-300">
+                    Ny bildadress
                     <input
-                      type="file"
-                      accept="image/*"
-                      className="hidden"
-                      onChange={(e) => {
-                        const file = e.target.files?.[0];
-                        if (file) handleUpload(image.id, file);
-                      }}
+                      type="url"
+                      inputMode="url"
+                      placeholder="https://… eller /bilder/ny.jpg"
+                      value={drafts[image.id] ?? ""}
+                      onChange={(e) =>
+                        setDrafts((prev) => ({ ...prev, [image.id]: e.target.value }))
+                      }
+                      className="mt-1 w-full px-3 py-2 bg-gray-800 border border-gray-700 rounded-lg text-white placeholder-gray-500 focus:outline-none focus:border-brand-teal"
                     />
                   </label>
+                  {errors[image.id] ? (
+                    <p className="text-sm text-red-400">{errors[image.id]}</p>
+                  ) : null}
+                  <button
+                    type="button"
+                    onClick={() => handleSave(image.id)}
+                    disabled={savingId === image.id || !(drafts[image.id] ?? "").trim()}
+                    className="w-full flex items-center justify-center gap-2 px-4 py-2 bg-gray-800 hover:bg-gray-700 disabled:opacity-50 text-white rounded-lg transition-colors"
+                  >
+                    {savedId === image.id ? (
+                      <Check className="h-4 w-4" />
+                    ) : (
+                      <Save className="h-4 w-4" />
+                    )}
+                    {savedId === image.id ? "Sparad" : "Spara bild"}
+                  </button>
                 </div>
               </div>
             ))}

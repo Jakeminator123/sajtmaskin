@@ -22,7 +22,12 @@ type ProjectRenamer = {
  * after the prompt. The server renames only while the row still has the
  * placeholder (compare-and-set), so a stale name in this tab can never
  * overwrite a name set elsewhere. `knownName` only saves the round trip when
- * the builder already shows a real name. Returns the new name, or null.
+ * the builder already shows a real name. Returns the name the builder should
+ * show, or null.
+ *
+ * När servern vägrar har projektet redan ett riktigt namn (en annan flik
+ * byggde, eller kunden döpte om i portalen). Servern skickar då projektet som
+ * det är, och det namnet ska visas i stället för platshållaren fliken har kvar.
  */
 export async function nameDefaultProjectFromPrompt({
   projectId,
@@ -39,8 +44,11 @@ export async function nameDefaultProjectFromPrompt({
   if (!name) return null;
   if (knownName !== null && !isDefaultProjectName(knownName)) return null;
   const result = await client.renameProjectIfNameIs(projectId, DEFAULT_PROJECT_NAME, name);
-  if (!result.renamed) return null;
-  return result.project?.name?.trim() || name;
+  const serverName = result.project?.name?.trim() || null;
+  if (!result.renamed) {
+    return serverName && !isDefaultProjectName(serverName) ? serverName : null;
+  }
+  return serverName || name;
 }
 
 /**

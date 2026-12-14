@@ -40,7 +40,7 @@ vi.mock("@/lib/rate-limit", () => ({
 const getCurrentUser = vi.hoisted(() => vi.fn(async () => null as { id: string; diamonds?: number } | null));
 const createAuditProjectHandoff = vi.hoisted(() => vi.fn(async () => ({ projectId: "project_1", promptId: "prompt_1", consumed: false })));
 const createGuidedProjectHandoff = vi.hoisted(() => vi.fn(async () => ({ projectId: "project_2", promptId: "guided_2", consumed: true, chatId: "chat_2" })));
-const deleteCache = vi.hoisted(() => vi.fn(async () => undefined));
+const invalidateProjectListCache = vi.hoisted(() => vi.fn(async (_userId: string | null, _sessionId: string | null) => undefined));
 vi.mock("@/lib/db/services/audit-build-handoff", () => ({ createAuditProjectHandoff, createGuidedProjectHandoff,
   AuditBuildHandoffError: class extends Error { constructor(message: string, readonly status: number, readonly code?: "AUDIT_HANDOFF_PROJECT_MISSING") { super(message); } },
 }));
@@ -53,7 +53,8 @@ vi.mock("@/lib/db/services/projects", () => ({ createPromptHandoff, getProjectBy
 vi.mock("@/lib/db/services/kostnadsfri-campaign", () => ({
   bindVerifiedKostnadsfriCampaign,
 }));
-vi.mock("@/lib/data/redis", () => ({ cachePromptHandoff: vi.fn(async () => undefined), deleteCache }));
+vi.mock("@/lib/data/redis", () => ({ cachePromptHandoff: vi.fn(async () => undefined) }));
+vi.mock("@/lib/projects/project-list-cache", () => ({ invalidateProjectListCache }));
 vi.mock("@/lib/db/services/analytics", () => ({ recordPageView }));
 // `after()` needs a request scope in Next; run the callback inline in tests.
 vi.mock("next/server", async (importOriginal) => {
@@ -152,9 +153,10 @@ describe("POST /api/prompts — kostnadsfri funnel", () => {
   });
   it("returns the atomic ACK even when project-list cache invalidation fails", async () => {
     getCurrentUser.mockResolvedValue({ id: "user_1", diamonds: 0 });
-    deleteCache.mockRejectedValueOnce(new Error("cache down"));
+    invalidateProjectListCache.mockRejectedValueOnce(new Error("cache down"));
     const response = await POST(promptRequest(auditBody));
     expect(response.status).toBe(200);
+    expect(invalidateProjectListCache).toHaveBeenCalledWith("user_1", "sess_1");
     expect(await response.json()).toMatchObject({ success: true, projectId: "project_1", promptId: "prompt_1" });
     expect(createAuditProjectHandoff).toHaveBeenCalledWith({ attemptId: auditBody.auditBuildAttemptId, userId: "user_1", isPaidUser: false, payload: auditBody.payload });
     expect(createPromptHandoff).not.toHaveBeenCalled();

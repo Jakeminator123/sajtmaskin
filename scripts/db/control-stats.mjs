@@ -17,6 +17,7 @@ import { config } from "dotenv";
 import pg from "pg";
 import { normalizeEnvUrl, inspectDbTarget, summarizeTarget } from "./db-target-guard.mjs";
 import { mergeEnvFileOverProcess } from "./env-merge.mjs";
+import { connectionStringForPg, resolveSslConfig } from "./db-ssl.mjs";
 import {
   LATEST_PRODUCT_POSTCHECK_JOIN,
   rollupReportedQualityGate,
@@ -52,17 +53,13 @@ if (!cs) {
 }
 
 const inspection = inspectDbTarget(effectiveEnv);
-const url = new URL(cs);
-url.searchParams.delete("sslmode");
-url.searchParams.delete("supa");
 
-function resolveSsl() {
-  const raw = effectiveEnv.DB_SSL_REJECT_UNAUTHORIZED?.trim().toLowerCase();
-  if (raw === "false" || allowInsecureSsl) return { rejectUnauthorized: false };
-  return { rejectUnauthorized: true };
-}
-
-const client = new pg.Client({ connectionString: url.toString(), ssl: resolveSsl() });
+// db-ssl.mjs äger tolkningen: `sslmode=disable` betyder ingen TLS (lokal
+// Postgres), annars verifierat TLS om det inte uttryckligen slås av.
+const client = new pg.Client({
+  connectionString: connectionStringForPg(cs),
+  ssl: resolveSslConfig(cs, { allowInsecureSsl, env: effectiveEnv }),
+});
 
 /** Best-effort: en query som failar (saknad tabell/kolumn) ger { error } i stallet for abort. */
 async function safe(label, sql, params = []) {

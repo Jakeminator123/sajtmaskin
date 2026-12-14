@@ -31,6 +31,7 @@ import { config } from "dotenv";
 import { mkdir, appendFile } from "fs/promises";
 import { dirname, join } from "path";
 import { normalizeEnvUrl, warnIfProdLikeReadTarget } from "./db-target-guard.mjs";
+import { connectionStringForPg, resolveSslConfig } from "./db-ssl.mjs";
 import { findMissingIndexes, parseIndexDefinition } from "./db-health-indexes.mjs";
 
 config({ path: ".env.local" });
@@ -438,15 +439,11 @@ if (!connectionString) {
 
 const inspection = warnIfProdLikeReadTarget({ commandName: "db:health" });
 
-const url = new URL(connectionString);
-url.searchParams.delete("sslmode");
-url.searchParams.delete("supa");
-
+// db-ssl.mjs äger tolkningen: `sslmode=disable` betyder ingen TLS (lokal
+// Postgres), annars verifierat TLS om det inte uttryckligen slås av.
 const pool = new Pool({
-  connectionString: url.toString(),
-  ssl: {
-    rejectUnauthorized: process.env.DB_SSL_REJECT_UNAUTHORIZED?.trim().toLowerCase() !== "false",
-  },
+  connectionString: connectionStringForPg(connectionString),
+  ssl: resolveSslConfig(connectionString),
   max: 2,
   connectionTimeoutMillis: 10_000,
 });

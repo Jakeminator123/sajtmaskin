@@ -71,9 +71,10 @@ swap_size_mb = 512
   # project's install/verify/next dev (the baseline documented in
   # docs/runbooks/preview-host-shared-baseline.md). "machine" = one Fly Machine
   # per chat from PREVIEW_GUEST_IMAGE in PREVIEW_GUEST_FLY_APP, fail-closed when
-  # PREVIEW_GUEST_FLY_API_TOKEN/app/image are missing. Flip only after the pilot
-  # acceptance in README.md and guest/README.md; the token goes in
-  # `fly secrets set --stage` in the SAME deploy as this flip, never before.
+  # PREVIEW_GUEST_FLY_API_TOKEN/app/image are missing. The host runs "machine",
+  # set as a Fly secret since 2026-10-22 (see [[vm]] above), so the lines below
+  # stay commented out and only document the keys. Going back to "shared" needs
+  # the larger VM size noted at [[vm]] first.
   # PREVIEW_HOST_ISOLATION = "machine"
   # PREVIEW_GUEST_FLY_APP = "sajtmaskin-preview-guests"
   # PREVIEW_GUEST_IMAGE = "registry.fly.io/sajtmaskin-preview-guests:g<fp12>-<sha9>"

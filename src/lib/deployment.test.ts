@@ -1,6 +1,9 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import type { SQL } from "drizzle-orm";
+import { PgDialect } from "drizzle-orm/pg-core";
 
 const selectLimit = vi.hoisted(() => vi.fn());
+const updateSet = vi.hoisted(() => vi.fn());
 const updateWhere = vi.hoisted(() => vi.fn());
 const updateReturning = vi.hoisted(() => vi.fn());
 const getEngineChatByIdForRequest = vi.hoisted(() => vi.fn());
@@ -37,7 +40,7 @@ vi.mock("@/lib/db/client", () => ({
       }),
     }),
     update: () => ({
-      set: () => ({
+      set: (values: unknown) => (updateSet(values), {
         // `where(...)` är awaitable (domän-helpers + non-error status-write)
         // OCH exponerar `.returning()` (error-transitionens villkorliga claim).
         where: (...args: unknown[]) =>
@@ -375,15 +378,64 @@ describe("updateDeploymentStatus (BB#deploy2: atomic error-transition claim)", (
     expect(updateWhere).toHaveBeenCalledTimes(1);
   });
 
-  it("never reports a transition for a non-error status (unconditional write)", async () => {
+  // F-10 (bugglistan 2026-12-14): the non-error write used to be unconditional,
+  // so `deployment.created` arriving after `deployment.succeeded` moved a live
+  // site back to «building».
+  it("writes a non-error status only over an open row and reports it", async () => {
+    updateReturning.mockResolvedValue([{ id: "dep_1" }]);
     const result = await updateDeploymentStatus("dep_1", "ready", {
       url: "https://site.vercel.app",
     });
 
-    expect(result.transitionedToError).toBe(false);
-    // Non-error path does not use the conditional RETURNING claim.
-    expect(updateReturning).not.toHaveBeenCalled();
+    expect(result).toEqual({ transitionedToError: false, statusApplied: true });
+    expect(updateReturning).toHaveBeenCalledTimes(1);
     expect(updateWhere).toHaveBeenCalledTimes(1);
+    const where = new PgDialect().sqlToQuery(updateWhere.mock.calls[0]![0] as SQL);
+    expect(where.sql).toContain('"deployments"."status" is null');
+    expect(where.sql).toContain('"deployments"."status" in (');
+    expect(where.params).toEqual(["dep_1", "pending", "building"]);
+    expect(where.sql).not.toContain("is distinct from");
+  });
+
+  it("keeps a finished row's status for a late event but still merges its metadata", async () => {
+    updateReturning.mockResolvedValue([]);
+    const result = await updateDeploymentStatus("dep_1", "building", {
+      inspectorUrl: "https://vercel.com/i/dep_1",
+    });
+
+    expect(result).toEqual({ transitionedToError: false, statusApplied: false });
+    expect(updateWhere).toHaveBeenCalledTimes(2);
+    const merged = updateSet.mock.calls[1]![0] as Record<string, unknown>;
+    expect(merged).toMatchObject({ inspectorUrl: "https://vercel.com/i/dep_1" });
+    expect(merged).not.toHaveProperty("status");
+  });
+
+  it("skips the metadata merge for a late event without metadata", async () => {
+    updateReturning.mockResolvedValue([]);
+    const result = await updateDeploymentStatus("dep_1", "ready");
+    expect(result.statusApplied).toBe(false);
+    expect(updateWhere).toHaveBeenCalledTimes(1);
+  });
+
+  it("lets a new Vercel deployment for the same row start over", async () => {
+    updateReturning.mockResolvedValue([{ id: "dep_1" }]);
+    const result = await updateDeploymentStatus("dep_1", "building", {
+      vercelDeploymentId: "dpl_new",
+    });
+
+    expect(result.statusApplied).toBe(true);
+    const where = new PgDialect().sqlToQuery(updateWhere.mock.calls[0]![0] as SQL);
+    expect(where.sql).toContain('"deployments"."vercel_deployment_id" is distinct from');
+    expect(where.params).toContain("dpl_new");
+  });
+
+  it("still lets an error replace a finished row (failed checks after a build)", async () => {
+    updateReturning.mockResolvedValue([{ id: "dep_1" }]);
+    const result = await updateDeploymentStatus("dep_1", "error");
+    expect(result).toEqual({ transitionedToError: true, statusApplied: true });
+    const where = new PgDialect().sqlToQuery(updateWhere.mock.calls[0]![0] as SQL);
+    expect(where.sql).toContain("is distinct from 'error'");
+    expect(where.sql).not.toContain(" in (");
   });
 });
 

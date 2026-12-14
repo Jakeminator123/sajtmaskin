@@ -195,7 +195,7 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
         const opened = await openQuickBuilder({ slug, userId: user.id, sessionId: session.sessionId, viewKey,
           editKey: command.editKey, sessionKey: cookie, correlation, userAgent, start });
         const secure = request.nextUrl.protocol === "https:";
-        await setAuthCookie(createToken(user.id, user.email), { secure });
+        await setAuthCookie(createToken(user.id, user.email, user.password_hash), { secure });
         const query = new URLSearchParams({ project: opened.marker.projectId, chatId: opened.marker.chatId });
         if (opened.quickStartId) query.set(QUICK_START_PARAM, opened.quickStartId);
         const response = reply({ url: "/builder?" + query.toString() });
