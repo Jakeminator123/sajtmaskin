@@ -122,6 +122,7 @@
     "ALINA_GLOBAL_DAILY_USD",
     "ALINA_LIBRARY_MCP_URL",
     "ALINA_LIBRARY_TOKEN",
+    "ALINA_PREPARATION_AUDIENCE",
     "ALINA_STUDIO_URL",
     "ALINA_USER_DAILY_USD",
     "ADMIN_CREDENTIALS",
@@ -969,6 +970,12 @@
       "classification": "optional_runtime",
       "recommendedVercelTargets": ["development", "preview"],
       "notes": "Server-only Bearer key for ALINA_LIBRARY_MCP_URL. Set the same key on the library bridge. Never sent to the browser or to the model."
+    },
+    {
+      "key": "ALINA_PREPARATION_AUDIENCE",
+      "classification": "optional_runtime",
+      "recommendedVercelTargets": ["preview"],
+      "notes": "Who may ask Alina in the customer's preparation before the first build (L5c PR N, owner decision 2026-12-14). Comma list: admin (default, administrators only) and accounts (every signed-in owner of the project). Administrators are always included; an unknown value is ignored, so a typo keeps it closed. Apart from ALINA_AVATAR_AUDIENCE: neither opens the other. It decides both the column the preparation's GET shows and /api/projects/[id]/preparation/alina (404 outside). Owner decision: accounts on Preview, unset (closed) in Production. Read in src/lib/builder/preparation/preparation-alina-audience.ts."
     },
     {
       "key": "OPENCLAW_GATEWAY_URL",

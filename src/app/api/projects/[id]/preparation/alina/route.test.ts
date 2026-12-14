@@ -12,7 +12,6 @@ const mocks = vi.hoisted(() => ({
   getProjectByIdForOwner: vi.fn(),
   readDraft: vi.fn(),
   readFacts: vi.fn(),
-  admits: vi.fn(),
   configured: vi.fn(),
   consume: vi.fn(),
   admitDay: vi.fn(),
@@ -39,8 +38,10 @@ vi.mock("@/lib/db/services/build-preparation", () => ({
   readPreparationDraft: mocks.readDraft,
   readPreparationFacts: mocks.readFacts,
 }));
-vi.mock("../_route/alina-access", () => ({
-  preparationAlinaAdmits: mocks.admits,
+// Who may ask runs for real on the environment (`ALINA_PREPARATION_AUDIENCE`);
+// whether the gateway and the library are set up is a stand-in.
+vi.mock("../_route/alina-access", async () => ({
+  ...(await vi.importActual<typeof import("../_route/alina-access")>("../_route/alina-access")),
   preparationAlinaConfigured: mocks.configured,
 }));
 vi.mock("@/lib/rate-limit", () => ({
@@ -159,7 +160,11 @@ beforeEach(() => {
     },
     lastSetAt: "2026-12-14T08:00:00.000Z",
   });
-  mocks.admits.mockReturnValue(true);
+  // The preparation's own audience is open for accounts; the avatar's says nothing here.
+  vi.stubEnv("ADMIN_EMAILS", "admin@sajtmaskin.test");
+  vi.stubEnv("SUPERADMIN_EMAIL", "");
+  vi.stubEnv("ALINA_AVATAR_AUDIENCE", "");
+  vi.stubEnv("ALINA_PREPARATION_AUDIENCE", "accounts");
   mocks.configured.mockReturnValue(true);
   mocks.consume.mockResolvedValue("allowed");
   mocks.admitDay.mockResolvedValue({ ok: true });
@@ -193,6 +198,7 @@ afterEach(() => {
   vi.restoreAllMocks();
   vi.clearAllMocks();
   vi.unstubAllGlobals();
+  vi.unstubAllEnvs();
 });
 
 describe("Alina i förberedelsen: behörighet", () => {
@@ -214,12 +220,34 @@ describe("Alina i förberedelsen: behörighet", () => {
     expect(mocks.run).not.toHaveBeenCalled();
   });
 
-  it("svarar 404 utanför Alinas publik (ingen ny flagga)", async () => {
-    mocks.admits.mockReturnValue(false);
-    expect((await POST(request(), context)).status).toBe(404);
-    expect(mocks.admits).toHaveBeenCalledWith({ id: USER, name: "Eva", email: "eva@example.se" });
+  it.each([
+    ["förvalet (bara admin)", ""],
+    ["ett okänt värde", "alla"],
+  ])("svarar 404 för ett vanligt konto med %s, också när avatarens publik är accounts", async (_label, value) => {
+    vi.stubEnv("ALINA_PREPARATION_AUDIENCE", value);
+    vi.stubEnv("ALINA_AVATAR_AUDIENCE", "accounts");
+    const response = await POST(request(), context);
+    expect(response.status).toBe(404);
+    expect(await response.json()).toEqual({ error: "Hittades inte.", code: "not_found" });
     expect(mocks.readDraft).not.toHaveBeenCalled();
+    expect(mocks.consume).not.toHaveBeenCalled();
     expect(mocks.run).not.toHaveBeenCalled();
+  });
+
+  it("släpper in en administratör utan inställningen", async () => {
+    vi.stubEnv("ALINA_PREPARATION_AUDIENCE", "");
+    mocks.getCurrentUser.mockResolvedValue({ id: USER, name: "Ada", email: "admin@sajtmaskin.test" });
+    const response = await POST(request(), context);
+    expect(response.status).toBe(200);
+    await lines(response);
+    expect(mocks.run).toHaveBeenCalledTimes(1);
+  });
+
+  it("släpper in ett vanligt konto med ALINA_PREPARATION_AUDIENCE=accounts, utan avatarens publik", async () => {
+    const response = await POST(request(), context);
+    expect(response.status).toBe(200);
+    await lines(response);
+    expect(mocks.run).toHaveBeenCalledTimes(1);
   });
 
   it("räknar minutgränsen per konto i openclaw:chat", async () => {

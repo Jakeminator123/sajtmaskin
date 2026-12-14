@@ -1,6 +1,6 @@
 // @vitest-environment node
 import { NextRequest } from "next/server";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 // The three routes over the real service and the in-memory `prompt_handoffs`
 // (`build-preparation.fake-db.ts`). The session, the project lookup and the
@@ -14,7 +14,6 @@ const mocks = vi.hoisted(() => ({
   getProjectByIdForOwner: vi.fn(),
   readBusinessFactsForProject: vi.fn(),
   resolveSketchSources: vi.fn(),
-  alinaAvailable: vi.fn(),
 }));
 vi.mock("@/lib/rate-limit", () => ({
   withRateLimit: (_req: Request, _bucket: string, handler: () => Promise<Response>) => handler(),
@@ -27,8 +26,10 @@ vi.mock("@/lib/projects/business-facts-loader", () => ({
 }));
 // The sketch's sources (L4 PR E): the reader is stubbed, no library call.
 vi.mock("@/lib/builder/preparation/sources.server", () => ({ resolveSketchSources: mocks.resolveSketchSources }));
-// L5c PR N: whether Alina's column shows (audience and configuration; no call to her).
-vi.mock("./_route/alina-access", () => ({ preparationAlinaAvailable: mocks.alinaAvailable }));
+// L5c PR N: whether Alina's column shows. The real audience check runs on the
+// environment; the gateway and the library count as set up (no call to her).
+vi.mock("@/lib/alina-library/library-client.server", () => ({ isLibraryConfigured: () => true }));
+vi.mock("@/lib/alina-library/library-gateway.server", () => ({ isLibraryGatewayConfigured: () => true }));
 
 import { buildSketch } from "@/lib/alina-library/sketch/test-helpers";
 import { DEFAULT_INIT_BUILD_CHOICES } from "@/lib/builder/init-build-choices";
@@ -69,10 +70,18 @@ beforeEach(() => {
   fake.reset();
   fake.projectOwners.set(PROJECT, USER);
   vi.clearAllMocks();
+  vi.unstubAllEnvs();
   mocks.getCurrentUser.mockResolvedValue({ id: USER });
   mocks.getProjectByIdForOwner.mockResolvedValue({ id: PROJECT, user_id: USER });
   mocks.readBusinessFactsForProject.mockResolvedValue(null);
-  mocks.alinaAvailable.mockReturnValue(false);
+  vi.stubEnv("ADMIN_EMAILS", "admin@sajtmaskin.test");
+  vi.stubEnv("SUPERADMIN_EMAIL", "");
+  vi.stubEnv("ALINA_AVATAR_AUDIENCE", "");
+  vi.stubEnv("ALINA_PREPARATION_AUDIENCE", "");
+});
+
+afterEach(() => {
+  vi.unstubAllEnvs();
 });
 
 // §5 prov 4.
@@ -126,11 +135,22 @@ describe("a reload", () => {
     expect(await response.json()).toEqual({ draft: null, facts: { business: null, lastSetAt: null }, alina: { available: false } });
   });
 
-  it("says whether this account can ask Alina, from the signed-in account (L5c PR N)", async () => {
+  it("says whether this account can ask Alina, from ALINA_PREPARATION_AUDIENCE and not the avatar's audience", async () => {
     mocks.getCurrentUser.mockResolvedValue({ id: USER, name: "Eva", email: "eva@example.se" });
-    mocks.alinaAvailable.mockReturnValue(true);
+    // The avatar's audience opens nothing here (owner decision 2026-12-14).
+    vi.stubEnv("ALINA_AVATAR_AUDIENCE", "accounts");
+    expect((await (await call("GET")).json()).alina).toEqual({ available: false });
+    // An unknown value keeps it closed.
+    vi.stubEnv("ALINA_PREPARATION_AUDIENCE", "alla");
+    expect((await (await call("GET")).json()).alina).toEqual({ available: false });
+
+    vi.stubEnv("ALINA_PREPARATION_AUDIENCE", "accounts");
     expect((await (await call("GET")).json()).alina).toEqual({ available: true });
-    expect(mocks.alinaAvailable).toHaveBeenCalledWith({ id: USER, name: "Eva", email: "eva@example.se" });
+  });
+
+  it("shows Alina to an administrator whatever the setting", async () => {
+    mocks.getCurrentUser.mockResolvedValue({ id: USER, name: "Ada", email: "admin@sajtmaskin.test" });
+    expect((await (await call("GET")).json()).alina).toEqual({ available: true });
   });
 });
 
