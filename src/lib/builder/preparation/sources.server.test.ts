@@ -5,18 +5,18 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 // `library-facts.server.test.ts`), katalogens uppslag och registrets läsning
 // är stubbade; `readComponentSeedSource` körs på riktigt ovanpå dem. Inga
 // nätanrop mot Studio eller registren, inga modellanrop.
-const mocks = vi.hoisted(() => ({ call: vi.fn(), known: vi.fn(), registry: vi.fn() }));
+const mocks = vi.hoisted(() => ({ call: vi.fn(), known: vi.fn(), registry: vi.fn(), indexRead: vi.fn() }));
 vi.mock("@/lib/env", () => ({ getServerEnv: () => ({}) }));
 vi.mock("@/lib/alina-library/library-client.server", async (original) => ({
   ...(await original<typeof import("@/lib/alina-library/library-client.server")>()),
   callLibraryTool: mocks.call,
 }));
 vi.mock("@/lib/openclaw/component-proposal-catalog.server", () => ({
-  createComponentCatalog: () => ({ read: mocks.known, search: async () => [] }),
+  createComponentCatalog: () => ({ read: mocks.known, search: async () => [], indexRead: mocks.indexRead }),
 }));
 vi.mock("@/lib/shadcn/community-registry-fetch", async (original) => ({
   ...(await original<typeof import("@/lib/shadcn/community-registry-fetch")>()),
-  readRegistryItemSource: mocks.registry,
+  readRegistryItemSourceWithStatus: mocks.registry,
 }));
 
 import type { LibraryItemFacts } from "@/lib/alina-library/contract";
@@ -47,8 +47,10 @@ type StudioItem = {
   registryDependencies?: string[];
   missing?: boolean;
   down?: boolean;
-  /** One library call that fails: a tool error, as an overloaded Studio gives it. */
+  /** One library call that Studio answers with its own no (a tool error, `isError`). */
   failTool?: "assess_compatibility" | "resolve_dependencies";
+  /** One library call that never answers (timed out). */
+  downTool?: "assess_compatibility" | "resolve_dependencies";
 };
 
 /** Library answers per item name, as Studio 4.1 gives them (`library-facts.server.ts` header). */
@@ -56,10 +58,16 @@ let studio: Record<string, StudioItem> = {};
 /**
  * Catalogue blocks per name. `unknown`: the catalogue does not have it;
  * `down`: the registry gave no answer; `throws`: the catalogue lookup threw;
- * `empty`: the registry answered with an item without code.
+ * `empty`: the registry answered with an item without code; `gone`: the registry answered 404.
  */
-type CatalogueItem = { title: string; files: { path: string; content: string }[]; state?: "unknown" | "down" | "throws" | "empty" };
+type CatalogueItem = {
+  title: string;
+  files: { path: string; content: string }[];
+  state?: "unknown" | "down" | "throws" | "empty" | "gone";
+};
 let catalogue: Record<string, CatalogueItem> = {};
+/** Namespaces whose published index the catalogue could not read (it then has only its local fallback). */
+let unreadIndexes = new Set<string>();
 
 function libraryAnswers() {
   mocks.call.mockImplementation(async (tool: string, args: Record<string, unknown>) => {
@@ -67,7 +75,12 @@ function libraryAnswers() {
     const entry = studio[ref.name];
     if (!entry || entry.down) throw new LibraryClientError("timeout", "Library call timed out");
     if (entry.missing) return toolError(`HTTP 404 från ${ref.registry}`);
-    if (entry.failTool === tool) return toolError("Internt fel i biblioteket, försök igen.");
+    if (entry.downTool === tool) throw new LibraryClientError("timeout", "Library call timed out");
+    if (entry.failTool === tool) {
+      return tool === "assess_compatibility"
+        ? ok({ items: [], failures: [{ item: `${ref.registry}/${ref.name}`, error: "Posten kan inte bedömas." }], complete: false })
+        : toolError("Beroendet @acme/x finns inte.");
+    }
     const id = `${ref.registry}/${ref.name}`;
     const item = { id, registry: ref.registry, name: ref.name, type: "registry:block", dependencies: ["motion"],
       registryDependencies: entry.registryDependencies ?? [], files: entry.files, license: entry.license };
@@ -85,11 +98,13 @@ function libraryAnswers() {
     if (entry?.state === "throws") throw new Error("catalogue index unreachable");
     return entry && entry.state !== "unknown" ? { id: itemId, title: entry.title } : null;
   });
+  mocks.indexRead.mockImplementation(async (namespace: string) => !unreadIndexes.has(namespace));
   mocks.registry.mockImplementation(async (_namespace: string, name: string) => {
     const entry = catalogue[name];
-    if (!entry || entry.state === "down") return null;
-    return { name, dependencies: ["lucide-react"], registryDependencies: ["button"],
-      files: (entry.state === "empty" ? [{ path: "x.tsx", content: " " }] : entry.files).map((file) => ({ ...file, type: "registry:block" })) };
+    if (!entry || entry.state === "down") return { status: "unreadable" };
+    if (entry.state === "gone") return { status: "not-found" };
+    return { status: "ok", item: { name, dependencies: ["lucide-react"], registryDependencies: ["button"],
+      files: (entry.state === "empty" ? [{ path: "x.tsx", content: " " }] : entry.files).map((file) => ({ ...file, type: "registry:block" })) } };
   });
 }
 
@@ -126,6 +141,8 @@ beforeEach(() => {
   mocks.call.mockReset();
   mocks.known.mockReset();
   mocks.registry.mockReset();
+  mocks.indexRead.mockReset();
+  unreadIndexes = new Set();
   studio = {
     marquee: { license: { spdx: "MIT", status: "allowed" }, files: [{ path: "components/marquee.tsx", content: code("Marquee") }] },
     "team-1": { license: { spdx: "GPL-3.0" }, files: [{ path: "components/team.tsx", content: code("Team") }] },
@@ -250,6 +267,8 @@ describe("freezing at confirmation", () => {
   it.each([
     ["unknown", "Blocket finns inte i Sajtmaskins katalog."],
     ["empty", "Blocket har ingen källkod i registret."],
+    // Rest 3 on #2256: a known block the registry answers 404 for is a lasting answer, not an eternal 503.
+    ["gone", "Registret har inte blocket längre."],
   ] as const)("freezes a catalogue block that is %s as none with its reason", async (state, reason) => {
     catalogue["hero-1"]!.state = state;
     expect((await resolved()).items[0]).toMatchObject({ item: "@tailark-oss/hero-1", use: "none", reason, chars: 0 });
@@ -272,11 +291,39 @@ describe("freezing at confirmation", () => {
     vi.unstubAllEnvs();
   });
 
-  // Review F3: a failed compatibility check or dependency resolution is never frozen as `unknown` or «no dependencies».
-  it.each(["assess_compatibility", "resolve_dependencies"] as const)("refuses when Studio's %s fails", async (tool) => {
-    studio.marquee!.failTool = tool;
+  // N1 on #2256: when the registry's index could not be read, the catalogue has only its local fallback.
+  it("refuses a block missing from a catalogue whose registry index could not be read, and freezes one the fallback has", async () => {
+    unreadIndexes = new Set(["@tailark-oss"]);
+    catalogue["hero-1"]!.state = "unknown";
+    expect(await resolveSketchSources(sketchWith(), signal, { env: "preview" }))
+      .toEqual({ ok: false, reason: "sources_unreadable", items: ["@tailark-oss/hero-1"] });
+    expect(mocks.indexRead).toHaveBeenCalledWith("@tailark-oss");
+    catalogue["hero-1"]!.state = undefined;
+    expect((await resolved()).items[0]).toMatchObject({ item: "@tailark-oss/hero-1", use: "reference" });
+  });
+
+  // Review F3: a compatibility check or dependency resolution that got no answer is never frozen as `unknown` or «no dependencies».
+  it.each(["assess_compatibility", "resolve_dependencies"] as const)("refuses when Studio's %s does not answer", async (tool) => {
+    studio.marquee!.downTool = tool;
     expect(await resolveSketchSources(sketchWith(), signal, { env: "preview" }))
       .toEqual({ ok: false, reason: "sources_unreadable", items: ["@magicui/marquee"] });
+  });
+
+  // N2 on #2256: Studio's own no is its answer, frozen with the reason; it never gives a 503 on every attempt.
+  it("freezes Studio's own no on the compatibility check as unknown with the reason", async () => {
+    studio.marquee!.failTool = "assess_compatibility";
+    expect((await resolved()).items[1]).toMatchObject({
+      item: "@magicui/marquee", compatibility: "unknown", use: "reference", complete: true,
+      warnings: ["Biblioteket bedömde inte kompatibiliteten: Posten kan inte bedömas."],
+    });
+  });
+
+  it("freezes Studio's own no on the dependency resolution as incomplete with the reason", async () => {
+    studio.marquee!.failTool = "resolve_dependencies";
+    const frozen = (await resolved()).items[1]!;
+    expect(frozen).toMatchObject({ item: "@magicui/marquee", complete: false, warnings: ["Beroendet @acme/x finns inte."] });
+    const read = await readSourceSeeds(await resolved(), signal, { env: "preview" });
+    expect((read as { seeds: string }).seeds).toContain("; registerberoendena kom inte med i sin helhet");
   });
 
   it("lists each item once even when several parts use it", () => {

@@ -11,8 +11,10 @@
  * gives the build its seeds.
  *
  * - **Our fault never costs the customer:** a read that fails (unreachable,
- *   timed out, a catalogue block that cannot be read) refuses the
- *   confirmation with the items named. Nothing is frozen, nothing is locked.
+ *   timed out, a catalogue block that cannot be read, a registry index that
+ *   could not be read) refuses the confirmation with the items named. Nothing
+ *   is frozen, nothing is locked. A lasting answer (the library's or the
+ *   registry's own no, a 404) is frozen with its reason instead.
  * - **Nothing is cut in a file:** the budget is spent in the sketch's page
  *   order; an item that does not fit becomes `structure`, and the capacity
  *   report tells the customer before they confirm (`capacity.ts`).
@@ -40,7 +42,7 @@ import { createComponentCatalog } from "@/lib/openclaw/component-proposal-catalo
 import { REGISTRY_CHOICES } from "@/lib/openclaw/registry-choice";
 import { componentNamespaceOf } from "@/lib/openclaw/registry-item-id";
 import type { RegistryReferenceSourceReader } from "@/lib/openclaw/registry-reference.server";
-import { hasRegistryKey, readRegistryItemSource } from "@/lib/shadcn/community-registry-fetch";
+import { hasRegistryKey, readRegistryItemSourceWithStatus } from "@/lib/shadcn/community-registry-fetch";
 import { currentRegistryEnvironment, getRegistryDescriptor } from "@/lib/shadcn/registry-descriptors";
 import type { ShadcnRegistryItem } from "@/lib/shadcn/registry-types";
 import { preparationDigest } from "./digest";
@@ -138,11 +140,13 @@ type CatalogueSeed = NonNullable<Awaited<ReturnType<typeof readComponentSeedSour
 
 /**
  * A catalogue block, with why it is missing when it is. `missing` is a lasting
- * answer (the block or its registry is not there for this site, or our
- * configuration lacks the registry's key): the part is frozen as `none` and
- * the customer acknowledges it, so it never locks the confirmation.
- * `unreadable` is a read that failed while the block should be there (a
- * thrown catalogue, a registry that did not answer): our failure, retry.
+ * answer (the block or its registry is not there for this site, the registry
+ * answers 404, or our configuration lacks the registry's key): the part is
+ * frozen as `none` and the customer acknowledges it, so it never locks the
+ * confirmation. `unreadable` is a read that failed while the block may be
+ * there (a thrown catalogue, a registry index or item that did not answer):
+ * our failure, retry. A block missing from a catalogue that only has its
+ * local fallback (the registry's index could not be read) is `unreadable`.
  */
 async function readCatalogueSeed(ref: LibraryItemRef, item: string, signal: AbortSignal, env: SourceEnvironment): Promise<
   { status: "ok"; seed: CatalogueSeed } | { status: "missing"; reason: string } | { status: "unreadable" }
@@ -159,16 +163,24 @@ async function readCatalogueSeed(ref: LibraryItemRef, item: string, signal: Abor
   }
   const catalog = createComponentCatalog();
   const known = await catalog.read(item);
-  if (!known) return { status: "missing", reason: "Blocket finns inte i Sajtmaskins katalog." };
+  if (!known) {
+    // Only the registry's own index can say a block is gone; the local fallback list cannot.
+    if (catalog.indexRead && !(await catalog.indexRead(ref.registry))) return { status: "unreadable" };
+    return { status: "missing", reason: "Blocket finns inte i Sajtmaskins katalog." };
+  }
   let answer: ShadcnRegistryItem | null = null;
-  // The registry's own read, observed: an item without code is a lasting answer, no answer is a failed read.
+  let notFound = false;
+  // The registry's own read, observed: a 404 or an item without code is a lasting answer, no answer is a failed read.
   const read: RegistryReferenceSourceReader = async (namespace, name, readSignal) => {
-    answer = await readRegistryItemSource(namespace, name, { signal: readSignal });
+    const result = await readRegistryItemSourceWithStatus(namespace, name, { signal: readSignal });
+    notFound = result.status === "not-found";
+    answer = result.status === "ok" ? result.item : null;
     return answer;
   };
   const seed = await readComponentSeedSource(item, { signal, catalog, read });
   if (seed) return { status: "ok", seed };
   if (signal.aborted) throw signal.reason;
+  if (notFound) return { status: "missing", reason: "Registret har inte blocket längre." };
   const files = (answer as ShadcnRegistryItem | null)?.files;
   if (files && !files.some((file) => typeof file.content === "string" && file.content.trim())) {
     return { status: "missing", reason: "Blocket har ingen källkod i registret." };
@@ -233,8 +245,15 @@ async function readItem(ref: LibraryItemRef, signal: AbortSignal, env: SourceEnv
   const { source, definitive, checks } = await readLibraryItemSourceWithStatus(ref, signal);
   if (!definitive) return { ok: false };
   if (!source.facts.exists) return { ok: true, read: absent(ref, item, "studio", source.facts) };
-  // A compatibility check or dependency resolution that failed is never frozen as `unknown` or as «no dependencies».
-  if (!checks.compatibility || !checks.dependencies) return { ok: false };
+  // A compatibility check or dependency resolution that got no answer is never frozen as `unknown` or as «no dependencies».
+  if (checks.compatibility === "unread" || checks.dependencies === "unread") return { ok: false };
+  // Studio's own no is its answer: frozen as `unknown` (the facts already say so) or `complete: false`, with the reason.
+  const warnings = [
+    ...(checks.compatibility === "refused"
+      ? [`Biblioteket bedömde inte kompatibiliteten: ${source.facts.compatibilityReasons[0] ?? "inget skäl angivet"}`]
+      : []),
+    ...source.warnings,
+  ];
   const files = source.files.flatMap((file) => (file.content.trim() ? [{ path: file.path, content: file.content }] : []));
   return {
     ok: true,
@@ -242,8 +261,9 @@ async function readItem(ref: LibraryItemRef, signal: AbortSignal, env: SourceEnv
       frozen: { item, ref, provider: "studio", type: source.facts.type, ...digestFiles(files, source.dependencyFiles),
         npm: source.npm, registryDependencies: source.facts.registryDependencies, license: source.facts.license,
         compatibility: source.facts.compatibility,
-        complete: dependenciesComplete(source.facts.registryDependencies, source.dependencyFiles),
-        warnings: source.warnings.slice(0, MAX_WARNINGS), chars: files.reduce((sum, file) => sum + file.content.length, 0) },
+        complete: checks.dependencies === "answered" &&
+          dependenciesComplete(source.facts.registryDependencies, source.dependencyFiles),
+        warnings: warnings.slice(0, MAX_WARNINGS), chars: files.reduce((sum, file) => sum + file.content.length, 0) },
       facts: source.facts, title: ref.name, files,
     },
   };

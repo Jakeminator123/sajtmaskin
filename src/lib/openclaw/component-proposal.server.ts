@@ -43,6 +43,13 @@ export interface ComponentCatalog {
    * `registries` begränsar till de registren (okända ger inga träffar).
    */
   search(query: string, options: { limit: number; registries?: readonly string[] }): Promise<ComponentCatalogItem[]>;
+  /**
+   * `false` när namnrymdens publicerade index inte gick att läsa (nere,
+   * timeout): katalogen har då bara sin lokala reservlista, och ett id som
+   * saknas där är inget svar. `true` för en namnrymd utan publicerat index.
+   * Valfri: en katalog utan metoden räknas som läst.
+   */
+  indexRead?(namespace: string): Promise<boolean>;
 }
 
 /** Engelska sökord per sektion, eftersom registrens metadata är engelsk. */
