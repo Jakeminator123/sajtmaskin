@@ -13,6 +13,7 @@
  *      delivery a no-op instead of a second registrar order.
  */
 
+import { DrizzleQueryError } from "drizzle-orm";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const state = {
@@ -550,7 +551,9 @@ describe("stripe webhook — credits payment checks", () => {
   beforeEach(() => {
     process.env.VERCEL_ENV = "production";
     calls.getUserById.mockImplementation(async () => ({ id: "usr_1", email: "a@b.c" }));
-    calls.getTransactionByStripeSession.mockImplementation(async () => null);
+    // `mockReset`, inte bara `clearAllMocks`: ett oförbrukat svar från ett
+    // tidigare test (mockImplementationOnce) får inte läcka in i nästa.
+    calls.getTransactionByStripeSession.mockReset().mockImplementation(async () => null);
   });
   afterEach(() => {
     if (previousVercelEnv === undefined) delete process.env.VERCEL_ENV;
@@ -629,13 +632,57 @@ describe("stripe webhook — credits payment checks", () => {
     expect(calls.createTransaction).not.toHaveBeenCalled();
   });
 
+  // Two deliveries of one event both pass the read above; the other one's row
+  // is there when this one's insert hits the unique session index.
+  function concurrentDeliveryCredited() {
+    calls.getTransactionByStripeSession
+      .mockImplementationOnce(async () => null)
+      .mockImplementationOnce(async () => ({ id: "tx_other_delivery" }) as never);
+  }
+  const uniqueViolation = () =>
+    Object.assign(
+      new Error('duplicate key value violates unique constraint "transactions_stripe_session_idx"'),
+      { code: "23505", constraint: "transactions_stripe_session_idx" },
+    );
+
   it("stays idempotent under a concurrent delivery (unique session index)", async () => {
+    concurrentDeliveryCredited();
     calls.createTransaction.mockImplementationOnce(async () => {
-      throw Object.assign(new Error("duplicate key value"), { code: "23505" });
+      throw uniqueViolation();
     });
     constructedEvent = creditSessionEvent();
     const res = await POST(webhookRequest() as never);
     expect(res.status).toBe(200);
     expect(await res.json()).toEqual({ received: true });
+  });
+
+  // Drizzle wraps every failed query (`DrizzleQueryError`, Postgres error on
+  // `cause`). Before the fix only the outer error was read, so the duplicate
+  // from a concurrent delivery became a 500 and a Stripe retry. Proven against
+  // real Postgres in `scripts/db/stripe-credit-price-change.postgres.test.ts`.
+  it("stays idempotent when the unique violation arrives wrapped by the query builder", async () => {
+    const alarm = vi.spyOn(console, "error").mockImplementation(() => {});
+    concurrentDeliveryCredited();
+    calls.createTransaction.mockImplementationOnce(async () => {
+      throw new DrizzleQueryError('insert into "transactions" ...', [], uniqueViolation());
+    });
+    constructedEvent = creditSessionEvent();
+    const res = await POST(webhookRequest() as never);
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({ received: true });
+    expect(alarm).not.toHaveBeenCalled();
+    alarm.mockRestore();
+  });
+
+  it("asks Stripe to retry a unique violation that did not credit this session", async () => {
+    const alarm = vi.spyOn(console, "error").mockImplementation(() => {});
+    calls.createTransaction.mockImplementationOnce(async () => {
+      throw new DrizzleQueryError('insert into "transactions" ...', [], uniqueViolation());
+    });
+    constructedEvent = creditSessionEvent();
+    const res = await POST(webhookRequest() as never);
+    expect(res.status).toBe(500);
+    expect(await res.json()).toEqual({ error: "Failed to add diamonds" });
+    alarm.mockRestore();
   });
 });

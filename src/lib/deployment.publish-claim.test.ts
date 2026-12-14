@@ -1,4 +1,4 @@
-import { readdirSync, readFileSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { SQL } from "drizzle-orm";
@@ -63,9 +63,11 @@ vi.mock("@/lib/tenant", () => ({
   getChatByIdForRequest: vi.fn(),
 }));
 
-const { createDeploymentRecord, DEPLOYMENT_CLAIM_STALE_AFTER_SECONDS } = await import(
-  "./deployment"
-);
+const {
+  createDeploymentRecord,
+  DEPLOYMENT_CLAIM_STALE_AFTER_SECONDS,
+  DEPLOY_PUBLISH_MAX_DURATION_SECONDS,
+} = await import("./deployment");
 const { DeploymentInProgressError } = await import("@/lib/deploy/deployment-in-progress");
 
 const dialect = new PgDialect();
@@ -119,25 +121,17 @@ describe("createDeploymentRecord: en publicering i taget per version (SM-228)", 
     expect(where.params).toEqual(["ver_1", "pending", DEPLOYMENT_CLAIM_STALE_AFTER_SECONDS]);
   });
 
-  it("treats a row as stale only after every route in the project could have stopped", () => {
-    // Publiceringsrutten sätter ingen egen `maxDuration` (plattformens gräns
-    // gäller, och en egen skulle räknas här). Fönstret ska vara längre än den
-    // längsta som någon rutt begär, annars kan en levande publicering räknas
-    // som död och en andra debiteras.
-    const durations: number[] = [];
-    const walk = (dir: string) => {
-      for (const entry of readdirSync(dir, { withFileTypes: true })) {
-        const path = join(dir, entry.name);
-        if (entry.isDirectory()) walk(path);
-        else if (entry.name === "route.ts") {
-          const match = /export const maxDuration = (\d[\d_]*)/u.exec(readFileSync(path, "utf8"));
-          if (match) durations.push(Number(match[1]!.replace(/_/gu, "")));
-        }
-      }
-    };
-    walk(join(process.cwd(), "src", "app"));
+  it("treats a row as stale only after the publish route could have stopped, and soon after", () => {
+    // Fönstret räknas från publiceringsruttens eget tak. Är det kortare kan en
+    // levande publicering räknas som död och en andra debiteras; är det mycket
+    // längre spärrar en publicering vars funktion dog versionen i onödan
+    // (granskningen av #2273, F1: tidigare 1 000 s).
+    const route = readFileSync(join(process.cwd(), "src", "app", "api", "v0", "deployments", "route.ts"), "utf8");
+    const declared = /export const maxDuration = (\d+);/u.exec(route);
 
-    expect(durations.length).toBeGreaterThan(0);
-    expect(DEPLOYMENT_CLAIM_STALE_AFTER_SECONDS).toBeGreaterThan(Math.max(...durations));
+    expect(declared, "publiceringsrutten ska ange sitt eget tak").not.toBeNull();
+    expect(Number(declared![1])).toBe(DEPLOY_PUBLISH_MAX_DURATION_SECONDS);
+    expect(DEPLOYMENT_CLAIM_STALE_AFTER_SECONDS).toBeGreaterThan(DEPLOY_PUBLISH_MAX_DURATION_SECONDS);
+    expect(DEPLOYMENT_CLAIM_STALE_AFTER_SECONDS).toBeLessThanOrEqual(DEPLOY_PUBLISH_MAX_DURATION_SECONDS + 120);
   });
 });
