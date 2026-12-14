@@ -280,6 +280,9 @@ const RETIRED_ID_LEDGER = Object.freeze([
   // fingeravtryck sa att ett losenordsbyte stanger aldre inloggningar.
   "SM-149",
   "SM-166",
+  // Samma dag: en publicering i taget per version, sa tva samtidiga
+  // publiceringar av samma version inte debiteras bada (betalfelen).
+  "SM-228",
   // 2026-12-14: en reparation pa plats som kunden avbryter stanger bara sin
   // egen begaran, aldrig versionens oppna bestallning; var egen kostnad som
   // vantar pa ett pris tas upp av avstamningen en gang per ny pristabell, och
