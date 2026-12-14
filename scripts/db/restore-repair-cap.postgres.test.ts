@@ -8,6 +8,9 @@
  * skriver kopians ursprung i samma transaktion; gruppen läses från roten i
  * flera led och för syskon; städningen mellan reparationsrundor rör inte raden;
  * och versionens tak räknar gruppens stopp ihop, aldrig en annan chatts.
+ * `SM-232`: en snabbändring (`editKind: "quick_edit"`, också effektbrytaren)
+ * skriver samma kvitto och går med i källans grupp, i kedja och blandad med
+ * återställningar.
  *
  * Säkerhet: testet SKRIVER rader och vägrar allt utom en dev-target
  * (`check-db-env-target.mjs`). Fotavtrycket är EN `engine_chats`-rad och dess
@@ -21,7 +24,7 @@ import { Pool } from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import { checkDbEnvTarget, loadDbTargets, resolveConfiguredDbUrl } from "./check-db-env-target.mjs";
-import { resolveSslConfig } from "./db-ssl.mjs";
+import { connectionStringForPg, resolveSslConfig } from "./db-ssl.mjs";
 
 // Vitest laddar inte `.env.local`. En explicit CI-URL ska alltid vinna.
 if (existsSync(".env.local")) loadEnvFile({ path: ".env.local", override: false });
@@ -62,7 +65,21 @@ describe.skipIf(!target.url)("återställningens reparationstak mot riktig Postg
   let lineage: typeof import("../../src/lib/db/services/restore-lineage");
   let versionErrors: typeof import("../../src/lib/db/services/version-errors");
   let billing: typeof import("../../src/lib/db/services/generation-billing");
+  let repairCap: typeof import("../../src/lib/api/engine/chats/waived-version-repair");
 
+  const quickBaseId = `ver_rrctest_qbase_${runTag}`;
+  const quickEdit = async (fromId: string) => {
+    const { rows } = await pool.query<{ files_revision: string }>(
+      "select files_revision from engine_versions where id = $1", [fromId]);
+    const edited = await versions.addAssistantMessageAndCreateDraftVersion(chatId, "Quick edit.", files, {
+      editKind: "quick_edit",
+      parentVersionId: quickBaseId,
+      sourceVersionId: fromId,
+      sourceFilesRevision: rows[0]!.files_revision,
+      lifecycleStage: "design",
+    });
+    return edited.version.id;
+  };
   const restore = async (fromId: string) => {
     const { rows } = await pool.query<{ files_revision: string }>(
       "select files_revision from engine_versions where id = $1", [fromId]);
@@ -88,20 +105,21 @@ describe.skipIf(!target.url)("återställningens reparationstak mot riktig Postg
   };
 
   beforeAll(async () => {
-    pool = new Pool({ connectionString: target.url!, ssl: resolveSslConfig(target.url!), max: 2 });
+    pool = new Pool({ connectionString: connectionStringForPg(target.url!), ssl: resolveSslConfig(target.url!), max: 2 });
     await pool.query("insert into engine_chats (id, title, model) values ($1, $2, $3), ($4, $2, $3)", [
       chatId, "restore repair cap postgres-test", "test-model", otherChatId,
     ]);
     await pool.query(
       `insert into engine_versions (id, chat_id, message_id, version_number, files_json, verification_state)
-       values ($1, $3, null, 1, $4, 'failed'), ($2, $3, null, 2, $4, 'failed')`,
-      [sourceId, loneId, chatId, files],
+       values ($1, $3, null, 1, $4, 'failed'), ($2, $3, null, 2, $4, 'failed'), ($5, $3, null, 3, $4, 'passed')`,
+      [sourceId, loneId, chatId, files, quickBaseId],
     );
     // Ladda efter env-grinden och seedningen: db/client läser URL:en vid import.
     versions = await import("../../src/lib/db/chat-repository/versions");
     lineage = await import("../../src/lib/db/services/restore-lineage");
     versionErrors = await import("../../src/lib/db/services/version-errors");
     billing = await import("../../src/lib/db/services/generation-billing");
+    repairCap = await import("../../src/lib/api/engine/chats/waived-version-repair");
   }, 60_000);
 
   afterAll(async () => {
@@ -154,5 +172,40 @@ describe.skipIf(!target.url)("återställningens reparationstak mot riktig Postg
     // The prune between repair rounds leaves the receipt.
     await versionErrors.pruneStaleVersionErrorLogs(copy1, 2);
     expect((await lineage.readRestoreGroupVersionIds({ chatId, versionId: copy1 })).sort()).toEqual(group);
+  }, 60_000);
+
+  // SM-232: en snabbändring (också effektbrytaren) gav en markörlös version
+  // utan kvitto, så taket började om för varje snabbändring.
+  it("snabbändringar, i kedja och blandade med återställning, delar källans tak; en orörd version räknas för sig", async () => {
+    const edit1 = await quickEdit(quickBaseId);
+    const editOfEdit = await quickEdit(edit1);
+    const restoredEdit = await restore(editOfEdit);
+    const editOfRestore = await quickEdit(restoredEdit);
+
+    const { rows: receipts } = await pool.query<{ version_id: string; meta: Record<string, unknown> }>(
+      "select version_id, meta from engine_version_error_logs where id = any($1)",
+      [[edit1, editOfEdit, editOfRestore].map(lineage.restoreSourceReceiptId)],
+    );
+    expect(receipts).toHaveLength(3);
+    expect(receipts.find((row) => row.version_id === editOfEdit)!.meta).toMatchObject({
+      kind: "quick_edit_source", sourceVersionId: edit1, rootVersionId: quickBaseId,
+    });
+
+    const group = [quickBaseId, edit1, editOfEdit, restoredEdit, editOfRestore].sort();
+    for (const id of group) {
+      expect((await lineage.readRestoreGroupVersionIds({ chatId, versionId: id })).sort()).toEqual(group);
+    }
+    // The earlier test's group and the lone version never join this one.
+    expect(await lineage.readRestoreGroupVersionIds({ chatId, versionId: loneId })).toEqual([loneId]);
+
+    // Two stops on the base, one on the first edit: the markerless latest edit is capped.
+    await seedMarker(chatId, quickBaseId, [2, 1]);
+    await seedMarker(chatId, edit1, [3]);
+    expect(await repairCap.readVersionRepairCap({ chatId, versionId: editOfRestore, hasMarker: false }))
+      .toMatchObject({ capped: true, rejections: 3 });
+    // G5: an ordinary version nobody edited keeps its own count; two stops are under the cap.
+    await seedMarker(chatId, loneId, [2, 1]);
+    expect(await repairCap.readVersionRepairCap({ chatId, versionId: loneId, hasMarker: true }))
+      .toEqual({ capped: false });
   }, 60_000);
 });
