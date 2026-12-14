@@ -58,6 +58,44 @@ describe("DossierCatalogList", () => {
     expect(within(row("Stripe Checkout")).getByText("Senare")).toBeTruthy();
   });
 
+  // L5b PR M (F4 from the review of #2250): the preparation's own actions per row.
+  it("toggles, deselects and marks the main button through the preparation's callbacks", () => {
+    const states = resolveChoiceStates({
+      phase: "before-build",
+      catalog: entries,
+      choices: { ...DEFAULT_INIT_BUILD_CHOICES, dossierIds: ["klarna-checkout"], primaryDossierId: "klarna-checkout" },
+      suggestedDossierIds: [],
+    });
+    const onToggle = vi.fn();
+    const onExclude = vi.fn();
+    const onPrimary = vi.fn();
+    const { onPick } = renderList({ states, onToggle, onExclude, onPrimary });
+    // The row's own button (the label also stands, hidden, in the row's action names).
+    const rowButton = (label: string) => screen.getAllByText(label)
+      .map((element) => element.closest("button")!)
+      .find((button) => button.getAttribute("aria-pressed") !== null && !/^(Välj bort|Huvudknapp)/.test(button.textContent ?? ""))!;
+
+    fireEvent.click(rowButton("Bildgalleri med lightbox"));
+    expect(onToggle).toHaveBeenCalledWith("gallery-lightbox");
+    expect(onPick).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole("button", { name: "Välj bort Bildgalleri med lightbox" }));
+    expect(onExclude).toHaveBeenCalledWith("gallery-lightbox");
+
+    // Only a picked block can be the main button; the pressed state says which one is.
+    const primary = screen.getByRole("button", { name: "Huvudknapp till Klarna Checkout" });
+    expect(primary.getAttribute("aria-pressed")).toBe("true");
+    expect(screen.queryByRole("button", { name: "Huvudknapp till Bildgalleri med lightbox" })).toBeNull();
+    fireEvent.click(primary);
+    expect(onPrimary).toHaveBeenCalledWith("klarna-checkout");
+  });
+
+  it("shows no preparation actions in Byggblock (only onPick)", () => {
+    renderList();
+    expect(screen.queryByRole("button", { name: /^Välj bort/ })).toBeNull();
+    expect(screen.queryByRole("button", { name: /^Huvudknapp/ })).toBeNull();
+  });
+
   it("disables every row while picking waits", () => {
     const { onPick } = renderList({ pickDisabled: true });
     fireEvent.click(row("Stripe Checkout"));

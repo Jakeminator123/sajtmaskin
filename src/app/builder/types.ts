@@ -7,6 +7,8 @@ export type CreateChatOptions = {
   attachments?: V0UserFileAttachment[];
   attachmentPrompt?: string;
   planMode?: boolean;
+  /** L5b PR M: start from this confirmed revision of the build basis (no client brief). */
+  preparation?: { revision: number };
 };
 
 const _inverted = Object.entries(QUALITY_TO_MODEL).reduce(

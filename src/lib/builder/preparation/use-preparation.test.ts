@@ -4,7 +4,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   DEFAULT_INIT_BUILD_CHOICES,
   getCurrentInitBuildChoices,
+  getCustomerInitBuildChoices,
   resetInitBuildChoices,
+  resetInitBuildChoicesProjectForTests,
   setCurrentInitBuildChoices,
   type InitBuildChoices,
 } from "@/lib/builder/init-build-choices";
@@ -631,5 +633,115 @@ describe("usePreparation: confirm", () => {
     expect(server.calls[2].body).toEqual({ revision: 2, digest: digestOf(2) });
     expect(confirmed).toMatchObject({ ok: true, confirmed: { revision: 2 } });
     expect(result.current.confirmed).toMatchObject({ revision: 2, startedBy: null });
+  });
+});
+
+describe("usePreparation: review of #2250 taken in PR M", () => {
+  afterEach(() => resetInitBuildChoicesProjectForTests());
+
+  it("keeps the variant the customer chose in the same change as a new style, before the first draft answered", async () => {
+    startServer({
+      revision: 1,
+      basis: basisWith({ siteType: "landing", style: "warm", variantId: "landing-warm", inspirationTemplateId: "XOMN4texeRO" }),
+    });
+    server.state.holdGet = true;
+    open();
+    await settle();
+    customerPicks({ style: "bold", variantId: "landing-bold" });
+    await act(async () => {
+      server.releaseGets();
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    await settle(PREPARATION_SAVE_DEBOUNCE_MS);
+
+    const choices = (server.puts()[0].body!.basis as PreparationBasisV1).choices;
+    expect(choices).toMatchObject({ siteType: "landing", style: "bold", variantId: "landing-bold" });
+    // The draft's card belonged to the draft's variant.
+    expect(choices).not.toHaveProperty("inspirationTemplateId");
+    expect(getCurrentInitBuildChoices().variantId).toBe("landing-bold");
+  });
+
+  it("sends a save on leaving with keepalive only under the 64 kB limit, counted in bytes", async () => {
+    startServer({ revision: 1, basis: basisWith({ style: "warm" }) });
+    const small = open();
+    await settle();
+    act(() => small.result.current.update({ prompt: "Liten ändring" }));
+    small.unmount();
+    await settle(10 * PREPARATION_SAVE_DEBOUNCE_MS);
+    const keepaliveOf = (index: number) =>
+      (server.fetchMock.mock.calls.filter(([, init]) => init?.method === "PUT")[index]![1] as RequestInit).keepalive;
+    expect(keepaliveOf(0)).toBe(true);
+
+    // 45 000 characters, 90 000 bytes: over the limit only when counted as bytes.
+    const big = open();
+    await settle();
+    const long = Array.from({ length: 30 }, (_, index) => `${index}`.padEnd(500, "å"));
+    act(() => big.result.current.update({ requirements: { goals: long, tone: null, include: long, exclude: long } }));
+    big.unmount();
+    await settle(10 * PREPARATION_SAVE_DEBOUNCE_MS);
+    expect(server.puts()).toHaveLength(2);
+    expect(keepaliveOf(1)).toBeUndefined();
+    expect(server.state.draft?.revision).toBe(3);
+  });
+
+  it("takes its own save whose answer was lost quietly instead of «changed in another tab» (F3)", async () => {
+    startServer({ revision: 1, basis: basisWith({ style: "warm" }) });
+    const { result } = open();
+    await settle();
+    server.state.dropNextPutAnswer = true;
+    act(() => result.current.update({ prompt: "Första ändringen" }));
+    await settle(PREPARATION_SAVE_DEBOUNCE_MS);
+    expect(result.current.status).toBe("error");
+    expect(server.state.draft?.revision).toBe(2);
+
+    act(() => result.current.update({ prompt: "Andra ändringen" }));
+    await settle(PREPARATION_SAVE_DEBOUNCE_MS);
+    await settle(PREPARATION_SAVE_DEBOUNCE_MS);
+
+    expect(server.puts().map(({ body }) => body!.baseRevision)).toEqual([1, 1, 2]);
+    expect(result.current).toMatchObject({ status: "idle", stale: null, revision: 3, dirty: false });
+    expect(server.state.draft).toMatchObject({ revision: 3, basis: { prompt: "Andra ändringen" } });
+  });
+
+  it("still says «changed in another tab» when the server holds another basis", async () => {
+    startServer({ revision: 1, basis: basisWith({ style: "warm" }) });
+    const { result } = open();
+    await settle();
+    server.state.dropNextPutAnswer = true;
+    act(() => result.current.update({ prompt: "Första ändringen" }));
+    await settle(PREPARATION_SAVE_DEBOUNCE_MS);
+    server.state.draft = { revision: 3, basis: basisWith({ style: "corporate" }), lastSaveId: "other-tab" };
+    act(() => result.current.update({ prompt: "Andra ändringen" }));
+    await settle(PREPARATION_SAVE_DEBOUNCE_MS);
+    expect(result.current.status).toBe("stale");
+    expect(result.current.stale).toMatchObject({ revision: 3 });
+  });
+
+  it("does not stay in «Sparar…» when a refused save answers after the panel closed", async () => {
+    startServer({ revision: 1, basis: basisWith({ style: "warm" }) });
+    const { result, rerender } = open();
+    await settle();
+    server.state.draft = { revision: 2, basis: basisWith({ style: "corporate" }), lastSaveId: "other-tab" };
+    server.state.holdPut = true;
+    act(() => result.current.update({ prompt: "Min ändring" }));
+    await settle(PREPARATION_SAVE_DEBOUNCE_MS);
+    expect(result.current.status).toBe("saving");
+
+    rerender({ projectId: PROJECT, enabled: false });
+    await act(async () => {
+      server.releasePuts();
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    expect(result.current.status).toBe("idle");
+  });
+
+  it("resets the store's choices and the customer flag when the page moves to another project", async () => {
+    startServer({ revision: 1, basis: basisWith({ style: "warm" }) });
+    const { rerender } = open();
+    await settle();
+    customerPicks({ style: "bold", siteType: "landing" });
+    rerender({ projectId: "proj_2", enabled: false });
+    expect(getCurrentInitBuildChoices()).toEqual(DEFAULT_INIT_BUILD_CHOICES);
+    expect(getCustomerInitBuildChoices()).toBeUndefined();
   });
 });
