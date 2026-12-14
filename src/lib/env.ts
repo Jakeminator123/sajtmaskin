@@ -419,6 +419,19 @@ export function stripeLiveKeysOutsideProduction(env: {
   return refused;
 }
 
+/**
+ * F-25: TEST_USER_EMAIL/TEST_USER_PASSWORD are `local_only` in
+ * config/env-policy.json. The address is an admin with free builds and an
+ * env-managed login, so on Vercel preview and production it is dropped
+ * instead of granting that. Vercel "development" is what a pulled
+ * `.env.local` carries, so local runs keep it. The proxy mirrors this in
+ * `isAdminEmailEdge`, which reads process.env directly.
+ */
+export function isLocalOnlyTestUserIgnored(env: { VERCEL_ENV?: string }): boolean {
+  const vercelEnv = env.VERCEL_ENV?.trim().toLowerCase();
+  return vercelEnv === "preview" || vercelEnv === "production";
+}
+
 // ---------------------------------------------------------------------------
 // Lazy-validated singleton
 // ---------------------------------------------------------------------------
@@ -468,6 +481,17 @@ export function getServerEnv(): ServerEnv {
       `[env] ${key} is a live Stripe key on VERCEL_ENV=${result.data.VERCEL_ENV}; ignored. Use a test key outside production.`,
     );
     result.data[key] = undefined;
+  }
+
+  if (
+    isLocalOnlyTestUserIgnored(result.data) &&
+    (result.data.TEST_USER_EMAIL || result.data.TEST_USER_PASSWORD)
+  ) {
+    console.warn(
+      `[env] TEST_USER_EMAIL/TEST_USER_PASSWORD are local-only; ignored on VERCEL_ENV=${result.data.VERCEL_ENV}.`,
+    );
+    result.data.TEST_USER_EMAIL = undefined;
+    result.data.TEST_USER_PASSWORD = undefined;
   }
 
   _cached = result.data;

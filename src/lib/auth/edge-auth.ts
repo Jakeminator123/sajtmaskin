@@ -69,7 +69,9 @@ export function getTokenFromRequestEdge(request: Request): string | null {
  * Check if an email belongs to an admin.
  *
  * Reads ADMIN_EMAILS (comma-separated), SUPERADMIN_EMAIL, and TEST_USER_EMAIL
- * directly from process.env (available in Edge Runtime).
+ * directly from process.env. TEST_USER_EMAIL is local-only (F-25): ignored on
+ * Vercel preview and production, the same rule as `isLocalOnlyTestUserIgnored`
+ * in env.ts, inlined so the proxy does not import the env schema.
  */
 export function isAdminEmailEdge(email: string): boolean {
   const lower = email.toLowerCase();
@@ -83,6 +85,9 @@ export function isAdminEmailEdge(email: string): boolean {
 
   const superadmin = (process.env.SUPERADMIN_EMAIL || "").trim().toLowerCase();
   if (superadmin && lower === superadmin) return true;
+
+  const vercelEnv = process.env.VERCEL_ENV?.trim().toLowerCase();
+  if (vercelEnv === "preview" || vercelEnv === "production") return false;
 
   const testUser = (process.env.TEST_USER_EMAIL || "").trim().toLowerCase();
   if (testUser && lower === testUser) return true;
