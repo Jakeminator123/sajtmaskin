@@ -2,7 +2,7 @@ import { act, renderHook } from "@testing-library/react";
 import { beforeEach, describe, expect, it } from "vitest";
 import type { LibraryChatEvent, LibraryChatRequest, LibraryUsage } from "@/lib/alina-library/contract";
 import type { LibrarySketch, SketchOp } from "@/lib/alina-library/sketch/model";
-import { applySketchOp } from "@/lib/alina-library/sketch/operations";
+import { applySketchOp, createEmptySketch } from "@/lib/alina-library/sketch/operations";
 import { SKETCH_LOCKED_TEXT } from "./lab-text";
 import { LibraryStreamError, streamLibraryChat, type LibraryTransport } from "./library-stream";
 import { useLibraryLab } from "./use-library-lab";
@@ -422,5 +422,22 @@ describe("useLibraryLab: a refused request", () => {
       applied = result.current.apply(rename("Efter felet"), "name");
     });
     expect(applied).toMatchObject({ ok: true });
+  });
+});
+
+describe("useLibraryLab: what the browser remembers", () => {
+  // Strict Mode (next dev) runs the effects twice on mount: the second read must still find the stored sketch.
+  it.each([false, true])("restores a stored sketch and keeps it in storage (strict mode %s)", (strict) => {
+    const key = "test:use-library-lab:skiss";
+    const stored = applySketchOp(createEmptySketch(), { op: "set_name", name: "Sparad skiss" }, "customer");
+    if (!stored.ok) throw new Error(stored.reason);
+    window.localStorage.setItem(key, JSON.stringify(stored.sketch));
+    const fake = fakeTransport();
+    const hook = renderHook(
+      () => useLibraryLab({ transport: fake.transport, storageNamespace: "test:use-library-lab" }),
+      { reactStrictMode: strict },
+    );
+    expect(hook.result.current.state.sketch.present.name).toBe("Sparad skiss");
+    expect(JSON.parse(window.localStorage.getItem(key) ?? "null")?.name).toBe("Sparad skiss");
   });
 });

@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useReducer, useRef } from "react";
+import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react";
 import type { LibraryChatRequest, LibraryLane } from "@/lib/alina-library/contract";
 import { LIBRARY_LIMITS } from "@/lib/alina-library/contract";
 import type { LibrarySketch, SketchOp, SketchPhase } from "@/lib/alina-library/sketch/model";
@@ -74,7 +74,12 @@ export function useLibraryLab(options: { transport: LibraryTransport; storageNam
   // a stale turn. Every action goes through `send` so the two never part.
   const stateRef = useRef(state);
   const abortRef = useRef<AbortController | null>(null);
-  const loadedRef = useRef(false);
+  // Which storage keys have been read back. State, not a ref: the writes below
+  // wait for the render that already holds what was read, so they never write
+  // the empty start sketch over the stored one (a ref let that happen in the
+  // same commit, and a Strict Mode re-run then read the empty sketch back).
+  const [restored, setRestored] = useState<typeof keys | null>(null);
+  const loaded = restored === keys;
 
   const send = useCallback((action: LabAction) => {
     stateRef.current = labReducer(stateRef.current, action);
@@ -91,22 +96,22 @@ export function useLibraryLab(options: { transport: LibraryTransport; storageNam
     if (lane) send({ type: "lane", lane });
     const project = readStoredProject(storage, keys.project);
     if (project) send({ type: "project", project });
-    loadedRef.current = true;
+    setRestored(keys);
   }, [keys, send]);
 
   useEffect(() => {
-    if (loadedRef.current) writeStoredSketch(browserStorage(), keys.sketch, state.sketch.present);
-  }, [keys, state.sketch.present]);
+    if (loaded) writeStoredSketch(browserStorage(), keys.sketch, state.sketch.present);
+  }, [loaded, keys, state.sketch.present]);
 
   useEffect(() => {
-    if (loadedRef.current) writeStoredLane(browserStorage(), keys.lane, state.lane);
-  }, [keys, state.lane]);
+    if (loaded) writeStoredLane(browserStorage(), keys.lane, state.lane);
+  }, [loaded, keys, state.lane]);
 
   useEffect(() => {
-    if (!loadedRef.current) return;
+    if (!loaded) return;
     const timer = window.setTimeout(() => writeStoredProject(browserStorage(), keys.project, state.project), 400);
     return () => window.clearTimeout(timer);
-  }, [keys, state.project]);
+  }, [loaded, keys, state.project]);
 
   // Stop a running answer when the lab goes away.
   useEffect(() => () => abortRef.current?.abort(), []);
