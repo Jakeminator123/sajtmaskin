@@ -7,7 +7,8 @@
  */
 
 import { Resend } from "resend";
-import { SECRETS, URLS } from "@/lib/config";
+import { assertPublicLinkBaseUrl } from "@/lib/app-url";
+import { SECRETS, URLS, getRuntimeEnvironment } from "@/lib/config";
 
 let _resend: Resend | null = null;
 
@@ -37,20 +38,23 @@ interface VerificationEmailOptions {
   name?: string | null;
   baseUrl?: string;
   returnTo?: string | null;
+  /** Hur länge länken gäller, i timmar: samma konstant som token skapas med. */
+  validHours: number;
 }
 
 /**
  * Send an email-verification link to a newly registered user.
  * Returns `{ success: true }` only when the email was queued.
  * When the provider is missing in dev/test, returns `success: false`
- * with `deliveryMode: "provider_missing"` and logs the link.
+ * with `deliveryMode: "provider_missing"` (the link is logged only locally).
  */
 export async function sendVerificationEmail(
   to: string,
   token: string,
-  options: VerificationEmailOptions = {},
+  options: VerificationEmailOptions,
 ): Promise<SendEmailResult> {
-  const baseUrl = (options.baseUrl || URLS.baseUrl).replace(/\/+$/, "");
+  const baseUrl = linkBaseUrl(options.baseUrl, "verification");
+  if (!baseUrl) return LINK_BASE_MISSING;
   const displayName = options.name || to;
 
   const verifyUrl = new URL(`${baseUrl}/api/auth/verify-email`);
@@ -65,7 +69,7 @@ export async function sendVerificationEmail(
     kind: "verification",
     link: verifyHref,
     subject: "Bekräfta din e-postadress – Sajtmaskin",
-    html: buildVerificationHtml(displayName, verifyHref),
+    html: buildVerificationHtml(displayName, verifyHref, options.validHours),
   });
 }
 
@@ -86,7 +90,8 @@ export async function sendPasswordResetEmail(
   token: string,
   options: PasswordResetEmailOptions,
 ): Promise<SendEmailResult> {
-  const baseUrl = (options.baseUrl || URLS.baseUrl).replace(/\/+$/, "");
+  const baseUrl = linkBaseUrl(options.baseUrl, "password reset");
+  if (!baseUrl) return LINK_BASE_MISSING;
   const displayName = options.name || to;
   const resetUrl = new URL(`${baseUrl}/api/auth/reset-password`);
   resetUrl.searchParams.set("token", token);
@@ -101,9 +106,39 @@ export async function sendPasswordResetEmail(
   });
 }
 
+const LINK_BASE_MISSING: SendEmailResult = {
+  success: false,
+  deliveryMode: "failed",
+  error: "App URL is not configured for links",
+};
+
+/**
+ * Länkens bas, eller null när den skulle peka på localhost eller http från
+ * en driftsatt miljö. Ett mejl med död länk är sämre än inget mejl: kunden
+ * väntar då på något som aldrig fungerar, och felet syns inte för driften.
+ */
+function linkBaseUrl(override: string | undefined, kind: string): string | null {
+  try {
+    return assertPublicLinkBaseUrl(override || URLS.baseUrl).replace(/\/+$/, "");
+  } catch (error) {
+    console.error(
+      `[Email] ${kind} email not sent:`,
+      error instanceof Error ? error.message : "invalid app URL",
+    );
+    return null;
+  }
+}
+
+/** `k***@example.se`: nog för att felsöka, utan hela adressen i loggen. */
+function maskRecipient(to: string): string {
+  const at = to.lastIndexOf("@");
+  if (at <= 0) return "***";
+  return `${to[0]}***${to.slice(at)}`;
+}
+
 /**
  * Gemensam leverans: `.invalid`-adresser skickas aldrig, saknad provider
- * loggar länken lokalt och svarar `provider_missing`, providerfel klassas.
+ * svarar `provider_missing`, providerfel klassas.
  */
 async function sendTransactionalEmail(input: {
   to: string;
@@ -119,11 +154,18 @@ async function sendTransactionalEmail(input: {
   }
   const resend = getResend();
 
-  // When Resend is not configured, log the link for local testing.
-  // Return success=false so API responses can truthfully tell users
-  // that no email was actually delivered.
+  // Return success=false so API responses can truthfully tell users that no
+  // email was delivered. Länken är en inloggningsnyckel: den skrivs bara ut i
+  // en lokal process, där utvecklaren behöver den för att komma vidare. Varje
+  // annan miljö (Vercel, NODE_ENV=production) har loggar som andra läser.
   if (!resend) {
-    console.info(`[Email] Resend not configured – ${kind} link for ${to}:\n  ${link}`);
+    if (getRuntimeEnvironment() === "development") {
+      console.info(
+        `[Email] Resend not configured – ${kind} link for ${maskRecipient(to)} (local only):\n  ${link}`,
+      );
+    } else {
+      console.warn(`[Email] Resend not configured – ${kind} email to ${maskRecipient(to)} not sent`);
+    }
     return {
       success: false,
       deliveryMode: "provider_missing",
@@ -162,26 +204,31 @@ async function sendTransactionalEmail(input: {
 
 // ─── HTML template ────────────────────────────────────────────────
 
-function buildVerificationHtml(displayName: string, verifyUrl: string): string {
+// Namnet kommer från registreringen och kan vara vad som helst: utan escape
+// kan vem som helst skicka egen HTML från vår avsändaradress.
+function buildVerificationHtml(displayName: string, verifyUrl: string, validHours: number): string {
+  const name = escapeHtml(displayName);
+  const href = escapeHtml(verifyUrl);
+  const validity = validHours === 1 ? "1 timme" : `${validHours} timmar`;
   return `
 <!DOCTYPE html>
 <html lang="sv">
 <head><meta charset="utf-8"></head>
 <body style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; max-width: 560px; margin: 0 auto; padding: 32px 16px; color: #1a1a1a;">
   <h2 style="margin-bottom: 8px;">Välkommen till Sajtmaskin!</h2>
-  <p>Hej ${displayName},</p>
+  <p>Hej ${name},</p>
   <p>Klicka på knappen nedan för att bekräfta din e-postadress:</p>
   <p style="text-align:center; margin: 32px 0;">
-    <a href="${verifyUrl}"
+    <a href="${href}"
        style="background:#18181b; color:#fff; padding:12px 32px; border-radius:8px; text-decoration:none; font-weight:600; display:inline-block;">
       Bekräfta e-post
     </a>
   </p>
   <p style="font-size:13px; color:#666;">
     Om knappen inte fungerar, kopiera denna länk till din webbläsare:<br/>
-    <a href="${verifyUrl}" style="color:#2563eb; word-break:break-all;">${verifyUrl}</a>
+    <a href="${href}" style="color:#2563eb; word-break:break-all;">${href}</a>
   </p>
-  <p style="font-size:13px; color:#666;">Länken är giltig i 24 timmar.</p>
+  <p style="font-size:13px; color:#666;">Länken är giltig i ${validity}.</p>
   <hr style="border:none; border-top:1px solid #e5e5e5; margin:24px 0;" />
   <p style="font-size:12px; color:#999;">Du får detta mejl för att någon registrerade ett konto med din e-postadress på Sajtmaskin. Om det inte var du kan du ignorera detta mejl.</p>
 </body>

@@ -1,4 +1,4 @@
-import { and, eq, isNull, or } from "drizzle-orm";
+import { and, eq, or } from "drizzle-orm";
 import { db } from "@/lib/db/client";
 import { chats, projects } from "@/lib/db/schema";
 import { getCurrentUser, getTokenFromRequest } from "@/lib/auth/auth";
@@ -73,15 +73,9 @@ export async function getChatByV0ChatIdForRequest(
 ) {
   const userId = await getRequestUserId(req, options);
 
-  if (!userId) {
-    const rows = await db
-      .select({ chat: chats, project: projects })
-      .from(chats)
-      .leftJoin(projects, eq(chats.projectId, projects.id))
-      .where(and(eq(chats.v0ChatId, v0ChatId), isNull(projects.userId)))
-      .limit(1);
-    return rows[0]?.chat ?? null;
-  }
+  // F-09: a request with neither account nor guest session owns nothing. It
+  // used to read every chat whose project has no owner (`user_id IS NULL`).
+  if (!userId) return null;
 
   // Build ownership conditions: exact userId match + guest session fallback.
   // When a user creates content as a guest and then logs in, the project still
@@ -115,16 +109,7 @@ export async function getChatByIdForRequest(
   options?: { sessionId?: string },
 ) {
   const userId = await getRequestUserId(req, options);
-
-  if (!userId) {
-    const rows = await db
-      .select({ chat: chats, project: projects })
-      .from(chats)
-      .leftJoin(projects, eq(chats.projectId, projects.id))
-      .where(and(eq(chats.id, chatId), isNull(projects.userId)))
-      .limit(1);
-    return rows[0]?.chat ?? null;
-  }
+  if (!userId) return null; // F-09, see above.
 
   // Same guest-session fallback as getChatByV0ChatIdForRequest
   const ownerConditions = [eq(projects.userId, userId)];
@@ -159,19 +144,11 @@ export async function getProjectByIdForRequest(
   if (!normalizedProjectId) return null;
 
   const userId = await getRequestUserId(req, options);
+  if (!userId) return null; // F-09, see getChatByV0ChatIdForRequest.
   const projectCondition = or(
     eq(projects.id, normalizedProjectId),
     eq(projects.v0ProjectId, normalizedProjectId),
   );
-
-  if (!userId) {
-    const rows = await db
-      .select()
-      .from(projects)
-      .where(and(projectCondition, isNull(projects.userId)))
-      .limit(1);
-    return rows[0] ?? null;
-  }
 
   const ownerConditions = [eq(projects.userId, userId)];
   if (!userId.startsWith("guest:")) {
