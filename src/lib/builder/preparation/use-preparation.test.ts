@@ -554,6 +554,38 @@ describe("usePreparation: the guest's return (prov 5)", () => {
 describe("usePreparation: Alina proposes (prov 6)", () => {
   const suggestion = { id: "s1", text: "Lägg till öppettider", by: "alina" as const };
 
+  it("keeps a sketch change as a proposal even from the current revision, and saves it only on the customer's click (L5c PR N)", async () => {
+    startServer({ revision: 2, basis: basisWith({ style: "warm" }) });
+    const { result } = open();
+    await settle();
+
+    act(() => result.current.proposeAlinaChange({ baseRevision: 2, patch: { sketch: null } }));
+    await settle(PREPARATION_SAVE_DEBOUNCE_MS);
+    expect(server.puts()).toHaveLength(0);
+    expect(result.current.proposals).toEqual([expect.objectContaining({ baseRevision: 2, patch: { sketch: null } })]);
+
+    act(() => result.current.dismissProposal(result.current.proposals[0].id));
+    expect(result.current.proposals).toEqual([]);
+    expect(server.puts()).toHaveLength(0);
+  });
+
+  it("reads from the GET whether this account can ask Alina, without asking her (L5c PR N)", async () => {
+    startServer();
+    const { result } = open();
+    await settle();
+    expect(result.current.alinaAvailable).toBe(false);
+
+    const getBody = server.fetchMock.getMockImplementation()!;
+    server.fetchMock.mockImplementationOnce(async (input, init) => {
+      const response = await getBody(input, init);
+      return respond(200, { ...(await response.json()), alina: { available: true } });
+    });
+    await act(async () => {
+      await result.current.refresh();
+    });
+    expect(result.current.alinaAvailable).toBe(true);
+  });
+
   it("turns a late change from an older revision into a proposal, without a request", async () => {
     startServer({ revision: 2, basis: basisWith({ style: "warm" }) });
     const { result } = open();

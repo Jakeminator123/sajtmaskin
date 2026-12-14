@@ -412,6 +412,16 @@ const SURFACES: SurfaceEntry[] = [
     decisions: [],
   },
   {
+    surface: "Förberedelsen före första bygget (byggaren, «Förbered med Alina»)",
+    who: "Inloggad ägare av projektet, inom `ALINA_AVATAR_AUDIENCE` (admin alltid, alla konton med `accounts`)",
+    what: "Samma uppslag som registerlabbet, med en smalare verktygsuppsättning och utan byggdirektiv. Hennes kort blir förslag under kraven och skissändringar blir förslag som kunden själv tillämpar. Kontexten byggs på servern ur kundens eget underlag. Bara krav och val följer med till bygget, inte samtalet.",
+    sources: [
+      "src/app/api/projects/[id]/preparation/alina/route.ts",
+      "src/components/builder/preparation/PrepAlinaColumn.tsx",
+    ],
+    decisions: [],
+  },
+  {
     surface: "`/demo` och `/demo/builder`",
     who: "Alla",
     what: "Ingen Alina. Demon har en egen simulerad samtalsbild.",
@@ -879,6 +889,7 @@ function renderLimits(limits: Limits): string[] {
     ["Chattens turer per inloggat konto", `${formatNumber(accountDay.maxRequests)} per dygn`, "src/lib/rate-limit.ts"],
     ["Chattens turer per utloggad besökare (IP)", `${formatNumber(guestDay.maxRequests)} per dygn`, "src/lib/rate-limit.ts"],
     ["Chattens turer per minut", perWindow("openclaw:chat"), "src/lib/rate-limit.ts"],
+    ["Frågor i förberedelsen per projekt (utöver kontots dygnstak)", `${formatNumber(rateLimit("alina:preparation:project-day").maxRequests)} per dygn`, "src/lib/rate-limit.ts"],
     ["Meddelanden i historiken som skickas med", `inloggad ${formatNumber(OPENCLAW_CHAT_MAX_MESSAGES)}, utloggad ${formatNumber(OPENCLAW_GUEST_MAX_MESSAGES)}`, "src/lib/openclaw/message-validation.ts"],
     ["Tecken per meddelande", `inloggad ${formatNumber(OPENCLAW_CHAT_MAX_CONTENT_CHARS)}, utloggad ${formatNumber(OPENCLAW_GUEST_MAX_CONTENT_CHARS)}`, "src/lib/openclaw/message-validation.ts"],
   ];

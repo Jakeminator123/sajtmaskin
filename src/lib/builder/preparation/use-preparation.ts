@@ -127,6 +127,14 @@ export interface PreparationController {
   resolveStale(keep: "server" | "mine"): void;
   /** Alina's change, from the revision her question was asked from. */
   submitAlinaChange(change: { baseRevision: number | null; patch: PreparationAlinaPatch }): Promise<"applied" | "proposal">;
+  /**
+   * Alina's change as a proposal only, whatever its revision: for what would
+   * reach the build (the sketch), so it is never applied without the
+   * customer's click (L5c PR N).
+   */
+  proposeAlinaChange(change: { baseRevision: number | null; patch: PreparationAlinaPatch }): void;
+  /** The server says this account can ask Alina here (the `GET`; configuration and audience, no call to her). */
+  alinaAvailable: boolean;
   applyProposal(id: string): void;
   dismissProposal(id: string): void;
   /** Saves a waiting change, then confirms the saved revision. */
@@ -160,6 +168,7 @@ type View = {
   stale: PreparationServerBasis | null;
   error: string | null;
   proposals: PreparationAlinaProposal[];
+  alinaAvailable: boolean;
 };
 
 /** `leaving`: the panel closes or unmounts; the waiting change is sent anyway. */
@@ -233,6 +242,7 @@ function initialView(entry: PreparationEntry): View {
     stale: null,
     error: null,
     proposals: [],
+    alinaAvailable: false,
   };
 }
 
@@ -512,6 +522,8 @@ export function usePreparation({
       return;
     }
     const facts = (json.facts ?? null) as PreparationFacts | null;
+    const alina = json.alina && typeof json.alina === "object" ? (json.alina as { available?: unknown }) : null;
+    if ((alina?.available === true) !== viewRef.current.alinaAvailable) publish({ alinaAvailable: alina?.available === true });
     const draft = readServerBasis(json.draft);
     const current = viewRef.current;
     if (!draft) {
@@ -736,6 +748,12 @@ export function usePreparation({
     return "applied";
   }, [currentBasis, enabled, projectId, publish, put, recordSavedRevision]);
 
+  const proposeAlinaChange = useCallback((
+    { baseRevision, patch }: { baseRevision: number | null; patch: PreparationAlinaPatch },
+  ) => {
+    publish({ proposals: [...viewRef.current.proposals, { id: crypto.randomUUID(), baseRevision, patch }] });
+  }, [publish]);
+
   const applyProposal = useCallback((id: string) => {
     const proposal = viewRef.current.proposals.find((item) => item.id === id);
     if (!proposal) return;
@@ -807,6 +825,8 @@ export function usePreparation({
     refresh,
     resolveStale,
     submitAlinaChange,
+    proposeAlinaChange,
+    alinaAvailable: view.alinaAvailable,
     applyProposal,
     dismissProposal,
     confirm,
