@@ -27,6 +27,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   DEFAULT_INIT_BUILD_CHOICES,
   MAX_PAGE_COUNT_CHOICE,
+  bindInitBuildChoicesToProject,
   editInitBuildChoices,
   getCurrentInitBuildChoices,
   getCustomerInitBuildChoices,
@@ -49,6 +50,28 @@ import type {
 
 /** Contract §2: one save per pause in the customer's changes. */
 export const PREPARATION_SAVE_DEBOUNCE_MS = 800;
+
+/**
+ * A `keepalive` request body may be at most 64 KiB (Fetch standard); a larger
+ * one is refused before it is sent. A save on leaving above this margin goes
+ * as an ordinary request instead (it may not outlive the page, but it is sent).
+ */
+export const PREPARATION_KEEPALIVE_MAX_BYTES = 60_000;
+
+/** JSON with sorted keys and no `undefined`: two equal bases give equal text. */
+function canonicalText(value: unknown): string {
+  const canonical = (input: unknown): unknown => {
+    if (Array.isArray(input)) return input.map(canonical);
+    if (input && typeof input === "object") {
+      return Object.fromEntries(Object.entries(input)
+        .filter(([, entry]) => entry !== undefined)
+        .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+        .map(([key, entry]) => [key, canonical(entry)]));
+    }
+    return input;
+  };
+  return JSON.stringify(canonical(value));
+}
 
 export type PreparationStatus = "idle" | "loading" | "saving" | "stale" | "error";
 
@@ -73,7 +96,11 @@ export type PreparationServerBasis = { revision: number; digest: string; basis: 
 export type PreparationConfirmResult =
   | { ok: true; confirmed: Omit<PreparationConfirmation, "startedBy">; capacity: CapacityReport }
   | { ok: false; reason: "unsaved" | "stale" | "error"; message: string }
-  | { ok: false; reason: "capacity"; message: string; capacity: CapacityReport };
+  | { ok: false; reason: "capacity"; message: string; capacity: CapacityReport }
+  /** #2256: this revision builds, or was built; a new build needs a changed basis. Nothing is read again. */
+  | { ok: false; reason: "already_started"; message: string; startedBy: string | null }
+  /** #2256: the sketch's component sources could not be read; nothing was confirmed. Try again. */
+  | { ok: false; reason: "sources_unreadable"; message: string; items: string[] };
 
 export interface PreparationController {
   status: PreparationStatus;
@@ -141,7 +168,7 @@ type FlushOptions = { leaving?: boolean };
 type PutResult =
   | { kind: "ok"; revision: number; digest: string }
   | { kind: "stale"; current: PreparationServerBasis | null }
-  | { kind: "error"; message: string };
+  | { kind: "error"; message: string; unanswered?: true };
 
 export function emptyPreparationBasis(entry: PreparationEntry = "builder"): PreparationBasisV1 {
   return {
@@ -272,6 +299,12 @@ export function usePreparation({
   const choicesChangedBeforeOpenRef = useRef(false);
   /** Set while the hook writes the store itself, so it is not read as the customer's change. */
   const applyingRef = useRef(false);
+  /**
+   * The basis of a save whose answer never came (a network error): the server
+   * may hold it. A later 409 whose `current` is exactly this basis is this
+   * page's own save, not another tab's.
+   */
+  const unansweredSaveRef = useRef<PreparationBasisV1 | null>(null);
   const flushRef = useRef<(options?: FlushOptions) => Promise<void>>(async () => {});
 
   useEffect(() => {
@@ -321,13 +354,16 @@ export function usePreparation({
     keepalive = false,
   ): Promise<PutResult> => {
     if (!projectId) return { kind: "error", message: "Projektet saknas." };
+    const text = JSON.stringify(body);
+    // A save sent while the panel closes may outlive the page, but only a
+    // body under the keepalive limit is sent that way at all.
+    const outlivesPage = keepalive && new TextEncoder().encode(text).byteLength <= PREPARATION_KEEPALIVE_MAX_BYTES;
     try {
       const response = await fetch(preparationUrl(projectId), {
         method: "PUT",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify(body),
-        // A save sent while the panel closes may outlive the page.
-        ...(keepalive && { keepalive: true }),
+        body: text,
+        ...(outlivesPage && { keepalive: true }),
       });
       const json = await readJson(response);
       if (response.ok && typeof json.revision === "number" && typeof json.digest === "string") {
@@ -336,7 +372,8 @@ export function usePreparation({
       if (response.status === 409) return { kind: "stale", current: readServerBasis(json.current) };
       return { kind: "error", message: messageOf(json, "Underlaget kunde inte sparas.") };
     } catch {
-      return { kind: "error", message: "Underlaget kunde inte sparas. Kontrollera anslutningen." };
+      // No answer: the server may have saved it.
+      return { kind: "error", message: "Underlaget kunde inte sparas. Kontrollera anslutningen.", unanswered: true };
     }
   }, [projectId]);
 
@@ -391,6 +428,8 @@ export function usePreparation({
         { baseRevision: start.server.revision, saveId, by: "customer", basis: parsed.data },
         Boolean(options.leaving),
       );
+      if (result.kind === "ok") unansweredSaveRef.current = null;
+      if (result.kind === "error" && result.unanswered) unansweredSaveRef.current = parsed.data;
       if (!stillCurrent()) {
         // The panel closed meanwhile. An accepted save of this project still
         // moves the revision forward, so the next save (also the one sent on
@@ -401,6 +440,9 @@ export function usePreparation({
             dirty: editSeqRef.current !== sentSeq,
             ...(viewRef.current.status === "saving" && { status: "idle" as const }),
           });
+        } else if (viewRef.current.status === "saving") {
+          // A refused or lost save after closing: nothing is being saved any more.
+          publish({ status: "idle" });
         }
         return;
       }
@@ -412,6 +454,21 @@ export function usePreparation({
         return;
       }
       if (result.kind === "stale") {
+        // This page's own save whose answer was lost (or this very basis): the
+        // server already holds it. Not another tab: take its revision quietly
+        // and save what changed since on top of it.
+        const current = result.current;
+        const own = current && [unansweredSaveRef.current, parsed.data].some((basis) =>
+          basis !== null && canonicalText(basis) === canonicalText(current.basis));
+        if (current && own) {
+          unansweredSaveRef.current = null;
+          pendingSaveRef.current = null;
+          const sameAsSent = canonicalText(current.basis) === canonicalText(parsed.data);
+          const dirty = !sameAsSent || editSeqRef.current !== sentSeq;
+          publish({ status: "idle", server: { revision: current.revision, digest: current.digest, basis: current.basis }, dirty, error: null });
+          if (dirty) schedule();
+          return;
+        }
         clearTimer();
         publish({ status: "stale", stale: result.current, error: null });
         return;
@@ -484,8 +541,17 @@ export function usePreparation({
           loadChoicesIntoStore(draft.basis.choices);
         } else if (!choicesChangedBeforeOpenRef.current && editedChoiceFieldsRef.current.size > 0) {
           const store = basisChoicesFromStore(getCurrentInitBuildChoices());
-          const picked = Object.fromEntries([...editedChoiceFieldsRef.current].map((field) => [field, store[field]]));
-          loadChoicesIntoStore(editInitBuildChoices(draft.basis.choices, picked));
+          const picked: Partial<InitBuildChoices> = Object.fromEntries(
+            [...editedChoiceFieldsRef.current].map((field) => [field, store[field]]));
+          const merged = editInitBuildChoices(draft.basis.choices, picked);
+          // A variant (and its card) the customer picked in the same change
+          // as a new style or site type is theirs: the edit rule only drops
+          // the draft's own variant, never the one just chosen (PR M).
+          if (picked.variantId) {
+            merged.variantId = picked.variantId;
+            if (picked.inspirationTemplateId) merged.inspirationTemplateId = picked.inspirationTemplateId;
+          }
+          loadChoicesIntoStore(merged);
         }
         publish({
           facts, confirmed, status: keepStatus(),
@@ -531,6 +597,12 @@ export function usePreparation({
     const { dirty, status } = viewRef.current;
     if (waiting && dirty && status !== "stale") void flushRef.current({ leaving: true });
   }, [clearTimer]);
+
+  // The store's choices belong to one project: B never saves A's (PR M).
+  // Before the open effect, so a switch resets the store before B's draft loads.
+  useEffect(() => {
+    bindInitBuildChoicesToProject(projectId);
+  }, [projectId]);
 
   // Open, close and project change.
   useEffect(() => {
@@ -694,6 +766,14 @@ export function usePreparation({
         const confirmed = json.confirmed as Omit<PreparationConfirmation, "startedBy">;
         publish({ confirmed: { ...confirmed, startedBy: null } });
         return { ok: true, confirmed, capacity: json.capacity as CapacityReport };
+      }
+      if (response.status === 409 && json.error === "preparation_already_started") {
+        return { ok: false, reason: "already_started", message,
+          startedBy: typeof json.startedBy === "string" ? json.startedBy : null };
+      }
+      if (response.status === 503 && json.error === "preparation_sources_unreadable") {
+        const items = Array.isArray(json.items) ? json.items.filter((item): item is string => typeof item === "string") : [];
+        return { ok: false, reason: "sources_unreadable", message, items };
       }
       if (response.status === 409) {
         // Another writer saved after this tab: read again before a new confirmation.

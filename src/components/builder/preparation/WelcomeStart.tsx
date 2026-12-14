@@ -1,0 +1,221 @@
+"use client";
+
+/**
+ * Välkomsten före första bygget (L5b PR M, kontrakt §3.1). Utan förberedelse
+ * (guidad ingång, kostnadsfri, revision) är den exakt dagens välkomst. Med
+ * förberedelse får kunden två vägar: «Bygg direkt» är dagens start, helt
+ * oförändrad, och «Förbered» öppnar förberedelsepanelen.
+ *
+ * Panelens öppna läge bor i `preparation-session.ts`: välkomsten avmonteras
+ * medan bygget skapas och kommer tillbaka om servern säger nej.
+ */
+import { useEffect, useRef, useState } from "react";
+import { ArrowRight, ChevronDown, ClipboardList, SlidersHorizontal } from "lucide-react";
+import { Button } from "@/components/ui/button";
+import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
+import { PreviewBackdropStage } from "@/components/builder/preview-panel/PreviewBackdropStage";
+import { PreviewPanelInitControls } from "@/components/builder/preview-panel/composer/PreviewPanelInitControls";
+import { bindInitBuildChoicesToProject } from "@/lib/builder/init-build-choices";
+import {
+  clearPendingBuilderDraft,
+  pendingInitDraftChoices,
+  readPendingBuilderDraft,
+  savePendingBuilderDraft,
+} from "@/lib/builder/pending-builder-draft";
+import {
+  claimPreparationSession,
+  openPreparationSession,
+  usePreparationSession,
+} from "@/lib/builder/preparation/preparation-session";
+import type { DesignTheme } from "@/lib/builder/theme-presets";
+import { useWelcomeComposer } from "@/lib/builder/welcome-composer-bridge";
+import { cn } from "@/lib/utils";
+import { PreparationPanel } from "./PreparationPanel";
+
+/**
+ * "i chatten till vänster" stämmer bara på desktop. Under `lg` ligger chatten
+ * i en egen flik, så texten säger det i stället (CSS väljer, inget JS-mått).
+ */
+function ChatLocation() {
+  return (
+    <>
+      <span className="hidden lg:inline">till vänster</span>
+      <span className="lg:hidden">(fliken Chatt)</span>
+    </>
+  );
+}
+
+/** The builder's own entry may be prepared; the shell passes `null` for the others. */
+export interface WelcomePreparationEntry {
+  /** The builder's project (`mediaProjectId`); `null` until it exists. */
+  projectId: string | null;
+  signedIn: boolean;
+  /** Opens the sign-in (`setAuthModalReason("builder")`). */
+  onRequestSignIn: () => void;
+}
+
+export interface WelcomeStartProps {
+  preparation: WelcomePreparationEntry | null;
+  hasPrefilledPrompt: boolean;
+  designTheme?: DesignTheme;
+  onDesignThemeChange?: (theme: DesignTheme) => void;
+  themeLocked: boolean;
+}
+
+export function WelcomeStart({
+  preparation,
+  hasPrefilledPrompt,
+  designTheme,
+  onDesignThemeChange,
+  themeLocked,
+}: WelcomeStartProps) {
+  const [buildChoicesOpen, setBuildChoicesOpen] = useState(false);
+  // Chattens utkast + start (publiceras av komposern före första bygget). Tom
+  // ögonblicksbild → neutralt förslag och ingen startknapp, aldrig en död knapp.
+  const welcomeComposer = useWelcomeComposer();
+  const session = usePreparationSession();
+  const hasEntry = preparation !== null;
+  const projectId = preparation?.projectId ?? null;
+  const signedIn = preparation?.signedIn ?? false;
+  const preparing = hasEntry && signedIn && session.open;
+
+  // A guest's session becomes the project's once the builder has one; another project's closes.
+  useEffect(() => {
+    if (hasEntry) claimPreparationSession(projectId);
+  }, [hasEntry, projectId, session.open, session.projectId]);
+  // The choices belong to the project they were made for: a new project starts
+  // from the defaults, so B's draft is never saved with A's choices. Only the
+  // builder's own entry; a guided or kostnadsfri entry hydrates its own.
+  useEffect(() => {
+    if (hasEntry) bindInitBuildChoicesToProject(projectId);
+  }, [hasEntry, projectId]);
+
+  // Signed in on this page: the guest's saved return has done its job.
+  const resumeSaveId = session.resumeSaveId;
+  useEffect(() => {
+    if (!signedIn || !resumeSaveId) return;
+    if (readPendingBuilderDraft()?.preparationSaveId === resumeSaveId) clearPendingBuilderDraft();
+  }, [resumeSaveId, signedIn]);
+
+  // Back from the panel with the keyboard: focus lands on «Förbered» again.
+  const prepareButtonRef = useRef<HTMLButtonElement>(null);
+  const wasPreparingRef = useRef(preparing);
+  useEffect(() => {
+    if (wasPreparingRef.current && !preparing) prepareButtonRef.current?.focus();
+    wasPreparingRef.current = preparing;
+  }, [preparing]);
+
+  if (preparing) {
+    return (
+      <PreviewBackdropStage motion statusKey="prepare" variant="prepare">
+        <PreparationPanel
+          projectId={projectId}
+          designTheme={designTheme}
+          onDesignThemeChange={onDesignThemeChange}
+          themeLocked={themeLocked}
+        />
+      </PreviewBackdropStage>
+    );
+  }
+
+  const welcomeDescription = welcomeComposer.draft;
+  const welcomeStart =
+    welcomeComposer.start && welcomeDescription.trim() ? welcomeComposer.start : null;
+
+  const openPreparation = () => {
+    if (!preparation) return;
+    if (!signedIn) {
+      // The guest signs in first; the draft brings the panel back after the return.
+      const saveId = crypto.randomUUID();
+      savePendingBuilderDraft({
+        text: welcomeDescription,
+        preparationOpen: true,
+        preparationSaveId: saveId,
+        ...pendingInitDraftChoices(),
+      });
+      openPreparationSession(null, { resumeSaveId: saveId });
+      preparation.onRequestSignIn();
+      return;
+    }
+    openPreparationSession(projectId);
+  };
+
+  return (
+    <PreviewBackdropStage motion statusKey="welcome" variant="welcome">
+      <div className="w-full text-left">
+        <h2 className="text-foreground mb-2 text-lg font-semibold tracking-tight">
+          {hasPrefilledPrompt ? "Din beskrivning är klar" : "Vad vill du bygga?"}
+        </h2>
+        <p className="text-muted-foreground mb-4 text-sm leading-relaxed">
+          {hasPrefilledPrompt ? (
+            <>
+              Den ligger i chatten <ChatLocation />.{" "}
+              {welcomeStart
+                ? "Skapa första utkastet eller anpassa byggförvalen först."
+                : "Anpassa byggförvalen om du vill och tryck sedan på pilen i chatten för att skapa första utkastet."}
+            </>
+          ) : (
+            <>
+              Beskriv din sajt i chatten <ChatLocation /> för att starta. Du kan också välja
+              färgtema och andra byggförval.
+            </>
+          )}
+        </p>
+
+        <Collapsible open={buildChoicesOpen} onOpenChange={setBuildChoicesOpen}>
+          <CollapsibleTrigger asChild>
+            <Button type="button" variant="outline" className="w-full justify-start gap-2">
+              <SlidersHorizontal className="size-4" aria-hidden="true" />
+              Byggförval
+              <ChevronDown
+                className={cn(
+                  "ml-auto size-4 transition-transform",
+                  buildChoicesOpen && "rotate-180",
+                )}
+                aria-hidden="true"
+              />
+            </Button>
+          </CollapsibleTrigger>
+          <CollapsibleContent className="pt-3">
+            <PreviewPanelInitControls
+              designTheme={designTheme}
+              onDesignThemeChange={onDesignThemeChange}
+              themeLocked={themeLocked}
+              description={welcomeDescription}
+            />
+          </CollapsibleContent>
+        </Collapsible>
+
+        {preparation ? (
+          <div className="mt-3 grid gap-2 sm:grid-cols-2">
+            {welcomeStart ? (
+              <Button type="button" onClick={() => welcomeStart()}>
+                Bygg direkt
+                <ArrowRight className="size-4" aria-hidden="true" />
+              </Button>
+            ) : null}
+            <Button
+              ref={prepareButtonRef}
+              type="button"
+              variant={welcomeStart ? "outline" : "default"}
+              className={cn(!welcomeStart && "sm:col-span-2")}
+              onClick={openPreparation}
+            >
+              <ClipboardList className="size-4" aria-hidden="true" />
+              Förbered
+            </Button>
+            <p className="text-muted-foreground text-xs leading-relaxed sm:col-span-2">
+              Förbered: välj funktioner och utseende och berätta om företaget innan bygget startar.
+              {signedIn ? null : " Kräver inloggning."}
+            </p>
+          </div>
+        ) : welcomeStart ? (
+          <Button type="button" className="mt-3 w-full" onClick={() => welcomeStart()}>
+            Skapa första utkastet
+            <ArrowRight className="size-4" aria-hidden="true" />
+          </Button>
+        ) : null}
+      </div>
+    </PreviewBackdropStage>
+  );
+}

@@ -1,0 +1,492 @@
+/**
+ * L5b PR M, prov 3: opening, choosing and colouring the preparation reads and
+ * saves only the build basis and the static catalogs; nothing calls a model
+ * (contract §8). Also the confirm bar: capacity notice, start from the
+ * confirmed revision, the server's refusal, and Esc.
+ */
+import { act, fireEvent, render, screen, within } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { catalogResponse } from "@/components/builder/preview-panel/PreviewPanelDossiers.test-support";
+import {
+  DEFAULT_INIT_BUILD_CHOICES,
+  getCurrentInitBuildChoices,
+  resetInitBuildChoices,
+  resetInitBuildChoicesProjectForTests,
+  setCurrentInitBuildChoices,
+} from "@/lib/builder/init-build-choices";
+import {
+  claimPreparationSession,
+  closePreparationSession,
+  getPreparationSession,
+  openPreparationSession,
+  reportPreparationStartRefusal,
+} from "@/lib/builder/preparation/preparation-session";
+import type { CustomerInitCatalogResponse } from "@/lib/builder/preparation/customer-init-catalog";
+import { resetPreparationCatalogsForTests } from "@/lib/builder/preparation/use-preparation-catalogs";
+import { PREPARATION_SAVE_DEBOUNCE_MS } from "@/lib/builder/preparation/use-preparation";
+import type { PreparationBasisV1 } from "@/lib/builder/preparation/types";
+import type { DesignTheme } from "@/lib/builder/theme-presets";
+import { publishWelcomeComposer, type WelcomeStartOptions } from "@/lib/builder/welcome-composer-bridge";
+import { WelcomeStart } from "./WelcomeStart";
+
+vi.mock("sonner", () => ({ toast: Object.assign(vi.fn(), { success: vi.fn(), error: vi.fn(), warning: vi.fn() }) }));
+
+const PROJECT = "proj_1";
+const ROUTE = `/api/projects/${PROJECT}/preparation`;
+/** Contract §8: preparing never calls these. */
+const FORBIDDEN = [/\/api\/ai\/brief/, /\/api\/openclaw\//, /\/preparation\/alina/, /\/api\/templates\/search/];
+/** Everything the open panel may read or write. */
+const ALLOWED = [
+  new RegExp(`^${ROUTE}(/confirm)?$`),
+  /^\/api\/dossiers\/catalog$/,
+  /^\/api\/builder\/init-catalog(\?|$)/,
+  new RegExp(`^/api/projects/${PROJECT}/preferences$`),
+  // Only after the confirmation said the revision already builds (#2256): the link to that build.
+  new RegExp(`^/api/projects/${PROJECT}/chat$`),
+];
+
+const INIT_CATALOG: CustomerInitCatalogResponse = {
+  success: true,
+  scaffolds: [{
+    siteType: "landing",
+    scaffoldId: "landing-page",
+    variants: [
+      { id: "landing-warm", label: "Varm", motif: "Mjuka former", colorMode: "light",
+        cards: [{ templateId: "tpl_a", title: "Kort A", still: "/a.png" }] },
+      { id: "landing-bold", label: "Djärv", motif: "Stora rubriker", colorMode: "dark",
+        cards: [{ templateId: "tpl_b", title: "Kort B", still: "/b.png" }] },
+    ],
+  }],
+  suggestedDossierIds: ["gallery-lightbox"],
+};
+
+const DEFERRED_PAGE = {
+  transport: "init-choices",
+  items: [{ key: "pages", limit: 3, requested: 4, outcome: "deferred", ids: ["om-oss"], customerText: "Sidan Om oss byggs i nästa steg." }],
+  digest: "c".repeat(64),
+};
+
+type Call = { method: string; url: string; body?: Record<string, unknown> };
+
+function respond(status: number, body: unknown): Response {
+  return Response.json(body, { status });
+}
+
+type ServerOptions = { capacityFirst?: boolean; holdConfirm?: Promise<void>; confirmAnswer?: { status: number; body: unknown } };
+
+function fakeServer(options: ServerOptions = {}) {
+  const state = { revision: 0, basis: null as PreparationBasisV1 | null, confirmations: 0 };
+  const calls: Call[] = [];
+  const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = String(input);
+    const method = init?.method ?? "GET";
+    const body = typeof init?.body === "string" ? (JSON.parse(init.body) as Record<string, unknown>) : undefined;
+    calls.push({ method, url, ...(body && { body }) });
+    const digest = state.revision.toString(16).padStart(64, "0");
+    if (url === ROUTE && method === "GET") {
+      return respond(200, {
+        draft: state.basis && { revision: state.revision, digest, basis: state.basis, updatedBy: "customer", confirmed: null },
+        facts: { business: null, lastSetAt: null },
+      });
+    }
+    if (url === ROUTE && method === "PUT" && body) {
+      if ((state.revision || null) !== body.baseRevision) return respond(409, { error: "preparation_stale", current: null });
+      state.revision += 1;
+      state.basis = body.basis as PreparationBasisV1;
+      return respond(200, { revision: state.revision, digest: state.revision.toString(16).padStart(64, "0") });
+    }
+    if (url === `${ROUTE}/confirm` && method === "POST" && body) {
+      if (options.holdConfirm) await options.holdConfirm;
+      if (options.confirmAnswer) return respond(options.confirmAnswer.status, options.confirmAnswer.body);
+      if (options.capacityFirst && body.acknowledgedCapacity !== DEFERRED_PAGE.digest) {
+        return respond(422, { error: "preparation_capacity", message: "Allt ryms inte.", capacity: DEFERRED_PAGE });
+      }
+      state.confirmations += 1;
+      return respond(200, {
+        confirmed: { revision: state.revision, digest, id: `confirmed_${state.confirmations}` },
+        capacity: options.capacityFirst ? DEFERRED_PAGE : { transport: "init-choices", items: [], digest: "0".repeat(64) },
+      });
+    }
+    if (url === "/api/dossiers/catalog") return respond(200, catalogResponse());
+    if (url.startsWith("/api/builder/init-catalog")) return respond(200, INIT_CATALOG);
+    if (url === `/api/projects/${PROJECT}/preferences`) return respond(200, { success: true, business: null, lastSetAt: null });
+    if (url === `/api/projects/${PROJECT}/chat`) return respond(200, { chatId: "chat_started" });
+    return respond(404, { error: "not_found" });
+  });
+  return { state, calls, fetchMock, puts: () => calls.filter((call) => call.method === "PUT") };
+}
+
+let server: ReturnType<typeof fakeServer>;
+
+function startServer(options?: ServerOptions) {
+  server = fakeServer(options);
+  vi.stubGlobal("fetch", server.fetchMock);
+  return server;
+}
+
+async function settle(ms = 0) {
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(ms);
+  });
+}
+
+function renderWelcome(designTheme: DesignTheme = "off") {
+  const onDesignThemeChange = vi.fn();
+  const props = (theme: DesignTheme) => ({
+    preparation: { projectId: PROJECT, signedIn: true, onRequestSignIn: vi.fn() },
+    hasPrefilledPrompt: false,
+    designTheme: theme,
+    onDesignThemeChange,
+    themeLocked: false,
+  });
+  const view = render(<WelcomeStart {...props(designTheme)} />);
+  return { ...view, onDesignThemeChange, setTheme: (theme: DesignTheme) => view.rerender(<WelcomeStart {...props(theme)} />) };
+}
+
+/** The row's own button; the label also stands, hidden, in the row's action names. */
+function rowButton(label: string): HTMLElement {
+  return screen.getAllByText(label)
+    .map((element) => element.closest("button")!)
+    .find((button) => !/^(Välj bort|Huvudknapp)/.test(button.textContent ?? ""))!;
+}
+
+let start: ReturnType<typeof vi.fn<(options?: WelcomeStartOptions) => void>>;
+
+beforeEach(() => {
+  vi.useFakeTimers();
+  start = vi.fn<(options?: WelcomeStartOptions) => void>();
+  publishWelcomeComposer({ draft: "Ett kafé i Malmö med uteservering", start, startPrepared: start });
+  // The customer chose the site type in Byggförval before opening.
+  setCurrentInitBuildChoices({ ...DEFAULT_INIT_BUILD_CHOICES, siteType: "landing" });
+});
+
+afterEach(() => {
+  // Every test: only the basis, the static catalogs and the company facts were called.
+  for (const call of server?.calls ?? []) {
+    for (const pattern of FORBIDDEN) expect(call.url).not.toMatch(pattern);
+    expect(ALLOWED.some((pattern) => pattern.test(call.url))).toBe(true);
+  }
+  vi.useRealTimers();
+  vi.unstubAllGlobals();
+  publishWelcomeComposer(null);
+  closePreparationSession();
+  resetInitBuildChoices();
+  resetInitBuildChoicesProjectForTests();
+  resetPreparationCatalogsForTests();
+});
+
+describe("PreparationPanel: no model call while preparing (prov 3)", () => {
+  it("opens, picks, deselects, chooses an expression, a card and a palette with only basis and catalog requests", async () => {
+    startServer();
+    const { setTheme } = renderWelcome();
+    fireEvent.click(screen.getByRole("button", { name: /^Förbered/ }));
+    await settle();
+
+    // Opening reads and saves nothing else (no PUT on open, contract §3.2).
+    expect(server.calls.map(({ method, url }) => `${method} ${url}`).sort()).toEqual([
+      "GET /api/builder/init-catalog?siteType=landing",
+      "GET /api/dossiers/catalog",
+      `GET ${ROUTE}`,
+    ]);
+
+    fireEvent.click(screen.getByRole("button", { name: /^Varm/ }));
+    await settle();
+    fireEvent.click(screen.getByRole("button", { name: /Kort A/ }));
+    fireEvent.click(rowButton("Klarna Checkout"));
+    fireEvent.click(screen.getByRole("button", { name: "Välj bort Bildgalleri med lightbox" }));
+    setTheme("blue");
+    await settle(PREPARATION_SAVE_DEBOUNCE_MS);
+
+    expect(server.puts()).toHaveLength(1);
+    const basis = server.puts()[0].body!.basis as PreparationBasisV1;
+    expect(basis.choices).toMatchObject({
+      siteType: "landing",
+      variantId: "landing-warm",
+      inspirationTemplateId: "tpl_a",
+      dossierIds: ["klarna-checkout"],
+      excludedDossierIds: ["gallery-lightbox"],
+    });
+    expect(basis.theme).toEqual({ designThemePreset: "blue", themeColors: null });
+    expect(screen.getByRole("status", { name: "" }).textContent).toContain("Sparat");
+
+    // The company part reads the project's facts, nothing more.
+    fireEvent.mouseDown(screen.getByRole("tab", { name: "Om företaget" }));
+    await settle();
+    expect(server.calls.some(({ url }) => url === `/api/projects/${PROJECT}/preferences`)).toBe(true);
+    expect(start).not.toHaveBeenCalled();
+  });
+
+  it("drops the card when the customer changes the expression, and offers only that expression's cards", async () => {
+    startServer();
+    renderWelcome();
+    fireEvent.click(screen.getByRole("button", { name: /^Förbered/ }));
+    await settle();
+    fireEvent.click(screen.getByRole("button", { name: /^Varm/ }));
+    await settle();
+    fireEvent.click(screen.getByRole("button", { name: /Kort A/ }));
+    expect(getCurrentInitBuildChoices().inspirationTemplateId).toBe("tpl_a");
+
+    fireEvent.click(screen.getByRole("button", { name: /^Djärv/ }));
+    await settle();
+    expect(getCurrentInitBuildChoices()).toMatchObject({ variantId: "landing-bold" });
+    expect(getCurrentInitBuildChoices()).not.toHaveProperty("inspirationTemplateId");
+    const cards = screen.getByRole("list", { name: "Inspirationskort" });
+    expect(within(cards).queryByText("Kort A")).toBeNull();
+    expect(within(cards).getByText("Kort B")).toBeTruthy();
+  });
+});
+
+describe("PreparationPanel: confirm and build", () => {
+  it("shows the capacity notice, waits for the acknowledgement, then starts from the confirmed revision", async () => {
+    startServer({ capacityFirst: true });
+    renderWelcome();
+    fireEvent.click(screen.getByRole("button", { name: /^Förbered/ }));
+    await settle();
+
+    fireEvent.click(screen.getByRole("button", { name: /Bekräfta och bygg/ }));
+    await settle();
+    // The composer's text was saved as the basis's prompt before the confirmation.
+    expect(server.puts()[0].body!.basis).toMatchObject({ prompt: "Ett kafé i Malmö med uteservering" });
+    expect(screen.getByText("Sidan Om oss byggs i nästa steg.")).toBeTruthy();
+    expect(start).not.toHaveBeenCalled();
+    const build = screen.getByRole("button", { name: /Bekräfta och bygg/ }) as HTMLButtonElement;
+    expect(build.disabled).toBe(true);
+
+    fireEvent.click(screen.getByRole("checkbox"));
+    expect(build.disabled).toBe(false);
+    fireEvent.click(build);
+    await settle();
+
+    const confirms = server.calls.filter(({ url }) => url === `${ROUTE}/confirm`);
+    expect(confirms.at(-1)!.body).toMatchObject({ revision: 1, acknowledgedCapacity: DEFERRED_PAGE.digest });
+    expect(start).toHaveBeenCalledExactlyOnceWith({ preparation: { revision: 1 } });
+    expect(getPreparationSession().starting).toBe(true);
+
+    // The hook is off once the build is handed over: a late store change saves nothing.
+    const puts = server.puts().length;
+    act(() => setCurrentInitBuildChoices({ ...getCurrentInitBuildChoices(), tone: "warm" }));
+    await settle(5 * PREPARATION_SAVE_DEBOUNCE_MS);
+    expect(server.puts()).toHaveLength(puts);
+  });
+
+  it("offers nothing to start while the composer cannot send", async () => {
+    startServer();
+    publishWelcomeComposer({ draft: "", start: null });
+    renderWelcome();
+    fireEvent.click(screen.getByRole("button", { name: /^Förbered/ }));
+    await settle();
+    expect((screen.getByRole("button", { name: /Bekräfta och bygg/ }) as HTMLButtonElement).disabled).toBe(true);
+    expect(screen.getByText(/Skriv vad du vill bygga i chatten först/)).toBeTruthy();
+  });
+
+  it("shows the server's refusal of an already started build with a link, and starts nothing by itself", async () => {
+    startServer();
+    openPreparationSession(PROJECT);
+    reportPreparationStartRefusal({
+      reason: "preparation_already_started",
+      message: "Ett bygge från den här bekräftelsen pågår redan eller är klart.",
+      startedBy: "11111111-1111-4111-8111-111111111111",
+      chatId: "chat_started",
+      chatHref: "/builder?chatId=chat_started&project=proj_1",
+    });
+    renderWelcome();
+    await settle(5 * PREPARATION_SAVE_DEBOUNCE_MS);
+
+    expect(screen.getByRole("alert").textContent).toMatch(/redan startat/);
+    expect(screen.getByRole("link", { name: "Öppna bygget" }).getAttribute("href")).toBe("/builder?chatId=chat_started&project=proj_1");
+    expect(screen.getByRole("button", { name: /Bekräfta igen och bygg/ })).toBeTruthy();
+    expect(start).not.toHaveBeenCalled();
+  });
+
+  it("asks for a new confirmation after a changed basis, free and without a model", async () => {
+    startServer();
+    openPreparationSession(PROJECT);
+    reportPreparationStartRefusal({
+      reason: "preparation_unconfirmed_changes", message: "x", startedBy: null, chatId: null, chatHref: null,
+    });
+    renderWelcome();
+    await settle();
+    expect(screen.getByRole("alert").textContent).toMatch(/bekräfta igen/);
+    fireEvent.click(screen.getByRole("button", { name: /Bekräfta igen och bygg/ }));
+    await settle();
+    expect(start).toHaveBeenCalledExactlyOnceWith({ preparation: { revision: 1 } });
+  });
+
+  // Review of #2255, F-B: a text the chat would route elsewhere (a web address,
+  // a video order) still starts from the basis; the plain start is off for it.
+  it("starts from the basis when the chat would route the text elsewhere", async () => {
+    startServer();
+    publishWelcomeComposer({ draft: "Bygg som https://exempel.se", start: null, startPrepared: start });
+    renderWelcome();
+    fireEvent.click(screen.getByRole("button", { name: /^Förbered/ }));
+    await settle();
+    expect(screen.queryByText(/Skriv vad du vill bygga i chatten först/)).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: /Bekräfta och bygg/ }));
+    await settle();
+    expect(start).toHaveBeenCalledExactlyOnceWith({ preparation: { revision: 1 } });
+  });
+
+  it("locks choices, requirements and company facts while the confirmation runs (F-A)", async () => {
+    let release!: () => void;
+    startServer({ holdConfirm: new Promise<void>((resolve) => { release = resolve; }) });
+    renderWelcome();
+    fireEvent.click(screen.getByRole("button", { name: /^Förbered/ }));
+    await settle();
+    fireEvent.click(screen.getByRole("button", { name: /Bekräfta och bygg/ }));
+    await settle();
+
+    // The confirmation waits: neither part can change the basis.
+    const variant = screen.getByRole("button", { name: /^Varm/ });
+    expect(variant.closest("fieldset[disabled]")).not.toBeNull();
+    fireEvent.click(variant);
+    expect(getCurrentInitBuildChoices()).not.toHaveProperty("variantId");
+    fireEvent.mouseDown(screen.getByRole("tab", { name: "Om företaget" }));
+    await settle();
+    expect(screen.getByPlaceholderText(/Till exempel: fler bokningar/).closest("fieldset[disabled]")).not.toBeNull();
+    expect(screen.getByLabelText("Telefon").closest("fieldset[disabled]")).not.toBeNull();
+
+    await act(async () => release());
+    await settle();
+    expect(start).toHaveBeenCalledExactlyOnceWith({ preparation: { revision: 1 } });
+  });
+
+  it("confirms and starts once on a double click while the confirmation waits (F-D)", async () => {
+    let release!: () => void;
+    startServer({ holdConfirm: new Promise<void>((resolve) => { release = resolve; }) });
+    renderWelcome();
+    fireEvent.click(screen.getByRole("button", { name: /^Förbered/ }));
+    await settle();
+    const build = screen.getByRole("button", { name: /Bekräfta och bygg/ });
+    fireEvent.click(build);
+    fireEvent.click(build);
+    await settle();
+    fireEvent.click(screen.getByRole("button", { name: /Bekräfta och bygg/ }));
+    await act(async () => release());
+    await settle();
+
+    expect(server.calls.filter(({ url }) => url === `${ROUTE}/confirm`)).toHaveLength(1);
+    // One start is one order: `useCreateChat` gives it one `x-build-request-id`.
+    expect(start).toHaveBeenCalledExactlyOnceWith({ preparation: { revision: 1 } });
+  });
+});
+
+// #2256: the confirmation itself can refuse an already started revision, or
+// fail to read the sketch's sources. Neither reads the basis again in a loop.
+describe("PreparationPanel: the confirmation's own refusals", () => {
+  async function confirmOnce(confirmAnswer: { status: number; body: unknown }) {
+    startServer({ confirmAnswer });
+    renderWelcome();
+    fireEvent.click(screen.getByRole("button", { name: /^Förbered/ }));
+    await settle();
+    fireEvent.click(screen.getByRole("button", { name: /Bekräfta och bygg/ }));
+    await settle();
+    return () => server.calls.filter(({ method, url }) => method === "GET" && url === ROUTE).length;
+  }
+
+  it("shows 409 preparation_already_started like the start's refusal: a link, no new reading, no start", async () => {
+    const reads = await confirmOnce({ status: 409, body: {
+      error: "preparation_already_started",
+      message: "Den här versionen av underlaget har redan börjat byggas.",
+      confirmation: { id: "confirmed_1" },
+      startedBy: "11111111-1111-4111-8111-111111111111",
+    } });
+    const readsAfter = reads();
+    await settle(5 * PREPARATION_SAVE_DEBOUNCE_MS);
+
+    expect(screen.getByRole("alert").textContent).toMatch(/redan startat/);
+    expect(screen.queryByText(/ändrades medan du bekräftade/)).toBeNull();
+    expect(screen.getByRole("link", { name: "Öppna bygget" }).getAttribute("href")).toBe("/builder?chatId=chat_started&project=proj_1");
+    expect(getPreparationSession().refusal).toMatchObject({
+      reason: "preparation_already_started", startedBy: "11111111-1111-4111-8111-111111111111", chatId: "chat_started",
+    });
+    // Nothing read again, nothing confirmed again by itself, nothing started.
+    expect(reads()).toBe(readsAfter);
+    expect(server.calls.filter(({ url }) => url === `${ROUTE}/confirm`)).toHaveLength(1);
+    expect(start).not.toHaveBeenCalled();
+  });
+
+  it("shows 503 preparation_sources_unreadable with the parts and a try-again, and starts nothing", async () => {
+    await confirmOnce({ status: 503, body: {
+      error: "preparation_sources_unreadable",
+      message: "Skissens komponenter kunde inte hämtas just nu, så inget bekräftades. Försök igen om en stund.",
+      items: ["@magicui/marquee"],
+    } });
+    const alert = screen.getByRole("alert").textContent ?? "";
+    expect(alert).toMatch(/inget bekräftades/);
+    expect(alert).toContain("@magicui/marquee");
+    expect(alert).toMatch(/Försök igen/);
+    expect(start).not.toHaveBeenCalled();
+    // Trying again is the next step: the button is open.
+    expect((screen.getByRole("button", { name: /Bekräfta och bygg/ }) as HTMLButtonElement).disabled).toBe(false);
+  });
+});
+
+// Review of #2255, N1: «Esc lämnar panelen utan start». While the confirmation
+// runs the panel cannot be left, and a confirmation that answers after the
+// panel was closed some other way starts nothing.
+describe("PreparationPanel: leaving during the confirmation", () => {
+  async function confirmHeld() {
+    let release!: () => void;
+    startServer({ holdConfirm: new Promise<void>((resolve) => { release = resolve; }) });
+    const view = renderWelcome();
+    fireEvent.click(screen.getByRole("button", { name: /^Förbered/ }));
+    await settle();
+    fireEvent.click(screen.getByRole("button", { name: /Bekräfta och bygg/ }));
+    await settle();
+    return { ...view, release: async () => { await act(async () => release()); await settle(); } };
+  }
+
+  it("keeps the panel on Esc and offers no way back while the confirmation runs", async () => {
+    const { release } = await confirmHeld();
+    fireEvent.keyDown(screen.getByRole("region", { name: "Förbered bygget" }), { key: "Escape" });
+    expect(getPreparationSession().open).toBe(true);
+    expect((screen.getByRole("button", { name: /Tillbaka till Bygg direkt/ }) as HTMLButtonElement).disabled).toBe(true);
+    await release();
+    // The customer stayed, so the confirmed basis starts.
+    expect(start).toHaveBeenCalledExactlyOnceWith({ preparation: { revision: 1 } });
+  });
+
+  it("starts nothing when the panel was closed another way before the confirmation answered", async () => {
+    const { release } = await confirmHeld();
+    act(() => closePreparationSession());
+    await release();
+    expect(start).not.toHaveBeenCalled();
+    expect(getPreparationSession().starting).toBe(false);
+    // The confirmation itself went through: it is free and the customer can build later.
+    expect(server.state.confirmations).toBe(1);
+  });
+
+  it("starts nothing when the panel unmounted before the confirmation answered", async () => {
+    const { release, unmount } = await confirmHeld();
+    unmount();
+    await release();
+    expect(start).not.toHaveBeenCalled();
+  });
+
+  it("starts nothing when the project changed before the confirmation answered", async () => {
+    const { release } = await confirmHeld();
+    act(() => claimPreparationSession("proj_other"));
+    await release();
+    expect(start).not.toHaveBeenCalled();
+  });
+});
+
+describe("PreparationPanel: keyboard", () => {
+  it("leaves the panel with Esc, saves the waiting change and starts nothing", async () => {
+    startServer();
+    renderWelcome();
+    fireEvent.click(screen.getByRole("button", { name: /^Förbered/ }));
+    await settle();
+    fireEvent.click(screen.getByRole("button", { name: /^Varm/ }));
+    const region = screen.getByRole("region", { name: "Förbered bygget" });
+    fireEvent.keyDown(region, { key: "Escape" });
+    await settle();
+
+    expect(getPreparationSession().open).toBe(false);
+    expect(server.puts()).toHaveLength(1);
+    expect(start).not.toHaveBeenCalled();
+    expect(screen.queryByRole("region", { name: "Förbered bygget" })).toBeNull();
+    // Focus goes back to the button that opened the panel.
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: /^Förbered/ }));
+  });
+});

@@ -130,6 +130,7 @@ function viewModel(chatId: string | null = "local-chat"): BuilderViewModel {
     selectedModelTier: "pro", enableImageGenerations: false, enableThinking: false,
     setSelectedModelTier: vi.fn(), setTipsEnabled: vi.fn(), setEnableThinking: vi.fn(),
     setEnableImageGenerations: vi.fn(), setCurrentPreviewUrl: vi.fn(), previewRefreshToken: 0,
+    searchParams: new URLSearchParams(),
   } as unknown as BuilderViewModel;
 }
 
