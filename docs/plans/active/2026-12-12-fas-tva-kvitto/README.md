@@ -22,7 +22,7 @@ Besluten står i [beslutsregistret](../../../decisions/README.md), felen i
 |---|---|---|
 | Previewleveransen accepterad | **Väntar på ägarens egen mätning** (samordnarens bedömning: uppfyllt, med anmärkningar) | All kod för den låsta avslutslistan är mergad. Kriterium 1, 3 och 4 är visade i omtaget av pilot 2 och kriterium 2 i pilot 1, alla med anmärkningar (avsnitt 2 och 5); kriterium 5 är visat i brytarprovet. Inte visat i ett bygge: rättningarna efter sista byggena (#2291:s bortval på mejlvägen, #2292:s bildstorlek och placering, som också rättar kvittots falska «Finns på sidan» för den tomma delen) och kriterium 6 och 7, som bara är belagda med tester. Ägaren har sagt att han mäter själv |
 | Hela fas två klar | **Nej** | De uppskjutna raderna i avsnitt 4, mejlvägarnas övriga prov (B2), mätningen av hela kundresan (K6) och ägarfrågorna i avsnitt 9 |
-| Redo för produktion | **Nej** | Promote bara på ägarens ord; därefter checklistan i avsnitt 6. `origin/master` står på `cd44711aa` (#2208, 2026-12-12) |
+| Redo för produktion | **Nej** | Promote bara på ägarens ord; därefter checklistan i avsnitt 6. `origin/master` står på `6a3d6ebfd` (#2295, gatewayns isolering, 2026-12-14); ägarens svar samma kväll om promote: «nej, inte än» |
 
 ## 2. Låst avslutslista (ägarbeslut 2026-12-14 cirka 14:00)
 
@@ -99,7 +99,7 @@ annat står. Påverkan 1–5.
 | `SM-196`, `SM-208`, `SM-211`, `SM-221` | 1–2 | Rättade, #2274 | – |
 | `SM-212` | 1 | Inte tillämplig, raden stängd i #2290 | Granskningen av #2274 visade vägen onåbar |
 | `SM-226`, `SM-202`, `SM-204`, effektlistan (`changeNotApplied`) | 2 | Rättade, #2280 | Rester F3, F4 (1) |
-| `SM-195` | 1 | Rättad på ägarbeslutet 2026-12-14 (grenen `claude/sm-195-tomt-reparationsanrop`; delvis redan i #2280), raden stängd | Ett tomt `/repair` (sammanhanget namnger inget fel) och ett direkt `/quality-gate` på en `repair_available`-version svarar 409 `repair_awaiting_acceptance` före kostnadskontrollen, leasen och varje skrivning: inget utslag, versionen orörd. Läget prövas igen under leasen. En reparation med sammanhang körs som förut. Testat i rutternas tester, inte provat mot databas |
+| `SM-195` | 1 | Rättad på ägarbeslutet 2026-12-14, #2294 `629512fce` (delvis redan i #2280), raden stängd | Ett tomt `/repair` (sammanhanget namnger inget fel) och ett direkt `/quality-gate` på en `repair_available`-version svarar 409 `repair_awaiting_acceptance` före kostnadskontrollen, leasen och varje skrivning: inget utslag, versionen orörd. Läget prövas igen under leasen. En reparation med sammanhang körs som förut. Testat i rutternas tester, inte provat mot databas. Rester ur granskningen (påverkan 1): F3-flödet «Bygg integrationer» visar vid 409 sin gamla text i stället för serverns (K2), och OpenClaws felsökningsverktyg får «unknown» när det kör grinden efter sin egen reparation (K3) |
 | `SM-232` | 2 | Rättad, #2287 | Snabbändringen (också effektbrytaren) skriver ett källkvitto i samma transaktion, så kopian räknas i källversionens grupp. Ingen migrering. Rester R1, R3 (1) |
 | `SM-225` | 1 | Rättad, #2282 | – |
 | `SM-223` | 2 | Rättad, #2290 | Det interna omtagsskyddet: 3 körningar på vår bekostnad per version, 10 per konto och rullande dygn, 409 `our_cost_retry_limit` före fixern. Inte provat live |
@@ -215,7 +215,7 @@ skärmbilder, loggar och de byggda filerna) och
 
 | Steg | När | Läge |
 |---|---|---|
-| Promote `preview` → `master` | Ägarens ord | Inte gjort. F07 steg 4 och 5 går tillsammans |
+| Promote `preview` → `master` | Ägarens ord | Inte gjort. Ägaren 2026-12-14 (kväll): «nej, inte än». F07 steg 4 och 5 går tillsammans |
 | GitHub-token: `scripts/db/encrypt-github-tokens.ts` mot PROD (torrkörning, `--apply`, torrkörning) | Först efter promote; koden före #2258 dekrypterar inte | Kört i DEV (1 rad, 0 kvar) |
 | Spärrlistan: kör om bara `INSERT … SELECT … ON CONFLICT DO NOTHING` (rad 20–35 i `src/lib/db/migrations/add-kostnadsfri-mail-suppressions.sql`) mot PROD; läs dashens Render-logg tills «Spärrlistan tog inte emot alla «nej tack»» upphör | Efter promote | Migreringen körd i DEV och PROD (sidosessionens överlämning) |
 | `ALINA_PREPARATION_AUDIENCE` | – | Lämnas osatt i Production (förvalet stängt, ägarbeslut) |
@@ -223,8 +223,8 @@ skärmbilder, loggar och de byggda filerna) och
 | `SM-219`: indexet i DEV och PROD | Före promote | Koden i #2282 (`db-init.mjs`); läs av om indexet finns i databaserna |
 | F23: schemalagd serveråterupptagning | Efter beslut | Inget schema i `vercel.json` |
 | Gatewayns `TOOLS.md` (#2221, #2239) | Vid release från `master` | Filen saknas på gatewayns disk i dag (avläst i minnesutredningen) |
-| Gatewayns härdning: Code Mode kör `exec` i `node:vm`, som inte är en säkerhetsgräns (enligt OpenClaws dokumentation, inte mätt) | Ägarens beslut; kräver PR mot `master` och omstart av gatewayn | Förslag: `tools.codeMode.executor: "quickjs"` och `compaction.memoryFlush.enabled: false` i `infra/openclaw/generate-config.mjs`. Sannolikhet 2, påverkan 5 (skattning). Inget rört |
-| Gatewayns disk: rester från tidigare «dreaming», från alla konton: `memory/.dreams/session-corpus` (13 filer, 757 kB, cirka 249 sessioner), `memory/dreaming` (349 kB) och `DREAMS.md` (9,5 kB) | Ägarens ord om radering | Inget läckage mellan kunder är belagt: minnet är tomt, minnesindex 0, sessioner per konto och projekt. Inget rört |
+| Gatewayns härdning: kodceller i QuickJS i stället för `node:vm`, och minnesflushen före komprimering av | **Gjort 2026-12-14** på ägarens ja: #2295 mot `master` (`6a3d6ebfd`), synkad till `preview` i #2296 | Gatewayn omstartad 19:45 UTC: bygget `Config valid`, bootloggen `codeMode=auto/quickjs, memoryFlush=off`, hälsan `ready`, exekutorns två filer finns och kompilerar i den körande behållaren. **Inte belagt:** att en riktig kodcell har körts i QuickJS (kräver en Alina-tur med verktyg); kontrollen står i [runbooken](../../../runbooks/openclaw-gateway.md#isolering-mellan-kunder-ägarbeslut-2026-12-14) |
+| Gatewayns disk: rester från tidigare «dreaming», från alla konton: `memory/.dreams/session-corpus` (13 filer, 757 kB, cirka 249 sessioner), `memory/dreaming` (349 kB) och `DREAMS.md` (9,5 kB) | Ägarens ord om radering | Ägaren 2026-12-14 (kväll): inget beslut, «rör dem inte». Inget läckage mellan kunder är belagt: minnet är tomt, minnesindex 0, sessioner per konto och projekt. Inget rört |
 | Sessioner utan lösenordets fingeravtryck | Upp till 7 dygn efter promote | Gäller tills de löper ut |
 
 ## 7. Miljö och testdata som omgången ändrat
@@ -270,8 +270,9 @@ delvis-kriterier har kvar en rad i avsnitt 4 eller ett ej kört prov.
    avsnitt 7 finns kvar för det. Nya byggen kräver hans ja; 15,16 USD är kvar
    av taket.
 2. **Ägarfrågor** (står i [beslutsregistret](../../../decisions/README.md#öppna-frågor-till-ägaren)):
-   gatewayns härdning och diskrester (avsnitt 6), promote. Förslaget om
-   `SM-194` och `SM-195` (avsnitt 4) avgjordes 2026-12-14 och är genomfört.
+   gatewayns diskrester (inget beslut, rör dem inte) och promote («nej, inte
+   än»). Förslaget om `SM-194` och `SM-195` (avsnitt 4) och gatewayns härdning
+   (avsnitt 6) avgjordes 2026-12-14 och är genomförda.
 3. Påverkan 2–3 ur avsnitt 4, i den här ordningen om de ska göras: `SM-233`
    (liten ändring i vakthunden, betalnära), #2292 N1 och N2 och #2289 R10 och
    R11 (galleriets placering), brytarprovets «Sparad som ny version», #2290 R1.
