@@ -3,7 +3,11 @@ import {
   type DetectedIntegration,
 } from "@/lib/gen/detect-integrations";
 import { resolveIntegrationIdentityKey } from "@/lib/integrations/suggestion-display";
-import { ChangeNotAppliedError, CustomerFormReplacementScopeError } from "./finalize-version/errors";
+import {
+  ChangeNotAppliedError,
+  CustomerFormReplacementScopeError,
+  RegistryBlockUnverifiedError,
+} from "./finalize-version/errors";
 
 import {
   EmptyGenerationError,
@@ -79,6 +83,8 @@ export interface FinalizeOrHandleEmptyGenerationParams {
     error: PartialFileOutputError,
   ) => Promise<void>;
   handleCustomerFormScopeError?: (error: CustomerFormReplacementScopeError) => Promise<void>;
+  /** `SM-214`: the accepted registry block could not be verified in the answer. */
+  handleRegistryBlockUnverified?: (error: RegistryBlockUnverifiedError) => Promise<void>;
   /** The guards reverted the whole follow-up; only the receipt was saved. */
   handleChangeNotApplied?: (error: ChangeNotAppliedError) => Promise<void>;
 }
@@ -89,6 +95,7 @@ export async function finalizeOrHandleEmptyGeneration({
   handleEmptyGeneration,
   handlePartialFileOutput,
   handleCustomerFormScopeError,
+  handleRegistryBlockUnverified,
   handleChangeNotApplied,
 }: FinalizeOrHandleEmptyGenerationParams): Promise<FinalizeResult | null> {
   try {
@@ -104,6 +111,10 @@ export async function finalizeOrHandleEmptyGeneration({
     }
     if (error instanceof CustomerFormReplacementScopeError && handleCustomerFormScopeError) {
       await handleCustomerFormScopeError(error);
+      return null;
+    }
+    if (error instanceof RegistryBlockUnverifiedError && handleRegistryBlockUnverified) {
+      await handleRegistryBlockUnverified(error);
       return null;
     }
     if (error instanceof ChangeNotAppliedError && handleChangeNotApplied) {

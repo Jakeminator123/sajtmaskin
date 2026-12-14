@@ -9,6 +9,7 @@ import {
 import { AUTO_FIX_EVENT_NAME, readAutoFixEventPayload } from "./auto-fix-events";
 import type { AutoFixPayload, MessageOptions, SendMessageOutcome } from "./types";
 import { buildAutoFixPrompt } from "./helpers";
+import { SYSTEM_AUTOFIX_REASON } from "@/lib/api/engine/chats/system-autofix";
 
 const AUTOFIX_LOCAL_STORAGE_KEY = "sajtmaskin:autofix-enabled";
 
@@ -730,6 +731,12 @@ export function useAutoFix(
                   }),
                   ...(typeof payload.meta?.agentActionId === "string" && { agentActionId: payload.meta.agentActionId }),
                   ...(typeof payload.meta?.agentCustomerTurnId === "string" && { agentCustomerTurnId: payload.meta.agentCustomerTurnId }),
+                  // Only the builder's own automatic CSS fix asks to be verified
+                  // as system-started (SM-201, SM-215); a click never does, and
+                  // the server verifies CSS errors only, so another automatic
+                  // reason would be refused (409).
+                  ...(!isManual && !payload.postBuildRepair && !payload.buildOrder &&
+                    payload.reasons.includes(SYSTEM_AUTOFIX_REASON) && { systemAutofix: true }),
                   promptSourceMeta: {
                     sourceKind: "autofix",
                     isTechnical: true,

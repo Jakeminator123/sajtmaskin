@@ -7,6 +7,7 @@ import { normalizeDesignTheme, type DesignTheme } from "@/lib/builder/theme-pres
 import { DEFAULT_SCAFFOLD_ID, DEFAULT_SCAFFOLD_MODE } from "@/lib/builder/defaults";
 import { GENERATION_IN_PROGRESS_MESSAGE } from "./helpers-errors";
 import { UNCONFIRMED_REGISTER_ADDRESS_MESSAGE, UNCONFIRMED_REGISTER_ADDRESS_REASON } from "@/lib/kostnadsfri/register-address-guard";
+import { SYSTEM_AUTOFIX_UNVERIFIED_REASON } from "@/lib/api/engine/chats/system-autofix";
 
 export type UserVersionSelection = { id: string; versionId: string };
 export type BuildControlRecoveryContext = {
@@ -97,10 +98,14 @@ export const REPAIR_CAP_REACHED_REASON = "repair_cap_reached";
  */
 export { UNCONFIRMED_REGISTER_ADDRESS_MESSAGE, UNCONFIRMED_REGISTER_ADDRESS_REASON };
 
+/** SM-201: the server could not verify the automatic fix and ran nothing (`system-autofix.ts`). */
+export { SYSTEM_AUTOFIX_UNVERIFIED_REASON };
+
 export function isDefiniteBuildRejection(status: number, data: Record<string, unknown> | null) {
   if ([400, 401, 403, 404, 412].includes(status)) return true;
   return status === 409 && ["stale_base_version", "build_request_failed", "draft_needs_first_build",
-    "quick_start_taken", REPAIR_CAP_REACHED_REASON, UNCONFIRMED_REGISTER_ADDRESS_REASON].includes(String(data?.reason));
+    "quick_start_taken", REPAIR_CAP_REACHED_REASON, UNCONFIRMED_REGISTER_ADDRESS_REASON,
+    SYSTEM_AUTOFIX_UNVERIFIED_REASON].includes(String(data?.reason));
 }
 
 export function finishBuildRequest(scope: string, id: string) {

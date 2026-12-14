@@ -380,4 +380,30 @@ describe("updateVersionFiles — the customer's own save closes an open order (F
     await updateVersionFiles("ver-1", added, { invalidateVerification: true, customerEdit: true });
     expect(rendered().some((s) => s.includes("update generation_billings") && s.includes("'edited'"))).toBe(true);
   });
+
+  // SM-201 (the second correction round on #2244): every save that changes
+  // the code leaves the server's record of the customer's edit, in the same
+  // transaction after the write, failed row or not. No system autofix is
+  // verified on that version afterwards.
+  const recordsEdit = () => rendered().findIndex((s) => s.includes("insert into engine_version_error_logs"));
+
+  it.each(["passed", "failed"])("records the customer's edit after the write (row %s)", async (state) => {
+    lockedState.value = state;
+    await updateVersionFiles("ver-1", FILES, { invalidateVerification: true, customerEdit: true });
+    const statements = rendered();
+    expect(recordsEdit()).toBeGreaterThan(statements.indexOf("files_update"));
+    expect(statements[recordsEdit()]).toContain("on conflict (id) do nothing");
+    expect(statements[recordsEdit()]).toContain("from engine_versions");
+  });
+
+  it("records nothing for a save that changes no code, matched no row, or is not the customer's", async () => {
+    lockedFiles.value = FILES;
+    await updateVersionFiles("ver-1", FILES, { invalidateVerification: true, customerEdit: true });
+    lockedFiles.value = '[{"path":"app/page.tsx","content":"before"}]';
+    updateRowCount.value = 0;
+    await updateVersionFiles("ver-1", FILES, { invalidateVerification: true, customerEdit: true });
+    updateRowCount.value = 1;
+    await updateVersionFiles("ver-1", FILES, { invalidateVerification: true });
+    expect(recordsEdit()).toBe(-1);
+  });
 });

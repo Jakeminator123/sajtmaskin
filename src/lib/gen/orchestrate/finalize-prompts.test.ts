@@ -1057,3 +1057,87 @@ describe("Byggval look (look-* in designThemePreset)", () => {
     );
   });
 });
+
+// PR J: a clicked inspiration card goes before ranking and catalog search.
+describe("an explicitly chosen inspiration template", () => {
+  function cardInput(initBuildChoices: Record<string, unknown>) {
+    return {
+      prompt: "En lugn startsida för en arkitektbyrå.",
+      rawPrompt: "En lugn startsida för en arkitektbyrå.",
+      buildIntent: "website" as const,
+      generationMode: "init" as const,
+      scaffoldMode: "manual" as const,
+      scaffoldId: "landing-page",
+      initBuildChoices,
+      embeddingScaffoldMatch: false,
+      capabilities: noCapabilities,
+    };
+  }
+  async function finalizeCard(initBuildChoices: Record<string, unknown>) {
+    const input = cardInput(initBuildChoices);
+    return finalizeOrchestrationPrompts(await resolveOrchestrationBase(input), input);
+  }
+
+  beforeEach(async () => {
+    const actual = await vi.importActual<typeof import("../scaffold-variants")>("../scaffold-variants");
+    inspirationMocks.resolve.mockReset();
+    inspirationMocks.resolve.mockImplementation(actual.resolveVariantTemplateInspirationWithDecision);
+  });
+
+  it("chooses exactly as today without the field: one ranked call with catalog search, today's receipt shape", async () => {
+    const finalized = await finalizeCard({ variantId: "editorial-lux" });
+    expect(finalized.variantId).toBe("editorial-lux");
+    expect(inspirationMocks.resolve).toHaveBeenCalledTimes(1);
+    const [variant, options] = inspirationMocks.resolve.mock.calls[0];
+    expect(variant).toMatchObject({ id: "editorial-lux" });
+    expect(options).toMatchObject({ searchCatalog: true, selectionContext: expect.any(Object) });
+    const decision = finalized.variantSelection.templateDecision;
+    expect(Object.keys(decision ?? {}).sort()).toEqual(["reason", "status", "templateId"]);
+    expect(finalized.variantTemplateId).toBe(decision?.templateId ?? null);
+  });
+
+  it("uses an allowed card from the chosen variant without ranking or search, and receipts it", async () => {
+    const finalized = await finalizeCard({ variantId: "editorial-lux", inspirationTemplateId: "ezmvVsZJxz8" });
+    expect(finalized.variantId).toBe("editorial-lux");
+    expect(finalized.variantTemplateId).toBe("ezmvVsZJxz8");
+    expect(inspirationMocks.resolve).toHaveBeenCalledTimes(1);
+    expect(inspirationMocks.resolve.mock.calls[0][0]).toEqual({ sourceTemplateIds: ["ezmvVsZJxz8"] });
+    expect(inspirationMocks.resolve.mock.calls[0][1]).toBeUndefined();
+    expect(finalized.variantSelection.templateDecision).toEqual({
+      status: "selected",
+      templateId: "ezmvVsZJxz8",
+      reason: "Kunden valde mallen uttryckligen.",
+      requested: "ezmvVsZJxz8",
+      accepted: true,
+      addendum: expect.any(String),
+      imageSent: finalized.variantTemplateReferenceAttachments.length > 0,
+    });
+  });
+
+  it.each([
+    { variantId: "editorial-lux", card: "iBPsMqPGRTZ", why: "hör inte till den valda varianten" },
+    { variantId: "corporate-grid", card: "8QhCJAwn16K", why: "avstängd som inspiration" },
+  ])("refuses $card for $variantId in the receipt and picks no other template", async ({ variantId, card, why }) => {
+    const finalized = await finalizeCard({ variantId, inspirationTemplateId: card });
+    expect(finalized.variantId).toBe(variantId);
+    expect(inspirationMocks.resolve).not.toHaveBeenCalled();
+    expect(finalized.variantTemplateId).toBeNull();
+    expect(finalized.variantTemplateReferenceAttachments).toEqual([]);
+    expect(finalized.variantSelection.templateDecision).toEqual({
+      status: "abstained",
+      templateId: null,
+      reason: expect.stringContaining(why),
+      requested: card,
+      accepted: false,
+      addendum: null,
+      imageSent: false,
+    });
+  });
+
+  it("is not read on a follow-up", async () => {
+    inspirationMocks.resolve.mockClear();
+    const finalized = await finalizeFollowUp({ initBuildChoices: { variantId: "editorial-lux", inspirationTemplateId: "ezmvVsZJxz8" } });
+    expect(finalized.variantSelection.templateDecision).toMatchObject({ status: "skipped", templateId: null });
+    expect(finalized.variantSelection.templateDecision).not.toHaveProperty("requested");
+  });
+});

@@ -19,6 +19,7 @@ import {
   restorePendingBuildChoices,
   STALLED_BUILD_MESSAGES,
   startBuildCheck,
+  SYSTEM_AUTOFIX_UNVERIFIED_REASON,
 } from "./build-request";
 import { toast } from "sonner";
 import { MODEL_LABELS, canonicalizeModelId, canonicalModelIdToOwnModelId, getBuildProfileId } from "@/lib/models/catalog";
@@ -500,6 +501,14 @@ export function useSendMessage(
           promptMeta.postBuildRepairFilesRevision = options.postBuildRepairFilesRevision;
           promptMeta.postBuildRepairExecution = options.postBuildRepairExecution;
         }
+        // The builder's automatic autofix asks the server to verify it as
+        // system-started; the server decides (`system-autofix.ts`). A paid
+        // repair the customer accepted (the offer resends these options) is
+        // the customer's own order, never the system's.
+        if (options.systemAutofix && usedEngineBaseVersionOverride && !options.acceptPaidRepair &&
+            options.promptSourceMeta?.sourceKind === "autofix") {
+          promptMeta.systemAutofix = true;
+        }
         if (options.heroCorrectionFilesRevision && usedEngineBaseVersionOverride) {
           promptMeta.heroCorrectionFilesRevision = options.heroCorrectionFilesRevision;
           if (options.heroCorrectionSource) promptMeta.heroCorrectionSource = options.heroCorrectionSource;
@@ -844,6 +853,17 @@ export function useSendMessage(
               }),
             }));
             return { status: "rejected", reason: "repair_cap_reached", turnRecorded: false };
+          }
+          // SM-201: the server could not verify the automatic fix (a newer
+          // version, a second attempt). Nothing ran or was charged; the turn
+          // is settled quietly and the versions are read again.
+          if (response.status === 409 && errorData?.reason === SYSTEM_AUTOFIX_UNVERIFIED_REASON) {
+            const message = typeof errorData.error === "string" && errorData.error.trim()
+              ? errorData.error
+              : "Den automatiska rättningen startades inte. Inget debiterades.";
+            mutateVersions();
+            settleRejectedTurn(message);
+            return { status: "rejected", reason: SYSTEM_AUTOFIX_UNVERIFIED_REASON, turnRecorded: false };
           }
           if (response.status === 409 && errorData?.code === "hero_correction_unavailable") {
             const message = "Öppna versionsdiagnostiken igen för att kontrollera det aktuella herovalet.";

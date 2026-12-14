@@ -15,8 +15,11 @@ import {
   subscribeInitBuildChoices,
   restoreSubmittedInitBuildChoices,
   readInitHeroChoice,
+  readInitCompositionChoices,
   type InitBuildChoices,
 } from "./init-build-choices";
+import { guidedBuildChoicesSchema } from "./guided-build-choices";
+import { buildCreateChatKey } from "@/lib/hooks/chat/helpers-create-chat-key";
 import { getScaffoldById } from "@/lib/gen/scaffolds/registry";
 import { DEFAULT_FIRST_BUILD_PAGE_COUNT } from "@/lib/gen/route-plan/page-ceiling";
 import { PREVIEW_BACKDROP_VIDEO_SOURCES } from "./preview-backdrop-media";
@@ -59,6 +62,33 @@ describe("restoring submitted choices after reload", () => {
     resetInitBuildChoices();
     expect(restoreSubmittedInitBuildChoices({ pageCount: "unknown" })).toBe(false);
     expect(getCurrentInitBuildChoices()).toEqual(DEFAULT_INIT_BUILD_CHOICES);
+  });
+});
+
+describe("inspirationTemplateId (PR J)", () => {
+  it("is sent with its variant and dropped without it", () => {
+    expect(buildInitBuildChoicesMeta(withChoices({ variantId: "editorial-lux", inspirationTemplateId: "XOMN4texeRO" })))
+      .toMatchObject({ variantId: "editorial-lux", inspirationTemplateId: "XOMN4texeRO" });
+    expect(buildInitBuildChoicesMeta(withChoices({ inspirationTemplateId: "XOMN4texeRO" }))).toEqual({});
+    expect(readInitCompositionChoices({ variantId: "editorial-lux", inspirationTemplateId: "../etc" }))
+      .toEqual({ variantId: "editorial-lux" });
+  });
+
+  it("is restored from a saved order and accepted by the guided order", () => {
+    resetInitBuildChoices();
+    const saved = withChoices({ variantId: "editorial-lux", inspirationTemplateId: "XOMN4texeRO" });
+    expect(restoreSubmittedInitBuildChoices(saved)).toBe(true);
+    expect(getCurrentInitBuildChoices().inspirationTemplateId).toBe("XOMN4texeRO");
+    resetInitBuildChoices();
+    expect(guidedBuildChoicesSchema.parse(saved).inspirationTemplateId).toBe("XOMN4texeRO");
+    expect(guidedBuildChoicesSchema.safeParse({ ...saved, inspirationTemplateId: "bad id" }).success).toBe(false);
+  });
+
+  it("separates the create key only when a card is chosen", () => {
+    const job = { variantId: "editorial-lux" };
+    const key = (extra: object) => buildCreateChatKey("Bygg en sajt", {}, "model", false, "", { ...job, ...extra });
+    expect(key({})).toBe(key({ inspirationTemplateId: undefined }));
+    expect(key({ inspirationTemplateId: "XOMN4texeRO" })).not.toBe(key({}));
   });
 });
 

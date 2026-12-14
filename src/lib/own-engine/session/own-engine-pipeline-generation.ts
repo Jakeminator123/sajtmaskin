@@ -12,6 +12,7 @@ import { startOpeningImagePrefetch } from "@/lib/gen/post-process/opening-image-
 import { keepGenerationCleanupAlive } from "@/lib/gen/stream/generation-work";
 import { resolvePhaseThinking } from "@/lib/models/phase-routing";
 import type { CanonicalModelId } from "@/lib/models/catalog";
+import type { UnbilledOrderKind } from "@/lib/db/services/unbilled-order-block";
 import {
   createOwnEngineGenerationStream,
   type GenerationStreamMeta,
@@ -46,7 +47,7 @@ export type OwnEnginePipelineAndGenerationInput = {
   /** See `GenerationStreamParams.onOurFault`. */
   onOurFault?: () => void;
   /** See `GenerationStreamParams.onUnbilledWithoutVersion`. */
-  onUnbilledWithoutVersion?: (reason: string) => Promise<void>;
+  onUnbilledWithoutVersion?: (reason: string, kind: UnbilledOrderKind) => Promise<void>;
   onGenerationStarted?: () => void;
   onConfirmedNoArtifact?: () => Promise<void>;
   onCompleted?: (versionId?: string) => Promise<void>;

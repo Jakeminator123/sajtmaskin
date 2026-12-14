@@ -1,5 +1,6 @@
 import type { prepareCredits } from "@/lib/credits/server";
 import type { QualityGateStopVerdict, SettlementResult } from "@/lib/db/services/generation-billing";
+import type { UnbilledOrderKind } from "@/lib/db/services/unbilled-order-block";
 import { isQuickBuilderCampaignPhase } from "@/lib/kostnadsfri/quick-builder-campaign";
 
 type CreditCheck = Awaited<ReturnType<typeof prepareCredits>> & { ok: true };
@@ -100,25 +101,39 @@ export type CommitCreditsOnceOptions = {
 
 /**
  * F07 step 5: the stream's report of an accepted order that ended without a
- * version at cost 0 (`onUnbilledWithoutVersion`), written as one row toward
- * the account's cap (`unbilled-order-block.ts`). `counts`: the caller starts
- * an order the account's build block refuses (a new build start, or a paid
- * repair the customer explicitly accepted), the same starts and exceptions as
- * the quality-gate block: never the plan dialog, a free repair, a repair
- * within an open order or a post-build repair the server verified. A test
- * account and a campaign benefit cost 0 for their own reasons and are never
- * blocked, so they are not counted. Keyed on the run (the request's usage
- * claim key), so one run counts once. Never throws: a failed write is logged
- * as an error and the cap misses that order (fail-open).
+ * version at cost 0 (`onUnbilledWithoutVersion`), written as one row where
+ * `kind` says (`unbilled-order-block.ts`: the five, the cap of ten for an
+ * ending the customer can repeat, or the journal that no cap reads,
+ * `SM-214`). `counts`: the caller starts an order the account's build block
+ * refuses (a new build start, or a paid repair the customer explicitly
+ * accepted) and the customer started it, the same starts and exceptions as
+ * the quality-gate block: never the plan dialog, a free repair, or a
+ * post-build repair the server verified. `journalOnly`: a system autofix the
+ * server verified (`system-autofix.ts`, `SM-215`). The customer did not start
+ * it, so it counts in no cap, but every ending without a version is written
+ * to the journal whatever the stream's kind, so the count can be read (the
+ * coordinator's decision 2026-12-14). A test account and a campaign benefit
+ * cost 0 for their own reasons and are never blocked, so they are not
+ * counted. Keyed on the run (the request's usage claim key), so one run
+ * counts once. Never throws: a failed write is logged as an error and the cap
+ * misses that order (fail-open).
  */
 export function createUnbilledOrderRecorder(
   creditCheck: Pick<CreditCheck, "user" | "isTest" | "campaignBenefit">,
-  input: { counts: boolean; chatId: string; projectId: string | null; buildRequestId?: string | null },
-): ((reason: string) => Promise<void>) | undefined {
-  if (!input.counts || creditCheck.isTest || creditCheck.campaignBenefit) return undefined;
+  input: {
+    counts: boolean;
+    journalOnly?: boolean;
+    chatId: string;
+    projectId: string | null;
+    buildRequestId?: string | null;
+  },
+): ((reason: string, kind: UnbilledOrderKind) => Promise<void>) | undefined {
+  const journalOnly = input.journalOnly === true;
+  if ((!input.counts && !journalOnly) || creditCheck.isTest || creditCheck.campaignBenefit) return undefined;
   const userId = creditCheck.user.id;
   const fallbackRunKey = `run:${crypto.randomUUID()}`;
-  return async (reason: string) => {
+  return async (reason: string, streamKind: UnbilledOrderKind) => {
+    const kind: UnbilledOrderKind = journalOnly ? "journal" : streamKind;
     try {
       const { dbConfigured } = await import("@/lib/db/client");
       if (!dbConfigured) return;
@@ -131,6 +146,7 @@ export function createUnbilledOrderRecorder(
         runKey: getLlmUsageContext().claimKey ?? fallbackRunKey,
         reason,
         buildRequestId: input.buildRequestId ?? null,
+        kind,
       });
     } catch (error) {
       console.error("[generation-billing] Could not count the unbilled order (F07 step 5); the cap misses it:", error);
