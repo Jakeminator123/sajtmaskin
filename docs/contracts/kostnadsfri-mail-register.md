@@ -998,7 +998,8 @@ millisekunder, eller ett datum som inte finns (t.ex. `2026-02-31` eller år
 `0000`, som PostgreSQL saknar), avvisas med 400.
 
 Ett `mailEvent` för ett företag som har avregistrerat sig ger 409, både
-`step=first` och `step=follow`. När `POST` skapar en ny sida med `mailEvent`
+`step=first` och `step=follow`. Detsamma gäller en mottagaradress på
+[spärrlistan](#spärrlistan-per-mejladress-sedan-2026-12-14), oavsett företag. När `POST` skapar en ny sida med `mailEvent`
 sparas sidan och mejlraden i samma transaktion; ett redan registrerat
 `messageId` ger 409 och ingen ny sida.
 För en befintlig sida låses företagsraden och avregistreringen läses om i samma
@@ -1039,6 +1040,71 @@ som slutade utan bygge (en fråga till kunden eller kundens Avbryt) faller allts
 tillbaka till `not-started` i stället för att stå kvar som `in-progress`. Förut gav en importerad grundversion `succeeded` med
 aktiveringens tid. Fältets form och värden är desamma; att grundversionen finns
 står i `quickBuilder.activated`.
+
+### Spärrlistan per mejladress (sedan 2026-12-14)
+
+En avregistrering gäller mejladressen, inte bara företagets sida. Adresserna
+står i `kostnadsfri_mail_suppressions` (`add-kostnadsfri-mail-suppressions.sql`):
+normaliserad adress (trimmad, gemener) som nyckel, tidpunkt och källa. Den första
+spärren gäller; en rad skrivs aldrig över och koden tar inte bort någon.
+Tjänsten är
+[`kostnadsfri-mail-suppressions.ts`](../../src/lib/db/services/kostnadsfri-mail-suppressions.ts).
+
+| Källa | Skrivs av |
+| --- | --- |
+| `one-click` | `POST /api/kostnadsfri/unsubscribe` (mejlets knapp, RFC 8058) |
+| `reply` | `POST /api/kostnadsfri/suppressions` från JakobScrapes inkorgsläsare när ett «nej tack» kommit in |
+| `manual` | `POST /api/kostnadsfri/suppressions` för hand |
+| `page` | migreringens engångsläsning av företagsrader som redan var avregistrerade |
+
+**Avregistreringen** (`POST /api/kostnadsfri/unsubscribe?token=…`) gör två
+oberoende skrivningar: `extra_data.unsubscribedAt` på företagets rad, som
+förut, och tokenens adress till listan. Saknas raden sparas adressen ändå.
+Svaret är 200 när minst en av skrivningarna sparades och 500 när ingen gjorde
+det. Loggen bär slug och felets typ, aldrig adressen.
+
+**«Nej tack»** (`POST /api/kostnadsfri/suppressions`, `x-api-key`): kroppen är
+`{ "email", "source": "reply" | "manual", "suppressedAt"? }`. `source` är
+`manual` när den utelämnas, och `suppressedAt` (ISO med tidszon, t.ex. mejlets
+mottagningstid) blir nu när den utelämnas eller ligger i framtiden. Ingen
+företagsrad behövs. Svaret är `{ success, created, suppression }`; finns
+adressen redan är `created` `false` och den första spärren lämnas tillbaka.
+401 utan nyckel, 400 för en ogiltig kropp, 503 när spärren inte kunde sparas.
+
+**Läsningen** (`GET /api/kostnadsfri`) visar spärren på två sätt:
+
+- Radens `unsubscribedAt` är det tidigaste av företagets egen avregistrering
+  och spärren på radens `contactEmail`. En konsument som bara läser
+  `unsubscribedAt` hoppar alltså över varje rad med en spärrad adress.
+- Kuvertet `suppressions` bär hela listan, också adresser utan företagsrad:
+  `{ available, checkedAt, complete, addresses: [{ email, suppressedAt, source }] }`.
+  Listan sidas inte med företagsraderna; varje svar bär den hel, senaste
+  spärren först, upp till 10 000 adresser. `available=false` betyder att listan
+  inte gick att läsa (också innan migreringen är körd), aldrig att den är tom;
+  då är `complete` `false` och `addresses` tom, och radernas `unsubscribedAt`
+  bär bara företagets egen avregistrering. `complete=false` med
+  `available=true` betyder att taket klippte listan. Radernas `unsubscribedAt`
+  slås upp exakt per adress och påverkas inte av taket. Kuvertet saknas i svar
+  från en äldre Sajtmaskin.
+
+**Skrivningen** (`POST /api/kostnadsfri`) svarar 409 med
+`code: "address_suppressed"` när ett `mailEvent` eller en förberedelse av
+direktlänken (`quickPreview`) gäller en spärrad adress: `mailEvent.recipient`,
+annars `contactEmail`, annars radens sparade adress. Ingen sida skapas eller
+ändras och ingen mejlrad skrivs. Kan listan inte läsas stoppar kontrollen
+ingenting; företagsradens egen avregistrering gäller som förut. En vanlig
+`POST` utan `mailEvent` och `quickPreview` prövas inte mot listan.
+
+Avsändaren kontrollerar listan före SMTP. JakobScrape läser `suppressions`
+och radernas `unsubscribedAt` innan ett mejl förbereds eller skickas och
+stoppar utskicken medan `available` är `false`; `send.py` hoppar över en
+spärrad adress oavsett slug. Kontrollen i `POST` är ett andra skydd, inte det
+första: för ett accepterat mejl kommer den efter SMTP.
+
+Driftordning: applicera `add-kostnadsfri-mail-suppressions.sql` enligt
+DB-runbooken före eller tillsammans med koden. Koden tål att tabellen saknas
+(avregistreringen sparas då bara på företagets rad, och `suppressions.available`
+är `false`), men spärren per adress gäller först när tabellen finns.
 
 ## Säker korrelation
 

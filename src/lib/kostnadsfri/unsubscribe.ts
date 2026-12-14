@@ -19,6 +19,21 @@ export function normalizeUnsubscribeEmail(email: string): string {
   return email.trim().toLowerCase();
 }
 
+const MAX_SUPPRESSION_EMAIL_CHARS = 320;
+
+/**
+ * Spärrlistans nyckel för en adress (`kostnadsfri_mail_suppressions.email`):
+ * normaliserad som avreg-tokenens adress. Null när värdet inte kan vara en
+ * adress, så att skräp aldrig blir en rad eller en träff.
+ */
+export function kostnadsfriSuppressionKey(email: string | null | undefined): string | null {
+  if (typeof email !== "string") return null;
+  const key = normalizeUnsubscribeEmail(email);
+  if (!key || key.length > MAX_SUPPRESSION_EMAIL_CHARS || /\s/.test(key)) return null;
+  const at = key.indexOf("@");
+  return at > 0 && at === key.lastIndexOf("@") && at < key.length - 1 ? key : null;
+}
+
 export function unsubscribedAtFromExtra(extra: unknown): string | null {
   if (!extra || typeof extra !== "object" || Array.isArray(extra)) return null;
   const raw = (extra as { unsubscribedAt?: unknown }).unsubscribedAt;

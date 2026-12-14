@@ -14,6 +14,14 @@ vi.mock("@/lib/db/services/kostnadsfri-quick-builder-stats", () => ({ getKostnad
 const getKostnadsfriRegisterSteps = vi.hoisted(() => vi.fn());
 const getKostnadsfriAccountSavedBySlug = vi.hoisted(() => vi.fn());
 vi.mock("@/lib/db/services/kostnadsfri-step-stats", () => ({ getKostnadsfriRegisterSteps, getKostnadsfriAccountSavedBySlug }));
+const findKostnadsfriSuppressions = vi.hoisted(() => vi.fn());
+const getKostnadsfriSuppression = vi.hoisted(() => vi.fn());
+const listKostnadsfriSuppressions = vi.hoisted(() => vi.fn());
+vi.mock("@/lib/db/services/kostnadsfri-mail-suppressions", () => ({
+  findKostnadsfriSuppressions,
+  getKostnadsfriSuppression,
+  listKostnadsfriSuppressions,
+}));
 const recordKostnadsfriMailEventForSubscribedPage = vi.hoisted(() => vi.fn());
 const createKostnadsfriPageWithMailEvent = vi.hoisted(() => vi.fn());
 const registerQuickMailLink = vi.hoisted(() => vi.fn());
@@ -114,6 +122,9 @@ beforeEach(() => {
   getKostnadsfriRegisterSteps.mockResolvedValue({ bySlug: new Map(), complete: true });
   getKostnadsfriAccountSavedBySlug.mockResolvedValue(new Map());
   hasQuickPageGif.mockResolvedValue(false);
+  findKostnadsfriSuppressions.mockResolvedValue(new Map());
+  getKostnadsfriSuppression.mockResolvedValue(null);
+  listKostnadsfriSuppressions.mockResolvedValue({ addresses: [], complete: true });
 });
 
 afterEach(() => {
@@ -657,6 +668,130 @@ describe("POST /api/kostnadsfri", () => {
     expect((await res.json()).error).toMatch(/unsubscribed/i);
     expect(recordKostnadsfriMailEventForSubscribedPage).not.toHaveBeenCalled();
     expect(markKostnadsfriPageSent).not.toHaveBeenCalled();
+  });
+
+  describe("suppression list per mail address", () => {
+    const suppression = { email: "hej@acme.se", suppressedAt: "2026-10-02T09:00:00.000Z", source: "one-click" };
+    const mailEvent = {
+      messageId: "c".repeat(32),
+      flowId: "flow_1",
+      step: "first",
+      variant: "text",
+      sender: "hej@sajtmaskin.se",
+      recipient: "hej@acme.se",
+      smtpAcceptedAt: "2026-10-03T08:30:00.000Z",
+      outcome: "accepted",
+    };
+    const send = {
+      contactEmail: "hej@acme.se",
+      sentAt: "2026-10-03T08:30:00.000Z",
+      source: "render-mail-flow:text",
+      mailEvent,
+    };
+
+    it("takes no mail receipt for a suppressed address under another company's slug", async () => {
+      // The company row itself has never unsubscribed; only the address is on the list.
+      getKostnadsfriPageBySlug.mockResolvedValueOnce(pageRow({ slug: "nytt-bolag-ab", company_name: "Nytt Bolag AB" }));
+      getKostnadsfriSuppression.mockResolvedValueOnce(suppression);
+
+      const res = await POST(postRequest({ companyName: "Nytt Bolag AB", ...send }));
+
+      expect(res.status).toBe(409);
+      expect(await res.json()).toEqual({
+        success: false,
+        error: "The address unsubscribed before this mail",
+        code: "address_suppressed",
+      });
+      expect(getKostnadsfriSuppression).toHaveBeenCalledWith("hej@acme.se");
+      expect(recordKostnadsfriMailEventForSubscribedPage).not.toHaveBeenCalled();
+      expect(markKostnadsfriPageSent).not.toHaveBeenCalled();
+    });
+
+    it("creates no company row and no receipt for a suppressed address without a page", async () => {
+      getKostnadsfriPageBySlug.mockResolvedValueOnce(null);
+      getKostnadsfriSuppression.mockResolvedValueOnce(suppression);
+
+      const res = await POST(postRequest({ companyName: "Helt Nytt AB", ...send }));
+
+      expect(res.status).toBe(409);
+      expect((await res.json()).code).toBe("address_suppressed");
+      expect(createKostnadsfriPageWithMailEvent).not.toHaveBeenCalled();
+      expect(createKostnadsfriPage).not.toHaveBeenCalled();
+    });
+
+    it("prepares no mail link for a suppressed address under a new slug", async () => {
+      vi.stubEnv("QUICK_KOSTNADSFRI", "1");
+      try {
+        getKostnadsfriPageBySlug.mockResolvedValueOnce(null);
+        getKostnadsfriSuppression.mockResolvedValueOnce(suppression);
+
+        const res = await POST(postRequest({
+          companyName: "Helt Nytt AB",
+          industry: "Restaurang/Café",
+          contactEmail: "Hej@Acme.se",
+          quickPreview: true,
+          quickMailTrace: { mailId: "b".repeat(32), variant: "rent" },
+        }));
+
+        expect(res.status).toBe(409);
+        expect((await res.json()).code).toBe("address_suppressed");
+        expect(getKostnadsfriSuppression).toHaveBeenCalledWith("Hej@Acme.se");
+        expect(insertQuickInvitation).not.toHaveBeenCalled();
+        expect(registerQuickMailLink).not.toHaveBeenCalled();
+      } finally {
+        vi.unstubAllEnvs();
+      }
+    });
+
+    it("checks the stored contact address when the preparation names none", async () => {
+      vi.stubEnv("QUICK_KOSTNADSFRI", "1");
+      try {
+        getKostnadsfriPageBySlug.mockResolvedValueOnce(pageRow({ contact_email: "hej@acme.se" }));
+        getKostnadsfriSuppression.mockResolvedValueOnce(suppression);
+
+        const res = await POST(postRequest({ companyName: "Acme AB", quickPreview: true }));
+
+        expect(res.status).toBe(409);
+        expect(getKostnadsfriSuppression).toHaveBeenCalledWith("hej@acme.se");
+        expect(ensureQuickDemo).not.toHaveBeenCalled();
+      } finally {
+        vi.unstubAllEnvs();
+      }
+    });
+
+    it("stops nothing when the list cannot be read, and logs only the error type", async () => {
+      const logged = vi.spyOn(console, "error").mockImplementation(() => {});
+      const row = pageRow({ contact_email: "hej@acme.se" });
+      getKostnadsfriPageBySlug.mockResolvedValueOnce(row);
+      getKostnadsfriSuppression.mockRejectedValueOnce(new Error("relation missing for hej@acme.se"));
+      recordKostnadsfriMailEventForSubscribedPage.mockResolvedValueOnce({
+        status: "created",
+        event: { message_id: mailEvent.messageId },
+        page: row,
+      });
+
+      const res = await POST(postRequest({ companyName: "Acme AB", ...send }));
+
+      expect(res.status).toBe(200);
+      expect(recordKostnadsfriMailEventForSubscribedPage).toHaveBeenCalledTimes(1);
+      expect(logged).toHaveBeenCalledTimes(1);
+      expect(String(logged.mock.calls[0]?.[0])).not.toContain("hej@acme.se");
+      logged.mockRestore();
+    });
+
+    it("does not read the list for a plain create or a legacy sentAt upsert", async () => {
+      getKostnadsfriPageBySlug.mockResolvedValueOnce(pageRow());
+      markKostnadsfriPageSent.mockResolvedValueOnce(pageRow({ sent_at: new Date("2026-10-03T08:30:00.000Z") }));
+
+      const res = await POST(postRequest({
+        companyName: "Acme AB",
+        contactEmail: "hej@acme.se",
+        sentAt: "2026-10-03T08:30:00.000Z",
+      }));
+
+      expect(res.status).toBe(200);
+      expect(getKostnadsfriSuppression).not.toHaveBeenCalled();
+    });
   });
 
   it("creates page and mail event together and returns 409 without a page on messageId conflict", async () => {
@@ -1371,6 +1506,82 @@ describe("GET /api/kostnadsfri", () => {
       quick,
     });
     expect(JSON.stringify(body)).not.toContain("hemligt");
+  });
+
+  it("shows the suppression list per address and blocks every row with a suppressed contact address", async () => {
+    const addresses = [
+      { email: "hej@acme.se", suppressedAt: "2026-09-10T07:00:00.000Z", source: "reply" },
+      { email: "ingen-sida@exempel.se", suppressedAt: "2026-09-01T07:00:00.000Z", source: "one-click" },
+    ];
+    listKostnadsfriPages.mockResolvedValueOnce([
+      // Same address under two slugs; neither company row has unsubscribed on its own.
+      pageRow({ contact_email: " Hej@Acme.se " }),
+      pageRow({ id: 2, slug: "acme-nya-ab", company_name: "Acme Nya AB", contact_email: "hej@acme.se" }),
+      // The company's own, earlier opt-out stays the row's time.
+      pageRow({
+        id: 3,
+        slug: "acme-gamla-ab",
+        contact_email: "hej@acme.se",
+        extra_data: { unsubscribedAt: "2026-08-01T07:00:00.000Z" },
+      }),
+      pageRow({ id: 4, slug: "beta-ab", contact_email: "hej@beta.se" }),
+    ]);
+    findKostnadsfriSuppressions.mockResolvedValueOnce(new Map([["hej@acme.se", addresses[0]]]));
+    listKostnadsfriSuppressions.mockResolvedValueOnce({ addresses, complete: true });
+
+    const body = await (await GET(getRequest())).json();
+
+    expect(findKostnadsfriSuppressions).toHaveBeenCalledWith([" Hej@Acme.se ", "hej@acme.se", "hej@acme.se", "hej@beta.se"]);
+    expect(body.pages.map((p: { slug: string; unsubscribedAt: string | null }) => [p.slug, p.unsubscribedAt])).toEqual([
+      ["acme-ab", "2026-09-10T07:00:00.000Z"],
+      ["acme-nya-ab", "2026-09-10T07:00:00.000Z"],
+      ["acme-gamla-ab", "2026-08-01T07:00:00.000Z"],
+      ["beta-ab", null],
+    ]);
+    // The address without any company row is still in the response.
+    expect(body.suppressions).toEqual({
+      available: true,
+      checkedAt: body.registry.checkedAt,
+      complete: true,
+      addresses,
+    });
+    expect(parseKostnadsfriRegisterEnvelopes(body).suppressions).toEqual(body.suppressions);
+  });
+
+  it("marks a capped suppression list as incomplete", async () => {
+    listKostnadsfriPages.mockResolvedValueOnce([pageRow()]);
+    listKostnadsfriSuppressions.mockResolvedValueOnce({
+      addresses: [{ email: "hej@acme.se", suppressedAt: "2026-09-10T07:00:00.000Z", source: "manual" }],
+      complete: false,
+    });
+
+    const body = await (await GET(getRequest())).json();
+
+    expect(listKostnadsfriSuppressions).toHaveBeenCalledWith(10_000);
+    expect(parseKostnadsfriRegisterEnvelopes(body).suppressions).toMatchObject({ available: true, complete: false });
+  });
+
+  it("says when the suppression list could not be read instead of showing an empty list", async () => {
+    for (const fail of [findKostnadsfriSuppressions, listKostnadsfriSuppressions]) {
+      listKostnadsfriPages.mockResolvedValueOnce([
+        pageRow({ contact_email: "hej@acme.se", extra_data: { unsubscribedAt: "2026-08-01T07:00:00.000Z" } }),
+      ]);
+      fail.mockRejectedValueOnce(new Error("relation does not exist"));
+
+      const res = await GET(getRequest());
+      const body = await res.json();
+
+      expect(res.status).toBe(200);
+      expect(body.suppressions).toEqual({
+        available: false,
+        checkedAt: body.registry.checkedAt,
+        complete: false,
+        addresses: [],
+      });
+      // The company row's own opt-out is still shown.
+      expect(body.pages[0].unsubscribedAt).toBe("2026-08-01T07:00:00.000Z");
+      expect(parseKostnadsfriRegisterEnvelopes(body).suppressions?.available).toBe(false);
+    }
   });
 
   it("keeps the register valid when analytics is unavailable instead of returning false zeroes", async () => {
