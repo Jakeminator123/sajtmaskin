@@ -129,7 +129,7 @@ describe("labReducer: the conversation", () => {
       initLabState(sketchAt(0)),
       { type: "ask", questionId: "q1", text: "Hej", at: 1 },
       ev("q1", { type: "session", session: "ticket" }),
-      ev("q1", { type: "sketch", sketch: changed, label: "Lade till Hero" }),
+      ev("q1", { type: "sketch", sketch: changed, label: "Lade till Hero", baseRevision: null }),
       ev("q1", { type: "proposals", proposals: [proposal("hero-01")] }),
       { type: "new-conversation" },
     );
@@ -151,7 +151,7 @@ describe("labReducer: undo and redo", () => {
       initLabState(s0),
       { type: "sketch/commit", sketch: s1, label: "Lade till sidan Priser", by: "customer" },
       { type: "ask", questionId: "q1", text: "Lägg en hero", at: 1 },
-      ev("q1", { type: "sketch", sketch: s2, label: "Lade till Hero" }),
+      ev("q1", { type: "sketch", sketch: s2, label: "Lade till Hero", baseRevision: null }),
       ev("q1", { type: "done", usage: { lane: "fast", rounds: 1, toolCalls: 1, promptTokens: 1, completionTokens: 1, ms: 1 } }),
     );
     expect(state.sketch.present).toBe(s2);
@@ -225,7 +225,7 @@ describe("labReducer: turn-taking while Alina answers", () => {
     expect(run(asking, { type: "sketch/commit", sketch: s2, label: "Kund", by: "customer" })).toBe(asking);
     expect(run(asking, { type: "redo" })).toBe(asking);
 
-    const answered = run(asking, ev("q1", { type: "sketch", sketch: s2, label: "Lade till Hero" }));
+    const answered = run(asking, ev("q1", { type: "sketch", sketch: s2, label: "Lade till Hero", baseRevision: null }));
     expect(answered.sketch.present).toBe(s2);
     expect(run(answered, { type: "undo" })).toBe(answered);
 
@@ -256,7 +256,7 @@ describe("labReducer: the part overlay follows its part", () => {
       initLabState(withPart),
       { type: "overlay", overlay: { kind: "part", partId: "p1" } },
       { type: "ask", questionId: "q1", text: "Ta bort heron", at: 1 },
-      ev("q1", { type: "sketch", sketch: empty, label: "Tog bort Hero" }),
+      ev("q1", { type: "sketch", sketch: empty, label: "Tog bort Hero", baseRevision: null }),
     );
     expect(state.overlay).toBeNull();
     state = run(state, ev("q1", { type: "done", usage }), { type: "undo" });

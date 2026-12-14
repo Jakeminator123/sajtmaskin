@@ -1,4 +1,4 @@
-import type { LibraryChatEvent } from "./contract";
+import type { LibraryTurnEvent } from "./contract";
 
 /**
  * A function tool as the OpenClaw gateway's chat completions endpoint takes it
@@ -17,7 +17,7 @@ export interface LibraryFunctionTool {
 export interface LibraryToolContext {
   signal: AbortSignal;
   /** Sends an event to the lab while the turn is running (proposals, directive, sketch). */
-  emit(event: LibraryChatEvent): void;
+  emit(event: LibraryTurnEvent): void;
 }
 
 export interface LibraryToolResult {
