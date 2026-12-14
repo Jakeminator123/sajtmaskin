@@ -46,6 +46,7 @@ import {
 } from "@/lib/db/chat-repository-pg";
 import { tryPatchPreviewSession } from "@/lib/gen/preview/preview-session";
 import { runQuickEdit as runRealQuickEdit } from "@/lib/gen/quick-edit/service";
+import { QuickEditBaseChangedError } from "@/lib/gen/quick-edit/types";
 
 const REVISION = "1".repeat(32);
 // p2 carries marquee from its code; p1 gets parallax at 0.35.
@@ -144,7 +145,8 @@ describe("POST site-effects", () => {
     ["an unknown effect", { ...SWITCH_REVEAL_OFF, change: { ...SWITCH_REVEAL_OFF.change, effect: "wobble" } }],
     ["an unknown motion level", { ...SWITCH_REVEAL_OFF, change: { kind: "motion", motion: "wild" } }],
     ["a part id outside the file's alphabet", { ...SWITCH_REVEAL_OFF, change: { ...SWITCH_REVEAL_OFF.change, part: "p1\" }" } }],
-    ["no base revision", { baseVersionId: "v1", change: SWITCH_REVEAL_OFF.change }],
+    ["no base revision", { baseVersionId: "v1", engineLatestKnownVersionId: "v1", change: SWITCH_REVEAL_OFF.change }],
+    ["no known version (the client must say which version it shows)", { baseVersionId: "v1", baseFilesRevision: REVISION, change: SWITCH_REVEAL_OFF.change }],
   ])("rejects %s with 400", async (_name, body) => {
     const response = await send(body);
     expect(response.status).toBe(400);
@@ -163,6 +165,64 @@ describe("POST site-effects", () => {
     expect(staleView.status).toBe(409);
     expect(await staleView.json()).toMatchObject({ reason: "stale_base_version", serverPreferredVersionId: "v3" });
     expect(runQuickEdit).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["the known version differs from the base", { ...SWITCH_REVEAL_OFF, engineLatestKnownVersionId: "v2" }, "v1"],
+    ["the base is an older version than the chat's head", SWITCH_REVEAL_OFF, "v3"],
+  ])("answers 409 stale_base_version and saves nothing when %s", async (_name, body, head) => {
+    givenBase([PAGE, { path: SITE_EFFECTS_PATH, content: EFFECTS, language: "ts" }]);
+    vi.mocked(getPreferredVersion).mockResolvedValue(baseVersion({ id: head }));
+    const response = await send(body);
+    expect(response.status).toBe(409);
+    expect(await response.json()).toMatchObject({ reason: "stale_base_version", serverPreferredVersionId: head });
+    expect(runQuickEdit).not.toHaveBeenCalled();
+    expect(addAssistantMessageAndCreateDraftVersion).not.toHaveBeenCalled();
+  });
+
+  describe("conflicts inside the real quick-edit lane", () => {
+    beforeEach(() => {
+      vi.mocked(runQuickEdit).mockImplementation(runRealQuickEdit);
+      vi.mocked(releaseVersionLease).mockResolvedValue(undefined as unknown as Awaited<ReturnType<typeof releaseVersionLease>>);
+      givenBase([PAGE, { path: SITE_EFFECTS_PATH, content: EFFECTS, language: "ts" }]);
+    });
+
+    it("answers 409 stale_base_version without a saved version when the head moved before the save", async () => {
+      vi.mocked(acquireVersionLease).mockResolvedValue({ runId: "lease" } as Awaited<ReturnType<typeof acquireVersionLease>>);
+      vi.mocked(addAssistantMessageAndCreateDraftVersion).mockRejectedValue(new QuickEditBaseChangedError("stale_base_version"));
+      const response = await send(SWITCH_REVEAL_OFF);
+      expect(response.status).toBe(409);
+      expect(await response.json()).toMatchObject({ ok: false, reason: "stale_base_version" });
+      expect(vi.mocked(addAssistantMessageAndCreateDraftVersion).mock.calls[0][3]).toMatchObject({ requirePreferredQuickEditBase: true });
+      expect(tryPatchPreviewSession).not.toHaveBeenCalled();
+      expect(releaseVersionLease).toHaveBeenCalledWith("v1", "lease");
+    });
+
+    it("answers 409 base_busy, retryable, without a save when a verify or repair job holds the base", async () => {
+      vi.mocked(acquireVersionLease).mockResolvedValue(null);
+      const response = await send(SWITCH_REVEAL_OFF);
+      expect(response.status).toBe(409);
+      expect(response.headers.get("Retry-After")).toBe("3");
+      expect(await response.json()).toMatchObject({ ok: false, reason: "base_busy", retryable: true });
+      expect(addAssistantMessageAndCreateDraftVersion).not.toHaveBeenCalled();
+      expect(tryPatchPreviewSession).not.toHaveBeenCalled();
+    });
+  });
+
+  it("answers 422 site_effects_unrecognized for a file with mixed line endings, whose undo could not give back its bytes", async () => {
+    const lines = EFFECTS.split("\n");
+    const mixed = lines.map((line, index) => (index < lines.length - 1 ? `${line}${index % 2 ? "\r\n" : "\n"}` : line)).join("");
+    givenBase([PAGE, { path: SITE_EFFECTS_PATH, content: mixed, language: "ts" }]);
+    const response = await send(SWITCH_REVEAL_OFF);
+    expect(response.status).toBe(422);
+    expect(await response.json()).toMatchObject({ reason: "site_effects_unrecognized" });
+    expect(runQuickEdit).not.toHaveBeenCalled();
+  });
+
+  it("has its own rate-limit bucket, below the default and in line with starting a preview session", async () => {
+    const { RATE_LIMITS } = await vi.importActual<typeof import("@/lib/rate-limit")>("@/lib/rate-limit");
+    expect(RATE_LIMITS["site-effects:apply"]).toEqual(RATE_LIMITS["preview-session:create"]);
+    expect(RATE_LIMITS["site-effects:apply"].maxRequests).toBeLessThan(RATE_LIMITS.default.maxRequests);
   });
 
   it("answers 422 site_effects_unrecognized for a hand-edited effect file", async () => {

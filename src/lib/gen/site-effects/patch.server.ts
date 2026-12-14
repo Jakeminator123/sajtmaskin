@@ -83,6 +83,10 @@ function effectSummary(change: Extract<SiteEffectsChange, { kind: "effect" }>): 
     : `${label} ${state} på del ${change.part}`;
 }
 
+function hasMixedLineEndings(content: string): boolean {
+  return content.includes("\r\n") && /(?:^|[^\r])\n/.test(content);
+}
+
 /** The site's effect file in the version, matched on its normalized path. */
 function findSiteEffectsFile(files: CodeFile[]): CodeFile | null {
   return files.find((file) => normalizeQuickEditPath(file.path) === SITE_EFFECTS_PATH) ?? null;
@@ -95,6 +99,10 @@ function findSiteEffectsFile(files: CodeFile[]): CodeFile | null {
 export function planSiteEffectsPatch(files: CodeFile[], change: SiteEffectsChange): SiteEffectsPatchResult {
   const file = findSiteEffectsFile(files);
   if (!file || typeof file.content !== "string") return failure("site_effects_missing");
+  // The line editor rejoins every line with one ending, so a file with mixed
+  // endings would change on more lines than the switched one and the undo
+  // would not give back its bytes.
+  if (hasMixedLineEndings(file.content)) return failure("site_effects_unrecognized");
   const shape = parseSiteEffectsModule(file.content);
   if (!shape) return failure("site_effects_unrecognized");
 

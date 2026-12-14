@@ -24,7 +24,12 @@ export const runtime = "nodejs";
 const bodySchema = z.strictObject({
   baseVersionId: z.string().min(1).max(200),
   baseFilesRevision: z.string().min(1).max(128).nullable(),
-  engineLatestKnownVersionId: z.string().min(1).max(200).optional(),
+  /**
+   * Required and equal to `baseVersionId`: the switch only edits the version
+   * the customer is looking at when it is still the chat's head, so a minor
+   * from an older base never becomes the head over newer changes.
+   */
+  engineLatestKnownVersionId: z.string().min(1).max(200),
   change: z.discriminatedUnion("kind", [
     z.strictObject({
       kind: z.literal("effect"),
@@ -60,6 +65,7 @@ function statusForQuickEditFailure(reason: string): number {
 }
 
 export async function POST(req: Request, ctx: { params: Promise<{ chatId: string }> }) {
+  // Own bucket (`RATE_LIMITS`): a save without a live preview starts a session.
   return withRateLimit(req, "site-effects:apply", async () => {
     try {
       const { chatId } = await ctx.params;
@@ -85,26 +91,21 @@ export async function POST(req: Request, ctx: { params: Promise<{ chatId: string
       }
       const baseVersion = scoped.version;
 
-      // Same stale-base guard as the quick-edit route: a client looking at
-      // neither the server's preferred version nor the base it names re-syncs.
-      if (parsed.data.engineLatestKnownVersionId) {
-        const serverPreferred = (await getPreferredVersion(chatId)) ?? (await getLatestVersion(chatId));
-        const serverPreferredId = serverPreferred?.id ?? null;
-        if (
-          serverPreferredId !== null &&
-          parsed.data.engineLatestKnownVersionId !== serverPreferredId &&
-          baseVersion.id !== serverPreferredId
-        ) {
-          return NextResponse.json(
-            {
-              ok: false,
-              error: "stale_base_version",
-              reason: "stale_base_version",
-              serverPreferredVersionId: serverPreferredId,
-            },
-            { status: 409 },
-          );
-        }
+      // The base must be the version the client shows and the chat's head:
+      // anything else re-syncs instead of forking history. The save checks the
+      // head again under the lock (`requirePreferredBase` below).
+      const serverPreferred = (await getPreferredVersion(chatId)) ?? (await getLatestVersion(chatId));
+      const serverPreferredId = serverPreferred?.id ?? null;
+      if (parsed.data.engineLatestKnownVersionId !== baseVersion.id || baseVersion.id !== serverPreferredId) {
+        return NextResponse.json(
+          {
+            ok: false,
+            error: "stale_base_version",
+            reason: "stale_base_version",
+            serverPreferredVersionId: serverPreferredId,
+          },
+          { status: 409 },
+        );
       }
 
       const snapshot = await getVersionFilesSnapshot(baseVersion.id);
@@ -161,7 +162,7 @@ export async function POST(req: Request, ctx: { params: Promise<{ chatId: string
         baseVersion,
         baseFiles,
         baseFilesRevision,
-        ...(parsed.data.engineLatestKnownVersionId === baseVersion.id ? { requirePreferredBase: true } : {}),
+        requirePreferredBase: true,
         ops: [patch.op],
         appProjectId,
         summary: patch.summary,

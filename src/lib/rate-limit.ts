@@ -138,6 +138,9 @@ export const RATE_LIMITS: Record<string, RateLimitConfig> = {
   read: { maxRequests: 150, windowMs: 60 * 1000 },
   default: { maxRequests: 90, windowMs: 60 * 1000 },
   "preview-session:create": { maxRequests: 15, windowMs: 60 * 1000 },
+  // Effektbrytaren: varje sparad ändring utan levande förhandsvisning startar
+  // en session, så bucketen följer preview-session:create.
+  "site-effects:apply": { maxRequests: 15, windowMs: 60 * 1000 },
   "preview-session:status": { maxRequests: 60, windowMs: 60 * 1000 },
   "preview-session:heartbeat": { maxRequests: 120, windowMs: 60 * 1000 },
   "preview-session:hibernate": { maxRequests: 60, windowMs: 60 * 1000 },
