@@ -105,13 +105,13 @@ export function VersionCollaboration({
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ content }),
       });
-      const data = (await res.json()) as { comment?: Comment; error?: string };
-      if (!res.ok) throw new Error(data.error || "Failed to add comment");
+      // Ruttens felsvar är på engelska och visas inte för kunden (F-27).
+      if (!res.ok) throw new Error(`comment failed (HTTP ${res.status})`);
       setNewComment("");
       toast.success("Kommentar tillagd");
       fetchComments();
-    } catch (e) {
-      toast.error(e instanceof Error ? e.message : "Kunde inte lägga till kommentar");
+    } catch {
+      toast.error("Kunde inte lägga till kommentaren. Försök igen.");
     } finally {
       setSubmittingComment(false);
     }
@@ -144,8 +144,7 @@ export function VersionCollaboration({
           comment: approvalComment.trim() || undefined,
         }),
       });
-      const data = (await res.json()) as { approval?: Approval; error?: string };
-      if (!res.ok) throw new Error(data.error || "Failed");
+      if (!res.ok) throw new Error(`approval failed (HTTP ${res.status})`);
       const labels: Record<string, string> = {
         request: "Godkännandebegäran skickad",
         approve: "Godkänt",
@@ -155,8 +154,8 @@ export function VersionCollaboration({
       toast.success(labels[action]);
       setApprovalComment("");
       fetchApproval();
-    } catch (e) {
-      toast.error(e instanceof Error ? e.message : "Kunde inte utföra åtgärd");
+    } catch {
+      toast.error("Kunde inte spara godkännandet. Försök igen.");
     } finally {
       setSubmittingApproval(null);
     }
