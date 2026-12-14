@@ -13,7 +13,7 @@
  *      delivery a no-op instead of a second registrar order.
  */
 
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const state = {
   markPaidResult: { outcome: "paid", order: { id: "ord_1", domain: "x.com" } } as Record<
@@ -489,22 +489,13 @@ describe("stripe webhook — domain purchase", () => {
   });
 
   it("still credits diamonds for an ordinary credits session", async () => {
-    constructedEvent = {
-      id: "evt_2",
-      type: "checkout.session.completed",
-      data: {
-        object: {
-          id: "cs_credits_1",
-          mode: "payment",
-          payment_intent: "pi_2",
-          metadata: { userId: "usr_1", packageId: "pkg_10", diamonds: "10" },
-        },
-      },
-    };
+    constructedEvent = creditSessionEvent();
 
     const res = await POST(webhookRequest() as never);
     expect(res.status).toBe(200);
-    expect(calls.createTransaction).toHaveBeenCalledTimes(1);
+    expect(calls.createTransaction).toHaveBeenCalledExactlyOnceWith(
+      "usr_1", "purchase", 400, "Köp: popular", "pi_2", "cs_credits_1",
+    );
     expect(calls.fulfil).not.toHaveBeenCalled();
   });
 
@@ -512,18 +503,10 @@ describe("stripe webhook — domain purchase", () => {
   // beloppet. Webhooken ger då de credits som stod i sessionen, aldrig
   // dagens paketstorlek för samma id.
   it("grants the credits frozen in the session, not today's package size", async () => {
-    constructedEvent = {
-      id: "evt_3",
-      type: "checkout.session.completed",
-      data: {
-        object: {
-          id: "cs_before_price_change",
-          mode: "payment",
-          payment_intent: "pi_3",
-          metadata: { userId: "usr_1", packageId: "popular", diamonds: "99" },
-        },
-      },
-    };
+    constructedEvent = creditSessionEvent({
+      id: "cs_before_price_change", payment_intent: "pi_3", amount_total: 9900,
+      metadata: { userId: "usr_1", packageId: "popular", diamonds: "99" },
+    });
 
     const res = await POST(webhookRequest() as never);
     expect(res.status).toBe(200);
@@ -535,5 +518,124 @@ describe("stripe webhook — domain purchase", () => {
       "pi_3",
       "cs_before_price_change",
     );
+  });
+});
+
+/** A credits checkout exactly as `/api/stripe/checkout` creates it (Mellanpaket). */
+function creditSessionEvent(overrides: Record<string, unknown> = {}) {
+  return {
+    id: "evt_2",
+    type: "checkout.session.completed",
+    data: {
+      object: {
+        id: "cs_credits_1",
+        mode: "payment",
+        livemode: true,
+        payment_status: "paid",
+        currency: "sek",
+        amount_total: 36000,
+        currency_conversion: null,
+        payment_intent: "pi_2",
+        metadata: { userId: "usr_1", packageId: "popular", diamonds: "400" },
+        ...overrides,
+      },
+    },
+  };
+}
+
+// F-04/6A-09 (bugglistan 2026-12-14): kreditgrenen krediterade
+// `metadata.diamonds` utan att läsa betalstatus, läge eller belopp.
+describe("stripe webhook — credits payment checks", () => {
+  const previousVercelEnv = process.env.VERCEL_ENV;
+  beforeEach(() => {
+    process.env.VERCEL_ENV = "production";
+    calls.getUserById.mockImplementation(async () => ({ id: "usr_1", email: "a@b.c" }));
+    calls.getTransactionByStripeSession.mockImplementation(async () => null);
+  });
+  afterEach(() => {
+    if (previousVercelEnv === undefined) delete process.env.VERCEL_ENV;
+    else process.env.VERCEL_ENV = previousVercelEnv;
+  });
+
+  it.each([
+    ["an unpaid session", { payment_status: "unpaid" }, "not_paid"],
+    ["a session that required no payment", { payment_status: "no_payment_required", amount_total: 0 }, "not_paid"],
+    ["a test-mode session in production", { livemode: false }, "not_live"],
+  ])("acknowledges %s without crediting", async (_label, overrides, ignored) => {
+    constructedEvent = creditSessionEvent(overrides);
+    const res = await POST(webhookRequest() as never);
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({ received: true, ignored });
+    expect(calls.createTransaction).not.toHaveBeenCalled();
+  });
+
+  it("credits a test-mode session outside production (test keys in development and preview)", async () => {
+    process.env.VERCEL_ENV = "preview";
+    constructedEvent = creditSessionEvent({ livemode: false });
+    const res = await POST(webhookRequest() as never);
+    expect(res.status).toBe(200);
+    expect(calls.createTransaction).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    ["less than the package costs", { amount_total: 100 }, "amount_mismatch"],
+    ["another currency without conversion", { currency: "eur", amount_total: 36000 }, "amount_mismatch"],
+    ["today's credits at the old price", { amount_total: 9900 }, "amount_mismatch"],
+    ["credits the package never had", { metadata: { userId: "usr_1", packageId: "popular", diamonds: "5000" } }, "unknown_package"],
+    ["an unknown package", { metadata: { userId: "usr_1", packageId: "pkg_10", diamonds: "10" } }, "unknown_package"],
+  ])("refuses %s with a retryable error and credits nothing", async (_label, overrides, error) => {
+    const alarm = vi.spyOn(console, "error").mockImplementation(() => {});
+    constructedEvent = creditSessionEvent(overrides);
+    const res = await POST(webhookRequest() as never);
+    expect(res.status).toBe(409);
+    expect(await res.json()).toEqual({ error });
+    expect(calls.createTransaction).not.toHaveBeenCalled();
+    expect(alarm).toHaveBeenCalledWith(
+      "[Stripe/webhook] credit_payment_rejected", error, "cs_credits_1", "(event:", "evt_2)",
+    );
+    alarm.mockRestore();
+  });
+
+  it("accepts the catalog amount in the creation currency when Stripe localised the price", async () => {
+    constructedEvent = creditSessionEvent({
+      currency: "eur", amount_total: 3150,
+      currency_conversion: { source_currency: "sek", amount_total: 36000, amount_subtotal: 36000, fx_rate: "0.0875" },
+    });
+    const res = await POST(webhookRequest() as never);
+    expect(res.status).toBe(200);
+    expect(calls.createTransaction).toHaveBeenCalledTimes(1);
+  });
+
+  it("asks Stripe to retry a paid session whose user is not found, and alarms", async () => {
+    const alarm = vi.spyOn(console, "error").mockImplementation(() => {});
+    calls.getUserById.mockImplementation(async () => null as never);
+    constructedEvent = creditSessionEvent();
+    const res = await POST(webhookRequest() as never);
+    expect(res.status).toBe(500);
+    expect(await res.json()).toEqual({ error: "unknown_user" });
+    expect(calls.createTransaction).not.toHaveBeenCalled();
+    expect(alarm).toHaveBeenCalledWith(
+      "[Stripe/webhook] credit_payment_unknown_user", "cs_credits_1", "(event:", "evt_2)",
+    );
+    alarm.mockRestore();
+  });
+
+  it("stays idempotent: a session already credited is acknowledged without a second credit", async () => {
+    calls.getTransactionByStripeSession.mockImplementation(async () => ({ id: "tx_1" }) as never);
+    constructedEvent = creditSessionEvent();
+    const res = await POST(webhookRequest() as never);
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({ received: true });
+    expect(calls.createTransaction).not.toHaveBeenCalled();
+  });
+
+  it("stays idempotent under a concurrent delivery (unique session index)", async () => {
+    calls.createTransaction.mockImplementationOnce(async () => {
+      throw Object.assign(new Error("duplicate key value"), { code: "23505" });
+    });
+    constructedEvent = creditSessionEvent();
+    const res = await POST(webhookRequest() as never);
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({ received: true });
   });
 });
