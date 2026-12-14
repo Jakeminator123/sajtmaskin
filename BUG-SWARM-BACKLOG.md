@@ -25,12 +25,12 @@ reparationsvägarna (#2246).
 (`claude/betal-reparation`); `SM-195` rättades där bara delvis och står kvar,
 och `SM-232` kommer från granskningen av samma gren och rättades med
 snabbändringens källkvitto. `SM-231` kom från granskningen av #2274
-(betaljournalen) och rättades i PR E (skyddet mot omtag på vår bekostnad).
+(betaljournalen) och rättades i #2290 (skyddet mot omtag på vår bekostnad).
 `SM-170` och `SM-175` rättades i kostnadsjournalens rester (fas två, område 3).
 `SM-207` och `SM-208` kommer från granskningen av #2235 och prövades mot dess gren.
 `SM-210` kommer från F07 steg 4 (grenen `claude/f07-steg-4`); `SM-209` därifrån rättades i F07 steg 5.
 `SM-211` och `SM-212` var rester från granskningen av #2235, prövade mot preview `b99065343`;
-`SM-212` stängdes i PR E som inte tillämplig (samordnarens beslut 2026-12-14);
+`SM-212` stängdes i #2290 som inte tillämplig (samordnarens beslut 2026-12-14);
 `SM-213` kommer från andra granskningen av #2236, prövad mot preview `01e0fbb19`;
 `SM-214` och `SM-215` från granskningen av #2237 rättades med ett tak på tio
 för slut som kunden kan upprepa, ett typat registerfel och serverns kvitto för
@@ -40,7 +40,7 @@ eget kastade fel, är ett godtaget beslut för piloten på preview
 `SM-216`–`SM-219` kommer från granskningarna av #2237–#2240 och prövades mot
 preview `a529af45b`. `SM-220`–`SM-225` kommer från granskningarna av #2246 och
 prövades mot dess gren; `SM-224` rättades i betalresterna efter #2246 och
-`SM-223` i PR E.
+`SM-223` i #2290.
 `SM-196`, `SM-208`, `SM-211` och `SM-221` rättades i betaljournalen (grenen
 `claude/betal-journal`), liksom svaret i `SM-206`.
 `SM-226` kommer från granskningen av #2254 och prövades mot dess gren.

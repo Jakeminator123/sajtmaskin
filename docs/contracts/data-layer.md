@@ -233,7 +233,7 @@ beställningens läge orört (`SM-196`). På en markör som debiteras just då
 `streamInterruptionWaived` och inget `qualityGateStop`) lägger den dessutom
 begärans nyckel, en gång, i `qualityGateCustomerStoppedRepairs`; settlement
 debiterar den nyckelns usage också när ett senare utslag ger versionen
-undantaget (`SM-231`, PR E).
+undantaget (`SM-231`, #2290).
 En markör utan nyckeln är från före införandet och får aldrig ett utslag
 (`SM-193`). Settlement avräknar markören till 0 credits, sätter
 `free_generation_applied = false` och status `quality_gate_rejected_unbilled`
@@ -377,7 +377,7 @@ fail-open: ett fel loggas och strömmen slutar som förut, och taket missar då
 den ordern.
 
 `prompt_handoffs` med `source = 'our-cost-run'` och `'our-cost-refused'` är
-skyddet mot omtag på vår bekostnad (PR E, ägarbeslutet 2026-12-14,
+skyddet mot omtag på vår bekostnad (#2290, ägarbeslutet 2026-12-14,
 [our-cost-guard.ts](../../src/lib/db/services/our-cost-guard.ts)), utan
 migrering. `id` är `our-cost:` plus sha256 av `[user_id, körningens nyckel]`
 (begärans claimKey, `order-stop:<version>` för ett stopp av versionens
