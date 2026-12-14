@@ -93,7 +93,12 @@ import {
 import { debugLog } from "@/lib/utils/debug";
 import { sendMessageSchema } from "@/lib/validations/chat-schemas";
 import { createCommitCreditsOnce, createUnbilledOrderRecorder } from "../credits-handler";
-import { systemAutofixPart, verifySystemAutofix, type VerifiedSystemAutofix } from "../system-autofix";
+import {
+  SYSTEM_AUTOFIX_UNVERIFIED,
+  systemAutofixPart,
+  verifySystemAutofix,
+  type VerifiedSystemAutofix,
+} from "../system-autofix";
 import {
   bookWaivedVersionRepair,
   withStreamInterruptionRepairCapNotice,
@@ -550,25 +555,35 @@ export async function handleMessageStreamRequest(
         // server checks the base, its own CSS findings and the chat's earlier
         // receipts, read after the lock (`system-autofix.ts`), and then writes
         // the repair prompt itself, without the client's text or system
-        // prompt. Anything else is the customer's autofix: counted and refused
-        // by the account's block like any build start.
+        // prompt. A turn that is not shaped as the automatic fix (another
+        // source, plan mode, a project change, a build order, post-build or
+        // hero fields, attachments, or a paid repair the customer accepted) is
+        // the customer's: the label is ignored, and the turn is counted and
+        // refused by the account's block like any build start. A turn shaped
+        // as the automatic fix that the server cannot verify (an unreadable
+        // history, a newer version or revision, a second attempt, no CSS
+        // error) runs nothing: 409, so it never becomes the customer's turn
+        // with the client's text.
         let systemAutofix: VerifiedSystemAutofix | null = null;
         if (meta?.systemAutofix === true && metaPromptSourceKind === "autofix" && !metaPlanMode &&
-            !requestedProjectChange && versionsQuerySucceeded && !meta?.buildOrder && !promptSource &&
+            !requestedProjectChange && !meta?.buildOrder && !promptSource && meta?.acceptPaidRepair !== true &&
             !postBuildRepairRevision && !repairExecution && !heroCorrectionRevision && !meta?.heroCorrectionSource &&
             requestAttachments.length === 0) {
-          const systemChat = await chatRepo.getChat(engineChat.id).catch(() => null);
+          const systemChat = versionsQuerySucceeded
+            ? await chatRepo.getChat(engineChat.id).catch(() => null)
+            : null;
           systemAutofix = verifySystemAutofix({
             chatId,
             baseVersionId: metaEngineBaseVersionId,
-            latest: existingVersionsForChat[0],
+            latest: versionsQuerySucceeded ? existingVersionsForChat[0] : undefined,
             base: previousBase,
             messages: systemChat?.messages ?? null,
           });
-          if (systemAutofix) {
-            message = systemAutofix.message;
-            system = undefined;
+          if (!systemAutofix) {
+            return attachSessionCookie(NextResponse.json(SYSTEM_AUTOFIX_UNVERIFIED, { status: 409 }));
           }
+          message = systemAutofix.message;
+          system = undefined;
         }
         const followUpClarificationAnswer = collectFollowUpClarificationAnswer(engineChat.messages, message);
         // Kundens sida och placering binds mot den sparade versionens filer:
@@ -1318,11 +1333,10 @@ export async function handleMessageStreamRequest(
           onGenerationStarted: () => { generationStarted = true; },
           ...(waivedRepair && { onOurFault: waivedRepair.noteOurFault }),
           // F07 step 5: only an order the build block would refuse counts toward its cap.
-          // A verified system autofix never counts toward the five (SM-215), only
-          // toward the cap of its own, also when the block does not refuse it (SM-214).
+          // A verified system autofix counts toward no cap and writes no row (SM-215,
+          // the coordinator's decision 2026-12-14); a free repair never did.
           onUnbilledWithoutVersion: createUnbilledOrderRecorder(creditCheck, {
-            counts: !buildBlockExempt,
-            systemStarted: systemAutofix !== null,
+            counts: !buildBlockExempt && systemAutofix === null,
             chatId,
             projectId: engineChat.project_id ?? null,
             buildRequestId: acceptedBuildRequest?.id,

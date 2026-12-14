@@ -38,6 +38,7 @@ import { runOwnEngineStreamPostFinalize } from "./generation-stream-post-finaliz
 import {
   classifyProviderError,
   isOurFault,
+  isRequestTooLarge,
   OUTPUT_TRUNCATED_CODE,
   STREAM_INCOMPLETE_CODE,
 } from "./provider-error-messages";
@@ -195,11 +196,13 @@ export interface GenerationStreamParams {
    * cost 0 (`chargeRunWithoutVersion`, `handleChangeNotApplied`), never after
    * our own infrastructure fault, a provider fault, the customer's stop, a
    * question to the customer or a round the system left open for the
-   * customer (not final). `kind` names the cap (`unbilled-order-block.ts`):
-   * `counted` toward the five, `uncounted` toward the cap of its own for an
-   * ending after an error beside the model's answer or a follow-up the guards
-   * reverted (`SM-214`). Awaited after `done`; a failure is logged and never
-   * fails the stream's ending.
+   * customer (not final). `kind` names where it goes (`unbilled-order-block.ts`):
+   * `counted` toward the five; `repeated` toward the cap of ten for an ending
+   * the customer can repeat (a follow-up the guards reverted, a request the
+   * provider refused as too long or too large, `SM-214`); `journal` for an
+   * ending after any other error beside the model's answer, which no cap
+   * reads. Awaited after `done`; a failure is logged and never fails the
+   * stream's ending.
    */
   onUnbilledWithoutVersion?: (reason: string, kind: UnbilledOrderKind) => Promise<void>;
   /** Durable receipt update, owned by execution rather than by delivery of SSE frames. */
@@ -321,9 +324,16 @@ export function createOwnEngineGenerationStream(
        * pipeline error that is not the model's own outcome (a cut answer or a
        * silent model), set this; the ending after it is not counted, because
        * such an error is more often ours than the customer's. It still costs
-       * 0 (F07, `chargeRunWithoutVersion`).
+       * 0 (F07, `chargeRunWithoutVersion`), and is written to the journal only
+       * (the coordinator's decision 2026-12-14).
        */
       let errorBesideModelAnswer = false;
+      /**
+       * `SM-214`: one of those errors was the provider refusing the request as
+       * too long or too large (`isRequestTooLarge`). The customer can repeat
+       * that, so the ending counts toward the cap of ten instead of the journal.
+       */
+      let requestTooLarge = false;
       let terminalMessagePersisted = false;
       // An unknown finalization error can occur after persistence. Never turn
       // that uncertainty (or a saved/recovered version) into permission to rebuild.
@@ -617,9 +627,11 @@ export function createOwnEngineGenerationStream(
        * such a round is not final, so the cap counts orders, not rounds. An
        * ending after an error beside the model's answer
        * (`errorBesideModelAnswer`) stays out of the five (the coordinator's
-       * decision on fynd 2, #2237) and is told as `uncounted`, toward the cap
-       * of its own (`SM-214`). A failed report is logged and the stream ends
-       * as before; the cap then misses that order (fail-open).
+       * decision on fynd 2, #2237): told as `repeated` (the cap of ten) when
+       * the provider refused the request as too long or too large, else as
+       * `journal`, which no cap reads (the coordinator's decision 2026-12-14,
+       * `SM-214`). A failed report is logged and the stream ends as before;
+       * the cap then misses that order (fail-open).
        */
       const reportUnbilledWithoutVersion = async (reason: string, kind: UnbilledOrderKind) => {
         if (!params.onUnbilledWithoutVersion) return;
@@ -658,7 +670,8 @@ export function createOwnEngineGenerationStream(
         }
         warnLog("engine", "Credits not charged — the build order ended without a version (F07)", { chatId });
         if (options.awaitingInput) return;
-        await reportUnbilledWithoutVersion(options.reason, errorBesideModelAnswer ? "uncounted" : "counted");
+        await reportUnbilledWithoutVersion(options.reason,
+          !errorBesideModelAnswer ? "counted" : requestTooLarge ? "repeated" : "journal");
       };
 
       const finishWithoutVersion = async (
@@ -794,10 +807,11 @@ export function createOwnEngineGenerationStream(
         await confirmCompletion();
         // `SM-214`: the reverted follow-up is our system's refusal, not the
         // customer's failure (the coordinator's decision on fynd 3, #2237),
-        // so it stays out of the five but counts toward the cap of its own;
+        // so it stays out of the five; the customer can repeat it, so it
+        // counts toward the cap of ten (the coordinator's decision 2026-12-14);
         // never after a fault of ours or the provider's, or the customer's stop.
         if (!providerFault && !internalFault && !stoppedByCustomer()) {
-          await reportUnbilledWithoutVersion(CHANGE_NOT_APPLIED_REASON, "uncounted");
+          await reportUnbilledWithoutVersion(CHANGE_NOT_APPLIED_REASON, "repeated");
         }
       };
 
@@ -1307,6 +1321,7 @@ export function createOwnEngineGenerationStream(
                 // keeps the ending out of the account's cap (fynd 2, #2237).
                 if (classified.code !== OUTPUT_TRUNCATED_CODE && data?.silentModel !== true) {
                   errorBesideModelAnswer = true;
+                  if (isRequestTooLarge(classified)) requestTooLarge = true;
                 }
                 fallbackVerificationSummary = `Återställd ofullständig version efter streamfel: ${classified.userMessage}`;
                 if (classified.code === STREAM_INCOMPLETE_CODE) {
@@ -1339,6 +1354,7 @@ export function createOwnEngineGenerationStream(
         errorBesideModelAnswer = true;
         errorLog("engine", "Engine streaming error", error);
         const classified = classifyProviderError(error, "Engine streaming failed");
+        if (isRequestTooLarge(classified)) requestTooLarge = true;
         noteStreamFault(classified, { thrown: { error } });
         fallbackVerificationSummary = `Återställd ofullständig version efter streamfel: ${classified.userMessage}`;
         safeEnqueue(

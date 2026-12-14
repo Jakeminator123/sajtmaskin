@@ -47,35 +47,46 @@ export const UNBILLED_ORDER_SOURCE = "f07-unbilled-order";
 export const UNBILLED_ORDER_PREFIX = "f07-unbilled:";
 
 /**
- * `SM-214` (the agent's limit, not the owner's or the coordinator's words):
- * the cap of its own for orders that ended without a version at cost 0 but
- * stay out of the cap above. Those are the endings after an error beside the
- * model's answer (`errorBesideModelAnswer` in `generation-stream.ts`, the
- * coordinator's decision on fynd 2, #2237), a follow-up the guards reverted
- * whole (`change_not_applied`, fynd 3), and any ending of a system autofix
- * the server verified, of an open or a closed order (`system-autofix.ts`,
- * `SM-215`: the customer did not start it). They cost the customer nothing and never count
- * toward the five; without a cap of their own the model cost could repeat at
- * cost 0. Twice the five, because such an ending is more often ours than the
- * customer's. Never counted here either: our infrastructure fault, a
- * provider fault, the customer's stop and a question. Same window, rows,
- * exceptions and admin reopening as the cap above; the two are never added
- * together.
+ * `SM-214` (the coordinator's decision 2026-12-14, not the owner's words):
+ * the cap of ten for orders that ended without a version at cost 0, stay out
+ * of the five, and that the customer can repeat himself: a follow-up the
+ * guards reverted whole (`change_not_applied`, fynd 3 on #2237) and a request
+ * the provider refused as too long or too large (`isRequestTooLarge` in
+ * `provider-error-messages.ts`). They cost the customer nothing; without a
+ * cap the model cost could repeat at cost 0. Never counted here: our
+ * infrastructure fault, a provider fault, the customer's stop, a question,
+ * a system autofix the server verified, and an ending after any other thrown
+ * error or pipeline error (written to the journal only, {@link JOURNAL_ORDER_SOURCE}).
+ * Same window, rows, exceptions and admin reopening as the five; the two are
+ * never added together.
  */
-export const UNCOUNTED_ORDER_BUILD_BLOCK_ORDERS = 10;
+export const REPEATED_ORDER_BUILD_BLOCK_ORDERS = 10;
 
-/** `code` of the refusal while the cap of its own holds. */
-export const UNCOUNTED_ORDER_BUILD_BLOCK_CODE = "uncounted_order_build_block";
+/** `code` of the refusal while the cap of ten holds. */
+export const REPEATED_ORDER_BUILD_BLOCK_CODE = "repeated_order_build_block";
 
-/** Row type of the cap of its own: same table, id prefix and key per run. */
-export const UNCOUNTED_ORDER_SOURCE = "f07-uncounted-order";
+/** Row type of the cap of ten: same table, id prefix and key per run. */
+export const REPEATED_ORDER_SOURCE = "f07-repeated-order";
 
-/** Which cap a run that ended without a version is recorded toward. */
-export type UnbilledOrderKind = "counted" | "uncounted";
+/**
+ * The journal (the coordinator's decision 2026-12-14): an order that ended
+ * without a version at cost 0 after a thrown error or a pipeline error that is
+ * not the model's own outcome. Never read by a cap, so our own error never
+ * blocks the customer; the rows are there to count and alert on. Same table,
+ * id prefix and key per run; an admin reopening does not touch them.
+ */
+export const JOURNAL_ORDER_SOURCE = "f07-unbilled-journal";
+
+/**
+ * Where a run that ended without a version is recorded: the five
+ * (`counted`), the cap of ten (`repeated`), or the journal only (`journal`).
+ */
+export type UnbilledOrderKind = "counted" | "repeated" | "journal";
 
 const SOURCE_BY_KIND: Record<UnbilledOrderKind, string> = {
   counted: UNBILLED_ORDER_SOURCE,
-  uncounted: UNCOUNTED_ORDER_SOURCE,
+  repeated: REPEATED_ORDER_SOURCE,
+  journal: JOURNAL_ORDER_SOURCE,
 };
 
 /** The customer's explanation of the cap, with the time it lifts. */
@@ -89,14 +100,14 @@ export function unbilledOrderBuildBlockMessage(reopensAt: Date): string {
 }
 
 /**
- * The cap of its own: never says the customer failed, since such an ending
- * is more often ours.
+ * The cap of ten: says what happened without saying the customer failed (a
+ * reverted change is our guards' verdict).
  */
-export function uncountedOrderBuildBlockMessage(reopensAt: Date): string {
+export function repeatedOrderBuildBlockMessage(reopensAt: Date): string {
   return (
-    "Många av dina beställningar har slutat utan en ny version det senaste dygnet, " +
-    "efter fel som inte räknas som dina. De kostade inga credits. " +
-    `Nya byggen och betalda reparationer är pausade till ${formatReopenTime(reopensAt)} medan vi ser över felen; ` +
+    "Tio av dina beställningar har slutat utan en ny version det senaste dygnet, " +
+    "för att ändringen inte gick att genomföra eller underlaget blev för långt. De kostade inga credits. " +
+    `Nya byggen och betalda reparationer är pausade till ${formatReopenTime(reopensAt)}; ` +
     "kontakta oss om du behöver bygga tidigare."
   );
 }
@@ -117,10 +128,11 @@ export function unbilledOrderId(userId: string, runKey: string): string {
 
 /**
  * Records one accepted order that ended without a version at cost 0 (F07),
- * toward the five (`counted`, the default) or the cap of its own
- * (`uncounted`, `SM-214`). Idempotent on the run's key (`runKey`, the
- * request's usage claim key): the primary key decides, so two writes of the
- * same run leave one row, whichever cap. Returns whether this call wrote it.
+ * toward the five (`counted`, the default), the cap of ten (`repeated`,
+ * `SM-214`) or the journal only (`journal`). Idempotent on the run's key
+ * (`runKey`, the request's usage claim key): the primary key decides, so two
+ * writes of the same run leave one row, whichever kind. Returns whether this
+ * call wrote it.
  * Throws on a database error; the caller logs it and lets the stream end
  * (`createUnbilledOrderRecorder`).
  */
@@ -155,7 +167,8 @@ export async function recordUnbilledOrder(input: {
 
 /**
  * The account's rows of both caps in the window: these row types only
- * (source and id prefix), not reopened by an admin (`consumed_at`). Read
+ * (source and id prefix; never the journal), not reopened by an admin
+ * (`consumed_at`). Read
  * through the table's `user_id` index (`idx_prompt_handoffs_user`: in
  * `schema.ts` and `add-performance-indexes.mjs`, not in `db-init.mjs`);
  * without it the `created_at` index still bounds the read to the window.
@@ -163,7 +176,7 @@ export async function recordUnbilledOrder(input: {
 function unbilledOrderRows(userId: string, since: Date) {
   return and(
     eq(promptHandoffs.user_id, userId),
-    inArray(promptHandoffs.source, [UNBILLED_ORDER_SOURCE, UNCOUNTED_ORDER_SOURCE]),
+    inArray(promptHandoffs.source, [UNBILLED_ORDER_SOURCE, REPEATED_ORDER_SOURCE]),
     like(promptHandoffs.id, `${UNBILLED_ORDER_PREFIX}%`),
     gt(promptHandoffs.created_at, since),
     isNull(promptHandoffs.consumed_at),
@@ -172,7 +185,7 @@ function unbilledOrderRows(userId: string, since: Date) {
 
 export type UnbilledOrderBuildBlock =
   | { blocked: false }
-  | { blocked: true; kind: "unbilled_orders" | "uncounted_orders"; orders: number; reopensAt: Date };
+  | { blocked: true; kind: "unbilled_orders" | "repeated_orders"; orders: number; reopensAt: Date };
 
 /** The cap lifts once fewer than the limit remain inside the window. */
 function capOf(times: number[], limit: number): { orders: number; reopensAt: Date } | null {
@@ -186,8 +199,8 @@ function capOf(times: number[], limit: number): { orders: number; reopensAt: Dat
 
 /**
  * Whether either cap holds: {@link UNBILLED_ORDER_BUILD_BLOCK_ORDERS} or
- * more counted rows, or {@link UNCOUNTED_ORDER_BUILD_BLOCK_ORDERS} or more
- * rows of the cap of its own, in the last
+ * more counted rows, or {@link REPEATED_ORDER_BUILD_BLOCK_ORDERS} or more
+ * rows of the cap of ten, in the last
  * {@link UNBILLED_ORDER_BUILD_BLOCK_WINDOW_MS}. One read for both; the five
  * wins when both hold. Read without a lock, like the quality-gate block: the
  * account's generation lease lets one build run at a time, and a run still
@@ -205,17 +218,17 @@ export async function getUnbilledOrderBuildBlock(
     .from(promptHandoffs)
     .where(unbilledOrderRows(userId, since));
   const counted: number[] = [];
-  const uncounted: number[] = [];
+  const repeated: number[] = [];
   for (const row of rows) {
     const time = new Date(row.createdAt).getTime();
     if (!Number.isFinite(time)) continue;
     if (row.source === UNBILLED_ORDER_SOURCE) counted.push(time);
-    else if (row.source === UNCOUNTED_ORDER_SOURCE) uncounted.push(time);
+    else if (row.source === REPEATED_ORDER_SOURCE) repeated.push(time);
   }
   const five = capOf(counted, UNBILLED_ORDER_BUILD_BLOCK_ORDERS);
   if (five) return { blocked: true, kind: "unbilled_orders", ...five };
-  const own = capOf(uncounted, UNCOUNTED_ORDER_BUILD_BLOCK_ORDERS);
-  if (own) return { blocked: true, kind: "uncounted_orders", ...own };
+  const ten = capOf(repeated, REPEATED_ORDER_BUILD_BLOCK_ORDERS);
+  if (ten) return { blocked: true, kind: "repeated_orders", ...ten };
   return { blocked: false };
 }
 

@@ -45,7 +45,7 @@ type StreamParams = Parameters<typeof createOwnEngineGenerationStream>[0];
 
 const commitCredits = vi.fn();
 /** F07 step 5: the account's cap hears only a final order at cost 0. */
-const onUnbilled = vi.fn(async (_reason: string, _kind: "counted" | "uncounted") => {});
+const onUnbilled = vi.fn(async (_reason: string, _kind: "counted" | "repeated" | "journal") => {});
 
 function streamParams(chatId: string, pipelineStream: ReadableStream<Uint8Array>): StreamParams {
   return {

@@ -14,8 +14,8 @@ vi.mock("@/lib/db/services/unbilled-order-block", () => ({
   getUnbilledOrderBuildBlock,
   UNBILLED_ORDER_BUILD_BLOCK_CODE: "unbilled_order_build_block",
   unbilledOrderBuildBlockMessage: () => "fem utan version",
-  UNCOUNTED_ORDER_BUILD_BLOCK_CODE: "uncounted_order_build_block",
-  uncountedOrderBuildBlockMessage: () => "eget tak",
+  REPEATED_ORDER_BUILD_BLOCK_CODE: "repeated_order_build_block",
+  repeatedOrderBuildBlockMessage: () => "tak på tio",
 }));
 vi.mock("@/lib/db/services/kostnadsfri-campaign", () => ({ hasKostnadsfriCampaignEntitlement }));
 vi.mock("@/lib/db/services/users", () => ({ isTestUser }));
@@ -65,14 +65,14 @@ describe("readBriefQualityGateBuildBlock", () => {
     expect(await accountBuildBlockResponse(BLOCK as never).json()).toMatchObject({ code: "quality_gate_build_block", error: "spärrad" });
   });
 
-  it("SM-214: answers the cap of its own with its own code and words in the same 403", async () => {
-    const OWN = { blocked: true, kind: "uncounted_orders", orders: 10, reopensAt: new Date("2026-12-13T16:00:00.000Z") };
+  it("SM-214: answers the cap of ten with its own code and words in the same 403", async () => {
+    const OWN = { blocked: true, kind: "repeated_orders", orders: 10, reopensAt: new Date("2026-12-13T16:00:00.000Z") };
     getQualityGateBuildBlock.mockResolvedValue({ blocked: false });
     getUnbilledOrderBuildBlock.mockResolvedValue(OWN);
     const block = await readBriefQualityGateBuildBlock({ user: USER, projectId: null });
     const response = accountBuildBlockResponse(block!);
     expect(response.status).toBe(403);
-    expect(await response.json()).toEqual({ success: false, error: "eget tak", code: "uncounted_order_build_block",
+    expect(await response.json()).toEqual({ success: false, error: "tak på tio", code: "repeated_order_build_block",
       limitReached: true, reopensAt: "2026-12-13T16:00:00.000Z" });
   });
 

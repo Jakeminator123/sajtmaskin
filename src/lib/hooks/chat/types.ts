@@ -476,6 +476,9 @@ export type ChatMessagingParams = {
  * - `quick_start_taken` — a turn of Alina's start already reached the build
  *   route, or the chat moved on (409, `options.quickStartId` only). Told once;
  *   nothing to retry.
+ * - `system_autofix_unverified` — the server could not verify the builder's
+ *   automatic fix (a newer version, a second attempt; 409, SM-201). Nothing
+ *   ran or was charged; settled quietly.
  */
 export type SendMessageRejectionReason =
   | "empty_message"
@@ -490,7 +493,8 @@ export type SendMessageRejectionReason =
   | "f3_build_required"
   | "repair_cap_reached"
   | "quick_start_taken"
-  | "unconfirmed_register_address";
+  | "unconfirmed_register_address"
+  | "system_autofix_unverified";
 
 /**
  * Outcome contract for `sendMessage` (BB#shadcn-lane1). The hook handles every

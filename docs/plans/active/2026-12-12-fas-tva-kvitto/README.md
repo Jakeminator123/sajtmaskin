@@ -44,7 +44,7 @@ en buggrad i koden:
 | B4 | #2238: plan-läget följer grindens utkast, kortad text vinner vid `pagehide` (`SM-182`, `SM-183` rättade) | Delvis | `SM-217`; ingen webbläsartest |
 | B5 | Inget nytt | Delvis | `SM-154`, `SM-155`, `SM-176` |
 | B7 | #2239: ett befintligt bokningssystem väljer inte Cal.com, Alinas fråga räknas i sista stycket, en lösning per projekt (`SM-185`, `SM-186`, `SM-189` rättade) | Delvis | `SM-218`; ingen kontroll av att vald del finns i bygget |
-| B10 | F07 genomförd i fem steg (#2236 steg 4, #2237 steg 5); eget tak för slut utan version som inte räknas och serverns kvitto för systemstartad autofix (`SM-201`, `SM-214`, `SM-215` rättade) | Delvis | `SM-093`, `SM-167`, `SM-178`, `SM-181`, `SM-192`–`SM-199`, `SM-202`–`SM-206`, `SM-210`, `SM-213` |
+| B10 | F07 genomförd i fem steg (#2236 steg 4, #2237 steg 5); tak på tio för slut som kunden kan upprepa, journal för övriga slut efter vårt fel och serverns kvitto för systemstartad autofix (`SM-201`, `SM-214`, `SM-215` rättade) | Delvis | `SM-093`, `SM-167`, `SM-178`, `SM-181`, `SM-192`–`SM-199`, `SM-202`–`SM-206`, `SM-210`, `SM-213` |
 | K2 | #2235: misslyckade anrop med tokens och modell utan pris i kostnadsjournalen (`SM-170`, `SM-175` rättade) | Delvis | `SM-207`, `SM-208`, `SM-211`, `SM-212` |
 | K4 | F07:s steg 4 och 5 och taken i strömmen, som B10 | Delvis | `SM-192`–`SM-199`, `SM-202`–`SM-206`, `SM-210`, `SM-213` |
 
@@ -163,8 +163,12 @@ Samordnarens beslut 2026-12-13, inte ägarens ord (beslutsregistrets rader
   kundens stopp; en fråga som systemet satt är ingen fråga.
 - Vårt fel och leverantörens fel går före kundens stopp.
 - Slut efter ett kastat fel eller ett pipelinefel som inte är modellens utfall
-  räknas inte i taket; inte heller `change_not_applied`. De räknas i ett eget
-  tak på tio per konto och rullande dygn (`SM-214`, agentens gräns).
+  räknas inte i taket på fem; inte heller `change_not_applied`. De slut kunden
+  själv kan upprepa (`change_not_applied`, en begäran som leverantören nekar som
+  för lång) räknas i ett tak på tio per konto och rullande dygn (`SM-214`);
+  upprepad modellkostnad efter vårt eget kastade fel har inget tak, bara en
+  journalrad och anropsgränserna, och det godtas för piloten på preview
+  (samordnarens beslut 2026-12-14).
 - `output_truncated` räknas i vår kostnad, aldrig i kundens pris (#2235).
 - `in-progress` faller tillbaka till `not-started` efter 30 minuter (#2240,
   agentens gräns); den klassiska vägen är `SM-216`.

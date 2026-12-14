@@ -20,6 +20,18 @@ export const SYSTEM_AUTOFIX_PART = "sajtmaskin-system-autofix";
 /** The client's reason for the automatic CSS autofix, kept for the prompt. */
 export const SYSTEM_AUTOFIX_REASON = "css errors";
 
+/** The 409 reason when a turn shaped as the automatic fix cannot be verified. */
+export const SYSTEM_AUTOFIX_UNVERIFIED_REASON = "system_autofix_unverified";
+
+/**
+ * The 409 body: nothing ran and nothing was charged. The builder settles the
+ * turn quietly (`useSendMessage`); the customer can still ask for a repair.
+ */
+export const SYSTEM_AUTOFIX_UNVERIFIED = {
+  error: "Den automatiska rättningen startades inte: versionen har ändrats eller är redan kontrollerad. Inget debiterades.",
+  reason: SYSTEM_AUTOFIX_UNVERIFIED_REASON,
+} as const;
+
 /** Enough findings for a targeted repair; the files are in the context anyway. */
 const MAX_LISTED_ERRORS = 12;
 const MAX_ORIGINAL_CHARS = 160;
@@ -58,8 +70,8 @@ export function readSystemAutofixCssErrors(files: ReadonlyArray<{ path: string; 
 
 /**
  * Verifies the client's claim against what the server read under the chat's
- * lock. Returns null when anything does not hold; the turn is then an
- * ordinary customer autofix (counted, and refused by the account's block).
+ * lock. Returns null when anything does not hold; the caller then runs
+ * nothing and answers 409 ({@link SYSTEM_AUTOFIX_UNVERIFIED}).
  * `messages` must be read after the lock, so a concurrent or earlier attempt
  * is never missed; null (unreadable) never verifies.
  */

@@ -278,6 +278,8 @@ describe("useAutoFix", () => {
   it.each([
     ["the automatic CSS fix", { reasons: ["css errors"] }, true],
     ["a click on «Kör autofix»", { reasons: ["css errors"], manual: true }, false],
+    // The server verifies CSS errors only; another automatic reason would get 409.
+    ["another automatic reason", { reasons: ["preview error"] }, false],
     ["Alina's first repair order", {
       reasons: ["openclaw_requested_repair"],
       buildOrder: { originalCustomerPrompt: "Visa en signalpanel.", agentCustomerTurnId: "turn-tenn", agentActionId: "first" },

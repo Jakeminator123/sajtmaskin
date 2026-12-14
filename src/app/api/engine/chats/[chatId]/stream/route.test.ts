@@ -2357,9 +2357,13 @@ describe("POST /api/engine/chats/[chatId]/stream own-engine follow-up route (mig
 
     async function post({
       systemAutofix = true, openOrder = false, files = [page, brokenCss], baseVersionId = "v3",
-    }: { systemAutofix?: boolean; openOrder?: boolean; files?: typeof page[]; baseVersionId?: string } = {}) {
-      bookWaivedVersionRepair.mockImplementation(async () => ({ kind: "none", openOrder }));
-      const latest = { id: "v3", files_revision: revision, edit_kind: null, message_id: "build-result" };
+      latestRevision = revision, acceptPaidRepair = false, booking,
+    }: {
+      systemAutofix?: boolean; openOrder?: boolean; files?: typeof page[]; baseVersionId?: string;
+      latestRevision?: string; acceptPaidRepair?: boolean; booking?: Record<string, unknown>;
+    } = {}) {
+      bookWaivedVersionRepair.mockImplementation(async () => booking ?? { kind: "none", openOrder });
+      const latest = { id: "v3", files_revision: latestRevision, edit_kind: null, message_id: "build-result" };
       getVersionsByChat.mockResolvedValue([latest]);
       resolveFollowUpPreviousBase.mockResolvedValue({
         versionId: baseVersionId, filesRevision: revision, selectedDossierEnvKeys: [], files,
@@ -2374,6 +2378,7 @@ describe("POST /api/engine/chats/[chatId]/stream own-engine follow-up route (mig
           meta: {
             engineBaseVersionId: baseVersionId, promptSourceKind: "autofix",
             ...(systemAutofix && { systemAutofix: true }),
+            ...(acceptPaidRepair && { acceptPaidRepair: true }),
           },
         }),
       }), { params: Promise.resolve({ chatId: "chat_1" }) });
@@ -2383,14 +2388,17 @@ describe("POST /api/engine/chats/[chatId]/stream own-engine follow-up route (mig
     const customInstructions = () =>
       (resolveOrchestrationBase.mock.calls.at(-1)?.[0] as { customInstructions?: string } | undefined)?.customInstructions;
     const receipt = { type: "sajtmaskin-system-autofix", versionId: "v3", filesRevision: revision };
+    const freeRepair = {
+      kind: "booked",
+      repair: { versionId: "v3", paid: false, wrapCommit: (commit: unknown) => commit, noteOurFault: () => {}, finish: async () => {} },
+    };
 
-    // The recorder counts it toward the cap of its own (credits-handler.test.ts).
-    it("runs a verified autofix of an open order with the server's own prompt, outside the block and the five", async () => {
+    it("runs a verified autofix of an open order with the server's own prompt, outside the block and every cap", async () => {
       const response = await post({ openOrder: true });
       expect(response.status).toBe(200);
       await readSseEvents(response);
       expect(exemptFromBlock()).toEqual({ qualityGateBuildBlock: false });
-      expect(recorderInput()).toMatchObject({ counts: false, systemStarted: true });
+      expect(recorderInput()).toMatchObject({ counts: false });
       const { prompt } = createGenerationPipeline.mock.calls[0][0];
       expect(prompt).toContain("[css] app/globals.css:2:2 empty-value (--brand)");
       expect(prompt).not.toContain(forged);
@@ -2400,28 +2408,41 @@ describe("POST /api/engine/chats/[chatId]/stream own-engine follow-up route (mig
       );
     });
 
-    // SM-215: the customer did not start it, so it never counts toward the
-    // five; a closed order is still a build start for the block.
-    it("counts a verified autofix of a closed order only toward the cap of its own", async () => {
+    // SM-215 and the coordinator's decision 2026-12-14: the customer did not
+    // start it, so it counts toward no cap; a closed order is still a build
+    // start for the block.
+    it("counts a verified autofix of a closed order toward no cap, and still asks the block", async () => {
       await readSseEvents(await post());
       expect(exemptFromBlock()).toEqual({ qualityGateBuildBlock: true });
-      expect(recorderInput()).toMatchObject({ counts: true, systemStarted: true });
+      expect(recorderInput()).toMatchObject({ counts: false });
       expect(createGenerationPipeline.mock.calls[0][0].prompt).not.toContain(forged);
     });
 
     // SM-201: the forgery case. An own client labels its free text as an
-    // autofix of a version whose order is still open.
-    it.each([
-      ["without the system flag", { systemAutofix: false }],
-      ["with the flag but no CSS error the server can see", { files: [page] }],
-      ["with the flag on a version that is not the newest", { baseVersionId: "v2" }],
-    ])("treats an own client's autofix of an open order %s as the customer's build start", async (_label, changes) => {
-      await readSseEvents(await post({ openOrder: true, ...changes }));
+    // autofix of a version whose order is still open, without the flag.
+    it("treats an own client's autofix of an open order without the flag as the customer's build start", async () => {
+      await readSseEvents(await post({ openOrder: true, systemAutofix: false }));
       expect(exemptFromBlock()).toEqual({ qualityGateBuildBlock: true });
-      expect(recorderInput()).toMatchObject({ counts: true, systemStarted: false });
+      expect(recorderInput()).toMatchObject({ counts: true });
       expect(createGenerationPipeline.mock.calls[0][0].prompt).toContain(forged);
       expect(customInstructions()).toBe(customSystem);
       expect(messages.flatMap((message) => message.ui_parts)).not.toContainEqual(receipt);
+    });
+
+    // Fynd 3 on #2244: a turn shaped as the automatic fix that the server
+    // cannot verify runs nothing, so it never becomes the customer's turn
+    // with the client's text.
+    it.each([
+      ["no CSS error the server can see", { files: [page] }],
+      ["a version that is not the newest", { baseVersionId: "v2" }],
+      ["a newer revision between the reads", { latestRevision: "cd".repeat(16) }],
+    ])("answers 409 without running when the flag meets %s", async (_label, changes) => {
+      const response = await post({ openOrder: true, ...changes });
+      expect(response.status).toBe(409);
+      expect(await response.json()).toMatchObject({ reason: "system_autofix_unverified" });
+      expect(createGenerationPipeline).not.toHaveBeenCalled();
+      expect(prepareGenerationCredits).not.toHaveBeenCalled();
+      expect(addMessage).not.toHaveBeenCalled();
     });
 
     it("refuses a blocked account's forged autofix of an open order with 403 before any work", async () => {
@@ -2438,21 +2459,46 @@ describe("POST /api/engine/chats/[chatId]/stream own-engine follow-up route (mig
       expect(addMessage).not.toHaveBeenCalled();
     });
 
-    it("verifies one system autofix per version and revision; a replay is the customer's", async () => {
+    it("verifies one system autofix per version and revision; a replay runs nothing", async () => {
       await readSseEvents(await post({ openOrder: true }));
-      expect(recorderInput()).toMatchObject({ systemStarted: true });
+      expect(recorderInput()).toMatchObject({ counts: false });
       resetChatGenerationLocksForTests();
-      await readSseEvents(await post({ openOrder: true }));
-      expect(exemptFromBlock()).toEqual({ qualityGateBuildBlock: true });
-      expect(recorderInput()).toMatchObject({ counts: true, systemStarted: false });
-      expect(createGenerationPipeline.mock.calls[1][0].prompt).toContain(forged);
+      const replay = await post({ openOrder: true });
+      expect(replay.status).toBe(409);
+      expect(createGenerationPipeline).toHaveBeenCalledOnce();
     });
 
-    it("never verifies when the chat's history cannot be read", async () => {
+    it("never verifies when the chat's history cannot be read: 409, nothing runs", async () => {
       getRepairChat.mockRejectedValue(new Error("db blink"));
-      await readSseEvents(await post({ openOrder: true }));
+      const response = await post({ openOrder: true });
+      expect(response.status).toBe(409);
+      expect(createGenerationPipeline).not.toHaveBeenCalled();
+      expect(addMessage).not.toHaveBeenCalled();
+    });
+
+    // Fynd 4 on #2244: the paid-repair offer resends the automatic fix's
+    // options; a paid repair the customer accepted is never the system's.
+    it("ignores the flag on a paid repair the customer accepted: the customer's own order", async () => {
+      const response = await post({ openOrder: true, acceptPaidRepair: true });
+      expect(response.status).toBe(200);
+      await readSseEvents(response);
       expect(exemptFromBlock()).toEqual({ qualityGateBuildBlock: true });
-      expect(recorderInput()).toMatchObject({ counts: true, systemStarted: false });
+      expect(recorderInput()).toMatchObject({ counts: true });
+      expect(createGenerationPipeline.mock.calls[0][0].prompt).toContain(forged);
+      expect(messages.flatMap((message) => message.ui_parts)).not.toContainEqual(receipt);
+    });
+
+    // Fynd 4 on #2244: one of the two free repairs after our fault never
+    // counted toward a cap, with or without the system's flag.
+    it.each([
+      ["with the system's flag", true],
+      ["without it", false],
+    ])("never counts a free repair of a waived version %s", async (_label, systemAutofix) => {
+      const response = await post({ systemAutofix, booking: freeRepair });
+      expect(response.status).toBe(200);
+      await readSseEvents(response);
+      expect(exemptFromBlock()).toEqual({ qualityGateBuildBlock: false });
+      expect(recorderInput()).toMatchObject({ counts: false });
     });
   });
 
@@ -4077,17 +4123,17 @@ describe("POST /api/engine/chats/[chatId]/stream own-engine follow-up route (mig
 
     // F07 step 5: the unbilled-order cap refuses a paid booking in its own
     // words, without the repair cap's notice in front. SM-214: so does the
-    // cap of its own for endings that are not counted.
+    // cap of ten for endings the customer can repeat.
     it.each([
       ["unbilled_orders", "unbilled_order_build_block"],
-      ["uncounted_orders", "uncounted_order_build_block"],
+      ["repeated_orders", "repeated_order_build_block"],
     ] as const)("refuses a paid booking under the %s cap with the cap's own words, and gives the booking back", async (kind, code) => {
       autofix({ acceptPaidRepair: true });
       const repair = booked(true);
       pipeline();
       const { accountBuildBlockResponse } =
         await vi.importActual<typeof import("@/lib/credits/quality-gate-build-block")>("@/lib/credits/quality-gate-build-block");
-      const { unbilledOrderBuildBlockMessage, uncountedOrderBuildBlockMessage } =
+      const { unbilledOrderBuildBlockMessage, repeatedOrderBuildBlockMessage } =
         await vi.importActual<typeof import("@/lib/db/services/unbilled-order-block")>("@/lib/db/services/unbilled-order-block");
       prepareGenerationCredits.mockImplementationOnce(async () => ({
         ok: false,
@@ -4102,7 +4148,7 @@ describe("POST /api/engine/chats/[chatId]/stream own-engine follow-up route (mig
         success: false,
         error: kind === "unbilled_orders"
           ? unbilledOrderBuildBlockMessage(blockedAt)
-          : uncountedOrderBuildBlockMessage(blockedAt),
+          : repeatedOrderBuildBlockMessage(blockedAt),
         code,
         limitReached: true,
         reopensAt: blockedAt.toISOString(),

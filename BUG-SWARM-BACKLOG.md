@@ -26,8 +26,11 @@ grenen för #2231. `SM-200` därifrån rättades i uppföljningen (tak per versi
 `SM-210` kommer från F07 steg 4 (grenen `claude/f07-steg-4`); `SM-209` därifrån rättades i F07 steg 5.
 `SM-211` och `SM-212` är rester från granskningen av #2235, prövade mot preview `b99065343`;
 `SM-213` kommer från andra granskningen av #2236, prövad mot preview `01e0fbb19`;
-`SM-214` och `SM-215` från granskningen av #2237 rättades med ett eget tak för
-slut som inte räknas och serverns kvitto för systemstartad autofix.
+`SM-214` och `SM-215` från granskningen av #2237 rättades med ett tak på tio
+för slut som kunden kan upprepa, ett typat registerfel och serverns kvitto för
+systemstartad autofix. Resten av `SM-214`, upprepad modellkostnad efter vårt
+eget kastade fel, är ett godtaget beslut för piloten på preview
+(beslutsregistret 2026-12-14), ingen buggrad.
 `SM-216`–`SM-219` kommer från granskningarna av #2237–#2240 och prövades mot
 preview `a529af45b`.
 

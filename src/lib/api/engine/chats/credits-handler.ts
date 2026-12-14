@@ -101,39 +101,35 @@ export type CommitCreditsOnceOptions = {
 
 /**
  * F07 step 5: the stream's report of an accepted order that ended without a
- * version at cost 0 (`onUnbilledWithoutVersion`), written as one row toward
- * the account's cap named by `kind` (`unbilled-order-block.ts`: the five, or
- * the cap of its own for endings that are not counted, `SM-214`). `counts`:
- * the caller starts an order the account's build block refuses (a new build
- * start, or a paid repair the customer explicitly accepted), the same starts
- * and exceptions as the quality-gate block: never the plan dialog, a free
- * repair, a system autofix the server verified of a version whose order is
- * still open (`SM-201`), or a post-build repair the server verified. A test
- * account and a campaign benefit cost 0 for their own reasons and are never
- * blocked, so they are not counted. `systemStarted`: a system autofix the
- * server verified (`system-autofix.ts`); the customer did not start it, so
- * it never counts toward the five, only toward the cap of its own (`SM-215`),
- * also when the block does not refuse it (an open order): the server's
- * protection against a repeating model cost at 0 (`SM-214`).
- * Keyed on the run (the request's usage claim key), so one run counts once.
- * Never throws: a failed write is logged as an error and the cap misses that
- * order (fail-open).
+ * version at cost 0 (`onUnbilledWithoutVersion`), written as one row where
+ * `kind` says (`unbilled-order-block.ts`: the five, the cap of ten for an
+ * ending the customer can repeat, or the journal that no cap reads,
+ * `SM-214`). `counts`: the caller starts an order the account's build block
+ * refuses (a new build start, or a paid repair the customer explicitly
+ * accepted) and the customer started it, the same starts and exceptions as
+ * the quality-gate block: never the plan dialog, a free repair, or a
+ * post-build repair the server verified. Never a system autofix the server
+ * verified (`system-autofix.ts`, `SM-215`): the customer did not start it, and
+ * the server already bounds it to one per version and revision, so it writes
+ * no row (the coordinator's decision 2026-12-14). A test account and a
+ * campaign benefit cost 0 for their own reasons and are never blocked, so
+ * they are not counted. Keyed on the run (the request's usage claim key), so
+ * one run counts once. Never throws: a failed write is logged as an error and
+ * the cap misses that order (fail-open).
  */
 export function createUnbilledOrderRecorder(
   creditCheck: Pick<CreditCheck, "user" | "isTest" | "campaignBenefit">,
   input: {
     counts: boolean;
-    systemStarted?: boolean;
     chatId: string;
     projectId: string | null;
     buildRequestId?: string | null;
   },
 ): ((reason: string, kind: UnbilledOrderKind) => Promise<void>) | undefined {
-  if ((!input.counts && !input.systemStarted) || creditCheck.isTest || creditCheck.campaignBenefit) return undefined;
+  if (!input.counts || creditCheck.isTest || creditCheck.campaignBenefit) return undefined;
   const userId = creditCheck.user.id;
   const fallbackRunKey = `run:${crypto.randomUUID()}`;
-  return async (reason: string, reportedKind: UnbilledOrderKind) => {
-    const kind: UnbilledOrderKind = input.systemStarted ? "uncounted" : reportedKind;
+  return async (reason: string, kind: UnbilledOrderKind) => {
     try {
       const { dbConfigured } = await import("@/lib/db/client");
       if (!dbConfigured) return;

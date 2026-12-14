@@ -327,16 +327,18 @@ till requestens claim-nyckel.
 [unbilled-order-block.ts](../../src/lib/db/services/unbilled-order-block.ts))
 är en rad per accepterad bygg- eller reparationsorder som slutat utan version
 och kostat 0 enligt F07, för kontots tak på fem. `source =
-'f07-uncounted-order'` är samma rad för ett slut som inte räknas mot de fem,
-för taket på tio (`SM-214`). Raden kräver ingen migrering: `id` är
-`f07-unbilled:` plus sha256 av `[user_id, körningens claimKey]` för båda
-källorna, så primärnyckeln räknar en körning en gång och i ett av taken.
-`prompt` är tom, och `payload` är `{ chatId, reason, buildRequestId? }`. Taken
-läser kontots rader med båda källorna och prefixet, `created_at` inom det
-senaste dygnet och `consumed_at IS NULL`, i en fråga, och räknar källorna var
-för sig. En admin som öppnar spärren sätter `consumed_at` och
-`payload.releasedAt` och `releasedBy` på båda källornas rader i en sats, i
-samma transaktion som kvalitetsspärrens öppning
+'f07-repeated-order'` är samma rad för ett slut som kunden själv kan upprepa,
+för taket på tio (`SM-214`), och `source = 'f07-unbilled-journal'` för ett
+slut efter vårt kastade fel, som bara journalförs och som inget tak läser.
+Raden kräver ingen migrering: `id` är `f07-unbilled:` plus sha256 av
+`[user_id, körningens claimKey]` för alla tre källorna, så primärnyckeln
+skriver en körning en gång och under en källa. `prompt` är tom, och `payload`
+är `{ chatId, reason, buildRequestId? }`. Taken läser kontots rader med de två
+takkällorna och prefixet, `created_at` inom det senaste dygnet och
+`consumed_at IS NULL`, i en fråga, och räknar källorna var för sig. En admin
+som öppnar spärren sätter `consumed_at` och `payload.releasedAt` och
+`releasedBy` på de två takkällornas rader i en sats, i samma transaktion som
+kvalitetsspärrens öppning
 (`reopenAccountBuildBlocks`). Läsningen går via `idx_prompt_handoffs_user`, som
 finns i `schema.ts` och `add-performance-indexes.mjs` men inte i `db-init.mjs`;
 utan det avgränsar `idx_prompt_handoffs_created_at` läsningen till dygnet.
