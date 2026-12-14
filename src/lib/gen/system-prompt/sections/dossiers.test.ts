@@ -919,6 +919,11 @@ describe("renderDossierBlocks — confirmed functions to mount", () => {
     selected: ids.map((id) => ({ entry: entry(id), reason: "capability-match", configured: false })),
   });
   const HEADING = "## Confirmed Functions To Mount";
+  // With the instructions file read, as the runtime selection carries it.
+  const withText = (...ids: string[]): DossierSelectionResult => {
+    const base = selection(...ids);
+    return { ...base, selected: base.selected.map((sel) => ({ ...sel, entry: { ...sel.entry, instructions: getDossierInstructions(sel.entry.class, sel.entry.id) } })) };
+  };
 
   it("tells the model to render a clicked function's own component, on the start page when the order names no place", () => {
     const text = renderDossierBlocks(selection("gallery-lightbox"), {
@@ -936,11 +941,10 @@ describe("renderDossierBlocks — confirmed functions to mount", () => {
     const text = renderDossierBlocks(selection("gallery-lightbox", "motion-reveal"), {
       generationMode: "init", confirmedDossierIds: ["gallery-lightbox", "motion-reveal"],
     }).join("\n");
-    expect(text).toContain("A chosen function shown empty is not delivered: an empty list, or a «nothing published yet» state in its place, fails the order.");
-    expect(text).toContain("invent no facts (no client names, prices, dates or claims)");
     const gallery = text.split("\n").find((line) => line.includes("(`gallery-lightbox`): import and render"))!;
+    expect(gallery).toContain("An empty list, or a «no images yet» state in its place, is not delivered: pass at least 6 items.");
+    expect(gallery).toContain("Invent no client names, prices, dates or claims in alt texts or captions.");
     expect(gallery).toContain("`items: GalleryImage[]` (`{ src, alt, caption? }`");
-    expect(gallery).toContain("Pass at least 6 items.");
     expect(gallery).toContain("`src: \"/placeholder.svg?width=1200&height=900&text=<specific English subject>\"`");
     expect(gallery).toContain("«Exempelbilder – byt till era egna»");
     // The props named in the line are the shipped file's own.
@@ -949,6 +953,35 @@ describe("renderDossierBlocks — confirmed functions to mount", () => {
     expect(shipped).toMatch(/interface GalleryLightboxProps \{\n {2}items: GalleryImage\[\];\n {2}title\?: string;\n {2}className\?: string;\n\}/);
     // A function without a content rule keeps its plain line.
     expect(text).toContain("from `@/components/motion-primitives`.\n");
+  });
+
+  // R6 on #2289: example content only where it is spelled out; a map, table or QR keeps «no invented facts».
+  it("gives example content to no function without its own content rule", () => {
+    const text = renderDossierBlocks(selection("maplibre-map", "data-table", "qr-code"), {
+      generationMode: "init", confirmedDossierIds: ["maplibre-map", "data-table", "qr-code"],
+    }).join("\n");
+    expect(text).toContain(HEADING);
+    expect(text).not.toMatch(/example content|Exempel/i);
+  });
+
+  // R5 on #2289: the rewritable permission must not contradict «as shipped» for a mounted function.
+  it("excepts the mounted functions' files from the rewritable permission, and only when there are any", () => {
+    const mounted = renderDossierBlocks(withText("gallery-lightbox"), {
+      generationMode: "init", confirmedDossierIds: ["gallery-lightbox"],
+    }).join("\n");
+    expect(mounted).toContain("**rewritable** (except the functions under Confirmed Functions To Mount, whose files stay as shipped): you MAY adapt these files");
+    const plain = renderDossierBlocks(withText("gallery-lightbox"), { generationMode: "init" }).join("\n");
+    expect(plain).toContain("**rewritable**: you MAY adapt these files");
+  });
+
+  // R7 on #2289: the gallery's selected sections fit the 480-character cap, so no rule is cut.
+  it("keeps the gallery's selected instruction sections whole", () => {
+    const text = renderDossierBlocks(withText("gallery-lightbox"), { generationMode: "init" }).join("\n");
+    const own = text.slice(text.indexOf("— key instructions"));
+    expect(own).not.toContain(" …");
+    expect(own).toContain("Keep Escape-to-close and the visible close button.");
+    expect(own).toContain("their own URLs replace these.");
+    expect(own).toContain("No empty `items` or «no images yet» state, and no second mount.");
   });
 
   it("gives a brief or model pick no line, only the customer's own choice", () => {

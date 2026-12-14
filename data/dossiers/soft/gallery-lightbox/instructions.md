@@ -1,22 +1,12 @@
 # When to use
 
-Use this dossier when the brief declares the `gallery-lightbox` capability — the site shows a set of images that the user should be able to enlarge.
+Use it when the brief declares `gallery-lightbox`: a set of images the visitor can enlarge. Best fit: a portfolio of work, product or interior photos, a restaurant, hotel or event photo wall.
 
-Best fit:
-
-- A portfolio or creative site showcasing work as a grid of thumbnails.
-- A product or interior/real-estate page with photo galleries.
-- A restaurant, hotel, or event site with a photo wall.
-
-Do not use it for:
-
-- A single hero image (use a plain image).
-- A carousel/slider as the primary layout (use the `carousel` dossier).
-- Logos for social proof (use the `logo-cloud` dossier).
+Not for a single hero image (plain image), a carousel or slider as the main layout (`carousel`), or logos for social proof (`logo-cloud`).
 
 # How to integrate
 
-Render `GalleryLightbox` once, from the shipped file, unchanged: do not rewrite it or add props. Pass `items` (`GalleryImage`: `src`, `alt`, optional `caption`); `title` and `className` are optional. Never an empty list: without the customer's own images, use example images from the site's image route (`/placeholder.svg?width=1200&height=900&text=<English subject>`), caption «Exempelbild», and a visible line «Exempelbilder – byt till era egna».
+Render `GalleryLightbox` once, from the shipped file unchanged. Props: `items` (`GalleryImage`: `src`, `alt`, `caption?`), `title?`, `className?`. Never an empty list. Without the customer's images use `/placeholder.svg?width=1200&height=900&text=<English subject>`, caption «Exempelbild» and the line «Exempelbilder – byt till era egna»; their own URLs replace these.
 
 ```tsx
 import { GalleryLightbox, type GalleryImage } from "@/components/gallery-lightbox";
@@ -38,10 +28,7 @@ export default function Section() {
 }
 ```
 
-- Thumbnails render in a responsive grid (2 columns on mobile, up to 4 on desktop).
-- Clicking a thumbnail opens the lightbox; Escape closes it; arrow keys move between images.
-- Every image needs a meaningful `alt` — it is used as the thumbnail label and the dialog title.
-- The customer's own image URLs, when given, replace the example images one for one; then drop the example label.
+Click opens; Escape closes; arrows browse.
 
 # UX rules
 
@@ -53,12 +40,11 @@ export default function Section() {
 
 # Avoid
 
-- Do not ship an empty `items` list or a «no images yet» state in its place: a chosen gallery without images is not delivered.
-- Do not mount the gallery twice on one page.
-- Do not use `next/image` inside this dossier — it would require the consuming project to allowlist each remote host in `next.config.ts`; the component uses a plain `<img>` on purpose.
-- Do not autoplay or auto-advance the lightbox.
-- Do not put non-image content (videos, embeds) through this component.
-- Do not disable the Escape-to-close or the visible close button.
+- No empty `items` or «no images yet» state, and no second mount.
+- No `next/image`: remote hosts would need allowlisting; the plain `<img>` is on purpose.
+- No autoplay or auto-advance.
+- No videos or embeds through this component.
+- Keep Escape-to-close and the visible close button.
 
 # Verification
 

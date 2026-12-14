@@ -136,8 +136,6 @@ export function renderConfirmedFunctionMounts(
     "",
     "The customer chose these functions themselves. Each one is delivered only when a page renders the dossier's own component; a file that no page imports does not count. Render it once, where the build order places it. When the order names no place for it, render it on the start page (`app/page.tsx`) as its own section. Use the dossier's own component file as shipped: do not rewrite it, add props or variants to it, or write your own version of the function; when you leave the file out, the pipeline installs it unchanged. Do not leave the component unused.",
     "",
-    "A chosen function shown empty is not delivered: an empty list, or a «nothing published yet» state in its place, fails the order. When the customer gave no content of their own for it, fill it with neutral example content that says it is an example, and invent no facts (no client names, prices, dates or claims).",
-    "",
     ...rows,
     "",
   ];
@@ -146,17 +144,22 @@ export function renderConfirmedFunctionMounts(
 /**
  * What a confirmed function must show when the customer gave nothing of their
  * own (pilot 2, 2026-12-14: the gallery shipped with `items = []` because the
- * customer had no images and asked for no invented facts). The component's
- * props are named here because the prompt never carries the rewritable file.
- * Images come from the site's own image route (`/placeholder.svg?…`, resolved
- * by the server to a stock photo or the neutral `/api/placeholder` graphic).
+ * customer had no images and asked for no invented facts). Only functions
+ * whose example content is harmless and spelled out here get a rule (R6 on
+ * #2289: a map, table or QR code keeps the order's no-invented-facts rule).
+ * The component's props are named because the prompt never carries the
+ * rewritable file. Images come from the site's own image route
+ * (`/placeholder.svg?…`, resolved by the server to a stock photo or the
+ * neutral `/api/placeholder` graphic).
  */
 const CONFIRMED_FUNCTION_CONTENT: Readonly<Record<string, string>> = {
   "gallery-lightbox":
     "Props: `items: GalleryImage[]` (`{ src, alt, caption? }`, type `GalleryImage` from the same import), optional `title` and `className`. "
-    + "Pass at least 6 items. When the customer gave no images, use example images from the site's own image route: "
+    + "An empty list, or a «no images yet» state in its place, is not delivered: pass at least 6 items. "
+    + "When the customer gave no images, use example images from the site's own image route: "
     + "`src: \"/placeholder.svg?width=1200&height=900&text=<specific English subject>\"`, an `alt` that says what the picture shows, "
-    + "the caption «Exempelbild», and one visible line by the gallery: «Exempelbilder – byt till era egna».",
+    + "the caption «Exempelbild», and one visible line by the gallery: «Exempelbilder – byt till era egna». "
+    + "Invent no client names, prices, dates or claims in alt texts or captions.",
 };
 
 function shouldUseFullInstructions(
@@ -527,7 +530,8 @@ export function renderDossierBlocks(
     parts.push(`  - ${e.summary}`);
   }
   parts.push("");
-  parts.push(...renderConfirmedFunctionMounts(dossierSel, opts.confirmedDossierIds));
+  const mounts = renderConfirmedFunctionMounts(dossierSel, opts.confirmedDossierIds);
+  parts.push(...mounts);
 
   const withInstructions = dossierSel.selected.filter((s) => s.entry.instructions);
   if (withInstructions.length > 0) {
@@ -536,7 +540,8 @@ export function renderDossierBlocks(
       "",
       "Compact runtime instructions for each selected dossier. Adapt to the user's request — do not paste blindly.",
       "",
-      "For dossier files whose `codeFidelity` is **rewritable**: you MAY adapt these files, but you MUST preserve all `export` statements (named + default) listed in the dossier's `exposes`. Failure to export an exposed name will cause cross-file-import-checker to log a `dossier_exposed_path` warning.",
+      // R5 on #2289: a mounted function's file stays as shipped; the permission must not say otherwise.
+      `For dossier files whose \`codeFidelity\` is **rewritable**${mounts.length ? " (except the functions under Confirmed Functions To Mount, whose files stay as shipped)" : ""}: you MAY adapt these files, but you MUST preserve all \`export\` statements (named + default) listed in the dossier's \`exposes\`. Failure to export an exposed name will cause cross-file-import-checker to log a \`dossier_exposed_path\` warning.`,
       "",
     );
     for (const sel of withInstructions) {

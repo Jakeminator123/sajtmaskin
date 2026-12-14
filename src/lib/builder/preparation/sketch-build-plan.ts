@@ -97,11 +97,51 @@ export function sketchDossierLookup(
 }
 
 /**
- * A part's title names this capability in the catalogue's own words
- * (`CAPABILITY_VOCABULARY`, vetoes included). Used only to place a function
- * the customer already clicked; a part's words never add a function.
+ * Soft dossiers that are a block of their own on the page: only these get a
+ * place in the sketch or an expected part of their own (B1 on #2289). A
+ * banner, a header control, a closed palette, a fixed bar or a site-wide
+ * behaviour (cookie consent, theme toggle, command palette, reading progress,
+ * motion, an animated logo) lives in the layout or inside other parts; a part
+ * of its own would read as missing or hidden while it works. The manifest has
+ * no field for this, so the list is explicit; a dossier not on it keeps the
+ * order line without a part, «not checked on the page» on the card.
+ */
+export const PAGE_BLOCK_DOSSIERS: ReadonlySet<string> = new Set([
+  "before-after-slider",
+  "content-comparison",
+  "dashboard-charts",
+  "data-table",
+  "embla-carousel",
+  "gallery-lightbox",
+  "interactive-game-loop",
+  "maplibre-map",
+  "matter-physics-2d",
+  "product-comparison",
+  "qr-code",
+  "three-fiber-canvas",
+  "three-fiber-physics",
+  "xyflow-spatial-canvas",
+]);
+
+/**
+ * Placement words for a clicked function, wider than the detection vocabulary
+ * (R1 on #2289): a click is already there, so a title can only choose its
+ * place, never add it. The usual gallery headings («Galleri», «Galleriet»,
+ * «Bildgalleriet», «Gallery», «Portfolio») are the pilot's double mount.
+ */
+const PLACEMENT_PATTERNS: Readonly<Record<string, RegExp>> = {
+  "gallery-lightbox":
+    /(?<![\p{L}\p{N}_])(?:(?:bild|foto)[-\s]?)?(?:galleri(?:et|er|erna)?|gallery|galleries|portfolio[nt]?|lightbox)(?![\p{L}\p{N}_])/iu,
+};
+
+/**
+ * A part's title names this capability: its placement words, else the
+ * catalogue's own detection words (`CAPABILITY_VOCABULARY`, vetoes included).
+ * Used only to place a function the customer already clicked; a part's words
+ * never add a function.
  */
 function titleNamesCapability(title: string, capability: string): boolean {
+  if (PLACEMENT_PATTERNS[capability]?.test(title)) return true;
   const entry = CAPABILITY_VOCABULARY.find((candidate) => candidate.capability === capability);
   if (!entry || entry.requiresOrderEvidence) return false;
   return entry.patterns.some((pattern) => pattern.test(title)) && !(entry.vetoes ?? []).some((veto) => veto.test(title));
@@ -445,20 +485,31 @@ export function planSketchBuild(frozen: SketchPlanInput, deps: SketchPlanDeps): 
   // Pilot 2 (2026-12-14): a clicked gallery and a sketch section titled «Bildgalleri» gave
   // two mounts, one per instruction. A built section whose title names the clicked function
   // is that function's place: the component goes there, once, and the part is its evidence.
+  // Only a block on the page has such a place (B1 on #2289), and never a part built from a
+  // library item of its own (R3: the order would ask for both). The opening part of a page
+  // (its first section, or the mail sketch's `start`) is taken last: a hero that carries
+  // «Fotogalleri» in the company name is not the gallery (R2).
+  const opening = new Set(keptRoutes.flatMap(({ path }) => sectionsOn(sketch, path).slice(0, 1).map((part) => part.id)));
+  const isOpening = (part: SketchPart) => opening.has(part.id) || part.slot === "start";
   const functionPartOf = new Map<string, SketchPart>();
   for (const dossier of unplaced) {
-    const part = sketch.parts.find((candidate) =>
-      (candidate.kind === "section" || candidate.kind === "component") && !deferred(candidate)
+    if (!PAGE_BLOCK_DOSSIERS.has(dossier.id) || !dossier.capability) continue;
+    const matches = sketch.parts.filter((candidate) =>
+      (candidate.kind === "section" || candidate.kind === "component") && !deferred(candidate) && !candidate.source
       && ![...functionPartOf.values()].includes(candidate)
-      && Boolean(dossier.capability && titleNamesCapability(candidate.title, dossier.capability)));
+      && titleNamesCapability(candidate.title, dossier.capability!));
+    const part = matches.find((candidate) => !isOpening(candidate)) ?? matches[0];
     if (part) functionPartOf.set(dossier.id, part);
   }
-  // K1 on #2284: a function with no place in the sketch gets its own expected part on the
-  // start page, so the rendered check has something of its own to look for.
+  // K1 on #2284: a block with no place in the sketch gets its own expected part on the
+  // start page, so the rendered check has something of its own to look for. Any other
+  // function keeps the order line without a part (B1 on #2289).
   let nextPart = Math.max(sketch.nextPartNumber ?? 0, ...sketch.parts.map((part) => Number(/^p(\d+)$/.exec(part.id)?.[1] ?? 0) + 1));
-  const outsideSketch = unplaced
-    .filter((dossier) => !functionPartOf.has(dossier.id))
+  const withoutPlace = unplaced.filter((dossier) => !functionPartOf.has(dossier.id));
+  const outsideSketch = withoutPlace
+    .filter((dossier) => PAGE_BLOCK_DOSSIERS.has(dossier.id))
     .map((dossier) => ({ ...dossier, partId: `p${nextPart++}` }));
+  const outsideNoPart = withoutPlace.filter((dossier) => !PAGE_BLOCK_DOSSIERS.has(dossier.id));
   if (dossierIds.length > MAX_INIT_DOSSIER_IDS) {
     report.push({
       key: "functions", outcome: "rejected", ids: dossierIds.slice(MAX_INIT_DOSSIER_IDS),
@@ -533,7 +584,7 @@ export function planSketchBuild(frozen: SketchPlanInput, deps: SketchPlanDeps): 
     `LOCKED SKETCH (confirmed by the customer, basis revision ${frozen.revision})`,
     "Build exactly the pages, sections and parts below, in the order given. The sketch wins over any other page plan, "
       + "brief or guess: add no pages, sections or functions it does not list, "
-      + (outsideSketch.length ? "except the CONFIRMED FUNCTIONS OUTSIDE THE SKETCH below, " : "")
+      + (withoutPlace.length ? "except the CONFIRMED FUNCTIONS OUTSIDE THE SKETCH below, " : "")
       + "and leave none of its parts out.",
     "",
     sketchOrderText(directive),
@@ -543,11 +594,15 @@ export function planSketchBuild(frozen: SketchPlanInput, deps: SketchPlanDeps): 
         + "nowhere else; add no separate section for it: "
         + `${[...functionPartOf].map(([id, part]) => `${unplaced.find((dossier) => dossier.id === id)!.label} (${id}) in ${part.id} «${quoted(part.title)}»`).join(", ")}.`]
       : []),
-    ...(outsideSketch.length
+    ...(withoutPlace.length
       ? ["", "CONFIRMED FUNCTIONS OUTSIDE THE SKETCH: the customer chose these before the sketch and they have no part in it. "
         + "Build each one on the start page (/) as its own section after the sketch's sections, with the function's own "
-        + `component (Confirmed Functions To Mount), once, and put ${PART_ATTRIBUTE}="<part>" on that section's root element: `
-        + `${outsideSketch.map((dossier) => `${dossier.label} (${dossier.id}) as part ${dossier.partId}`).join(", ")}.`]
+        + `component (Confirmed Functions To Mount)${outsideSketch.length
+          ? `, once, and put ${PART_ATTRIBUTE}="<part>" on that section's root element: `
+            + outsideSketch.map((dossier) => `${dossier.label} (${dossier.id}) as part ${dossier.partId}`).join(", ")
+          : ""}${outsideNoPart.length
+          ? `${outsideSketch.length ? "; without a part marker" : ""}: ${outsideNoPart.map((dossier) => `${dossier.label} (${dossier.id})`).join(", ")}`
+          : ""}.`]
       : []),
     ...(deselectedEffects.length
       ? ["", `DESELECTED BLOCKS: the customer deselected ${unique(deselectedEffects.map((item) => item.dossierId)).join(", ")}. `
