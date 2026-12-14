@@ -226,8 +226,9 @@ sparandet ändrar någon fils sökväg eller innehåll (N3 på #2230).
 `recovered` och `qualityGateRecoveredAt` (ISO 8601, UTC) skrivs av
 `establishGenerationBilling` med `recoveredAfterStreamAbort` för en delversion
 som strömmen sparade och fällde efter ett stopp som inte var vårt fel (N2 på
-#2230): av insert i stället för `open`, och av konfliktgrenen bara när
-beställningen är öppen.
+#2230): bara av insert, i stället för `open`. Konfliktgrenen (en reparation på
+plats som kunden avbröt) tar bort `qualityGateOpenRepair` och lämnar
+beställningens läge orört (`SM-196`).
 En markör utan nyckeln är från före införandet och får aldrig ett utslag
 (`SM-193`). Settlement avräknar markören till 0 credits, sätter
 `free_generation_applied = false` och status `quality_gate_rejected_unbilled`
@@ -284,7 +285,8 @@ en markör. Settlement lämnar usage vars
 listorna. Om debiteringen är komplett avgörs på usage utanför listan, så en
 stoppad begärans ofullständiga rad håller inte tillbaka återbetalningen.
 `qualityGateRepairStopsReleasedAt` skrivs när en admin öppnar spärren, på
-varje markör med en `rejected`-post i fönstret;
+varje markör med en `rejected`-post i fönstret (svaret räknar de markörer vars
+versionstak höll som `versionRepairCapsReleased`, `SM-206`);
 spärren räknar poster med `acceptedPaid: true` och `rejected` vars
 `stoppedAt` ligger inom det senaste dygnet och efter släppmarkeringen. En
 post utan `acceptedPaid` (också en skriven före fältet) räknas aldrig i
@@ -318,6 +320,13 @@ ny usage kommit eller fältet skiljer sig från den aktuella innehållsversionen
 alltså när en modell eller ett pris lagts till eller ändrats, också utan ny
 `schemaVersion` eller `verifiedAt`. Nästa settlement skriver om eller tar bort
 fältet, så markören tas upp en gång per ändring.
+`price_breakdown.ownCostUnpricedAtPriceVersion` (`SM-208`) är samma
+innehållsversion, skriven tillsammans med `ownCostUnpricedModels` och bara då.
+Avstämningen tar upp en markör med `ownCostUnpricedModels`, oavsett status, när
+fältet saknas eller skiljer sig från den aktuella innehållsversionen, så att
+vår kostnad räknas om när modellen fått pris; settlement skriver om fältet
+eller tar bort båda nycklarna. Egen nyckel, så den håller aldrig tillbaka en
+markör vars kundpris ännu väntar (`unpricedAtPriceVersion`).
 
 `generation_billings.usage_started_at` är en nullable, inklusiv nedre gräns
 för markerens debiterbara `llm_usage`. Normal finalize lämnar den `NULL` och
