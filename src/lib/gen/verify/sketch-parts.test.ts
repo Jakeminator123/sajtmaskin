@@ -287,6 +287,30 @@ describe("no false «used» (F2, F3 on #2263)", () => {
     expect(built).toMatchObject({ id: "p10", static: "marked", use: "on_page" });
     expect(other).toMatchObject({ id: "p22", static: "unmarked", use: "missing" });
   });
+
+  // R1 on #2263: when two parts share a library item, a hit on only the item's
+  // marker may be the other part's, so the part never built is never "on the page".
+  it.each([
+    ["the item on a child of the other part's root", (I: string) => `<section data-sajtmaskin-part="p10"><div ${I} /></section>`],
+    ["`a < b` between the other part's marker and the item", (I: string) => `<section data-sajtmaskin-part="p10" hidden={a < b} ${I} />`],
+    ["`n > 3` between the item and the other part's marker", (I: string) => `<section ${I} hidden={n > 3} data-sajtmaskin-part="p10" />`],
+    ["a nested JSX prop between the markers", (I: string) => `<Section data-sajtmaskin-part="p10" icon={<Star />} ${I} />`],
+    ["more than 2 000 characters between the markers", (I: string) => `<section data-sajtmaskin-part="p10" className="${"x ".repeat(1_250)}" ${I} />`],
+  ])("two parts from the same item, one never built: %s gives no «on the page» for it", (_label, jsx) => {
+    const p10 = build.expect.parts.find((part) => part.id === "p10")!;
+    const shared: SketchBuildInput["expect"] = { parts: [p10, { ...p10, id: "p22", title: "Omdömen i rad" }], effects: [] };
+    const page = file("app/page.tsx", `export default function P() { return <main>${jsx(`data-sajtmaskin-item="${p10.item}"`)}</main>; }`);
+    const [built, other] = checkSketchParts([page], shared).parts;
+    expect(built).toMatchObject({ id: "p10", static: "marked", use: "on_page" });
+    expect(other.id).toBe("p22");
+    expect(["unverified", "missing"]).toContain(other.use);
+  });
+
+  it("an item shared by no other part still counts when only its marker is there (N3 stays)", () => {
+    const p10Only: SketchBuildInput["expect"] = { parts: [build.expect.parts.find((part) => part.id === "p10")!], effects: [] };
+    const page = file("app/page.tsx", 'export default function P() { return <main><section data-sajtmaskin-part="p1" /><div data-sajtmaskin-item="@magicui/marquee" /></main>; }');
+    expect(checkSketchParts([page], p10Only).parts[0]).toMatchObject({ static: "item_only", use: "on_page" });
+  });
 });
 
 describe("bounded time on a pathological file (F1 on #2263)", () => {

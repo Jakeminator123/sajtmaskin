@@ -75,9 +75,21 @@ export type SketchReceiptFunction = {
   paths?: string[];
 };
 
+/**
+ * N4 on #2263: which files the receipt checked. Stamped by the version writer,
+ * so it names the saved version and its `files_revision` (md5 of `files_json`).
+ * `partsDigest` is SHA-256 over every file but the effect list
+ * (`lib/site-effects.ts`, `sketchPartsBasisText`): the parts' and effects'
+ * outcomes depend only on those files, so a version where only the effect list
+ * changed (the effect switch) is still described by the receipt.
+ */
+export type SketchReceiptBasis = { versionId: string; filesRevision: string; partsDigest: string };
+
 export interface SketchBuildReceiptV1 {
   v: 1;
   preparation: { id: string; revision: number; digest: string };
+  /** Missing on a receipt written before N4: its files are unknown, so it is never shown as current. */
+  basis?: SketchReceiptBasis;
   /** False when the check failed: every row is then `unverified` (never a stopped build). */
   checked: boolean;
   parts: SketchReceiptPart[];
@@ -148,6 +160,21 @@ function list<T>(value: unknown, read: (item: unknown) => T | null): T[] {
   }) : [];
 }
 
+const EFFECT_LIST_PATHS = new Set(["lib/site-effects.ts", "src/lib/site-effects.ts"]);
+
+/**
+ * The text `partsDigest` hashes: every file but the effect list, sorted by
+ * path. The server (version writer) and the builder (receipt card) hash the
+ * same text, so the two digests compare.
+ */
+export function sketchPartsBasisText(files: readonly { path: string; content: string }[]): string {
+  const rows = files
+    .map((file) => [file.path.replace(/\\/g, "/").replace(/^\.\//, "").replace(/^\/+/, ""), file.content] as const)
+    .filter(([path]) => !EFFECT_LIST_PATHS.has(path))
+    .sort(([a, aContent], [b, bContent]) => (a < b ? -1 : a > b ? 1 : aContent < bContent ? -1 : aContent > bContent ? 1 : 0));
+  return JSON.stringify(rows);
+}
+
 /** The receipt as a stored message part (`uiParts`), tagged with its type. */
 export function sketchReceiptPart(receipt: SketchBuildReceiptV1): SketchReceiptPartEntry & Record<string, unknown> {
   return { type: SKETCH_RECEIPT_PART_TYPE, ...receipt };
@@ -163,9 +190,14 @@ export function readSketchBuildReceipt(uiParts: unknown): SketchBuildReceiptV1 |
   if (!isRecord(raw) || raw.v !== 1 || !isRecord(raw.preparation)) return null;
   const { id, revision, digest } = raw.preparation;
   if (typeof id !== "string" || typeof revision !== "number" || typeof digest !== "string") return null;
+  const basis = isRecord(raw.basis) && typeof raw.basis.versionId === "string" && typeof raw.basis.filesRevision === "string"
+    && typeof raw.basis.partsDigest === "string" && raw.basis.versionId && raw.basis.filesRevision && raw.basis.partsDigest
+    ? { versionId: raw.basis.versionId, filesRevision: raw.basis.filesRevision, partsDigest: raw.basis.partsDigest }
+    : null;
   return {
     v: 1,
     preparation: { id, revision, digest },
+    ...(basis && { basis }),
     checked: raw.checked !== false,
     parts: list(raw.parts, readPart),
     effects: list(raw.effects, readEffect),

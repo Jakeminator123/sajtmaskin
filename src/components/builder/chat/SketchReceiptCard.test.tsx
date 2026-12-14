@@ -43,7 +43,7 @@ const RECEIPT: SketchBuildReceiptV1 = {
 
 describe("SketchReceiptCard", () => {
   it("sammanfattar delarna i koden och fäller ut detaljerna", () => {
-    render(<SketchReceiptCard receipt={RECEIPT} />);
+    render(<SketchReceiptCard freshness="current" receipt={RECEIPT} />);
     expect(screen.getByText("Skisskvitto")).toBeTruthy();
     // Not yet seen on the page: the code's count (§5 B).
     expect(screen.getByText("1 av 4 delar i koden")).toBeTruthy();
@@ -56,7 +56,7 @@ describe("SketchReceiptCard", () => {
   });
 
   it("skiljer «används på sidan» från «finns bara som fil», för delar och för valda funktioner", () => {
-    render(<SketchReceiptCard receipt={RECEIPT} defaultOpen />);
+    render(<SketchReceiptCard freshness="current" receipt={RECEIPT} defaultOpen />);
     expect(screen.getByText("Finns i sidans kod, inte kontrollerad på sidan")).toBeTruthy();
     expect(screen.getAllByText("Finns i koden men används inte på någon sida")).toHaveLength(2);
     expect(screen.getByText("Bildgalleri med lightbox")).toBeTruthy();
@@ -66,20 +66,20 @@ describe("SketchReceiptCard", () => {
 
   it("säger när bara en del av en vald funktion används (F4)", () => {
     const receipt = { ...RECEIPT, functions: [{ id: "booking", label: "Bokning", use: "partial" as const }] };
-    render(<SketchReceiptCard receipt={receipt} defaultOpen />);
+    render(<SketchReceiptCard freshness="current" receipt={receipt} defaultOpen />);
     expect(screen.getByText("Bokning")).toBeTruthy();
     expect(screen.getByText("Bara en del av funktionen används i sajtens kod")).toBeTruthy();
   });
 
   it("säger att ett ersatt kvitto gäller versionen före rättningen, utan brytare (F5)", () => {
     const control = vi.fn(() => <button type="button">Brytare</button>);
-    render(<SketchReceiptCard receipt={RECEIPT} defaultOpen superseded renderEffectControl={control} />);
+    render(<SketchReceiptCard freshness="current" receipt={RECEIPT} defaultOpen superseded renderEffectControl={control} />);
     expect(screen.getByText(/Gäller versionen före den automatiska rättningen/)).toBeTruthy();
     expect(control).not.toHaveBeenCalled();
   });
 
   it("visar det som kommer senare med svensk förklaring", () => {
-    render(<SketchReceiptCard receipt={RECEIPT} defaultOpen />);
+    render(<SketchReceiptCard freshness="current" receipt={RECEIPT} defaultOpen />);
     expect(screen.getByText("Kommer senare eller byggs inte")).toBeTruthy();
     expect(screen.getByText("Kommer på en senare sida, när den sidan byggs")).toBeTruthy();
     expect(screen.getByText("Kopplas in senare med ert eget konto")).toBeTruthy();
@@ -88,7 +88,7 @@ describe("SketchReceiptCard", () => {
   });
 
   it("visar inga interna koder", () => {
-    const { container } = render(<SketchReceiptCard receipt={RECEIPT} defaultOpen />);
+    const { container } = render(<SketchReceiptCard freshness="current" receipt={RECEIPT} defaultOpen />);
     const text = container.textContent ?? "";
     for (const code of ["p14", "p1 ", "gallery-lightbox", "@shadcn", "scroll-reveal", "file_only", "on_page", "prep:", "site-effects"]) {
       expect(text).not.toContain(code);
@@ -97,7 +97,7 @@ describe("SketchReceiptCard", () => {
 
   it("ger PR H2 en plats för brytaren, bara på en effekt som går att slå av", () => {
     const control = vi.fn(() => <button type="button">Brytare</button>);
-    render(<SketchReceiptCard receipt={RECEIPT} defaultOpen renderEffectControl={control} />);
+    render(<SketchReceiptCard freshness="current" receipt={RECEIPT} defaultOpen renderEffectControl={control} />);
     expect(control).toHaveBeenCalledTimes(1);
     expect(control.mock.calls[0]).toEqual([RECEIPT.effects[0]]);
     expect(screen.getByText("Kan slås av och på")).toBeTruthy();
@@ -106,7 +106,7 @@ describe("SketchReceiptCard", () => {
   });
 
   it("säger när kontrollen inte kunde göras", () => {
-    render(<SketchReceiptCard receipt={{ ...RECEIPT, checked: false }} defaultOpen />);
+    render(<SketchReceiptCard freshness="current" receipt={{ ...RECEIPT, checked: false }} defaultOpen />);
     expect(screen.getByText("Kunde inte kontrolleras")).toBeTruthy();
     expect(screen.getByText(/Bygget påverkas inte/)).toBeTruthy();
   });
@@ -128,6 +128,8 @@ describe("SketchReceiptCard", () => {
 describe("SketchReceiptCard: den renderade kontrollen", () => {
   const BUILT: SketchBuildReceiptV1 = {
     ...RECEIPT,
+    // N4: the files the receipt checked; the rendered check below read the same files.
+    basis: { versionId: "v1", filesRevision: "rev1", partsDigest: "d".repeat(64) },
     parts: [
       { id: "p1", kind: "section", title: "Hero", route: "/", item: null, static: "marked", use: "on_page", deferredBecause: null },
       { id: "p2", kind: "section", title: "Meny", route: "/meny", item: null, static: "marked", use: "on_page", deferredBecause: null },
@@ -161,7 +163,7 @@ describe("SketchReceiptCard: den renderade kontrollen", () => {
   const rowOf = (title: string) => screen.getAllByText(title).map((node) => node.closest("li")!).find(Boolean)!;
 
   it("säger «Finns på sidan» bara för det kontrollen såg, och skiljer de andra utfallen", () => {
-    render(<SketchReceiptCard receipt={BUILT} rendered={RENDERED} defaultOpen />);
+    render(<SketchReceiptCard freshness="current" receipt={BUILT} rendered={RENDERED} defaultOpen />);
     expect(screen.getByText("1 av 5 delar syns på sidan")).toBeTruthy();
     expect(within(rowOf("Hero")).getByText("Finns på sidan").className).toContain("emerald");
     expect(within(rowOf("Meny")).getByText("Finns, men sidan går inte att nå från startsidan")).toBeTruthy();
@@ -172,7 +174,7 @@ describe("SketchReceiptCard: den renderade kontrollen", () => {
   });
 
   it("visar aldrig en vald funktion som bara finns som fil som levererad", () => {
-    render(<SketchReceiptCard receipt={BUILT} rendered={RENDERED} defaultOpen />);
+    render(<SketchReceiptCard freshness="current" receipt={BUILT} rendered={RENDERED} defaultOpen />);
     const gallery = rowOf("Bildgalleri med lightbox");
     expect(within(gallery).getByText("Finns i koden men används inte på någon sida").className).toContain("amber");
     expect(within(gallery).queryByText("Finns på sidan")).toBeNull();
@@ -182,7 +184,7 @@ describe("SketchReceiptCard: den renderade kontrollen", () => {
   });
 
   it("lägger funktioner som kräver kundens eget konto i en egen grupp, varken saknade eller levererade", () => {
-    render(<SketchReceiptCard receipt={BUILT} rendered={RENDERED} defaultOpen />);
+    render(<SketchReceiptCard freshness="current" receipt={BUILT} rendered={RENDERED} defaultOpen />);
     const group = screen.getByText("Kräver inställning av dig").parentElement!;
     expect(within(group).getByText("Bokning")).toBeTruthy();
     expect(within(group).getByText("Betalning")).toBeTruthy();
@@ -195,7 +197,7 @@ describe("SketchReceiptCard: den renderade kontrollen", () => {
   it("en funktion som kräver inställning men bara finns som fil säger det i sin egen grupp", () => {
     const fileOnly: SketchBuildReceiptV1 = { ...BUILT,
       functions: BUILT.functions.map((fn) => (fn.id === "calcom-booking" ? { ...fn, use: "file_only" as const } : fn)) };
-    render(<SketchReceiptCard receipt={fileOnly} rendered={RENDERED} defaultOpen />);
+    render(<SketchReceiptCard freshness="current" receipt={fileOnly} rendered={RENDERED} defaultOpen />);
     const group = screen.getByText("Kräver inställning av dig").parentElement!;
     const booking = within(group).getByText("Bokning").closest("li")!;
     expect(within(booking).getByText("Finns i koden men används inte på någon sida").className).toContain("amber");
@@ -205,7 +207,7 @@ describe("SketchReceiptCard: den renderade kontrollen", () => {
   it("säger «inte kontrollerad på sidan» när kontrollen inte kunde köras, utan grönt och utan att något räknas mot kunden", () => {
     const failed: SketchRenderReceiptV1 = { ...RENDERED, checked: false, reason: "playwright_unavailable",
       parts: RENDERED.parts.map((part) => ({ ...part, render: "unverified", desktop: "unverified", mobile: "unverified" })) };
-    const { container } = render(<SketchReceiptCard receipt={BUILT} rendered={failed} defaultOpen />);
+    const { container } = render(<SketchReceiptCard freshness="current" receipt={BUILT} rendered={failed} defaultOpen />);
     expect(screen.getByText("5 av 5 delar i koden").className).not.toContain("emerald");
     expect(screen.getByText(/Sidan kunde inte kontrolleras den här gången\. Bygget påverkas inte och ingenting räknas mot er\./)).toBeTruthy();
     expect(screen.getAllByText("Finns i sidans kod, inte kontrollerad på sidan")).toHaveLength(5);
@@ -215,21 +217,44 @@ describe("SketchReceiptCard: den renderade kontrollen", () => {
   });
 
   it("säger att delarna inte är kontrollerade på sidan ännu innan kontrollen har kommit", () => {
-    const { container } = render(<SketchReceiptCard receipt={BUILT} defaultOpen />);
+    const { container } = render(<SketchReceiptCard freshness="current" receipt={BUILT} defaultOpen />);
     expect(screen.getByText("Delarna är inte kontrollerade på sidan ännu.")).toBeTruthy();
     expect(container.querySelector(".text-emerald-300")).toBeNull();
   });
 
   it("MessageList ger kortet den renderade kontrollen från samma meddelande", () => {
     const built = '```tsx file="app/page.tsx"\nexport default function Page() { return null; }\n```\n\nKlart.';
-    render(<MessageList chatId="chat_1" versionId="v1" messages={[
+    render(<MessageList chatId="chat_1" versionId="v1" versionFilesRevision="rev1" messages={[
       { id: "u1", role: "user", content: "Bygg från skissen" },
       { id: "a1", role: "assistant", content: built,
         uiParts: [sketchReceiptPart(BUILT), sketchRenderReceiptPart(RENDERED)] as never },
     ]} />);
     fireEvent.click(screen.getByRole("button", { name: /Skisskvitto/ }));
+    expect(screen.getByText("1 av 5 delar syns på sidan")).toBeTruthy();
     expect(screen.getByText("Finns på sidan")).toBeTruthy();
     expect(screen.getByText("Kräver inställning av dig")).toBeTruthy();
+  });
+
+  // N4 + §5 B: a receipt that no longer describes the shown files shows the
+  // rendered outcomes too as old: dimmed, never green, no count.
+  it("visar de renderade utfallen som gamla när kvittot inte gäller den visade versionen", () => {
+    const { container } = render(<SketchReceiptCard freshness="stale" receipt={BUILT} rendered={RENDERED} defaultOpen />);
+    expect(screen.getByText("Behöver kontrolleras igen")).toBeTruthy();
+    expect(screen.queryByText(/delar syns på sidan/)).toBeNull();
+    expect(screen.getByText(/Utfallen nedan gäller en tidigare version/)).toBeTruthy();
+    const seen = within(rowOf("Hero")).getByText("Finns på sidan");
+    expect(seen.closest("[data-freshness]")?.getAttribute("data-freshness")).toBe("stale");
+    expect(seen.closest("[data-freshness]")?.className).toContain("opacity-50");
+    expect(seen.className).not.toContain("emerald");
+    expect(container.querySelector(".text-emerald-300")).toBeNull();
+  });
+
+  it("räknar inte en renderad kontroll av andra filer än kvittots", () => {
+    const otherFiles: SketchRenderReceiptV1 = { ...RENDERED, filesRevision: "rev0" };
+    render(<SketchReceiptCard freshness="current" receipt={BUILT} rendered={otherFiles} defaultOpen />);
+    expect(screen.getByText("Delarna är inte kontrollerade på sidan ännu.")).toBeTruthy();
+    expect(screen.queryByText("Finns på sidan")).toBeNull();
+    expect(screen.getByText("5 av 5 delar i koden")).toBeTruthy();
   });
 });
 

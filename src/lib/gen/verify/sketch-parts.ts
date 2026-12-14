@@ -71,7 +71,7 @@ const SIDE_EFFECT_IMPORT = /(?:^|;)[ \t]*import[ \t]*["']([^"'\n]{1,300})["']/gm
 /** `import("x")` or `require("x")`: used, whatever it names. Skipped when a `//` comment starts before it on its line. */
 const DYNAMIC_IMPORT = /\b(?:import|require)[ \t]*\([ \t]*["']([^"'\n]{1,300})["'][ \t]*\)/g;
 /** A local export list, `export { A, B as C }` with no `from` (N2 on #2263). */
-const LOCAL_EXPORT_LIST = /(?:^|;)[ \t]*export[ \t]*\{([^}]{0,2000})\}(?![ \t]*from\b)/gm;
+const LOCAL_EXPORT_LIST = /(?:^|;)[ \t]*export[ \t]*\{([^{}]{0,2000})\}(?![ \t]*from\b)/gm;
 const REDUCED_MOTION = /\buseReducedMotion\b|prefers-reduced-motion|\bmatchMedia\s*\(/;
 /** `effectEnabled(` whose first or second argument is not a string literal. */
 const DYNAMIC_GATE = /\beffectEnabled\s*\(\s*(?:[^"'`\s)]|["'`][^"'`\n]{0,200}["'`]\s*,\s*[^"'`\s)])/;
@@ -318,11 +318,12 @@ class ProjectGraph {
         localExports.set(name, [...(localExports.get(name) ?? []), (exported ?? local).trim()]);
       }
     }
-    let rest: string | null = null;
+    // The identifiers the file uses outside its import and export lists, read once (R5 on #2263).
+    let used: Set<string> | null = null;
     const onlyReexported = (local: string) => {
       if (!localExports.has(local)) return false;
-      rest ??= content.replace(STATIC_IMPORT, ";").replace(LOCAL_EXPORT_LIST, ";");
-      return !new RegExp(`(?<![\\w$])${escapeRegExp(local)}(?![\\w$])`).test(rest);
+      used ??= new Set(content.replace(STATIC_IMPORT, ";").replace(LOCAL_EXPORT_LIST, ";").match(/[\w$]+/g) ?? []);
+      return !used.has(local);
     };
     for (const match of statics) {
       if (match[1] === "import") {
@@ -460,11 +461,13 @@ function tagAround(content: string, at: number): string {
   const lt = content.slice(from, at).lastIndexOf("<");
   const start = lt < 0 ? from : from + lt;
   const limit = Math.min(content.length, at + TAG_WINDOW);
-  let end = at;
+  // Searched only up to `limit`, so many markers stay linear (R5 on #2263).
+  const after = content.slice(at, limit);
+  let end = 0;
   for (;;) {
-    end = content.indexOf(">", end);
-    if (end < 0 || end >= limit) return content.slice(start, limit);
-    if (content[end - 1] !== "=") return content.slice(start, end + 1);
+    end = after.indexOf(">", end);
+    if (end < 0) return content.slice(start, limit);
+    if (content[at + end - 1] !== "=") return content.slice(start, at + end + 1);
     end += 1;
   }
 }
@@ -491,7 +494,13 @@ function itemFiles(graph: ProjectGraph, partId: string, item: string | null): st
   });
 }
 
-function checkPart(graph: ProjectGraph, part: Expect["parts"][number]): SketchReceiptPart & { evidence: string[] } {
+/**
+ * `sharedItem`: another part in the plan is built from the same library item.
+ * A hit on only the item's marker could then be the other part's (R1 on
+ * #2263: an item marker on a child of the other part's root, a tag the window
+ * cannot read), so it is never "used", only not certain.
+ */
+function checkPart(graph: ProjectGraph, part: Expect["parts"][number], sharedItem = false): SketchReceiptPart & { evidence: string[] } {
   const marked = markerFiles(graph, part.id);
   const items = marked.length ? [] : itemFiles(graph, part.id, part.item);
   const statik: SketchPartStatic = marked.length ? "marked" : items.length ? "item_only" : "unmarked";
@@ -504,7 +513,9 @@ function checkPart(graph: ProjectGraph, part: Expect["parts"][number]): SketchRe
     route: part.route,
     item: part.item,
     static: statik,
-    use: part.deferredBecause ? "deferred" : partUseOn(graph, evidence, route),
+    use: part.deferredBecause ? "deferred"
+      : statik === "item_only" && sharedItem ? "unverified"
+      : partUseOn(graph, evidence, route),
     deferredBecause: part.deferredBecause,
     ...(part.dossierId && { dossierId: part.dossierId }),
     evidence,
@@ -570,7 +581,9 @@ function checkFunction(graph: ProjectGraph, fn: SketchFunctionCheck): SketchRece
 }
 
 function partsOnGraph(graph: ProjectGraph, expect: Expect): Pick<SketchBuildReceiptV1, "parts" | "effects"> {
-  const checked = expect.parts.map((part) => checkPart(graph, part));
+  const itemCounts = new Map<string, number>();
+  for (const part of expect.parts) if (part.item) itemCounts.set(part.item, (itemCounts.get(part.item) ?? 0) + 1);
+  const checked = expect.parts.map((part) => checkPart(graph, part, Boolean(part.item && (itemCounts.get(part.item) ?? 0) > 1)));
   const evidence = new Map(checked.map((part) => [part.id, part.evidence]));
   return {
     parts: checked.map(({ evidence: _evidence, ...part }) => part),
@@ -711,17 +724,7 @@ export function refreshSketchReceiptPart(replacedUiParts: unknown, filesJson: st
   try {
     const prior = readSketchBuildReceipt(replacedUiParts);
     if (!prior) return null;
-    let files: ProjectFile[] | null = null;
-    try {
-      const parsed: unknown = JSON.parse(filesJson);
-      if (Array.isArray(parsed)) {
-        files = parsed.flatMap((entry) => entry && typeof entry === "object"
-          && typeof (entry as ProjectFile).path === "string" && typeof (entry as ProjectFile).content === "string"
-          ? [{ path: (entry as ProjectFile).path, content: (entry as ProjectFile).content }] : []);
-      }
-    } catch {
-      files = null;
-    }
+    const files = parseFilesJson(filesJson);
     const input: SketchReceiptInput = {
       files: files ?? [],
       build: { preparation: prior.preparation, pinnedFiles: [], expect: expectOf(prior), sourcesDigest: prior.sourcesDigest },
@@ -729,7 +732,21 @@ export function refreshSketchReceiptPart(replacedUiParts: unknown, filesJson: st
       pinned: prior.pinned,
     };
     // Unreadable repaired files: say it could not be checked, never "missing".
+    // The new receipt carries no basis: the version writer stamps it (`sketch-receipt-basis.server.ts`).
     return sketchReceiptPart(files ? buildSketchBuildReceipt(input) : unverifiedReceipt(input, functionsOf(input)));
+  } catch {
+    return null;
+  }
+}
+
+/** A version's `files_json` as files, or null when it cannot be read. */
+export function parseFilesJson(filesJson: string): ProjectFile[] | null {
+  try {
+    const parsed: unknown = JSON.parse(filesJson);
+    if (!Array.isArray(parsed)) return null;
+    return parsed.flatMap((entry) => entry && typeof entry === "object"
+      && typeof (entry as ProjectFile).path === "string" && typeof (entry as ProjectFile).content === "string"
+      ? [{ path: (entry as ProjectFile).path, content: (entry as ProjectFile).content }] : []);
   } catch {
     return null;
   }

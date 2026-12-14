@@ -43,6 +43,7 @@ import { STREAMDOWN_PLAIN_COMPONENTS } from "./message-markdown";
 import { GenerationSurface } from "./GenerationSurface";
 import { SketchReceiptCard } from "./SketchReceiptCard";
 import { sketchEffectControl } from "./SketchEffectSwitch";
+import { useSketchReceiptFreshness } from "./sketch-receipt-freshness";
 import { readSketchBuildReceipt } from "@/lib/gen/verify/sketch-receipt";
 import { readSketchRenderReceipt } from "@/lib/gen/verify/sketch-render-receipt";
 import { useFullBuildLog, useFullBuildLogGesture } from "@/lib/builder/full-build-log";
@@ -93,11 +94,14 @@ import {
   useMemo,
   useRef,
   useState,
+  type ComponentProps,
 } from "react";
 
 interface MessageListProps {
   chatId: string | null;
   versionId?: string | null;
+  /** The shown version's `files_revision` (versions list): the sketch receipt card's freshness check (N4). */
+  versionFilesRevision?: string | null;
   canonicalVersionStatus?: CanonicalGenerationStatus | null;
   /** The active version's live preview is on screen (preview lifecycle `live`). */
   previewVisible?: boolean;
@@ -163,6 +167,7 @@ function resolveGenerationTurnKind(
 const MessageListComponent = ({
   chatId,
   versionId = null,
+  versionFilesRevision = null,
   canonicalVersionStatus = null,
   previewVisible = false,
   activeVersionIsLatest = false,
@@ -864,7 +869,8 @@ const MessageListComponent = ({
                   <UserMessage content={textContent} showInternalDetails={showInternalDetails} />
                 )}
 
-                {sketchReceipt ? <SketchReceiptCard receipt={sketchReceipt} superseded={sketchReceiptSuperseded}
+                {sketchReceipt ? <ShownVersionSketchReceipt receipt={sketchReceipt} superseded={sketchReceiptSuperseded}
+                  shown={{ chatId, versionId, filesRevision: versionFilesRevision }}
                   // Leverans 4 §5 B: what the browser saw on the built site, from the same message.
                   rendered={readSketchRenderReceipt(rawMessage?.uiParts)}
                   // PR H2: switches only on the newest build's receipt while the chat's newest version is shown.
@@ -1044,6 +1050,17 @@ export const MessageList = memo(MessageListComponent);
 
 /** The assistant surface owns repair progress; this row only identifies the
  * synthetic instruction, without a second spinner or guessed phase timer. */
+/**
+ * The receipt card with its freshness against the shown version (N4 on #2263):
+ * a hook per card, so it lives outside the message loop.
+ */
+function ShownVersionSketchReceipt({ receipt, shown, ...card }: Omit<ComponentProps<typeof SketchReceiptCard>, "freshness"> & {
+  shown: { chatId: string | null; versionId: string | null; filesRevision: string | null };
+}) {
+  const freshness = useSketchReceiptFreshness(receipt, shown);
+  return <SketchReceiptCard receipt={receipt} freshness={freshness} {...card} />;
+}
+
 function AutoRepairMessageRow({
   content,
   isInProgress,

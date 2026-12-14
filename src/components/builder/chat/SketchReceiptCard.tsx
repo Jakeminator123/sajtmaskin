@@ -198,8 +198,26 @@ function Group({ heading, children }: { heading: string; children: ReactNode }) 
   );
 }
 
+/**
+ * N4 on #2263: whether the receipt describes the shown version's files.
+ * - `current`: the checked files, or a version where only the effect list changed;
+ * - `stale`: the files changed after the check (a repair, the customer's or a quick edit, another build);
+ * - `unknown`: the receipt does not say which files it checked, or they could not be read;
+ * - `checking`: being compared.
+ * Only `current` shows the outcomes as valid and the effect switch.
+ */
+export type SketchReceiptFreshness = "current" | "stale" | "unknown" | "checking";
+
+const FRESHNESS_TEXT: Record<Exclude<SketchReceiptFreshness, "current">, string> = {
+  stale: "Sajtens filer har ändrats sedan kvittot gjordes. Utfallen nedan gäller en tidigare version och är inte kontrollerade för den som visas.",
+  unknown: "Det går inte att avgöra om kvittot gäller versionen som visas. Utfallen nedan är inte kontrollerade för den.",
+  checking: "Kontrollerar att kvittot gäller versionen som visas …",
+};
+
 type Props = {
   receipt: SketchBuildReceiptV1;
+  /** Whether the receipt describes the shown version's files: only `current` is shown as valid. */
+  freshness: SketchReceiptFreshness;
   /** PR H2: the switch for one effect. Rendered only for an effect that can be switched. */
   renderEffectControl?: (effect: SketchReceiptEffect) => ReactNode;
   defaultOpen?: boolean;
@@ -212,8 +230,17 @@ type Props = {
   rendered?: SketchRenderReceiptV1 | null;
 };
 
-export function SketchReceiptCard({ receipt, renderEffectControl, defaultOpen = false, superseded = false, rendered = null }: Props) {
+export function SketchReceiptCard({
+  receipt, freshness, renderEffectControl, defaultOpen = false, superseded = false, rendered: renderedOnMessage = null,
+}: Props) {
   const [open, setOpen] = useState(defaultOpen);
+  const current = freshness === "current";
+  // §5 B on N4: the rendered check counts only for the files this receipt checked
+  // (an in-place repair rewrites the receipt before the page is read again).
+  const rendered = renderedOnMessage && receipt.basis?.filesRevision === renderedOnMessage.filesRevision
+    ? renderedOnMessage : null;
+  // An outcome for other files than the shown ones is old: dimmed below, never green.
+  const shownTone = (tone: Tone): Tone => (current || tone !== "ok" ? tone : "muted");
   const titleOf = new Map(receipt.parts.map((part) => [part.id, part.title]));
   const built = receipt.parts.filter((part) => part.use !== "deferred");
   const setupParts = receipt.parts.filter((part) => part.use === "deferred" && part.deferredBecause === "connection");
@@ -239,7 +266,11 @@ export function SketchReceiptCard({ receipt, renderEffectControl, defaultOpen = 
         <span className="flex items-center gap-2">
           <ClipboardCheck className="text-muted-foreground h-4 w-4" aria-hidden="true" />
           <span className="text-foreground font-medium">Skisskvitto</span>
-          {receipt.checked && checkedOnPage ? (
+          {!current ? (
+            <Badge variant="outline" className="text-[10px] text-amber-300">
+              {freshness === "checking" ? "Kontrollerar …" : "Behöver kontrolleras igen"}
+            </Badge>
+          ) : receipt.checked && checkedOnPage ? (
             <Badge variant="outline" className={cn("text-[10px]", attention > 0 ? "text-amber-300" : "text-emerald-300")}>
               {onPage} av {built.length} delar syns på sidan
             </Badge>
@@ -264,8 +295,12 @@ export function SketchReceiptCard({ receipt, renderEffectControl, defaultOpen = 
         </p>
       ) : null}
 
+      {!current ? (
+        <p className="mt-1 text-[11px] text-amber-300" role="status">{FRESHNESS_TEXT[freshness]}</p>
+      ) : null}
+
       {open ? (
-        <div className="mt-2 space-y-3">
+        <div className={cn("mt-2 space-y-3", !current && "opacity-50")} data-freshness={freshness}>
           {!receipt.checked ? (
             <p className="text-muted-foreground text-[11px]">
               Kontrollen av skissens delar kunde inte göras för den här versionen. Bygget påverkas inte.
@@ -286,7 +321,7 @@ export function SketchReceiptCard({ receipt, renderEffectControl, defaultOpen = 
                 const status = sketchPartDelivery(part, rendered);
                 return (
                   <Row key={part.id} title={part.title} detail={`${kindLabel(part.kind)} · ${sketchPageLabel(part.route)}`}
-                    status={status.text} tone={status.tone} />
+                    status={status.text} tone={shownTone(status.tone)} />
                 );
               })}
             </Group>
@@ -298,9 +333,9 @@ export function SketchReceiptCard({ receipt, renderEffectControl, defaultOpen = 
                 <Row key={`${effect.part}:${effect.effect}`}
                   title={effectLabel(effect.effect)}
                   detail={`${titleOf.get(effect.part) ?? "Delen"}${effect.enabled ? "" : " · avstängd i skissen"}`}
-                  status={EFFECT_TEXT[effect.status].text} tone={EFFECT_TEXT[effect.status].tone}>
-                  {/* PR H2: effektbrytaren sätts in här (inte på ett ersatt kvitto). */}
-                  {effect.status === "switchable" && renderEffectControl && !superseded ? renderEffectControl(effect) : null}
+                  status={EFFECT_TEXT[effect.status].text} tone={shownTone(EFFECT_TEXT[effect.status].tone)}>
+                  {/* PR H2: effektbrytaren sätts in här (inte på ett ersatt kvitto, och bara när kvittot gäller den visade versionen). */}
+                  {effect.status === "switchable" && renderEffectControl && !superseded && current ? renderEffectControl(effect) : null}
                 </Row>
               ))}
             </Group>
@@ -310,7 +345,7 @@ export function SketchReceiptCard({ receipt, renderEffectControl, defaultOpen = 
             <Group heading="Funktioner ni valde">
               {functions.map((fn) => {
                 const status = sketchFunctionDelivery(fn, rendered);
-                return <Row key={fn.id} title={fn.label} status={status.text} tone={status.tone} />;
+                return <Row key={fn.id} title={fn.label} status={status.text} tone={shownTone(status.tone)} />;
               })}
             </Group>
           ) : null}
