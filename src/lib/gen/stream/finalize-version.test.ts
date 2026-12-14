@@ -961,6 +961,19 @@ export default function Page() {
       expect(result.contentForVersion).not.toContain("Klart — jag har byggt");
     });
 
+    // L4 PR G (F6): the receipt the writer saved goes back to the stream's done.
+    it("returns the sketch receipt the version writer saved, and none when it saved none", async () => {
+      const receiptPart = { type: "sketch-build-receipt", v: 1, preparation: { id: "prep_1", revision: 1, digest: "d" },
+        checked: true, parts: [], effects: [], functions: [], pinned: [], sourcesDigest: null };
+      const args = { accumulatedContent: codeOnly, chatId: "chat_1", model: "gpt-5.4", resolvedScaffold: null,
+        urlMap: {}, startedAt: Date.now() - 500 } as const;
+      addAssistantMessageAndCreateDraftVersion.mockResolvedValueOnce({
+        message: { id: "msg_1", ui_parts: [{ type: "tool:other" }, receiptPart] }, version: { id: "ver_1" },
+      });
+      expect((await finalizeAndSaveVersion(args)).sketchReceipt).toEqual(receiptPart);
+      expect((await finalizeAndSaveVersion(args)).sketchReceipt).toBeUndefined();
+    });
+
     it("skips the summary when the model already explained itself in the RAW stream (Bugbot #1292)", async () => {
       // Prose precedes the code; the pipeline may rebuild `contentForVersion`
       // from files and lose it, so the check must read `accumulatedContent`.

@@ -671,8 +671,10 @@ export function BuilderShellContent(vm: BuilderViewModel) {
               onOpenBuildLog={cubeActive ? showMessageBuildLog : undefined}
               chatId={vm.chatId}
               versionId={vm.activeVersionId}
+              versionFilesRevision={activeVersionSummary?.filesRevision ?? null}
               canonicalVersionStatus={previewStatus.canonical}
               previewVisible={previewStatus.previewVisible}
+              activeVersionIsLatest={activeVersionIsLatest}
               messages={vm.messages}
               showStructuredParts={vm.showStructuredChat}
               onQuickReply={async (text, options) => {

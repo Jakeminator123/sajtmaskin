@@ -31,6 +31,8 @@ import {
 import { QuickEditBaseChangedError } from "@/lib/gen/quick-edit/types";
 import { rebindVersionRegistrySourceParts } from "@/lib/gen/context/version-registry-source";
 import { buildVersionOrderOriginPart, readVersionOrderOrigin } from "@/lib/gen/context/version-order-origin";
+import { refreshSketchReceiptPart } from "@/lib/gen/verify/sketch-parts";
+import { stampSketchReceiptBasis } from "@/lib/gen/verify/sketch-receipt-basis.server";
 
 const MAX_VERSION_INSERT_RETRIES = 3;
 
@@ -476,9 +478,11 @@ export async function addAssistantMessageAndCreateDraftVersion(
       type: "version-accepted-registry-source", versionId: version.id, filesRevision: version.files_revision,
       ...options.acceptedRegistrySource,
     });
-    if (serverParts.length > 0) {
+    // N4 on #2263: the sketch receipt names the version and the files it checked.
+    const stampedParts = stampSketchReceiptBasis(uiParts, version.id, filesJson);
+    if (serverParts.length > 0 || stampedParts) {
       await tx.update(engineMessages).set({
-        uiParts: [...(Array.isArray(uiParts) ? uiParts : []), ...serverParts],
+        uiParts: [...(stampedParts ?? (Array.isArray(uiParts) ? uiParts : [])), ...serverParts],
       }).where(eq(engineMessages.id, messageId));
     }
     if (options.finalizeBootstrap) {
@@ -551,6 +555,10 @@ export async function addAssistantMessageAndUpdateExistingVersion(
     if (inheritedIds.length > 0) serverParts.push(buildInstructionDossierPart(versionId, inheritedIds));
     const designPlan = designPlanFromExactVersion(versionId, target, forkSource);
     if (designPlan) serverParts.push(buildVersionDesignPlanPart(versionId, designPlan));
+    // L4 PR G: the replaced message's sketch receipt, checked again against the repaired files.
+    const sketchReceipt = refreshSketchReceiptPart(target?.uiParts, filesJson);
+    const boundReceipt = sketchReceipt ? stampSketchReceiptBasis([sketchReceipt], versionId, filesJson)?.[0] : null;
+    if (boundReceipt) serverParts.push(boundReceipt);
     // The version's message_id moves to the repair response. Keep its original
     // customer turn reachable, even after several repairs or an intervening sibling.
     const orderSource = target?.messageId ? target : forkSource;

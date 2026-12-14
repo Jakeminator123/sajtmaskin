@@ -143,6 +143,10 @@ export const serverSchema = z.object({
   /** H30: who gets Alina's hosted avatar (`admin` default, `accounts`, `campaign`
    * for the campaign mail link's greeting). Read in alina-audience.ts, also by src/proxy.ts. */
   ALINA_AVATAR_AUDIENCE: z.string().optional(),
+  /** L5c PR N (owner decision 2026-12-14): who may ask Alina in the preparation
+   * before the first build (`admin` default, `accounts`). Apart from the avatar's
+   * audience. Read in src/lib/builder/preparation/preparation-alina-audience.ts. */
+  ALINA_PREPARATION_AUDIENCE: z.string().optional(),
   /** H30: daily USD cap for one account's spoken replies (default 5, 0 = off). */
   ALINA_USER_DAILY_USD: z.string().optional(),
   /** H30: daily USD cap for all accounts' and campaign pages' spoken replies together (default 10, 0 = off). */

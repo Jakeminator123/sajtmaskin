@@ -10,6 +10,7 @@ import {
   setCurrentInitBuildChoices,
   type InitBuildChoices,
 } from "@/lib/builder/init-build-choices";
+import { applySketchOp, createEmptySketch } from "@/lib/alina-library/sketch/operations";
 import type { PreparationBasisV1 } from "./types";
 import {
   PREPARATION_CONFIRM_TIMEOUT_MS,
@@ -568,6 +569,30 @@ describe("usePreparation: Alina proposes (prov 6)", () => {
     act(() => result.current.dismissProposal(result.current.proposals[0].id));
     expect(result.current.proposals).toEqual([]);
     expect(server.puts()).toHaveLength(0);
+  });
+
+  it("a first sketch on a draft without one is a proposal; the customer's click saves it with the sketch", async () => {
+    startServer({ revision: 2, basis: basisWith({ style: "warm" }) });
+    const { result } = open();
+    await settle();
+    expect(result.current.basis.sketch).toBeNull();
+
+    const step = applySketchOp(createEmptySketch(), { op: "add_part", kind: "section", title: "Välkommen", route: "/" }, "alina");
+    if (!step.ok) throw new Error(step.reason);
+    act(() => result.current.proposeAlinaChange({ baseRevision: 2, patch: { sketch: step.sketch } }));
+    await settle(PREPARATION_SAVE_DEBOUNCE_MS);
+    expect(server.puts()).toHaveLength(0);
+    expect(result.current.basis.sketch).toBeNull();
+
+    act(() => result.current.applyProposal(result.current.proposals[0].id));
+    await settle(PREPARATION_SAVE_DEBOUNCE_MS);
+    expect(server.puts()).toHaveLength(1);
+    expect(server.puts()[0].body).toMatchObject({
+      by: "customer",
+      baseRevision: 2,
+      basis: { sketch: { routes: [{ path: "/" }], parts: [{ title: "Välkommen", route: "/" }] } },
+    });
+    expect(result.current).toMatchObject({ revision: 3, dirty: false, proposals: [] });
   });
 
   it("reads from the GET whether this account can ask Alina, without asking her (L5c PR N)", async () => {

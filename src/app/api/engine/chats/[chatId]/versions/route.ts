@@ -240,6 +240,8 @@ export async function GET(req: Request, ctx: { params: Promise<{ chatId: string 
           createdAt: v.created_at,
           versionNumber: v.version_number,
           messageId: v.message_id,
+          // N4 on #2263: the sketch receipt card compares it with the files its receipt checked.
+          filesRevision: v.files_revision ?? null,
           previewPending: false,
           releaseState: v.release_state,
           verificationState: v.verification_state,

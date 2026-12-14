@@ -23,6 +23,8 @@ export type VersionSummary = {
   canPin?: boolean;
   /** Event-bus projection from GET /versions — seeds UI lock before poll. */
   busStatus?: VersionStatus | null;
+  /** `engine_versions.files_revision` from GET /versions: the sketch receipt card's freshness check. */
+  filesRevision?: string | null;
 };
 
 export type ChatData = {

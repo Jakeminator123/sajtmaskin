@@ -81,7 +81,9 @@ describe("registerbibliotekets klient", () => {
         rpcAnswer({ isError: true, content: [{ type: "text", text: "HTTP 404 från x.json." }] }) as typeof fetch,
       );
     expect(await callLibraryTool("a", {})).toMatchObject({ ok: true, value: { total: 3 } });
-    expect(await callLibraryTool("b", {})).toMatchObject({ ok: false, value: "HTTP 404 från x.json.", text: "HTTP 404 från x.json." });
+    const missing = await callLibraryTool("b", {});
+    expect(missing).toMatchObject({ ok: false, value: "HTTP 404 från x.json.", text: "HTTP 404 från x.json." });
+    expect(missing.protocolError).toBeUndefined();
   });
 
   it("gör ett JSON-RPC-fel i tools/call till ett verktygsfel som modellen kan rätta", async () => {
@@ -92,6 +94,30 @@ describe("registerbibliotekets klient", () => {
     const result = await callLibraryTool("get_registry_item", {});
     expect(result.ok).toBe(false);
     expect(result.text).toContain("-32602");
+    expect(result.protocolError).toBe(true);
+  });
+
+  // Q1 on #2270: a protocol failure is never the tool's answer, whatever its text says («not found» included).
+  it.each([
+    ["JSON-RPC-fel: okänt verktyg", { error: { code: -32602, message: "Tool get_registry_item not found" } }],
+    ["JSON-RPC-fel: okänd metod", { error: { code: -32601, message: "Method not found" } }],
+    ["JSON-RPC-fel: internt fel", { error: { code: -32603, message: "Internal error" } }],
+    ["isError från SDK:t: okänt verktyg", { result: { isError: true, content: [{ type: "text", text: "MCP error -32602: Tool get_registry_item not found" }] } }],
+    ["isError: Unknown tool", { result: { isError: true, content: [{ type: "text", text: "Unknown tool: get_registry_item" }] } }],
+    ["isError: ogiltiga argument", { result: { isError: true, content: [{ type: "text", text: "Input validation error: Invalid arguments for tool get_registry_item" }] } }],
+  ])("märker %s som protokollfel", async (_label, answer) => {
+    vi.spyOn(globalThis, "fetch").mockImplementation(((_url: string, init: RequestInit) => {
+      const { id } = JSON.parse(String(init.body)) as Body;
+      return Promise.resolve(Response.json({ jsonrpc: "2.0", id, ...answer }));
+    }) as typeof fetch);
+    expect(await callLibraryTool("get_registry_item", {})).toMatchObject({ ok: false, protocolError: true });
+  });
+
+  it("märker inte verktygets eget nej om en post som protokollfel", async () => {
+    vi.spyOn(globalThis, "fetch").mockImplementation(
+      rpcAnswer({ isError: true, content: [{ type: "text", text: "Registry item @shadcn/tool-card not found" }] }) as typeof fetch,
+    );
+    expect((await callLibraryTool("get_registry_item", {})).protocolError).toBeUndefined();
   });
 
   it("läser ett SSE-svar med samma id", async () => {

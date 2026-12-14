@@ -3,6 +3,7 @@ import { appProjects, deployments, engineChats } from "@/lib/db/schema";
 import { and, desc, eq, inArray, isNotNull, isNull, or, sql } from "drizzle-orm";
 import { nanoid } from "nanoid";
 import { getChatByIdForRequest, getEngineChatByIdForRequest } from "@/lib/tenant";
+import { DeploymentInProgressError } from "@/lib/deploy/deployment-in-progress";
 import {
   normalizeDomainHostname,
   persistableDeploymentUrl,
@@ -36,6 +37,34 @@ export type UpdateDeploymentStatusResult = {
 /** Statuses a non-error status may replace. `ready`, `error` and `cancelled` are final. */
 const OPEN_DEPLOYMENT_STATUSES = ["pending", "building"] as const;
 
+/** Publiceringsruttens `maxDuration` (literalen i `src/app/api/v0/deployments/route.ts`). */
+export const DEPLOY_PUBLISH_MAX_DURATION_SECONDS = 300;
+
+/**
+ * Hur länge en publicering som aldrig skrev ett slut räknas som pågående:
+ * publiceringsruttens tak plus en minuts marginal. En levande publicering
+ * räknas alltid, och en rad vars funktion dödades mitt i spärrar versionen
+ * högst så här länge (granskningen av #2273, F1).
+ */
+export const DEPLOYMENT_CLAIM_STALE_AFTER_SECONDS = DEPLOY_PUBLISH_MAX_DURATION_SECONDS + 60;
+
+/**
+ * Skapar publiceringens rad, en publicering i taget per version (SM-228, G10).
+ *
+ * Debiteringen nycklas på raden (`deploy:<id>`). Tidigare fick varje anrop en
+ * ny rad, så två samtidiga publiceringar av samma version (två flikar, en egen
+ * API-klient) debiterades båda. Nu tas först ett rådgivande lås per version i
+ * samma transaktion som raden skapas, och finns en pågående publicering av
+ * versionen kastas `DeploymentInProgressError` utan att någon rad skapas.
+ * Spärren hänger inte på något klienten skickar.
+ *
+ * Pågående: `pending` utan `vercel_deployment_id`, yngre än
+ * `DEPLOYMENT_CLAIM_STALE_AFTER_SECONDS`. Publiceringsrutten skriver `error`
+ * vid varje fel den fångar och Vercels status och id vid leverans, så ett
+ * misslyckat eller avslutat försök spärrar aldrig nästa. En ny publicering
+ * efter en avslutad (till exempel «Publicera om» med nya företagsuppgifter) är
+ * ett nytt försök och debiteras som ett.
+ */
 export async function createDeploymentRecord(params: {
   chatId: string;
   versionId: string;
@@ -47,19 +76,44 @@ export async function createDeploymentRecord(params: {
 }): Promise<string> {
   const id = nanoid();
 
-  await db.insert(deployments).values({
-    id,
-    chatId: params.chatId,
-    versionId: params.versionId,
-    vercelProjectId: params.vercelProjectId || null,
-    vercelDeploymentId: params.vercelDeploymentId || null,
-    providerUrl: params.providerUrl || null,
-    status: "pending",
-    url: params.url || null,
-    inspectorUrl: params.inspectorUrl || null,
-  });
+  return db.transaction(async (tx) => {
+    // Släpps vid commit. Den andra av två samtidiga transaktioner väntar här
+    // och läser sedan (READ COMMITTED, ny ögonblicksbild per sats) den första
+    // radens commit.
+    await tx.execute(
+      sql`select pg_advisory_xact_lock(hashtextextended(${`deploy-publish:${params.versionId}`}, 0))`,
+    );
+    const inFlight = await tx
+      .select({ id: deployments.id })
+      .from(deployments)
+      .where(
+        and(
+          eq(deployments.versionId, params.versionId),
+          eq(deployments.status, "pending"),
+          isNull(deployments.vercelDeploymentId),
+          sql`${deployments.createdAt} > now() - make_interval(secs => ${DEPLOYMENT_CLAIM_STALE_AFTER_SECONDS})`,
+        ),
+      )
+      .orderBy(desc(deployments.createdAt))
+      .limit(1);
+    if (inFlight[0]) {
+      throw new DeploymentInProgressError(inFlight[0].id);
+    }
 
-  return id;
+    await tx.insert(deployments).values({
+      id,
+      chatId: params.chatId,
+      versionId: params.versionId,
+      vercelProjectId: params.vercelProjectId || null,
+      vercelDeploymentId: params.vercelDeploymentId || null,
+      providerUrl: params.providerUrl || null,
+      status: "pending",
+      url: params.url || null,
+      inspectorUrl: params.inspectorUrl || null,
+    });
+
+    return id;
+  });
 }
 
 export async function updateDeploymentStatus(

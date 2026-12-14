@@ -41,6 +41,10 @@ import { VersionFeedback } from "@/components/builder/chat/VersionFeedback";
 import { Streamdown } from "streamdown";
 import { STREAMDOWN_PLAIN_COMPONENTS } from "./message-markdown";
 import { GenerationSurface } from "./GenerationSurface";
+import { SketchReceiptCard } from "./SketchReceiptCard";
+import { sketchEffectControl } from "./SketchEffectSwitch";
+import { useSketchReceiptFreshness } from "./sketch-receipt-freshness";
+import { readSketchBuildReceipt } from "@/lib/gen/verify/sketch-receipt";
 import { useFullBuildLog, useFullBuildLogGesture } from "@/lib/builder/full-build-log";
 import { isGenerationReviewPart, reconcileCanonicalPreviewParts, type CanonicalGenerationStatus, type GenerationTurnKind } from "./generation-surface-state";
 import { code as streamdownCode } from "@streamdown/code";
@@ -89,14 +93,19 @@ import {
   useMemo,
   useRef,
   useState,
+  type ComponentProps,
 } from "react";
 
 interface MessageListProps {
   chatId: string | null;
   versionId?: string | null;
+  /** The shown version's `files_revision` (versions list): the sketch receipt card's freshness check (N4). */
+  versionFilesRevision?: string | null;
   canonicalVersionStatus?: CanonicalGenerationStatus | null;
   /** The active version's live preview is on screen (preview lifecycle `live`). */
   previewVisible?: boolean;
+  /** The shown version is the chat's newest: only then may the receipt's effect switches edit it. */
+  activeVersionIsLatest?: boolean;
   messages?: Array<ChatMessage>;
   showStructuredParts?: boolean;
   onQuickReply?: (text: string, options?: { planMode?: boolean }) => Promise<void> | void;
@@ -157,8 +166,10 @@ function resolveGenerationTurnKind(
 const MessageListComponent = ({
   chatId,
   versionId = null,
+  versionFilesRevision = null,
   canonicalVersionStatus = null,
   previewVisible = false,
+  activeVersionIsLatest = false,
   messages: externalMessages = [],
   showStructuredParts = false,
   onQuickReply,
@@ -564,7 +575,8 @@ const MessageListComponent = ({
             isStreaming: Boolean(message.isStreaming || isStreaming),
             isCurrentTurn: !hasUserAfterCurrentMessage && !messages.slice(messageIndex + 1).some((next) => next.role === "assistant"),
             canonical: canonicalVersionStatus,
-            previewVisible,
+            // «Visar version N» counts too: the session stays pending while the check runs (fynd 9).
+            previewVisible: previewVisible || previewShowsVersion,
           });
           // Approval starts codegen, so it must fail closed on the same canonical
           // awaiting-input assessment as the inline reply UI. BuildPlanCard
@@ -650,6 +662,27 @@ const MessageListComponent = ({
           const isSyntheticSystemPrompt =
             isAutoRepairPrompt || isF3KickPrompt || isAuditPrompt || isKostnadsfriPrompt || isAgentBuildOrder;
           const isRepairInProgress = Boolean(messages[messageIndex + 1]?.isStreaming);
+          // L4 PR G: only a version built from a confirmed sketch carries a receipt.
+          const sketchReceipt = message.role === "assistant" && !message.isStreaming
+            ? readSketchBuildReceipt(rawMessage?.uiParts)
+            : null;
+          // An automatic repair checks the same build again on its own message, before the customer's
+          // next turn (its own prompt row is an auto-repair row): this one is then the older files'.
+          // A new build after the customer's next turn is not a repair.
+          // Searched only for a message with a receipt (N8 on #2263).
+          let sketchReceiptSuperseded = false;
+          if (sketchReceipt) {
+            for (let laterIndex = messageIndex + 1; laterIndex < externalMessages.length; laterIndex++) {
+              const later = externalMessages[laterIndex];
+              if (later.role === "user" && !isAutoRepairPromptMessage(later)) break;
+              if (later.role !== "assistant") continue;
+              const next = readSketchBuildReceipt(later.uiParts);
+              if (next?.preparation.id === sketchReceipt.preparation.id && next.preparation.revision === sketchReceipt.preparation.revision) {
+                sketchReceiptSuperseded = true;
+                break;
+              }
+            }
+          }
 
           return (
             <ConversationItem
@@ -835,6 +868,13 @@ const MessageListComponent = ({
                   <UserMessage content={textContent} showInternalDetails={showInternalDetails} />
                 )}
 
+                {sketchReceipt ? <ShownVersionSketchReceipt receipt={sketchReceipt} superseded={sketchReceiptSuperseded}
+                  shown={{ chatId, versionId, filesRevision: versionFilesRevision }}
+                  // PR H2: switches only on the newest build's receipt while the chat's newest version is shown.
+                  renderEffectControl={chatId && versionId && activeVersionIsLatest && messageIndex === lastGenMessageIndex
+                    ? sketchEffectControl({ chatId, versionId, receipt: sketchReceipt, disabled: isStreaming || quickReplyDisabled })
+                    : undefined} /> : null}
+
                 {showStructuredParts && message.role === "assistant" && sources.length > 0 && (
                   <Sources>
                     <SourcesTrigger count={sources.length} />
@@ -1007,6 +1047,17 @@ export const MessageList = memo(MessageListComponent);
 
 /** The assistant surface owns repair progress; this row only identifies the
  * synthetic instruction, without a second spinner or guessed phase timer. */
+/**
+ * The receipt card with its freshness against the shown version (N4 on #2263):
+ * a hook per card, so it lives outside the message loop.
+ */
+function ShownVersionSketchReceipt({ receipt, shown, ...card }: Omit<ComponentProps<typeof SketchReceiptCard>, "freshness"> & {
+  shown: { chatId: string | null; versionId: string | null; filesRevision: string | null };
+}) {
+  const freshness = useSketchReceiptFreshness(receipt, shown);
+  return <SketchReceiptCard receipt={receipt} freshness={freshness} {...card} />;
+}
+
 function AutoRepairMessageRow({
   content,
   isInProgress,

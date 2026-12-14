@@ -5,8 +5,9 @@
  * with these differences:
  *
  * - Access: the signed-in owner of THIS project only (401, then 404 for «not
- *   found» and «not yours» alike), and only inside Alina's audience
- *   (`ALINA_AVATAR_AUDIENCE`; outside it 404). No new flag.
+ *   found» and «not yours» alike), and only inside the preparation's own
+ *   audience (`ALINA_PREPARATION_AUDIENCE`, apart from the avatar's; outside
+ *   it 404).
  * - Caps: the per-minute bucket `openclaw:chat` (answered in Swedish here),
  *   30 questions per project and day and 90 per account and day in the
  *   preparation (`admitPreparationAlinaTurn`, closed when the counter cannot
@@ -16,12 +17,18 @@
  *   requirements) and its confirmed facts. The body carries only the question
  *   and the conversation ticket; `project`, `lane`, `sketch` and
  *   `baseRevision` from the client are refused (strict schema).
- * - The sketch comes from the server's draft, and every `sketch` and
- *   `proposals` event carries the draft revision the question was asked from,
- *   so the panel can tell a late change from a fresh one.
+ * - The sketch comes from the server's draft; a draft without one gives an
+ *   empty sketch with the start page `/`, so Alina can propose a first sketch.
+ *   Every `sketch` and `proposals` event carries the draft revision the
+ *   question was asked from, so the panel can tell a late change from a fresh
+ *   one, and a sketch change is always a proposal there: nothing is saved
+ *   without the customer's click.
  * - Tools: a narrower set than the lab (`CUSTOMER_*` in `../_route/alina-turn.ts`): read-only
- *   lookups, the proposal cards and, with a sketch, reading and changing it.
+ *   lookups, the proposal cards, and reading and changing the sketch.
  *   No build directive, no install plans, no project profile.
+ * - Sources: a registry whose licence is marked but not verified is neither
+ *   searched in Sajtmaskin's catalogue nor put on the sketch
+ *   (`preparationSourceRefusal`, owner decision 2026-12-14).
  * - Lane `fast` only. One own-cost `llm_usage` row per round
  *   (`alina_preparation`, `meta.projectId`, `meta.preparationRevision`).
  *
@@ -36,8 +43,9 @@ import { LIBRARY_LIMITS, type LibraryChatEvent, type LibraryLane, type LibraryTu
 import { readExistingLibraryItemSource } from "@/lib/alina-library/library-facts.server";
 import { runLibraryTurn } from "@/lib/alina-library/library-loop.server";
 import { createPresentationToolProvider } from "@/lib/alina-library/providers/presentation.server";
-import { createSajtmaskinToolProvider } from "@/lib/alina-library/providers/sajtmaskin.server";
+import { catalogueLicenceUnverified, createSajtmaskinToolProvider } from "@/lib/alina-library/providers/sajtmaskin.server";
 import { createStudioToolProvider } from "@/lib/alina-library/providers/studio.server";
+import { createEmptySketch } from "@/lib/alina-library/sketch/operations";
 import { createSketchToolProvider } from "@/lib/alina-library/sketch/tools.server";
 import { restrictToolProvider, type LibraryToolProvider } from "@/lib/alina-library/tool-provider";
 import { readRequestJsonWithLimit } from "@/lib/api/read-limited-body";
@@ -58,6 +66,7 @@ import {
   CUSTOMER_SKETCH_TOOLS,
   CUSTOMER_STUDIO_TOOLS,
   preparationContext,
+  preparationSourceRefusal,
 } from "../_route/alina-turn";
 import { resolvePreparationOwner } from "../_route/owner";
 
@@ -160,14 +169,16 @@ export async function POST(request: NextRequest, { params }: RouteParams) {
       const accountDay = await admitOpenClawChatTurn(request, user.id);
       if (!accountDay.ok) return failure(accountDay.status, accountDay.message, "account_day_cap");
 
-      const sketch = draft?.basis.sketch
-        ? createSketchToolProvider(draft.basis.sketch, {
-            readSource: (ref, signal) => readExistingLibraryItemSource(ref, signal),
-          })
-        : null;
+      // Without a sketch in the draft Alina starts from an empty one (page `/`), so she can
+      // propose a first sketch. Every change she makes is the customer's proposal on the
+      // client; nothing is saved here.
+      const sketch = createSketchToolProvider(draft?.basis.sketch ?? createEmptySketch(), {
+        readSource: (ref, signal) => readExistingLibraryItemSource(ref, signal),
+        refuseSource: preparationSourceRefusal,
+      });
       const providers: LibraryToolProvider[] = [
         restrictToolProvider(studio, (name) => CUSTOMER_STUDIO_TOOLS.has(name)),
-        createSajtmaskinToolProvider(),
+        createSajtmaskinToolProvider({ excludeRegistry: catalogueLicenceUnverified }),
         restrictToolProvider(
           createPresentationToolProvider({ sketchRevision: () => sketch?.current().revision ?? null }),
           (name) => CUSTOMER_PRESENTATION_TOOLS.has(name),

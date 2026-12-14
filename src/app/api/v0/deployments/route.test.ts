@@ -144,6 +144,7 @@ vi.mock("@/lib/db/services/version-errors", async (importOriginal) => ({
 }));
 
 const { GET, POST } = await import("./route");
+const { DeploymentInProgressError } = await import("@/lib/deploy/deployment-in-progress");
 const {
   CANONICAL_HTTPS_PROOF_KIND,
   sealCanonicalHttpsProof,
@@ -749,6 +750,108 @@ describe("POST /api/v0/deployments", () => {
         { lockTimeoutMs: 2_000 },
       );
       alarm.mockRestore();
+    });
+  });
+
+  // SM-228 (G10): debiteringen nycklas på deploy-raden, och varje anrop fick en
+  // egen rad, så två samtidiga publiceringar av samma version (två flikar, en
+  // egen API-klient) debiterades båda. Raden skapas nu under ett lås per
+  // version (`createDeploymentRecord`, prövat mot Postgres i
+  // `scripts/db/deployment-publish-claim.postgres.test.ts`); här prövas att
+  // rutten nekar före debitering och Vercel när en publicering redan pågår.
+  describe("one publish per version at a time (SM-228)", () => {
+    const deployRequest = () => new Request("http://localhost/api/v0/deployments", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ chatId: "chat_1", versionId: "ver_1" }),
+    });
+
+    beforeEach(() => {
+      createVercelDeployment.mockResolvedValue({
+        vercelDeploymentId: "dpl_1",
+        vercelProjectId: "vp_1",
+        url: "https://example.vercel.app",
+        inspectorUrl: null,
+        readyState: "READY",
+      });
+    });
+
+    it("refuses a publish while another publish of the same version is in flight, before any charge", async () => {
+      const commit = vi.fn(async () => undefined);
+      const refund = vi.fn(async () => undefined);
+      prepareCredits.mockImplementation(async () => ({ ok: true, commit, refund }));
+      createDeploymentRecord.mockRejectedValue(new DeploymentInProgressError("dep_first"));
+
+      const res = await POST(deployRequest());
+
+      expect(res.status).toBe(409);
+      expect(await res.json()).toEqual({
+        error:
+          "En publicering av den här versionen pågår redan. Försök igen om några minuter. Inga credits drogs för det här försöket.",
+        code: "DEPLOY_ALREADY_IN_PROGRESS",
+        inProgressDeploymentId: "dep_first",
+        retryable: true,
+      });
+      expect(commit).not.toHaveBeenCalled();
+      expect(refund).not.toHaveBeenCalled();
+      expect(ensureVercelProject).not.toHaveBeenCalled();
+      expect(createVercelDeployment).not.toHaveBeenCalled();
+      // Den pågående publiceringens rad är inte den här förfrågans: rör den inte.
+      expect(updateDeploymentStatus).not.toHaveBeenCalled();
+    });
+
+    it("charges two concurrent publishes of one version once", async () => {
+      const commit = vi.fn(async () => undefined);
+      prepareCredits.mockImplementation(async () => ({ ok: true, commit, refund: vi.fn(async () => undefined) }));
+      // Låsets utfall för två samtidiga anrop: det första får raden, det andra
+      // ser den pågående publiceringen.
+      createDeploymentRecord
+        .mockResolvedValueOnce("dep_first")
+        .mockRejectedValueOnce(new DeploymentInProgressError("dep_first"));
+
+      const responses = await Promise.all([POST(deployRequest()), POST(deployRequest())]);
+
+      expect(responses.map((res) => res.status).sort()).toEqual([200, 409]);
+      expect(commit).toHaveBeenCalledExactlyOnceWith({
+        rejectIfNegative: true,
+        idempotencyKey: "deploy:dep_first",
+      });
+      expect(createVercelDeployment).toHaveBeenCalledTimes(1);
+    });
+
+    it("lets the next publish through after a failed one, charged once and the failed one refunded", async () => {
+      const commit = vi.fn(async () => undefined);
+      const refund = vi.fn(async () => undefined);
+      prepareCredits.mockImplementation(async () => ({ ok: true, commit, refund }));
+      createDeploymentRecord.mockResolvedValueOnce("dep_failed").mockResolvedValueOnce("dep_next");
+      createVercelDeployment.mockRejectedValueOnce(new Error("Vercel exploded"));
+
+      const failed = await POST(deployRequest());
+      expect(failed.status).toBeGreaterThanOrEqual(500);
+      // Det misslyckade försöket stängs (`error`), så det spärrar inte nästa.
+      expect(updateDeploymentStatus).toHaveBeenCalledWith("dep_failed", "error");
+      expect(refund).toHaveBeenCalledTimes(1);
+
+      const next = await POST(deployRequest());
+      expect(next.status).toBe(200);
+      expect(commit.mock.calls).toEqual([
+        [{ rejectIfNegative: true, idempotencyKey: "deploy:dep_failed" }],
+        [{ rejectIfNegative: true, idempotencyKey: "deploy:dep_next" }],
+      ]);
+    });
+
+    it("answers 500 without a charge when the claim itself fails", async () => {
+      const quiet = vi.spyOn(console, "error").mockImplementation(() => {});
+      const commit = vi.fn(async () => undefined);
+      prepareCredits.mockImplementation(async () => ({ ok: true, commit, refund: vi.fn(async () => undefined) }));
+      createDeploymentRecord.mockRejectedValue(new Error("db down"));
+
+      const res = await POST(deployRequest());
+
+      expect(res.status).toBe(500);
+      expect(commit).not.toHaveBeenCalled();
+      expect(createVercelDeployment).not.toHaveBeenCalled();
+      quiet.mockRestore();
     });
   });
 
