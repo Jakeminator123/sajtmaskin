@@ -229,8 +229,10 @@ export function sketchEffectControl(params: {
   disabled: boolean;
 }): (effect: SketchReceiptEffect) => ReactNode {
   const titles = new Map(params.receipt.parts.map((part) => [part.id, part.title]));
-  return (effect) => (
-    <SketchEffectSwitch chatId={params.chatId} versionId={params.versionId} effect={effect}
-      partTitle={titles.get(effect.part) ?? "delen"} disabled={params.disabled} />
-  );
+  return function renderSketchEffectSwitch(effect) {
+    return (
+      <SketchEffectSwitch chatId={params.chatId} versionId={params.versionId} effect={effect}
+        partTitle={titles.get(effect.part) ?? "delen"} disabled={params.disabled} />
+    );
+  };
 }
