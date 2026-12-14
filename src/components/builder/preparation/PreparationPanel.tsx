@@ -111,7 +111,9 @@ export function PreparationPanel({ projectId, designTheme, onDesignThemeChange, 
   }, []);
 
   // The composer's text is the basis's prompt. Not on open (opening saves
-  // nothing), only when the customer writes while the panel is open.
+  // nothing), only when the customer writes while the panel is open; text
+  // written before opening goes in with the first question to Alina or the
+  // confirmation (`syncBeforeConfirm`, pilot 2 F3).
   const { basis, update } = controller;
   const draft = welcome.draft.trim();
   const firstDraftRef = useRef<string | null>(draft);
@@ -285,6 +287,7 @@ export function PreparationPanel({ projectId, designTheme, onDesignThemeChange, 
                 controller={controller}
                 disabled={locked}
                 lockReason={stale ? "stale" : locked ? "confirm" : null}
+                syncBeforeAsk={syncBeforeConfirm}
               />
             </fieldset>
           ) : null}

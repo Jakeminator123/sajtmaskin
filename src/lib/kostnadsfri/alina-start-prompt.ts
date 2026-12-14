@@ -6,9 +6,10 @@ import {
   type AlinaQuestion,
   type AlinaQuestionId,
 } from "./alina-questions";
-import { alinaPlanLabels } from "./alina-plan";
+import { alinaPlanBuildHints, alinaPlanUntickedLabels, joinPlanLabels } from "./alina-plan";
 import { ALINA_STYLE_ID_PATTERN, readAlinaStyle, type AlinaStyleId } from "./alina-style";
 import { withoutContacts } from "./contact-details";
+import { alinaPlanSiteFor } from "./draft-floor";
 import { DRAFT_LOOK_COUNT } from "./draft-look";
 import type { QuickSite } from "./quick-site";
 
@@ -195,8 +196,22 @@ export function composeAlinaStartPrompt(input: {
       return value && label ? `${label}: «${cleanText(value)}»` : null;
     })
     .filter((line): line is string => Boolean(line));
-  const parts = input.sections?.length ? alinaPlanLabels(input.site, input.answers, input.sections) : "";
-  if (parts) wishes.push(`Sajten ska ha: ${parts}`);
+  // Each part's label stands in «», so a label with «och» or a comma in it
+  // («Hitta hit och öppettider») reads as one part (review of #2291, R2).
+  const quotedParts = (labels: string[]) => joinPlanLabels(labels.map((label) => `«${cleanText(label)}»`));
+  const chosen = input.sections?.length
+    ? alinaPlanBuildHints(input.site, input.answers, input.sections).map((section) => section.label)
+    : [];
+  if (chosen.length > 0) wishes.push(`Sajten ska ha: ${quotedParts(chosen)}`);
+  // Pilot 1 fynd 1 (2026-12-14): an unticked part came back as a section and a
+  // footer link. The cube's own deselections are named, by the labels the
+  // visitor saw, with the plan as the cube showed it (the sketch's parts preselected).
+  const removed = chosen.length > 0
+    ? alinaPlanUntickedLabels(alinaPlanSiteFor(input.site), input.answers, input.sections ?? [])
+    : [];
+  if (removed.length > 0) {
+    wishes.push(`Vi har valt bort: ${quotedParts(removed)}. Inga avsnitt, menypunkter eller länkar för dem.`);
+  }
   // The label is the server's own, never the visitor's text.
   const style = readAlinaStyle(input.style);
   if (style) wishes.push(`Stil: ${style.label}`);

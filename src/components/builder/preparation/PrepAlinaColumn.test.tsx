@@ -40,7 +40,7 @@ function controller(overrides: Partial<PrepAlinaController> = {}): PrepAlinaCont
   return {
     basis: emptyPreparationBasis(),
     proposals: [],
-    saveNow: vi.fn(async () => {}),
+    saveNow: vi.fn(async () => ({ status: "saved" as const })),
     submitAlinaChange: vi.fn(async () => "applied" as const),
     proposeAlinaChange: vi.fn(),
     applyProposal: vi.fn(),
@@ -81,6 +81,39 @@ describe("PrepAlinaColumn", () => {
     expect(ctrl.saveNow).toHaveBeenCalledTimes(1);
     expect(requests).toEqual([{ question: "Vad passar en frisör?" }]);
     expect(screen.getByText("Hej!")).toBeTruthy();
+  });
+
+  it("puts the composer's text in the basis before the save that precedes the question (pilot 2 F3)", async () => {
+    const order: string[] = [];
+    const ctrl = controller({ saveNow: vi.fn(async () => { order.push("save"); return { status: "saved" as const }; }) });
+    const sync = vi.fn(() => { order.push("sync"); });
+    const { transport, requests } = canned([{ type: "answer", text: "Hej!" }, { type: "done", usage }]);
+    render(<PrepAlinaColumn projectId="p1" controller={ctrl} transport={transport} syncBeforeAsk={sync} />);
+    expect(sync).not.toHaveBeenCalled();
+
+    await ask("Föreslå en första skiss");
+    expect(order).toEqual(["sync", "save"]);
+    expect(requests).toHaveLength(1);
+  });
+
+  it("asks nothing when the save before the question fails or another tab saved first (pilot 2 F3)", async () => {
+    const saveNow = vi.fn()
+      .mockResolvedValueOnce({ status: "stale" })
+      .mockResolvedValueOnce({ status: "error", message: "Underlaget kunde inte sparas. Kontrollera anslutningen." })
+      .mockRejectedValueOnce(new Error("x"));
+    const { transport, requests } = canned();
+    render(<PrepAlinaColumn projectId="p1" controller={controller({ saveNow })} transport={transport} />);
+
+    await ask("Föreslå en första skiss");
+    expect(screen.getByText(/ändrades i en annan flik/)).toBeTruthy();
+    await ask("Föreslå en första skiss igen");
+    expect(screen.getByText("Underlaget kunde inte sparas. Kontrollera anslutningen.")).toBeTruthy();
+    await ask("En tredje gång");
+    expect(screen.getByText("Underlaget kunde inte sparas.")).toBeTruthy();
+    expect(saveNow).toHaveBeenCalledTimes(3);
+    expect(requests).toHaveLength(0);
+    // The column is free again for the next question.
+    expect(screen.getByRole("button", { name: "Fråga Alina" })).toBeTruthy();
   });
 
   it("sends her cards as her own suggestions from the revision she read; the customer still adds each one", async () => {

@@ -71,13 +71,18 @@ function clean(text: string, max: number): string {
 /**
  * The customer's preparation before the first build (L5c PR N): what Alina
  * says or proposes is never applied by itself, and only the customer's own
- * requirements and choices reach the build.
+ * requirements and choices reach the build. The question is about the project
+ * under [Projekt] only: pilot 2 (2026-12-14) got an answer about another of
+ * the account's projects when that block was empty (F4).
  */
 export const LIBRARY_PREPARATION_REMINDER =
   "[Förberedelse] Kunden förbereder sitt första bygge. Allt du föreslår, också på skissen, blir förslag som kunden själv tar ställning till. " +
   "Till bygget följer bara kundens egna krav och val, inte samtalet. Säg aldrig att en funktion, en koppling eller en kostnad är tillagd: " +
   "be kunden välja funktionen under Funktioner och utseende. Byggdirektiv finns inte här. " +
-  "Visa aldrig källkod ur registren; beskriv vad delen gör.";
+  "Visa aldrig källkod ur registren; beskriv vad delen gör. " +
+  "Frågan gäller bara projektet under [Projekt]. Använd inga namn eller uppgifter från andra projekt, företag eller andra samtal; " +
+  "det kunden har sagt tidigare i det här samtalet gäller. " +
+  "Står det för lite där om verksamheten: fråga kunden kort vad sajten ska handla om i stället för att gissa.";
 
 /** The user message of one question: data first, then the question itself. */
 export function buildLibraryQuestionMessage(input: {

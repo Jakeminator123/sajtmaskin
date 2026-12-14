@@ -427,6 +427,26 @@ describe("Alina i förberedelsen: turen", () => {
     expect(mocks.readDraft).toHaveBeenCalledWith({ userId: USER, projectId: PROJECT });
   });
 
+  it("namnger projektet först i kontexten, också utan utkast, och samtalet hör till projektet (pilot 2 F4)", async () => {
+    mocks.getProjectByIdForOwner.mockResolvedValue({ id: PROJECT, user_id: USER, name: "  Fotostudio   Testljus " });
+    await lines(await POST(request(), context));
+    const first = mocks.run.mock.calls[0][0] as RunLibraryTurnInput;
+    expect(first.project?.split("\n")[0]).toBe("Projektets namn: Fotostudio Testljus");
+    expect(first.project).toContain("Kundens beställning: En sajt för en frisör i Malmö.");
+
+    mocks.readDraft.mockResolvedValue(null);
+    mocks.readFacts.mockResolvedValue({ business: null, lastSetAt: null });
+    await lines(await POST(request(), context));
+    expect((mocks.run.mock.calls[1][0] as RunLibraryTurnInput).project).toBe("Projektets namn: Fotostudio Testljus");
+
+    // Another project of the same account is another conversation in the gateway.
+    mocks.getProjectByIdForOwner.mockResolvedValue({ id: "project_2", user_id: USER, name: "Salong Lugnet" });
+    await lines(await POST(request(), { params: Promise.resolve({ id: "project_2" }) }));
+    const other = mocks.run.mock.calls[2][0] as RunLibraryTurnInput;
+    expect(other.sessionUser).not.toBe(first.sessionUser);
+    expect(other.project).toBe("Projektets namn: Salong Lugnet");
+  });
+
   it("utan utkast: ingen kontext, revisionen null", async () => {
     mocks.readDraft.mockResolvedValue(null);
     mocks.readFacts.mockResolvedValue({ business: null, lastSetAt: null });

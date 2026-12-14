@@ -93,7 +93,8 @@ describe("basisFromQuickStart", () => {
         goals: [`Lyft fram först: ${focus.choices[0].label}`, `${edge.promptLabel}: Vi bakar allt själva`],
         tone: null,
         include: plan.slice(0, 2).map((section) => section.label),
-        exclude: [],
+        // Pilot 1 fynd 1: the parts the cube preselected and the company unticked, by the labels it saw.
+        exclude: ["Hitta hit och öppettider", "Bokning"],
       },
       suggestions: [],
       factSuggestions: { registerAddress: { ...address, source: "register", status: "unconfirmed" } },
@@ -121,6 +122,8 @@ describe("basisFromQuickStart", () => {
     }))!;
     expect(basis.requirements.goals).toEqual(["Lyft fram först: Kanelbullarna"]);
     expect(basis.requirements.include).toEqual([plan[1].label]);
+    // A choice the plan does not fully know names no deselection.
+    expect(basis.requirements.exclude).toEqual([]);
     expect(basis.choices).toEqual(DEFAULT_INIT_BUILD_CHOICES);
     expect(basis.factSuggestions.registerAddress).toBeNull();
     // Nothing known at all is no prefill.
