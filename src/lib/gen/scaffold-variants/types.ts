@@ -1,5 +1,6 @@
 import type { DomainProfile } from "@/lib/builder/domain-inference";
 import type { ScaffoldId } from "../scaffolds/types";
+import type { VariantTemplateAddendumResolution } from "./variant-template-addendum";
 
 export type ScaffoldVariantId = string;
 
@@ -139,9 +140,23 @@ export interface PickScaffoldVariantInput {
 export type VariantSelectionSource =
   "style-choice" | "follow-up-lock" | "brief-design" | "hint-fallback" | "explicit" | "keyword" | "embedding" | "hash";
 
-export type VariantTemplateDecisionReceipt =
+/**
+ * Present only when the order named an inspiration card
+ * (`initBuildChoices.inspirationTemplateId`). The four facts are kept apart:
+ * what was asked for, whether the server accepted it, the addendum state of
+ * the template actually used, and whether its still image reached the payload.
+ */
+export interface VariantTemplateRequestReceipt {
+  requested: string;
+  accepted: boolean;
+  addendum: VariantTemplateAddendumResolution["state"] | null;
+  imageSent: boolean;
+}
+
+export type VariantTemplateDecisionReceipt = (
   | { status: "selected"; templateId: string; reason: string }
-  | { status: "abstained" | "skipped"; templateId: null; reason: string };
+  | { status: "abstained" | "skipped"; templateId: null; reason: string }
+) & Partial<VariantTemplateRequestReceipt>;
 
 /** Compact, JSON-safe receipt for the variant decision. */
 export interface VariantSelection {

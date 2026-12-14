@@ -105,6 +105,8 @@ export type ConfirmedHeroOrder = { source: HeroVersionRef; base: HeroVersionRef;
 
 export const initRegistryIdSchema = z.string().max(100).regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/);
 export const initDossierIdsSchema = z.array(initRegistryIdSchema).max(64);
+/** A template id from the Blob manifest (`template-blob-manifest.json`), e.g. `XOMN4texeRO`. */
+export const initTemplateIdSchema = z.string().min(1).max(64).regex(/^[A-Za-z0-9_-]+$/);
 
 /** Exact current selections take precedence when a stale order also excludes one. */
 export function normalizeInitDossierExclusions<T extends { dossierIds?: string[]; excludedDossierIds?: string[] }>(
@@ -151,6 +153,12 @@ export function describeInitHero(choice: InitHeroChoice): string {
 export interface InitBuildChoices {
   hero?: InitHeroChoice;
   variantId?: string;
+  /**
+   * The inspiration card the customer clicked. It belongs to `variantId`, so it
+   * is sent only together with it; the server accepts it only when it is one of
+   * that variant's allowed templates (`resolveTemplateForGeneration`).
+   */
+  inspirationTemplateId?: string;
   dossierIds?: string[];
   excludedDossierIds?: string[];
   primaryDossierId?: string;
@@ -263,6 +271,8 @@ const TONE_KEYWORD_HINTS: Record<Exclude<ToneChoice, "auto">, string[]> = {
 export interface InitBuildChoicesMeta {
   heroChoice?: InitHeroChoice;
   variantId?: string;
+  /** Only with `variantId`; see `InitBuildChoices.inspirationTemplateId`. */
+  inspirationTemplateId?: string;
   dossierIds?: string[];
   excludedDossierIds?: string[];
   primaryDossierId?: string;
@@ -292,17 +302,20 @@ export interface InitBuildChoicesMeta {
 }
 
 /** Read the exact atlas picks on either side of the create request. */
-export function readInitCompositionChoices(value: unknown): Pick<InitBuildChoicesMeta, "heroChoice" | "variantId" | "dossierIds" | "excludedDossierIds" | "primaryDossierId"> {
+export function readInitCompositionChoices(value: unknown): Pick<InitBuildChoicesMeta, "heroChoice" | "variantId" | "inspirationTemplateId" | "dossierIds" | "excludedDossierIds" | "primaryDossierId"> {
   if (!value || typeof value !== "object") return {};
   const fields = value as Record<string, unknown>;
   const heroChoice = readInitHeroChoice(fields.heroChoice);
   const variantId = initRegistryIdSchema.safeParse(fields.variantId).data;
+  // A card belongs to one variant; without the variant it is not an order.
+  const inspirationTemplateId = variantId ? initTemplateIdSchema.safeParse(fields.inspirationTemplateId).data : undefined;
   const dossierIds = initDossierIdsSchema.safeParse(fields.dossierIds).data;
   const excludedDossierIds = initDossierIdsSchema.safeParse(fields.excludedDossierIds).data;
   return normalizeInitDossierExclusions({
     ...(excludedDossierIds && { excludedDossierIds }),
     ...(heroChoice && { heroChoice }),
     ...(variantId && { variantId }),
+    ...(inspirationTemplateId && { inspirationTemplateId }),
     ...(dossierIds?.length && { dossierIds: [...new Set(dossierIds)] }),
     ...(typeof fields.primaryDossierId === "string" && dossierIds?.includes(fields.primaryDossierId) &&
       { primaryDossierId: fields.primaryDossierId }),
@@ -312,7 +325,8 @@ export function readInitCompositionChoices(value: unknown): Pick<InitBuildChoice
 /** Structured request-meta signals for the current choices ({} when all auto). */
 export function buildInitBuildChoicesMeta(choices: InitBuildChoices): InitBuildChoicesMeta {
   const meta: InitBuildChoicesMeta = readInitCompositionChoices({
-    heroChoice: choices.hero, variantId: choices.variantId, dossierIds: choices.dossierIds,
+    heroChoice: choices.hero, variantId: choices.variantId, inspirationTemplateId: choices.inspirationTemplateId,
+    dossierIds: choices.dossierIds,
     primaryDossierId: choices.primaryDossierId, excludedDossierIds: choices.excludedDossierIds,
   });
   // An explicit site type that contradicts the target is dropped rather than
@@ -423,6 +437,7 @@ export const storedInitBuildChoicesSchema = z.object({
   tone: z.enum(["auto", "professional", "warm", "playful"]),
   hero: initHeroChoiceSchema.optional(),
   variantId: initRegistryIdSchema.optional(),
+  inspirationTemplateId: initTemplateIdSchema.optional(),
   dossierIds: initDossierIdsSchema.optional(),
   excludedDossierIds: initDossierIdsSchema.optional(),
   primaryDossierId: initRegistryIdSchema.optional(),
