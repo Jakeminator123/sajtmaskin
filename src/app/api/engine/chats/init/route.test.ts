@@ -1,5 +1,4 @@
 import JSZip from "jszip";
-import { NextRequest } from "next/server";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const createProject = vi.hoisted(() => vi.fn());
@@ -113,6 +112,7 @@ vi.mock("@/lib/ssrf-guard", async (importOriginal) => {
 
 import { POST } from "./route";
 import { MAX_GITHUB_TREE_SEGMENTS } from "@/lib/import/import-init-contract";
+import { importedFileContentForExport } from "@/lib/import/extract-imported-archive";
 import { PREVIEW_HOST_FILE_BUDGET } from "../../../../../../preview-host/src/files-contract.js";
 import { PLACEHOLDER_API_ROUTE } from "@/lib/gen/export/placeholder-route";
 import { buildPreviewEnvLocalContents } from "@/lib/gen/preview/env-local";
@@ -472,15 +472,13 @@ describe("POST /api/engine/chats/init", () => {
     expect(saved.files).toContainEqual(expect.objectContaining({
       name: "public/logo.png", content: `base64:${bytes.toString("base64")}`, language: "binary",
     }));
-    getProjectByIdForOwner.mockResolvedValue({ id: "proj_import", name: "Imported" });
-    getProjectData.mockResolvedValue(saved);
-    const { GET: download } = await import("@/app/api/projects/[id]/download/route");
-    const downloaded = await download(new NextRequest("https://example.com/api/projects/proj_import/download"), {
-      params: Promise.resolve({ id: "proj_import" }),
-    });
-    expect(downloaded.status).toBe(200);
-    expect(getProjectByIdForOwner).toHaveBeenCalledWith("proj_import", { userId: "user_import" });
-    const exported = await JSZip.loadAsync(await downloaded.arrayBuffer());
+    // Projektets egen ZIP-rutt är borttagen (F-23). Kvarvarande nedladdningar packar
+    // filerna med importedFileContentForExport, så rundturen prövas mot den.
+    const exportedZip = new JSZip();
+    for (const file of saved.files as Array<{ name: string; content: string; language?: string }>) {
+      exportedZip.file(file.name, importedFileContentForExport(file.name, file.content, file.language));
+    }
+    const exported = await JSZip.loadAsync(await exportedZip.generateAsync({ type: "nodebuffer" }));
     expect(await exported.file("public/logo.png")!.async("nodebuffer")).toEqual(bytes);
     expect(await exported.file("README.md")!.async("string")).toBe("base64:YWJj");
   });
