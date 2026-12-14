@@ -272,6 +272,28 @@ describe("useAutoFix", () => {
     );
   });
 
+  // SM-201, SM-215: only the builder's own automatic fix asks the server to
+  // verify it as system-started; a click, Alina's order and a post-build
+  // repair never do. The server decides either way.
+  it.each([
+    ["the automatic CSS fix", { reasons: ["css errors"] }, true],
+    ["a click on «Kör autofix»", { reasons: ["css errors"], manual: true }, false],
+    ["Alina's first repair order", {
+      reasons: ["openclaw_requested_repair"],
+      buildOrder: { originalCustomerPrompt: "Visa en signalpanel.", agentCustomerTurnId: "turn-tenn", agentActionId: "first" },
+    }, false],
+  ])("asks for a system autofix only for %s", async (_label, payload, expected) => {
+    const sendMessage = vi.fn(async () => STARTED);
+    const { result } = renderHook(() => useAutoFix(sendMessage));
+    await act(async () => {
+      result.current.autoFixHandlerRef.current({ chatId: "chat_1", versionId: "ver_failed", ...payload });
+      await vi.runAllTimersAsync();
+    });
+    expect(sendMessage).toHaveBeenCalledOnce();
+    const options = (sendMessage.mock.calls[0] as unknown[])[1] as Record<string, unknown>;
+    expect(options.systemAutofix === true).toBe(expected);
+  });
+
   it("pins autofix follow-ups to the failing version and preserves scaffold retry overrides", async () => {
     const sendMessage = vi.fn(async () => STARTED);
     const { result } = renderHook(() => useAutoFix(sendMessage));

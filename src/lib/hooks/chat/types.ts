@@ -65,6 +65,12 @@ export type MessageOptions = {
    * offer `useSendMessage` shows after the server's `repair_cap_reached`.
    */
   acceptPaidRepair?: boolean;
+  /**
+   * The builder's own automatic autofix, never a click (`useAutoFix`). Sent as
+   * `meta.systemAutofix`; the server verifies it before it treats the turn as
+   * system-started (`system-autofix.ts`, `SM-201`, `SM-215`).
+   */
+  systemAutofix?: boolean;
   /** Exact failed revision for an agent repair of its last result. */
   postBuildRepairFilesRevision?: string;
   postBuildRepairExecution?: import("@/lib/openclaw/post-build-repair").PostBuildRepairExecution;

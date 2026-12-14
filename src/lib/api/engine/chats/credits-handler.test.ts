@@ -602,18 +602,46 @@ describe("createUnbilledOrderRecorder", () => {
 
   it("records the run under the account, keyed on the request's claim key", async () => {
     const record = createUnbilledOrderRecorder(check(), order);
-    await record!("stream_ended_without_version");
+    await record!("stream_ended_without_version", "counted");
     expect(recordUnbilledOrder).toHaveBeenCalledExactlyOnceWith({
       userId: "user_1", projectId: "proj_1", chatId: "chat_1", runKey: "claim_1",
-      reason: "stream_ended_without_version", buildRequestId: "build_request:order-1",
+      reason: "stream_ended_without_version", buildRequestId: "build_request:order-1", kind: "counted",
     });
+  });
+
+  // SM-214: the stream names the cap; the recorder passes it on.
+  it("records an ending that is not counted toward the cap of its own", async () => {
+    await createUnbilledOrderRecorder(check(), order)!("change_not_applied", "uncounted");
+    expect(recordUnbilledOrder).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+      reason: "change_not_applied", kind: "uncounted",
+    }));
+  });
+
+  // SM-215: a system autofix the server verified was not the customer's start,
+  // so even its counted endings go to the cap of its own, never to the five.
+  it.each([
+    ["a start the block refuses (closed order)", true],
+    ["a start the block never refuses (open order)", false],
+  ])("records every ending of a verified system autofix toward the cap of its own: %s", async (_label, counts) => {
+    const record = createUnbilledOrderRecorder(check(), { ...order, counts, systemStarted: true });
+    await record!("done_empty_output", "counted");
+    expect(recordUnbilledOrder).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+      reason: "done_empty_output", kind: "uncounted",
+    }));
+  });
+
+  it("records no verified system autofix of a test account or a campaign benefit", () => {
+    expect(createUnbilledOrderRecorder(check({ isTest: true }), { ...order, counts: false, systemStarted: true }))
+      .toBeUndefined();
+    expect(createUnbilledOrderRecorder(check({ campaignBenefit: { entitlementId: "e1", phase: "initial" } }),
+      { ...order, counts: false, systemStarted: true })).toBeUndefined();
   });
 
   it("keys a run without a claim key on one key per recorder", async () => {
     getLlmUsageContext.mockReturnValue({ claimKey: null } as never);
     const record = createUnbilledOrderRecorder(check(), { ...order, buildRequestId: undefined });
-    await record!("a");
-    await record!("b");
+    await record!("a", "counted");
+    await record!("b", "uncounted");
     const keys = recordUnbilledOrder.mock.calls.map(([input]) => (input as { runKey: string }).runKey);
     expect(keys[0]).toMatch(/^run:/);
     expect(keys[1]).toBe(keys[0]);
@@ -630,14 +658,14 @@ describe("createUnbilledOrderRecorder", () => {
 
   it("writes nothing without a database", async () => {
     dbState.configured = false;
-    await createUnbilledOrderRecorder(check(), order)!("x");
+    await createUnbilledOrderRecorder(check(), order)!("x", "counted");
     expect(recordUnbilledOrder).not.toHaveBeenCalled();
   });
 
   it("never throws: a failed write is logged as an error and the cap misses that order", async () => {
     recordUnbilledOrder.mockRejectedValue(new Error("db blink"));
     const errors = vi.spyOn(console, "error").mockImplementation(() => undefined);
-    await expect(createUnbilledOrderRecorder(check(), order)!("x")).resolves.toBeUndefined();
+    await expect(createUnbilledOrderRecorder(check(), order)!("x", "counted")).resolves.toBeUndefined();
     expect(errors).toHaveBeenCalledWith(
       "[generation-billing] Could not count the unbilled order (F07 step 5); the cap misses it:",
       expect.any(Error),

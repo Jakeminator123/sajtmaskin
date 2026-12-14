@@ -13,7 +13,10 @@ import {
   STREAM_INTERRUPTION_REPAIR_CAP_SV,
   STREAM_INTERRUPTION_REPAIR_OFFER_SV,
 } from "@/lib/db/services/generation-billing";
-import { UNBILLED_ORDER_BUILD_BLOCK_CODE } from "@/lib/db/services/unbilled-order-block";
+import {
+  UNBILLED_ORDER_BUILD_BLOCK_CODE,
+  UNCOUNTED_ORDER_BUILD_BLOCK_CODE,
+} from "@/lib/db/services/unbilled-order-block";
 import { qualityGateVersionRepairCapResponse } from "@/lib/credits/quality-gate-build-block";
 import type { GenerationChargeTarget } from "./credits-handler";
 
@@ -48,7 +51,7 @@ export function streamInterruptionRepairCapResponse(): Response {
  */
 export async function withStreamInterruptionRepairCapNotice(response: Response): Promise<Response> {
   const body = (await response.clone().json().catch(() => null)) as Record<string, unknown> | null;
-  if (body?.code === UNBILLED_ORDER_BUILD_BLOCK_CODE) return response;
+  if (body?.code === UNBILLED_ORDER_BUILD_BLOCK_CODE || body?.code === UNCOUNTED_ORDER_BUILD_BLOCK_CODE) return response;
   if (body?.code === QUALITY_GATE_BUILD_BLOCK_CODE) {
     const reopensAt = typeof body.reopensAt === "string" ? new Date(body.reopensAt) : null;
     if (!reopensAt || !Number.isFinite(reopensAt.getTime())) return response;

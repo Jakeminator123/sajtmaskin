@@ -169,6 +169,25 @@ describe.skipIf(!target.url)("the cap on unbilled orders against real Postgres (
     expect(await block.getUnbilledOrderBuildBlock(userId)).toMatchObject({ blocked: true, orders: 5 });
   });
 
+  // SM-214: endings kept out of the five have a cap of their own (ten), read
+  // in the same query and reopened in the same statement.
+  it("keeps the cap of its own apart from the five, and reopens both together", async () => {
+    const userId = newUser("uncounted");
+    const uncounted = (runKey: string) => block.recordUnbilledOrder({
+      userId, projectId: null, chatId: `chat_${runKey}`, runKey, reason: "change_not_applied", kind: "uncounted",
+    });
+    await Promise.all(Array.from({ length: 4 }, (_, index) => record(userId, `counted_${index}`)));
+    await Promise.all(Array.from({ length: 9 }, (_, index) => uncounted(`own_${index}`)));
+    expect(await block.getUnbilledOrderBuildBlock(userId)).toEqual({ blocked: false });
+
+    expect(await uncounted("own_9")).toBe(true);
+    expect(await block.getUnbilledOrderBuildBlock(userId))
+      .toMatchObject({ blocked: true, kind: "uncounted_orders", orders: 10 });
+
+    expect(await block.reopenUnbilledOrderBuildBlock({ userId, actorId: "admin_1" })).toEqual({ released: 14 });
+    expect(await block.getUnbilledOrderBuildBlock(userId)).toEqual({ blocked: false });
+  });
+
   it("reopens through the admin's one action, in one transaction with the quality-gate block (fynd 7 on #2237)", async () => {
     const billing = await import("../../src/lib/db/services/generation-billing");
     const userId = newUser("admin_action");

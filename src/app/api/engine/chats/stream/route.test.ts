@@ -1352,7 +1352,7 @@ describe("POST /api/engine/chats/stream own-engine route (migrated from v0)", ()
         projectId: "app_proj_1",
         buildRequestId: accepted?.id,
       });
-      expect(unbilledRecorder).toHaveBeenCalledExactlyOnceWith((done?.data as { reason?: string }).reason);
+      expect(unbilledRecorder).toHaveBeenCalledExactlyOnceWith((done?.data as { reason?: string }).reason, "counted");
     } finally {
       currentUser.mockReset().mockResolvedValue(null);
     }

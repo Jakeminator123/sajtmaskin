@@ -13,7 +13,11 @@ import type { GenerationFinalizeInput } from "@/lib/gen/generation-input-package
 import type { OpeningAiImageSession } from "@/lib/gen/post-process/ai-opening-image";
 import type { OrchestrationContract } from "@/lib/gen/orchestration-contract";
 import { finalizeOrHandleEmptyGeneration } from "@/lib/gen/stream/shared-own-engine-helpers";
-import type { ChangeNotAppliedError, CustomerFormReplacementScopeError } from "@/lib/gen/stream/finalize-version/errors";
+import type {
+  ChangeNotAppliedError,
+  CustomerFormReplacementScopeError,
+  RegistryBlockUnverifiedError,
+} from "@/lib/gen/stream/finalize-version/errors";
 import { applyPostMergeF3DetailCardEvidence } from "@/lib/gen/stream/f3-detail-card";
 import {
   buildF3AwaitingInputUiPart,
@@ -39,6 +43,7 @@ import {
 } from "./provider-error-messages";
 import { OUR_FAULT_LOG_PREFIX } from "@/lib/db/chat-repository/generation-logs";
 import type { GenerationChargeTarget } from "@/lib/api/engine/chats/credits-handler";
+import type { UnbilledOrderKind } from "@/lib/db/services/unbilled-order-block";
 import type { BuildIntent } from "@/lib/builder/build-intent";
 import type { ScaffoldManifest } from "@/lib/gen/scaffolds";
 import type { CodeFile } from "@/lib/gen/parser";
@@ -56,6 +61,12 @@ type UrlMap = Record<string, string>;
  * — this is "the model tried to signal something but the call was garbage".
  */
 const MALFORMED_INTEGRATION_TOOL_CALL_REASON = "malformed_integration_tool_call_empty_generation";
+
+/**
+ * `done`-event reason when finalize could not verify the customer's accepted
+ * registry block in the model's answer (`RegistryBlockUnverifiedError`, `SM-214`).
+ */
+const REGISTRY_BLOCK_UNVERIFIED_REASON = "registry_block_unverified";
 
 /**
  * User-facing copy for {@link MALFORMED_INTEGRATION_TOOL_CALL_REASON} (C1/C3).
@@ -181,14 +192,16 @@ export interface GenerationStreamParams {
   onOurFault?: () => void;
   /**
    * F07 step 5: told once the order ended for good without a version at
-   * cost 0 (`chargeRunWithoutVersion`), never after our own infrastructure
-   * fault, a provider fault, the customer's stop, a question to the customer
-   * or a round the system left open for the customer (not final). The
-   * caller counts it toward the account's cap
-   * (`unbilled-order-block.ts`). Awaited after `done`; a failure is logged
-   * and never fails the stream's ending.
+   * cost 0 (`chargeRunWithoutVersion`, `handleChangeNotApplied`), never after
+   * our own infrastructure fault, a provider fault, the customer's stop, a
+   * question to the customer or a round the system left open for the
+   * customer (not final). `kind` names the cap (`unbilled-order-block.ts`):
+   * `counted` toward the five, `uncounted` toward the cap of its own for an
+   * ending after an error beside the model's answer or a follow-up the guards
+   * reverted (`SM-214`). Awaited after `done`; a failure is logged and never
+   * fails the stream's ending.
    */
-  onUnbilledWithoutVersion?: (reason: string) => Promise<void>;
+  onUnbilledWithoutVersion?: (reason: string, kind: UnbilledOrderKind) => Promise<void>;
   /** Durable receipt update, owned by execution rather than by delivery of SSE frames. */
   onConfirmedNoArtifact?: () => Promise<void>;
   onCompleted?: (versionId?: string) => Promise<void>;
@@ -599,14 +612,28 @@ export function createOwnEngineGenerationStream(
        * F07 step 5 (the coordinator's limit): an order that ended for good
        * with cost 0 is told to the caller (`onUnbilledWithoutVersion`), which
        * counts it toward the account's cap. Never told: our fault, a provider
-       * fault, the customer's stop, a question, a round the system left open
-       * for the customer (`awaitingInput` without a customer question), and an
+       * fault, the customer's stop, a question, and a round the system left
+       * open for the customer (`awaitingInput` without a customer question):
+       * such a round is not final, so the cap counts orders, not rounds. An
        * ending after an error beside the model's answer
-       * (`errorBesideModelAnswer`, the coordinator's decision on fynd 2,
-       * #2237). Such a round is not final, so the cap counts orders, not
-       * rounds. A failed report is logged and the stream ends as before; the
-       * cap then misses that order (fail-open).
+       * (`errorBesideModelAnswer`) stays out of the five (the coordinator's
+       * decision on fynd 2, #2237) and is told as `uncounted`, toward the cap
+       * of its own (`SM-214`). A failed report is logged and the stream ends
+       * as before; the cap then misses that order (fail-open).
        */
+      const reportUnbilledWithoutVersion = async (reason: string, kind: UnbilledOrderKind) => {
+        if (!params.onUnbilledWithoutVersion) return;
+        try {
+          await params.onUnbilledWithoutVersion(reason, kind);
+        } catch (error) {
+          errorLog("engine", "Could not count the unbilled order toward the account's cap (F07 step 5)", {
+            chatId,
+            reason,
+            kind,
+            error: error instanceof Error ? error.message : String(error),
+          });
+        }
+      };
       const chargeRunWithoutVersion = async (options: {
         customerQuestion: boolean;
         awaitingInput: boolean;
@@ -630,16 +657,8 @@ export function createOwnEngineGenerationStream(
           return;
         }
         warnLog("engine", "Credits not charged — the build order ended without a version (F07)", { chatId });
-        if (options.awaitingInput || errorBesideModelAnswer || !params.onUnbilledWithoutVersion) return;
-        try {
-          await params.onUnbilledWithoutVersion(options.reason);
-        } catch (error) {
-          errorLog("engine", "Could not count the unbilled order toward the account's cap (F07 step 5)", {
-            chatId,
-            reason: options.reason,
-            error: error instanceof Error ? error.message : String(error),
-          });
-        }
+        if (options.awaitingInput) return;
+        await reportUnbilledWithoutVersion(options.reason, errorBesideModelAnswer ? "uncounted" : "counted");
       };
 
       const finishWithoutVersion = async (
@@ -668,7 +687,8 @@ export function createOwnEngineGenerationStream(
         // finally-vägen) får varken progress-fasen eller devloggen kalla det
         // empty-output — användaren SER ju text i chatten.
         const streamedWithoutVersion = !awaitingInput &&
-          (reason === "stream_ended_without_version" || reason === "customer_form_scope_unresolved");
+          (reason === "stream_ended_without_version" || reason === "customer_form_scope_unresolved" ||
+            reason === REGISTRY_BLOCK_UNVERIFIED_REASON);
         emitProgress("generation", {
           phase: awaitingInput
             ? "awaiting-input"
@@ -730,6 +750,14 @@ export function createOwnEngineGenerationStream(
         await finishWithoutVersion("customer_form_scope_unresolved", { awaitingInput: false, confirmedFailure: true });
       };
 
+      // `SM-214`: like the form scope above, finalize refused the model's
+      // delivery after a full call, before anything was saved. The model's
+      // outcome, not an error beside it, so it counts toward the five.
+      const handleRegistryBlockUnverified = async (error: RegistryBlockUnverifiedError) => {
+        safeEnqueue(enc.encode(formatSSEEvent("error", { message: error.message })));
+        await finishWithoutVersion(REGISTRY_BLOCK_UNVERIFIED_REASON, { awaitingInput: false, confirmedFailure: true });
+      };
+
       // Ägarbeslut 2026-12-10: the guards reverted the whole follow-up, so
       // finalize saved only the receipt. No version, so no `commitCredits`
       // (neither credits nor the campaign's free turn) and no postchecks,
@@ -764,6 +792,13 @@ export function createOwnEngineGenerationStream(
         devLogFinalizeSite();
         // The receipt is saved and nothing else will be: the order is done.
         await confirmCompletion();
+        // `SM-214`: the reverted follow-up is our system's refusal, not the
+        // customer's failure (the coordinator's decision on fynd 3, #2237),
+        // so it stays out of the five but counts toward the cap of its own;
+        // never after a fault of ours or the provider's, or the customer's stop.
+        if (!providerFault && !internalFault && !stoppedByCustomer()) {
+          await reportUnbilledWithoutVersion(CHANGE_NOT_APPLIED_REASON, "uncounted");
+        }
       };
 
       const handleEmptyGeneration = async (reason: string, error: EmptyGenerationError) => {
@@ -1237,6 +1272,7 @@ export function createOwnEngineGenerationStream(
                   handleEmptyGeneration,
                   handlePartialFileOutput,
                   handleCustomerFormScopeError,
+                  handleRegistryBlockUnverified,
                   handleChangeNotApplied,
                 });
                 if (!finalized) break;
@@ -1361,6 +1397,7 @@ export function createOwnEngineGenerationStream(
                 handleEmptyGeneration,
                 handlePartialFileOutput,
                 handleCustomerFormScopeError,
+                handleRegistryBlockUnverified,
                 handleChangeNotApplied,
               });
               if (!bufFinalized) break;
@@ -1394,6 +1431,7 @@ export function createOwnEngineGenerationStream(
                 handleEmptyGeneration,
                 handlePartialFileOutput,
                 handleCustomerFormScopeError,
+                handleRegistryBlockUnverified,
                 handleChangeNotApplied,
               });
               if (fallbackFinalized) {

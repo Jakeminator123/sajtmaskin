@@ -326,13 +326,17 @@ till requestens claim-nyckel.
 `prompt_handoffs` med `source = 'f07-unbilled-order'` (F07 steg 5,
 [unbilled-order-block.ts](../../src/lib/db/services/unbilled-order-block.ts))
 är en rad per accepterad bygg- eller reparationsorder som slutat utan version
-och kostat 0 enligt F07, för kontots tak. Raden kräver ingen migrering: `id` är
-`f07-unbilled:` plus sha256 av `[user_id, körningens claimKey]`, så
-primärnyckeln räknar en körning en gång. `prompt` är tom, och `payload` är
-`{ chatId, reason, buildRequestId? }`. Taket räknar kontots rader med källan
-och prefixet, `created_at` inom det senaste dygnet och `consumed_at IS NULL`.
-En admin som öppnar spärren sätter `consumed_at` och `payload.releasedAt` och
-`releasedBy` i en sats, i samma transaktion som kvalitetsspärrens öppning
+och kostat 0 enligt F07, för kontots tak på fem. `source =
+'f07-uncounted-order'` är samma rad för ett slut som inte räknas mot de fem,
+för taket på tio (`SM-214`). Raden kräver ingen migrering: `id` är
+`f07-unbilled:` plus sha256 av `[user_id, körningens claimKey]` för båda
+källorna, så primärnyckeln räknar en körning en gång och i ett av taken.
+`prompt` är tom, och `payload` är `{ chatId, reason, buildRequestId? }`. Taken
+läser kontots rader med båda källorna och prefixet, `created_at` inom det
+senaste dygnet och `consumed_at IS NULL`, i en fråga, och räknar källorna var
+för sig. En admin som öppnar spärren sätter `consumed_at` och
+`payload.releasedAt` och `releasedBy` på båda källornas rader i en sats, i
+samma transaktion som kvalitetsspärrens öppning
 (`reopenAccountBuildBlocks`). Läsningen går via `idx_prompt_handoffs_user`, som
 finns i `schema.ts` och `add-performance-indexes.mjs` men inte i `db-init.mjs`;
 utan det avgränsar `idx_prompt_handoffs_created_at` läsningen till dygnet.

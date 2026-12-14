@@ -49,6 +49,7 @@ import { debugLog } from "@/lib/utils/debug";
 import { buildEngineStreamResponse } from "../stream-error-response";
 import { resolveConfiguredEnvKeys } from "../configured-env-keys";
 import type { createCommitCreditsOnce } from "../credits-handler";
+import type { UnbilledOrderKind } from "@/lib/db/services/unbilled-order-block";
 import { buildFollowUpOrchestrationInput } from "../follow-up-orchestration-input";
 import { describeInitHero, type ConfirmedHeroOrder } from "@/lib/builder/init-build-choices";
 import { readVersionDesignPlan } from "@/lib/builder/design-plan";
@@ -71,7 +72,7 @@ export async function runCodegenTurn(params: {
   /** The turn failed because of our provider or infrastructure (`generation-stream.ts`). */
   onOurFault?: () => void;
   /** F07 step 5: counts an order that ended without a version at cost 0. */
-  onUnbilledWithoutVersion?: (reason: string) => Promise<void>;
+  onUnbilledWithoutVersion?: (reason: string, kind: UnbilledOrderKind) => Promise<void>;
   onConfirmedNoArtifact?: () => Promise<void>;
   onCompleted?: (versionId?: string) => Promise<void>;
   chatId: string;

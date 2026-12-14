@@ -11,7 +11,9 @@ import {
 import {
   getUnbilledOrderBuildBlock,
   UNBILLED_ORDER_BUILD_BLOCK_CODE,
+  UNCOUNTED_ORDER_BUILD_BLOCK_CODE,
   unbilledOrderBuildBlockMessage,
+  uncountedOrderBuildBlockMessage,
   type UnbilledOrderBuildBlock,
 } from "@/lib/db/services/unbilled-order-block";
 
@@ -53,7 +55,8 @@ export function qualityGateBuildBlockResponse(
 
 /**
  * F07 step 5: the refusal of a start while either cap holds, in the build
- * block's shape. The unbilled-order cap has its own `code` and text; the
+ * block's shape. The unbilled-order cap, and its cap of its own for endings
+ * that are not counted (`SM-214`), each have their own `code` and text; the
  * client keys on `limitReached` and shows `error`, so it needs no new surface.
  * `freeRepairsLeft` applies to the quality-gate text only: the unbilled-order
  * text always says that new builds and paid repairs wait.
@@ -63,11 +66,12 @@ export function accountBuildBlockResponse(
   options: { freeRepairsLeft?: boolean } = {},
 ): Response {
   if ("kind" in block) {
+    const own = block.kind === "uncounted_orders";
     return Response.json(
       {
         success: false,
-        error: unbilledOrderBuildBlockMessage(block.reopensAt),
-        code: UNBILLED_ORDER_BUILD_BLOCK_CODE,
+        error: own ? uncountedOrderBuildBlockMessage(block.reopensAt) : unbilledOrderBuildBlockMessage(block.reopensAt),
+        code: own ? UNCOUNTED_ORDER_BUILD_BLOCK_CODE : UNBILLED_ORDER_BUILD_BLOCK_CODE,
         limitReached: true,
         reopensAt: block.reopensAt.toISOString(),
       },

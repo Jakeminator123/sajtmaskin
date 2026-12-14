@@ -6,7 +6,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 // builds is rendered and checked, and the real queries run in
 // `scripts/db/unbilled-order-block.postgres.test.ts`.
 const state = vi.hoisted(() => ({
-  rows: [] as Array<{ createdAt: Date | string }>,
+  rows: [] as Array<{ createdAt: Date | string; source: string }>,
   where: [] as unknown[],
   inserted: [] as Array<Record<string, unknown>>,
   conflict: [] as unknown[],
@@ -59,8 +59,12 @@ import {
   UNBILLED_ORDER_BUILD_BLOCK_WINDOW_MS,
   UNBILLED_ORDER_PREFIX,
   UNBILLED_ORDER_SOURCE,
+  UNCOUNTED_ORDER_BUILD_BLOCK_CODE,
+  UNCOUNTED_ORDER_BUILD_BLOCK_ORDERS,
+  UNCOUNTED_ORDER_SOURCE,
   unbilledOrderBuildBlockMessage,
   unbilledOrderId,
+  uncountedOrderBuildBlockMessage,
 } from "./unbilled-order-block";
 import { consumePromptHandoffForOwner, getPromptHandoffByIdForOwner } from "./projects";
 
@@ -72,6 +76,8 @@ function renderSql(value: unknown): { sql: string; params: unknown[] } {
 const NOW = new Date("2026-12-13T12:00:00.000Z");
 const HOUR = 60 * 60 * 1000;
 const at = (hoursAgo: number) => new Date(NOW.getTime() - hoursAgo * HOUR);
+const counted = (hoursAgo: number) => ({ createdAt: at(hoursAgo), source: UNBILLED_ORDER_SOURCE });
+const uncounted = (hoursAgo: number) => ({ createdAt: at(hoursAgo), source: UNCOUNTED_ORDER_SOURCE });
 
 beforeEach(() => {
   state.rows = [];
@@ -96,6 +102,19 @@ describe("the cap's named limits (the coordinator's decision, delegated by the o
     expect(text).toContain("Fem av dina beställningar har slutat utan en ny version det senaste dygnet.");
     expect(text).toContain("De kostade inga credits.");
     expect(text).toContain("Nya byggen och betalda reparationer är pausade till 2026-12-13 10:30");
+  });
+
+  // SM-214 (the agent's limit): the cap of its own for endings kept out of the five.
+  it("gives endings that are not counted a cap of their own: ten, same window, own code and row type", () => {
+    expect(UNCOUNTED_ORDER_BUILD_BLOCK_ORDERS).toBe(10);
+    expect(UNCOUNTED_ORDER_BUILD_BLOCK_CODE).toBe("uncounted_order_build_block");
+    expect(UNCOUNTED_ORDER_SOURCE).toBe("f07-uncounted-order");
+  });
+
+  it("explains the cap of its own without blaming the customer", () => {
+    const text = uncountedOrderBuildBlockMessage(new Date("2026-12-13T09:30:00.000Z"));
+    expect(text).toContain("efter fel som inte räknas som dina. De kostade inga credits.");
+    expect(text).toContain("pausade till 2026-12-13 10:30");
   });
 });
 
@@ -126,6 +145,13 @@ describe("recordUnbilledOrder", () => {
     expect(state.inserted[0]!.payload).not.toHaveProperty("buildRequestId");
   });
 
+  it("writes an ending that is not counted as the cap of its own's row type, same key per run", async () => {
+    await recordUnbilledOrder({
+      userId: "user-1", projectId: null, chatId: "chat-1", runKey: "claim-1", reason: "change_not_applied", kind: "uncounted",
+    });
+    expect(state.inserted[0]).toMatchObject({ id: unbilledOrderId("user-1", "claim-1"), source: UNCOUNTED_ORDER_SOURCE });
+  });
+
   it("keys the row on account and run, under the prefix the public handoff API refuses", () => {
     const id = unbilledOrderId("user-1", "claim-1");
     expect(id.startsWith(UNBILLED_ORDER_PREFIX)).toBe(true);
@@ -137,34 +163,52 @@ describe("recordUnbilledOrder", () => {
 
 describe("getUnbilledOrderBuildBlock", () => {
   it("does not block below five", async () => {
-    state.rows = [1, 2, 3, 4].map((hours) => ({ createdAt: at(hours) }));
+    state.rows = [1, 2, 3, 4].map(counted);
     expect(await getUnbilledOrderBuildBlock("user-1", NOW)).toEqual({ blocked: false });
   });
 
   it("blocks at five and lifts when the oldest of them leaves the window", async () => {
-    state.rows = [5, 1, 3, 2, 4].map((hours) => ({ createdAt: at(hours) }));
+    state.rows = [5, 1, 3, 2, 4].map(counted);
     expect(await getUnbilledOrderBuildBlock("user-1", NOW)).toEqual({
       blocked: true, kind: "unbilled_orders", orders: 5, reopensAt: new Date(at(5).getTime() + 24 * HOUR),
     });
   });
 
   it("with more than five, lifts when only four remain", async () => {
-    state.rows = [6, 5, 4, 3, 2, 1].map((hours) => ({ createdAt: at(hours).toISOString() }));
+    state.rows = [6, 5, 4, 3, 2, 1].map((hours) => ({ createdAt: at(hours).toISOString(), source: UNBILLED_ORDER_SOURCE }));
     expect(await getUnbilledOrderBuildBlock("user-1", NOW)).toEqual({
       blocked: true, kind: "unbilled_orders", orders: 6, reopensAt: new Date(at(5).getTime() + 24 * HOUR),
     });
   });
 
-  it("counts only this account's rows of its own type inside the window that no admin reopened", async () => {
+  it("keeps the two caps apart: four counted and nine of its own block nothing", async () => {
+    state.rows = [...[1, 2, 3, 4].map(counted), ...[1, 2, 3, 4, 5, 6, 7, 8, 9].map(uncounted)];
+    expect(await getUnbilledOrderBuildBlock("user-1", NOW)).toEqual({ blocked: false });
+  });
+
+  it("blocks at ten endings of its own, and lifts when only nine remain", async () => {
+    state.rows = [11, 10, 9, 8, 7, 6, 5, 4, 3, 2, 1].map(uncounted);
+    expect(await getUnbilledOrderBuildBlock("user-1", NOW)).toEqual({
+      blocked: true, kind: "uncounted_orders", orders: 11, reopensAt: new Date(at(10).getTime() + 24 * HOUR),
+    });
+  });
+
+  it("names the five when both caps hold", async () => {
+    state.rows = [...[1, 2, 3, 4, 5].map(counted), ...[1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map(uncounted)];
+    expect(await getUnbilledOrderBuildBlock("user-1", NOW)).toMatchObject({ blocked: true, kind: "unbilled_orders", orders: 5 });
+  });
+
+  it("counts only this account's rows of both types inside the window that no admin reopened", async () => {
     await getUnbilledOrderBuildBlock("user-1", NOW);
     const where = renderSql(state.where[0]);
     expect(where.sql).toContain('"prompt_handoffs"."user_id" = $1');
-    expect(where.sql).toContain('"prompt_handoffs"."source" = $2');
-    expect(where.sql).toContain('"prompt_handoffs"."id" like $3');
-    expect(where.sql).toContain('"prompt_handoffs"."created_at" > $4');
+    expect(where.sql).toContain('"prompt_handoffs"."source" in ($2, $3)');
+    expect(where.sql).toContain('"prompt_handoffs"."id" like $4');
+    expect(where.sql).toContain('"prompt_handoffs"."created_at" > $5');
     expect(where.sql).toContain('"prompt_handoffs"."consumed_at" is null');
-    expect(where.params.slice(0, 3)).toEqual(["user-1", UNBILLED_ORDER_SOURCE, `${UNBILLED_ORDER_PREFIX}%`]);
-    expect(new Date(where.params[3] as string).getTime()).toBe(at(24).getTime());
+    expect(where.params.slice(0, 4))
+      .toEqual(["user-1", UNBILLED_ORDER_SOURCE, UNCOUNTED_ORDER_SOURCE, `${UNBILLED_ORDER_PREFIX}%`]);
+    expect(new Date(where.params[4] as string).getTime()).toBe(at(24).getTime());
   });
 });
 
@@ -178,8 +222,10 @@ describe("reopenUnbilledOrderBuildBlock", () => {
     expect(payload.params).toContain(JSON.stringify({ releasedAt: NOW.toISOString(), releasedBy: "admin-1" }));
     const where = renderSql(state.where[0]);
     expect(where.sql).toContain('"prompt_handoffs"."consumed_at" is null');
-    expect(where.params.slice(0, 3)).toEqual(["user-1", UNBILLED_ORDER_SOURCE, `${UNBILLED_ORDER_PREFIX}%`]);
-    expect(new Date(where.params[3] as string).getTime()).toBe(at(24).getTime());
+    // Both caps reopen together.
+    expect(where.params.slice(0, 4))
+      .toEqual(["user-1", UNBILLED_ORDER_SOURCE, UNCOUNTED_ORDER_SOURCE, `${UNBILLED_ORDER_PREFIX}%`]);
+    expect(new Date(where.params[4] as string).getTime()).toBe(at(24).getTime());
   });
 
   it("writes through the admin action's transaction when given one (fynd 7 on #2237)", async () => {

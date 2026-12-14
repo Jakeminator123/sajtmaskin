@@ -500,6 +500,12 @@ export function useSendMessage(
           promptMeta.postBuildRepairFilesRevision = options.postBuildRepairFilesRevision;
           promptMeta.postBuildRepairExecution = options.postBuildRepairExecution;
         }
+        // The builder's automatic autofix asks the server to verify it as
+        // system-started; the server decides (`system-autofix.ts`).
+        if (options.systemAutofix && usedEngineBaseVersionOverride &&
+            options.promptSourceMeta?.sourceKind === "autofix") {
+          promptMeta.systemAutofix = true;
+        }
         if (options.heroCorrectionFilesRevision && usedEngineBaseVersionOverride) {
           promptMeta.heroCorrectionFilesRevision = options.heroCorrectionFilesRevision;
           if (options.heroCorrectionSource) promptMeta.heroCorrectionSource = options.heroCorrectionSource;

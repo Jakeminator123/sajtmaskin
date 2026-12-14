@@ -51,7 +51,7 @@ import {
   looksLikeIncompleteJson,
 } from "./shared-own-engine-helpers";
 import { EmptyGenerationError, PartialFileOutputError } from "./finalize-version";
-import { CustomerFormReplacementScopeError } from "./finalize-version/errors";
+import { CustomerFormReplacementScopeError, RegistryBlockUnverifiedError } from "./finalize-version/errors";
 
 describe("shared-own-engine-helpers", () => {
   beforeEach(() => {
@@ -216,5 +216,38 @@ describe("shared-own-engine-helpers", () => {
     });
     expect(result).toBeNull();
     expect(handleCustomerFormScopeError).toHaveBeenCalledWith(error);
+  });
+
+  // SM-214: the registry block's two finalize checks are typed like the form
+  // scope, so the stream can end them as the model's refused delivery.
+  it.each(["section", "result"] as const)("hands an unverified registry block (%s) to its handler", async (check) => {
+    const handleRegistryBlockUnverified = vi.fn().mockResolvedValue(undefined);
+    const error = new RegistryBlockUnverifiedError(check);
+    finalizeAndSaveVersion.mockRejectedValue(error);
+    const result = await finalizeOrHandleEmptyGeneration({
+      finalizeParams: {
+        accumulatedContent: "content", chatId: "chat_1", model: "gpt-5.4",
+        resolvedScaffold: null, urlMap: {}, startedAt: 0,
+      },
+      emptyGenerationReason: "done_empty_output",
+      handleEmptyGeneration: vi.fn(),
+      handlePartialFileOutput: vi.fn(),
+      handleRegistryBlockUnverified,
+    });
+    expect(result).toBeNull();
+    expect(handleRegistryBlockUnverified).toHaveBeenCalledWith(error);
+  });
+
+  it("rethrows an unverified registry block when the caller has no handler", async () => {
+    finalizeAndSaveVersion.mockRejectedValue(new RegistryBlockUnverifiedError("result"));
+    await expect(finalizeOrHandleEmptyGeneration({
+      finalizeParams: {
+        accumulatedContent: "content", chatId: "chat_1", model: "gpt-5.4",
+        resolvedScaffold: null, urlMap: {}, startedAt: 0,
+      },
+      emptyGenerationReason: "done_empty_output",
+      handleEmptyGeneration: vi.fn(),
+      handlePartialFileOutput: vi.fn(),
+    })).rejects.toBeInstanceOf(RegistryBlockUnverifiedError);
   });
 });

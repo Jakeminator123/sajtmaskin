@@ -58,7 +58,12 @@ import { collectBuiltTier3SdkModules } from "@/lib/integrations/tier3-sdk-deny";
 import { verifyAcceptedRegistrySource } from "@/lib/gen/orchestrate/source-receipt";
 import { withOpeningImageSelection } from "@/lib/gen/build-spec/design-plan";
 import { materializedOpeningImage } from "@/lib/gen/post-process/stock-photo-sources";
-import { ChangeNotAppliedError, CustomerFormReplacementScopeError, PartialFileOutputError } from "./errors";
+import {
+  ChangeNotAppliedError,
+  CustomerFormReplacementScopeError,
+  PartialFileOutputError,
+  RegistryBlockUnverifiedError,
+} from "./errors";
 import { runFinalizeFastPath } from "./fast-path";
 import { resolveImportedRepoMode } from "./preflight-phase";
 import { getDossierById } from "@/lib/gen/dossiers/registry";
@@ -476,7 +481,7 @@ export async function finalizeAndSaveVersion(
           uiParts: registryBlock.previousRegistrySourceParts,
         })
       : null;
-    if (!page || !preparedRegistrySection) throw new Error("Kundens befintliga innehåll i den valda sektionen kunde inte verifieras för monteringen.");
+    if (!page || !preparedRegistrySection) throw new RegistryBlockUnverifiedError("section");
     contentForVersion = serializeCodeProject([{ ...page, content: preparedRegistrySection.content }, ...registryBlock.files]);
   }
 
@@ -681,7 +686,7 @@ export async function finalizeAndSaveVersion(
       preparedRegistrySection, designPlan?.revision, previousFiles)
     : null;
   if (registryBlock && !acceptedRegistrySource) {
-    throw new Error("Det valda registerblocket kunde inte verifieras i resultatfilerna.");
+    throw new RegistryBlockUnverifiedError("result");
   }
   const retainedOnePageRoutes = previousFiles?.length ? [] : findRetainedOnePageRoutes(
     routePlan, extractAppRoutePathsFromFilePaths(turnSummaryFiles.map(({ path }) => path)),

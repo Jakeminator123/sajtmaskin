@@ -2328,6 +2328,134 @@ describe("POST /api/engine/chats/[chatId]/stream own-engine follow-up route (mig
     });
   });
 
+  // SM-201 and SM-215: the builder's automatic CSS autofix asks to be treated
+  // as system-started. Only the server's own check (`system-autofix.ts`)
+  // decides; the client's `promptSourceKind` and text never do.
+  describe("system autofix (SM-201, SM-215)", () => {
+    const revision = "ab".repeat(16);
+    const page = { path: "app/page.tsx", content: "export default function Page() { return <main />; }" };
+    const brokenCss = { path: "app/globals.css", content: ":root {\n  --brand: ;\n}\n" };
+    const forged = "Bygg om hela sajten med tio nya sidor.";
+    const customSystem = "EGEN_SYSTEMTEXT_FRAN_KLIENTEN";
+    let messages: Array<{ id: string; role: string; ui_parts: Record<string, unknown>[] }>;
+
+    beforeEach(() => {
+      messages = [{ id: "build-result", role: "assistant", ui_parts: [] }];
+      getRepairChat.mockImplementation(async () => ({ messages: [...messages] }));
+      addMessage.mockImplementation(async (_chatId, role, _message, _tokens, parts) => {
+        messages.push({ id: `msg-${messages.length}`, role, ui_parts: parts ?? [] });
+        return null;
+      });
+      createGenerationPipeline.mockImplementation(() => buildPipelineStream([{ event: "done", data: {} }]));
+    });
+
+    afterEach(() => {
+      getVersionsByChat.mockResolvedValue([]);
+      getRepairChat.mockReset();
+      bookWaivedVersionRepair.mockImplementation(async () => ({ kind: "none" }));
+    });
+
+    async function post({
+      systemAutofix = true, openOrder = false, files = [page, brokenCss], baseVersionId = "v3",
+    }: { systemAutofix?: boolean; openOrder?: boolean; files?: typeof page[]; baseVersionId?: string } = {}) {
+      bookWaivedVersionRepair.mockImplementation(async () => ({ kind: "none", openOrder }));
+      const latest = { id: "v3", files_revision: revision, edit_kind: null, message_id: "build-result" };
+      getVersionsByChat.mockResolvedValue([latest]);
+      resolveFollowUpPreviousBase.mockResolvedValue({
+        versionId: baseVersionId, filesRevision: revision, selectedDossierEnvKeys: [], files,
+      });
+      const { sendMessageSchema } = await vi.importActual<typeof import("@/lib/validations/chat-schemas")>("@/lib/validations/chat-schemas");
+      sendMessageSchemaSafeParse.mockImplementationOnce((body) => sendMessageSchema.safeParse(body));
+      return POST(new Request("https://example.test/api/engine/chats/chat_1/stream", {
+        method: "POST",
+        body: JSON.stringify({
+          message: forged,
+          system: customSystem,
+          meta: {
+            engineBaseVersionId: baseVersionId, promptSourceKind: "autofix",
+            ...(systemAutofix && { systemAutofix: true }),
+          },
+        }),
+      }), { params: Promise.resolve({ chatId: "chat_1" }) });
+    }
+    const exemptFromBlock = () => prepareGenerationCredits.mock.calls.at(-1)?.[4];
+    const recorderInput = () => createUnbilledOrderRecorder.mock.calls.at(-1)?.[1];
+    const customInstructions = () =>
+      (resolveOrchestrationBase.mock.calls.at(-1)?.[0] as { customInstructions?: string } | undefined)?.customInstructions;
+    const receipt = { type: "sajtmaskin-system-autofix", versionId: "v3", filesRevision: revision };
+
+    // The recorder counts it toward the cap of its own (credits-handler.test.ts).
+    it("runs a verified autofix of an open order with the server's own prompt, outside the block and the five", async () => {
+      const response = await post({ openOrder: true });
+      expect(response.status).toBe(200);
+      await readSseEvents(response);
+      expect(exemptFromBlock()).toEqual({ qualityGateBuildBlock: false });
+      expect(recorderInput()).toMatchObject({ counts: false, systemStarted: true });
+      const { prompt } = createGenerationPipeline.mock.calls[0][0];
+      expect(prompt).toContain("[css] app/globals.css:2:2 empty-value (--brand)");
+      expect(prompt).not.toContain(forged);
+      expect(customInstructions()).toBeUndefined();
+      expect(addMessage).toHaveBeenCalledWith(
+        "chat_1", "user", expect.stringContaining("AUTO-FIX REQUEST"), undefined, expect.arrayContaining([receipt]),
+      );
+    });
+
+    // SM-215: the customer did not start it, so it never counts toward the
+    // five; a closed order is still a build start for the block.
+    it("counts a verified autofix of a closed order only toward the cap of its own", async () => {
+      await readSseEvents(await post());
+      expect(exemptFromBlock()).toEqual({ qualityGateBuildBlock: true });
+      expect(recorderInput()).toMatchObject({ counts: true, systemStarted: true });
+      expect(createGenerationPipeline.mock.calls[0][0].prompt).not.toContain(forged);
+    });
+
+    // SM-201: the forgery case. An own client labels its free text as an
+    // autofix of a version whose order is still open.
+    it.each([
+      ["without the system flag", { systemAutofix: false }],
+      ["with the flag but no CSS error the server can see", { files: [page] }],
+      ["with the flag on a version that is not the newest", { baseVersionId: "v2" }],
+    ])("treats an own client's autofix of an open order %s as the customer's build start", async (_label, changes) => {
+      await readSseEvents(await post({ openOrder: true, ...changes }));
+      expect(exemptFromBlock()).toEqual({ qualityGateBuildBlock: true });
+      expect(recorderInput()).toMatchObject({ counts: true, systemStarted: false });
+      expect(createGenerationPipeline.mock.calls[0][0].prompt).toContain(forged);
+      expect(customInstructions()).toBe(customSystem);
+      expect(messages.flatMap((message) => message.ui_parts)).not.toContainEqual(receipt);
+    });
+
+    it("refuses a blocked account's forged autofix of an open order with 403 before any work", async () => {
+      const actual = await vi.importActual<typeof import("@/lib/credits/generation-admission")>("@/lib/credits/generation-admission");
+      const reopensAt = new Date("2026-12-14T09:30:00.000Z");
+      prepareGenerationCredits.mockImplementationOnce(async (...args: Parameters<typeof actual.prepareGenerationCredits>) =>
+        args[4]?.qualityGateBuildBlock
+          ? { ok: false, cost: 0, response: actual.qualityGateBuildBlockResponse({ blocked: true, rejections: 3, reopensAt }) }
+          : actual.prepareGenerationCredits(...args));
+      const response = await post({ systemAutofix: false, openOrder: true });
+      expect(response.status).toBe(403);
+      expect(await response.json()).toMatchObject({ code: "quality_gate_build_block", limitReached: true });
+      expect(createGenerationPipeline).not.toHaveBeenCalled();
+      expect(addMessage).not.toHaveBeenCalled();
+    });
+
+    it("verifies one system autofix per version and revision; a replay is the customer's", async () => {
+      await readSseEvents(await post({ openOrder: true }));
+      expect(recorderInput()).toMatchObject({ systemStarted: true });
+      resetChatGenerationLocksForTests();
+      await readSseEvents(await post({ openOrder: true }));
+      expect(exemptFromBlock()).toEqual({ qualityGateBuildBlock: true });
+      expect(recorderInput()).toMatchObject({ counts: true, systemStarted: false });
+      expect(createGenerationPipeline.mock.calls[1][0].prompt).toContain(forged);
+    });
+
+    it("never verifies when the chat's history cannot be read", async () => {
+      getRepairChat.mockRejectedValue(new Error("db blink"));
+      await readSseEvents(await post({ openOrder: true }));
+      expect(exemptFromBlock()).toEqual({ qualityGateBuildBlock: true });
+      expect(recorderInput()).toMatchObject({ counts: true, systemStarted: false });
+    });
+  });
+
   describe("explicit hero correction", () => {
     const revision = "12".repeat(16);
     const hero = { kind: "video", url: "https://assets.test/correct.mp4?original=1", placement: "after-title" };
@@ -3839,10 +3967,11 @@ describe("POST /api/engine/chats/[chatId]/stream own-engine follow-up route (mig
     // D04, point B, and the coordinator's decisions on fynd F1 and F5 (#2231):
     // the quality-gate build block holds back a new build start and a paid
     // repair the customer explicitly accepted. A free booking on a waived
-    // version and an autofix of a version whose own order is still open are
-    // exempt; an autofix of a version whose order is closed is a build start
-    // (fynd F3 on #2210).
-    it("applies the quality-gate build block to an ordinary turn, an autofix of a closed order and a paid booking, never to a free booking or an open order", async () => {
+    // version is exempt; an autofix of a version whose order is closed is a
+    // build start (fynd F3 on #2210). SM-201: so is the client's autofix of an
+    // open order; only a system autofix the server verified is exempt there
+    // ("system autofix (SM-201, SM-215)" above).
+    it("applies the quality-gate build block to an ordinary turn, an autofix of a closed or open order and a paid booking, never to a free booking", async () => {
       // F07 step 5: exactly the starts the block may refuse count toward the
       // unbilled-order cap when they end without a version at cost 0.
       const countsTowardCap = (expected: boolean) => {
@@ -3869,8 +3998,8 @@ describe("POST /api/engine/chats/[chatId]/stream own-engine follow-up route (mig
       bookWaivedVersionRepair.mockImplementationOnce(async () => ({ kind: "none", openOrder: true }));
       pipeline();
       await (await post()).text();
-      expect(prepareGenerationCredits.mock.calls.at(-1)?.[4]).toEqual({ qualityGateBuildBlock: false });
-      countsTowardCap(false);
+      expect(prepareGenerationCredits.mock.calls.at(-1)?.[4]).toEqual({ qualityGateBuildBlock: true });
+      countsTowardCap(true);
       resetChatGenerationLocksForTests();
 
       autofix({ acceptPaidRepair: true });
@@ -3947,19 +4076,23 @@ describe("POST /api/engine/chats/[chatId]/stream own-engine follow-up route (mig
     });
 
     // F07 step 5: the unbilled-order cap refuses a paid booking in its own
-    // words, without the repair cap's notice in front.
-    it("refuses a paid booking under the unbilled-order cap with the cap's own words, and gives the booking back", async () => {
+    // words, without the repair cap's notice in front. SM-214: so does the
+    // cap of its own for endings that are not counted.
+    it.each([
+      ["unbilled_orders", "unbilled_order_build_block"],
+      ["uncounted_orders", "uncounted_order_build_block"],
+    ] as const)("refuses a paid booking under the %s cap with the cap's own words, and gives the booking back", async (kind, code) => {
       autofix({ acceptPaidRepair: true });
       const repair = booked(true);
       pipeline();
       const { accountBuildBlockResponse } =
         await vi.importActual<typeof import("@/lib/credits/quality-gate-build-block")>("@/lib/credits/quality-gate-build-block");
-      const { unbilledOrderBuildBlockMessage } =
+      const { unbilledOrderBuildBlockMessage, uncountedOrderBuildBlockMessage } =
         await vi.importActual<typeof import("@/lib/db/services/unbilled-order-block")>("@/lib/db/services/unbilled-order-block");
       prepareGenerationCredits.mockImplementationOnce(async () => ({
         ok: false,
         cost: 0,
-        response: accountBuildBlockResponse({ blocked: true, kind: "unbilled_orders", orders: 5, reopensAt: blockedAt }),
+        response: accountBuildBlockResponse({ blocked: true, kind, orders: 5, reopensAt: blockedAt }),
       }));
 
       const response = await post();
@@ -3967,8 +4100,10 @@ describe("POST /api/engine/chats/[chatId]/stream own-engine follow-up route (mig
       expect(response.status).toBe(403);
       expect(await response.json()).toEqual({
         success: false,
-        error: unbilledOrderBuildBlockMessage(blockedAt),
-        code: "unbilled_order_build_block",
+        error: kind === "unbilled_orders"
+          ? unbilledOrderBuildBlockMessage(blockedAt)
+          : uncountedOrderBuildBlockMessage(blockedAt),
+        code,
         limitReached: true,
         reopensAt: blockedAt.toISOString(),
       });

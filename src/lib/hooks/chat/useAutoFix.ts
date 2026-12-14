@@ -730,6 +730,9 @@ export function useAutoFix(
                   }),
                   ...(typeof payload.meta?.agentActionId === "string" && { agentActionId: payload.meta.agentActionId }),
                   ...(typeof payload.meta?.agentCustomerTurnId === "string" && { agentCustomerTurnId: payload.meta.agentCustomerTurnId }),
+                  // Only the builder's own automatic fix asks to be verified as
+                  // system-started (SM-201, SM-215); a click never does.
+                  ...(!isManual && !payload.postBuildRepair && !payload.buildOrder && { systemAutofix: true }),
                   promptSourceMeta: {
                     sourceKind: "autofix",
                     isTechnical: true,

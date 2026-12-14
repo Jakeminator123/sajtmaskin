@@ -307,6 +307,27 @@ describe("createOwnEngineGenerationStream (golden SSE)", () => {
       expect(establishGenerationBillingMock).not.toHaveBeenCalled();
       expect(settleGenerationBillingMock).not.toHaveBeenCalled();
     });
+
+    // SM-214: the reverted follow-up is not the customer's failure (fynd 3 on
+    // #2237), so it stays out of the five, but its model cost cannot repeat
+    // freely: it counts toward the cap of its own, after the order completed.
+    it("counts toward the cap of its own, never toward the five", async () => {
+      finalizeAndSaveVersionMock.mockRejectedValueOnce(reverted());
+      const onCompleted = vi.fn(async () => {});
+      const unbilled = vi.fn(async (_reason: string, _kind: "counted" | "uncounted") => {});
+      await collectSseEvents(createOwnEngineGenerationStream(params({ onCompleted, onUnbilledWithoutVersion: unbilled })));
+      expect(unbilled).toHaveBeenCalledExactlyOnceWith("change_not_applied", "uncounted");
+      expect(onCompleted.mock.invocationCallOrder[0]!).toBeLessThan(unbilled.mock.invocationCallOrder[0]!);
+    });
+
+    it("does not count a reverted follow-up after the customer's stop", async () => {
+      finalizeAndSaveVersionMock.mockRejectedValueOnce(reverted());
+      const unbilled = vi.fn(async (_reason: string, _kind: "counted" | "uncounted") => {});
+      await collectSseEvents(createOwnEngineGenerationStream(params({
+        abortSignal: AbortSignal.abort(), onUnbilledWithoutVersion: unbilled,
+      })));
+      expect(unbilled).not.toHaveBeenCalled();
+    });
   });
 
   it("emits chatId, meta, forwarded content, then done with version after pipeline done", async () => {
@@ -1793,7 +1814,7 @@ describe("createOwnEngineGenerationStream (golden SSE)", () => {
     };
     const doneOf = (events: Array<{ event: string; data: unknown }>) =>
       events.find((event) => event.event === "done")?.data as Record<string, unknown> | undefined;
-    const unbilledSpy = () => vi.fn(async (_reason: string) => {});
+    const unbilledSpy = () => vi.fn(async (_reason: string, _kind: "counted" | "uncounted") => {});
     const emptyGeneration = async (chatId: string) => {
       const { EmptyGenerationError } = await import("@/lib/gen/stream/finalize-version");
       finalizeAndSaveVersionMock.mockRejectedValue(new EmptyGenerationError(chatId, null));
@@ -1835,6 +1856,18 @@ describe("createOwnEngineGenerationStream (golden SSE)", () => {
           silentModel: true,
         }) + formatSSEEvent("done", { promptTokens: 2, completionTokens: 0 }));
       }],
+      // SM-214: finalize refused the model's answer after a full call, like the
+      // form scope (c): typed, so it counts instead of ending as a thrown error.
+      ["g: a registry block section finalize could not verify", "registry_block_unverified", async (chatId: string) => {
+        const { RegistryBlockUnverifiedError } = await import("@/lib/gen/stream/finalize-version/errors");
+        finalizeAndSaveVersionMock.mockRejectedValue(new RegistryBlockUnverifiedError("section"));
+        return withPipeline(chatId, formatSSEEvent("content", { text: "code" }) + formatSSEEvent("done", {}));
+      }],
+      ["h: a registry block result finalize could not verify", "registry_block_unverified", async (chatId: string) => {
+        const { RegistryBlockUnverifiedError } = await import("@/lib/gen/stream/finalize-version/errors");
+        finalizeAndSaveVersionMock.mockRejectedValue(new RegistryBlockUnverifiedError("result"));
+        return withPipeline(chatId, formatSSEEvent("content", { text: "code" }) + formatSSEEvent("done", {}));
+      }],
     ])("%s costs 0 and takes no free version", async (_label, reason, setup) => {
       const chatId = `chat_f07_${reason}`;
       const { commit, once } = chargeSpy();
@@ -1856,13 +1889,32 @@ describe("createOwnEngineGenerationStream (golden SSE)", () => {
       // F07 step 5: the order ended for good at cost 0, so the account's cap
       // hears it exactly once, with the ending's reason.
       expect(unbilled).toHaveBeenCalledOnce();
-      expect(unbilled).toHaveBeenCalledWith(doneOf(events)?.reason);
+      expect(unbilled).toHaveBeenCalledWith(doneOf(events)?.reason, "counted");
     });
+
+    it.each(["section", "result"] as const)(
+      "tells the customer why a registry block (%s) gave no version (SM-214)",
+      async (check) => {
+        const { RegistryBlockUnverifiedError } = await import("@/lib/gen/stream/finalize-version/errors");
+        const error = new RegistryBlockUnverifiedError(check);
+        finalizeAndSaveVersionMock.mockRejectedValue(error);
+        const events = await collectSseEvents(createOwnEngineGenerationStream({
+          ...withPipeline(`chat_sm214_${check}`, formatSSEEvent("content", { text: "code" }) + formatSSEEvent("done", {})),
+          commitCredits: chargeSpy().once,
+        }));
+        expect(events.find((event) => event.event === "error")?.data).toEqual({ message: error.message });
+        expect(doneOf(events)).toMatchObject({ reason: "registry_block_unverified", buildRequestOutcome: "failed" });
+        expect(error.message).toBe(check === "section"
+          ? "Kundens befintliga innehåll i den valda sektionen kunde inte verifieras för monteringen."
+          : "Det valda registerblocket kunde inte verifieras i resultatfilerna.");
+      },
+    );
 
     // The coordinator's decision on fynd 2 in the review of #2237 (not the
     // owner's words): an ending after a thrown error, or after a pipeline error
     // that is not the model's own outcome, still costs 0 but is not counted
-    // toward the account's cap. Such an error is more often ours.
+    // toward the account's cap. Such an error is more often ours. SM-214: it
+    // counts toward the cap of its own instead, so it cannot repeat freely.
     it.each([
       ["finalize throwing in the fallback flush (prob 03)", "stream_ended_without_version", (chatId: string) => {
         finalizeAndSaveVersionMock.mockRejectedValue(new Error("persist exploded"));
@@ -1885,7 +1937,7 @@ describe("createOwnEngineGenerationStream (golden SSE)", () => {
           },
         }),
       })],
-    ])("%s costs 0 but is not counted toward the account's cap", async (_label, reason, setup) => {
+    ])("%s costs 0 and counts only toward the cap of its own", async (_label, reason, setup) => {
       const chatId = `chat_f07_error_${reason}`;
       const { commit, once } = chargeSpy();
       const unbilled = unbilledSpy();
@@ -1901,7 +1953,7 @@ describe("createOwnEngineGenerationStream (golden SSE)", () => {
       // Not classified as ours: the campaign guard counts the turn as before.
       expect(logGenerationMock.mock.calls.filter((call) => String(call[5] ?? "").startsWith(OUR_FAULT_LOG_PREFIX)))
         .toHaveLength(0);
-      expect(unbilled).not.toHaveBeenCalled();
+      expect(unbilled).toHaveBeenCalledExactlyOnceWith(reason, "uncounted");
     });
 
     it("charges the customer's own stop (Avbryt) as before, once", async () => {

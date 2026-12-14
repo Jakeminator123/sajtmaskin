@@ -1367,6 +1367,28 @@ describe("useSendMessage outcome contract", () => {
     else expect(capturedBody?.meta).not.toHaveProperty("acceptPaidRepair");
   });
 
+  // SM-201, SM-215: the builder's automatic autofix asks the server to verify
+  // it; only an autofix pinned to its version carries the ask.
+  it.each([
+    ["an autofix pinned to its version", "autofix", "ver_css", true],
+    ["an inline send", "inline", "ver_css", false],
+    ["an autofix without a pinned version", "autofix", undefined, false],
+  ] as const)("sends meta.systemAutofix only for %s", async (_label, sourceKind, override, expected) => {
+    fetchMock.mockImplementation(async (_url: string, init?: RequestInit) => {
+      capturedBody = JSON.parse(String(init?.body));
+      return new Response(null, { status: 200 });
+    });
+    handleSseStream.mockResolvedValue(undefined);
+    const { result } = createHarness({ activeVersionId: "ver_css", latestKnownVersionId: "ver_css" });
+    await send(result, "AUTO-FIX REQUEST — TARGETED REPAIR", {
+      promptSourceMeta: { sourceKind, isTechnical: true, preservePayload: true },
+      systemAutofix: true,
+      ...(override && { engineBaseVersionIdOverride: override }),
+    });
+    if (expected) expect(capturedBody?.meta).toMatchObject({ systemAutofix: true });
+    else expect(capturedBody?.meta).not.toHaveProperty("systemAutofix");
+  });
+
   // Fynd 1: Alina's start is decided by the server; the client never resends or rebuilds it.
   describe("Alina's start (options.quickStartId)", () => {
     const START_ID = "6f1c2a8e-3b4d-4e5f-8a9b-0c1d2e3f4a5b";
