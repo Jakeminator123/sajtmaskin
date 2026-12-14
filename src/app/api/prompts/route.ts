@@ -7,7 +7,8 @@ import { ensureSessionIdFromRequest } from "@/lib/auth/session";
 import { recordPageView } from "@/lib/db/services/analytics";
 import { createPromptHandoff, getProjectByIdForOwner } from "@/lib/db/services/projects";
 import { bindVerifiedKostnadsfriCampaign } from "@/lib/db/services/kostnadsfri-campaign";
-import { cachePromptHandoff, deleteCache } from "@/lib/data/redis";
+import { cachePromptHandoff } from "@/lib/data/redis";
+import { invalidateProjectListCache } from "@/lib/projects/project-list-cache";
 import { MAX_PROMPT_HANDOFF_CHARS } from "@/lib/builder/prompt-limits";
 import { auditHandoffPayloadSchema } from "@/lib/builder/audit-handoff";
 import { GUIDED_BUILD_SOURCE, guidedBuildChoicesSchema } from "@/lib/builder/guided-build-choices";
@@ -179,11 +180,7 @@ export async function POST(request: NextRequest) {
                 payload: payload!,
               });
           // Cache is an acceleration, never part of the transaction's success ACK.
-          await Promise.all([
-            deleteCache("projects:list"),
-            deleteCache(`projects:list:user:${user.id}`),
-            deleteCache(`projects:list:user:${user.id}:session:${sessionId}`),
-          ]).catch((error) => {
+          await invalidateProjectListCache(user.id, sessionId).catch((error) => {
             console.warn("[API/prompts] Project-list cache invalidation failed", error);
           });
           return attachSessionCookie(NextResponse.json({ success: true, ...handoff }));

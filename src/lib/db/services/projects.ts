@@ -1,4 +1,4 @@
-import { and, desc, eq, isNull, or, sql } from "drizzle-orm";
+import { and, desc, eq, inArray, isNull, or, sql } from "drizzle-orm";
 import { nanoid } from "nanoid";
 import { createHash } from "node:crypto";
 import { db } from "@/lib/db/client";
@@ -19,6 +19,12 @@ import {
   normalizeDomainHostname,
   slugCandidate,
 } from "@/lib/live-site-url";
+import { invalidateProjectCaches } from "@/lib/projects/project-cache";
+import { invalidateProjectListCache } from "@/lib/projects/project-list-cache";
+
+function cacheOwner(row: { user_id: string | null; session_id: string | null }) {
+  return { userId: row.user_id, sessionId: row.session_id };
+}
 
 type ProjectOwnerScope = {
   userId?: string | null;
@@ -252,6 +258,7 @@ export async function claimUnclaimedSessionProjects(
       .returning({ id: appProjects.id }),
   );
 
+  if (rows.length > 0) await invalidateProjectListCache(owner, session);
   return rows.map((row) => row.id);
 }
 
@@ -290,6 +297,8 @@ export async function getProjectByIdForOwner(
     const claimedProject = claimedRows[0] ?? null;
     if (claimedProject) {
       console.info("[DB] Claimed session project", id, "for user", userId);
+      // Projektet flyttar från gästens lista till användarens.
+      await invalidateProjectListCache(userId, claimedProject.session_id);
       return claimedProject;
     }
 
@@ -330,7 +339,9 @@ export async function updateProject(
     .set({ ...allowed, updated_at: new Date() })
     .where(whereClause)
     .returning();
-  return rows[0] ?? null;
+  const updated = rows[0] ?? null;
+  if (updated) await invalidateProjectCaches(id, cacheOwner(updated));
+  return updated;
 }
 
 /**
@@ -355,7 +366,9 @@ export async function renameProjectIfNameIs(
     .set({ name: nextName, updated_at: new Date() })
     .where(and(eq(appProjects.id, id), ownerCondition, eq(appProjects.name, expectedName)))
     .returning();
-  return rows[0] ?? null;
+  const renamed = rows[0] ?? null;
+  if (renamed) await invalidateProjectCaches(id, cacheOwner(renamed));
+  return renamed;
 }
 
 /**
@@ -390,8 +403,9 @@ export async function setProjectThumbnail(
     .update(appProjects)
     .set({ thumbnail_path: thumbnailPath, updated_at: new Date() })
     .where(and(eq(appProjects.id, id), ownerCondition))
-    .returning({ id: appProjects.id });
+    .returning({ user_id: appProjects.user_id, session_id: appProjects.session_id });
   if (updated.length === 0) return null;
+  await invalidateProjectCaches(id, cacheOwner(updated[0]));
   return { previousThumbnailPath: existing[0].thumbnail_path ?? null };
 }
 
@@ -714,6 +728,7 @@ export async function deleteProject(id: string, scope?: ProjectOwnerScope): Prom
     await tx.delete(companyProfiles).where(eq(companyProfiles.project_id, id));
     await tx.delete(appProjects).where(eq(appProjects.id, id));
   });
+  await invalidateProjectCaches(id, cacheOwner(existing));
 
   return true;
 }
@@ -726,6 +741,23 @@ export async function getProjectData(projectId: string): Promise<ProjectData | n
     .where(eq(projectData.project_id, projectId))
     .limit(1);
   return (rows[0] as ProjectData) ?? null;
+}
+
+/**
+ * Förhandsadressen per projekt för projektkorten (F-15). En smal fråga för
+ * hela listan: `getProjectData` per projekt hämtade kod, filer och
+ * meddelanden för varje kort bara för att läsa en adress.
+ */
+export async function getProjectDemoUrls(projectIds: string[]): Promise<Map<string, string | null>> {
+  assertDbConfigured();
+  const demoUrls = new Map<string, string | null>();
+  if (projectIds.length === 0) return demoUrls;
+  const rows = await db
+    .select({ project_id: projectData.project_id, demo_url: projectData.demo_url })
+    .from(projectData)
+    .where(inArray(projectData.project_id, projectIds));
+  for (const row of rows) demoUrls.set(row.project_id, row.demo_url ?? null);
+  return demoUrls;
 }
 
 export async function saveProjectData(data: {
@@ -797,34 +829,62 @@ export async function saveProjectData(data: {
     updateValues.meta = sql`COALESCE(${projectData.meta}, ${JSON.stringify(data.meta ?? null)}::jsonb)`;
   }
 
-  await db.insert(projectData).values(insertValues).onConflictDoUpdate({
-    target: projectData.project_id,
-    set: updateValues,
+  const fileRows =
+    "files" in data && Array.isArray(data.files)
+      ? (data.files
+          .map((file) => {
+            if (!file || typeof file !== "object") return null;
+            const name = (file as { name?: string }).name;
+            const content = (file as { content?: string }).content;
+            if (!name) return null;
+            return {
+              project_id: data.project_id,
+              path: name,
+              size_bytes: typeof content === "string" ? content.length : null,
+              created_at: now,
+            };
+          })
+          .filter(Boolean) as Array<{
+          project_id: string;
+          path: string;
+          size_bytes: number | null;
+          created_at: Date;
+        }>)
+      : null;
+
+  // F-24: datan och fillistan skrivs i samma transaktion. Annars kunde en
+  // läsare se projektet utan filer mellan DELETE och INSERT, och ett fel efter
+  // DELETE lämnade fillistan tom medan `project_data` redan bar de nya filerna.
+  // UPSERT:en låser `project_data`-raden först, så två samtidiga sparningar
+  // av samma projekt turas om i stället för att blanda sina fillistor.
+  const owner = await db.transaction(async (tx) => {
+    await tx.insert(projectData).values(insertValues).onConflictDoUpdate({
+      target: projectData.project_id,
+      set: updateValues,
+    });
+
+    if (fileRows) {
+      await tx.delete(projectFiles).where(eq(projectFiles.project_id, data.project_id));
+      if (fileRows.length > 0) {
+        await tx.insert(projectFiles).values(fileRows);
+      }
+    }
+
+    const [row] = await tx
+      .select({ user_id: appProjects.user_id, session_id: appProjects.session_id })
+      .from(appProjects)
+      .where(eq(appProjects.id, data.project_id))
+      .limit(1);
+    return row ?? null;
   });
 
-  if ("files" in data && Array.isArray(data.files)) {
-    await db.delete(projectFiles).where(eq(projectFiles.project_id, data.project_id));
-    const rows = data.files
-      .map((file) => {
-        if (!file || typeof file !== "object") return null;
-        const name = (file as { name?: string }).name;
-        const content = (file as { content?: string }).content;
-        if (!name) return null;
-        return {
-          project_id: data.project_id,
-          path: name,
-          size_bytes: typeof content === "string" ? content.length : null,
-          created_at: now,
-        };
-      })
-      .filter(Boolean) as Array<{
-      project_id: string;
-      path: string;
-      size_bytes: number | null;
-      created_at: Date;
-    }>;
-    if (rows.length > 0) {
-      await db.insert(projectFiles).values(rows);
-    }
-  }
+  // Nollningen bor här och inte i rutterna: inställningar, miljövariabler,
+  // chattstart, export och publicering skriver också hit, och byggaren läste
+  // annars deras gamla data i upp till 120 s. Den sker efter commit: en läsning
+  // som tog sin version före bytet skriver under den gamla versionen, som nästa
+  // läsare inte godtar.
+  await invalidateProjectCaches(
+    data.project_id,
+    owner ? cacheOwner(owner) : { userId: null, sessionId: null },
+  );
 }

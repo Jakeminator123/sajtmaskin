@@ -44,7 +44,7 @@ describe("/api/audits", () => {
     vi.clearAllMocks();
     vi.spyOn(console, "info").mockImplementation(() => undefined);
     getCurrentUser.mockResolvedValue({ id: "user_1" });
-    getCachedUserAuditList.mockResolvedValue(null);
+    getCachedUserAuditList.mockResolvedValue({ hit: false, stamp: "stamp-before-read" });
   });
 
   it("requires authentication for list and save operations", async () => {
@@ -63,7 +63,7 @@ describe("/api/audits", () => {
 
   it("returns the cached list without querying the database", async () => {
     const cached = [{ id: 1, domain: "example.com" }];
-    getCachedUserAuditList.mockResolvedValue(cached);
+    getCachedUserAuditList.mockResolvedValue({ hit: true, value: cached, stamp: "stamp" });
 
     const response = await GET(request("GET"));
 
@@ -113,7 +113,8 @@ describe("/api/audits", () => {
         },
       ],
     });
-    expect(cacheUserAuditList).toHaveBeenCalledWith("user_1", body.audits);
+    // Skrivs under versionen från läsningen före databasen, aldrig en senare.
+    expect(cacheUserAuditList).toHaveBeenCalledWith("user_1", "stamp-before-read", body.audits);
   });
 
   it("rejects incomplete save payloads before checking the limit", async () => {
