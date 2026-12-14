@@ -328,7 +328,7 @@ till requestens claim-nyckel.
 är en rad per accepterad bygg- eller reparationsorder som slutat utan version
 och kostat 0 enligt F07, för kontots tak på fem. `source =
 'f07-repeated-order'` är samma rad för ett slut som kunden själv kan upprepa,
-för taket på tio (`SM-214`), och `source = 'f07-unbilled-journal'` för ett
+för taket på tio (`SM-214`); ett `our_fault`-stopp på vårt installverktyg, som kundens kod kan framkalla, skriver också en sådan rad med `reason = 'install_tooling'`, en gång per skrivet stopp och med `install-tooling:<version>:<uuid>` i stället för claimKey, och kostar fortfarande 0 (F2 på #2254, `QualityGateStopCause`), och `source = 'f07-unbilled-journal'` för ett
 slut efter vårt kastade fel och för varje slut i en systemstartad autofix som
 servern verifierat, som bara journalförs och som inget tak läser.
 Raden kräver ingen migrering: `id` är `f07-unbilled:` plus sha256 av
@@ -400,7 +400,11 @@ serverns post om att kunden sparat en egen ändring av versionens kod genom
 `/files`. Den skrivs i sparningens transaktion efter versionsraden
 (`updateVersionFiles` med `customerEdit`), en gång per version (`ON CONFLICT
 (id) DO NOTHING`), när sparningen ändrar `files_json` (och därmed
-`files_revision`). En ny version vars bas (`sourceVersionId` eller
+`files_revision`). En version med kundens egen kod får posten i samma
+transaktion som versionsraden (`insertDraftVersionRow`): kundens ZIP- eller
+GitHub-import (`createDraftVersion` med `customerFiles`) och kundens snabbändring
+(`customerFiles` från snabbändringsrutten); mallens och kampanjens import och
+site-effects-ruttens effektbrytare får ingen (F5 på #2254). En ny version vars bas (`sourceVersionId` eller
 `parentVersionId`) har posten får en egen i samma transaktion som
 versionsraden (`carryCustomerFilesEdit` i `insertDraftVersionRow`), så posten
 följer kedjan i varje led. Id:t avgör, aldrig kategorin: en diagnostik genom

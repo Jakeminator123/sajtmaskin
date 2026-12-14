@@ -598,6 +598,19 @@ describe("ONE generation/cron postchecks core", () => {
     expect(billing.settleExistingGenerationBillingIfPresent).toHaveBeenCalledExactlyOnceWith({
       chatId: "c", versionId: "v", userId: "u", qualityGateVerdict: "our_fault", repairRequest: CHAIN_REQUEST });
   });
+  // SM-224 and F2 on #2254: an install on our tooling is our fault, named so
+  // the stop counts in the cap of ten.
+  it("an install that failed on our tooling is our fault, named as such for the cap of ten", async () => {
+    policy.postChecks.willRunQualityGate = true;
+    const check = { check: "install", passed: false, exitCode: 1, repairable: true, durationMs: 1,
+      output: "npm install --no-audit --include=dev failed with exit code 1 (timeout)" };
+    vi.mocked(gate.runQualityGateOnExportable).mockResolvedValue({ results: [check], verifyLaneDurationMs: 1,
+      firstFailureCheck: "install", jobStartedAt: null, jobFinishedAt: null });
+    await runVersionPostchecks(input);
+    expect(billing.settleExistingGenerationBillingIfPresent).toHaveBeenCalledExactlyOnceWith({
+      chatId: "c", versionId: "v", userId: "u", qualityGateVerdict: "our_fault", qualityGateStopCause: "install_tooling",
+      repairRequest: CHAIN_REQUEST });
+  });
   it("a crash of our code after the gate's lane started is our fault, settled before the lease goes", async () => {
     policy.postChecks.willRunQualityGate = true;
     vi.mocked(gate.runQualityGateOnExportable).mockRejectedValue(new Error("lane parser blew up"));

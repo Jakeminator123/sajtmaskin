@@ -72,6 +72,12 @@ export async function runQuickEdit(params: {
   summary?: string;
   /** See `QuickEditApplyOptions.guardSyntax`. Defaults to on. */
   guardSyntax?: boolean;
+  /**
+   * G6, F5 on #2254: the customer's own edit (the quick-edit route), so the
+   * new version gets its own record of a customer save. The site-effects
+   * toggle is our change and leaves it out.
+   */
+  customerFiles?: boolean;
 }): Promise<RunQuickEditResult> {
   const { baseVersion } = params;
 
@@ -156,6 +162,7 @@ export async function runQuickEdit(params: {
       filesJson,
       {
         editKind: "quick_edit",
+        ...(params.customerFiles === true && { customerFiles: true }),
         parentVersionId,
         sourceVersionId: baseVersion.id,
         sourceFilesRevision: params.baseFilesRevision,
