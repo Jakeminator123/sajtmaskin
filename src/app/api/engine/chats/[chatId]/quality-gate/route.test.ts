@@ -2269,6 +2269,54 @@ describe("POST quality-gate", () => {
       expect(settleGenerationBillingAfterVerification.mock.calls[0]![0]).not.toHaveProperty("qualityGateVerdict");
     });
 
+    // SM-195 (the owner's decision 2026-12-14): a direct gate on a version
+    // with a saved repair awaiting acceptance would run on the files the
+    // repair replaces and could stop the order with a verdict. It answers
+    // 409 instead: no lane, no verdict, the version as it was.
+    const gateNeverRan = () => {
+      for (const untouched of [markVersionVerifying, runQualityGateChecks, failVersionVerification, promoteVersion,
+        resetVersionVerificationToPending, markVersionSupersededByRepair, checkTier3ReadinessForVersion,
+        settleGenerationBillingAfterVerification]) {
+        expect(untouched).not.toHaveBeenCalled();
+      }
+    };
+
+    it.each(["designPreview", "integrationsBuild"] as const)(
+      "SM-195: a %s gate on a repair_available version: 409 before the lease, no verdict",
+      async (gate) => {
+        getEngineVersionForChatByIdForRequest.mockResolvedValue({
+          chat: { id: "chat-1", project_id: null, orchestration_snapshot: null },
+          version: { id: "ver-1", lifecycle_stage: gate === "integrationsBuild" ? "integrations" : "design",
+            verification_state: "repair_available" },
+        });
+        isQualityGateConfigured.mockReset().mockReturnValue(true);
+
+        const res = await POST(new Request("http://localhost/api/engine/chats/chat-1/quality-gate", {
+          method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ versionId: "ver-1", gate }),
+        }), { params: Promise.resolve({ chatId: "chat-1" }) });
+
+        expect(res.status).toBe(409);
+        expect(await res.json()).toMatchObject({ code: "repair_awaiting_acceptance", retryable: false });
+        expect(acquireVersionLease).not.toHaveBeenCalled();
+        expect(getVersionFilesSnapshot).not.toHaveBeenCalled();
+        gateNeverRan();
+      },
+    );
+
+    it("SM-195: a repair saved between the read and the lease: 409 under the lease, which is released", async () => {
+      getVersionFilesSnapshot.mockResolvedValue({ files: [{ path: "app/page.tsx", content: "x", language: "tsx" }],
+        filesJson: "[]", filesRevision: "rev-current", lifecycleStage: "design", parentVersionId: null, editKind: null,
+        verificationState: "repair_available", releaseState: "draft", verificationSummary: null });
+      isQualityGateConfigured.mockReset().mockReturnValue(true);
+
+      const res = await send();
+
+      expect(res.status).toBe(409);
+      expect(await res.json()).toMatchObject({ code: "repair_awaiting_acceptance" });
+      expect(releaseVersionLease).toHaveBeenCalledWith("ver-1", "run-1");
+      gateNeverRan();
+    });
+
     it("still answers the verdict when the settlement fails", async () => {
       isQualityGateConfigured.mockReset().mockReturnValue(true);
       runQualityGateChecks.mockResolvedValue({

@@ -84,11 +84,13 @@ export const POLICY_FLOORS = Object.freeze({
   // utan pris i avstämningen och larmet) och SM-221 (Postgres-fall för
   // ruttens öppna reparation) i betaljournalen, sedan SM-216–SM-219, SM-225
   // och SM-230 i blockerarnas restomgång, sedan SM-202, SM-204 och SM-226
-  // (betalreparationen; SM-195 rättades där bara delvis och står öppen),
+  // (betalreparationen; SM-195 rättades där bara delvis),
   // sedan SM-232 (snabbändringens källkvitto), sedan SM-212 (inte
   // tillämplig), SM-223 (skyddet mot omtag på vår bekostnad) och SM-231
-  // (kundens avbrutna reparation debiteras) i PR E.
-  retiredBugIdsSha256: "634ee7fff9e2db2073c99bf6af9ee86afec88834157f18995ad914866c368285",
+  // (kundens avbrutna reparation debiteras) i PR E, sedan SM-194 (godtagen
+  // som den är) och SM-195 (409 för ett tomt reparationsanrop) på
+  // ägarbeslutet samma dag.
+  retiredBugIdsSha256: "b36cf65ce7b39a15499fb652c04cc995f21e60f534a0d33e80025a3062d82cad",
   // Canonical required PR-head checks and the workflow that may publish them.
   // GitHubs live ruleset is mergeägare; denna karta hindrar namnspoofing.
   requiredCheckOwners: REQUIRED_CHECK_OWNERS,

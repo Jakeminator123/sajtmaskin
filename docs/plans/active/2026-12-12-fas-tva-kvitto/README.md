@@ -34,7 +34,7 @@ Besluten står i [beslutsregistret](../../../decisions/README.md), felen i
 | 4 | Aktuellt skisskvitto | #2263 `ead128a16`, #2279 `e63d72141`, #2289 `a3d39e06e`, #2292 `54a92972e` | **Visat i omtaget av pilot 2, med anmärkningar.** Efter den renderade kontrollen, och först efter en omladdning (pilot 2 F7, kvar i omtaget), sa kortet «4 av 4 delar syns på sidan». Skissens «Tidigare arbeten» (`p2`) var tom («Arbetsprover är ännu inte publicerade.») och fick ändå «Finns på sidan» (G2). #2292 lägger galleriet i den delen, men det är inte visat i ett bygge. Testat men inte visat i ett bygge: ett tomt galleri redovisas sedan #2289 som «Finns på sidan men saknar innehåll», och ändrade filer ger «Behöver kontrolleras igen» |
 | 5 | Effektbrytaren | #2275 `2c3aef676`, #2287 `0519352f0` | **Klart.** Brytarprovet 13:30 (körlogg): av och på utan modellanrop, 0 credits, läget står kvar efter omladdning. #2287 gör att brytarens nya version ärver källversionens reparationstak (`SM-232`) |
 | 6 | Skydd mot kapade beställningar (del I) | #2286 `2f4cf59b6` | **Klart i koden.** En för stor agentorder avvisas med 422 före bokning och debitering, ingen kapning. Granskad MERGE. Inte provat i ett bygge |
-| 7 | Betalnings- och kostnadsskydd | #2273 `fd7452135`, #2274 `31afac822`, #2277 `11fa8855f`, #2280 `fcba2dc0c`, #2287 `0519352f0`, #2290 `e906c2124` | **Klart i koden.** #2290 (PR E) bygger det interna omtagsskyddet enligt ägarbeslutet 11:40: högst 3 körningar på vår bekostnad per version och 10 per konto och rullande dygn (409 `our_cost_retry_limit`), våra install- och verktygsfel räknas inte i kundens tak tio, och en byggstart nekas först när kontot haft 10 stopp på vår bekostnad i install- eller kontrollsteget på ett dygn (vakthundens fällningar av chattens senaste väntande version inräknade). Betalda byggen i piloterna debiterades rätt (avsnitt 5). Inget felfall är provat live. `SM-194` och `SM-195` står kvar med ett förslag till ägaren, och granskningens sista rest är buggraden `SM-233` (avsnitt 4) |
+| 7 | Betalnings- och kostnadsskydd | #2273 `fd7452135`, #2274 `31afac822`, #2277 `11fa8855f`, #2280 `fcba2dc0c`, #2287 `0519352f0`, #2290 `e906c2124` | **Klart i koden.** #2290 (PR E) bygger det interna omtagsskyddet enligt ägarbeslutet 11:40: högst 3 körningar på vår bekostnad per version och 10 per konto och rullande dygn (409 `our_cost_retry_limit`), våra install- och verktygsfel räknas inte i kundens tak tio, och en byggstart nekas först när kontot haft 10 stopp på vår bekostnad i install- eller kontrollsteget på ett dygn (vakthundens fällningar av chattens senaste väntande version inräknade). Betalda byggen i piloterna debiterades rätt (avsnitt 5). Inget felfall är provat live. `SM-194` och `SM-195` avgjordes av ägaren 2026-12-14 (`SM-195` rättad, `SM-194` godtagen, avsnitt 4), och granskningens sista rest är buggraden `SM-233` (avsnitt 4) |
 
 ## 3. PR:ar 2026-12-14
 
@@ -99,7 +99,7 @@ annat står. Påverkan 1–5.
 | `SM-196`, `SM-208`, `SM-211`, `SM-221` | 1–2 | Rättade, #2274 | – |
 | `SM-212` | 1 | Inte tillämplig, raden stängd i #2290 | Granskningen av #2274 visade vägen onåbar |
 | `SM-226`, `SM-202`, `SM-204`, effektlistan (`changeNotApplied`) | 2 | Rättade, #2280 | Rester F3, F4 (1) |
-| `SM-195` | 1 | Öppen, delvis rättad i #2280; förslag till ägaren ihop med `SM-194` | Två tomma anrop på en `repair_available`-version ger fortfarande `rejected`, och `/quality-gate` prövar inte versionens läge. Kräver egen API-klient. **Förslag (inte byggt):** ett tomt `/repair` eller ett direkt `/quality-gate` på en `repair_available`-version svarar 409 utan utslag. Ändrar debiteringsregeln för ett kantfall, därför ägarens beslut |
+| `SM-195` | 1 | Rättad på ägarbeslutet 2026-12-14 (grenen `claude/sm-195-tomt-reparationsanrop`; delvis redan i #2280), raden stängd | Ett tomt `/repair` (sammanhanget namnger inget fel) och ett direkt `/quality-gate` på en `repair_available`-version svarar 409 `repair_awaiting_acceptance` före kostnadskontrollen, leasen och varje skrivning: inget utslag, versionen orörd. Läget prövas igen under leasen. En reparation med sammanhang körs som förut. Testat i rutternas tester, inte provat mot databas |
 | `SM-232` | 2 | Rättad, #2287 | Snabbändringen (också effektbrytaren) skriver ett källkvitto i samma transaktion, så kopian räknas i källversionens grupp. Ingen migrering. Rester R1, R3 (1) |
 | `SM-225` | 1 | Rättad, #2282 | – |
 | `SM-223` | 2 | Rättad, #2290 | Det interna omtagsskyddet: 3 körningar på vår bekostnad per version, 10 per konto och rullande dygn, 409 `our_cost_retry_limit` före fixern. Inte provat live |
@@ -110,7 +110,7 @@ annat står. Påverkan 1–5.
 | `SM-206` (rest) | 1 | Uppskjuten | En markör utan `user_id` kan inte återöppnas av admin |
 | `SM-192` | 2 | Uppskjuten | Kräver migrering och DB-mandat; träffar bara vid databasavbrott direkt efter en fällning |
 | `SM-193` | 1 | Uppskjuten till promote | Engångsskript (DB-besked) eller beslut att låta övergången gå; gäller bara versioner byggda före släppet |
-| `SM-194` | 1 | Uppskjuten, förslag till ägaren ihop med `SM-195` | Kräver schemalagd sopning (arkitekturbeslut); kunden kan köra om. **Förslag:** godta raden som den är (alternativet är att vakthunden kör grinden en gång på fällda rader utan utslag, inom det nya skyddet) |
+| `SM-194` | 1 | Godtagen som den är (ägarbeslut 2026-12-14), raden stängd | En version som reparationsrutten fällt utan utslag stängs inte av sig själv; kunden kan köra `/quality-gate` eller `/repair` igen för utslaget och återbetalningen. Ingen schemalagd sopning byggs |
 | `SM-093` | 2 | Uppskjuten | Kräver tak för `superseded`; en version kan stå `pending` men ingen debiteras |
 | `SM-178` | 2 | Uppskjuten | Latent: grinden är på i alla miljöer |
 | `SM-205`, `SM-210` | 1 | Uppskjutna | Kräver beslut (lås, efterdebitering); båda till kundens fördel eller marginella |
@@ -270,8 +270,8 @@ delvis-kriterier har kvar en rad i avsnitt 4 eller ett ej kört prov.
    avsnitt 7 finns kvar för det. Nya byggen kräver hans ja; 15,16 USD är kvar
    av taket.
 2. **Ägarfrågor** (står i [beslutsregistret](../../../decisions/README.md#öppna-frågor-till-ägaren)):
-   förslaget om `SM-194` och `SM-195` (avsnitt 4), gatewayns härdning och
-   diskrester (avsnitt 6), promote.
+   gatewayns härdning och diskrester (avsnitt 6), promote. Förslaget om
+   `SM-194` och `SM-195` (avsnitt 4) avgjordes 2026-12-14 och är genomfört.
 3. Påverkan 2–3 ur avsnitt 4, i den här ordningen om de ska göras: `SM-233`
    (liten ändring i vakthunden, betalnära), #2292 N1 och N2 och #2289 R10 och
    R11 (galleriets placering), brytarprovets «Sparad som ny version», #2290 R1.

@@ -2472,11 +2472,11 @@ describe("POST repair — F07 verdicts come from the route's own checks", () => 
 
   // SM-195 changed this locked test: it said `rejected` for all three states.
   // Without repair context nothing was repaired, so only a version that was
-  // already failed before the call is stopped; on a `repair_available` or a
-  // `pending` version an empty call fails the row but gives no verdict, so it
-  // cannot turn the offered repair into a stop that costs 0.
+  // already failed before the call is stopped; on a `pending` version an empty
+  // call fails the row but gives no verdict. On a `repair_available` version
+  // it is refused with 409 before anything runs (the owner's decision
+  // 2026-12-14, the SM-195 tests below), so that row left this table.
   it.each([
-    ["repair_available", null],
     ["pending", null],
     ["failed", "rejected"],
   ] as const)(
@@ -2515,13 +2515,90 @@ describe("POST repair — F07 verdicts come from the route's own checks", () => 
     expect(settleFailedOrder).toHaveBeenCalledExactlyOnceWith(rejected);
   });
 
-  it("SM-195: a missing protected file without context on a repair_available version: no verdict", async () => {
-    versionWas("repair_available");
+  it("SM-195: a missing protected file without context on a pending version: no verdict", async () => {
+    versionWas("pending");
     protectedReinjectStillMissing.value = ["app/api/placeholder/route.ts"];
 
     await post({});
 
     expect(failVersionVerification).toHaveBeenCalledTimes(1);
+    expect(settleFailedOrder).not.toHaveBeenCalled();
+  });
+
+  // SM-195 (the owner's decision 2026-12-14): an empty `/repair` on a version
+  // with a saved repair awaiting acceptance answers 409 before the billing
+  // preflight, the lease and any write. Without the refusal the first call
+  // failed the row without a verdict and the second read `failed` and gave
+  // `rejected`: the order cost 0 and the version got two free repairs.
+  const nothingRanOrWasWritten = () => {
+    for (const untouched of [getGenerationBillingMarkerPolicy, getQualityGateVersionRepairCap,
+      bookStreamInterruptionRepair, prepareCredits, establishGenerationBilling, appendGenerationBillingClaimKey,
+      acquireVersionLease, getVersionFilesSnapshot, markVersionRepairing, markQualityGateOpenRepair, runRepairLoop,
+      shouldPromoteAfterRepair, failVersionVerification, failVersionVerificationIfUnleased, settleFailedOrder,
+      settleRepairInterruptedByOurFault, admitOurCostRunForChat, recordOurCostRunForChat, releaseOurCostRunForChat,
+      releaseStreamInterruptionRepair, restoreQualityGateOpenRepair]) {
+      expect(untouched).not.toHaveBeenCalled();
+    }
+  };
+
+  it.each([
+    ["no context at all", {}],
+    ["empty lists", { qualityGate: [], visualQA: [], currentVersionErrors: [], previousVersionErrors: [] }],
+    ["blank error lines and only the gate's timing", {
+      currentVersionErrors: ["  "], previousVersionErrors: [""],
+      qualityGateMeta: { firstFailureCheck: "typecheck", verifyLaneDurationMs: 40 } }],
+  ])("SM-195: an empty call (%s) on a repair_available version: 409 before anything runs, twice in a row", async (_label, repairContext) => {
+    versionWas("repair_available");
+
+    for (let call = 0; call < 2; call += 1) {
+      const res = await post(repairContext);
+      expect(res.status).toBe(409);
+      expect(await res.json()).toMatchObject({ code: "repair_awaiting_acceptance", retryable: false });
+    }
+    nothingRanOrWasWritten();
+  });
+
+  it("SM-195: a repair saved between the read and the lease: 409 under the lease, the booking back, nothing else", async () => {
+    versionWas("failed");
+    getVersionFilesSnapshot.mockResolvedValue({
+      files: [{ path: "app/page.tsx", content: "A" }],
+      filesJson: '[{"path":"app/page.tsx","content":"A"}]',
+      verificationState: "repair_available",
+    });
+    getGenerationBillingMarkerPolicy.mockResolvedValue({ ...PAID_OPEN_MARKER, qualityGateStopped: true });
+    bookStreamInterruptionRepair.mockResolvedValue("paid");
+
+    const res = await POST(req({ versionId: "ver-1", repairContext: {}, acceptPaidRepair: true }),
+      { params: Promise.resolve({ chatId: "chat-1" }) });
+
+    expect(res.status).toBe(409);
+    expect(await res.json()).toMatchObject({ code: "repair_awaiting_acceptance" });
+    const booked = (bookStreamInterruptionRepair.mock.calls[0]?.[0] as { claimKey: string }).claimKey;
+    expect(releaseStreamInterruptionRepair).toHaveBeenCalledExactlyOnceWith({ versionId: "ver-1", claimKey: booked,
+      includePaid: true });
+    expect(releaseVersionLease).toHaveBeenCalledWith("ver-1", "run-1");
+    for (const untouched of [markVersionRepairing, markQualityGateOpenRepair, runRepairLoop, shouldPromoteAfterRepair,
+      failVersionVerification, settleFailedOrder, settleRepairInterruptedByOurFault, recordOurCostRunForChat]) {
+      expect(untouched).not.toHaveBeenCalled();
+    }
+  });
+
+  it("SM-195: a repair with context on a repair_available version still runs and reaches the gate", async () => {
+    versionWas("repair_available");
+    shouldPromoteAfterRepair.mockResolvedValue({ promote: true, results: [] });
+    saveRepairedFiles.mockResolvedValueOnce({ status: "saved", version: { id: "ver-1" } });
+    runRepairLoop.mockImplementation(async (opts: LoopOptions) => {
+      const attempt = await opts.onAttemptPromotion(CANDIDATE, "llm");
+      return loopResult({ promoted: attempt.promoted });
+    });
+
+    const res = await post(GATE_CONTEXT);
+
+    expect(res.status).toBe(200);
+    expect(await res.json()).toMatchObject({ repaired: true, status: "repair_available" });
+    expect(markVersionRepairing).toHaveBeenCalledTimes(1);
+    expect(shouldPromoteAfterRepair).toHaveBeenCalledTimes(1);
+    expect(saveRepairedFiles).toHaveBeenCalledTimes(1);
     expect(settleFailedOrder).not.toHaveBeenCalled();
   });
 
@@ -2539,7 +2616,10 @@ describe("POST repair — F07 verdicts come from the route's own checks", () => 
   // SM-198: once the route holds the lease and marks the row repairing, its
   // request is the version's open repair, so a verdict that names no request
   // (the watchdog after a hard kill) stops it when it was paid.
+  // SM-195: the no-context tests below run on a failed version, where an
+  // empty call still runs (on `repair_available` it is refused with 409).
   it("SM-198: marks a paid repair as the version's open repair, vouched as paid, after the row is marked repairing", async () => {
+    versionWas("failed");
     await post({});
 
     expect(markQualityGateOpenRepair).toHaveBeenCalledExactlyOnceWith({
@@ -2549,6 +2629,7 @@ describe("POST repair — F07 verdicts come from the route's own checks", () => 
   });
 
   it("SM-198: marks a free repair without the paid word, so a verdict on it stops nothing", async () => {
+    versionWas("failed");
     getGenerationBillingMarkerPolicy.mockResolvedValue({
       ...PAID_OPEN_MARKER, freeGenerationEligible: true, freeGenerationApplied: true });
 
@@ -2573,6 +2654,7 @@ describe("POST repair — F07 verdicts come from the route's own checks", () => 
     ["the gate could not run", GATE_COULD_NOT_RUN],
     ["the gate ran no check", { promote: false, results: [] }],
   ])("no context when %s: the version fails but there is no verdict", async (_label, gate) => {
+    versionWas("failed");
     shouldPromoteAfterRepair.mockResolvedValue(gate);
 
     const res = await post({});
@@ -2593,6 +2675,7 @@ describe("POST repair — F07 verdicts come from the route's own checks", () => 
       { check: "lint", passed: false, advisory: true, exitCode: 0, output: "warning" },
     ]],
   ])("the gate saw %s: the version fails but there is no verdict", async (_label, results) => {
+    versionWas("failed");
     shouldPromoteAfterRepair.mockResolvedValue({ promote: false, results });
 
     const res = await post({});
@@ -2652,6 +2735,7 @@ describe("POST repair — F07 verdicts come from the route's own checks", () => 
     );
 
     it.each(["timeout", "no_output"])("%s without context: the paid request is stopped as our fault", async (reason) => {
+      versionWas("failed");
       shouldPromoteAfterRepair.mockResolvedValue(installFailedOn(reason));
 
       await post({});
@@ -2823,6 +2907,7 @@ describe("POST repair — F07 verdicts come from the route's own checks", () => 
   });
 
   it("no context when the gate passed but the save failed: no verdict", async () => {
+    versionWas("failed");
     shouldPromoteAfterRepair.mockResolvedValue({ promote: true, results: [] });
     saveRepairedFiles.mockResolvedValue({ status: "failed" });
 
@@ -3127,14 +3212,18 @@ describe("POST repair — F07 verdicts come from the route's own checks", () => 
     });
 
     it("restores nothing when the mark was not written", async () => {
+      versionWas("failed");
       markQualityGateOpenRepair.mockResolvedValue(null);
 
-      await post({});
+      const res = await post({});
 
+      expect(res.status).toBe(200);
+      expect(markQualityGateOpenRepair).toHaveBeenCalledTimes(1);
       expect(restoreQualityGateOpenRepair).not.toHaveBeenCalled();
     });
 
     it("a failed restore does not change the answer", async () => {
+      versionWas("failed");
       restoreQualityGateOpenRepair.mockRejectedValueOnce(new Error("db down"));
 
       const res = await post({});
