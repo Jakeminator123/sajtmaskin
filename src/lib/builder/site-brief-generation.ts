@@ -1132,6 +1132,8 @@ export async function tryGenerateServerAutoBrief(params: {
   requestStarter?: boolean;
   /** See `generateSiteBriefObject`. */
   starterVariantHints?: string;
+  /** Extra fields hashed into the brief's trace (L2 PR C: the confirmed revision's digest). */
+  extraHashFields?: Record<string, unknown>;
 }): Promise<{
   brief: Record<string, unknown>;
   modelUsed: string;
@@ -1161,6 +1163,7 @@ export async function tryGenerateServerAutoBrief(params: {
       auditContext: params.auditContext,
       allowExpansion: params.allowExpansion,
       ...(params.requestStarter && { requestStarter: true, starterVariantHints: params.starterVariantHints }),
+      ...(params.extraHashFields && { extraHashFields: params.extraHashFields }),
     });
     return {
       brief, modelUsed: normalizedModel, trace,
