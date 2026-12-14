@@ -234,6 +234,7 @@ Raderna i [beslutsregistret](../decisions/README.md) som registret hänvisar til
 
 | Datum      | Område                                                            | Används i                                                       |
 | ---------- | ----------------------------------------------------------------- | --------------------------------------------------------------- |
+| 2026-12-14 | Alina / förberedelsens egen inställning                           | Nämner Alina                                                    |
 | 2026-12-12 | Alina / röstspårets modell per tur                                | Nämner Alina                                                    |
 | 2026-12-12 | Kostnadsfri / Alina och skissen på `/q`                           | Nämner Alina                                                    |
 | 2026-12-12 | Kostnadsfri / Alinas förberedande dialog är egenkostnad           | Nämner Alina                                                    |
