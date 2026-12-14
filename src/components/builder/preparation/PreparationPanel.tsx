@@ -191,6 +191,14 @@ export function PreparationPanel({ projectId, designTheme, onDesignThemeChange, 
     });
   };
 
+  // PR #2259 F2: from the click, in the same tick, Alina's changes are
+  // proposals only; the column stops her answer when the lock reaches it.
+  const { holdAlinaChanges } = controller;
+  const onConfirmBusy = useCallback((busy: boolean) => {
+    holdAlinaChanges(busy);
+    setConfirming(busy);
+  }, [holdAlinaChanges]);
+
   const stale = controller.status === "stale";
   const locked = session.starting || stale || confirming;
   // L5c PR N: Alina's column, only for an account the server says can ask her (no request to her on open).
@@ -276,7 +284,7 @@ export function PreparationPanel({ projectId, designTheme, onDesignThemeChange, 
           <PrepConfirmBar
             controller={controller}
             canStart={Boolean(welcome.startPrepared)}
-            onBusyChange={setConfirming}
+            onBusyChange={onConfirmBusy}
             onAlreadyStarted={alreadyStarted}
             syncBeforeConfirm={syncBeforeConfirm}
             onStart={start}

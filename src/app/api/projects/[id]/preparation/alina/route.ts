@@ -7,9 +7,11 @@
  * - Access: the signed-in owner of THIS project only (401, then 404 for «not
  *   found» and «not yours» alike), and only inside Alina's audience
  *   (`ALINA_AVATAR_AUDIENCE`; outside it 404). No new flag.
- * - Caps: the per-minute bucket `openclaw:chat`, the account's daily cap
- *   (`admitOpenClawChatTurn`) and 30 questions per project and day
- *   (`alina:preparation:project-day`).
+ * - Caps: the per-minute bucket `openclaw:chat` (answered in Swedish here),
+ *   30 questions per project and day and 90 per account and day in the
+ *   preparation (`admitPreparationAlinaTurn`, closed when the counter cannot
+ *   be read: 503), then the account's daily cap for all of Alina
+ *   (`admitOpenClawChatTurn`).
  * - Context: built HERE from the project's own draft (prompt and
  *   requirements) and its confirmed facts. The body carries only the question
  *   and the conversation ticket; `project`, `lane`, `sketch` and
@@ -43,16 +45,18 @@ import type { PreparationFacts } from "@/lib/builder/preparation/types";
 import { OPENCLAW } from "@/lib/config";
 import { readPreparationDraft, readPreparationFacts } from "@/lib/db/services/build-preparation";
 import { alinaConversation, demoAlinaScope } from "@/lib/openclaw/alina-scope";
-import { admitOpenClawChatTurn } from "@/lib/openclaw/chat-quota";
-import { consumeRateLimit, withRateLimit } from "@/lib/rate-limit";
+import {
+  admitOpenClawChatTurn,
+  admitPreparationAlinaTurn,
+  PREPARATION_ALINA_MINUTE_COPY,
+  PREPARATION_ALINA_UNAVAILABLE_COPY,
+} from "@/lib/openclaw/chat-quota";
+import { withRateLimit } from "@/lib/rate-limit";
 import { preparationAlinaAdmits, preparationAlinaConfigured } from "../_route/alina-access";
 import {
   CUSTOMER_PRESENTATION_TOOLS,
   CUSTOMER_SKETCH_TOOLS,
   CUSTOMER_STUDIO_TOOLS,
-  PREPARATION_ALINA_UNAVAILABLE_COPY,
-  PREPARATION_PROJECT_DAY_BUCKET,
-  PREPARATION_PROJECT_DAY_COPY,
   preparationContext,
 } from "../_route/alina-turn";
 import { resolvePreparationOwner } from "../_route/owner";
@@ -99,7 +103,7 @@ export async function POST(request: NextRequest, { params }: RouteParams) {
     return failure(415, "Skicka frågan som JSON.", "unsupported_media_type");
   }
 
-  return withRateLimit(
+  const response = await withRateLimit(
     request,
     "openclaw:chat",
     async () => {
@@ -148,10 +152,11 @@ export async function POST(request: NextRequest, { params }: RouteParams) {
         return failure(503, PREPARATION_ALINA_UNAVAILABLE_COPY, "alina_unavailable");
       }
 
-      // The caps count only a question that is about to be answered. The project first, so a
-      // project at its cap does not also spend the account's day.
-      const projectDay = await consumeRateLimit(PREPARATION_PROJECT_DAY_BUCKET, `project:${owner.projectId}`);
-      if (projectDay === "limited") return failure(429, PREPARATION_PROJECT_DAY_COPY, "preparation_day_cap");
+      // The caps count only a question that is about to be answered: the project's day, the
+      // account's day in the preparation (both closed when the counter cannot be read), then
+      // the account's day for all of Alina.
+      const preparationDay = await admitPreparationAlinaTurn(owner.projectId, user.id);
+      if (!preparationDay.ok) return failure(preparationDay.status, preparationDay.message, preparationDay.code);
       const accountDay = await admitOpenClawChatTurn(request, user.id);
       if (!accountDay.ok) return failure(accountDay.status, accountDay.message, "account_day_cap");
 
@@ -233,6 +238,19 @@ export async function POST(request: NextRequest, { params }: RouteParams) {
         },
       });
     },
-    { userId: user.id },
+    { userId: user.id, rateLimitErrorCode: MINUTE_CAP_CODE },
+  );
+  return response.status === 429 ? withMinuteCopy(response) : response;
+}
+
+const MINUTE_CAP_CODE = "preparation_minute_cap";
+
+/** The per-minute limiter answers in English; in this surface the customer reads Swedish. */
+async function withMinuteCopy(response: Response): Promise<Response> {
+  const body = (await response.clone().json().catch(() => null)) as { code?: unknown } | null;
+  if (body?.code !== MINUTE_CAP_CODE) return response;
+  return NextResponse.json(
+    { error: PREPARATION_ALINA_MINUTE_COPY, code: MINUTE_CAP_CODE },
+    { status: 429, headers: { ...privateHeaders, "Retry-After": response.headers.get("Retry-After") ?? "60" } },
   );
 }

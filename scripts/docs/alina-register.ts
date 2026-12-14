@@ -23,6 +23,7 @@ import {
   AGENT_MISSION_RESULT_TTL_MS,
 } from "../../src/lib/openclaw/agent-action-consent";
 import { resolveOpenClawChatModelRoute } from "../../src/lib/openclaw/chat-model-route";
+import { PREPARATION_ALINA_ACCOUNT_DAY_CAP } from "../../src/lib/openclaw/chat-quota";
 import {
   COMPONENT_PROPOSAL_MAX_ITEMS,
 } from "../../src/lib/openclaw/component-proposal";
@@ -889,7 +890,8 @@ function renderLimits(limits: Limits): string[] {
     ["Chattens turer per inloggat konto", `${formatNumber(accountDay.maxRequests)} per dygn`, "src/lib/rate-limit.ts"],
     ["Chattens turer per utloggad besökare (IP)", `${formatNumber(guestDay.maxRequests)} per dygn`, "src/lib/rate-limit.ts"],
     ["Chattens turer per minut", perWindow("openclaw:chat"), "src/lib/rate-limit.ts"],
-    ["Frågor i förberedelsen per projekt (utöver kontots dygnstak)", `${formatNumber(rateLimit("alina:preparation:project-day").maxRequests)} per dygn`, "src/lib/rate-limit.ts"],
+    ["Frågor i förberedelsen per projekt (utöver kontots dygnstak; stängt vid lagringsfel)", `${formatNumber(rateLimit("alina:preparation:project-day").maxRequests)} per dygn`, "src/lib/rate-limit.ts"],
+    ["Frågor i förberedelsen per konto (utöver kontots dygnstak; stängt vid lagringsfel)", `${formatNumber(PREPARATION_ALINA_ACCOUNT_DAY_CAP)} per dygn`, "src/lib/openclaw/chat-quota.ts"],
     ["Meddelanden i historiken som skickas med", `inloggad ${formatNumber(OPENCLAW_CHAT_MAX_MESSAGES)}, utloggad ${formatNumber(OPENCLAW_GUEST_MAX_MESSAGES)}`, "src/lib/openclaw/message-validation.ts"],
     ["Tecken per meddelande", `inloggad ${formatNumber(OPENCLAW_CHAT_MAX_CONTENT_CHARS)}, utloggad ${formatNumber(OPENCLAW_GUEST_MAX_CONTENT_CHARS)}`, "src/lib/openclaw/message-validation.ts"],
   ];

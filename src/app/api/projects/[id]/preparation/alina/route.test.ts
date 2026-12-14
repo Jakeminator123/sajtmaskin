@@ -16,6 +16,7 @@ const mocks = vi.hoisted(() => ({
   configured: vi.fn(),
   consume: vi.fn(),
   admitDay: vi.fn(),
+  minuteLimited: false,
   buckets: [] as { bucket: string; userId?: string }[],
   run: vi.fn(),
   actualRun: null as null | ((input: RunLibraryTurnInput) => Promise<unknown>),
@@ -43,13 +44,31 @@ vi.mock("../_route/alina-access", () => ({
   preparationAlinaConfigured: mocks.configured,
 }));
 vi.mock("@/lib/rate-limit", () => ({
-  withRateLimit: (_request: Request, bucket: string, call: () => Promise<Response>, options?: { userId?: string }) => {
+  withRateLimit: (
+    _request: Request,
+    bucket: string,
+    call: () => Promise<Response>,
+    options?: { userId?: string; rateLimitErrorCode?: string },
+  ) => {
     mocks.buckets.push({ bucket, userId: options?.userId });
+    if (mocks.minuteLimited) {
+      // As the real limiter answers: English, with the caller's code.
+      return Promise.resolve(
+        new Response(JSON.stringify({ error: "Too many requests", retryAfter: 42, code: options?.rateLimitErrorCode }), {
+          status: 429,
+          headers: { "Content-Type": "application/json", "Retry-After": "42" },
+        }),
+      );
+    }
     return call();
   },
   consumeRateLimit: mocks.consume,
 }));
-vi.mock("@/lib/openclaw/chat-quota", () => ({ admitOpenClawChatTurn: mocks.admitDay }));
+// The preparation's own caps run for real on the stubbed counter; the account's day for all of Alina is a stand-in.
+vi.mock("@/lib/openclaw/chat-quota", async () => ({
+  ...(await vi.importActual<typeof import("@/lib/openclaw/chat-quota")>("@/lib/openclaw/chat-quota")),
+  admitOpenClawChatTurn: mocks.admitDay,
+}));
 vi.mock("@/lib/config", () => ({ OPENCLAW: { gatewayUrl: "https://gateway.invalid", gatewayToken: "test-signature" } }));
 vi.mock("@/lib/observability/llm-usage", () => ({ recordLlmUsage: mocks.record }));
 vi.mock("@/lib/alina-library/library-loop.server", async () => {
@@ -128,6 +147,7 @@ const proposal = {
 
 beforeEach(() => {
   mocks.buckets = [];
+  mocks.minuteLimited = false;
   mocks.getCurrentUser.mockResolvedValue({ id: USER, name: "Eva", email: "eva@example.se" });
   mocks.getProjectByIdForOwner.mockResolvedValue({ id: PROJECT, user_id: USER });
   mocks.readDraft.mockResolvedValue({ revision: 4, digest: "d".repeat(64), basis: draftBasis() });
@@ -206,6 +226,19 @@ describe("Alina i förberedelsen: behörighet", () => {
     await lines(await POST(request(), context));
     expect(mocks.buckets).toEqual([{ bucket: "openclaw:chat", userId: USER }]);
   });
+
+  it("svarar på svenska när minutgränsen är nådd (F7)", async () => {
+    mocks.minuteLimited = true;
+    const response = await POST(request(), context);
+    expect(response.status).toBe(429);
+    expect(response.headers.get("retry-after")).toBe("42");
+    expect(response.headers.get("cache-control")).toBe("private, no-store");
+    expect(await response.json()).toEqual({
+      error: "Du frågar Alina lite för tätt. Vänta en minut och fråga igen.",
+      code: "preparation_minute_cap",
+    });
+    expect(mocks.run).not.toHaveBeenCalled();
+  });
 });
 
 describe("Alina i förberedelsen: kroppen", () => {
@@ -264,8 +297,48 @@ describe("Alina i förberedelsen: dygnstaken", () => {
     const response = await POST(request(), context);
     expect(response.status).toBe(429);
     expect(await response.json()).toMatchObject({ code: "preparation_day_cap", error: expect.stringContaining("dagens frågor") });
-    expect(mocks.consume).toHaveBeenCalledWith("alina:preparation:project-day", `project:${PROJECT}`);
+    expect(mocks.consume).toHaveBeenCalledTimes(1);
+    expect(mocks.consume).toHaveBeenCalledWith("alina:preparation:project-day", `project:${PROJECT}`, { failClosed: true });
     expect(mocks.admitDay).not.toHaveBeenCalled();
+    expect(mocks.run).not.toHaveBeenCalled();
+  });
+
+  it("svarar 503 utan modellanrop när projektets räknare inte går att läsa (F1, stängt vid lagringsfel)", async () => {
+    mocks.consume.mockResolvedValue("unavailable");
+    const response = await POST(request(), context);
+    expect(response.status).toBe(503);
+    expect(await response.json()).toEqual({
+      error: "Alina svarar inte just nu. Du kan bygga från det som är sparat.",
+      code: "alina_unavailable",
+    });
+    expect(mocks.consume).toHaveBeenCalledTimes(1);
+    expect(mocks.admitDay).not.toHaveBeenCalled();
+    expect(mocks.run).not.toHaveBeenCalled();
+    expect(mocks.record).not.toHaveBeenCalled();
+  });
+
+  it("räknar 90 frågor per konto och dygn i förberedelsen, stängt vid lagringsfel (F5)", async () => {
+    await lines(await POST(request(), context));
+    expect(mocks.consume).toHaveBeenNthCalledWith(2, "alina:preparation:account-day", `user:${USER}`, {
+      failClosed: true,
+      limits: { maxRequests: 90, windowMs: 24 * 60 * 60 * 1000 },
+    });
+
+    mocks.consume.mockReset();
+    mocks.run.mockClear();
+    mocks.consume.mockResolvedValueOnce("allowed").mockResolvedValueOnce("limited");
+    const limited = await POST(request(), context);
+    expect(limited.status).toBe(429);
+    expect(await limited.json()).toEqual({
+      error: "Du har ställt dagens frågor till Alina i förberedelsen. Du kan bygga från det som är sparat, eller fråga igen i morgon.",
+      code: "preparation_account_day_cap",
+    });
+
+    mocks.consume.mockResolvedValueOnce("allowed").mockResolvedValueOnce("unavailable");
+    const unreadable = await POST(request(), context);
+    expect(unreadable.status).toBe(503);
+    expect((await unreadable.json()).code).toBe("alina_unavailable");
+    expect(mocks.admitDay).toHaveBeenCalledTimes(1);
     expect(mocks.run).not.toHaveBeenCalled();
   });
 

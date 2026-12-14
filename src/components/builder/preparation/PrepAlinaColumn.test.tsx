@@ -187,6 +187,38 @@ describe("PrepAlinaColumn", () => {
     expect(screen.queryByRole("alert")).toBeNull();
   });
 
+  it("stops her answer when the confirmation locks the column, and her late cards reach nothing (PR #2259 F2)", async () => {
+    const ctrl = controller();
+    let release: () => void = () => {};
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    let signal: AbortSignal | undefined;
+    const transport: LibraryTransport = (_request, abort) => {
+      signal = abort;
+      return (async function* () {
+        yield { type: "session", session: "t1" } as LibraryChatEvent;
+        await gate;
+        yield { type: "proposals", proposals: [card("@shadcn/booking", "Bokning")], baseRevision: 2 } as LibraryChatEvent;
+        yield { type: "done", usage } as LibraryChatEvent;
+      })();
+    };
+    const view = render(<PrepAlinaColumn projectId="p1" controller={ctrl} transport={transport} />);
+    await ask("Bokning?");
+    expect(signal?.aborted).toBe(false);
+
+    // «Bekräfta och bygg»: the panel locks the column.
+    view.rerender(<PrepAlinaColumn projectId="p1" controller={ctrl} transport={transport} disabled />);
+    expect(signal?.aborted).toBe(true);
+    await act(async () => {
+      release();
+      await gate;
+    });
+    expect(ctrl.submitAlinaChange).not.toHaveBeenCalled();
+    expect(ctrl.proposeAlinaChange).not.toHaveBeenCalled();
+    expect(screen.getByRole("status").textContent).toBe("Frågan avbröts när underlaget bekräftades. Fråga igen om du vill.");
+  });
+
   it("asks nothing while the panel is locked", async () => {
     const { transport, requests } = canned();
     render(<PrepAlinaColumn projectId="p1" controller={controller()} transport={transport} disabled />);
@@ -217,5 +249,41 @@ describe("PrepAlinaColumn helpers", () => {
     };
     expect(describeSketchChange(current, next)).toEqual(["Ny funktion: Kontaktformulär", "Tar bort: Galleri"]);
     expect(describeSketchChange(current, null)).toEqual(["Tar bort skissen."]);
+  });
+
+  it("shows every change on a part already there that reaches the build: note, source, tokens, effects (PR #2259 F3)", () => {
+    const hero = part({
+      id: "p1", kind: "section", title: "Hero",
+      effects: [{ id: "marquee", enabled: true, level: null, origin: "added" }],
+    });
+    const base = createEmptySketch("Frisören");
+    const current: LibrarySketch = { ...base, parts: [hero] };
+    const next: LibrarySketch = {
+      ...base,
+      tokens: { ...base.tokens, primary: "#112233" },
+      parts: [{
+        ...hero,
+        note: "Visa priserna direkt",
+        source: { registry: "@magicui", name: "marquee" },
+        tokens: { radius: "lg" },
+        effects: [{ id: "scroll-parallax", enabled: true, level: null, origin: "added" }],
+      }],
+    };
+    expect(describeSketchChange(current, next)).toEqual([
+      "Anteckning på Hero: «Visa priserna direkt»",
+      "Ny källa för Hero: @magicui/marquee",
+      "Ändrar utseendet på Hero: rundning lg",
+      "Ny effekt på Hero: Parallax",
+      "Tar bort effekten Rullande rad från Hero",
+      "Ändrar sajtens utseende: huvudfärg #112233",
+    ]);
+    // A new part says what it carries to the build.
+    expect(describeSketchChange(base, { ...base, parts: [{ ...hero, id: "p9", note: "Mörk bakgrund" }] })).toEqual([
+      "Ny sektion: Hero",
+      "Effekter på Hero: Rullande rad",
+      "Anteckning på Hero: «Mörk bakgrund»",
+    ]);
+    // Only the order: said so, never an empty card.
+    expect(describeSketchChange(current, current)).toEqual(["Ändrar ordningen på delar som redan finns på skissen."]);
   });
 });

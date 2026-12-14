@@ -38,6 +38,7 @@ import {
   subscribeInitBuildChoices,
   type InitBuildChoices,
 } from "@/lib/builder/init-build-choices";
+import { getPreparationSession } from "./preparation-session";
 import { PREPARATION_PROMPT_MAX_CHARS, preparationBasisSchema } from "./schema";
 import type {
   CapacityReport,
@@ -133,6 +134,12 @@ export interface PreparationController {
    * customer's click (L5c PR N).
    */
   proposeAlinaChange(change: { baseRevision: number | null; patch: PreparationAlinaPatch }): void;
+  /**
+   * From the click on «Bekräfta och bygg» until the confirmation answers:
+   * Alina's changes are proposals only, and a save of hers that lands after
+   * the click is not confirmed (PR #2259 F2).
+   */
+  holdAlinaChanges(held: boolean): void;
   /** The server says this account can ask Alina here (the `GET`; configuration and audience, no call to her). */
   alinaAvailable: boolean;
   applyProposal(id: string): void;
@@ -316,6 +323,14 @@ export function usePreparation({
    */
   const unansweredSaveRef = useRef<PreparationBasisV1 | null>(null);
   const flushRef = useRef<(options?: FlushOptions) => Promise<void>>(async () => {});
+  /**
+   * PR #2259 F2: set from the click on «Bekräfta och bygg» until the
+   * confirmation has answered. Meanwhile Alina's change is a proposal, never a
+   * save, so the confirmed revision is the one the customer saw. The count of
+   * Alina's applied saves tells a save that landed after the click.
+   */
+  const alinaHoldRef = useRef<{ held: boolean; savesAtHold: number }>({ held: false, savesAtHold: 0 });
+  const alinaSavesRef = useRef(0);
 
   useEffect(() => {
     if (resumeSaveId && viewRef.current.server.revision === null) resumeRef.current = resumeSaveId;
@@ -708,8 +723,10 @@ export function usePreparation({
       return "proposal";
     };
     const current = viewRef.current;
-    // Asked from another revision, or while the customer's change waits: never applied by itself.
-    if (!projectId || !enabled || current.status === "stale" || current.dirty || inFlightRef.current ||
+    // Asked from another revision, while the customer's change waits, or while the
+    // customer confirms or the build starts: never applied by itself.
+    if (!projectId || !enabled || alinaHoldRef.current.held || getPreparationSession().starting ||
+        current.status === "stale" || current.dirty || inFlightRef.current ||
         baseRevision !== current.server.revision) {
       return propose();
     }
@@ -744,9 +761,14 @@ export function usePreparation({
     const local = { ...viewRef.current.local };
     if (patch.suggestions && local.suggestions === sentLocal.suggestions) local.suggestions = patch.suggestions;
     if ("sketch" in patch && local.sketch === sentLocal.sketch) local.sketch = patch.sketch ?? null;
+    alinaSavesRef.current += 1;
     publish({ status: "idle", local, server: { revision: result.revision, digest: result.digest, basis: parsed.data } });
     return "applied";
   }, [currentBasis, enabled, projectId, publish, put, recordSavedRevision]);
+
+  const holdAlinaChanges = useCallback((held: boolean) => {
+    alinaHoldRef.current = { held, savesAtHold: alinaSavesRef.current };
+  }, []);
 
   const proposeAlinaChange = useCallback((
     { baseRevision, patch }: { baseRevision: number | null; patch: PreparationAlinaPatch },
@@ -767,6 +789,12 @@ export function usePreparation({
 
   const confirm = useCallback(async (acknowledgedCapacity?: string): Promise<PreparationConfirmResult> => {
     await flushRef.current();
+    const hold = alinaHoldRef.current;
+    if (hold.held && alinaSavesRef.current !== hold.savesAtHold) {
+      // Alina's save that was already on its way landed after the click: the
+      // customer has not seen that revision, so it is not confirmed.
+      return { ok: false, reason: "stale", message: "Underlaget ändrades medan du bekräftade. Läs igenom det och bekräfta igen." };
+    }
     const current = viewRef.current;
     const { revision, digest } = current.server;
     if (!projectId || current.dirty || current.status === "stale" || revision === null || !digest) {
@@ -826,6 +854,7 @@ export function usePreparation({
     resolveStale,
     submitAlinaChange,
     proposeAlinaChange,
+    holdAlinaChanges,
     alinaAvailable: view.alinaAvailable,
     applyProposal,
     dismissProposal,

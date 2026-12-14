@@ -1,7 +1,7 @@
 /**
  * What a customer's question to Alina in the preparation may use and read
- * (L5c PR N): the tool sets, the project context built from the server's own
- * draft, the daily bucket and the customer's texts. The route is
+ * (L5c PR N): the tool sets and the project context built from the server's own
+ * draft. The caps and their texts are in `@/lib/openclaw/chat-quota`. The route is
  * `../alina/route.ts`; Next.js lets a route file export only its handlers.
  */
 import { formatBusinessFactsForBrief } from "@/lib/builder/brief-business-facts";
@@ -9,14 +9,8 @@ import type { PreparationBasisV1, PreparationFacts } from "@/lib/builder/prepara
 import { PRESENT_PROPOSALS_TOOL } from "@/lib/alina-library/providers/presentation.server";
 import { STUDIO_TOOL_PREFIX } from "@/lib/alina-library/providers/studio.server";
 
-export const PREPARATION_PROJECT_DAY_BUCKET = "alina:preparation:project-day";
 /** The project context's parts, so the requirements and facts always fit before the order text. */
 const CONTEXT_PROMPT_MAX_CHARS = 2_000;
-
-/** What the customer reads when Alina cannot answer: the rest of the preparation works on. */
-export const PREPARATION_ALINA_UNAVAILABLE_COPY = "Alina svarar inte just nu. Du kan bygga från det som är sparat.";
-export const PREPARATION_PROJECT_DAY_COPY =
-  "Ni har ställt dagens frågor till Alina för det här projektet. Du kan bygga från det som är sparat, eller fråga igen i morgon.";
 
 /**
  * The library bridge's tools a customer may use: read-only lookups in the

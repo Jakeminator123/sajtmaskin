@@ -36,6 +36,64 @@ export type OpenClawTurnAdmission =
   | { ok: false; status: 429 | 503; message: string };
 
 /**
+ * Alina in the customer's preparation before the first build (L5c PR N) has
+ * two caps of her own, on top of the account's 300 turns: 30 questions per
+ * project and day (`alina:preparation:project-day` in rate-limit.ts) and 90
+ * per account and day (coordinator decision on PR #2259, F5, until the owner
+ * says otherwise), so a new project per question does not reach the 300.
+ * Both fail closed: when the shared counter cannot be read, Alina does not
+ * answer and the rest of the preparation works on.
+ */
+export const PREPARATION_ALINA_PROJECT_DAY_BUCKET = "alina:preparation:project-day";
+export const PREPARATION_ALINA_ACCOUNT_DAY_BUCKET = "alina:preparation:account-day";
+export const PREPARATION_ALINA_ACCOUNT_DAY_CAP = 90;
+
+/** What the customer reads when Alina cannot answer: the rest of the preparation works on. */
+export const PREPARATION_ALINA_UNAVAILABLE_COPY = "Alina svarar inte just nu. Du kan bygga från det som är sparat.";
+export const PREPARATION_ALINA_PROJECT_DAY_COPY =
+  "Ni har ställt dagens frågor till Alina för det här projektet. Du kan bygga från det som är sparat, eller fråga igen i morgon.";
+export const PREPARATION_ALINA_ACCOUNT_DAY_COPY =
+  "Du har ställt dagens frågor till Alina i förberedelsen. Du kan bygga från det som är sparat, eller fråga igen i morgon.";
+/** The per-minute bucket (`openclaw:chat`) in this surface's own words. */
+export const PREPARATION_ALINA_MINUTE_COPY = "Du frågar Alina lite för tätt. Vänta en minut och fråga igen.";
+
+export type PreparationAlinaAdmission =
+  | { ok: true }
+  | {
+      ok: false;
+      status: 429 | 503;
+      message: string;
+      code: "alina_unavailable" | "preparation_day_cap" | "preparation_account_day_cap";
+    };
+
+/**
+ * Count one question to Alina in a project's preparation: the project's day
+ * first, so a project at its cap does not also spend the account's.
+ */
+export async function admitPreparationAlinaTurn(
+  projectId: string,
+  userId: string,
+): Promise<PreparationAlinaAdmission> {
+  const unavailable = { ok: false, status: 503, message: PREPARATION_ALINA_UNAVAILABLE_COPY, code: "alina_unavailable" } as const;
+  const project = await consumeRateLimit(PREPARATION_ALINA_PROJECT_DAY_BUCKET, `project:${projectId}`, {
+    failClosed: true,
+  });
+  if (project === "unavailable") return unavailable;
+  if (project === "limited") {
+    return { ok: false, status: 429, message: PREPARATION_ALINA_PROJECT_DAY_COPY, code: "preparation_day_cap" };
+  }
+  const account = await consumeRateLimit(PREPARATION_ALINA_ACCOUNT_DAY_BUCKET, `user:${userId}`, {
+    failClosed: true,
+    limits: { maxRequests: PREPARATION_ALINA_ACCOUNT_DAY_CAP, windowMs: DAY_MS },
+  });
+  if (account === "unavailable") return unavailable;
+  if (account === "limited") {
+    return { ok: false, status: 429, message: PREPARATION_ALINA_ACCOUNT_DAY_COPY, code: "preparation_account_day_cap" };
+  }
+  return { ok: true };
+}
+
+/**
  * Key for a guest's own daily bucket. An IPv6 visitor usually holds a whole
  * /64 and can pick a new address per request, so IPv6 counts per /64. An
  * IPv4-mapped address (`::ffff:a.b.c.d`) counts as its IPv4. IPv4 and an

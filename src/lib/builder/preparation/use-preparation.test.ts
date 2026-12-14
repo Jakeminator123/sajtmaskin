@@ -666,6 +666,64 @@ describe("usePreparation: confirm", () => {
     expect(confirmed).toMatchObject({ ok: true, confirmed: { revision: 2 } });
     expect(result.current.confirmed).toMatchObject({ revision: 2, startedBy: null });
   });
+
+  it("saves no late Alina change during the confirmation, and confirms the revision the customer saw (PR #2259 F2)", async () => {
+    startServer({ revision: 2, basis: basisWith({ style: "warm" }) });
+    const { result } = open();
+    await settle();
+    const suggestion = { id: "s1", text: "Lägg till öppettider", by: "alina" as const };
+
+    // The click: from here Alina's change is a proposal, never a save.
+    act(() => result.current.holdAlinaChanges(true));
+    let outcome: string | undefined;
+    let confirmed: Awaited<ReturnType<typeof result.current.confirm>> | undefined;
+    await act(async () => {
+      const late = result.current.submitAlinaChange({ baseRevision: 2, patch: { suggestions: [suggestion] } });
+      confirmed = await result.current.confirm();
+      outcome = await late;
+    });
+    act(() => result.current.holdAlinaChanges(false));
+
+    expect(outcome).toBe("proposal");
+    expect(server.puts()).toHaveLength(0);
+    expect(server.calls.at(-1)).toMatchObject({ method: "POST", body: { revision: 2, digest: digestOf(2) } });
+    expect(confirmed).toMatchObject({ ok: true, confirmed: { revision: 2 } });
+    expect(result.current.revision).toBe(2);
+    // Nothing is cut silently: her change waits for the customer.
+    expect(result.current.proposals).toEqual([expect.objectContaining({ patch: { suggestions: [suggestion] } })]);
+  });
+
+  it("does not confirm a revision Alina saved after the click (PR #2259 F2)", async () => {
+    startServer({ revision: 2, basis: basisWith({ style: "warm" }) });
+    const { result } = open();
+    await settle();
+    server.state.holdPut = true;
+    const suggestion = { id: "s1", text: "Lägg till öppettider", by: "alina" as const };
+    let alina: Promise<"applied" | "proposal"> | undefined;
+    act(() => {
+      alina = result.current.submitAlinaChange({ baseRevision: 2, patch: { suggestions: [suggestion] } });
+    });
+
+    // Her save was on its way when the customer clicked.
+    act(() => result.current.holdAlinaChanges(true));
+    let confirmed: Awaited<ReturnType<typeof result.current.confirm>> | undefined;
+    await act(async () => {
+      const confirming = result.current.confirm();
+      server.releasePuts();
+      confirmed = await confirming;
+    });
+    await expect(alina).resolves.toBe("applied");
+    expect(confirmed).toMatchObject({ ok: false, reason: "stale" });
+    expect(server.calls.filter((call) => call.method === "POST")).toHaveLength(0);
+
+    // The customer sees the new revision and confirms again.
+    act(() => result.current.holdAlinaChanges(false));
+    act(() => result.current.holdAlinaChanges(true));
+    await act(async () => {
+      confirmed = await result.current.confirm();
+    });
+    expect(confirmed).toMatchObject({ ok: true, confirmed: { revision: 3 } });
+  });
 });
 
 describe("usePreparation: review of #2250 taken in PR M", () => {

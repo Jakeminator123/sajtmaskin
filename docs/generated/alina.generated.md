@@ -98,20 +98,21 @@ Sköldknappen i chatten har tre befogenheter. De gäller bara när `OC_EDIT` är
 
 ## Tak och gränser
 
-| Tak                                                             | Värde                          | Källa                                                                       |
-| --------------------------------------------------------------- | ------------------------------ | --------------------------------------------------------------------------- |
-| Automatiska åtgärder per kundmeddelande (uppdrag)               | 3                              | [`agent-action-consent.ts`](../../src/lib/openclaw/agent-action-consent.ts) |
-| Väntan på byggresultat innan uppdraget släpps                   | 30 minuter                     | [`agent-action-consent.ts`](../../src/lib/openclaw/agent-action-consent.ts) |
-| Läsrundor per fråga (filer, kod, register och webb tillsammans) | 3                              | [`read-files.ts`](../../src/lib/openclaw/read-files.ts)                     |
-| Webbuppslag per fråga                                           | 2                              | [`web-lookup.ts`](../../src/lib/openclaw/web-lookup.ts)                     |
-| Hennes webbsökningar per konto                                  | 10 per timme                   | [`rate-limit.ts`](../../src/lib/rate-limit.ts)                              |
-| Utskick i ett armerat mandat                                    | högst 20                       | [`armed-mandate.ts`](../../src/lib/openclaw/debug/armed-mandate.ts)         |
-| Chattens turer per inloggat konto                               | 300 per dygn                   | [`rate-limit.ts`](../../src/lib/rate-limit.ts)                              |
-| Chattens turer per utloggad besökare (IP)                       | 30 per dygn                    | [`rate-limit.ts`](../../src/lib/rate-limit.ts)                              |
-| Chattens turer per minut                                        | 20 per minut                   | [`rate-limit.ts`](../../src/lib/rate-limit.ts)                              |
-| Frågor i förberedelsen per projekt (utöver kontots dygnstak)    | 30 per dygn                    | [`rate-limit.ts`](../../src/lib/rate-limit.ts)                              |
-| Meddelanden i historiken som skickas med                        | inloggad 40, utloggad 12       | [`message-validation.ts`](../../src/lib/openclaw/message-validation.ts)     |
-| Tecken per meddelande                                           | inloggad 8 000, utloggad 2 000 | [`message-validation.ts`](../../src/lib/openclaw/message-validation.ts)     |
+| Tak                                                                                  | Värde                          | Källa                                                                       |
+| ------------------------------------------------------------------------------------ | ------------------------------ | --------------------------------------------------------------------------- |
+| Automatiska åtgärder per kundmeddelande (uppdrag)                                    | 3                              | [`agent-action-consent.ts`](../../src/lib/openclaw/agent-action-consent.ts) |
+| Väntan på byggresultat innan uppdraget släpps                                        | 30 minuter                     | [`agent-action-consent.ts`](../../src/lib/openclaw/agent-action-consent.ts) |
+| Läsrundor per fråga (filer, kod, register och webb tillsammans)                      | 3                              | [`read-files.ts`](../../src/lib/openclaw/read-files.ts)                     |
+| Webbuppslag per fråga                                                                | 2                              | [`web-lookup.ts`](../../src/lib/openclaw/web-lookup.ts)                     |
+| Hennes webbsökningar per konto                                                       | 10 per timme                   | [`rate-limit.ts`](../../src/lib/rate-limit.ts)                              |
+| Utskick i ett armerat mandat                                                         | högst 20                       | [`armed-mandate.ts`](../../src/lib/openclaw/debug/armed-mandate.ts)         |
+| Chattens turer per inloggat konto                                                    | 300 per dygn                   | [`rate-limit.ts`](../../src/lib/rate-limit.ts)                              |
+| Chattens turer per utloggad besökare (IP)                                            | 30 per dygn                    | [`rate-limit.ts`](../../src/lib/rate-limit.ts)                              |
+| Chattens turer per minut                                                             | 20 per minut                   | [`rate-limit.ts`](../../src/lib/rate-limit.ts)                              |
+| Frågor i förberedelsen per projekt (utöver kontots dygnstak; stängt vid lagringsfel) | 30 per dygn                    | [`rate-limit.ts`](../../src/lib/rate-limit.ts)                              |
+| Frågor i förberedelsen per konto (utöver kontots dygnstak; stängt vid lagringsfel)   | 90 per dygn                    | [`chat-quota.ts`](../../src/lib/openclaw/chat-quota.ts)                     |
+| Meddelanden i historiken som skickas med                                             | inloggad 40, utloggad 12       | [`message-validation.ts`](../../src/lib/openclaw/message-validation.ts)     |
+| Tecken per meddelande                                                                | inloggad 8 000, utloggad 2 000 | [`message-validation.ts`](../../src/lib/openclaw/message-validation.ts)     |
 
 Utloggade delar dessutom ett dygnstak (`OPENCLAW_GUEST_DAILY_TURN_CAP`, se «Flaggor»). Hela sajtens kod skickas med automatiskt bara när en inloggad ägares version är liten (`OPENCLAW_SMALL_SITE_FULL_CODE_*` i [`server-context.ts`](../../src/lib/openclaw/server-context.ts)).
 

@@ -78,6 +78,7 @@ export const RATE_LIMITS: Record<string, RateLimitConfig> = {
   "openclaw:chat:account-day": { maxRequests: 300, windowMs: 24 * 60 * 60 * 1000 },
   // L5c PR N (samordnarens beslut 2026-12-14): Alinas frågor i förberedelsen
   // före första bygget, per projekt och dygn, utöver kontots dygnstak ovan.
+  // Stängt vid lagringsfel; kontotaket för förberedelsen (90) står i chat-quota.ts.
   "alina:preparation:project-day": { maxRequests: 30, windowMs: 24 * 60 * 60 * 1000 },
   "openclaw:source-page": { maxRequests: 8, windowMs: 60 * 1000 },
   "openclaw:read-task": { maxRequests: 6, windowMs: 60 * 60 * 1000 },

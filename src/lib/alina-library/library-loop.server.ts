@@ -288,7 +288,7 @@ export async function runLibraryTurn(input: RunLibraryTurnInput): Promise<Librar
       : { workload: LIBRARY_USAGE_WORKLOAD };
     let messages: LibraryGatewayMessage[] = [
       ...(input.isNewSession
-        ? [{ role: "system" as const, content: buildLibrarySystemPrompt({ userName: input.userName }) }]
+        ? [{ role: "system" as const, content: buildLibrarySystemPrompt({ userName: input.userName, preparation: Boolean(preparation) }) }]
         : []),
       {
         role: "user",

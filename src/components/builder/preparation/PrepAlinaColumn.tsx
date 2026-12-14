@@ -23,8 +23,14 @@ import {
   LibraryStreamError,
   type LibraryTransport,
 } from "@/components/alina-library/library-stream";
-import { LIBRARY_LIMITS, type LibraryChatEvent, type LibraryProposal } from "@/lib/alina-library/contract";
-import { SKETCH_PART_KIND_LABEL, type LibrarySketch } from "@/lib/alina-library/sketch/model";
+import { LIBRARY_LIMITS, type LibraryChatEvent, type LibraryItemRef, type LibraryProposal } from "@/lib/alina-library/contract";
+import {
+  SKETCH_EFFECTS,
+  SKETCH_PART_KIND_LABEL,
+  type LibrarySketch,
+  type SketchEffectState,
+  type SketchPart,
+} from "@/lib/alina-library/sketch/model";
 import type { PreparationAlinaProposal, PreparationController } from "@/lib/builder/preparation/use-preparation";
 import type { PreparationBasisV1 } from "@/lib/builder/preparation/types";
 
@@ -60,25 +66,117 @@ export function mergeCardSuggestions(current: Suggestions, cards: readonly Libra
   return [...current, ...added].slice(-SUGGESTION_MAX_ITEMS);
 }
 
+function sourceText(source: LibraryItemRef): string {
+  return `${source.registry}/${source.name}`;
+}
+
+function effectLabel(effect: SketchEffectState): string {
+  return SKETCH_EFFECTS[effect.id]?.label ?? effect.id;
+}
+
+const TOKEN_LABEL: Record<string, string> = {
+  mode: "läge",
+  primary: "huvudfärg",
+  accent: "accentfärg",
+  background: "bakgrund",
+  radius: "rundning",
+  fontHeading: "rubriktypsnitt",
+  fontBody: "brödtextens typsnitt",
+  density: "luft",
+  motion: "rörelse",
+};
+
+/** The token keys whose value differs, said as «huvudfärg #123456». */
+function tokenChanges(before: Record<string, unknown>, after: Record<string, unknown>): string[] {
+  const keys = [...new Set([...Object.keys(before), ...Object.keys(after)])];
+  return keys
+    .filter((key) => (before[key] ?? null) !== (after[key] ?? null))
+    .map((key) => `${TOKEN_LABEL[key] ?? key} ${after[key] ?? "som sajten"}`);
+}
+
+/** What changes on a part that is already on the sketch: everything that reaches the build. */
+function partChanges(before: SketchPart, after: SketchPart): string[] {
+  const name = after.title;
+  const lines: string[] = [];
+  if (before.title !== after.title) lines.push(`Byter namn: ${before.title} blir ${after.title}`);
+  if (before.route !== after.route || before.parentId !== after.parentId) lines.push(`Flyttar: ${name}`);
+  if (before.kind !== after.kind || before.capabilityId !== after.capabilityId || before.hard !== after.hard) {
+    lines.push(after.hard
+      ? `Ändrar ${name} till en koppling (kräver ett eget konto och kopplas i ett senare steg)`
+      : `Ändrar vad ${name} är: ${SKETCH_PART_KIND_LABEL[after.kind].toLowerCase()}`);
+  }
+  if ((before.note ?? null) !== (after.note ?? null)) {
+    lines.push(after.note ? `Anteckning på ${name}: «${after.note}»` : `Tar bort anteckningen på ${name}`);
+  }
+  const beforeSource = before.source ? sourceText(before.source) : null;
+  const afterSource = after.source ? sourceText(after.source) : null;
+  if (beforeSource !== afterSource) {
+    lines.push(afterSource ? `Ny källa för ${name}: ${afterSource}` : `Tar bort källan för ${name}`);
+  }
+  const tokens = tokenChanges(before.tokens, after.tokens);
+  if (tokens.length > 0) lines.push(`Ändrar utseendet på ${name}: ${tokens.join(", ")}`);
+  const oldEffects = new Map(before.effects.map((effect) => [effect.id, effect]));
+  const newIds = new Set(after.effects.map((effect) => effect.id));
+  for (const effect of after.effects) {
+    const old = oldEffects.get(effect.id);
+    if (!old) lines.push(`Ny effekt på ${name}: ${effectLabel(effect)}${effect.enabled ? "" : " (avslagen)"}`);
+    else if (old.enabled !== effect.enabled) lines.push(`${effect.enabled ? "Slår på" : "Slår av"} effekten ${effectLabel(effect)} på ${name}`);
+    else if (old.level !== effect.level) lines.push(`Ändrar styrkan på effekten ${effectLabel(effect)} på ${name}`);
+  }
+  for (const effect of before.effects) {
+    if (!newIds.has(effect.id)) lines.push(`Tar bort effekten ${effectLabel(effect)} från ${name}`);
+  }
+  return lines;
+}
+
+/** A new part, with what it carries to the build (its note, source and effects). */
+function newPartLines(part: SketchPart): string[] {
+  const head = part.kind === "capability"
+    ? part.hard
+      ? `Ny koppling: ${part.title} (kräver ett eget konto och kopplas i ett senare steg)`
+      : `Ny funktion: ${part.title}`
+    : `Ny ${SKETCH_PART_KIND_LABEL[part.kind].toLowerCase()}: ${part.title}`;
+  return [
+    head,
+    ...(part.source ? [`Källa för ${part.title}: ${sourceText(part.source)}`] : []),
+    ...(part.effects.length > 0 ? [`Effekter på ${part.title}: ${part.effects.map(effectLabel).join(", ")}`] : []),
+    ...(part.note ? [`Anteckning på ${part.title}: «${part.note}»`] : []),
+  ];
+}
+
 /**
  * What a sketch proposal would change, in lines the customer can read before
- * deciding: every added part, and functions and connections said as such.
+ * deciding: added and removed parts and pages, and on the parts already there
+ * every change that reaches the build (notes, sources, tokens, effects).
+ * Functions and connections are said as such.
  */
 export function describeSketchChange(current: LibrarySketch | null, next: LibrarySketch | null): string[] {
   if (!next) return ["Tar bort skissen."];
+  const lines: string[] = [];
+  const oldRoutes = new Set((current?.routes ?? []).map((route) => route.path));
+  const newRoutes = new Set(next.routes.map((route) => route.path));
+  for (const route of next.routes) if (!oldRoutes.has(route.path)) lines.push(`Ny sida: ${route.title} (${route.path})`);
+  const goneRoutes = (current?.routes ?? []).filter((route) => !newRoutes.has(route.path));
+  if (goneRoutes.length > 0) lines.push(`Tar bort sidan: ${goneRoutes.map((route) => route.title).join(", ")}`);
+
   const before = new Map((current?.parts ?? []).map((part) => [part.id, part]));
-  const lines = next.parts.filter((part) => !before.has(part.id)).map((part) => {
-    if (part.kind === "capability") {
-      return part.hard
-        ? `Ny koppling: ${part.title} (kräver ett eget konto och kopplas i ett senare steg)`
-        : `Ny funktion: ${part.title}`;
-    }
-    return `Ny ${SKETCH_PART_KIND_LABEL[part.kind].toLowerCase()}: ${part.title}`;
-  });
+  for (const part of next.parts) {
+    const old = before.get(part.id);
+    lines.push(...(old ? partChanges(old, part) : newPartLines(part)));
+  }
   const kept = new Set(next.parts.map((part) => part.id));
   const removed = [...before.values()].filter((part) => !kept.has(part.id));
   if (removed.length > 0) lines.push(`Tar bort: ${removed.map((part) => part.title).join(", ")}`);
-  if (lines.length === 0) lines.push("Ändrar delar som redan finns på skissen.");
+
+  if (current) {
+    const tokens = tokenChanges(
+      current.tokens as unknown as Record<string, unknown>,
+      next.tokens as unknown as Record<string, unknown>,
+    );
+    if (tokens.length > 0) lines.push(`Ändrar sajtens utseende: ${tokens.join(", ")}`);
+  }
+  // Only the order changed (or nothing the customer reads): said so, never an empty card.
+  if (lines.length === 0) lines.push("Ändrar ordningen på delar som redan finns på skissen.");
   return lines;
 }
 
@@ -150,6 +248,13 @@ export function PrepAlinaColumn({ projectId, controller, disabled = false, trans
   // A running answer stops with the column. (The panel keys the column by project:
   // another project is another conversation.)
   useEffect(() => () => abortRef.current?.abort(), []);
+  // PR #2259 F2: the confirmation or the start locks the column, and her answer
+  // stops there; nothing she sends after it reaches the basis.
+  const lockedRef = useRef(disabled);
+  useEffect(() => {
+    lockedRef.current = disabled;
+    if (disabled) abortRef.current?.abort();
+  }, [disabled]);
 
   const patchTurn = useCallback((id: string, patch: Partial<Turn> | ((turn: Turn) => Partial<Turn>)) => {
     setTurns((all) => all.map((turn) => (turn.id === id ? { ...turn, ...(typeof patch === "function" ? patch(turn) : patch) } : turn)));
@@ -188,6 +293,11 @@ export function PrepAlinaColumn({ projectId, controller, disabled = false, trans
     }
   }, [patchTurn]);
 
+  const stoppedText = useCallback(
+    () => (lockedRef.current ? "Frågan avbröts när underlaget bekräftades. Fråga igen om du vill." : "Frågan avbröts."),
+    [],
+  );
+
   const ask = useCallback(async (raw: string) => {
     const question = raw.trim().slice(0, LIBRARY_LIMITS.maxQuestionChars);
     if (!question || running || disabled) return;
@@ -222,7 +332,7 @@ export function PrepAlinaColumn({ projectId, controller, disabled = false, trans
         }
       }
       if (controller.signal.aborted) {
-        patchTurn(turnId, { state: "stopped", notice: "Frågan avbröts." });
+        patchTurn(turnId, { state: "stopped", notice: stoppedText() });
         return;
       }
       if (outcome !== "done") {
@@ -232,7 +342,7 @@ export function PrepAlinaColumn({ projectId, controller, disabled = false, trans
       }
     } catch (error) {
       if (controller.signal.aborted) {
-        patchTurn(turnId, { state: "stopped", notice: "Frågan avbröts." });
+        patchTurn(turnId, { state: "stopped", notice: stoppedText() });
         return;
       }
       sessionRef.current = undefined;
@@ -242,7 +352,7 @@ export function PrepAlinaColumn({ projectId, controller, disabled = false, trans
       setRunning(false);
     }
     patchTurn(turnId, notice ? { state: "failed", notice } : { state: "done" });
-  }, [chat, disabled, onEvent, patchTurn, running]);
+  }, [chat, disabled, onEvent, patchTurn, running, stoppedText]);
 
   const stop = () => abortRef.current?.abort();
 
@@ -278,7 +388,7 @@ export function PrepAlinaColumn({ projectId, controller, disabled = false, trans
               <li key={proposal.id} className="border-brand-blue/30 bg-brand-blue/5 space-y-1.5 rounded-md border px-3 py-2">
                 <p className="text-foreground text-xs font-medium">{title}</p>
                 <ul className="text-muted-foreground list-disc space-y-0.5 pl-4 text-xs">
-                  {lines.map((line) => <li key={line}>{line}</li>)}
+                  {lines.map((line, index) => <li key={`${index}:${line}`} className="break-words">{line}</li>)}
                 </ul>
                 <div className="flex flex-wrap gap-2 pt-1">
                   <Button type="button" size="xs" variant="outline" disabled={disabled} onClick={() => controller.applyProposal(proposal.id)}>
