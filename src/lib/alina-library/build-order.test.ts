@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { MAX_AGENT_CAPABILITIES, MAX_AGENT_COMPONENTS } from "@/lib/openclaw/agent-build-order";
 import { START_BUILD_PROMPT_MAX_CHARS } from "@/lib/openclaw/text-field-actions";
-import { directiveToBuildOrder } from "./build-order";
+import { directiveToBuildOrder, sketchOrderText } from "./build-order";
 import type { LibraryBuildDirective, LibraryDirectiveStep } from "./contract";
 import { compileSketchDirective } from "./sketch/compile";
 import { renderSiteEffectsModule } from "./sketch/markers";
@@ -35,6 +35,11 @@ describe("directiveToBuildOrder from a sketch", () => {
       packages: [],
       capabilities: ["booking-request", "site-search", "scroll-parallax", "motion"],
     });
+  });
+
+  it("writes the same order text as the pure sketchOrderText, without the agent order's notes", () => {
+    expect(sketchOrderText(directive)).toBe(order.prompt);
+    for (const note of order.notes) expect(order.prompt).not.toContain(note);
   });
 
   it("ships the effect manifest as a file", () => {
