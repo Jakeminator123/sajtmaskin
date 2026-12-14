@@ -495,6 +495,59 @@ describe.skipIf(!target.url)("the build basis against real Postgres (delivery 2,
     }
   });
 
+  // N4 (G7, the review of #2260): the start's receipt and its check after admission commit while the
+  // customer's confirmation of the same revision under a new id waits on the draft row. A single UPDATE
+  // checked the row again after the wait, but read the receipts as before it, and moved the pointer away
+  // from the live order: a second start could then build, and be charged, once more.
+  it("never moves the pointer away from an order admitted while the confirmation waits on the draft row (N4)", async () => {
+    const owner = await newProject("n4_lock");
+    const draftId = service.preparationDraftId(owner.projectId);
+    const saved = await save(owner, null);
+    const first = await confirm(owner, 1, saved.digest);
+    const [k1, k2] = [randomUUID(), randomUUID()];
+    expect(await claim(owner, 1, k1)).toMatchObject({ ok: true, frozen: { id: first.id } });
+
+    const poolDb = state.db;
+    const start = await pool.connect();
+    try {
+      // The start's admission and both checks, in the stream's order, in one transaction left open:
+      // it holds the draft row (the check after admission wrote it), and nothing of it is visible yet.
+      await start.query("begin");
+      state.db = drizzle(start, { schema });
+      const receipt = await admit(owner, k1, first.id);
+      expect(await otherLive(owner, first.id, k1)).toBeNull();
+      expect(await service.holdPreparationAfterAdmission(owner, first.id, k1)).toBe(true);
+      state.db = poolDb;
+      expect(await rawPayload(receipt.id), "the receipt must not be visible before the start commits").toBeUndefined();
+
+      // Meanwhile the facts change and the customer confirms the same revision again: a new id.
+      factsState.next = { hours: { mode: "unspecified", week: null },
+        contact: { phone: "040-12 34 56", email: null, orgNumber: null, address: null }, lastSetAt: "2026-12-14T09:00:00.000Z" };
+      let settled = false;
+      const pending = service.confirmPreparation(owner, { revision: 1, digest: saved.digest });
+      pending.then(() => { settled = true; }, () => { settled = true; });
+      let waiting = 0;
+      for (let attempt = 0; attempt < 100 && !settled && waiting < 1; attempt++) {
+        const result = await pool.query(
+          `select count(*)::int as n from pg_stat_activity where wait_event_type = 'Lock' and pid <> pg_backend_pid()
+             and query like '%"prompt_handoffs"%' and query not ilike 'insert%'`);
+        waiting = result.rows[0].n;
+        if (waiting < 1) await new Promise((resolve) => setTimeout(resolve, 50));
+      }
+      expect(waiting, "the confirmation must wait on the draft row while the start is open").toBe(1);
+      await start.query("commit");
+
+      expect(await pending).toEqual({ ok: false, reason: "already_started", id: first.id, startedBy: k1 });
+    } finally {
+      state.db = poolDb;
+      factsState.next = null;
+      await start.query("rollback").catch(() => null);
+      start.release();
+    }
+    expect((await rawPayload(draftId))?.confirmed).toEqual({ revision: 1, digest: saved.digest, id: first.id, startedBy: k1 });
+    expect(await claim(owner, 1, k2)).toEqual({ ok: false, reason: "already_started", startedBy: k1 });
+  });
+
   it("changes nothing, and writes nothing new, once the project is no longer the account's own", async () => {
     const owner = await newProject("owner_change");
     const saved = await save(owner, null);
