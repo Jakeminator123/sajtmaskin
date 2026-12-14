@@ -31,6 +31,8 @@ interface LoadedCatalog {
   /** Officiella block med svenska sökord i kategorierna (`officialSearchItem`). */
   officialBlocks: SearchableIndexItem[];
   byId: Map<string, ComponentCatalogItem>;
+  /** Namnrymder vars publicerade index inte lästes (registrens reservlista, eller inget officiellt index). */
+  unreadIndexes: Set<string>;
 }
 
 /**
@@ -119,6 +121,7 @@ async function loadCatalog(): Promise<LoadedCatalog> {
     registries: toCommunitySearchRegistries(catalog.items),
     officialBlocks: officialBlocks.map(officialSearchItem),
     byId,
+    unreadIndexes: new Set([...catalog.unreadIndexes, ...(official ? [] : [OFFICIAL_REGISTRY])]),
   };
 }
 
@@ -141,6 +144,9 @@ export function createComponentCatalog(): ComponentCatalog {
         .sort((a, b) => b.score - a.score)
         .flatMap((hit) => byId.get(`${hit.registry}/${hit.name}`) ?? [])
         .slice(0, limit);
+    },
+    async indexRead(namespace) {
+      return !(await catalog()).unreadIndexes.has(namespace);
     },
   };
 }
