@@ -52,7 +52,10 @@ export const UNBILLED_ORDER_PREFIX = "f07-unbilled:";
  * of the five, and that the customer can repeat himself: a follow-up the
  * guards reverted whole (`change_not_applied`, fynd 3 on #2237) and a request
  * the provider refused as too long or too large (`isRequestTooLarge` in
- * `provider-error-messages.ts`). They cost the customer nothing; without a
+ * `provider-error-messages.ts`). F2 on #2254 (the coordinator's decision,
+ * the owner is asked afterwards): also an `our_fault` stop on our install
+ * tooling, which the customer's code can bring about (`QualityGateStopCause`
+ * in `generation-billing.ts`). They cost the customer nothing; without a
  * cap the model cost could repeat at cost 0. Never counted here: our
  * infrastructure fault, a provider fault, the customer's stop, a question,
  * a system autofix the server verified, and an ending after any other thrown
