@@ -23,6 +23,8 @@ export type PreparationStartRefusal = {
   startedBy: string | null;
   /** The project's chat the builder found for an already started build. */
   chatId: string | null;
+  /** The builder's address of that chat («Öppna bygget»). */
+  chatHref: string | null;
 };
 
 export type PreparationSession = {

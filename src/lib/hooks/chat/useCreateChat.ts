@@ -736,7 +736,10 @@ export function useCreateChat(
           streamController.signal.throwIfAborted();
           // L5b PR M: the server refused the start from the confirmed basis
           // (#2251). It wrote no receipt, so the order is done; the welcome's
-          // panel opens again with the reason and offers the next step.
+          // panel opens again with the reason and offers the next step. An
+          // already started build is offered as a link, never opened by itself:
+          // a build the customer stopped holds the confirmation until it has
+          // ended, and its chat is not where the customer wants to land.
           const preparationReason = preparedRevision === null ? null
             : typeof errorData?.reason === "string" && errorData.reason.startsWith("preparation_") ? errorData.reason
               : response.status === 404 ? "preparation_not_found" : null;
@@ -745,11 +748,6 @@ export function useCreateChat(
             const startedChatId = preparationReason === "preparation_already_started" && appProjectId
               ? await readProjectChatId(appProjectId, streamController.signal) : null;
             streamController.signal.throwIfAborted();
-            if (startedChatId) {
-              setChatId(startedChatId);
-              const params = buildBuilderParams({ chatId: startedChatId, project: appProjectId ?? undefined, buildIntent: effectiveBuildIntent });
-              router.replace(`/builder?${params.toString()}`);
-            }
             setMessages([]);
             reportPreparationStartRefusal({
               reason: preparationReason,
@@ -757,9 +755,11 @@ export function useCreateChat(
                 ? errorData.message : "Bygget kunde inte startas från byggunderlaget.",
               startedBy: typeof errorData?.startedBy === "string" ? errorData.startedBy : null,
               chatId: startedChatId,
+              chatHref: startedChatId
+                ? `/builder?${buildBuilderParams({ chatId: startedChatId, project: appProjectId ?? undefined, buildIntent: effectiveBuildIntent }).toString()}`
+                : null,
             });
-            if (startedChatId) toast("Bygget har redan startats och visas här.");
-            return Boolean(startedChatId);
+            return false;
           }
           if (isDefiniteBuildRejection(response.status, errorData)) {
             finishBuildRequest(orderScope, order.id);

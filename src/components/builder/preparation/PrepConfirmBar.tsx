@@ -7,9 +7,10 @@
  * bekräfta är gratis och anropar ingen modell; bara starten kostar.
  *
  * Serverns nej till starten (#2251) kommer tillbaka hit som `refusal` och
- * säger vad kunden kan göra. Inget startas om av sig självt.
+ * säger vad kunden kan göra. Inget startas om av sig självt, och ett redan
+ * startat bygge öppnas bara när kunden väljer det.
  */
-import { useEffect, useRef, useState } from "react";
+import { useState } from "react";
 import { ArrowRight, Loader2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import type { PreparationStartRefusal } from "@/lib/builder/preparation/preparation-session";
@@ -17,23 +18,24 @@ import type { CapacityReport } from "@/lib/builder/preparation/types";
 import type { PreparationController } from "@/lib/builder/preparation/use-preparation";
 import { CapacityNotice, capacityNeedsChanges } from "./CapacityNotice";
 
-/** What the customer reads for each refusal of the start, and whether a new confirmation helps. */
-export function describeStartRefusal(refusal: PreparationStartRefusal): { text: string; reconfirm: boolean } {
+/**
+ * What the customer reads for each refusal of the start (#2251). A new
+ * confirmation is free and is always the next step: it also releases a
+ * confirmation whose build died. A build the customer stopped holds the
+ * basis until it has ended on the server, so that case says how long.
+ */
+export function describeStartRefusal(refusal: PreparationStartRefusal): string {
   switch (refusal.reason) {
     case "preparation_already_started":
-      return {
-        text: refusal.chatId
-          ? "Bygget har redan startats."
-          : "Ett bygge från den här bekräftelsen har redan startats. Har det avbrutits kan det dröja några sekunder innan det släpper. Bekräfta igen om du vill bygga på nytt.",
-        reconfirm: !refusal.chatId,
-      };
+      return "Bygget är redan startat från det här underlaget. Har du nyss avbrutit ett bygge avslutas det först på servern, " +
+        "vilket kan ta upp till cirka 20 minuter. Öppna bygget, eller bekräfta igen om en stund.";
     case "preparation_unconfirmed_changes":
     case "preparation_not_latest":
     case "preparation_facts_changed":
     case "preparation_not_found":
-      return { text: "Underlaget har ändrats sedan bekräftelsen. Läs igenom det och bekräfta igen.", reconfirm: true };
+      return "Underlaget har ändrats sedan bekräftelsen. Läs igenom det och bekräfta igen.";
     default:
-      return { text: refusal.message, reconfirm: true };
+      return refusal.message;
   }
 }
 
@@ -61,16 +63,14 @@ export function PrepConfirmBar({
 }: PrepConfirmBarProps) {
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
-  const [capacity, setCapacity] = useState<{ report: CapacityReport; revision: number | null } | null>(null);
+  const [capacity, setCapacity] = useState<CapacityReport | null>(null);
   const [acknowledged, setAcknowledged] = useState(false);
-  // The revision after the confirm's own save: the props of the click's render are older.
-  const revisionRef = useRef(controller.revision);
-  useEffect(() => {
-    revisionRef.current = controller.revision;
-  });
 
-  // A notice belongs to the revision it was given for; a new change asks again.
-  const shownCapacity = capacity && capacity.revision === controller.revision && !controller.dirty ? capacity.report : null;
+  // A notice belongs to the basis it was given for: the customer's next change
+  // drops it, and the next confirmation asks again (set during render, React's
+  // pattern for state that follows a prop).
+  if (capacity && controller.dirty && !busy) setCapacity(null);
+  const shownCapacity = controller.dirty ? null : capacity;
   const refusalText = refusal ? describeStartRefusal(refusal) : null;
   const blockedByCapacity = shownCapacity ? capacityNeedsChanges(shownCapacity) || !acknowledged : false;
   const stale = controller.status === "stale";
@@ -90,7 +90,7 @@ export function PrepConfirmBar({
         return;
       }
       if (result.reason === "capacity") {
-        setCapacity({ report: result.capacity, revision: revisionRef.current });
+        setCapacity(result.capacity);
         setAcknowledged(false);
         return;
       }
@@ -102,10 +102,10 @@ export function PrepConfirmBar({
     }
   };
 
-  const label = starting ? "Bygget startar…" : refusalText?.reconfirm ? "Bekräfta igen och bygg" : "Bekräfta och bygg";
+  const label = starting ? "Bygget startar…" : refusal ? "Bekräfta igen och bygg" : "Bekräfta och bygg";
 
   return (
-    <div className="bg-card border-border/60 sticky bottom-0 mt-4 space-y-2 border-t pt-3 pb-1">
+    <div className="bg-card border-border/60 sticky -bottom-4 mt-4 space-y-2 border-t pt-3 pb-4">
       {shownCapacity ? (
         <CapacityNotice
           capacity={shownCapacity}
@@ -115,7 +115,14 @@ export function PrepConfirmBar({
         />
       ) : null}
       {refusalText ? (
-        <p role="alert" className="text-xs leading-relaxed text-amber-200">{refusalText.text}</p>
+        <div role="alert" className="space-y-1.5">
+          <p className="text-xs leading-relaxed text-amber-200">{refusalText}</p>
+          {refusal?.chatHref ? (
+            <Button asChild size="xs" variant="outline">
+              <a href={refusal.chatHref}>Öppna bygget</a>
+            </Button>
+          ) : null}
+        </div>
       ) : null}
       {message ? <p role="alert" className="text-xs leading-relaxed text-rose-300">{message}</p> : null}
       {!canStart && !starting ? (

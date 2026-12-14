@@ -208,8 +208,8 @@ export function DossierCatalogList({
                               disabled={pickDisabled}
                               onClick={() => onPrimary(entry.id)}
                             >
-                              Huvudknapp
-                              <span className="sr-only"> till {entry.label}</span>
+                              Huvudknapp{" "}
+                              <span className="sr-only">till {entry.label}</span>
                             </Button>
                           ) : null}
                           {onExclude ? (
@@ -222,8 +222,8 @@ export function DossierCatalogList({
                               disabled={pickDisabled}
                               onClick={() => onExclude(entry.id)}
                             >
-                              Välj bort
-                              <span className="sr-only"> {entry.label}</span>
+                              Välj bort{" "}
+                              <span className="sr-only">{entry.label}</span>
                             </Button>
                           ) : null}
                         </div>

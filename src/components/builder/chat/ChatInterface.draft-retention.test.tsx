@@ -25,6 +25,8 @@ import {
   setCurrentInitBuildChoices,
 } from "@/lib/builder/init-build-choices";
 
+import { closePreparationSession, getPreparationSession } from "@/lib/builder/preparation/preparation-session";
+
 vi.mock("sonner", () => ({
   toast: { success: vi.fn(), error: vi.fn(), warning: vi.fn() },
 }));
@@ -484,5 +486,53 @@ describe("ChatInterface draft retention", () => {
       as: "f3_deterministic_release",
     });
     await waitFor(() => expect(textarea.value).toBe(""));
+  });
+
+  // L5b PR M, prov 5: the guest pressed «Förbered» and leaves for the sign-in.
+  describe("the guest's preparation over the sign-in", () => {
+    const SAVE_ID = "0b5c1f6e-8a3d-4c2b-9e7f-1a2b3c4d5e6f";
+    afterEach(() => {
+      closePreparationSession();
+      resetInitBuildChoices();
+    });
+
+    it("keeps the preparation when the page leaves with an empty box", () => {
+      window.history.replaceState({}, "", "/builder?project=proj_1");
+      render(<ChatInterface chatId={null} />);
+      savePendingBuilderDraft({ text: "", returnTo: "/builder?project=proj_1", preparationOpen: true, preparationSaveId: SAVE_ID });
+      act(() => { window.dispatchEvent(new Event("pagehide")); });
+      expect(readPendingBuilderDraft()).toMatchObject({ text: "", preparationOpen: true, preparationSaveId: SAVE_ID });
+    });
+
+    it("keeps the preparation when the page leaves with text in the box", () => {
+      window.history.replaceState({}, "", "/builder?project=proj_1");
+      render(<ChatInterface chatId={null} />);
+      savePendingBuilderDraft({ text: "", returnTo: "/builder?project=proj_1", preparationOpen: true, preparationSaveId: SAVE_ID });
+      fireEvent.change(screen.getByLabelText("Beskriv vad du vill bygga"), { target: { value: "Bygg en frisörsajt" } });
+      act(() => { window.dispatchEvent(new Event("pagehide")); });
+      expect(readPendingBuilderDraft()).toMatchObject({
+        text: "Bygg en frisörsajt", preparationOpen: true, preparationSaveId: SAVE_ID,
+      });
+    });
+
+    it("opens the preparation again after the return, with the save id for the hook", async () => {
+      window.history.replaceState({}, "", "/builder?project=proj_1");
+      savePendingBuilderDraft({
+        text: "Bygg en frisörsajt", returnTo: "/builder?project=proj_1", preparationOpen: true, preparationSaveId: SAVE_ID,
+      });
+      render(<ChatInterface chatId={null} />);
+      const textarea = await screen.findByLabelText("Beskriv vad du vill bygga");
+      await waitFor(() => expect((textarea as HTMLTextAreaElement).value).toBe("Bygg en frisörsajt"));
+      expect(getPreparationSession()).toMatchObject({ open: true, projectId: null, resumeSaveId: SAVE_ID });
+    });
+
+    it("opens nothing for a draft without a preparation", async () => {
+      window.history.replaceState({}, "", "/builder?project=proj_1");
+      savePendingBuilderDraft({ text: "Bygg en frisörsajt", returnTo: "/builder?project=proj_1" });
+      render(<ChatInterface chatId={null} />);
+      const textarea = await screen.findByLabelText("Beskriv vad du vill bygga");
+      await waitFor(() => expect((textarea as HTMLTextAreaElement).value).toBe("Bygg en frisörsajt"));
+      expect(getPreparationSession().open).toBe(false);
+    });
   });
 });
