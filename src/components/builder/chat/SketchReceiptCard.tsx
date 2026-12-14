@@ -113,8 +113,26 @@ function Group({ heading, children }: { heading: string; children: ReactNode }) 
   );
 }
 
+/**
+ * N4 on #2263: whether the receipt describes the shown version's files.
+ * - `current`: the checked files, or a version where only the effect list changed;
+ * - `stale`: the files changed after the check (a repair, the customer's or a quick edit, another build);
+ * - `unknown`: the receipt does not say which files it checked, or they could not be read;
+ * - `checking`: being compared.
+ * Only `current` shows the outcomes as valid and the effect switch.
+ */
+export type SketchReceiptFreshness = "current" | "stale" | "unknown" | "checking";
+
+const FRESHNESS_TEXT: Record<Exclude<SketchReceiptFreshness, "current">, string> = {
+  stale: "Sajtens filer har ändrats sedan kvittot gjordes. Utfallen nedan gäller en tidigare version och är inte kontrollerade för den som visas.",
+  unknown: "Det går inte att avgöra om kvittot gäller versionen som visas. Utfallen nedan är inte kontrollerade för den.",
+  checking: "Kontrollerar att kvittot gäller versionen som visas …",
+};
+
 type Props = {
   receipt: SketchBuildReceiptV1;
+  /** Whether the receipt describes the shown version's files: only `current` is shown as valid. */
+  freshness: SketchReceiptFreshness;
   /** PR H2: the switch for one effect. Rendered only for an effect that can be switched. */
   renderEffectControl?: (effect: SketchReceiptEffect) => ReactNode;
   defaultOpen?: boolean;
@@ -125,8 +143,9 @@ type Props = {
   superseded?: boolean;
 };
 
-export function SketchReceiptCard({ receipt, renderEffectControl, defaultOpen = false, superseded = false }: Props) {
+export function SketchReceiptCard({ receipt, freshness, renderEffectControl, defaultOpen = false, superseded = false }: Props) {
   const [open, setOpen] = useState(defaultOpen);
+  const current = freshness === "current";
   const titleOf = new Map(receipt.parts.map((part) => [part.id, part.title]));
   const built = receipt.parts.filter((part) => part.use !== "deferred");
   const later = receipt.parts.filter((part) => part.use === "deferred");
@@ -146,7 +165,11 @@ export function SketchReceiptCard({ receipt, renderEffectControl, defaultOpen = 
         <span className="flex items-center gap-2">
           <ClipboardCheck className="text-muted-foreground h-4 w-4" aria-hidden="true" />
           <span className="text-foreground font-medium">Skisskvitto</span>
-          {receipt.checked ? (
+          {!current ? (
+            <Badge variant="outline" className="text-[10px] text-amber-300">
+              {freshness === "checking" ? "Kontrollerar …" : "Behöver kontrolleras igen"}
+            </Badge>
+          ) : receipt.checked ? (
             <Badge variant="outline" className={cn("text-[10px]", attention > 0 ? "text-amber-300" : "text-emerald-300")}>
               {inPlace} av {built.length} delar på plats
             </Badge>
@@ -166,8 +189,12 @@ export function SketchReceiptCard({ receipt, renderEffectControl, defaultOpen = 
         </p>
       ) : null}
 
+      {!current ? (
+        <p className="mt-1 text-[11px] text-amber-300" role="status">{FRESHNESS_TEXT[freshness]}</p>
+      ) : null}
+
       {open ? (
-        <div className="mt-2 space-y-3">
+        <div className={cn("mt-2 space-y-3", !current && "opacity-50")} data-freshness={freshness}>
           {!receipt.checked ? (
             <p className="text-muted-foreground text-[11px]">
               Kontrollen av skissens delar kunde inte göras för den här versionen. Bygget påverkas inte.
@@ -193,8 +220,8 @@ export function SketchReceiptCard({ receipt, renderEffectControl, defaultOpen = 
                   title={effectLabel(effect.effect)}
                   detail={`${titleOf.get(effect.part) ?? "Delen"}${effect.enabled ? "" : " · avstängd i skissen"}`}
                   status={EFFECT_TEXT[effect.status].text} tone={EFFECT_TEXT[effect.status].tone}>
-                  {/* PR H2: effektbrytaren sätts in här (inte på ett ersatt kvitto). */}
-                  {effect.status === "switchable" && renderEffectControl && !superseded ? renderEffectControl(effect) : null}
+                  {/* PR H2: effektbrytaren sätts in här (inte på ett ersatt kvitto, och bara när kvittot gäller den visade versionen). */}
+                  {effect.status === "switchable" && renderEffectControl && !superseded && current ? renderEffectControl(effect) : null}
                 </Row>
               ))}
             </Group>
