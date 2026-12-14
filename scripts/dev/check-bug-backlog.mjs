@@ -272,6 +272,11 @@ const RETIRED_ID_LEDGER = Object.freeze([
   // kostnadskontroll.
   "SM-198",
   "SM-199",
+  // 2026-12-14: genomgangen av svarmrapporten. Fliken laser projektnamnet ur
+  // svaret nar servern inte bytte namn, och sessionen bar losenordets
+  // fingeravtryck sa att ett losenordsbyte stanger aldre inloggningar.
+  "SM-149",
+  "SM-166",
 ]);
 
 /**
