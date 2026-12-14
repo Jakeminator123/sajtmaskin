@@ -14,7 +14,7 @@ export function hashString(value: string): string {
 }
 
 /** Extra fields so two distinct create jobs never share the same sessionStorage dedupe key. */
-export type CreateChatKeyJobFields = Pick<InitBuildChoicesMeta, "heroChoice" | "variantId" | "dossierIds" | "excludedDossierIds" | "primaryDossierId"> & {
+export type CreateChatKeyJobFields = Pick<InitBuildChoicesMeta, "heroChoice" | "variantId" | "inspirationTemplateId" | "dossierIds" | "excludedDossierIds" | "primaryDossierId"> & {
   scaffoldMode?: string | null;
   scaffoldId?: string | null;
   buildMethod?: string | null;
@@ -82,6 +82,7 @@ export function buildCreateChatKey(
     `colorModeHint:${job?.colorModeHint ?? ""}`,
     ...(job?.heroChoice ? [`hero:${JSON.stringify(job.heroChoice)}`] : []),
     ...(job?.variantId ? [`variant:${job.variantId}`] : []),
+    ...(job?.inspirationTemplateId ? [`inspiration:${job.inspirationTemplateId}`] : []),
     ...(job?.dossierIds?.length ? [`dossiers:${job.dossierIds.join("|")}`] : []),
     ...(job?.excludedDossierIds?.length ? ["excluded-dossiers:" + job.excludedDossierIds.join("|")] : []),
     ...(job?.primaryDossierId ? ["primary-dossier:" + job.primaryDossierId] : []),

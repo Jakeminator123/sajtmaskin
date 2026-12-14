@@ -27,7 +27,10 @@ import type {
   VariantTemplateDecisionReceipt,
   VariantTemplateInspiration,
 } from "../scaffold-variants";
-import type { VariantTemplateSelectionContext } from "../scaffold-variants/template-inspiration";
+import {
+  classifyVariantTemplateCandidate,
+  type VariantTemplateSelectionContext,
+} from "../scaffold-variants/template-inspiration";
 import { SCAFFOLD_OFF_BASELINE_ID } from "../scaffolds/types";
 import { resolveVariantForStyleChoice } from "../scaffold-variants/style-choice-variants";
 import { resolveScaffoldVariantWithReceipt } from "./scaffold-variant-resolver";
@@ -76,6 +79,8 @@ type TemplateTurn = {
   importedRepoMode?: boolean;
   scaffoldId?: string | null;
   searchCatalog?: boolean;
+  /** The inspiration card the customer clicked (init only). Decides before any ranking or search. */
+  requestedTemplateId?: string | null;
 };
 
 export function shouldResolveVariantTemplateInspiration(input: TemplateTurn): boolean {
@@ -112,13 +117,76 @@ export function subordinateTemplateToCampaignDraft(
   };
 }
 
-/** The canvas uses its variant's anchors. Customer builds can also search the catalog. */
+/**
+ * Why a clicked inspiration card cannot be used, or null when it can. The
+ * server accepts only an id in the resolved variant's `sourceTemplateIds` that
+ * is runtime-eligible and whose addendum is not disabled — the same rule the
+ * customer catalog (`/api/builder/init-catalog`) and the atlas use.
+ */
+export function rejectRequestedTemplate(
+  variant: Pick<ScaffoldVariant, "sourceTemplateIds"> | null | undefined,
+  templateId: string,
+): string | null {
+  if (!variant) return "Ingen variant valdes, så det valda mallkortet kunde inte prövas.";
+  if (!(variant.sourceTemplateIds ?? []).includes(templateId)) {
+    return "Den valda mallen hör inte till den valda varianten.";
+  }
+  if (classifyVariantTemplateCandidate(templateId) !== "eligible") {
+    return "Den valda mallen får inte användas som inspiration.";
+  }
+  if (resolveVariantTemplateAddendum(templateId).state === "disabled") {
+    return "Den valda mallen är avstängd som inspiration.";
+  }
+  return null;
+}
+
+function resolveRequestedTemplate(
+  variant: ScaffoldVariant | null | undefined,
+  requested: string,
+): { inspiration: VariantTemplateInspiration | null; decision: VariantTemplateDecisionReceipt } {
+  const rejection = rejectRequestedTemplate(variant, requested);
+  // A refused card is reported, never swapped for another template.
+  const refuse = (reason: string) => ({
+    inspiration: null,
+    decision: {
+      status: "abstained" as const,
+      templateId: null,
+      reason: `${reason} Ingen annan mall väljs i stället.`,
+      requested,
+      accepted: false,
+    },
+  });
+  if (rejection) return refuse(rejection);
+  // The accepted id is the only candidate, so the shared resolver loads exactly
+  // it (still image and SHA-bound excerpts) without ranking or catalog search.
+  const resolved = resolveVariantTemplateInspirationWithDecision({ sourceTemplateIds: [requested] });
+  if (resolved.decision.status !== "selected" || resolved.decision.templateId !== requested) {
+    return refuse("Den valda mallen kunde inte läsas in.");
+  }
+  return {
+    inspiration: resolved.inspiration,
+    decision: {
+      status: "selected",
+      templateId: requested,
+      reason: "Kunden valde mallen uttryckligen.",
+      requested,
+      accepted: true,
+    },
+  };
+}
+
+/**
+ * The canvas uses its variant's anchors. Customer builds can also search the
+ * catalog. A clicked card (`requestedTemplateId`) goes before both.
+ */
 export function resolveTemplateForGeneration(
   turn: TemplateTurn,
   variant: ScaffoldVariant | null | undefined,
   selectionContext: VariantTemplateSelectionContext,
 ): { inspiration: VariantTemplateInspiration | null; decision: VariantTemplateDecisionReceipt } {
+  const requested = turn.requestedTemplateId || null;
   if (shouldResolveVariantTemplateInspiration(turn)) {
+    if (requested) return resolveRequestedTemplate(variant, requested);
     return resolveVariantTemplateInspirationWithDecision(variant, {
       selectionContext,
       searchCatalog: turn.searchCatalog === true,
@@ -129,7 +197,15 @@ export function resolveTemplateForGeneration(
     : turn.scaffoldId === SCAFFOLD_OFF_BASELINE_ID
       ? "Mallinspiration är avstängd med Scaffold Av."
       : "Denna uppföljning behåller tidigare formgivning.";
-  return { inspiration: null, decision: { status: "skipped", templateId: null, reason } };
+  return {
+    inspiration: null,
+    decision: {
+      status: "skipped",
+      templateId: null,
+      reason,
+      ...(requested && { requested, accepted: false }),
+    },
+  };
 }
 
 /**
@@ -337,6 +413,9 @@ export async function finalizeOrchestrationPrompts(
       importedRepoMode: input.importedRepoMode,
       scaffoldId: scaffoldIdForVariant,
       searchCatalog: true,
+      requestedTemplateId: resolvedMode === "init" && !input.importedRepoMode
+        ? input.initBuildChoices?.inspirationTemplateId
+        : null,
     },
     resolvedVariant,
     { prompt: designRequest || prompt, brief: templateSelectionBrief },
@@ -544,13 +623,19 @@ export async function finalizeOrchestrationPrompts(
   const variantTemplateAddendumState = variantTemplateInspiration
     ? resolveVariantTemplateAddendum(variantTemplateInspiration.templateId).state
     : null;
+  const variantTemplateImageSent = variantTemplateImageInSentPayload([
+    ...variantTemplateReferenceAttachments,
+    ...(input.requestAttachments ?? []),
+  ]);
+  // Only an order that named a card gets the request fields; every other
+  // receipt keeps today's shape.
+  const finalTemplateDecision: VariantTemplateDecisionReceipt = templateDecision.requested === undefined
+    ? templateDecision
+    : { ...templateDecision, addendum: variantTemplateAddendumState, imageSent: variantTemplateImageSent };
   const sources = buildSourceReceipt({
     variantTemplateInspiration,
     variantTemplateAddendumState,
-    variantTemplateImageSent: variantTemplateImageInSentPayload([
-      ...variantTemplateReferenceAttachments,
-      ...(input.requestAttachments ?? []),
-    ]),
+    variantTemplateImageSent,
     uiRecipes: base.uiRecipes,
     reachedUiRecipeNames: dynamic.reachedUiRecipeNames,
     dossierSelection: base.dossierSelection,
@@ -572,7 +657,7 @@ export async function finalizeOrchestrationPrompts(
       ...variantSelection,
       finalId: dynamic.variantId,
       changedFromHint: hintId !== null && dynamic.variantId !== hintId,
-      templateDecision,
+      templateDecision: finalTemplateDecision,
     },
     variantTemplateId: variantTemplateInspiration?.templateId ?? null,
     variantTemplateReferenceAttachments,
