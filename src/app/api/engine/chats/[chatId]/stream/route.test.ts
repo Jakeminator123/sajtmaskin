@@ -965,6 +965,9 @@ describe("POST /api/engine/chats/[chatId]/stream own-engine follow-up route (mig
 
   // Leverans 4 §4 (PR I): Alina's order over a cap is refused whole, never cut.
   it("answers 422 agent_order_capacity for an order over a cap, before any booking or build", async () => {
+    // The real schema, so `meta.buildOrder` reaches the parser as the client sends it.
+    const { sendMessageSchema } = await vi.importActual<typeof import("@/lib/validations/chat-schemas")>("@/lib/validations/chat-schemas");
+    sendMessageSchemaSafeParse.mockImplementationOnce((body) => sendMessageSchema.safeParse(body));
     const response = await POST(new Request("https://example.com/api/engine/chats/chat_1/stream", {
       method: "POST", headers: { "content-type": "application/json", "x-build-request-id": "11111111-1111-4111-8111-111111111111" },
       body: JSON.stringify({ message: "Bygg tre block", meta: { buildOrder: {
