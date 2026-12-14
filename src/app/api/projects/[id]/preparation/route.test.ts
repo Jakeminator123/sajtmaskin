@@ -193,6 +193,19 @@ describe("conflicts and refusals", () => {
     expect(accepted.status).toBe(200);
   });
 
+  // N1 (the review of #2260): the start refuses an empty order text, so the confirmation says it first.
+  it("answers 422 preparation_empty_prompt for a basis without order text, and confirms nothing", async () => {
+    const saved = await (await save({ basis: { ...basis(""), entry: "lab" } })).json();
+
+    const confirm = await call("POST", { revision: 1, digest: saved.digest });
+    expect(confirm.status).toBe(422);
+    expect(await confirm.json()).toEqual({
+      error: "preparation_empty_prompt",
+      message: "Byggunderlaget saknar beställningstext. Skriv vad som ska byggas innan ni bekräftar.",
+    });
+    expect((await (await call("GET")).json()).draft.confirmed).toBeNull();
+  });
+
   it("answers 503 when the facts cannot be read, never «no facts»", async () => {
     const saved = await (await save()).json();
     mocks.readBusinessFactsForProject.mockRejectedValue(new Error("connection reset"));

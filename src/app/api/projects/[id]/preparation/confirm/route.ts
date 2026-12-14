@@ -32,6 +32,10 @@ export async function POST(request: NextRequest, { params }: RouteParams) {
           return preparationError(409, "preparation_stale", "Underlaget har ändrats sedan det lästes. Läs in det igen och bekräfta.", {
             current: result.current && { revision: result.current.revision, digest: result.current.digest },
           });
+        case "empty_prompt":
+          // N1: the start would refuse it with the same code; nothing was frozen, locked or charged.
+          return preparationError(422, "preparation_empty_prompt",
+            "Byggunderlaget saknar beställningstext. Skriv vad som ska byggas innan ni bekräftar.");
         case "capacity":
           return preparationError(422, "preparation_capacity", "Allt ryms inte i ett bygge. Se beskedet innan ni bekräftar.", {
             capacity: result.capacity,
