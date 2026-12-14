@@ -19,24 +19,44 @@ import type { PreparationController } from "@/lib/builder/preparation/use-prepar
 import { CapacityNotice, capacityNeedsChanges } from "./CapacityNotice";
 
 /**
- * What the customer reads for each refusal of the start (#2251). A new
+ * What the customer reads for each refusal of the start (#2251, #2260). A new
  * confirmation is free and is always the next step: it also releases a
  * confirmation whose build died. A build the customer stopped holds the
- * basis until it has ended on the server, so that case says how long.
+ * basis until it has ended on the server, so that case says how long. None
+ * of these refusals charges anything (the server writes no receipt).
  */
 export function describeStartRefusal(refusal: PreparationStartRefusal): string {
   switch (refusal.reason) {
     case "preparation_already_started":
-      return "Bygget är redan startat från det här underlaget. Öppna bygget, eller ändra något i underlaget och bekräfta " +
-        "igen för ett nytt bygge. Ett avbrutet bygge avslutas först på servern, vilket kan ta upp till cirka 20 minuter.";
-    case "preparation_unconfirmed_changes":
+      // Company facts live on the project, not in the basis: changing them alone is no new basis (#2255 N3).
+      return "Bygget har redan startat från det här underlaget. Öppna bygget. Vill du bygga en gång till: ändra ett val, " +
+        "ett krav eller beskrivningen och bekräfta igen. Ändrade företagsuppgifter räcker inte. Ett avbrutet bygge " +
+        "avslutas först på servern, vilket kan ta upp till cirka 20 minuter.";
     case "preparation_not_latest":
+      return "Underlaget har bekräftats på nytt sedan du tryckte, till exempel i en annan flik. Läs igenom det och " +
+        "bekräfta igen, så byggs det senaste. Inget har dragits.";
+    case "preparation_sources_changed":
+      return "Några block i skissen har uppdaterats sedan du bekräftade. Bekräfta igen, så byggs de nya versionerna. " +
+        "Det är gratis och inget har dragits.";
+    case "preparation_sources_unreadable":
+      return "Vi kunde inte hämta skissens block just nu. Felet är vårt och inget har dragits. Vänta en stund och " +
+        "tryck sedan på «Bekräfta igen och bygg».";
+    case "preparation_sketch_rejected":
+      return refusal.items && refusal.items.length > 0
+        ? "Skissen kan inte byggas som den är. Ändra det som står nedan och bekräfta igen. Inget har dragits."
+        : "Skissen kan inte byggas som den är. Ändra skissen och bekräfta igen. Inget har dragits.";
+    case "preparation_unconfirmed_changes":
     case "preparation_facts_changed":
     case "preparation_not_found":
       return "Underlaget har ändrats sedan bekräftelsen. Läs igenom det och bekräfta igen.";
     default:
       return refusal.message;
   }
+}
+
+/** The plan's own lines for a sketch it refused (#2260 N3): what the customer changes. */
+function refusalItems(refusal: PreparationStartRefusal | null): string[] {
+  return refusal?.reason === "preparation_sketch_rejected" ? (refusal.items ?? []).slice(0, 10) : [];
 }
 
 export interface PrepConfirmBarProps {
@@ -50,6 +70,8 @@ export interface PrepConfirmBarProps {
   onRefusalSeen: () => void;
   /** The build is starting: nothing more to click. */
   starting: boolean;
+  /** The level the build runs on, as the composer names it (Låg, Mellan, Hög …); `null` when unknown. */
+  tierLabel?: string | null;
   /** The panel locks its parts while the confirmation runs (review F-A). */
   onBusyChange?: (busy: boolean) => void;
   /**
@@ -73,6 +95,7 @@ export function PrepConfirmBar({
   refusal,
   onRefusalSeen,
   starting,
+  tierLabel = null,
   onBusyChange,
   onAlreadyStarted,
 }: PrepConfirmBarProps) {
@@ -89,6 +112,7 @@ export function PrepConfirmBar({
   if (capacity && controller.dirty && !busy) setCapacity(null);
   const shownCapacity = controller.dirty ? null : capacity;
   const refusalText = refusal ? describeStartRefusal(refusal) : null;
+  const items = refusalItems(refusal);
   const blockedByCapacity = shownCapacity ? capacityNeedsChanges(shownCapacity) || !acknowledged : false;
   const stale = controller.status === "stale";
   const disabled = busy || starting || !canStart || stale || blockedByCapacity;
@@ -148,6 +172,11 @@ export function PrepConfirmBar({
       {refusalText ? (
         <div role="alert" className="space-y-1.5">
           <p className="text-xs leading-relaxed text-amber-200">{refusalText}</p>
+          {items.length > 0 ? (
+            <ul className="list-disc space-y-0.5 pl-4 text-xs leading-relaxed text-amber-100">
+              {items.map((item, index) => <li key={`${index}:${item}`} className="break-words">{item}</li>)}
+            </ul>
+          ) : null}
           {refusal?.chatHref ? (
             <Button asChild size="xs" variant="outline">
               <a href={refusal.chatHref}>Öppna bygget</a>
@@ -167,6 +196,7 @@ export function PrepConfirmBar({
         {busy || starting ? null : <ArrowRight className="size-4" aria-hidden="true" />}
       </Button>
       <p className="text-muted-foreground text-center text-[11px] leading-snug">
+        {tierLabel ? <>Bygget körs på nivån {tierLabel}, som du väljer i chatten. </> : null}
         Att bekräfta är gratis. Bygget kostar som vanligt när det startar.
       </p>
     </div>

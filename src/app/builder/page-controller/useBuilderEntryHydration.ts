@@ -160,7 +160,7 @@ export function useBuilderEntryHydration({
             router.replace(`/builder?${params.toString()}`);
             return;
           }
-          hydrateGuidedInitBuildChoices(choices);
+          hydrateGuidedInitBuildChoices(choices, guidedProject);
         }
         setEntryIntentActive(true);
         setResolvedPrompt(data.prompt);

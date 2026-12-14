@@ -135,6 +135,7 @@ import {
 } from "@/lib/builder/fill-chat-input";
 import { toast } from "sonner";
 import type { ModelTier } from "@/lib/validations/chat-schemas";
+import { MODEL_LABELS, canonicalizeModelId } from "@/lib/models/catalog";
 import { ModelTierSlider } from "./ModelTierSlider";
 
 const NO_CARRIED_SOURCE_IMAGES: CarriedSourceImage[] = [];
@@ -1240,7 +1241,17 @@ export function ChatInterface({
         onTurnSent?.();
       } else if (!chatId) {
         if (!onCreateChat) return;
-        const created = await onCreateChat(payload.finalMessage, msgOpts);
+        // A prepared start: once the server took it, the box no longer holds an
+        // unsent change (it read «Ändring – skickas» for the whole build). Only
+        // the text goes; the box stays locked until the create has settled. A
+        // refused start never gets here, so its text stays.
+        const clearAcceptedText = () => {
+          if (activeComposerScopeRef.current === composerScope) setInput("");
+        };
+        const created = await onCreateChat(
+          payload.finalMessage,
+          options.preparation ? { ...msgOpts, onTurnAccepted: clearAcceptedText } : msgOpts,
+        );
         if (created === false || activeComposerScopeRef.current !== composerScope) return;
       } else {
         if (!onSendMessage) return;
@@ -1622,13 +1633,16 @@ export function ChatInterface({
   const startFromWelcome = useCallback((options?: WelcomeStartOptions) => welcomeStartRef.current(options), []);
   const welcomeCanStartPrepared = !chatId && !submitDisabled && Boolean(input.trim());
   const welcomeCanStart = welcomeCanStartPrepared && routeDescription.tone === "build";
+  // The level the start sends (`useCreateChat`: the same canonical tier and label).
+  const welcomeTierLabel = selectedModelTier ? MODEL_LABELS[canonicalizeModelId(selectedModelTier) ?? "max"] : null;
   useEffect(() => {
     publishWelcomeComposer(chatId ? null : {
       draft: input,
       start: welcomeCanStart ? startFromWelcome : null,
       startPrepared: welcomeCanStartPrepared ? startFromWelcome : null,
+      tierLabel: welcomeTierLabel,
     });
-  }, [chatId, input, welcomeCanStart, welcomeCanStartPrepared, startFromWelcome]);
+  }, [chatId, input, welcomeCanStart, welcomeCanStartPrepared, startFromWelcome, welcomeTierLabel]);
   useEffect(() => () => publishWelcomeComposer(null), []);
   // L5c PR N: while the preparation shows Alina's column, her dialogue lives there (one interview, not two).
   const preparationAlinaShown = usePreparationAlinaShown();

@@ -93,6 +93,22 @@ describe("ChatInterface — välkomstpanelens brygga", () => {
     expect(getWelcomeComposerSnapshot().start).toBeNull();
   });
 
+  it("publicerar nivån som starten skickar, med byggarens namn på den", async () => {
+    const { rerender } = render(
+      <ChatInterface chatId={null} onCreateChat={vi.fn(async () => true)} selectedModelTier="max" onSelectedModelTierChange={vi.fn()} />,
+    );
+    await act(async () => {
+      fireEvent.change(screen.getByRole("textbox", { name: "Beskriv vad du vill bygga" }), {
+        target: { value: "Ett kafé i Uppsala" },
+      });
+    });
+    expect(getWelcomeComposerSnapshot().tierLabel).toBe("Mellan");
+    rerender(
+      <ChatInterface chatId={null} onCreateChat={vi.fn(async () => true)} selectedModelTier="premium" onSelectedModelTierChange={vi.fn()} />,
+    );
+    expect(getWelcomeComposerSnapshot().tierLabel).toBe("Hög");
+  });
+
   it("publicerar inget när en chatt redan finns", () => {
     render(<ChatInterface chatId="chat_1" onSendMessage={vi.fn()} />);
     expect(getWelcomeComposerSnapshot()).toEqual({ draft: "", start: null });

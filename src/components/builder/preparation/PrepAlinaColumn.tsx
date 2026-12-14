@@ -100,6 +100,10 @@ function partChanges(before: SketchPart, after: SketchPart): string[] {
   const lines: string[] = [];
   if (before.title !== after.title) lines.push(`Byter namn: ${before.title} blir ${after.title}`);
   if (before.route !== after.route || before.parentId !== after.parentId) lines.push(`Flyttar: ${name}`);
+  // The plan part reaches the build instruction (`sketch/compile.ts`), so it is said too (PR #2259 N2).
+  if ((before.slot ?? null) !== (after.slot ?? null)) {
+    lines.push(after.slot ? `Ändrar platsen i planen för ${name}` : `${name} hör inte längre till någon del av planen`);
+  }
   if (before.kind !== after.kind || before.capabilityId !== after.capabilityId || before.hard !== after.hard) {
     lines.push(after.hard
       ? `Ändrar ${name} till en koppling (kräver ett eget konto och kopplas i ett senare steg)`
@@ -223,11 +227,16 @@ export interface PrepAlinaColumnProps {
   projectId: string;
   controller: PrepAlinaController;
   disabled?: boolean;
+  /**
+   * Why the column is locked, for the text of an answer it stopped (PR #2259 N1):
+   * `confirm` the confirmation or the start, `stale` another tab changed the basis.
+   */
+  lockReason?: "confirm" | "stale" | null;
   /** Tests and the browser check inject a canned transport; the default is the project's route. */
   transport?: LibraryTransport;
 }
 
-export function PrepAlinaColumn({ projectId, controller, disabled = false, transport }: PrepAlinaColumnProps) {
+export function PrepAlinaColumn({ projectId, controller, disabled = false, lockReason = null, transport }: PrepAlinaColumnProps) {
   const inputId = useId();
   const [text, setText] = useState("");
   const [turns, setTurns] = useState<Turn[]>([]);
@@ -250,11 +259,11 @@ export function PrepAlinaColumn({ projectId, controller, disabled = false, trans
   useEffect(() => () => abortRef.current?.abort(), []);
   // PR #2259 F2: the confirmation or the start locks the column, and her answer
   // stops there; nothing she sends after it reaches the basis.
-  const lockedRef = useRef(disabled);
+  const lockedRef = useRef<{ locked: boolean; reason: "confirm" | "stale" | null }>({ locked: disabled, reason: lockReason });
   useEffect(() => {
-    lockedRef.current = disabled;
+    lockedRef.current = { locked: disabled, reason: lockReason };
     if (disabled) abortRef.current?.abort();
-  }, [disabled]);
+  }, [disabled, lockReason]);
 
   const patchTurn = useCallback((id: string, patch: Partial<Turn> | ((turn: Turn) => Partial<Turn>)) => {
     setTurns((all) => all.map((turn) => (turn.id === id ? { ...turn, ...(typeof patch === "function" ? patch(turn) : patch) } : turn)));
@@ -293,10 +302,13 @@ export function PrepAlinaColumn({ projectId, controller, disabled = false, trans
     }
   }, [patchTurn]);
 
-  const stoppedText = useCallback(
-    () => (lockedRef.current ? "Frågan avbröts när underlaget bekräftades. Fråga igen om du vill." : "Frågan avbröts."),
-    [],
-  );
+  const stoppedText = useCallback(() => {
+    const { locked, reason } = lockedRef.current;
+    if (!locked) return "Frågan avbröts.";
+    return reason === "stale"
+      ? "Frågan avbröts eftersom underlaget ändrades i en annan flik. Välj vilket underlag som ska gälla och fråga sedan igen."
+      : "Frågan avbröts när underlaget bekräftades. Fråga igen om du vill.";
+  }, []);
 
   const ask = useCallback(async (raw: string) => {
     const question = raw.trim().slice(0, LIBRARY_LIMITS.maxQuestionChars);

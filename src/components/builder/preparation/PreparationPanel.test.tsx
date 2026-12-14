@@ -479,6 +479,97 @@ describe("PreparationPanel: leaving during the confirmation", () => {
   });
 });
 
+// Follow-up after the browser check and the reviews of #2255, #2259 and #2260.
+describe("PreparationPanel: follow-up after the browser check", () => {
+  async function openPanel() {
+    renderWelcome();
+    fireEvent.click(screen.getByRole("button", { name: /^Förbered/ }));
+    await settle();
+  }
+
+  it("says the level the build runs on, as the composer names it, and no price", async () => {
+    startServer();
+    publishWelcomeComposer({ draft: "Ett kafé i Malmö med uteservering", start, startPrepared: start, tierLabel: "Mellan" });
+    await openPanel();
+    const line = screen.getByText(/Bygget körs på nivån Mellan/).textContent ?? "";
+    expect(line).toContain("Att bekräfta är gratis.");
+    expect(line).not.toMatch(/\d/);
+  });
+
+  it("says no level when the composer does not name one", async () => {
+    startServer();
+    await openPanel();
+    expect(screen.queryByText(/Bygget körs på nivån/)).toBeNull();
+  });
+
+  it.each([
+    ["preparation_sources_changed", 409, /uppdaterats sedan du bekräftade/],
+    ["preparation_sources_unreadable", 503, /Felet är vårt och inget har dragits/],
+    ["preparation_not_latest", 409, /bekräftats på nytt/],
+  ])("gives %s its own line with what to do, not the server's text", async (reason, _status, text) => {
+    startServer();
+    openPreparationSession(PROJECT);
+    reportPreparationStartRefusal({ reason, message: "SERVERNS TEXT", startedBy: null, chatId: null, chatHref: null });
+    renderWelcome();
+    await settle();
+    const alert = screen.getByRole("alert").textContent ?? "";
+    expect(alert).toMatch(text);
+    expect(alert).not.toContain("SERVERNS TEXT");
+    expect(screen.getByRole("button", { name: /Bekräfta igen och bygg/ })).toBeTruthy();
+    expect(start).not.toHaveBeenCalled();
+  });
+
+  it("lists what to change below the text when the plan refuses the sketch", async () => {
+    startServer();
+    openPreparationSession(PROJECT);
+    reportPreparationStartRefusal({
+      reason: "preparation_sketch_rejected", message: "SERVERNS TEXT", startedBy: null, chatId: null, chatHref: null,
+      items: ["Sidan Galleri saknar innehåll.", "Bokningen kräver ett eget konto."],
+    });
+    renderWelcome();
+    await settle();
+    const alert = screen.getByRole("alert");
+    expect(alert.textContent).toMatch(/Ändra det som står nedan/);
+    expect(within(alert).getAllByRole("listitem").map((item) => item.textContent)).toEqual([
+      "Sidan Galleri saknar innehåll.",
+      "Bokningen kräver ett eget konto.",
+    ]);
+  });
+
+  it("says that changed company facts alone are no new basis for an already started build (#2255 N3)", async () => {
+    startServer();
+    openPreparationSession(PROJECT);
+    reportPreparationStartRefusal({
+      reason: "preparation_already_started", message: "x", startedBy: null, chatId: null, chatHref: null,
+    });
+    renderWelcome();
+    await settle();
+    expect(screen.getByRole("alert").textContent).toMatch(/Ändrade företagsuppgifter räcker inte/);
+  });
+
+  it("focuses the panel without scrolling its heading against the card's edge", async () => {
+    startServer();
+    const focus = vi.spyOn(HTMLElement.prototype, "focus");
+    await openPanel();
+    const region = screen.getByRole("region", { name: "Förbered bygget" });
+    expect(focus.mock.contexts).toContain(region);
+    expect(focus.mock.calls[focus.mock.contexts.indexOf(region)]).toEqual([{ preventScroll: true }]);
+    focus.mockRestore();
+  });
+
+  it("marks the company part's examples as examples, not filled-in values", async () => {
+    startServer();
+    await openPanel();
+    fireEvent.mouseDown(screen.getByRole("tab", { name: "Om företaget" }));
+    await settle();
+    for (const label of ["Telefon", "E-post", "Organisationsnummer", "Gatuadress", "Postnummer", "Ort"]) {
+      const input = screen.getByLabelText(label) as HTMLInputElement;
+      expect(input.value).toBe("");
+      expect(input.placeholder).toMatch(/^t\.ex\. /);
+    }
+  });
+});
+
 describe("PreparationPanel: keyboard", () => {
   it("leaves the panel with Esc, saves the waiting change and starts nothing", async () => {
     startServer();
