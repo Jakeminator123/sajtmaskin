@@ -52,58 +52,98 @@ export function readQualityGateOrder(priceBreakdown: unknown): QualityGateOrderS
 }
 
 /**
- * Records the approval on the version's marker while the order is open. Run
- * it in the promotion's transaction, after the version row is promoted, so
- * the two commit together. One UPDATE: it takes the marker's row lock, the
- * lock a stop takes, and reads the row again once it has it. Against a stop
- * at the same moment the first to lock wins: a stop that committed first
+ * SM-198: `price_breakdown` key, the repair request whose result is on the
+ * version now and still waits for its verdict: the last autofix in place that
+ * the stream committed (`establishGenerationBilling`), or the repair the
+ * repair route or a deploy repair runs under the version's lease
+ * (`markQualityGateOpenRepair`). A verdict that names no paid request of the
+ * version (the watchdog, `/quality-gate`, a chain resumed under a new key, a
+ * deploy repair that aborts a hung row) stops this one instead
+ * (`recordOrderOrRepairStop`), with the same check that it was paid.
+ *
+ * Closed by an approval and by the customer's own change (below), by a stop
+ * of the order or of this request, and replaced by the next repair that
+ * writes the version. Every settlement carries it, since each usage row
+ * settles the version long before any verdict.
+ */
+export const QUALITY_GATE_OPEN_REPAIR_FIELD = "qualityGateOpenRepair";
+
+/** The open repair request: its usage key, and whether its route vouched that it ran as an ordinary paid repair. */
+export type QualityGateOpenRepair = { claimKey: string; ordinaryPaid?: true };
+
+export function readQualityGateOpenRepair(priceBreakdown: unknown): QualityGateOpenRepair | null {
+  if (!priceBreakdown || typeof priceBreakdown !== "object" || Array.isArray(priceBreakdown)) return null;
+  const value = (priceBreakdown as Record<string, unknown>)[QUALITY_GATE_OPEN_REPAIR_FIELD];
+  if (!value || typeof value !== "object" || Array.isArray(value)) return null;
+  const { claimKey, ordinaryPaid } = value as { claimKey?: unknown; ordinaryPaid?: unknown };
+  const key = typeof claimKey === "string" ? claimKey.trim() : "";
+  return key ? { claimKey: key, ...(ordinaryPaid === true && { ordinaryPaid: true as const }) } : null;
+}
+
+type OrderCloseExecutor = { execute: (query: SQL) => PromiseLike<unknown> };
+
+/**
+ * One UPDATE that closes an open order as `state`, with its time, and closes
+ * the open repair (SM-198) on the same row: the version's current result is
+ * delivered or the customer's own. It takes the marker's row lock, the lock a
+ * stop takes, and reads the row again once it has it. A marker with neither
+ * an open order nor an open repair, or no marker, is left as it is.
+ */
+async function closeOrderAndOpenRepair(
+  executor: OrderCloseExecutor,
+  versionId: string,
+  state: "approved" | "edited",
+  atField: string,
+  at: Date,
+): Promise<void> {
+  const orderField = sql.raw(`'${QUALITY_GATE_ORDER_FIELD}'`);
+  const openRepairField = sql.raw(`'${QUALITY_GATE_OPEN_REPAIR_FIELD}'`);
+  await executor.execute(sql`
+    UPDATE generation_billings
+    SET price_breakdown = (CASE
+          WHEN price_breakdown ->> ${orderField} = 'open'
+          THEN price_breakdown || jsonb_build_object(
+            ${orderField}, ${sql.raw(`'${state}'`)},
+            ${sql.raw(`'${atField}'`)}, ${at.toISOString()}::text
+          )
+          ELSE price_breakdown
+        END) - ${openRepairField},
+        updated_at = NOW()
+    WHERE version_id = ${versionId}
+      AND (price_breakdown ->> ${orderField} = 'open' OR price_breakdown -> ${openRepairField} IS NOT NULL)
+  `);
+}
+
+/**
+ * Records the approval on the version's marker while the order is open, and
+ * closes the open repair (SM-198). Run it in the promotion's transaction,
+ * after the version row is promoted, so the two commit together. Against a
+ * stop at the same moment the first to lock wins: a stop that committed first
  * stays (point C, nothing lapses), and an approval that committed first makes
- * the stop refuse. No marker, or one that is not open, is left as it is.
+ * the stop refuse.
  */
 export async function markQualityGateOrderApproved(
-  executor: { execute: (query: SQL) => PromiseLike<unknown> },
+  executor: OrderCloseExecutor,
   versionId: string,
   approvedAt: Date,
 ): Promise<void> {
-  const orderField = sql.raw(`'${QUALITY_GATE_ORDER_FIELD}'`);
-  const approvedAtField = sql.raw(`'${QUALITY_GATE_APPROVED_AT_FIELD}'`);
-  await executor.execute(sql`
-    UPDATE generation_billings
-    SET price_breakdown = price_breakdown || jsonb_build_object(
-          ${orderField}, 'approved',
-          ${approvedAtField}, ${approvedAt.toISOString()}::text
-        ),
-        updated_at = NOW()
-    WHERE version_id = ${versionId}
-      AND price_breakdown ->> ${orderField} = 'open'
-  `);
+  await closeOrderAndOpenRepair(executor, versionId, "approved", QUALITY_GATE_APPROVED_AT_FIELD, approvedAt);
 }
 
 /**
  * F07 (R1): the customer saved their own change to the version's files, so
  * an open order is closed as `edited`: a later rejection of the changed files
- * gives nothing back, as for an approved order. Run it in the save's
- * transaction, after the version row is locked and written, so the two commit
- * together (lock order version → marker, as for an approval). The caller
- * skips it when the row had failed before the save: that order failed before
- * the customer's change, so it stays open and its verdict still counts. No
- * marker, or one that is not open, is left as it is.
+ * gives nothing back, as for an approved order. The open repair is closed
+ * the same way (SM-198). Run it in the save's transaction, after the version
+ * row is locked and written, so the two commit together (lock order version →
+ * marker, as for an approval). The caller skips it when the row had failed
+ * before the save: that order or repair failed before the customer's change,
+ * so it stays open and its verdict still counts.
  */
 export async function markQualityGateOrderEdited(
-  executor: { execute: (query: SQL) => PromiseLike<unknown> },
+  executor: OrderCloseExecutor,
   versionId: string,
   editedAt: Date,
 ): Promise<void> {
-  const orderField = sql.raw(`'${QUALITY_GATE_ORDER_FIELD}'`);
-  const editedAtField = sql.raw(`'${QUALITY_GATE_EDITED_AT_FIELD}'`);
-  await executor.execute(sql`
-    UPDATE generation_billings
-    SET price_breakdown = price_breakdown || jsonb_build_object(
-          ${orderField}, 'edited',
-          ${editedAtField}, ${editedAt.toISOString()}::text
-        ),
-        updated_at = NOW()
-    WHERE version_id = ${versionId}
-      AND price_breakdown ->> ${orderField} = 'open'
-  `);
+  await closeOrderAndOpenRepair(executor, versionId, "edited", QUALITY_GATE_EDITED_AT_FIELD, editedAt);
 }

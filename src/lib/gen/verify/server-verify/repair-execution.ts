@@ -50,6 +50,7 @@ import {
   maybeAnalyzeVisualQAForPassedExportable,
   shouldPromoteAfterRepair,
 } from "../preview-quality-gate";
+import { qualityGateRefusedCode } from "../gate-code-refusal";
 import { LEGACY_FALLBACK_MODEL_ID, resolveChatModelTier } from "@/lib/models/catalog";
 import { resolvePhaseModel, resolvePhaseThinking } from "@/lib/models/phase-routing";
 import { resolveAvailableModelTier } from "@/lib/models/tier-availability";
@@ -63,6 +64,7 @@ import {
   buildRepairErrorContextLines,
   runRepairLoop,
   type RepairAttemptResult,
+  type RepairCodeCheck,
   type RepairErrorManifest,
 } from "../repair-loop";
 import {
@@ -114,6 +116,10 @@ interface ServerRepairLoopOutcome {
    * reintroducing exactly the case this change fixes (#260 Codex P2).
    */
   buildOriginated: boolean;
+  /** The loop's check before any fixer call (`RepairCodeCheck`, SM-199 follow-up). */
+  codeCheck?: RepairCodeCheck;
+  /** The loop stopped without a repair because the fixer's provider failed. */
+  fixerProviderFault?: true;
 }
 
 class RepairLeaseLost extends Error {}
@@ -668,7 +674,12 @@ export async function tryServerRepairLoop(params: {
     ]).catch((err) => {
       console.warn("[server-verify] Failed to persist post-repair quality gate log:", err);
     });
-    return { promoted };
+    // The gate refused the code itself: a failed check that is neither
+    // advisory nor our tooling's (`repairable: false`, or an install that
+    // failed on our timeout, network, memory, a kill or no output), as the
+    // repair route reads it.
+    const codeRefused = !decision.promote && qualityGateRefusedCode(decision.results);
+    return { promoted, ...(codeRefused && { codeRefused: true as const }) };
   }
 
   const originatingTier = resolveChatModelTier(originatingChat);
@@ -767,11 +778,17 @@ export async function tryServerRepairLoop(params: {
     return { stop: { reason: error instanceof RepairDeadlineExceeded ? "time_budget_exceeded" : "lease_lost", retryable: true }, reverifyCurrent: false,
       contextCasMiss: false, buildOriginated, integrationMigrationHoldApplied: false };
   }
+  // SM-199 follow-up: what the loop saw before and during its fixer calls,
+  // for the deploy repair's billing (`triggerBuildErrorRepair`).
+  const loopSignals = {
+    ...(loopResult.codeCheck && { codeCheck: loopResult.codeCheck }),
+    ...(loopResult.fixerProviderFault && { fixerProviderFault: true as const }),
+  };
 
   if (!loopResult.promoted && !loopResult.stopped && repairDeadlineEpochMs !== undefined &&
       (Date.now() >= repairDeadlineEpochMs || loopResult.earlyStopReason === "time_budget_exceeded")) {
     return { stop: { reason: "time_budget_exceeded", retryable: true }, reverifyCurrent: false,
-      contextCasMiss: false, buildOriginated, integrationMigrationHoldApplied: false };
+      contextCasMiss: false, buildOriginated, integrationMigrationHoldApplied: false, ...loopSignals };
   }
   if (loopResult.stopped) {
     return {
@@ -780,6 +797,7 @@ export async function tryServerRepairLoop(params: {
       buildOriginated,
       integrationMigrationHoldApplied,
       integrationMigrationStop,
+      ...loopSignals,
     };
   }
 
@@ -801,6 +819,7 @@ export async function tryServerRepairLoop(params: {
       contextCasMiss: false,
       buildOriginated,
       integrationMigrationHoldApplied: false,
+      ...loopSignals,
     };
   }
 
@@ -843,6 +862,7 @@ export async function tryServerRepairLoop(params: {
         contextCasMiss: false,
         buildOriginated,
         integrationMigrationHoldApplied: false,
+        ...loopSignals,
       };
     }
     staleBaseNoOp = true;
@@ -889,6 +909,7 @@ export async function tryServerRepairLoop(params: {
       contextCasMiss: false,
       buildOriginated,
       integrationMigrationHoldApplied: false,
+      ...loopSignals,
     };
   }
 
@@ -927,6 +948,7 @@ export async function tryServerRepairLoop(params: {
       contextCasMiss: false,
       buildOriginated,
       integrationMigrationHoldApplied: false,
+      ...loopSignals,
     };
   }
 
@@ -957,6 +979,7 @@ export async function tryServerRepairLoop(params: {
       contextCasMiss: false,
       buildOriginated,
       integrationMigrationHoldApplied: false,
+      ...loopSignals,
     };
   }
 
@@ -983,6 +1006,7 @@ export async function tryServerRepairLoop(params: {
     contextCasMiss: false,
     buildOriginated,
     integrationMigrationHoldApplied: false,
+    ...loopSignals,
   };
 }
 

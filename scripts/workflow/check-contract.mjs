@@ -74,8 +74,9 @@ export const POLICY_FLOORS = Object.freeze({
   // för order utan version, F07 steg 5). Samma dag SM-182 och SM-183 (#2238),
   // SM-185, SM-186 och SM-189 (#2239), SM-187 och SM-188 (#2240). 2026-12-14
   // SM-201 och SM-215 (serverns kvitto för systemstartad autofix) och SM-214
-  // (tak på tio för slut utan version som kunden kan upprepa).
-  retiredBugIdsSha256: "ac0086aa6006ebd5212ae0514c6b5f19f7e972ded00287f472d95aaf125f60cb",
+  // (tak på tio för slut utan version som kunden kan upprepa), sedan SM-198
+  // och SM-199 (reparationsvägarna, #2246).
+  retiredBugIdsSha256: "fd7530f0bfbae73237f784aeb09f41193a3be95ebeaad17bb75a46d17d70a3f6",
   // Canonical required PR-head checks and the workflow that may publish them.
   // GitHubs live ruleset is mergeägare; denna karta hindrar namnspoofing.
   requiredCheckOwners: REQUIRED_CHECK_OWNERS,

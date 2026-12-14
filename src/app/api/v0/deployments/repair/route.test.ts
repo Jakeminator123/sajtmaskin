@@ -1,7 +1,11 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const getEngineVersionForChatByIdForRequest = vi.hoisted(() => vi.fn());
+const getRequestUserId = vi.hoisted(() => vi.fn());
 const runDeployBuildRepair = vi.hoisted(() => vi.fn());
+/** SM-199: the repair route's billing preflight, shared (its own tests cover its rules). */
+const prepareRepairBilling = vi.hoisted(() => vi.fn());
+const releaseRepairBooking = vi.hoisted(() => vi.fn());
 const deploymentRows = vi.hoisted<{ rows: Array<Record<string, unknown>> }>(() => ({ rows: [] }));
 
 vi.mock("@/lib/db/client", () => ({
@@ -39,13 +43,20 @@ vi.mock("@/lib/bot-protection", () => ({
 
 vi.mock("@/lib/tenant", () => ({
   getEngineVersionForChatByIdForRequest,
+  getRequestUserId,
 }));
 
 vi.mock("@/lib/deploy/deploy-repair", () => ({
   runDeployBuildRepair,
 }));
 
+vi.mock("@/lib/api/engine/chats/repair-billing-preflight", () => ({
+  prepareRepairBilling,
+  releaseRepairBooking,
+}));
+
 const { POST } = await import("./route");
+const { getLlmUsageContext } = await import("@/lib/observability/llm-usage");
 const {
   DEPLOY_REPAIR_ORIGIN,
   encodeRepairedFilesEnvelope,
@@ -101,6 +112,15 @@ describe("POST /api/v0/deployments/repair", () => {
       summary: "Server repair passed quality gate.",
       repairAvailableAt: "2026-07-08T00:00:00.000Z",
     });
+    getRequestUserId.mockResolvedValue("user_1");
+    // Default: an ordinary repair the credit gate let in as paid.
+    prepareRepairBilling.mockImplementation(async (_req: Request, input: { claimKey: string }) => ({
+      ok: true,
+      booking: null,
+      notice: null,
+      paidClaimKey: input.claimKey,
+    }));
+    releaseRepairBooking.mockResolvedValue(undefined);
   });
 
   it("does not expose unexpected internal errors", async () => {
@@ -275,5 +295,121 @@ describe("POST /api/v0/deployments/repair", () => {
     const res = await POST(repairRequest(body));
     expect(res.status).toBe(400);
     expect(runDeployBuildRepair).not.toHaveBeenCalled();
+  });
+
+  // SM-199: the fixer's model calls go through the repair route's cost check.
+  describe("SM-199: samma kostnadskontroll som reparationsrutten", () => {
+    const body = { chatId: "chat_1", deploymentId: "dep_1" };
+
+    it.each([null, "guest:session_1"])("svarar 401 för %s innan någon kostnadskontroll eller modellkörning", async (userId) => {
+      getRequestUserId.mockResolvedValue(userId);
+      const res = await POST(repairRequest(body));
+      expect(res.status).toBe(401);
+      expect(await res.json()).toMatchObject({ requiresAuth: true });
+      expect(prepareRepairBilling).not.toHaveBeenCalled();
+      expect(runDeployBuildRepair).not.toHaveBeenCalled();
+    });
+
+    it("kör kontrollen för deploymentens version, utan versionslägets 409, med kundens ja och begärans nyckel", async () => {
+      await POST(repairRequest({ ...body, acceptPaidRepair: true }));
+      expect(prepareRepairBilling).toHaveBeenCalledTimes(1);
+      const [, input] = prepareRepairBilling.mock.calls[0]!;
+      expect(input).toEqual({
+        chatId: "chat_1",
+        versionId: "ver_1",
+        chat: { id: "chat_1", project_id: "proj_1" },
+        claimKey: expect.any(String),
+        acceptPaidRepair: true,
+      });
+      expect(prepareRepairBilling.mock.invocationCallOrder[0]).toBeLessThan(
+        runDeployBuildRepair.mock.invocationCallOrder[0]!,
+      );
+    });
+
+    it("startar ingen reparation när kontrollen nekar (saldo, spärr, tak), och svarar med kontrollens svar", async () => {
+      for (const [status, code] of [[402, "insufficient_credits"], [403, "quality_gate_build_block"], [409, "repair_cap_reached"]] as const) {
+        prepareRepairBilling.mockResolvedValueOnce({ ok: false, response: Response.json({ error: "nej", code }, { status }) });
+        const res = await POST(repairRequest(body));
+        expect(res.status).toBe(status);
+        expect(await res.json()).toMatchObject({ code });
+      }
+      expect(runDeployBuildRepair).not.toHaveBeenCalled();
+    });
+
+    it("namnger en betald begäran för loopen och låter usage stå på versionen under begärans nyckel", async () => {
+      let usageContext: Record<string, unknown> = {};
+      runDeployBuildRepair.mockImplementationOnce(async () => {
+        usageContext = { ...getLlmUsageContext() };
+        return { status: "failed" };
+      });
+      await POST(repairRequest(body));
+      const claimKey = prepareRepairBilling.mock.calls[0]![1].claimKey;
+      expect(usageContext).toMatchObject({ chatId: "chat_1", versionId: "ver_1", userId: "user_1", claimKey });
+      expect(runDeployBuildRepair).toHaveBeenCalledWith(
+        expect.objectContaining({ repairRequest: { claimKey, ordinaryPaid: true } }),
+      );
+    });
+
+    it("namnger en gratis begäran utan ordinaryPaid, så ett utslag på den stoppar ingenting", async () => {
+      prepareRepairBilling.mockImplementationOnce(async (_req: Request, input: { claimKey: string }) => ({
+        ok: true, booking: { claimKey: input.claimKey, paid: false }, notice: null, paidClaimKey: null,
+      }));
+      await POST(repairRequest(body));
+      const claimKey = prepareRepairBilling.mock.calls[0]![1].claimKey;
+      expect(runDeployBuildRepair).toHaveBeenCalledWith(expect.objectContaining({ repairRequest: { claimKey } }));
+    });
+
+    it.each([
+      [{ status: "repairing", skippedReason: "lease_busy" }, true, false],
+      [{ status: "superseded" }, true, false],
+      [{ status: "unavailable", skippedReason: "time_budget_exceeded", ourFault: true }, true, true],
+      [{ status: "failed", ourFault: true }, true, true],
+      [{ status: "failed" }, false, false],
+      [{ status: "repair_available", summary: null }, false, false],
+      // Samordnarens beslut 2026-12-14: at our cost the booking goes back, also a paid one.
+      [{ status: "repair_available", summary: null, ourFault: true }, true, true],
+      [{ status: "repair_available", summary: null, ourFault: true, notCodeError: true }, true, true],
+    ])("lämnar tillbaka bokningen när reparationen inte levererade något: %o → %s (även betald: %s)",
+      async (result, released, includePaid) => {
+        const booking = { claimKey: "k", paid: false };
+        prepareRepairBilling.mockResolvedValueOnce({ ok: true, booking, notice: null, paidClaimKey: null });
+        runDeployBuildRepair.mockResolvedValueOnce(result);
+        await POST(repairRequest(body));
+        if (released) expect(releaseRepairBooking).toHaveBeenCalledWith("ver_1", booking, { includePaid });
+        else expect(releaseRepairBooking).not.toHaveBeenCalled();
+      });
+
+    it("lämnar tillbaka bokningen när reparationen kraschar", async () => {
+      const booking = { claimKey: "k", paid: false };
+      prepareRepairBilling.mockResolvedValueOnce({ ok: true, booking, notice: null, paidClaimKey: null });
+      runDeployBuildRepair.mockRejectedValueOnce(new Error("boom"));
+      const res = await POST(repairRequest(body));
+      expect(res.status).toBe(500);
+      expect(releaseRepairBooking).toHaveBeenCalledWith("ver_1", booking, {});
+    });
+
+    it("säger att felet inte finns i sajtens kod när vår byggkontroll klarade versionen som den var", async () => {
+      runDeployBuildRepair.mockResolvedValueOnce({ status: "repair_available", summary: null,
+        repairAvailableAt: "2026-12-14T00:00:00.000Z", ourFault: true, notCodeError: true });
+      const res = await POST(repairRequest(body));
+      expect(res.status).toBe(200);
+      const json = (await res.json()) as { status?: string; notCodeError?: boolean; message?: string };
+      expect(json).toMatchObject({ status: "repair_available", notCodeError: true });
+      expect(json.message).toMatch(/inte i sajtens kod/);
+      expect(json.message).toMatch(/kostade ingenting/);
+
+      runDeployBuildRepair.mockResolvedValueOnce({ status: "repair_available", summary: "fixed", ourFault: true });
+      const ordinary = (await (await POST(repairRequest(body))).json()) as { notCodeError?: boolean; message?: string };
+      expect(ordinary.notCodeError).toBeUndefined();
+      expect(ordinary.message).toMatch(/En fix är klar/);
+    });
+
+    it("bär kontrollens besked om en betald reparation i svaret", async () => {
+      prepareRepairBilling.mockResolvedValueOnce({
+        ok: true, booking: { claimKey: "k", paid: true }, notice: "kostar credits", paidClaimKey: "k",
+      });
+      const res = await POST(repairRequest(body));
+      expect(await res.json()).toMatchObject({ status: "repair_available", notice: "kostar credits" });
+    });
   });
 });

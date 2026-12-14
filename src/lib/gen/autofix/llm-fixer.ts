@@ -19,6 +19,7 @@ import {
 } from "@/lib/models/openai-capabilities";
 import { devLogAppend } from "@/lib/logging/dev-log";
 import { recordLlmUsage } from "@/lib/observability/llm-usage";
+import { classifyProviderError, isOurFault } from "@/lib/providers/own-engine/provider-error-messages";
 
 export interface FixerResult {
   fixedContent: string;
@@ -39,6 +40,12 @@ export interface FixerResult {
    * för att vänta på server-verify.
    */
   aborted?: boolean;
+  /**
+   * The call failed at the provider or in our infrastructure (`isOurFault`:
+   * our account, quota, capacity, a 5xx, the network or the database), not on
+   * the model's answer. The repair that ran it is our cost (SM-199 follow-up).
+   */
+  providerFault?: true;
   durationMs: number;
 }
 
@@ -312,6 +319,9 @@ export async function runLlmFixer(
     } else {
       console.error(`[llm-fixer] failed: ${errorClass}: ${shortMessage}`);
     }
+    // An abort is our own deadline or the caller's; only a failed call says
+    // whether the provider or our infrastructure was at fault.
+    const providerFault = !isAbort && isOurFault(err, classifyProviderError(err));
     return {
       fixedContent: content,
       fixedFiles: [],
@@ -320,6 +330,7 @@ export async function runLlmFixer(
       partial: false,
       success: false,
       aborted: isAbort,
+      ...(providerFault && { providerFault: true as const }),
       durationMs: performance.now() - start,
     };
   }
