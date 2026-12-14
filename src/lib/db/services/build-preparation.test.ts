@@ -1,0 +1,347 @@
+// @vitest-environment node
+import { beforeEach, describe, expect, it, vi } from "vitest";
+
+// The build basis service over the in-memory `prompt_handoffs` of
+// `build-preparation.fake-db.ts`: drizzle's real statements, evaluated in
+// memory. No model, no engine and no real database.
+vi.mock("@/lib/db/client", async () => {
+  const { preparationFakeDb } = await import("./build-preparation.fake-db");
+  return { db: preparationFakeDb.db, dbConfigured: true };
+});
+const facts = vi.hoisted(() => ({ read: vi.fn() }));
+vi.mock("@/lib/projects/business-facts-loader", () => ({ readBusinessFactsForProject: facts.read }));
+const sketch = vi.hoisted(() => ({
+  input: { routes: [] as string[], soft: [] as string[], hard: [] as string[],
+    effects: [] as { id: string; capabilityId?: string | null }[], components: [] as string[] },
+}));
+vi.mock("@/lib/builder/preparation/sketch-basis", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/builder/preparation/sketch-basis")>()),
+  sketchCapacityInput: () => sketch.input,
+}));
+
+import { DEFAULT_INIT_BUILD_CHOICES } from "@/lib/builder/init-build-choices";
+import type { PreparationBasisV1 } from "@/lib/builder/preparation/types";
+import type { BusinessFactsPersisted } from "@/lib/projects/business-facts-schema";
+import { identifyBuildRequest } from "./build-request";
+import { preparationFakeDb as fake } from "./build-preparation.fake-db";
+import {
+  claimPreparationStart,
+  confirmPreparation,
+  PREPARATION_DRAFT_SOURCE,
+  PREPARATION_SOURCE,
+  preparationDraftId,
+  readPreparationDraft,
+  savePreparationDraft,
+} from "./build-preparation";
+
+const owner = { userId: "user-1", projectId: "project-1" };
+const SAVE_A = "11111111-1111-4111-8111-111111111111";
+const SAVE_B = "22222222-2222-4222-8222-222222222222";
+const KEY_1 = "33333333-3333-4333-8333-333333333333";
+const KEY_2 = "44444444-4444-4444-8444-444444444444";
+
+function basis(overrides: Partial<PreparationBasisV1> = {}): PreparationBasisV1 {
+  return {
+    version: 1, entry: "builder", prompt: "En sajt för en frisör i Malmö.",
+    choices: { ...DEFAULT_INIT_BUILD_CHOICES, pageCount: 2, dossierIds: ["booking"] },
+    theme: { designThemePreset: null, themeColors: null },
+    requirements: { goals: ["Fler bokningar"], tone: null, include: [], exclude: [] },
+    suggestions: [], factSuggestions: { registerAddress: null }, sketch: null,
+    ...overrides,
+  };
+}
+
+const businessFacts = (phone: string, lastSetAt: string): BusinessFactsPersisted => ({
+  hours: { mode: "unspecified", week: null },
+  contact: { phone, email: null, orgNumber: null, address: null },
+  lastSetAt,
+});
+
+const draftRow = () => fake.rows.get(preparationDraftId(owner.projectId));
+const confirmedRows = () => [...fake.rows.values()].filter((row) => row.source === PREPARATION_SOURCE);
+const insertsInto = (prefix: string) =>
+  fake.statements.filter((s) => s.text.startsWith("insert") && String(s.params[0]).startsWith(prefix)).length;
+
+/** A receipt as `acceptBuildRequest` writes it (or the tombstone of `stopBuildRequest`). */
+function receiptFor(key: string, digest = "a".repeat(64)) {
+  const order = identifyBuildRequest(
+    new Request("https://example.test/api/engine/chats/stream", { headers: { "x-build-request-id": key } }),
+    owner.userId, owner.projectId, {},
+  )!;
+  fake.rows.set(order.id, { id: order.id, prompt: "", source: "engine-build-request", project_id: owner.projectId,
+    user_id: owner.userId, session_id: null, payload: { digest, pending: true } });
+}
+
+async function confirmedRevision(b = basis()) {
+  const saved = await savePreparationDraft(owner, { baseRevision: null, saveId: SAVE_A, by: "customer", basis: b });
+  if (!saved.ok) throw new Error("setup save failed");
+  const confirmed = await confirmPreparation(owner, { revision: saved.revision, digest: saved.digest });
+  if (!confirmed.ok) throw new Error(`setup confirm failed: ${confirmed.reason}`);
+  return confirmed;
+}
+
+beforeEach(() => {
+  fake.reset();
+  fake.projectOwners.set(owner.projectId, owner.userId);
+  facts.read.mockReset();
+  facts.read.mockResolvedValue(null);
+  sketch.input = { routes: [], soft: [], hard: [], effects: [], components: [] };
+});
+
+describe("saving the draft", () => {
+  it("creates revision 1 for the signed-in owner and replays a resend of the same save", async () => {
+    const first = await savePreparationDraft(owner, { baseRevision: null, saveId: SAVE_A, by: "customer", basis: basis() });
+    const again = await savePreparationDraft(owner, { baseRevision: null, saveId: SAVE_A, by: "customer", basis: basis() });
+
+    expect(first).toEqual({ ok: true, revision: 1, digest: expect.stringMatching(/^[0-9a-f]{64}$/) });
+    expect(again).toEqual(first);
+    expect(draftRow()).toMatchObject({ source: PREPARATION_DRAFT_SOURCE, user_id: owner.userId,
+      project_id: owner.projectId, session_id: null, prompt: basis().prompt,
+      payload: { v: 1, revision: 1, lastSaveId: SAVE_A, updatedBy: "customer", confirmed: null } });
+  });
+
+  it("refuses the same save id with another basis instead of dropping the change", async () => {
+    await savePreparationDraft(owner, { baseRevision: null, saveId: SAVE_A, by: "customer", basis: basis() });
+    const changed = await savePreparationDraft(owner, { baseRevision: null, saveId: SAVE_A, by: "customer",
+      basis: basis({ prompt: "Något annat" }) });
+
+    expect(changed).toMatchObject({ ok: false, reason: "stale", current: { revision: 1 } });
+  });
+
+  it("counts revisions per accepted save and changes the digest with the content", async () => {
+    const first = await savePreparationDraft(owner, { baseRevision: null, saveId: SAVE_A, by: "customer", basis: basis() });
+    const second = await savePreparationDraft(owner, { baseRevision: 1, saveId: SAVE_B, by: "customer",
+      basis: basis({ prompt: "En sajt för en barberare i Malmö." }) });
+
+    expect(second).toMatchObject({ ok: true, revision: 2 });
+    expect(second.ok && first.ok && second.digest).not.toBe(first.ok && first.digest);
+    expect(draftRow()?.prompt).toBe("En sajt för en barberare i Malmö.");
+  });
+
+  // §5 prov 7: a late model answer never overwrites the customer's later save.
+  it("refuses Alina's save from an older revision and leaves the customer's revision as it was", async () => {
+    await savePreparationDraft(owner, { baseRevision: null, saveId: SAVE_A, by: "customer", basis: basis() });
+    await savePreparationDraft(owner, { baseRevision: 1, saveId: SAVE_B, by: "customer", basis: basis({ prompt: "Kundens text" }) });
+    const before = structuredClone(draftRow());
+
+    const late = await savePreparationDraft(owner, { baseRevision: 1, saveId: "55555555-5555-4555-8555-555555555555",
+      by: "alina", basis: basis({ prompt: "Alinas förslag" }) });
+
+    expect(late).toMatchObject({ ok: false, reason: "stale", current: { revision: 2, updatedBy: "customer",
+      basis: { prompt: "Kundens text" } } });
+    expect(draftRow()).toEqual(before);
+  });
+
+  it("lets a prefill create the first draft only", async () => {
+    await savePreparationDraft(owner, { baseRevision: null, saveId: SAVE_A, by: "customer", basis: basis() });
+
+    const prefill = await savePreparationDraft(owner, { baseRevision: null, saveId: SAVE_B, by: "prefill",
+      basis: basis({ prompt: "Förifyllt" }) });
+    expect(prefill).toMatchObject({ ok: false, reason: "stale", current: { revision: 1, updatedBy: "customer" } });
+    await expect(savePreparationDraft(owner, { baseRevision: 1, saveId: SAVE_B, by: "prefill", basis: basis() }))
+      .rejects.toThrow(/first draft/);
+  });
+
+  it("neither reads nor updates a draft once the project is no longer the account's own", async () => {
+    await savePreparationDraft(owner, { baseRevision: null, saveId: SAVE_A, by: "customer", basis: basis() });
+    fake.projectOwners.set(owner.projectId, "someone-else");
+
+    expect(await readPreparationDraft(owner)).toBeNull();
+    expect(await savePreparationDraft(owner, { baseRevision: 1, saveId: SAVE_B, by: "customer", basis: basis() }))
+      .toEqual({ ok: false, reason: "stale", current: null });
+    expect(draftRow()?.payload?.revision).toBe(1);
+  });
+});
+
+describe("confirming a revision", () => {
+  // §5 prov 2: a double click on «Bekräfta».
+  it("gives the same id and digest twice and writes one immutable row", async () => {
+    const saved = await savePreparationDraft(owner, { baseRevision: null, saveId: SAVE_A, by: "customer", basis: basis() });
+    if (!saved.ok) throw new Error("save failed");
+
+    const first = await confirmPreparation(owner, { revision: 1, digest: saved.digest });
+    const second = await confirmPreparation(owner, { revision: 1, digest: saved.digest });
+
+    expect(first).toMatchObject({ ok: true, revision: 1, digest: saved.digest, id: expect.stringMatching(/^prep:[0-9a-f]{64}$/) });
+    expect(second).toEqual(first);
+    expect(insertsInto("prep:")).toBe(1);
+    expect(confirmedRows()).toHaveLength(1);
+    expect(draftRow()?.payload?.confirmed).toEqual({ revision: 1, digest: saved.digest, id: first.ok && first.id, startedBy: null });
+  });
+
+  it("only confirms the revision and digest the customer saw", async () => {
+    const saved = await savePreparationDraft(owner, { baseRevision: null, saveId: SAVE_A, by: "customer", basis: basis() });
+    if (!saved.ok) throw new Error("save failed");
+
+    expect(await confirmPreparation(owner, { revision: 2, digest: saved.digest })).toMatchObject({ ok: false, reason: "stale" });
+    expect(await confirmPreparation(owner, { revision: 1, digest: "f".repeat(64) })).toMatchObject({ ok: false, reason: "stale" });
+    expect(confirmedRows()).toHaveLength(0);
+  });
+
+  // §5 prov 11: the register address stays a suggestion.
+  it("freezes the facts from project_data only and never writes the register address there", async () => {
+    const stated = businessFacts("040-12 34 56", "2026-12-01T10:00:00.000Z");
+    facts.read.mockResolvedValue(stated);
+    const registerAddress = { street: "Storgatan 1", postalCode: "211 22", city: "Malmö",
+      source: "register" as const, status: "unconfirmed" as const };
+
+    await confirmedRevision(basis({ factSuggestions: { registerAddress } }));
+
+    const [row] = confirmedRows();
+    expect(row?.payload?.facts).toEqual({ business: stated, lastSetAt: "2026-12-01T10:00:00.000Z" });
+    expect((row?.payload?.facts as { business: BusinessFactsPersisted }).business.contact.address).toBeNull();
+    expect(row?.payload?.basis).toMatchObject({ factSuggestions: { registerAddress } });
+    expect(facts.read).toHaveBeenCalledWith(owner.projectId);
+    expect(fake.statements.some((s) => s.text.includes("project_data"))).toBe(false);
+  });
+
+  // §5 prov 12, first half.
+  it("refuses with facts_unreadable when the facts cannot be read, and freezes nothing", async () => {
+    const saved = await savePreparationDraft(owner, { baseRevision: null, saveId: SAVE_A, by: "customer", basis: basis() });
+    if (!saved.ok) throw new Error("save failed");
+    facts.read.mockRejectedValue(new Error("connection reset"));
+
+    expect(await confirmPreparation(owner, { revision: 1, digest: saved.digest }))
+      .toEqual({ ok: false, reason: "facts_unreadable" });
+    expect(confirmedRows()).toHaveLength(0);
+    expect(draftRow()?.payload?.confirmed).toBeNull();
+  });
+
+  it("does not reject more than six functions on the init start (the coordinator's addition 1)", async () => {
+    const seven = ["booking", "contact-form", "newsletter", "gallery", "faq", "reviews", "map"];
+    const confirmed = await confirmedRevision(basis({ choices: { ...DEFAULT_INIT_BUILD_CHOICES, dossierIds: seven } }));
+
+    expect(confirmed.capacity.transport).toBe("init-choices");
+    expect(confirmed.capacity.items.find((item) => item.key === "softFunctions"))
+      .toMatchObject({ outcome: "fits", requested: 7, limit: 64 });
+  });
+
+  it("needs the customer's acknowledgement of a deferred class, and refuses a rejected one", async () => {
+    sketch.input = { ...sketch.input, hard: ["stripe-checkout"] };
+    const saved = await savePreparationDraft(owner, { baseRevision: null, saveId: SAVE_A, by: "customer", basis: basis() });
+    if (!saved.ok) throw new Error("save failed");
+
+    const unacknowledged = await confirmPreparation(owner, { revision: 1, digest: saved.digest });
+    expect(unacknowledged).toMatchObject({ ok: false, reason: "capacity" });
+    const report = !unacknowledged.ok && unacknowledged.reason === "capacity" ? unacknowledged.capacity : null;
+    expect(report?.items.find((item) => item.key === "hardConnections")).toMatchObject({ outcome: "deferred", ids: ["stripe-checkout"] });
+    expect(confirmedRows()).toHaveLength(0);
+
+    expect(await confirmPreparation(owner, { revision: 1, digest: saved.digest, acknowledgedCapacity: "0".repeat(64) }))
+      .toMatchObject({ ok: false, reason: "capacity" });
+    const acknowledged = await confirmPreparation(owner, { revision: 1, digest: saved.digest, acknowledgedCapacity: report!.digest });
+    expect(acknowledged).toMatchObject({ ok: true, capacity: report });
+    expect(confirmedRows()[0]?.payload?.capacity).toEqual(report);
+
+    sketch.input = { ...sketch.input, soft: Array.from({ length: 65 }, (_, i) => `function-${i}`) };
+    await savePreparationDraft(owner, { baseRevision: 1, saveId: SAVE_B, by: "customer", basis: basis({ prompt: "Ny" }) });
+    const draft = await readPreparationDraft(owner);
+    const rejected = await confirmPreparation(owner, { revision: 2, digest: draft!.digest, acknowledgedCapacity: report!.digest });
+    expect(rejected).toMatchObject({ ok: false, reason: "capacity" });
+  });
+});
+
+describe("claiming the confirmed revision for a start", () => {
+  // §5 prov 1, the service half: the stream's half is PR C's.
+  it("refuses a start from a revision changed after confirming, and leaves the confirmed row as it was", async () => {
+    const confirmed = await confirmedRevision();
+    const frozenBefore = structuredClone(fake.rows.get(confirmed.id));
+    await savePreparationDraft(owner, { baseRevision: 1, saveId: SAVE_B, by: "customer", basis: basis({ prompt: "Ändrad skiss" }) });
+
+    expect(await claimPreparationStart(owner, { revision: 1, buildRequestKey: KEY_1 }))
+      .toEqual({ ok: false, reason: "unconfirmed_changes" });
+    expect(fake.rows.get(confirmed.id)).toEqual(frozenBefore);
+    expect(draftRow()?.payload?.confirmed).toMatchObject({ revision: 1, startedBy: null });
+  });
+
+  it("hands out the frozen basis and keeps the claim for the same key", async () => {
+    const confirmed = await confirmedRevision();
+
+    const claimed = await claimPreparationStart(owner, { revision: 1, buildRequestKey: KEY_1 });
+    expect(claimed).toMatchObject({ ok: true, frozen: { id: confirmed.id, revision: 1, digest: confirmed.digest, basis: basis() } });
+    expect(draftRow()?.payload?.confirmed).toMatchObject({ id: confirmed.id, startedBy: KEY_1 });
+    expect(await claimPreparationStart(owner, { revision: 1, buildRequestKey: KEY_1 })).toMatchObject({ ok: true });
+
+    // Confirming the same revision again never drops the claim.
+    expect(await confirmPreparation(owner, { revision: 1, digest: confirmed.digest })).toMatchObject({ ok: true, id: confirmed.id });
+    expect(draftRow()?.payload?.confirmed).toMatchObject({ startedBy: KEY_1 });
+  });
+
+  it("names a revision that was never confirmed or is no longer the latest", async () => {
+    expect(await claimPreparationStart(owner, { revision: 1, buildRequestKey: KEY_1 })).toEqual({ ok: false, reason: "not_found" });
+    await confirmedRevision();
+    await savePreparationDraft(owner, { baseRevision: 1, saveId: SAVE_B, by: "customer", basis: basis({ prompt: "Andra" }) });
+    const second = await readPreparationDraft(owner);
+    await confirmPreparation(owner, { revision: 2, digest: second!.digest });
+
+    expect(await claimPreparationStart(owner, { revision: 1, buildRequestKey: KEY_1 })).toEqual({ ok: false, reason: "not_latest" });
+    expect(await claimPreparationStart(owner, { revision: 3, buildRequestKey: KEY_1 })).toEqual({ ok: false, reason: "not_found" });
+    expect(await claimPreparationStart(owner, { revision: 2, buildRequestKey: KEY_1 })).toMatchObject({ ok: true });
+  });
+
+  // §5 prov 12, second half, and the one-click reconfirmation.
+  it("refuses a start when the facts changed after confirming; confirming again lets it through", async () => {
+    facts.read.mockResolvedValue(businessFacts("040-12 34 56", "2026-12-01T10:00:00.000Z"));
+    const first = await confirmedRevision();
+    facts.read.mockResolvedValue(businessFacts("040-65 43 21", "2026-12-02T10:00:00.000Z"));
+
+    expect(await claimPreparationStart(owner, { revision: 1, buildRequestKey: KEY_1 })).toEqual({ ok: false, reason: "facts_changed" });
+    const again = await confirmPreparation(owner, { revision: 1, digest: first.digest });
+    expect(again).toMatchObject({ ok: true, revision: 1, digest: first.digest });
+    expect(again.ok && again.id).not.toBe(first.id);
+    expect(confirmedRows()).toHaveLength(2);
+    expect(await claimPreparationStart(owner, { revision: 1, buildRequestKey: KEY_1 })).toMatchObject({ ok: true });
+  });
+
+  it("throws instead of reading unreadable facts as unchanged", async () => {
+    await confirmedRevision();
+    facts.read.mockRejectedValue(new Error("connection reset"));
+
+    await expect(claimPreparationStart(owner, { revision: 1, buildRequestKey: KEY_1 })).rejects.toThrow("connection reset");
+    expect(draftRow()?.payload?.confirmed).toMatchObject({ startedBy: null });
+  });
+
+  // The coordinator's addition 2.
+  it("lets a new key take over a claim that never became an accepted order", async () => {
+    await confirmedRevision();
+    await claimPreparationStart(owner, { revision: 1, buildRequestKey: KEY_1 });
+
+    expect(await claimPreparationStart(owner, { revision: 1, buildRequestKey: KEY_2 })).toMatchObject({ ok: true });
+    expect(draftRow()?.payload?.confirmed).toMatchObject({ startedBy: KEY_2 });
+  });
+
+  it("refuses a new key while the holder's order has an accepted build receipt", async () => {
+    await confirmedRevision();
+    await claimPreparationStart(owner, { revision: 1, buildRequestKey: KEY_1 });
+    receiptFor(KEY_1);
+
+    expect(await claimPreparationStart(owner, { revision: 1, buildRequestKey: KEY_2 }))
+      .toEqual({ ok: false, reason: "already_started", startedBy: KEY_1 });
+    expect(draftRow()?.payload?.confirmed).toMatchObject({ startedBy: KEY_1 });
+    expect(await claimPreparationStart(owner, { revision: 1, buildRequestKey: KEY_1 })).toMatchObject({ ok: true });
+  });
+
+  it("treats a stop before admission (the receipt's tombstone) as no accepted order", async () => {
+    await confirmedRevision();
+    await claimPreparationStart(owner, { revision: 1, buildRequestKey: KEY_1 });
+    receiptFor(KEY_1, "stopped");
+
+    expect(await claimPreparationStart(owner, { revision: 1, buildRequestKey: KEY_2 })).toMatchObject({ ok: true });
+  });
+});
+
+// §5 prov 13.
+describe("what the service writes", () => {
+  it("touches prompt_handoffs only: no chat, no message, no project data", async () => {
+    await confirmedRevision();
+    await savePreparationDraft(owner, { baseRevision: 1, saveId: SAVE_B, by: "customer", basis: basis({ prompt: "Två" }) });
+    const draft = await readPreparationDraft(owner);
+    await confirmPreparation(owner, { revision: 2, digest: draft!.digest });
+    await claimPreparationStart(owner, { revision: 2, buildRequestKey: KEY_1 });
+
+    const writes = fake.statements.filter((s) => /^(insert|update|delete)/.test(s.text));
+    expect(writes.length).toBeGreaterThan(0);
+    for (const { text } of writes) expect(text).toMatch(/^(insert into|update) "prompt_handoffs" /);
+    for (const { text } of fake.statements) expect(text).not.toMatch(/engine_chats|engine_messages|project_data/);
+  });
+});

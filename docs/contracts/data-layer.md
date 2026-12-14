@@ -342,10 +342,29 @@ ingen kod i `src` raderar ur den och inget schema rör den.
 andra läsarna filtrerar på sin egen källa eller sitt eget id (`build-request.ts`,
 `guided-chat-order.ts`, `guided-chat-start.ts`, `audit-build-handoff.ts`), och
 den publika handoff-API:n (`getPromptHandoffByIdForOwner`,
-`consumePromptHandoffForOwner` i `projects.ts`) vägrar prefixet. En
-kontosammanslagning (`kostnadsfri-account.ts`) flyttar raderna med kontot.
-Skrivningen är fail-open: ett fel loggas och strömmen slutar som förut, och
-taket missar då den ordern.
+`consumePromptHandoffForOwner` i `projects.ts`) vägrar varje id med `:`. Alla
+privata radtyper har ett sådant prefix (`build_request:`, `f07-unbilled:`,
+`prep_draft:`, `prep:`), och API:n delar bara ut id utan kolon (nanoid,
+`guided_`/`audit_` plus hex), så en kund kan aldrig sätta `consumed_at` på en
+privat rad. En kontosammanslagning (`kostnadsfri-account.ts`) flyttar raderna
+med kontot. Skrivningen är fail-open: ett fel loggas och strömmen slutar som
+förut, och taket missar då den ordern.
+
+`prompt_handoffs` med `source = 'build-preparation-draft'` och
+`'build-preparation'` är byggunderlaget
+([build-preparation.ts](../../src/lib/db/services/build-preparation.ts)), utan
+migrering. Utkastet är en rad per projekt: `id` är `prep_draft:` plus sha256
+av `[project_id]`, `prompt` är kundens ordertext och `payload` är
+`{ v, revision, digest, basis, lastSaveId, updatedBy, updatedAt, confirmed }`.
+En sparning är en villkorlig `UPDATE` på `payload.revision`, så ett sent svar
+från en äldre revision ändrar inget. `confirmed` pekar på den senaste
+bekräftelsen och bär `startedBy`, byggorderns nyckel. En bekräftelse är en
+oföränderlig rad: `id` är `prep:` plus sha256 av
+`[project_id, revision, confirmationDigest]`, där `confirmationDigest` täcker
+underlaget och faktasnapshoten ur `project_data.meta.business`, och `payload`
+bär också kapacitetsbeskedet. Båda läses och skrivs på primärnyckeln med
+konto, projekt och källa, och projektet måste fortfarande vara kontots.
+`consumed_at` används inte.
 
 ### Säkerhets-strikthet (constraints i DB:n)
 
