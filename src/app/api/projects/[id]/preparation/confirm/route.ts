@@ -52,6 +52,10 @@ export async function POST(request: NextRequest, { params }: RouteParams) {
           return preparationError(409, "preparation_already_started",
             "Den här versionen av underlaget har redan börjat byggas. Ändra underlaget och bekräfta igen för ett nytt bygge.",
             { confirmation: { id: result.id }, ...(result.startedBy && { startedBy: result.startedBy }) });
+        case "busy":
+          // R1 on #2262, our failure: the draft row stayed locked; nothing moved, no lock is left, nothing is charged.
+          return preparationError(503, "preparation_busy",
+            "Underlaget används just nu av en annan förfrågan, så inget bekräftades. Försök igen om en stund.");
       }
     } catch (error) {
       console.error("[API/preparation] confirm failed:", error);

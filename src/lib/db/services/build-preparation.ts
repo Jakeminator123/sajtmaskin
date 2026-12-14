@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { and, eq, exists, ne, notExists, sql, type SQL } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
 import type { z } from "zod/v4";
+import { isLockTimeoutError } from "@/lib/db/chat-repository/internal";
 import { db, dbConfigured } from "@/lib/db/client";
 import { appProjects, promptHandoffs } from "@/lib/db/schema";
 import {
@@ -328,7 +329,12 @@ export type ConfirmPreparationResult =
   | { ok: false; reason: "facts_unreadable" }
   | { ok: false; reason: "sources_unreadable"; items: string[] }
   /** The revision builds, or was built, from its confirmation `id` (G7): it is not confirmed again. */
-  | { ok: false; reason: "already_started"; id: string; startedBy?: string };
+  | { ok: false; reason: "already_started"; id: string; startedBy?: string }
+  /**
+   * R1 on #2262: the draft row stayed locked past `POINTER_MOVE_LOCK_TIMEOUT_MS`. Our
+   * failure: the pointer did not move, the lock went with the rollback, nothing is charged.
+   */
+  | { ok: false; reason: "busy" };
 
 /** How long the confirmation waits for the sketch's sources before it refuses (our failure, nothing frozen). */
 export const PREPARATION_SOURCES_TIMEOUT_MS = 25_000;
@@ -340,6 +346,14 @@ export const PREPARATION_SOURCES_TIMEOUT_MS = 25_000;
  * lock with it.
  */
 export const POINTER_MOVE_IDLE_TIMEOUT_MS = 5_000;
+
+/**
+ * R1 on #2262: the longest the pointer move waits for the draft row's lock
+ * (local to its transaction, like the repository's other row locks). Past it
+ * Postgres raises `lock_not_available` (55P03), the transaction rolls back
+ * and the customer is asked to try again (`busy`).
+ */
+export const POINTER_MOVE_LOCK_TIMEOUT_MS = 5_000;
 
 type PreparationTransaction = Parameters<Parameters<typeof db.transaction>[0]>[0];
 
@@ -358,7 +372,8 @@ type PreparationTransaction = Parameters<Parameters<typeof db.transaction>[0]>[0
  *
  * The lock lasts one transaction of database statements only, no other await:
  * a commit, a rollback (any throw) or a closed connection ends it, and the
- * idle timeout ends it when the client vanishes without closing.
+ * idle timeout ends it when the client vanishes without closing. The wait for
+ * it is bounded by the lock timeout; then this throws 55P03 after rolling back.
  */
 async function movePointerUnderLock(
   owner: PreparationOwner,
@@ -366,6 +381,7 @@ async function movePointerUnderLock(
 ): Promise<{ id: string }[]> {
   return db.transaction(async (tx) => {
     await tx.execute(sql`select set_config('idle_in_transaction_session_timeout', ${String(POINTER_MOVE_IDLE_TIMEOUT_MS)}, true)`);
+    await tx.execute(sql`select set_config('lock_timeout', ${String(POINTER_MOVE_LOCK_TIMEOUT_MS)}, true)`);
     await tx
       .select({ id: promptHandoffs.id })
       .from(promptHandoffs)
@@ -502,7 +518,15 @@ export async function confirmPreparation(
     .returning({ id: promptHandoffs.id });
   // N4: away from the same revision only under the draft row's lock (`movePointerUnderLock`); a first
   // confirmation or a new revision moves as before, in one statement.
-  const pointed = guarded ? await movePointerUnderLock(owner, move) : await move(db);
+  let pointed: { id: string }[];
+  try {
+    pointed = guarded ? await movePointerUnderLock(owner, move) : await move(db);
+  } catch (error) {
+    // R1 on #2262: the lock wait ran out; the transaction rolled back, so no lock is left and nothing moved.
+    if (!guarded || !isLockTimeoutError(error)) throw error;
+    console.warn("[build-preparation] Draft row locked at confirmation; asking to try again", owner.projectId);
+    return { ok: false, reason: "busy" };
+  }
   if (pointed.length) return done;
   // A save landed in between, a parallel confirm pointed the draft first, or an order was admitted meanwhile.
   const latest = await readPreparationDraft(owner);

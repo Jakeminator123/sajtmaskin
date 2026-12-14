@@ -265,4 +265,27 @@ describe("conflicts and refusals", () => {
     expect(await again.json()).toMatchObject({ error: "preparation_already_started", confirmation: { id: first.confirmed.id } });
     expect((await (await call("GET")).json()).draft.confirmed).toMatchObject({ id: first.confirmed.id });
   });
+
+  // R1 on #2262: the draft row stayed locked past the lock timeout. Our failure: try again, nothing moved.
+  it("answers 503 preparation_busy when the draft row's lock wait runs out, and keeps the pointer", async () => {
+    const saved = await (await save()).json();
+    const first = await (await call("POST", { revision: 1, digest: saved.digest })).json();
+    mocks.readBusinessFactsForProject.mockResolvedValue({
+      hours: { mode: "unspecified", week: null },
+      contact: { phone: "040-12 34 56", email: null, orgNumber: null, address: null },
+      lastSetAt: "2026-12-14T06:00:00.000Z",
+    });
+    fake.onStatement((text) => {
+      if (text.endsWith(" for update")) throw Object.assign(new Error("lock timeout"), { code: "55P03" });
+    });
+
+    const again = await call("POST", { revision: 1, digest: saved.digest });
+    expect(again.status).toBe(503);
+    expect(await again.json()).toEqual({
+      error: "preparation_busy",
+      message: "Underlaget används just nu av en annan förfrågan, så inget bekräftades. Försök igen om en stund.",
+    });
+    fake.onStatement(() => undefined);
+    expect((await (await call("GET")).json()).draft.confirmed).toMatchObject({ id: first.confirmed.id });
+  });
 });

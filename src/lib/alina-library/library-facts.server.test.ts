@@ -227,7 +227,16 @@ describe("readLibraryItemSourceWithStatus", () => {
       },
     });
     expect(await checks()).toEqual({ compatibility: "unread", dependencies: "unread" });
+    // P1 on #2261: a tool error that does not say what is missing may pass, so it is unread, never a frozen no.
     libraryAnswers({ assess_compatibility: async () => toolError("Okänd stil."), resolve_dependencies: async () => toolError("Internt fel.") });
+    expect(await checks()).toEqual({ compatibility: "unread", dependencies: "unread" });
+    libraryAnswers({ assess_compatibility: async () => ok({ items: [], failures: [], complete: false }) });
+    expect((await checks()).compatibility).toBe("unread");
+    // A tool error that says the item or a dependency does not exist is the library's lasting no.
+    libraryAnswers({
+      assess_compatibility: async () => toolError("HTTP 404 från ui.shadcn.com/r/styles/new-york-v4/accordion.json."),
+      resolve_dependencies: async () => toolError("Beroendet @acme/x finns inte."),
+    });
     expect(await checks()).toEqual({ compatibility: "refused", dependencies: "refused" });
     libraryAnswers({
       assess_compatibility: async () => ok({ items: [], failures: [{ item: "@shadcn/accordion", error: "Kan inte bedömas." }], complete: false }),
