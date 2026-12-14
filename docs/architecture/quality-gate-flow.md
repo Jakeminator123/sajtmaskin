@@ -86,7 +86,7 @@ Aktuella checklistor per lane ägs av
    Bara HTTP-rutten `/quality-gate` (inte kedjan, som anropar
    grindfunktionen direkt) nekar en version i `repair_available`, där en
    sparad reparation väntar på att accepteras: 409
-   `repair_awaiting_acceptance` före leasen, utan utslag (ägarbeslut
+   `repair_awaiting_acceptance` före leasen och igen under leasen, utan utslag (ägarbeslut
    2026-12-14, `SM-195`).
 3. **Efter repair** — både `server-verify` och `/repair` re-kör samma gate.
 4. **Server-resume** använder samma core för berättigade F2-drafts och
