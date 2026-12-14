@@ -14,9 +14,14 @@ const _resolvedRestToken =
   process.env.UPSTASH_REDIS_REST_TOKEN || process.env.KV_REST_API_TOKEN || "";
 const _redisNamespace = REDIS_KEY_PREFIX.replace(/:$/, "");
 
+// Texten följer vad `getLimiter` gör (10A-06): utan delad räknare räknar
+// produktionen bara i minnet med uttryckligt tillstånd; annars svarar
+// `withRateLimit` 503 och `consumeRateLimit` följer sin `failClosed`.
 if (process.env.NODE_ENV === "production" && !_resolvedRestUrl) {
   console.warn(
-    "[RateLimit] WARNING: Using in-memory rate limiting in production. This is unreliable in serverless. Set UPSTASH_REDIS_REST_URL (or KV_REST_API_URL via Vercel integration).",
+    isTruthyEnv(process.env.SAJTMASKIN_RATE_LIMIT_ALLOW_MEMORY_IN_PROD)
+      ? "[RateLimit] WARNING: Using in-memory rate limiting in production (SAJTMASKIN_RATE_LIMIT_ALLOW_MEMORY_IN_PROD). This is unreliable in serverless. Set UPSTASH_REDIS_REST_URL (or KV_REST_API_URL via Vercel integration)."
+      : "[RateLimit] WARNING: No shared rate-limit store in production: withRateLimit routes answer 503, consumeRateLimit follows failClosed. Set UPSTASH_REDIS_REST_URL (or KV_REST_API_URL via Vercel integration).",
   );
 }
 
