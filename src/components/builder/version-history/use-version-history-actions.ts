@@ -11,7 +11,6 @@ import {
 } from "@/lib/kostnadsfri/campaign-register-gate";
 import type {
   AcceptRepairResponse,
-  BlobExportResponse,
   PinVersionResponse,
   RestoreVersionResponse,
   VersionHistoryProps,
@@ -172,7 +171,9 @@ export function useVersionHistoryActions({
     }
   };
 
-  const handleExportToBlob = async (e: React.MouseEvent, version: VersionSummary) => {
+  // F-12: hämtar en ZIP utan hemligheter direkt från servern (bara ägaren).
+  // Tidigare laddades hela källkoden upp som en publik fil.
+  const handleDownloadShareableZip = async (e: React.MouseEvent, version: VersionSummary) => {
     e.stopPropagation();
     if (!chatId) return;
 
@@ -183,24 +184,15 @@ export function useVersionHistoryActions({
     setExportingVersionId(versionId);
 
     try {
-      const res = await fetch(
-        `${engineChatBaseUrl(chatId)}/versions/${encodeURIComponent(versionId)}/export?format=zip`,
-        { method: "POST" },
+      window.open(
+        `${engineChatBaseUrl(chatId)}/versions/${encodeURIComponent(versionId)}/export`,
+        "_blank",
+        "noopener,noreferrer",
       );
-      const data = (await res.json().catch(() => null)) as BlobExportResponse | null;
-      if (!res.ok) {
-        const message = data?.error || `Export failed (HTTP ${res.status})`;
-        throw new Error(String(message));
-      }
-
-      const url = data?.blob?.url;
-      if (url) {
-        window.open(url, "_blank", "noopener,noreferrer");
-      }
-      toast.success("Bilder exporterade till bildlagring");
+      toast.success("Nedladdningen av ZIP utan hemligheter har startat");
     } catch (error) {
-      console.error("Blob export error:", error);
-      toast.error(error instanceof Error ? error.message : "Failed to export");
+      console.error("Shareable zip download error:", error);
+      toast.error("Kunde inte ladda ner ZIP-filen");
     } finally {
       setExportingVersionId(null);
     }
@@ -390,7 +382,7 @@ export function useVersionHistoryActions({
     selectedPreviewStatus,
     formatVersionTime,
     handleDownload,
-    handleExportToBlob,
+    handleDownloadShareableZip,
     handleOpenGitHubExport,
     handleDisconnectGitHub,
     handleTogglePin,
