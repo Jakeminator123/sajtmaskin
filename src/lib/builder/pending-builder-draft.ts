@@ -22,7 +22,25 @@ export type PendingBuilderDraft = {
   initBuildChoices?: InitBuildChoices;
   /** SM-144: the level the customer chose for the first build; absent for the default. */
   modelTier?: CanonicalModelId;
+  /**
+   * L5: the guest asked to prepare the build (byggunderlaget). After sign-in
+   * the preparation opens again, and its first save uses `preparationSaveId`,
+   * so a resent save writes the same revision. Such a draft may have no text.
+   */
+  preparationOpen?: true;
+  preparationSaveId?: string;
 };
+
+const SAVE_ID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+
+/** The preparation fields as one pair: an open preparation always carries its save id. */
+function readPreparationReturn(
+  open: unknown,
+  saveId: unknown,
+): Pick<PendingBuilderDraft, "preparationOpen" | "preparationSaveId"> {
+  if (open !== true || typeof saveId !== "string" || !SAVE_ID_PATTERN.test(saveId)) return {};
+  return { preparationOpen: true, preparationSaveId: saveId };
+}
 
 /** The first build's choices a draft keeps (SM-144): only what the customer chose. */
 export function pendingInitDraftChoices(
@@ -112,7 +130,8 @@ export function readPendingBuilderDraft(now: number = Date.now()): PendingBuilde
           (url): url is string => typeof url === "string" && /^https?:\/\//i.test(url),
         )
       : [];
-    if (!text.trim() || !returnTo.startsWith("/") || now - savedAt > MAX_AGE_MS) {
+    const preparation = readPreparationReturn(parsed.preparationOpen, parsed.preparationSaveId);
+    if ((!text.trim() && !preparation.preparationOpen) || !returnTo.startsWith("/") || now - savedAt > MAX_AGE_MS) {
       storage.removeItem(STORAGE_KEY);
       return null;
     }
@@ -123,6 +142,7 @@ export function readPendingBuilderDraft(now: number = Date.now()): PendingBuilde
       text, returnTo, attachmentUrls, savedAt,
       ...(initBuildChoices && { initBuildChoices }),
       ...(modelTier && { modelTier }),
+      ...preparation,
     };
   } catch {
     storage.removeItem(STORAGE_KEY);
@@ -137,11 +157,14 @@ export function savePendingBuilderDraft(input: {
   now?: number;
   initBuildChoices?: InitBuildChoices;
   modelTier?: CanonicalModelId;
+  preparationOpen?: true;
+  preparationSaveId?: string;
 }): PendingBuilderDraft | null {
   const storage = readStorage();
   if (!storage) return null;
   const text = input.text.trim().slice(0, MAX_TEXT_CHARS);
-  if (!text) return null;
+  const preparation = readPreparationReturn(input.preparationOpen, input.preparationSaveId);
+  if (!text && !preparation.preparationOpen) return null;
   const initBuildChoices = readInitBuildChoices(input.initBuildChoices);
   const modelTier = readModelTier(input.modelTier);
   const draft: PendingBuilderDraft = {
@@ -151,6 +174,7 @@ export function savePendingBuilderDraft(input: {
     savedAt: input.now ?? Date.now(),
     ...(initBuildChoices && { initBuildChoices }),
     ...(modelTier && { modelTier }),
+    ...preparation,
   };
   try {
     storage.setItem(STORAGE_KEY, JSON.stringify(draft));
@@ -170,6 +194,8 @@ export function touchPendingBuilderDraftReturnTo(returnTo: string): PendingBuild
     now: existing.savedAt,
     initBuildChoices: existing.initBuildChoices,
     modelTier: existing.modelTier,
+    preparationOpen: existing.preparationOpen,
+    preparationSaveId: existing.preparationSaveId,
   });
 }
 

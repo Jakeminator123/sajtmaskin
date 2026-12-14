@@ -131,3 +131,56 @@ describe("pending builder draft", () => {
     }
   });
 });
+
+describe("pending builder draft: the guest's preparation (L5 prov 5)", () => {
+  const saveId = "0b5c1f6e-8a3d-4c2b-9e7f-1a2b3c4d5e6f";
+
+  it("keeps preparationOpen and its save id over the sign-in, also without text", () => {
+    window.history.replaceState({}, "", "/builder?project=proj_1");
+    const saved = savePendingBuilderDraft({
+      text: "",
+      returnTo: "/builder?project=proj_1",
+      preparationOpen: true,
+      preparationSaveId: saveId,
+    });
+    expect(saved).toMatchObject({ text: "", preparationOpen: true, preparationSaveId: saveId });
+
+    // The auth modal rewrites returnTo before the redirect: the pair stays.
+    expect(touchPendingBuilderDraftReturnTo("/builder?project=proj_1")).toMatchObject({
+      preparationOpen: true,
+      preparationSaveId: saveId,
+    });
+    const back = consumeMatchingPendingBuilderDraft("/builder?project=proj_1");
+    expect(back).toMatchObject({ preparationOpen: true, preparationSaveId: saveId });
+    // Consumed once: a second return finds nothing, so no second first save.
+    expect(consumeMatchingPendingBuilderDraft("/builder?project=proj_1")).toBeNull();
+  });
+
+  it("drops a preparation without a valid save id, and an empty draft without one", () => {
+    expect(savePendingBuilderDraft({
+      text: "",
+      returnTo: "/builder",
+      preparationOpen: true,
+      preparationSaveId: "not-a-uuid",
+    })).toBeNull();
+    const withText = savePendingBuilderDraft({
+      text: "Bygg en pizzeria",
+      returnTo: "/builder",
+      preparationOpen: true,
+    });
+    expect(withText).not.toHaveProperty("preparationOpen");
+    expect(withText).not.toHaveProperty("preparationSaveId");
+  });
+
+  it("reads an older draft without the fields as before", () => {
+    sessionStorage.setItem("sajtmaskin:pending-builder-draft", JSON.stringify({
+      text: "Bygg en pizzeria",
+      returnTo: "/builder",
+      attachmentUrls: [],
+      savedAt: Date.now(),
+    }));
+    const back = consumeMatchingPendingBuilderDraft("/builder");
+    expect(back?.text).toBe("Bygg en pizzeria");
+    expect(back).not.toHaveProperty("preparationOpen");
+  });
+});
