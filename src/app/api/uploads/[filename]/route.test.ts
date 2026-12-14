@@ -38,6 +38,13 @@ describe("GET /api/uploads/[filename]", () => {
     expect(response.headers.get("x-content-type-options")).toBe("nosniff");
   });
 
+  // F-29: filen kan raderas, så den får inte cachas som oföränderlig i ett år.
+  it("caches a deletable file for an hour, never as immutable", async () => {
+    const response = await request("photo.png");
+
+    expect(response.headers.get("cache-control")).toBe("public, max-age=3600");
+  });
+
   it("rejects oversized filenames before filesystem access", async () => {
     const response = await request(`${"x".repeat(252)}.png`);
 

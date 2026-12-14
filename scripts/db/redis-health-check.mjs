@@ -10,8 +10,13 @@
  *   - probe             (write/read/del på en hälsonyckel + latens per steg)
  *   - summary
  *
- * Använder @upstash/redis (HTTP) — INTE ioredis — så ingen TCP-handshake i
- * denna process och inget extra connection-leak mot Upstash.
+ * Använder @upstash/redis (HTTP, UPSTASH_REDIS_REST_* / KV_REST_API_*), så
+ * ingen TCP-handshake i denna process och inget extra connection-leak mot
+ * Upstash. Det betyder att skriptet INTE prövar vägen appen använder: cachen,
+ * förhandsvisningens sessioner och låsen går över ioredis (TCP, REDIS_URL /
+ * KV_URL). Den vägen prövar `/api/health` (fältet `ok` och `redis.status`;
+ * `?probe=1` svarar 503 när Redis inte svarar). Samma databas, olika klienter:
+ * gröna här betyder inte att appens anslutning fungerar.
  *
  * Säkerhet: ENBART SCAN/INFO + en self-test på `prod:health:probe:*` /
  * `dev:health:probe:*` (skapas + raderas inom samma körning, TTL 30s som

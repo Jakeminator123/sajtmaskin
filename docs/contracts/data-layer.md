@@ -571,7 +571,7 @@ Mappade mot Redis-skill-reglerna:
 | `npm run db:ensure`            | CLI            | Applicera väntande migrationsfiler på en redan initialiserad, verifierad DEV-DB och verifiera om |
 | `npm run db:migrate:check`     | CLI            | Read-only: ligger den lokala DB:n efter?                                                      |
 | `npm run redis:health`         | CLI            | Redis-statusen i JSON                                                                        |
-| `/api/health`                  | HTTP           | Snabb live-check (Redis + features)                                                          |
+| `/api/health`                  | HTTP           | Snabb live-check (Redis via ioredis + features). `ok` är false när Redis är påslaget men inte svarar; vanligt anrop svarar ändå 200 (byggaren läser `features`), `?probe=1` svarar 503 |
 | `/api/metrics`                 | HTTP           | Prometheus-expo (renderas i Observability-sidan)                                             |
 
 ## Kostnads­bild — vad kostar vad?
