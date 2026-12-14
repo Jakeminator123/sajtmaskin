@@ -15,6 +15,7 @@ import {
 } from "./helpers";
 import type { StreamContext, StreamRunState } from "./stream-handlers-types";
 import { SITE_SAVED_TOAST_OPTIONS, SITE_SAVED_TOAST_TITLE } from "./site-saved-toast";
+import { readSketchBuildReceipt, sketchReceiptPart, SKETCH_RECEIPT_PART_TYPE } from "@/lib/gen/verify/sketch-receipt";
 
 type DoneDeps = {
   appendProgressPart: (
@@ -372,6 +373,19 @@ export function handleDoneEvent(
     );
   }
   
+  // L4 PR G: the sketch receipt saved on the version's message. The local copy
+  // of the turn keeps it, so the card shows in this tab and after a reload.
+  const sketchReceipt = readSketchBuildReceipt([doneData.sketchReceipt]);
+  if (sketchReceipt) {
+    ctx.setMessages((prev) =>
+      prev.map((m) =>
+        m.id === ctx.assistantMessageId
+          ? { ...m, uiParts: [...(m.uiParts ?? []).filter((part) => part.type !== SKETCH_RECEIPT_PART_TYPE), sketchReceiptPart(sketchReceipt)] }
+          : m,
+      ),
+    );
+  }
+
   const planSummary = hasPlanArtifact
     ? buildPlanSummaryMessage(
         (doneData.planArtifact ?? null) as Record<string, unknown> | null,

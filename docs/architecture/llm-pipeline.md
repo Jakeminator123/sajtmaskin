@@ -362,7 +362,14 @@ bara på ett pris skriver den pristabellens innehållsversion
 (`price_breakdown.unpricedAtPriceVersion`, en hash av tabellens modeller och
 priser), och avstämningen tar sedan upp markören igen först när ny usage kommit
 eller en modell eller ett pris i tabellen ändrats, också när
-`schemaVersion` och `verifiedAt` står kvar.
+`schemaVersion` och `verifiedAt` står kvar. Larmet loggar samma
+innehållsversion (`priceTableContentVersion`) bredvid `MODEL_PRICE_VERSION`
+(`SM-211`). Väntar bara vår egen kostnad på ett pris (ett misslyckat anrop på
+en modell utan pris, `ownCostUnpricedModels`) skrivs innehållsversionen under
+en egen nyckel (`ownCostUnpricedAtPriceVersion`), och avstämningen tar upp
+markören en gång när den inte är tabellens nuvarande, oavsett status, så att
+vår kostnad räknas om när priset finns (`SM-208`). Kundens pris och markörens
+status berörs inte.
 
 1 kr = 1 credit: `sekPerCreditOre` är 100 och får aldrig överstiga listpriset,
 Startpaketets pris per credit (`CREDIT_PACKAGE_SEK_PER_CREDIT_ORE` i
@@ -720,11 +727,15 @@ Kundens eget stopp stängs vid källan (N2 på #2230, ägarbeslutet att ett avbr
 bygge debiteras som förut). När strömmen sparar och fäller en delversion efter
 Avbryt, en klient som lämnat, ett avklippt svar eller ett okänt fel, skriver
 debiteringen markören med `recovered` och `qualityGateRecoveredAt`
-(`recoveredAfterStreamAbort` i `establishGenerationBilling`). Finns markören
-redan, med en öppen beställning (en reparation på plats), stängs den i samma
-upsert; en godkänd, stoppad, ändrad eller kampanjens markör lämnas som den är.
-Eftersom bara en `open` beställning kan få ett utslag ger varken
-reparationsrutten, kvalitetsrutten eller kedjan sedan något tillbaka. En
+(`recoveredAfterStreamAbort` i `establishGenerationBilling`) när markören
+skapas nu. Eftersom bara en `open` beställning kan få ett utslag ger varken
+reparationsrutten, kvalitetsrutten eller kedjan sedan något tillbaka. Finns
+markören redan (en reparation på plats som kunden avbröt) stänger upserten
+bara reparationens egen begäran (den öppna reparationen nedan), aldrig
+versionens beställning (`SM-196`): en beställning som ännu är öppen behåller
+rätten till ett utslag, eftersom en reparation av en öppen beställning hör
+till den, och fäller grinden originalbygget senare går det tillbaka en gång.
+En godkänd, stoppad, ändrad eller kampanjens markör behåller sitt läge. En
 version som vårt avbrott bröt får undantaget i stället och stängs inte.
 
 **Beständigt och exakt en gång.** Ägarens avräkning skriver först utslaget på
@@ -831,9 +842,9 @@ reparationen i stället (`recordOrderOrRepairStop`), med samma krav som ovan:
 betald, versionen fälld, under markörens radlås. En gratis reparation stoppas
 aldrig så. Den öppna reparationen stängs vid godkännandet och vid kundens
 egen ändring (samma UPDATE som stänger beställningen), när beställningen
-eller just den begäran stoppas och när kundens eget stopp stänger
-beställningen (`recovered`); nästa reparation som skriver versionen ersätter
-den. Avräkningen bär den vidare i stället för att stänga den, eftersom varje
+eller just den begäran stoppas och när kunden avbryter en reparation på plats
+(som debiteras som förut, `SM-196`); nästa reparation som skriver versionen
+ersätter den. Avräkningen bär den vidare i stället för att stänga den, eftersom varje
 usage-rad avräknar versionen långt innan något utslag kommer. Ingen migrering:
 fältet står i `price_breakdown`. Kvarvarande gränser: kastar finalize efter
 att versionen sparats skrivs ingen ny öppen reparation (`SM-210`); ett utslag
@@ -946,8 +957,11 @@ glidit förbi (`reopensAt`) eller när en admin öppnar den: POST
 `qualityGateBlockReleasedAt` och `qualityGateBlockReleasedBy` på de räknade
 markörerna och loggar. Samma öppning skriver `qualityGateRepairStopsReleasedAt`
 på varje markör med fällda reparationer i fönstret och lyfter därmed också
-versionernas tak (`SM-200`); `released` räknar bara spärrens stopp. Kan
-spärren inte läsas släpps bygget in (agentens val).
+versionernas tak (`SM-200`); `released` räknar bara spärrens stopp och
+`versionRepairCapsReleased` de versioner vars tak höll och lyftes nu
+(`SM-206`). Öppningen hittar markörer på kontot (`user_id`), så en markör utan
+konto släpper sitt tak först när fönstret glidit förbi (resten av `SM-206`).
+Kan spärren inte läsas släpps bygget in (agentens val).
 
 **Tak för order utan version (F07 steg 5).** Samordnarens gränsvärde,
 delegerat av ägaren 2026-12-11 (samordnarens beslut, inte ägarens ord): efter
@@ -1133,10 +1147,6 @@ Kända begränsningar:
   avstängd eller otillgänglig när den byggdes) är öppen tills kunden ändrar
   filerna. Fäller en senare körning den utan att kunden ändrat något, ges
   utslaget.
-- En reparation på plats av en version med en öppen beställning stängs först
-  när debiteringen skriver markören, strax efter att strömmen fällt versionen
-  (N2 på #2230). Ett utslag från en annan väg i just det ögonblicket hinner
-  före och står kvar.
 - Har kunden använt de återbetalade credits innan en betald reparation
   debiteras, kan avräkningen dra kontot till övertrasseringsgränsen och skriva
   av resten, som vid andra byggen.
@@ -1144,8 +1154,7 @@ Kända begränsningar:
 - Restfynden från granskningen av #2230 står i bugglistan: en `failed` rad
   utan utslag stängs inte av sig själv (`SM-194`), reparationsrutten med tomt
   sammanhang kan göra en `repair_available`-version slutligt underkänd
-  (`SM-195`), kundens stopp av en autofix på plats stänger originalbeställningen
-  (`SM-196`) och återbetalningen utan konto väntar på kontots nästa byggstart
+  (`SM-195`) och återbetalningen utan konto väntar på kontots nästa byggstart
   (`SM-197`).
 - SM-178 (snabbstartens försök när grinden är avstängd) är en annan mekanism
   och ändras inte här.
