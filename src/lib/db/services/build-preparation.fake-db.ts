@@ -4,8 +4,8 @@
  * It answers exactly the statement shapes the service builds and evaluates
  * their conditions; a predicate it does not know fails the test instead of
  * being ignored, so a change to the SQL has to come with a change here.
- * The real statements run against Postgres nowhere in this repo's local
- * suite; see the PR's verification notes.
+ * `scripts/db/build-preparation.postgres.test.ts` runs the same statements
+ * against Postgres (the Postgres lane), which is what proves this fake right.
  */
 import { drizzle } from "drizzle-orm/pg-proxy";
 
@@ -23,6 +23,12 @@ type Statement = { text: string; params: unknown[] };
 
 const clone = <T>(value: T): T => structuredClone(value);
 const ROW = `"prompt_handoffs"`;
+const INSERT_WHILE_OWNED =
+  `insert into ${ROW} ("id", "prompt", "source", "project_id", "user_id", "session_id", "payload", "consumed_at", "created_at") ` +
+  `select $1::text as "id", $2::text as "prompt", $3::text as "source", "id", "user_id", null::text as "session_id", ` +
+  `$4::jsonb as "payload", null::timestamptz as "consumed_at", now() as "created_at" ` +
+  `from "app_projects" where ("app_projects"."id" = $5 and "app_projects"."user_id" = $6) for share ` +
+  `on conflict ("id") do nothing returning "id"`;
 
 export function createPreparationFakeDb() {
   const rows = new Map<string, FakeHandoffRow>();
@@ -44,22 +50,27 @@ export function createPreparationFakeDb() {
       }
     };
     const confirmed = () => (row.payload?.confirmed ?? null) as Record<string, unknown> | null;
-    // The claim's holder clause first: it contains the simpler predicates below.
+    const startedBy = () => (confirmed()?.startedBy as string | null | undefined) ?? null;
+    // The claim's live-order subquery first: it reads other rows, the receipts.
     take(
       new RegExp(
-        String.raw`\(coalesce\(${ROW}\."payload"->'confirmed'->>'startedBy', \$(\d+)\) = \$(\d+) or \(${ROW}\."payload"->'confirmed'->>'startedBy' = \$(\d+) and not exists \(select 1 from ${ROW} "receipt" where \("receipt"\."id" = \$(\d+) and "receipt"\."user_id" = \$(\d+) and coalesce\("receipt"\."payload"->>'digest', ''\) <> 'stopped'\)\)\)\)`,
+        String.raw`not exists \(select 1 from ${ROW} "receipt" where \("receipt"\."source" = \$(\d+) and "receipt"\."user_id" = \$(\d+) and "receipt"\."project_id" = \$(\d+) and "receipt"\."payload"->'preparation'->>'id' = \$(\d+) and "receipt"\."id" <> \$(\d+) and coalesce\("receipt"\."payload"->>'failed', ''\) <> 'true' and coalesce\("receipt"\."payload"->>'stopRequested', ''\) <> 'true'\)\)`,
       ),
-      (m) => {
-        const startedBy = (confirmed()?.startedBy as string | null | undefined) ?? null;
-        const key = param(params, m[2]);
-        if ((startedBy ?? param(params, m[1])) === key) return true;
-        const receipt = rows.get(String(param(params, m[4])));
-        const accepted = receipt && receipt.user_id === param(params, m[5]) && (receipt.payload?.digest ?? "") !== "stopped";
-        return startedBy === param(params, m[3]) && !accepted;
-      },
+      (m) => ![...rows.values()].some((receipt) => {
+        const payload = receipt.payload ?? {};
+        const preparation = payload.preparation as { id?: unknown } | undefined;
+        return receipt.source === param(params, m[1]) && receipt.user_id === param(params, m[2]) &&
+          receipt.project_id === param(params, m[3]) && preparation?.id === param(params, m[4]) &&
+          receipt.id !== param(params, m[5]) && String(payload.failed) !== "true" && String(payload.stopRequested) !== "true";
+      }),
+    );
+    // The holder clause before the bare `coalesce`, which it contains.
+    take(
+      new RegExp(String.raw`\(coalesce\(${ROW}\."payload"->'confirmed'->>'startedBy', \$(\d+)\) = \$(\d+) or ${ROW}\."payload"->'confirmed'->>'startedBy' = \$(\d+)\)`),
+      (m) => (startedBy() ?? param(params, m[1])) === param(params, m[2]) || startedBy() === param(params, m[3]),
     );
     take(new RegExp(String.raw`coalesce\(${ROW}\."payload"->'confirmed'->>'startedBy', \$(\d+)\) = \$(\d+)`), (m) =>
-      ((confirmed()?.startedBy as string | null | undefined) ?? param(params, m[1])) === param(params, m[2]));
+      (startedBy() ?? param(params, m[1])) === param(params, m[2]));
     take(
       new RegExp(String.raw`exists \(select 1 from "app_projects" where \("app_projects"\."id" = \$(\d+) and "app_projects"\."user_id" = \$(\d+)\)\)`),
       (m) => projectOwners.get(String(param(params, m[1]))) === param(params, m[2]),
@@ -110,9 +121,11 @@ export function createPreparationFakeDb() {
       return { rows: found ? [[clone(found.payload)]] : [] };
     }
     if (text.startsWith(`insert into ${ROW}`)) {
-      const [id, prompt, source, projectId, userId, sessionId, payload] = params as [string, string, string, string, string, string | null, string];
-      if (rows.has(id)) return { rows: [] };
-      rows.set(id, { id, prompt, source, project_id: projectId, user_id: userId, session_id: sessionId,
+      // `insertWhileOwned`: the owner columns come from the project row, which must still be the account's.
+      if (text !== INSERT_WHILE_OWNED) throw new Error(`Fake DB: unknown insert ${text}`);
+      const [id, prompt, source, payload, projectId, userId] = params as [string, string, string, string, string, string];
+      if (projectOwners.get(projectId) !== userId || rows.has(id)) return { rows: [] };
+      rows.set(id, { id, prompt, source, project_id: projectId, user_id: userId, session_id: null,
         payload: JSON.parse(payload) });
       return { rows: [[id]] };
     }

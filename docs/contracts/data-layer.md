@@ -363,8 +363,17 @@ oföränderlig rad: `id` är `prep:` plus sha256 av
 `[project_id, revision, confirmationDigest]`, där `confirmationDigest` täcker
 underlaget och faktasnapshoten ur `project_data.meta.business`, och `payload`
 bär också kapacitetsbeskedet. Båda läses och skrivs på primärnyckeln med
-konto, projekt och källa, och projektet måste fortfarande vara kontots.
-`consumed_at` används inte.
+konto, projekt och källa, och projektet måste fortfarande vara kontots. En ny
+rad skrivs med `INSERT … SELECT` ur projektets rad `FOR SHARE`, så en
+kontoflytt antingen hinner först (ingen rad skrivs) eller väntar och flyttar
+raden med de andra. `consumed_at` används inte. Startens anspråk
+(`claimPreparationStart`) vägras varje nyckel så länge en annan order lever på
+bekräftelsen: ett byggkvitto (`source = 'engine-build-request'`, samma konto
+och projekt, annat `id` än nyckelns eget) där
+`payload->'preparation'->>'id'` är bekräftelsens id och varken `failed` eller
+`stopRequested` är `true`. `acceptBuildRequest` skriver `preparation.id` vid
+antagningen (PR C). Ett kvitto som misslyckades, stoppades eller är en
+gravsten låser inte, och ett anspråk som aldrig blev en order tas över.
 
 ### Säkerhets-strikthet (constraints i DB:n)
 

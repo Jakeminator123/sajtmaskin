@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { and, eq, exists, notExists, sql, type SQL } from "drizzle-orm";
+import { and, eq, exists, ne, notExists, sql, type SQL } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
 import type { z } from "zod/v4";
 import { db, dbConfigured } from "@/lib/db/client";
@@ -27,13 +27,14 @@ import type {
   PreparationFacts,
 } from "@/lib/builder/preparation/types";
 import { readBusinessFactsForProject } from "@/lib/projects/business-facts-loader";
-import { BUILD_REQUEST_PREFIX } from "./build-request";
+import { BUILD_REQUEST_PREFIX, BUILD_REQUEST_SOURCE } from "./build-request";
 
 /**
  * The build basis as two row types in `prompt_handoffs`, no migration: one
  * mutable draft per project and one immutable row per confirmation. Every
- * read and write goes by primary key, scoped to the signed-in account, the
- * project and the row type, and the project must still be the account's own.
+ * read and write of them goes by primary key, scoped to the signed-in
+ * account, the project and the row type, and the project must still be the
+ * account's own; a new row takes its owner from the project row.
  * `consumed_at` is never used, and the public handoff API refuses both id
  * prefixes (`isPrivatePromptHandoffId` in `projects.ts`). Nothing here
  * creates a chat or a message.
@@ -83,13 +84,76 @@ function rowCondition(owner: PreparationOwner, id: string, source: string): SQL 
   )!;
 }
 
+const ownedProject = (owner: PreparationOwner) =>
+  and(eq(appProjects.id, owner.projectId), eq(appProjects.user_id, owner.userId));
+
 /** The project is still the account's own when the statement runs. */
 function projectStillOwned(owner: PreparationOwner): SQL {
-  return exists(
+  return exists(db.select({ one: sql`1` }).from(appProjects).where(ownedProject(owner)));
+}
+
+/**
+ * Writes a new row only while the project is the account's own, with the
+ * owner columns taken from the project row itself. The statement holds that
+ * row `FOR SHARE`: an account move (the campaign takeover updates the project
+ * first, then its handoff rows) either commits first, and nothing is written,
+ * or waits for this insert and then moves the new row with the others. An
+ * existing id writes nothing. Returns whether a row was written.
+ */
+async function insertWhileOwned(
+  owner: PreparationOwner,
+  row: { id: string; prompt: string; source: string; payload: unknown },
+): Promise<boolean> {
+  const inserted = await db
+    .insert(promptHandoffs)
+    .select(
+      db
+        // Every column in the table's order: drizzle checks the keys, Postgres the types.
+        .select({
+          id: sql<string>`${row.id}::text`.as("id"),
+          prompt: sql<string>`${row.prompt}::text`.as("prompt"),
+          source: sql<string>`${row.source}::text`.as("source"),
+          project_id: appProjects.id,
+          user_id: appProjects.user_id,
+          session_id: sql<null>`null::text`.as("session_id"),
+          payload: sql<Record<string, unknown>>`${JSON.stringify(row.payload)}::jsonb`.as("payload"),
+          consumed_at: sql<null>`null::timestamptz`.as("consumed_at"),
+          created_at: sql<Date>`now()`.as("created_at"),
+        })
+        .from(appProjects)
+        .where(ownedProject(owner))
+        .for("share"),
+    )
+    .onConflictDoNothing({ target: promptHandoffs.id })
+    .returning({ id: promptHandoffs.id });
+  return inserted.length > 0;
+}
+
+/**
+ * No other order builds, or built, from this confirmation. A live order is a
+ * build receipt of the account and project whose
+ * `payload->'preparation'->>'id'` names the confirmation (`acceptBuildRequest`
+ * writes it, PR C), and that neither failed nor was stopped by the customer.
+ * A tombstone (a stop before admission) is failed and names nothing. The
+ * caller's own order is not another one: its receipt replays. Scoped by the
+ * receipt's columns, not by an id computed from a holder, so an account move
+ * takes the lock along.
+ */
+function noOtherLiveOrder(owner: PreparationOwner, confirmationId: string, key: string): SQL {
+  const receipt = alias(promptHandoffs, "receipt");
+  return notExists(
     db
       .select({ one: sql`1` })
-      .from(appProjects)
-      .where(and(eq(appProjects.id, owner.projectId), eq(appProjects.user_id, owner.userId))),
+      .from(receipt)
+      .where(and(
+        eq(receipt.source, BUILD_REQUEST_SOURCE),
+        eq(receipt.user_id, owner.userId),
+        eq(receipt.project_id, owner.projectId),
+        sql`${receipt.payload}->'preparation'->>'id' = ${confirmationId}`,
+        ne(receipt.id, buildReceiptId(owner, key)),
+        sql`coalesce(${receipt.payload}->>'failed', '') <> 'true'`,
+        sql`coalesce(${receipt.payload}->>'stopRequested', '') <> 'true'`,
+      )),
   );
 }
 
@@ -156,14 +220,9 @@ export async function savePreparationDraft(
   let revision: number | null = null;
   if (input.baseRevision === null) {
     const payload: PreparationDraftPayload = { ...fields, revision: 1, confirmed: null };
-    // The route proved the project; every read joins it again, so a row can never be read past its owner.
-    const inserted = await db
-      .insert(promptHandoffs)
-      .values({ id, prompt: basis.prompt, source: PREPARATION_DRAFT_SOURCE, project_id: owner.projectId,
-        user_id: owner.userId, session_id: null, payload })
-      .onConflictDoNothing({ target: promptHandoffs.id })
-      .returning({ id: promptHandoffs.id });
-    if (inserted.length) revision = 1;
+    if (await insertWhileOwned(owner, { id, prompt: basis.prompt, source: PREPARATION_DRAFT_SOURCE, payload })) {
+      revision = 1;
+    }
   } else {
     const next = input.baseRevision + 1;
     // `||` replaces the top-level keys it names and keeps `confirmed`: a
@@ -232,11 +291,8 @@ export async function confirmPreparation(
     confirmedAt: new Date().toISOString(), confirmedBy: "customer",
   };
   // The id carries project, revision, basis and facts: a conflict is the same confirmation, kept as first written.
-  await db
-    .insert(promptHandoffs)
-    .values({ id, prompt: draft.basis.prompt, source: PREPARATION_SOURCE, project_id: owner.projectId,
-      user_id: owner.userId, session_id: null, payload: frozen })
-    .onConflictDoNothing({ target: promptHandoffs.id });
+  // After an account move nothing is written, and the pointer below finds no draft of this account.
+  await insertWhileOwned(owner, { id, prompt: draft.basis.prompt, source: PREPARATION_SOURCE, payload: frozen });
   const pointer: PreparationConfirmation = { revision: draft.revision, digest: draft.digest, id, startedBy: null };
   const pointed = await db
     .update(promptHandoffs)
@@ -264,12 +320,14 @@ export type ClaimPreparationStartResult =
 
 /**
  * Takes the latest confirmed revision for one build order (the client's
- * `x-build-request-id`). The same key again is the same order. Another key
- * is refused while the holder's order has an accepted build receipt; a
- * holder whose start never became an accepted order (it failed before
- * `acceptBuildRequest`, or was stopped before admission) is taken over. The
- * conditional UPDATE is the arbiter between parallel claims. A facts read
- * that fails throws: the start must not read it as «no facts».
+ * `x-build-request-id`). The same key again is the same order. Any key is
+ * refused while another order is live on this confirmation: an accepted
+ * build receipt that names it in `payload->'preparation'->>'id'` and is
+ * neither failed nor stopped (`noOtherLiveOrder`), whichever key holds the
+ * claim. A holder whose start never became a live order (it failed before or
+ * after `acceptBuildRequest`, was stopped, or never got that far) is taken
+ * over. The conditional UPDATE is the arbiter between parallel claims. A
+ * facts read that fails throws: the start must not read it as «no facts».
  */
 export async function claimPreparationStart(
   owner: PreparationOwner,
@@ -292,20 +350,8 @@ export async function claimPreparationStart(
   const startedBy = sql`${promptHandoffs.payload}->'confirmed'->>'startedBy'`;
   const freeOrOwn = sql`coalesce(${startedBy}, ${key}) = ${key}`;
   const holder = confirmed.startedBy;
-  let holderCondition: SQL = freeOrOwn;
-  if (holder !== null && holder !== key) {
-    const receipt = alias(promptHandoffs, "receipt");
-    const accepted = db
-      .select({ one: sql`1` })
-      .from(receipt)
-      .where(and(
-        eq(receipt.id, buildReceiptId(owner, holder)),
-        eq(receipt.user_id, owner.userId),
-        // A stop before admission leaves a tombstone under the id, not an accepted order (`stopBuildRequest`).
-        sql`coalesce(${receipt.payload}->>'digest', '') <> 'stopped'`,
-      ));
-    holderCondition = sql`(${freeOrOwn} or (${startedBy} = ${holder} and ${notExists(accepted)}))`;
-  }
+  // Of parallel claims one wins: the claim moves only from the holder this call read.
+  const holderUnchanged = holder === null || holder === key ? freeOrOwn : sql`(${freeOrOwn} or ${startedBy} = ${holder})`;
   const claimed = await db
     .update(promptHandoffs)
     .set({ payload: sql`jsonb_set(${promptHandoffs.payload}, '{confirmed,startedBy}', to_jsonb(${key}::text))` })
@@ -314,7 +360,8 @@ export async function claimPreparationStart(
       projectStillOwned(owner),
       sql`${promptHandoffs.payload}->'confirmed'->>'id' = ${confirmed.id}`,
       sql`${promptHandoffs.payload}->>'digest' = ${confirmed.digest}`,
-      holderCondition,
+      holderUnchanged,
+      noOtherLiveOrder(owner, confirmed.id, key),
     ))
     .returning({ id: promptHandoffs.id });
   if (claimed.length) {

@@ -22,7 +22,7 @@ vi.mock("@/lib/builder/preparation/sketch-basis", async (importOriginal) => ({
 import { DEFAULT_INIT_BUILD_CHOICES } from "@/lib/builder/init-build-choices";
 import type { PreparationBasisV1 } from "@/lib/builder/preparation/types";
 import type { BusinessFactsPersisted } from "@/lib/projects/business-facts-schema";
-import { identifyBuildRequest } from "./build-request";
+import { BUILD_REQUEST_SOURCE, identifyBuildRequest } from "./build-request";
 import { preparationFakeDb as fake } from "./build-preparation.fake-db";
 import {
   claimPreparationStart,
@@ -39,6 +39,7 @@ const SAVE_A = "11111111-1111-4111-8111-111111111111";
 const SAVE_B = "22222222-2222-4222-8222-222222222222";
 const KEY_1 = "33333333-3333-4333-8333-333333333333";
 const KEY_2 = "44444444-4444-4444-8444-444444444444";
+const KEY_3 = "66666666-6666-4666-8666-666666666666";
 
 function basis(overrides: Partial<PreparationBasisV1> = {}): PreparationBasisV1 {
   return {
@@ -62,14 +63,20 @@ const confirmedRows = () => [...fake.rows.values()].filter((row) => row.source =
 const insertsInto = (prefix: string) =>
   fake.statements.filter((s) => s.text.startsWith("insert") && String(s.params[0]).startsWith(prefix)).length;
 
-/** A receipt as `acceptBuildRequest` writes it (or the tombstone of `stopBuildRequest`). */
-function receiptFor(key: string, digest = "a".repeat(64)) {
+/**
+ * A build receipt under the id `identifyBuildRequest` gives the key. With a
+ * confirmation id it is an order PR C admits from that confirmation
+ * (`payload.preparation.id`); `payload` adds what `failBuildRequest`,
+ * `stopBuildRequest` or `completeBuildRequest` merge into it later.
+ */
+function receiptFor(key: string, preparationId: string | null, payload: Record<string, unknown> = {}, who = owner) {
   const order = identifyBuildRequest(
     new Request("https://example.test/api/engine/chats/stream", { headers: { "x-build-request-id": key } }),
-    owner.userId, owner.projectId, {},
+    who.userId, who.projectId, {},
   )!;
-  fake.rows.set(order.id, { id: order.id, prompt: "", source: "engine-build-request", project_id: owner.projectId,
-    user_id: owner.userId, session_id: null, payload: { digest, pending: true } });
+  fake.rows.set(order.id, { id: order.id, prompt: "", source: BUILD_REQUEST_SOURCE, project_id: who.projectId,
+    user_id: who.userId, session_id: null, payload: { digest: "a".repeat(64), pending: true, requestKey: key,
+      ...(preparationId && { preparation: { id: preparationId } }), ...payload } });
 }
 
 async function confirmedRevision(b = basis()) {
@@ -151,6 +158,19 @@ describe("saving the draft", () => {
       .toEqual({ ok: false, reason: "stale", current: null });
     expect(draftRow()?.payload?.revision).toBe(1);
   });
+
+  // The review of 1ac0172c8, finding 4: an account move between the route's check and the first save.
+  it("writes no first draft for an account that lost the project, so the new owner can create it", async () => {
+    const mover = { userId: "user-2", projectId: owner.projectId };
+    fake.projectOwners.set(owner.projectId, mover.userId);
+
+    expect(await savePreparationDraft(owner, { baseRevision: null, saveId: SAVE_A, by: "customer", basis: basis() }))
+      .toEqual({ ok: false, reason: "stale", current: null });
+    expect(draftRow()).toBeUndefined();
+    expect(await savePreparationDraft(mover, { baseRevision: null, saveId: SAVE_B, by: "customer", basis: basis() }))
+      .toMatchObject({ ok: true, revision: 1 });
+    expect(draftRow()).toMatchObject({ user_id: mover.userId, project_id: owner.projectId });
+  });
 });
 
 describe("confirming a revision", () => {
@@ -205,6 +225,23 @@ describe("confirming a revision", () => {
       .toEqual({ ok: false, reason: "facts_unreadable" });
     expect(confirmedRows()).toHaveLength(0);
     expect(draftRow()?.payload?.confirmed).toBeNull();
+  });
+
+  it("writes no confirmation for an account that lost the project; the new owner confirms and starts", async () => {
+    const saved = await savePreparationDraft(owner, { baseRevision: null, saveId: SAVE_A, by: "customer", basis: basis() });
+    if (!saved.ok) throw new Error("save failed");
+    // The campaign takeover: the project and its handoff rows move to the new account.
+    const mover = { userId: "user-2", projectId: owner.projectId };
+    fake.projectOwners.set(owner.projectId, mover.userId);
+    for (const row of fake.rows.values()) row.user_id = mover.userId;
+
+    expect(await confirmPreparation(owner, { revision: 1, digest: saved.digest }))
+      .toEqual({ ok: false, reason: "stale", current: null });
+    expect(confirmedRows()).toHaveLength(0);
+    const moved = await confirmPreparation(mover, { revision: 1, digest: saved.digest });
+    expect(moved).toMatchObject({ ok: true });
+    expect(confirmedRows()).toEqual([expect.objectContaining({ user_id: mover.userId })]);
+    expect(await claimPreparationStart(mover, { revision: 1, buildRequestKey: KEY_1 })).toMatchObject({ ok: true });
   });
 
   it("does not reject more than six functions on the init start (the coordinator's addition 1)", async () => {
@@ -310,21 +347,62 @@ describe("claiming the confirmed revision for a start", () => {
     expect(draftRow()?.payload?.confirmed).toMatchObject({ startedBy: KEY_2 });
   });
 
-  it("refuses a new key while the holder's order has an accepted build receipt", async () => {
-    await confirmedRevision();
+  it("refuses a new key while an order admitted from the confirmation is live, and lets that order replay", async () => {
+    const confirmed = await confirmedRevision();
     await claimPreparationStart(owner, { revision: 1, buildRequestKey: KEY_1 });
-    receiptFor(KEY_1);
+    receiptFor(KEY_1, confirmed.id);
 
     expect(await claimPreparationStart(owner, { revision: 1, buildRequestKey: KEY_2 }))
       .toEqual({ ok: false, reason: "already_started", startedBy: KEY_1 });
     expect(draftRow()?.payload?.confirmed).toMatchObject({ startedBy: KEY_1 });
     expect(await claimPreparationStart(owner, { revision: 1, buildRequestKey: KEY_1 })).toMatchObject({ ok: true });
+    // Completed is still live: the revision was built.
+    receiptFor(KEY_1, confirmed.id, { pending: false, versionId: "version-1" });
+    expect(await claimPreparationStart(owner, { revision: 1, buildRequestKey: KEY_2 })).toMatchObject({ reason: "already_started" });
   });
 
-  it("treats a stop before admission (the receipt's tombstone) as no accepted order", async () => {
+  // The review of 1ac0172c8, finding 1: the claim moved off the key that then built.
+  it("refuses every other key once any order is live on the confirmation, also the key that took the claim over", async () => {
+    const confirmed = await confirmedRevision();
+    expect(await claimPreparationStart(owner, { revision: 1, buildRequestKey: KEY_1 })).toMatchObject({ ok: true });
+    expect(await claimPreparationStart(owner, { revision: 1, buildRequestKey: KEY_2 })).toMatchObject({ ok: true });
+    receiptFor(KEY_1, confirmed.id, { pending: false, versionId: "version-1" });
+
+    expect(await claimPreparationStart(owner, { revision: 1, buildRequestKey: KEY_3 }))
+      .toEqual({ ok: false, reason: "already_started", startedBy: KEY_2 });
+    expect(await claimPreparationStart(owner, { revision: 1, buildRequestKey: KEY_2 })).toMatchObject({ reason: "already_started" });
+    expect(await claimPreparationStart(owner, { revision: 1, buildRequestKey: KEY_1 })).toMatchObject({ ok: true });
+    expect(draftRow()?.payload?.confirmed).toMatchObject({ startedBy: KEY_1 });
+  });
+
+  // The review of 1ac0172c8, finding 3, and the coordinator's addition 2.
+  it.each([
+    ["failed (failBuildRequest, cost 0)", { failed: true }],
+    ["stopped by the customer after admission", { stopRequested: true }],
+    ["stopped, then ended as a stopped build does", { stopRequested: true, failed: true, settled: true }],
+  ])("lets a new key take over when the order on the confirmation %s", async (_, ended) => {
+    const confirmed = await confirmedRevision();
+    await claimPreparationStart(owner, { revision: 1, buildRequestKey: KEY_1 });
+    receiptFor(KEY_1, confirmed.id, ended);
+
+    expect(await claimPreparationStart(owner, { revision: 1, buildRequestKey: KEY_2 })).toMatchObject({ ok: true });
+    expect(draftRow()?.payload?.confirmed).toMatchObject({ startedBy: KEY_2 });
+  });
+
+  it("treats a stop before admission (the receipt's tombstone) as no live order", async () => {
     await confirmedRevision();
     await claimPreparationStart(owner, { revision: 1, buildRequestKey: KEY_1 });
-    receiptFor(KEY_1, "stopped");
+    receiptFor(KEY_1, null, { digest: "stopped", pending: false, failed: true, stopRequested: true });
+
+    expect(await claimPreparationStart(owner, { revision: 1, buildRequestKey: KEY_2 })).toMatchObject({ ok: true });
+  });
+
+  it("is not locked by orders that name no confirmation, another confirmation, or another account", async () => {
+    const confirmed = await confirmedRevision();
+    await claimPreparationStart(owner, { revision: 1, buildRequestKey: KEY_1 });
+    receiptFor(KEY_1, null);
+    receiptFor(KEY_2, "prep:" + "0".repeat(64));
+    receiptFor(KEY_3, confirmed.id, {}, { userId: "user-2", projectId: owner.projectId });
 
     expect(await claimPreparationStart(owner, { revision: 1, buildRequestKey: KEY_2 })).toMatchObject({ ok: true });
   });
