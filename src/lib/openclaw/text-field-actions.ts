@@ -5,7 +5,13 @@ import {
 
 import { parseOpenClawVideoProposal, type OpenClawVideoProposal } from "./video-proposal";
 import { parseOpenClawImageProposal, type OpenClawImageProposal } from "./image-proposal";
-import { parseAgentBuildReferences, type AgentBuildReferences } from "./agent-build-order";
+import {
+  AGENT_ORDER_CAPACITY_MESSAGE,
+  AGENT_ORDER_CAPACITY_REASON,
+  parseAgentBuildReferences,
+  type AgentBuildOverflow,
+  type AgentBuildReferences,
+} from "./agent-build-order";
 import { parseActionSourceImageUrls } from "./source-page";
 import { parseProposeComponentsAction, type OpenClawProposeComponentsAction } from "./component-proposal";
 import { parseSearchComponentsAction, type OpenClawSearchComponentsAction } from "./component-search";
@@ -98,6 +104,18 @@ export interface OpenClawStartBuildAction {
 }
 
 /**
+ * Ett `start_build` som är större än ett snabbt bygge tar: för lång ordertext
+ * eller fler referenser än taken i `agent-build-order.ts`. Ingenting kapas och
+ * inget bygge startar; Alina får verktygsfelet och lägger delarna i skissen.
+ */
+export interface OpenClawStartBuildRejection {
+  type: "start_build_rejected";
+  reason: typeof AGENT_ORDER_CAPACITY_REASON;
+  overflow: AgentBuildOverflow | null;
+  promptChars: number;
+}
+
+/**
  * Kodnavigering: agenten ber om innehållet i några av versionens filer innan
  * den svarar. Ren läsning — klienten hämtar filerna (ägarverifierat) och
  * skickar tillbaka dem som en intern `[Filinnehåll]`-tur (`read-files.ts`).
@@ -169,6 +187,20 @@ export interface ParsedOpenClawMessage {
    * Sajtagenten struntade i förfrågan.
    */
   actionError: string | null;
+  /** Satt när ett `start_build` avvisades för att beställningen var för stor. */
+  actionRejection?: OpenClawStartBuildRejection;
+}
+
+/**
+ * Verktygsfelet till Alina för hennes eget avvisade `start_build`. Läggs efter
+ * hennes svar i historiken som modellen får (`useOpenClawChat.ts`), på samma
+ * sätt som utfallet för en snabbändring. Tom sträng för allt annat.
+ */
+export function agentOrderCapacityModelNote(message: { role: string; content: string }): string {
+  if (message.role !== "assistant") return "";
+  const rejection = parseOpenClawMessage(message.content).actionRejection;
+  if (!rejection) return "";
+  return `\n\n[Utfall för åtgärd i den här turen] Verktygsfel ${rejection.reason}: ${AGENT_ORDER_CAPACITY_MESSAGE} Inget bygge startade.`;
 }
 
 export interface ApplyOpenClawTextFieldActionResult {
@@ -314,21 +346,24 @@ export function parseOpenClawMessage(
 
   let action: OpenClawAction | null = null;
   let actionError: string | null = null;
+  let actionRejection: OpenClawStartBuildRejection | undefined;
   try {
     const result = parseOpenClawAction(JSON.parse(actionPayload));
     action = result.action;
     actionError = result.error;
+    actionRejection = result.rejection;
   } catch {
     actionError = "Actionblocket är inte giltig JSON.";
   }
 
-  return { visibleContent, action, hasIncompleteAction, actionError };
+  return { visibleContent, action, hasIncompleteAction, actionError, ...(actionRejection && { actionRejection }) };
 }
 
 /** Antingen en godkänd action, eller en svensk orsak till avvisningen. */
 interface OpenClawActionParseResult {
   action: OpenClawAction | null;
   error: string | null;
+  rejection?: OpenClawStartBuildRejection;
 }
 
 function parseOpenClawAction(value: unknown): OpenClawActionParseResult {
@@ -357,6 +392,9 @@ function parseOpenClawAction(value: unknown): OpenClawActionParseResult {
   }
   if (type === "start_build") {
     const parsed = parseOpenClawStartBuildAction(value);
+    if (parsed?.type === "start_build_rejected") {
+      return { action: null, error: AGENT_ORDER_CAPACITY_MESSAGE, rejection: parsed };
+    }
     return parsed
       ? { action: parsed, error: null }
       : { action: null, error: "Byggförslaget saknar en prompt att skicka." };
@@ -567,16 +605,19 @@ function parseOpenClawSearchCodeAction(value: unknown): OpenClawSearchCodeAction
 
 export const START_BUILD_PROMPT_MAX_CHARS = 6_000;
 
-function parseOpenClawStartBuildAction(value: unknown): OpenClawStartBuildAction | null {
+/** Ett för stort `start_build` avvisas i sin helhet, aldrig kapat. */
+function parseOpenClawStartBuildAction(
+  value: unknown,
+): OpenClawStartBuildAction | OpenClawStartBuildRejection | null {
   if (!value || typeof value !== "object") return null;
   const candidate = value as Record<string, unknown>;
   if (candidate.type !== "start_build") return null;
-  const prompt =
-    typeof candidate.prompt === "string"
-      ? candidate.prompt.trim().slice(0, START_BUILD_PROMPT_MAX_CHARS)
-      : "";
+  const prompt = typeof candidate.prompt === "string" ? candidate.prompt.trim() : "";
   if (!prompt) return null;
-  const references = parseAgentBuildReferences(candidate.references);
+  const { references, overflow } = parseAgentBuildReferences(candidate.references);
+  if (overflow || prompt.length > START_BUILD_PROMPT_MAX_CHARS) {
+    return { type: "start_build_rejected", reason: AGENT_ORDER_CAPACITY_REASON, overflow, promptChars: prompt.length };
+  }
   const sourceImageUrls = parseActionSourceImageUrls(candidate.sourceImageUrls);
   const label =
     typeof candidate.label === "string" ? candidate.label.trim().slice(0, 160) : "";

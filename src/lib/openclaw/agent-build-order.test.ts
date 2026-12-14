@@ -2,7 +2,8 @@ import { describe, expect, it } from "vitest";
 import { parseChatRequestMeta } from "@/lib/api/engine/chats/parse-chat-request-meta";
 import { sendMessageSchema } from "@/lib/validations/chat-schemas";
 import {
-  agentBuildOrderPart, appendAgentBuildReferences, filterBuildOrderSourceImages, parseAgentBuildOrder, resolveAgentBuildOrder,
+  agentBuildOrderPart, appendAgentBuildReferences, filterBuildOrderSourceImages, parseAgentBuildOrder, parseAgentBuildOrderResult,
+  parseAgentBuildReferences, resolveAgentBuildOrder,
 } from "./agent-build-order";
 import { sourceImageTextFilter } from "./source-page";
 import { resolveAgentCapabilityCandidates } from "@/lib/gen/orchestrate/customer-intent";
@@ -106,5 +107,46 @@ describe("byggorder för ett valt referensblock", () => {
     expect(parseAgentBuildOrder({ ...order, registryReference: reference })).toBeNull();
     expect(sendMessageSchema.safeParse({ message: "x", meta: { buildOrder: { ...order, registryReference: reference } } }).success)
       .toBe(false);
+  });
+});
+
+// Leverans 4 §4 (PR I): taken behålls, men en beställning över dem kapas aldrig.
+describe("Alinas byggorder över kapaciteten", () => {
+  const components = (count: number) => Array.from({ length: count }, (_, index) => `@shadcn/block-${index + 1}`);
+  const capabilities = (count: number) => Array.from({ length: count }, (_, index) => `funktion-${index + 1}`);
+  const files = (count: number) => Array.from({ length: count }, (_, index) => `app/f${index}.tsx`);
+  const base = { originalCustomerPrompt: customer.content, agentCustomerTurnId: customer.id, agentActionId: "action" };
+
+  it.each([
+    ["3 komponenter", { components: components(3) }, { components: 3 }],
+    ["7 funktioner", { capabilities: capabilities(7) }, { capabilities: 7 }],
+    ["13 filer", { files: files(13) }, { files: 13 }],
+    ["13 paket", { packages: files(13) }, { packages: 13 }],
+  ])("rapporterar %s som overflow och behåller listan hel", (_label, references, overflow) => {
+    expect(parseAgentBuildReferences(references)).toEqual({ references, overflow });
+    expect(parseAgentBuildOrderResult({ ...base, references })).toEqual({
+      rejected: { reason: "agent_order_capacity", overflow },
+    });
+    expect(parseAgentBuildOrder({ ...base, references })).toBeNull();
+  });
+
+  it("släpper igenom precis på gränsen (2, 6, 12) oförändrat", () => {
+    const references = { components: components(2), capabilities: capabilities(6), files: files(12) };
+    expect(parseAgentBuildReferences(references)).toEqual({ references, overflow: null });
+    expect(parseAgentBuildOrderResult({ ...base, references })).toEqual({ order: { ...base, references } });
+  });
+
+  it("filtrerar ogiltiga id som förut, utan att de räknas mot taket", () => {
+    const references = { components: [...components(2), "@okänt/x"], capabilities: ["Booking", "Ogiltig id!", "booking"] };
+    expect(parseAgentBuildReferences(references)).toEqual({
+      references: { components: components(2), capabilities: ["booking"] }, overflow: null,
+    });
+  });
+
+  it("startar inget bygge när klienten löser en för stor order", () => {
+    const direct = { ...action, turnId: undefined };
+    expect(resolveAgentBuildOrder([customer, direct], action.id, { components: components(2) })?.references)
+      .toEqual({ components: components(2) });
+    expect(resolveAgentBuildOrder([customer, direct], action.id, { components: components(3) })).toBeNull();
   });
 });
