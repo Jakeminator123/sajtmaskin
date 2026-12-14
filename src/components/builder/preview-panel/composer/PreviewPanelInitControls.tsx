@@ -33,6 +33,7 @@ import {
   MAX_PAGE_COUNT_CHOICE,
   STYLE_CHOICE_LABELS,
   autoPageCountHelpText,
+  editInitBuildChoices,
   getCurrentInitBuildChoices,
   isSiteTypeAllowedForTarget,
   setCurrentInitBuildChoices,
@@ -561,10 +562,7 @@ export function PreviewPanelInitControls({
   const allLooksId = useId();
 
   const applyChoices = (partial: Partial<InitBuildChoices>) => {
-    const current = getCurrentInitBuildChoices();
-    const next = { ...current, ...partial };
-    if (next.siteType !== current.siteType || next.style !== current.style) delete next.variantId;
-    setCurrentInitBuildChoices(next);
+    setCurrentInitBuildChoices(editInitBuildChoices(getCurrentInitBuildChoices(), partial));
   };
 
   const suggestion = useMemo(() => suggestSiteLook(description), [description]);
