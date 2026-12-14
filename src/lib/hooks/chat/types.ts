@@ -102,6 +102,12 @@ export type MessageOptions = {
    * `generation_in_progress` the start's hook asks the server again.
    */
   quickStartId?: string;
+  /**
+   * L5b PR M: a first build from the project's confirmed build basis. Sent as
+   * `meta.preparation`; the server builds from the frozen revision, so the
+   * client runs no brief of its own for it.
+   */
+  preparation?: { revision: number };
 };
 
 export type CreateChatLock = {

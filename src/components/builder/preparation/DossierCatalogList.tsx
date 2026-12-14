@@ -44,11 +44,18 @@ export interface DossierCatalogListProps {
   counts: { total: number; hard: number; soft: number };
   /** The groups to draw, already filtered and ordered by the caller. */
   groups: readonly DossierCatalogListGroup[];
-  onPick: (entry: DossierCatalogEntry) => void;
+  /** Byggblock: a click on a row stages that block. */
+  onPick?: (entry: DossierCatalogEntry) => void;
   pickDisabled: boolean;
   pickTitle?: (entry: DossierCatalogEntry) => string | undefined;
   /** One state per row from `resolveChoiceStates`. Without it a row shows no state. */
   states?: readonly ChoiceState[];
+  /** The preparation (PR M): a click on a row picks or unpicks the block. Wins over `onPick`. */
+  onToggle?: (id: string) => void;
+  /** Adds «Välj bort» per row: the block is kept out of the build (or back in). */
+  onExclude?: (id: string) => void;
+  /** Adds «Huvudknapp» to a picked row: the homepage's main call to action points there. */
+  onPrimary?: (id: string) => void;
 }
 
 export function DossierCatalogList({
@@ -64,6 +71,9 @@ export function DossierCatalogList({
   pickDisabled,
   pickTitle,
   states,
+  onToggle,
+  onExclude,
+  onPrimary,
 }: DossierCatalogListProps) {
   const stateById = states ? new Map(states.map((state) => [state.id, state])) : null;
   return (
@@ -147,7 +157,7 @@ export function DossierCatalogList({
                     <li key={entry.id}>
                       <button
                         type="button"
-                        onClick={() => onPick(entry)}
+                        onClick={() => (onToggle ? onToggle(entry.id) : onPick?.(entry))}
                         disabled={pickDisabled}
                         title={pickTitle?.(entry)}
                         aria-pressed={state ? state.selected : undefined}
@@ -186,6 +196,38 @@ export function DossierCatalogList({
                           </span>
                         </span>
                       </button>
+                      {(onExclude || (onPrimary && state?.selected)) ? (
+                        <div className="mt-1 flex flex-wrap gap-1 pl-1">
+                          {onPrimary && state?.selected ? (
+                            <Button
+                              type="button"
+                              size="xs"
+                              variant={state.primary ? "secondary" : "ghost"}
+                              className="h-7 px-2 text-xs"
+                              aria-pressed={state.primary}
+                              disabled={pickDisabled}
+                              onClick={() => onPrimary(entry.id)}
+                            >
+                              Huvudknapp{" "}
+                              <span className="sr-only">till {entry.label}</span>
+                            </Button>
+                          ) : null}
+                          {onExclude ? (
+                            <Button
+                              type="button"
+                              size="xs"
+                              variant={state?.excluded ? "secondary" : "ghost"}
+                              className="h-7 px-2 text-xs"
+                              aria-pressed={Boolean(state?.excluded)}
+                              disabled={pickDisabled}
+                              onClick={() => onExclude(entry.id)}
+                            >
+                              Välj bort{" "}
+                              <span className="sr-only">{entry.label}</span>
+                            </Button>
+                          ) : null}
+                        </div>
+                      ) : null}
                     </li>
                   );
                 })}

@@ -245,6 +245,8 @@ export async function POST(req: Request, ctx: { params: Promise<{ chatId: string
         appProjectId,
         summary: parsed.data.summary,
         guardSyntax: parsed.data.guardSyntax,
+        // G6: the customer's own edit; the version gets its own record.
+        customerFiles: true,
       });
 
       if (!result.ok) {

@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { _setRecipeCatalogSourcesForTests } from "@/lib/gen/data/shadcn-ui-recipes";
 import { OFFICIAL_REGISTRY, registryDescriptorsFor } from "@/lib/shadcn/registry-descriptors";
 import { createComponentCatalog, PROPOSAL_SURFACE, proposalSearchQuery } from "./component-proposal-catalog.server";
 import { COMPONENT_PROPOSAL_NAMESPACES, componentIdSchema } from "./registry-item-id";
@@ -83,6 +84,30 @@ describe("createComponentCatalog", () => {
     expect(charts.length).toBeGreaterThan(0);
     expect(charts.every((hit) => hit.id.startsWith("@shadcn/chart-bar-"))).toBe(true);
     expect(await catalog.search("pricing", { limit: 8, registries: ["@magicui"] })).toEqual([]);
+  });
+
+  // N1 på #2256: den som fryser en källa ska se när katalogen bara har sin reservlista.
+  it("says whether each namespace's published index was read", async () => {
+    vi.stubEnv("SHADCNBLOCKS_API_KEY", "test-key");
+    const read = createComponentCatalog();
+    for (const namespace of ["@shadcnblocks", OFFICIAL_REGISTRY, "@tailark-oss", "@sajtmaskin"]) {
+      expect(await read.indexRead!(namespace)).toBe(true);
+    }
+
+    _setRecipeCatalogSourcesForTests({ officialIndex: async () => null, registryIndex: async () => null });
+    try {
+      const offline = createComponentCatalog();
+      expect(await offline.indexRead!("@shadcnblocks")).toBe(false);
+      expect(await offline.indexRead!(OFFICIAL_REGISTRY)).toBe(false);
+      // No published index to read (seed registry) or read in-process: nothing was missed.
+      expect(await offline.indexRead!("@tailark-oss")).toBe(true);
+      expect(await offline.indexRead!("@sajtmaskin")).toBe(true);
+      // The fallback still answers for what it has; other callers see the same items as before.
+      expect(await offline.read("@shadcnblocks/pricing1")).toMatchObject({ id: "@shadcnblocks/pricing1" });
+      expect(await offline.read("@shadcnblocks/hero2")).toBeNull();
+    } finally {
+      _setRecipeCatalogSourcesForTests(null);
+    }
   });
 
   it("drops function words and adds the singular of English plurals", () => {

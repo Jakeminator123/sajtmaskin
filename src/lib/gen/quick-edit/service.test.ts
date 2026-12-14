@@ -206,6 +206,17 @@ describe("runQuickEdit — textändring blir en ny minorversion", () => {
     expect(updateVersionPreviewUrl).toHaveBeenCalledWith("ver_new", expect.any(String));
     expect(updateVersionPreviewUrl).not.toHaveBeenCalledWith("ver_base", expect.anything());
   });
+
+  // G6, F5 på #2254: bara kundens egen ändring (snabbändringsrutten) ger
+  // versionen kundens spårrad; effektbrytaren är vår ändring och ger ingen.
+  it.each([
+    ["kundens ändring", { customerFiles: true }, true],
+    ["effektbrytaren", {}, undefined],
+  ])("%s: customerFiles på sparningen är %s", async (_label, extra, expected) => {
+    expect((await runQuickEdit({ ...runParams(), ...extra })).ok).toBe(true);
+    const [, , , options] = addAssistantMessageAndCreateDraftVersion.mock.calls[0] ?? [];
+    expect((options as { customerFiles?: boolean }).customerFiles).toBe(expected);
+  });
 });
 
 // Bug-swarm 2026-08-01 (dossier-env rehydrering): a quick edit changes files,

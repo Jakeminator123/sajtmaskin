@@ -63,7 +63,7 @@ type CanvasData = {
 const DATA: CanvasData = {
   "meta": {
     "repo": "Jakeminator123/sajtmaskin",
-    "commit": "91ccfaae5",
+    "commit": "adc831f7d",
     "commitDate": "2026-12-14",
     "sinceDays": 14
   },
@@ -71,8 +71,8 @@ const DATA: CanvasData = {
     "processes": 8,
     "openP0": 0,
     "openP1": 0,
-    "openP2": 6,
-    "openP3": 45,
+    "openP2": 5,
+    "openP3": 46,
     "blocked": 0,
     "shaky": 7,
     "evalExactHitPct": null
@@ -87,13 +87,13 @@ const DATA: CanvasData = {
       "openByPrio": {
         "P0": 0,
         "P1": 0,
-        "P2": 1,
-        "P3": 6,
+        "P2": 0,
+        "P3": 7,
         "other": 0
       },
       "churn": 53,
       "summary": "Överblick: manifestets buildProfiles + phaseRouting, resolverade fixer/verifier per tier, inläst DEFAULT_MODEL_ID från catalog.ts, fas-readme under logs/llm-segmentts-and-index/rea",
-      "note": "7 oppna backlog-rader (P0:0 P1:0 P2:1 P3:6)"
+      "note": "7 oppna backlog-rader (P0:0 P1:0 P2:0 P3:7)"
     },
     {
       "name": "Codegen core",
@@ -138,13 +138,13 @@ const DATA: CanvasData = {
       "openByPrio": {
         "P0": 0,
         "P1": 0,
-        "P2": 3,
-        "P3": 2,
+        "P2": 2,
+        "P3": 3,
         "other": 0
       },
       "churn": 60,
       "summary": "Modellregister och LLM-kedja: byggprofiler, prompt assist, brief/defaults, phase-routing för planner/fixer/verifier, repair-passgränser, tokenbudgetar, route-timeouts och placehold",
-      "note": "5 oppna backlog-rader (P0:0 P1:0 P2:3 P3:2)"
+      "note": "5 oppna backlog-rader (P0:0 P1:0 P2:2 P3:3)"
     },
     {
       "name": "Scaffolds: titta & justera",
@@ -189,13 +189,13 @@ const DATA: CanvasData = {
       "openByPrio": {
         "P0": 0,
         "P1": 0,
-        "P2": 6,
-        "P3": 35,
+        "P2": 5,
+        "P3": 36,
         "other": 0
       },
       "churn": 40,
       "summary": "Tier-2 VM-preview, F2/F3-livscykel (`engine_versions.lifecycle_stage`), repair/promotion, prompt-dumps och logg/telemetri för buildern. `done` kan bära `previewPending` och `previe",
-      "note": "41 oppna backlog-rader (P0:0 P1:0 P2:6 P3:35)"
+      "note": "41 oppna backlog-rader (P0:0 P1:0 P2:5 P3:36)"
     },
     {
       "name": "Eval",
@@ -220,13 +220,13 @@ const DATA: CanvasData = {
       "name": "Preview och versioner",
       "statusLabel": "Skakigt",
       "tone": "warning",
-      "reason": "41 oppna backlog-rader (P0:0 P1:0 P2:6 P3:35)"
+      "reason": "41 oppna backlog-rader (P0:0 P1:0 P2:5 P3:36)"
     },
     {
       "name": "LLM-faser & runtime-sanning",
       "statusLabel": "Skakigt",
       "tone": "warning",
-      "reason": "7 oppna backlog-rader (P0:0 P1:0 P2:1 P3:6)"
+      "reason": "7 oppna backlog-rader (P0:0 P1:0 P2:0 P3:7)"
     },
     {
       "name": "Codegen core",
@@ -238,7 +238,7 @@ const DATA: CanvasData = {
       "name": "ai_models",
       "statusLabel": "Skakigt",
       "tone": "warning",
-      "reason": "5 oppna backlog-rader (P0:0 P1:0 P2:3 P3:2)"
+      "reason": "5 oppna backlog-rader (P0:0 P1:0 P2:2 P3:3)"
     },
     {
       "name": "Scaffolds: titta & justera",
@@ -277,12 +277,6 @@ const DATA: CanvasData = {
       "blocker": false,
       "kind": "open",
       "fynd": "`SM-223` Deployreparationens oavgjorda väg saknar tak, och kunden kan styra klassningen: installen kör sajten…"
-    },
-    {
-      "prio": "P2",
-      "blocker": false,
-      "kind": "open",
-      "fynd": "`SM-224` `qualityGateStopVerdict` ger `rejected` i den automatiska kedjan och i `/quality-gate` när bara vår …"
     }
   ],
   "topOpenRisksOmitted": 0,

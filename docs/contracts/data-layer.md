@@ -331,7 +331,7 @@ till requestens claim-nyckel.
 är en rad per accepterad bygg- eller reparationsorder som slutat utan version
 och kostat 0 enligt F07, för kontots tak på fem. `source =
 'f07-repeated-order'` är samma rad för ett slut som kunden själv kan upprepa,
-för taket på tio (`SM-214`), och `source = 'f07-unbilled-journal'` för ett
+för taket på tio (`SM-214`); ett `our_fault`-stopp på vårt installverktyg, som kundens kod kan framkalla, skriver också en sådan rad med `reason = 'install_tooling'`, en gång per skrivet stopp och med `install-tooling:<version>:<uuid>` i stället för claimKey, och kostar fortfarande 0 (F2 på #2254, `QualityGateStopCause`), och `source = 'f07-unbilled-journal'` för ett
 slut efter vårt kastade fel och för varje slut i en systemstartad autofix som
 servern verifierat, som bara journalförs och som inget tak läser.
 Raden kräver ingen migrering: `id` är `f07-unbilled:` plus sha256 av
@@ -372,7 +372,16 @@ bekräftelsen och bär `startedBy`, byggorderns nyckel. En bekräftelse är en
 oföränderlig rad: `id` är `prep:` plus sha256 av
 `[project_id, revision, confirmationDigest]`, där `confirmationDigest` täcker
 underlaget och faktasnapshoten ur `project_data.meta.business`, och `payload`
-bär också kapacitetsbeskedet. Båda läses och skrivs på primärnyckeln med
+bär också kapacitetsbeskedet. Har skissen delar ur biblioteket bär `payload`
+också `sources` (L4 PR E, `sources.server.ts`): per post digests per fil,
+`contentDigest`, licens, användning (`reference`, `structure`, `none`) och
+skäl, aldrig källkod. Då täcker `confirmationDigest` även källornas digest, så
+ändrade källor ger en ny bekräftelse; utan källor är formeln oförändrad och
+nyckeln saknas, som i äldre rader. En källa som inte går att läsa nekar
+bekräftelsen innan något skrivs. Starten jämför bara innehållet: en
+licensändring mellan bekräftelse och start upptäcks inte. En revision som
+har en levande order eller ett kvitto med version bekräftas inte igen under
+nytt id (409 `preparation_already_started`). Båda läses och skrivs på primärnyckeln med
 konto, projekt och källa, och projektet måste fortfarande vara kontots. En ny
 rad skrivs med `INSERT … SELECT` ur projektets rad `FOR SHARE`, så en
 kontoflytt antingen hinner först (ingen rad skrivs) eller väntar och flyttar
@@ -395,6 +404,14 @@ starten efter en annan levande order på bekräftelsen
 (`findOtherLivePreparationOrder`); hittar den en markeras det egna kvittot
 `failed` och svaret är 409. Ett dött, omarkerat kvitto låser andra nycklar
 tills samma nyckel startar om eller kunden sparar och bekräftar på nytt.
+Mellan anspråk och kvitto lever ingen order, så en ny bekräftelse av samma
+revision (ändrade fakta eller källor) kan flytta pekaren. Därför håller
+starten bekräftelsen efter antagningen (`holdPreparationAfterAdmission`, L4
+PR F): en villkorlig `UPDATE` på utkastet som skriver nyckeln i `startedBy`
+bara medan `confirmed.id` är den som starten tog. Flyttades pekaren markeras det
+egna kvittot `failed` och svaret är 409 `preparation_not_latest`. En
+bekräftelse vars sats började före kvittot och når raden efter hållet kan
+fortfarande flytta pekaren (en sats fönster, skattning).
 
 `engine_version_error_logs` med `id = 'customer-files-edit:' || version_id`
 (`category = 'customer-edit:files'`, `SM-201`,
@@ -403,7 +420,11 @@ serverns post om att kunden sparat en egen ändring av versionens kod genom
 `/files`. Den skrivs i sparningens transaktion efter versionsraden
 (`updateVersionFiles` med `customerEdit`), en gång per version (`ON CONFLICT
 (id) DO NOTHING`), när sparningen ändrar `files_json` (och därmed
-`files_revision`). En ny version vars bas (`sourceVersionId` eller
+`files_revision`). En version med kundens egen kod får posten i samma
+transaktion som versionsraden (`insertDraftVersionRow`): kundens ZIP- eller
+GitHub-import (`createDraftVersion` med `customerFiles`) och kundens snabbändring
+(`customerFiles` från snabbändringsrutten); mallens och kampanjens import och
+site-effects-ruttens effektbrytare får ingen (F5 på #2254). En ny version vars bas (`sourceVersionId` eller
 `parentVersionId`) har posten får en egen i samma transaktion som
 versionsraden (`carryCustomerFilesEdit` i `insertDraftVersionRow`), så posten
 följer kedjan i varje led. Id:t avgör, aldrig kategorin: en diagnostik genom

@@ -2225,6 +2225,28 @@ describe("POST quality-gate", () => {
         expect.objectContaining({ qualityGateVerdict: "our_fault" }));
     });
 
+    // SM-224: an install that failed on our own tooling, which the host marks
+    // repairable, is our fault too; one that failed on the code is not. F2 on
+    // #2254: the former is named, so its stop counts in the cap of ten.
+    it.each([
+      ["timeout", "our_fault", "install_tooling"],
+      ["missing_package", "rejected", undefined],
+    ])("passes on an install that failed with %s as %s", async (reason, verdict, cause) => {
+      isQualityGateConfigured.mockReset().mockReturnValue(true);
+      runQualityGateChecks.mockResolvedValue({
+        results: [{ check: "install", passed: false, exitCode: 1, repairable: true, durationMs: 40,
+          output: `npm install --no-audit --include=dev failed with exit code 1 (${reason})` }],
+        verifyLaneDurationMs: 40, firstFailureCheck: "install", jobStartedAt: null, jobFinishedAt: null,
+      });
+      qualityGateAllPassed.mockReturnValue(false);
+
+      expect((await send()).status).toBe(200);
+      expect(settleGenerationBillingAfterVerification).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining({ qualityGateVerdict: verdict }));
+      const settled = settleGenerationBillingAfterVerification.mock.calls[0]?.[0] as Record<string, unknown>;
+      expect(settled.qualityGateStopCause).toBe(cause);
+    });
+
     it("settles a crash after the lane started as our fault, ordinary markers only, and still answers 503", async () => {
       isQualityGateConfigured.mockReset().mockReturnValue(true);
       runQualityGateChecks.mockRejectedValue(new Error("lane parser blew up"));

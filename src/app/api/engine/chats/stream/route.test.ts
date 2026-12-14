@@ -54,11 +54,26 @@ type ClaimResult = Awaited<ReturnType<typeof import("@/lib/db/services/build-pre
 const preparationService = vi.hoisted(() => ({
   claim: vi.fn(async (_owner: unknown, _input: unknown) => ({ ok: false, reason: "not_found" }) as ClaimResult),
   otherLive: vi.fn(async (_owner: unknown, _id: string, _key: string) => null as { requestKey: string | null } | null),
+  // R1 (L4 PR F): the draft still points at the confirmation the start took.
+  hold: vi.fn(async (_owner: unknown, _id: string, _key: string) => true),
 }));
-vi.mock("@/lib/db/services/build-preparation", () => ({
-  claimPreparationStart: preparationService.claim,
-  findOtherLivePreparationOrder: preparationService.otherLive,
-}));
+vi.mock("@/lib/db/services/build-preparation", async () => {
+  // The real catalogue, as the service loads it: the sketch's functions resolve as in production.
+  const { getAllDossiers } = await import("@/lib/gen/dossiers/registry");
+  const { sketchDossierResolver } = await import("@/lib/builder/preparation/sketch-build-plan");
+  return {
+    claimPreparationStart: preparationService.claim,
+    findOtherLivePreparationOrder: preparationService.otherLive,
+    holdPreparationAfterAdmission: preparationService.hold,
+    PREPARATION_SOURCES_TIMEOUT_MS: 25_000,
+    sketchDossierCatalogue: async () => ({ dossierFor: sketchDossierResolver(getAllDossiers()) }),
+  };
+});
+// L4 PR F: the start reads the frozen sources again. Their reads are proven in sources.server.test.ts.
+type SeedsResult = Awaited<ReturnType<typeof import("@/lib/builder/preparation/sources.server").readSourceSeeds>>;
+const readSourceSeeds = vi.hoisted(() => vi.fn(async (_frozen: unknown, _signal: AbortSignal) =>
+  ({ ok: true, seeds: null }) as SeedsResult));
+vi.mock("@/lib/builder/preparation/sources.server", () => ({ readSourceSeeds }));
 const loadBusinessFactsForProject = vi.hoisted(() => vi.fn(async (_projectId: string | null | undefined) => null as unknown));
 vi.mock("@/lib/projects/business-facts-loader", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/projects/business-facts-loader")>()),
@@ -464,6 +479,9 @@ import { GENERATION_STOP_POLL_MS, GenerationStoppedError } from "@/lib/gen/strea
 import { tryGenerateServerAutoBrief } from "@/lib/builder/site-brief-generation";
 import { buildInitBuildChoicesInstructions, DEFAULT_INIT_BUILD_CHOICES } from "@/lib/builder/init-build-choices";
 import { MAX_CHAT_MESSAGE_CHARS } from "@/lib/builder/prompt-limits";
+import { buildSketch } from "@/lib/alina-library/sketch/test-helpers";
+import { planSketchBuild, sketchDossierResolver, sketchPlanRejects } from "@/lib/builder/preparation/sketch-build-plan";
+import { getAllDossiers } from "@/lib/gen/dossiers/registry";
 import { POST, maxDuration, runtime } from "./route";
 
 const realHandleCreateChatStreamPost = (
@@ -1084,6 +1102,8 @@ describe("POST /api/engine/chats/stream own-engine route (migrated from v0)", ()
       currentUser.mockResolvedValue({ id: "user_1" });
       preparationService.claim.mockReset().mockResolvedValue({ ok: true, frozen });
       preparationService.otherLive.mockReset().mockResolvedValue(null);
+      preparationService.hold.mockReset().mockResolvedValue(true);
+      readSourceSeeds.mockReset().mockResolvedValue({ ok: true, seeds: null });
     });
     afterEach(() => { currentUser.mockReset().mockResolvedValue(null); });
 
@@ -1253,6 +1273,164 @@ describe("POST /api/engine/chats/stream own-engine route (migrated from v0)", ()
       expect(preparationService.claim).not.toHaveBeenCalled();
       expect(prepareCredits).not.toHaveBeenCalled();
       expect(buildOrders.accept).not.toHaveBeenCalled();
+    });
+
+    // L4 PR F: a confirmed revision with a locked sketch and frozen sources.
+    describe("with a locked sketch (L4 PR F)", () => {
+      const SEEDS = "Förlaga för Hero (@magicui/marquee): export function Marquee() {}";
+      const sketchFrozen = {
+        ...frozen,
+        basis: { ...frozen.basis, sketch: buildSketch([
+          { op: "add_part", kind: "section", title: "Hero", slot: "start" },
+          { op: "add_route", path: "/priser", title: "Priser" },
+          { op: "add_route", path: "/om", title: "Om oss" },
+          { op: "add_route", path: "/kontakt", title: "Kontakt" },
+          { op: "add_part", kind: "capability", title: "Sök", capabilityId: "site-search" },
+          { op: "add_part", kind: "section", title: "Kassa (id: stripe-checkout)", note: "Betalning med Stripe och Klarna." },
+        ], "Frisör Malmö") },
+        sources: { v: 1 as const, items: [], digest: "f".repeat(64), budgetChars: 42_000 },
+      };
+      const plan = planSketchBuild(sketchFrozen, { dossierFor: sketchDossierResolver(getAllDossiers()), sourceSeeds: SEEDS })!;
+      const briefResult = {
+        brief: { projectTitle: "Frisör", pages: [{ name: "Blogg", path: "/blogg" }, { name: "Start", path: "/", sections: [{ type: "hero" }] }] },
+        modelUsed: "brief-model", trace: { traceId: "trace-1", promptHash: "hash-1", source: "model" }, interpretationCandidate: undefined,
+      };
+
+      beforeEach(() => {
+        preparationService.claim.mockResolvedValue({ ok: true, frozen: sketchFrozen });
+        readSourceSeeds.mockResolvedValue({ ok: true, seeds: SEEDS });
+      });
+
+      // Contract §7 prov 5.
+      it("adds its order text and seeds after the orchestration and builds its clicks, pages and pinned file", async () => {
+        expect(sketchPlanRejects(plan)).toBe(false);
+        shouldRunServerAutoBrief.mockReturnValueOnce(true);
+        vi.mocked(tryGenerateServerAutoBrief).mockResolvedValueOnce(briefResult as never);
+        buildFinishes();
+        const response = await preparedRequest();
+        expect(response.status).toBe(200);
+        await response.text();
+
+        expect(readSourceSeeds).toHaveBeenCalledExactlyOnceWith(sketchFrozen.sources, expect.any(AbortSignal));
+        const input = resolveOrchestrationBase.mock.calls[0]![0] as Record<string, unknown>;
+        // Detection and route inputs: the customer's text and the route line, never the order text or the seeds.
+        for (const key of ["rawPrompt", "originalCustomerPrompt", "capabilitiesPrompt", "routePlanPrompt",
+          "buildSpecPrompt", "contractsPrompt", "scaffoldMatchPrompt"]) {
+          expect(input[key]).toContain(plan.routeLine);
+          expect(input[key]).not.toContain(plan.orderText);
+          expect(input[key]).not.toContain(SEEDS);
+        }
+        expect(input.prompt).toContain(`${plan.orderText}\n\n${SEEDS}`);
+        expect(input.initBuildChoices).toMatchObject({ dossierIds: plan.choices.dossierIds });
+        expect(plan.choices.dossierIds).toEqual(["contact-form", "local-site-search"]);
+        expect(input.requestedDossierCapabilities).not.toContain("payments");
+        expect(input.pageTopics).toEqual(plan.pageTopics);
+        expect(plan.pageTopics.map((topic) => topic.path)).toEqual(["/kontakt"]);
+        // The brief is asked once, with the sketch's outline first, and its pages are locked to the sketch.
+        expect(tryGenerateServerAutoBrief).toHaveBeenCalledOnce();
+        const hints = vi.mocked(tryGenerateServerAutoBrief).mock.calls[0]![0].variantHints ?? "";
+        expect(hints.startsWith(plan.briefOutline)).toBe(true);
+        expect((input.brief as { pages: { path: string }[] }).pages.map((page) => page.path)).toEqual(["/", "/priser", "/om"]);
+        expect((input.brief as { pages: { sections?: unknown }[] }).pages[0]!.sections).toEqual([{ type: "hero" }]);
+        // The model gets the order text; finalize gets the pinned file and the receipt's expectations.
+        expect((createGenerationPipeline.mock.calls[0]![0] as { prompt: string }).prompt).toContain(plan.orderText);
+        const finalizeInput = finalizeOrHandleEmptyGeneration.mock.calls[0]![0].finalizeParams;
+        expect(finalizeInput.generationInput.sketchBuild).toEqual({
+          preparation: plan.preparation, pinnedFiles: plan.pinnedFiles, expect: plan.expect, sourcesDigest: "f".repeat(64),
+        });
+        expect(plan.pinnedFiles.map((file) => file.path)).toEqual(["lib/site-effects.ts"]);
+        expect(preparationService.hold).toHaveBeenCalledExactlyOnceWith(owner, frozen.id, KEY);
+      });
+
+      it("charges a sketch's start exactly as a start without one: no function, connection or cost is added", async () => {
+        preparationService.claim.mockResolvedValueOnce({ ok: true, frozen });
+        buildFinishes();
+        const plainStart = await preparedRequest(KEY);
+        expect(plainStart.status).toBe(200);
+        await plainStart.text();
+        const plainOrder = buildOrders.accept.mock.calls[0]![0];
+        await vi.waitFor(() => expect(buildOrders.settle).toHaveBeenCalledWith(plainOrder));
+        resetChatGenerationLocksForTests();
+        const plainCharges = prepareCredits.mock.calls.map((call) => call.slice(1));
+        expect(plainCharges.length).toBeGreaterThan(0);
+
+        buildFinishes();
+        const sketchStart = await preparedRequest(OTHER_KEY);
+        expect(sketchStart.status).toBe(200);
+        await sketchStart.text();
+        expect(readSourceSeeds).toHaveBeenCalledOnce();
+        // The same admissions with the same price context: the sketch, its seeds and its order text cost nothing extra.
+        expect(prepareCredits.mock.calls.slice(plainCharges.length).map((call) => call.slice(1))).toEqual(plainCharges);
+        const [, , plainAdmission] = buildOrders.accept.mock.calls[0]!;
+        const [, , sketchAdmission] = buildOrders.accept.mock.calls[1]!;
+        expect(sketchAdmission).toMatchObject({ preparation: (plainAdmission as { preparation: unknown }).preparation });
+      });
+
+      it("replays the same order key after a sketch's start: no claim, no new read of the sources, no new charge", async () => {
+        buildFinishes();
+        const first = await preparedRequest();
+        expect(first.status).toBe(200);
+        await first.text();
+        buildOrders.replay.mockResolvedValueOnce(Response.json({ id: "engine_chat_1", reusedBuildRequest: true }));
+        const charges = prepareCredits.mock.calls.length;
+        expect(charges).toBeGreaterThan(0);
+        const again = await preparedRequest();
+        expect(await again.json()).toEqual({ id: "engine_chat_1", reusedBuildRequest: true });
+        expect(preparationService.claim).toHaveBeenCalledOnce();
+        expect(readSourceSeeds).toHaveBeenCalledOnce();
+        expect(prepareCredits).toHaveBeenCalledTimes(charges);
+        expect(buildOrders.accept).toHaveBeenCalledOnce();
+        expect(createGenerationPipeline).toHaveBeenCalledOnce();
+      });
+
+      it.each([
+        ["sources_changed", 409, { items: ["@magicui/marquee"], revision: 2 }],
+        ["sources_unreadable", 503, { items: ["@magicui/marquee"] }],
+      ] as const)("answers %s with %i before any charge or receipt", async (reason, status, body) => {
+        readSourceSeeds.mockResolvedValueOnce({ ok: false, reason, items: ["@magicui/marquee"] });
+        const response = await preparedRequest();
+        expect(response.status).toBe(status);
+        expect(await response.json()).toMatchObject({ reason: `preparation_${reason}`, ...body });
+        expect(prepareCredits).not.toHaveBeenCalled();
+        expect(buildOrders.accept).not.toHaveBeenCalled();
+        expect(createChat).not.toHaveBeenCalled();
+      });
+
+      it("treats a source read that throws as our failure: 503, nothing charged", async () => {
+        readSourceSeeds.mockRejectedValueOnce(new Error("aborted"));
+        const response = await preparedRequest();
+        expect(response.status).toBe(503);
+        expect(await response.json()).toMatchObject({ reason: "preparation_sources_unreadable" });
+        expect(prepareCredits).not.toHaveBeenCalled();
+        expect(buildOrders.accept).not.toHaveBeenCalled();
+      });
+
+      it("refuses a sketch whose plan rejects with 409 and the customer's texts, before any charge", async () => {
+        const rejecting = { ...sketchFrozen, basis: { ...sketchFrozen.basis, sketch: buildSketch([
+          { op: "add_part", kind: "capability", title: "Bokningsförfrågan", capabilityId: "booking-request" },
+        ], "Frisör Malmö") } };
+        preparationService.claim.mockResolvedValueOnce({ ok: true, frozen: rejecting });
+        const response = await preparedRequest();
+        expect(response.status).toBe(409);
+        const body = await response.json() as { reason: string; items: string[] };
+        expect(body.reason).toBe("preparation_sketch_rejected");
+        expect(body.items.length).toBeGreaterThan(0);
+        expect(prepareCredits).not.toHaveBeenCalled();
+        expect(buildOrders.accept).not.toHaveBeenCalled();
+      });
+
+      // R1 (G7): the customer confirmed again between this start's claim and its receipt.
+      it("fails its own receipt and builds nothing when the confirmation moved before admission", async () => {
+        preparationService.hold.mockResolvedValueOnce(false);
+        const response = await preparedRequest();
+        expect(response.status).toBe(409);
+        expect(await response.json()).toMatchObject({ reason: "preparation_not_latest" });
+        const order = buildOrders.accept.mock.calls[0]![0];
+        expect(order).toMatchObject({ key: KEY });
+        expect(buildOrders.fail).toHaveBeenCalledWith(order);
+        expect(createChat).not.toHaveBeenCalled();
+        expect(createGenerationPipeline).not.toHaveBeenCalled();
+      });
     });
 
     // §5 prov 10: an ordinary start never consults the build basis and its receipt names none.

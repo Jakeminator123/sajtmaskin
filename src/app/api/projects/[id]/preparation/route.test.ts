@@ -13,6 +13,8 @@ const mocks = vi.hoisted(() => ({
   getCurrentUser: vi.fn(),
   getProjectByIdForOwner: vi.fn(),
   readBusinessFactsForProject: vi.fn(),
+  resolveSketchSources: vi.fn(),
+  alinaAvailable: vi.fn(),
 }));
 vi.mock("@/lib/rate-limit", () => ({
   withRateLimit: (_req: Request, _bucket: string, handler: () => Promise<Response>) => handler(),
@@ -23,11 +25,16 @@ vi.mock("@/lib/db/services/projects", () => ({ getProjectByIdForOwner: mocks.get
 vi.mock("@/lib/projects/business-facts-loader", () => ({
   readBusinessFactsForProject: mocks.readBusinessFactsForProject,
 }));
+// The sketch's sources (L4 PR E): the reader is stubbed, no library call.
+vi.mock("@/lib/builder/preparation/sources.server", () => ({ resolveSketchSources: mocks.resolveSketchSources }));
+// L5c PR N: whether Alina's column shows (audience and configuration; no call to her).
+vi.mock("./_route/alina-access", () => ({ preparationAlinaAvailable: mocks.alinaAvailable }));
 
-import { createEmptySketch } from "@/lib/alina-library/sketch/operations";
+import { buildSketch } from "@/lib/alina-library/sketch/test-helpers";
 import { DEFAULT_INIT_BUILD_CHOICES } from "@/lib/builder/init-build-choices";
 import { preparationFakeDb as fake } from "@/lib/db/services/build-preparation.fake-db";
 import { preparationDraftId } from "@/lib/db/services/build-preparation";
+import { BUILD_REQUEST_SOURCE } from "@/lib/db/services/build-request";
 import { POST as CONFIRM } from "./confirm/route";
 import { GET, PUT } from "./route";
 
@@ -65,6 +72,7 @@ beforeEach(() => {
   mocks.getCurrentUser.mockResolvedValue({ id: USER });
   mocks.getProjectByIdForOwner.mockResolvedValue({ id: PROJECT, user_id: USER });
   mocks.readBusinessFactsForProject.mockResolvedValue(null);
+  mocks.alinaAvailable.mockReturnValue(false);
 });
 
 // §5 prov 4.
@@ -108,13 +116,21 @@ describe("a reload", () => {
       draft: { revision: 1, digest: saved.digest, basis: basis(), updatedBy: "customer",
         confirmed: { revision: 1, digest: saved.digest, id: confirmation.confirmed.id, startedBy: null } },
       facts: { business: null, lastSetAt: null },
+      alina: { available: false },
     });
   });
 
   it("answers an empty project with no draft", async () => {
     const response = await call("GET");
     expect(response.status).toBe(200);
-    expect(await response.json()).toEqual({ draft: null, facts: { business: null, lastSetAt: null } });
+    expect(await response.json()).toEqual({ draft: null, facts: { business: null, lastSetAt: null }, alina: { available: false } });
+  });
+
+  it("says whether this account can ask Alina, from the signed-in account (L5c PR N)", async () => {
+    mocks.getCurrentUser.mockResolvedValue({ id: USER, name: "Eva", email: "eva@example.se" });
+    mocks.alinaAvailable.mockReturnValue(true);
+    expect((await (await call("GET")).json()).alina).toEqual({ available: true });
+    expect(mocks.alinaAvailable).toHaveBeenCalledWith({ id: USER, name: "Eva", email: "eva@example.se" });
   });
 });
 
@@ -171,13 +187,19 @@ describe("conflicts and refusals", () => {
   });
 
   it("answers 422 with the capacity report until the customer acknowledges it", async () => {
-    // The init start does not carry the sketch, so a basis with one has a deferred item to acknowledge.
-    const saved = await (await save({ basis: { ...basis(), sketch: createEmptySketch("Kafé Linnea") } })).json();
+    // A sketch with four pages: the first build makes three, so the fourth is a deferred item to acknowledge.
+    const sketch = buildSketch([
+      { op: "add_route", path: "/om", title: "Om oss" },
+      { op: "add_route", path: "/meny", title: "Meny" },
+      { op: "add_route", path: "/kontakt", title: "Kontakt" },
+    ], "Kafé Linnea");
+    const saved = await (await save({ basis: { ...basis(), sketch } })).json();
 
     const refused = await call("POST", { revision: 1, digest: saved.digest });
     expect(refused.status).toBe(422);
     const body = await refused.json();
     expect(body).toMatchObject({ error: "preparation_capacity", capacity: { transport: "init-choices" } });
+    expect(body.capacity.items).toContainEqual(expect.objectContaining({ key: "pages", outcome: "deferred", ids: ["/kontakt"] }));
 
     const accepted = await call("POST", { revision: 1, digest: saved.digest, acknowledgedCapacity: body.capacity.digest });
     expect(accepted.status).toBe(200);
@@ -192,5 +214,42 @@ describe("conflicts and refusals", () => {
     expect(await confirm.json()).toMatchObject({ error: "facts_unreadable" });
     const read = await call("GET");
     expect(read.status).toBe(503);
+  });
+
+  // L4 PR E, review F4: our failure to read the sketch's sources, with the parts it concerns.
+  it("answers 503 preparation_sources_unreadable with the items, and freezes nothing", async () => {
+    const sketch = buildSketch([{ op: "add_part", kind: "section", title: "Hero", source: { registry: "@magicui", name: "marquee" } }]);
+    const saved = await (await save({ basis: { ...basis(), entry: "lab", sketch } })).json();
+    mocks.resolveSketchSources.mockResolvedValue({ ok: false, reason: "sources_unreadable", items: ["@magicui/marquee"] });
+    const before = handoffStatements().length;
+
+    const confirm = await call("POST", { revision: 1, digest: saved.digest });
+    expect(confirm.status).toBe(503);
+    expect(await confirm.json()).toEqual({
+      error: "preparation_sources_unreadable",
+      message: "Skissens komponenter kunde inte hämtas just nu, så inget bekräftades. Försök igen om en stund.",
+      items: ["@magicui/marquee"],
+    });
+    expect(handoffStatements().slice(before).every((s) => s.text.startsWith("select"))).toBe(true);
+    expect((await (await call("GET")).json()).draft.confirmed).toBeNull();
+  });
+
+  // L4 PR E, review F2 (G7): a revision built from its confirmation is not confirmed again under a new id.
+  it("answers 409 preparation_already_started when the facts changed after an order was admitted", async () => {
+    const saved = await (await save()).json();
+    const first = await (await call("POST", { revision: 1, digest: saved.digest })).json();
+    fake.rows.set("build_request:live", { id: "build_request:live", prompt: "", source: BUILD_REQUEST_SOURCE,
+      project_id: PROJECT, user_id: USER, session_id: null,
+      payload: { pending: true, requestKey: "key-1", preparation: { id: first.confirmed.id } } });
+    mocks.readBusinessFactsForProject.mockResolvedValue({
+      hours: { mode: "unspecified", week: null },
+      contact: { phone: "040-12 34 56", email: null, orgNumber: null, address: null },
+      lastSetAt: "2026-12-14T06:00:00.000Z",
+    });
+
+    const again = await call("POST", { revision: 1, digest: saved.digest });
+    expect(again.status).toBe(409);
+    expect(await again.json()).toMatchObject({ error: "preparation_already_started", confirmation: { id: first.confirmed.id } });
+    expect((await (await call("GET")).json()).draft.confirmed).toMatchObject({ id: first.confirmed.id });
   });
 });

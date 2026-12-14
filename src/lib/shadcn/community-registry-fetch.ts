@@ -116,21 +116,34 @@ export function buildCommunityRegistryRequest(
 const ITEM_NAME = /^[a-z0-9][a-z0-9._-]*$/iu;
 
 /**
- * Read one item of a descriptor registry. `in-process` registries
- * (`@sajtmaskin`) are built from the bundled source and never fetched over
- * public HTTP; others go through `buildCommunityRegistryRequest`. Returns
- * `null` for unknown registries, invalid names, HTTP errors and unusable
- * payloads. Throws only when `signal` aborts.
+ * One read of a registry item. `not-found` is the registry's lasting answer
+ * (HTTP 404 or 410, an in-process item that does not exist, an unknown
+ * registry or an invalid name); `unreadable` is no usable answer (network,
+ * another HTTP status, a payload that cannot be used).
  */
-export async function readRegistryItemSource(
+export type RegistryItemSourceRead =
+  | { status: "ok"; item: ShadcnRegistryItem }
+  | { status: "not-found" }
+  | { status: "unreadable" };
+
+/**
+ * Read one item of a descriptor registry, with why it is missing when it is.
+ * `in-process` registries (`@sajtmaskin`) are built from the bundled source
+ * and never fetched over public HTTP; others go through
+ * `buildCommunityRegistryRequest`. Throws only when `signal` aborts.
+ */
+export async function readRegistryItemSourceWithStatus(
   namespace: string,
   name: string,
   init: RequestInit = {},
-): Promise<ShadcnRegistryItem | null> {
+): Promise<RegistryItemSourceRead> {
   // Licence gate: a preview-only registry is an unknown registry in production.
   const descriptor = getAvailableRegistryDescriptor(namespace);
-  if (!descriptor || !ITEM_NAME.test(name)) return null;
-  if (descriptor.source === "in-process") return buildRegistryItem(name);
+  if (!descriptor || !ITEM_NAME.test(name)) return { status: "not-found" };
+  if (descriptor.source === "in-process") {
+    const item = buildRegistryItem(name);
+    return item ? { status: "ok", item } : { status: "not-found" };
+  }
   const request = buildCommunityRegistryRequest(buildRegistryItemUrl(descriptor, name), {
     redirect: "error",
     ...init,
@@ -140,9 +153,24 @@ export async function readRegistryItemSource(
     response = await fetch(request.url, request.init);
   } catch (error) {
     if (init.signal?.aborted) throw error;
-    return null;
+    return { status: "unreadable" };
   }
-  if (!response.ok) return null;
+  if (response.status === 404 || response.status === 410) return { status: "not-found" };
+  if (!response.ok) return { status: "unreadable" };
   const item = (await response.json().catch(() => null)) as ShadcnRegistryItem | null;
-  return isUsableRegistryItem(item) ? item : null;
+  return item && isUsableRegistryItem(item) ? { status: "ok", item } : { status: "unreadable" };
+}
+
+/**
+ * `readRegistryItemSourceWithStatus` as the item or `null` (unknown
+ * registries, invalid names, HTTP errors and unusable payloads). Throws only
+ * when `signal` aborts.
+ */
+export async function readRegistryItemSource(
+  namespace: string,
+  name: string,
+  init: RequestInit = {},
+): Promise<ShadcnRegistryItem | null> {
+  const read = await readRegistryItemSourceWithStatus(namespace, name, init);
+  return read.status === "ok" ? read.item : null;
 }

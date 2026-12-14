@@ -258,12 +258,13 @@ describe("POST /api/engine/chats/init", () => {
     expect(createChat).toHaveBeenCalledWith("proj_import", "gpt-5.4", undefined, undefined, {
       database: "project-cap-tx", modelTier: "premium",
     });
+    // G6: the customer's own code gets its own record of a customer save.
     expect(createDraftVersion).toHaveBeenCalledWith(
       "chat_import",
       "msg_assistant",
       expect.stringContaining('"path":"pnpm-lock.yaml"'),
       undefined,
-      { editKind: "imported_repo" },
+      { editKind: "imported_repo", customerFiles: true },
     );
     const persistedFilesJson = createDraftVersion.mock.calls[0]?.[2] as string;
     expect(persistedFilesJson).not.toContain(".env.local");
@@ -732,7 +733,7 @@ describe("POST /api/engine/chats/init", () => {
       "msg_assistant",
       expect.stringContaining('"path":"yarn.lock"'),
       undefined,
-      { editKind: "imported_repo" },
+      { editKind: "imported_repo", customerFiles: true },
     );
   });
 
@@ -982,6 +983,11 @@ describe("POST /api/engine/chats/init", () => {
       "https://github.com/acme/site/archive/abc1234def.zip",
     );
     expect(createProject).toHaveBeenCalled();
+    // G6: a GitHub import is the customer's code too.
+    expect(createDraftVersion).toHaveBeenCalledWith(
+      "chat_import", expect.any(String), expect.any(String), undefined,
+      { editKind: "imported_repo", customerFiles: true },
+    );
   });
 
   it("uses the authenticated zipball for a private repo", async () => {

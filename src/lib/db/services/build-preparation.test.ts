@@ -10,6 +10,9 @@ vi.mock("@/lib/db/client", async () => {
 });
 const facts = vi.hoisted(() => ({ read: vi.fn() }));
 vi.mock("@/lib/projects/business-facts-loader", () => ({ readBusinessFactsForProject: facts.read }));
+// The sketch's sources (L4 PR E): the reader is `sources.server.test.ts`'s subject; here only what the service does with its answer.
+const sourcesMock = vi.hoisted(() => ({ resolve: vi.fn() }));
+vi.mock("@/lib/builder/preparation/sources.server", () => ({ resolveSketchSources: sourcesMock.resolve }));
 // A small chat message cap, so a rejected order text is reachable at confirmation (the real one is 800 000).
 const CHAT_CAP = vi.hoisted(() => 5_000);
 vi.mock("@/lib/builder/prompt-limits", async (importOriginal) => ({
@@ -18,8 +21,12 @@ vi.mock("@/lib/builder/prompt-limits", async (importOriginal) => ({
 }));
 
 import { createEmptySketch } from "@/lib/alina-library/sketch/operations";
+import { buildSketch } from "@/lib/alina-library/sketch/test-helpers";
 import { DEFAULT_INIT_BUILD_CHOICES } from "@/lib/builder/init-build-choices";
-import type { PreparationBasisV1 } from "@/lib/builder/preparation/types";
+import { preparationDigest } from "@/lib/builder/preparation/digest";
+import { confirmedPreparationPayloadSchema } from "@/lib/builder/preparation/schema";
+import { planSketchBuild } from "@/lib/builder/preparation/sketch-build-plan";
+import type { FrozenSourcesV1, FrozenSourceV1, PreparationBasisV1 } from "@/lib/builder/preparation/types";
 import type { BusinessFactsPersisted } from "@/lib/projects/business-facts-schema";
 import { BUILD_REQUEST_DEAD_AFTER_SECONDS, BUILD_REQUEST_SOURCE, identifyBuildRequest } from "./build-request";
 import { preparationFakeDb as fake } from "./build-preparation.fake-db";
@@ -27,11 +34,14 @@ import {
   claimPreparationStart,
   confirmPreparation,
   findOtherLivePreparationOrder,
+  holdPreparationAfterAdmission,
   PREPARATION_DRAFT_SOURCE,
   PREPARATION_SOURCE,
+  preparationConfirmationId,
   preparationDraftId,
   readPreparationDraft,
   savePreparationDraft,
+  sketchDossierCatalogue,
 } from "./build-preparation";
 
 const owner = { userId: "user-1", projectId: "project-1" };
@@ -92,6 +102,197 @@ beforeEach(() => {
   fake.projectOwners.set(owner.projectId, owner.userId);
   facts.read.mockReset();
   facts.read.mockResolvedValue(null);
+  sourcesMock.resolve.mockReset();
+  sourcesMock.resolve.mockRejectedValue(new Error("resolveSketchSources is not stubbed for this test"));
+});
+
+/** A frozen source as `sources.server.ts` writes it. */
+function frozenSource(item: string, contentDigest: string, use: FrozenSourceV1["use"] = "reference"): FrozenSourceV1 {
+  const [registry, name] = item.split("/") as [string, string];
+  return {
+    item, ref: { registry, name }, provider: "studio", type: "registry:block", contentDigest,
+    fileDigests: { "components/x.tsx": contentDigest }, npm: ["motion"], registryDependencies: [], license: "MIT (allowed)",
+    compatibility: "candidate", complete: true, warnings: [], use,
+    reason: use === "reference" ? "Licens MIT." : "Licensen är okänd, så koden används inte som förlaga.", chars: 120,
+  };
+}
+
+function frozenSources(...items: FrozenSourceV1[]): FrozenSourcesV1 {
+  return { v: 1, items, digest: preparationDigest(items.map((s) => [s.item, null, s.contentDigest, s.use])), budgetChars: 42_000 };
+}
+
+/** A sketch whose hero is built from a library item: the confirmation reads its sources. */
+const sketchWithSource = () => buildSketch([
+  { op: "add_part", kind: "section", title: "Hero", source: { registry: "@magicui", name: "marquee" } },
+], "Kafé Linnea");
+
+describe("the sketch's sources at confirmation (L4 PR E)", () => {
+  it("keeps the confirmation of a basis without a sketch exactly as before: same id formula, no sources key, nothing read", async () => {
+    const confirmed = await confirmedRevision();
+    const [row] = confirmedRows();
+    const expectedDigest = preparationDigest({ basis: basis(), facts: { business: null, lastSetAt: null } });
+    expect(row?.payload?.confirmationDigest).toBe(expectedDigest);
+    expect(confirmed.id).toBe(preparationConfirmationId(owner.projectId, 1, expectedDigest));
+    // Pinned against the formula before L4 PR E (5b242eaf5).
+    expect(confirmed.id).toBe("prep:57d92aa95b7416255fe371e3870b206ad9522e5ff253462163b0555c0a3d63c4");
+    expect(row?.payload).not.toHaveProperty("sources");
+    expect(confirmed.capacity.items.some((item) => item.key === "sources")).toBe(false);
+    expect(sourcesMock.resolve).not.toHaveBeenCalled();
+    expect(await claimPreparationStart(owner, { revision: 1, buildRequestKey: KEY_1 }))
+      .toMatchObject({ ok: true, frozen: { id: confirmed.id, sources: null } });
+  });
+
+  it("reads nothing for a sketch without library parts, and keeps that confirmation's formula too", async () => {
+    const plain = basis({ sketch: createEmptySketch("Kafé Linnea") });
+    const saved = await savePreparationDraft(owner, { baseRevision: null, saveId: SAVE_A, by: "customer", basis: plain });
+    if (!saved.ok) throw new Error("save failed");
+    // L4 PR F: the sketch reaches the build, so an empty one has nothing deferred to acknowledge.
+    const confirmed = await confirmPreparation(owner, { revision: 1, digest: saved.digest });
+    expect(confirmed).toMatchObject({ ok: true });
+    expect(confirmedRows()[0]?.payload?.confirmationDigest)
+      .toBe(preparationDigest({ basis: plain, facts: { business: null, lastSetAt: null } }));
+    expect(confirmedRows()[0]?.payload).not.toHaveProperty("sources");
+    expect(sourcesMock.resolve).not.toHaveBeenCalled();
+  });
+
+  it("freezes the sources in row 2, binds them into the id, and hands them to the claimed start", async () => {
+    const sources = frozenSources(frozenSource("@magicui/marquee", "a".repeat(64)));
+    sourcesMock.resolve.mockResolvedValue({ ok: true, sources });
+    const withSketch = basis({ sketch: sketchWithSource() });
+    const saved = await savePreparationDraft(owner, { baseRevision: null, saveId: SAVE_A, by: "customer", basis: withSketch });
+    if (!saved.ok) throw new Error("save failed");
+    // L4 PR F: a source that travels as reference and a plan that fits need no acknowledgement.
+    const confirmed = await confirmPreparation(owner, { revision: 1, digest: saved.digest });
+    if (!confirmed.ok) throw new Error("confirm failed");
+    expect(confirmed.capacity.items.find((item) => item.key === "sources")).toMatchObject({ outcome: "fits", requested: 120 });
+    expect(sourcesMock.resolve).toHaveBeenCalledWith(withSketch.sketch, expect.any(AbortSignal));
+    const [row] = confirmedRows();
+    expect(row?.payload?.sources).toEqual(sources);
+    const digest = preparationDigest({ basis: withSketch, facts: { business: null, lastSetAt: null }, sources: sources.digest });
+    expect(row?.payload?.confirmationDigest).toBe(digest);
+    expect(confirmed.id).toBe(preparationConfirmationId(owner.projectId, 1, digest));
+    expect(confirmedPreparationPayloadSchema.safeParse(row?.payload).success).toBe(true);
+
+    expect(await claimPreparationStart(owner, { revision: 1, buildRequestKey: KEY_1 }))
+      .toMatchObject({ ok: true, frozen: { id: confirmed.id, sources } });
+  });
+
+  it("confirms again with one click when a source changed: a new row and pointer, the old row untouched", async () => {
+    const before = frozenSources(frozenSource("@magicui/marquee", "a".repeat(64)));
+    const after = frozenSources(frozenSource("@magicui/marquee", "b".repeat(64)));
+    sourcesMock.resolve.mockResolvedValue({ ok: true, sources: before });
+    const withSketch = basis({ sketch: sketchWithSource() });
+    const saved = await savePreparationDraft(owner, { baseRevision: null, saveId: SAVE_A, by: "customer", basis: withSketch });
+    if (!saved.ok) throw new Error("save failed");
+    const first = await confirmPreparation(owner, { revision: 1, digest: saved.digest });
+    const ack = !first.ok && first.reason === "capacity" ? first.capacity.digest : undefined;
+    const one = await confirmPreparation(owner, { revision: 1, digest: saved.digest, acknowledgedCapacity: ack });
+    if (!one.ok) throw new Error("confirm failed");
+    const oneRow = structuredClone(fake.rows.get(one.id));
+
+    sourcesMock.resolve.mockResolvedValue({ ok: true, sources: after });
+    const two = await confirmPreparation(owner, { revision: 1, digest: saved.digest, acknowledgedCapacity: ack });
+    if (!two.ok) throw new Error("reconfirm failed");
+    expect(two.id).not.toBe(one.id);
+    expect(fake.rows.get(one.id)).toEqual(oneRow);
+    expect(draftRow()?.payload?.confirmed).toMatchObject({ id: two.id, startedBy: null });
+    expect(await claimPreparationStart(owner, { revision: 1, buildRequestKey: KEY_1 }))
+      .toMatchObject({ ok: true, frozen: { id: two.id, sources: after } });
+  });
+
+  it("needs the acknowledgement when a source travels only as structure", async () => {
+    sourcesMock.resolve.mockResolvedValue({ ok: true, sources: frozenSources(frozenSource("@magicui/marquee", "a".repeat(64), "structure")) });
+    const saved = await savePreparationDraft(owner, { baseRevision: null, saveId: SAVE_A, by: "customer", basis: basis({ sketch: sketchWithSource() }) });
+    if (!saved.ok) throw new Error("save failed");
+    const first = await confirmPreparation(owner, { revision: 1, digest: saved.digest });
+    expect(first).toMatchObject({ ok: false, reason: "capacity" });
+    const row = !first.ok && first.reason === "capacity" ? first.capacity.items.find((item) => item.key === "sources") : null;
+    expect(row).toMatchObject({ outcome: "reduced", ids: ["@magicui/marquee"],
+      customerText: expect.stringContaining("@magicui/marquee följer med som uppbyggnad utan kod") });
+    expect(confirmedRows()).toHaveLength(0);
+  });
+
+  it("refuses with sources_unreadable when a source cannot be read, and writes and locks nothing", async () => {
+    sourcesMock.resolve.mockResolvedValue({ ok: false, reason: "sources_unreadable", items: ["@magicui/marquee"] });
+    const saved = await savePreparationDraft(owner, { baseRevision: null, saveId: SAVE_A, by: "customer", basis: basis({ sketch: sketchWithSource() }) });
+    if (!saved.ok) throw new Error("save failed");
+    const statementsBefore = fake.statements.length;
+
+    expect(await confirmPreparation(owner, { revision: 1, digest: saved.digest }))
+      .toEqual({ ok: false, reason: "sources_unreadable", items: ["@magicui/marquee"] });
+    expect(confirmedRows()).toHaveLength(0);
+    expect(draftRow()?.payload?.confirmed).toBeNull();
+    // Only the draft read: no insert, no pointer update, and the facts were never read.
+    expect(fake.statements.slice(statementsBefore).every((s) => s.text.startsWith("select"))).toBe(true);
+    expect(facts.read).not.toHaveBeenCalled();
+
+    sourcesMock.resolve.mockRejectedValue(new Error("aborted"));
+    expect(await confirmPreparation(owner, { revision: 1, digest: saved.digest }))
+      .toEqual({ ok: false, reason: "sources_unreadable", items: [] });
+    expect(confirmedRows()).toHaveLength(0);
+  });
+
+  // Review F2 (G7): a started revision is never confirmed again under a new id, whatever changed the id.
+  async function startedWithSketch(sources: FrozenSourcesV1) {
+    sourcesMock.resolve.mockResolvedValue({ ok: true, sources });
+    const saved = await savePreparationDraft(owner, { baseRevision: null, saveId: SAVE_A, by: "customer", basis: basis({ sketch: sketchWithSource() }) });
+    if (!saved.ok) throw new Error("save failed");
+    const first = await confirmPreparation(owner, { revision: 1, digest: saved.digest });
+    const ack = !first.ok && first.reason === "capacity" ? first.capacity.digest : undefined;
+    const confirmed = await confirmPreparation(owner, { revision: 1, digest: saved.digest, acknowledgedCapacity: ack });
+    if (!confirmed.ok) throw new Error("confirm failed");
+    expect(await claimPreparationStart(owner, { revision: 1, buildRequestKey: KEY_1 })).toMatchObject({ ok: true });
+    receiptFor(KEY_1, confirmed.id);
+    return { saved, ack, confirmed };
+  }
+
+  it("refuses to confirm a started revision again when a source changed, and the second start is refused (G7)", async () => {
+    const { saved, ack, confirmed } = await startedWithSketch(frozenSources(frozenSource("@magicui/marquee", "a".repeat(64))));
+    sourcesMock.resolve.mockResolvedValue({ ok: true, sources: frozenSources(frozenSource("@magicui/marquee", "b".repeat(64))) });
+
+    expect(await confirmPreparation(owner, { revision: 1, digest: saved.digest, acknowledgedCapacity: ack }))
+      .toEqual({ ok: false, reason: "already_started", id: confirmed.id, startedBy: KEY_1 });
+    expect(confirmedRows()).toHaveLength(1);
+    expect(draftRow()?.payload?.confirmed).toMatchObject({ id: confirmed.id, startedBy: KEY_1 });
+    expect(await claimPreparationStart(owner, { revision: 1, buildRequestKey: KEY_2 }))
+      .toEqual({ ok: false, reason: "already_started", startedBy: KEY_1 });
+  });
+
+  it("refuses to confirm a started revision again when the facts changed, and the second start is refused (G7)", async () => {
+    const confirmed = await confirmedRevision();
+    expect(await claimPreparationStart(owner, { revision: 1, buildRequestKey: KEY_1 })).toMatchObject({ ok: true });
+    receiptFor(KEY_1, confirmed.id, { versionId: "version-1", pending: false });
+    facts.read.mockResolvedValue(businessFacts("040-12 34 56", "2026-12-14T06:00:00.000Z"));
+
+    expect(await confirmPreparation(owner, { revision: 1, digest: confirmed.digest }))
+      .toEqual({ ok: false, reason: "already_started", id: confirmed.id, startedBy: KEY_1 });
+    expect(confirmedRows()).toHaveLength(1);
+    expect(await claimPreparationStart(owner, { revision: 1, buildRequestKey: KEY_2 }))
+      .toMatchObject({ ok: false });
+  });
+
+  it("still confirms a revision again once its order failed (G8): a failed order holds nothing", async () => {
+    const { saved, ack, confirmed } = await startedWithSketch(frozenSources(frozenSource("@magicui/marquee", "a".repeat(64))));
+    receiptFor(KEY_1, confirmed.id, { failed: true });
+    sourcesMock.resolve.mockResolvedValue({ ok: true, sources: frozenSources(frozenSource("@magicui/marquee", "b".repeat(64))) });
+    const again = await confirmPreparation(owner, { revision: 1, digest: saved.digest, acknowledgedCapacity: ack });
+    expect(again).toMatchObject({ ok: true });
+    expect(again.ok && again.id).not.toBe(confirmed.id);
+  });
+
+  it("reads and starts a row written before L4 PR E, without a sources key, also with a sketch", async () => {
+    sourcesMock.resolve.mockResolvedValue({ ok: true, sources: frozenSources(frozenSource("@magicui/marquee", "a".repeat(64))) });
+    const saved = await savePreparationDraft(owner, { baseRevision: null, saveId: SAVE_A, by: "customer", basis: basis({ sketch: sketchWithSource() }) });
+    if (!saved.ok) throw new Error("save failed");
+    const first = await confirmPreparation(owner, { revision: 1, digest: saved.digest });
+    const ack = !first.ok && first.reason === "capacity" ? first.capacity.digest : undefined;
+    const confirmed = await confirmPreparation(owner, { revision: 1, digest: saved.digest, acknowledgedCapacity: ack });
+    if (!confirmed.ok) throw new Error("confirm failed");
+    delete fake.rows.get(confirmed.id)!.payload!.sources;
+
+    expect(await claimPreparationStart(owner, { revision: 1, buildRequestKey: KEY_1 }))
+      .toMatchObject({ ok: true, frozen: { id: confirmed.id, sources: null } });
+  });
 });
 
 describe("saving the draft", () => {
@@ -253,15 +454,19 @@ describe("confirming a revision", () => {
   });
 
   it("needs the customer's acknowledgement of a deferred class, and refuses a rejected one", async () => {
-    // The init start does not carry a sketch: a basis with one gets a deferred item the customer must see.
-    const withSketch = basis({ sketch: createEmptySketch("Kafé Linnea") });
+    // A sketch with four pages: the first build makes three, the fourth is deferred and the customer must see it.
+    const withSketch = basis({ sketch: buildSketch([
+      { op: "add_route", path: "/om", title: "Om oss" },
+      { op: "add_route", path: "/meny", title: "Meny" },
+      { op: "add_route", path: "/kontakt", title: "Kontakt" },
+    ], "Kafé Linnea") });
     const saved = await savePreparationDraft(owner, { baseRevision: null, saveId: SAVE_A, by: "customer", basis: withSketch });
     if (!saved.ok) throw new Error("save failed");
 
     const unacknowledged = await confirmPreparation(owner, { revision: 1, digest: saved.digest });
     expect(unacknowledged).toMatchObject({ ok: false, reason: "capacity" });
     const report = !unacknowledged.ok && unacknowledged.reason === "capacity" ? unacknowledged.capacity : null;
-    expect(report?.items.find((item) => item.key === "sketch")).toMatchObject({ outcome: "deferred" });
+    expect(report?.items.find((item) => item.key === "pages")).toMatchObject({ outcome: "deferred", ids: ["/kontakt"] });
     expect(confirmedRows()).toHaveLength(0);
 
     expect(await confirmPreparation(owner, { revision: 1, digest: saved.digest, acknowledgedCapacity: "0".repeat(64) }))
@@ -276,6 +481,91 @@ describe("confirming a revision", () => {
     const draft = await readPreparationDraft(owner);
     const rejected = await confirmPreparation(owner, { revision: 2, digest: draft!.digest, acknowledgedCapacity: report!.digest });
     expect(rejected).toMatchObject({ ok: false, reason: "capacity" });
+  });
+
+  // L4 PR F, S4: the confirmation counts the plan the start will build, with the same revision and catalogue.
+  it("shows the sketch build's plan before confirming: the functions and connections the start then builds", async () => {
+    const withSketch = basis({ sketch: buildSketch([
+      { op: "add_part", kind: "capability", title: "Sök", capabilityId: "site-search" },
+      { op: "add_part", kind: "capability", title: "Betalning", capabilityId: "payments", hard: true },
+    ], "Kafé Linnea") });
+    const saved = await savePreparationDraft(owner, { baseRevision: null, saveId: SAVE_A, by: "customer", basis: withSketch });
+    if (!saved.ok) throw new Error("save failed");
+
+    const first = await confirmPreparation(owner, { revision: 1, digest: saved.digest });
+    const report = !first.ok && first.reason === "capacity" ? first.capacity : null;
+    expect(report?.items.find((item) => item.key === "hardConnections")).toMatchObject({ outcome: "deferred", ids: ["payments"] });
+    expect(report?.items.find((item) => item.key === "sketch")?.customerText).toMatch(/^Skissen följer med i bygget/);
+    expect(report?.items.map((item) => item.customerText).join(" ")).not.toMatch(/följer inte med|fryses inför skissbygget/);
+    const confirmed = await confirmPreparation(owner, { revision: 1, digest: saved.digest, acknowledgedCapacity: report!.digest });
+    if (!confirmed.ok) throw new Error("confirm failed");
+
+    const claimed = await claimPreparationStart(owner, { revision: 1, buildRequestKey: KEY_1 });
+    if (!claimed.ok) throw new Error("claim failed");
+    const plan = planSketchBuild(claimed.frozen, { ...(await sketchDossierCatalogue()), sourceSeeds: null })!;
+    expect(plan.preparation).toMatchObject({ id: confirmed.id, revision: 1 });
+    expect(report?.items.find((item) => item.key === "softFunctions"))
+      .toMatchObject({ requested: plan.choices.dossierIds?.length ?? 0 });
+    expect(plan.report.find((item) => item.key === "connections")?.ids).toEqual(["payments"]);
+  });
+
+  it("refuses a sketch whose plan rejects, also when the customer acknowledged the report, and names the part", async () => {
+    const withSketch = basis({ sketch: buildSketch([
+      { op: "add_part", kind: "capability", title: "Bokningsförfrågan", capabilityId: "booking-request" },
+    ], "Kafé Linnea") });
+    const saved = await savePreparationDraft(owner, { baseRevision: null, saveId: SAVE_A, by: "customer", basis: withSketch });
+    if (!saved.ok) throw new Error("save failed");
+
+    const first = await confirmPreparation(owner, { revision: 1, digest: saved.digest });
+    const report = !first.ok && first.reason === "capacity" ? first.capacity : null;
+    expect(report?.items.find((item) => item.key === "sketch")).toMatchObject({ outcome: "rejected", ids: ["booking-request"] });
+    expect(await confirmPreparation(owner, { revision: 1, digest: saved.digest, acknowledgedCapacity: report!.digest }))
+      .toMatchObject({ ok: false, reason: "capacity" });
+    expect(confirmedRows()).toHaveLength(0);
+    expect(draftRow()?.payload?.confirmed).toBeNull();
+  });
+});
+
+// L4 PR F, R1 (G7): a confirmation can be replaced between the start's claim and its receipt.
+describe("holding the confirmation after admission (R1)", () => {
+  it("holds the confirmation the start claimed while the pointer names it, and puts the claim on the admitted key", async () => {
+    const confirmed = await confirmedRevision();
+    await claimPreparationStart(owner, { revision: 1, buildRequestKey: KEY_1 });
+    await claimPreparationStart(owner, { revision: 1, buildRequestKey: KEY_2 });
+    receiptFor(KEY_1, confirmed.id);
+
+    expect(await holdPreparationAfterAdmission(owner, confirmed.id, KEY_1)).toBe(true);
+    expect(draftRow()?.payload?.confirmed).toMatchObject({ id: confirmed.id, startedBy: KEY_1 });
+    expect(await claimPreparationStart(owner, { revision: 1, buildRequestKey: KEY_3 }))
+      .toEqual({ ok: false, reason: "already_started", startedBy: KEY_1 });
+  });
+
+  it("refuses an admitted order whose confirmation was replaced between the claim and the receipt", async () => {
+    facts.read.mockResolvedValue(businessFacts("040-12 34 56", "2026-12-01T10:00:00.000Z"));
+    const first = await confirmedRevision();
+    expect(await claimPreparationStart(owner, { revision: 1, buildRequestKey: KEY_1 }))
+      .toMatchObject({ ok: true, frozen: { id: first.id } });
+    // Before KEY_1's receipt exists the facts change and the customer confirms again: a new id, a new pointer.
+    facts.read.mockResolvedValue(businessFacts("040-65 43 21", "2026-12-02T10:00:00.000Z"));
+    const again = await confirmPreparation(owner, { revision: 1, digest: first.digest });
+    if (!again.ok) throw new Error("reconfirm failed");
+    expect(again.id).not.toBe(first.id);
+    receiptFor(KEY_1, first.id);
+
+    expect(await holdPreparationAfterAdmission(owner, first.id, KEY_1)).toBe(false);
+    expect(draftRow()?.payload?.confirmed).toMatchObject({ id: again.id, startedBy: null });
+    // The stream fails KEY_1's receipt; the new confirmation is free for its own start.
+    receiptFor(KEY_1, first.id, { failed: true });
+    expect(await claimPreparationStart(owner, { revision: 1, buildRequestKey: KEY_2 }))
+      .toMatchObject({ ok: true, frozen: { id: again.id } });
+  });
+
+  it("holds nothing for an account that lost the project", async () => {
+    const confirmed = await confirmedRevision();
+    await claimPreparationStart(owner, { revision: 1, buildRequestKey: KEY_1 });
+    fake.projectOwners.set(owner.projectId, "user-2");
+
+    expect(await holdPreparationAfterAdmission(owner, confirmed.id, KEY_1)).toBe(false);
   });
 });
 

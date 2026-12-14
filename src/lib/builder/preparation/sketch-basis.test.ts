@@ -5,11 +5,14 @@ import { compileSketchDirective } from "@/lib/alina-library/sketch/compile";
 import type { LibrarySketch, SketchOp } from "@/lib/alina-library/sketch/model";
 import { buildSketch, COMPILE_SKETCH } from "@/lib/alina-library/sketch/test-helpers";
 import { DEFAULT_INIT_BUILD_CHOICES } from "@/lib/builder/init-build-choices";
-import { capacityNeedsAcknowledgement, capacityRejects, evaluatePreparationCapacity } from "./capacity";
+import { MAX_CHAT_MESSAGE_CHARS } from "@/lib/builder/prompt-limits";
+import { getAllDossiers } from "@/lib/gen/dossiers/registry";
+import { capacityNeedsAcknowledgement, capacityRejects, evaluatePreparationCapacity, sketchStartChars } from "./capacity";
 import { preparationDigest } from "./digest";
 import { preparedOrderText } from "./order-text";
 import { preparationBasisSchema, preparationSaveBodySchema } from "./schema";
 import { sketchBasisSchema, sketchCapacityInput } from "./sketch-basis";
+import { sketchDossierResolver, sketchPlanCapacity } from "./sketch-build-plan";
 import type { CapacityItemKey, CapacityReport, PreparationBasisV1 } from "./types";
 
 function basis(overrides: Partial<PreparationBasisV1> = {}): PreparationBasisV1 {
@@ -24,6 +27,15 @@ function basis(overrides: Partial<PreparationBasisV1> = {}): PreparationBasisV1 
 }
 
 const item = (report: CapacityReport, key: CapacityItemKey) => report.items.find((entry) => entry.key === key)!;
+
+// L4 PR F: the init start's report with a sketch comes from the plan the start runs (same revision and catalogue).
+const dossierFor = sketchDossierResolver(getAllDossiers());
+const sketchPlan = (value: PreparationBasisV1) => sketchPlanCapacity(value, 1, { dossierFor })!;
+const initReport = (value: PreparationBasisV1) => evaluatePreparationCapacity(value, "init-choices", null, sketchPlan(value));
+const initOrderChars = (value: PreparationBasisV1) => sketchStartChars({
+  customer: preparedOrderText(value).length, routeLine: sketchPlan(value).routeLineChars,
+  order: sketchPlan(value).orderChars, seeds: 0,
+});
 
 describe("the sketch in the basis schema", () => {
   it("keeps a basis without a sketch exactly as before: same object, same digest", () => {
@@ -134,10 +146,12 @@ describe("the capacity report for a sketch", () => {
     const agent = evaluatePreparationCapacity(basis({ sketch }), "agent-order");
     expect(item(agent, "softFunctions")).toMatchObject({ outcome: "rejected", ids: ["function-7"] });
     expect(capacityRejects(agent)).toBe(true);
-    // The init start does not carry the sketch: its functions are not counted, and not promised.
-    const init = evaluatePreparationCapacity(basis({ sketch }), "init-choices");
+    // L4 PR F: the init start builds a function only from the catalogue; ids it does not know refuse the confirmation.
+    const init = initReport(basis({ sketch }));
     expect(item(init, "softFunctions")).toMatchObject({ outcome: "fits", requested: 0 });
-    expect(item(init, "sketch").outcome).toBe("deferred");
+    expect(item(init, "sketch")).toMatchObject({ outcome: "rejected",
+      ids: Array.from({ length: 7 }, (_, i) => `function-${i + 1}`) });
+    expect(capacityRejects(init)).toBe(true);
   });
 
   it("names the components beyond the agent order's two as description only", () => {
@@ -158,36 +172,65 @@ describe("the capacity report for a sketch", () => {
     expect(item(agent, "orderText")).toMatchObject({ outcome: "rejected", requested: sketchCapacityInput(sketch).orderChars });
     // Review F6: the text names the sketch's order, not the customer's own text.
     expect(item(agent, "orderText").customerText).toMatch(/^Byggordern från skissen blir \d+ tecken.*skissen innan ni bekräftar\.$/);
-    const init = evaluatePreparationCapacity(basis({ sketch }), "init-choices");
-    expect(item(init, "orderText")).toMatchObject({ outcome: "fits", requested: basis().prompt.length });
+    // L4 PR F: the init start sends the customer's text, the route line and the sketch's order together.
+    const init = initReport(basis({ sketch }));
+    expect(item(init, "orderText")).toMatchObject({ outcome: "fits", requested: initOrderChars(basis({ sketch })) });
+    expect(initOrderChars(basis({ sketch }))).toBeGreaterThan(sketchPlan(basis({ sketch })).orderChars);
   });
 
-  // Review F2: the init start (`to-create-request.ts`) never reads `basis.sketch`.
-  it("tells the init start's customer that the sketch does not travel, and promises nothing from it", () => {
-    const withSketch = evaluatePreparationCapacity(basis({ sketch: COMPILE_SKETCH }), "init-choices");
-    const without = evaluatePreparationCapacity(basis(), "init-choices");
-    expect(withSketch.items.slice(0, -1)).toEqual(without.items);
-    expect(withSketch.items.at(-1)).toEqual({
-      key: "sketch", limit: null, requested: COMPILE_SKETCH.parts.length, outcome: "deferred", ids: [],
-      customerText: "Skissen följer inte med i detta bygge. Dess sidor, delar, funktioner och effekter byggs i ett senare steg.",
-    });
-    expect(withSketch.items.some((entry) => /följer med\./.test(entry.customerText))).toBe(false);
-    expect(capacityNeedsAcknowledgement(withSketch)).toBe(true);
-    expect(without.items.some((entry) => entry.key === "sketch")).toBe(false);
+  // L4 PR F (S4): the init start carries the sketch, and the customer sees what it does with it before confirming.
+  it("tells the init start's customer what the sketch build does with the sketch, before confirming", () => {
+    const withSketch = initReport(basis({ sketch: COMPILE_SKETCH }));
+    const plan = sketchPlan(basis({ sketch: COMPILE_SKETCH }));
+    expect(withSketch.items.map((entry) => entry.key))
+      .toEqual(["pages", "softFunctions", "effects", "hardConnections", "components", "orderText", "sketch"]);
+    expect(item(withSketch, "pages")).toMatchObject({ outcome: "fits", requested: 2 });
+    expect(item(withSketch, "softFunctions")).toMatchObject({ outcome: "fits", requested: plan.dossierIds.length });
+    expect(plan.dossierIds.length).toBeGreaterThan(0);
+    expect(item(withSketch, "hardConnections")).toMatchObject({ outcome: "deferred", ids: ["payments"] });
+    expect(item(withSketch, "effects")).toMatchObject({ requested: sketchCapacityInput(COMPILE_SKETCH).effects.length });
+    expect(item(withSketch, "components")).toMatchObject({ outcome: "fits", requested: 2 });
+    const sketchItem = item(withSketch, "sketch");
+    expect(sketchItem.customerText).toMatch(/^Skissen följer med i bygget: sidorna, sektionerna och delarna i skissens ordning/);
+    // Every finding of the plan besides pages, functions and connections is in the text.
+    for (const finding of plan.report.filter((entry) => !["pages", "functions", "connections"].includes(entry.key))) {
+      expect(sketchItem.customerText).toContain(finding.customerText);
+    }
+    expect(withSketch.items.some((entry) => /följer inte med/.test(entry.customerText))).toBe(false);
+    // The fixture's «Bokningsförfrågan» (booking-request) is not in the catalogue: the plan refuses, so the confirmation does.
+    expect(plan.rejects).toBe(true);
+    expect(sketchItem).toMatchObject({ outcome: "rejected", ids: ["booking-request"] });
+    expect(capacityRejects(withSketch)).toBe(true);
+    // A basis without a sketch has no sketch item and needs no plan.
+    expect(evaluatePreparationCapacity(basis(), "init-choices").items.some((entry) => entry.key === "sketch")).toBe(false);
+    expect(() => evaluatePreparationCapacity(basis({ sketch: COMPILE_SKETCH }), "init-choices")).toThrow(/plan/);
   });
 
   // Review F1: #2251's requirements block and this PR's sketch order, both at once.
-  it("counts the requirements for the init start and the sketch order for the agent order, on the same basis", () => {
+  it("counts the requirements with the sketch order for the init start, and the sketch order for the agent order", () => {
     const requirements = { goals: ["Fler bokningar"], tone: "Varm", include: ["Prislista"], exclude: ["Blogg"] };
     const both = basis({ prompt: "Kort", requirements, sketch: COMPILE_SKETCH });
     const compiled = sketchCapacityInput(COMPILE_SKETCH).orderChars!;
     expect(compiled).toBeGreaterThan(preparedOrderText(both).length);
-    expect(item(evaluatePreparationCapacity(both, "init-choices"), "orderText").requested).toBe(preparedOrderText(both).length);
+    const plan = sketchPlan(both);
+    expect(item(initReport(both), "orderText").requested).toBe(sketchStartChars({
+      customer: preparedOrderText(both).length, routeLine: plan.routeLineChars, order: plan.orderChars, seeds: 0,
+    }));
     expect(item(evaluatePreparationCapacity(both, "agent-order"), "orderText").requested).toBe(compiled);
     const longPrompt = basis({ prompt: "y".repeat(compiled + 10), requirements, sketch: COMPILE_SKETCH });
     expect(item(evaluatePreparationCapacity(longPrompt, "agent-order"), "orderText").requested).toBe(compiled + 10);
-    expect(item(evaluatePreparationCapacity(longPrompt, "init-choices"), "orderText").requested)
-      .toBe(preparedOrderText(longPrompt).length);
+    expect(item(initReport(longPrompt), "orderText").requested).toBe(initOrderChars(longPrompt));
+  });
+
+  // S4: the start's ceiling is held at confirmation, with the seeds reserved; nothing is cut.
+  it("refuses at confirmation an init start whose text, sketch order and seeds pass the ceiling", () => {
+    const near = basis({ prompt: "z".repeat(MAX_CHAT_MESSAGE_CHARS - 10), sketch: COMPILE_SKETCH });
+    const report = initReport(near);
+    expect(item(report, "orderText")).toMatchObject({ outcome: "rejected", limit: MAX_CHAT_MESSAGE_CHARS });
+    expect(item(report, "orderText").customerText).toMatch(/^Byggordern från skissen blir \d+ tecken/);
+    expect(capacityRejects(report)).toBe(true);
+    // The same text without a sketch fits, as before.
+    expect(item(evaluatePreparationCapacity(basis({ prompt: near.prompt }), "init-choices"), "orderText").outcome).toBe("fits");
   });
 
   it("gives the same report as before for a basis without a sketch", () => {

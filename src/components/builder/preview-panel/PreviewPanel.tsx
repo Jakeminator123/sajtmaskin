@@ -24,6 +24,7 @@ import type {
 import type { FileNode } from "@/lib/builder/types";
 import { buildJsxElementRegistry, type RegistryMatch } from "@/lib/builder/jsx-element-registry";
 import { PreviewPanelEmptyState } from "./PreviewPanelEmptyState";
+import { closePreparationSession } from "@/lib/builder/preparation/preparation-session";
 import { PreviewPanelSurface } from "./runtime/PreviewPanelSurface";
 import { describeGenerationPill } from "./runtime/PreviewGenerationOverlay";
 import { describePreviewVersionIndicator } from "./runtime/preview-version-indicator";
@@ -113,6 +114,7 @@ export function PreviewPanel({
   onRetryTemplateInit,
   hasPrefilledPrompt = false,
   isOpeningChat = false,
+  preparationEntry = null,
   refreshToken,
   onFilesSaved,
   imageGenerationsEnabled = true,
@@ -1071,6 +1073,22 @@ export function PreviewPanel({
     inspectEngine !== "bridge";
   const shouldRenderInspectorDev = inspectorEnabled && (showPlacementOverlay || showInspectOverlay);
 
+  // L5b PR M: the welcome's preparation runs on the builder's project.
+  const preparationSignedIn = preparationEntry?.signedIn ?? false;
+  const requestPreparationSignIn = preparationEntry?.onRequestSignIn;
+  const hasPreparationEntry = preparationEntry !== null;
+  const welcomePreparation = useMemo(
+    () =>
+      hasPreparationEntry && requestPreparationSignIn
+        ? { projectId: mediaProjectId ?? null, signedIn: preparationSignedIn, onRequestSignIn: requestPreparationSignIn }
+        : null,
+    [hasPreparationEntry, mediaProjectId, preparationSignedIn, requestPreparationSignIn],
+  );
+  // A chat exists: the first build started (or the builder opened one), so the preparation is over.
+  useEffect(() => {
+    if (chatId) closePreparationSession();
+  }, [chatId]);
+
   if (!previewUrl && !isCodeView) {
     return (
       <PreviewPanelEmptyState
@@ -1086,6 +1104,7 @@ export function PreviewPanel({
         onRetryTemplateInit={onRetryTemplateInit}
         hasPrefilledPrompt={hasPrefilledPrompt}
         openingChat={isOpeningChat}
+        preparation={welcomePreparation}
         externalLoading={externalLoading}
         awaitingInput={awaitingInput}
         awaitingInputQuestion={awaitingInputQuestion}

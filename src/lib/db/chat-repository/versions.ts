@@ -14,7 +14,7 @@ import type { Message, Version } from "./types";
 import { uuid, toRow, loadVersionById } from "./internal";
 import { isServerPostcheckResumeDue, writeServerFinalizeBootstrap, type ServerFinalizeBootstrap } from "../services/server-repair-budget";
 import { SERVER_REPAIR_BUDGET_LOG_CATEGORY } from "../services/version-errors";
-import { carryCustomerFilesEdit } from "../services/customer-files-edit";
+import { carryCustomerFilesEdit, recordCustomerFilesEdit } from "../services/customer-files-edit";
 import { isCurrentIntegrationMigrationHold } from "@/lib/gen/verify/stale-verification";
 import { readQuickBuilderBillingEntitlementId } from "@/lib/kostnadsfri/quick-builder-campaign";
 import {
@@ -193,6 +193,12 @@ async function insertDraftVersionRow(
     /** Fast Edit Lane provenance ("quick_edit") or null for normal versions. */
     editKind?: string | null;
     /**
+     * The files are the customer's own (a ZIP or GitHub import, or the
+     * customer's quick edit). Such a version gets its own record of a
+     * customer save.
+     */
+    customerFiles?: boolean;
+    /**
      * Selected dossiers' declared env keys (F2 preview mock-seed contract).
      * Stored as jsonb; null/omitted when the generation selected no dossier
      * with env keys. See `engineVersions.selectedDossierEnvKeys` in schema.ts.
@@ -254,6 +260,15 @@ async function insertDraftVersionRow(
             ) ON CONFLICT (chat_id, version_number) DO NOTHING RETURNING id`,
     );
     if (inserted.rows.length > 0) {
+      // G6 (the rests after #2249): the customer's quick edit takes the
+      // customer's text and files (`replace_content`), and a ZIP or GitHub
+      // import is the customer's code, so either version gets its own record
+      // in this transaction, not only what it carries. A template or campaign
+      // import is our own code and gets none, nor does a quick edit we make
+      // (the site-effects toggle, F5 on #2254).
+      if (params.customerFiles === true) {
+        await recordCustomerFilesEdit(executor, id, new Date());
+      }
       // SM-201, the rests (b) and (c) on #2244: a customer's save on a base
       // stays with every version built on it.
       await carryCustomerFilesEdit(executor, {
@@ -283,6 +298,11 @@ export async function addAssistantMessageAndCreateDraftVersion(
     parentVersionId?: string | null;
     /** Fast Edit Lane provenance ("quick_edit") or null for normal versions. */
     editKind?: string | null;
+    /**
+     * The customer's own edit (the quick-edit route, never the site-effects
+     * toggle): the version gets its own record of a customer save (G6).
+     */
+    customerFiles?: boolean;
     /** Actual resolved file source, separate from the F3 anchor and minor-version group. */
     sourceVersionId?: string | null;
     sourceFilesRevision?: string | null;
@@ -393,6 +413,7 @@ export async function addAssistantMessageAndCreateDraftVersion(
       parentVersionId: restored ? restored.parentVersionId : parentVersionId,
       sourceVersionId: sourceId,
       editKind,
+      customerFiles: options.customerFiles === true,
       selectedDossierEnvKeys,
       ...(restored && {
         verificationState: restored.verificationState,
@@ -606,6 +627,11 @@ export async function createDraftVersion(
     /** Provenance marker, e.g. "imported_repo" for verbatim v0-template imports. */
     editKind?: string | null;
     /**
+     * The customer's own files (a ZIP or GitHub import, never a template or
+     * campaign import): the version gets its own record of a customer save.
+     */
+    customerFiles?: boolean;
+    /**
      * Selected dossiers' declared env keys — copied from the parent version by
      * the deterministic F3 fork so the row carries the same preview env
      * contract as its F2 base (the mock-seed itself only runs in F2/design).
@@ -621,11 +647,13 @@ export async function createDraftVersion(
     lifecycleStage: lifecycle?.stage,
     parentVersionId: lifecycle?.parentVersionId,
     editKind: lifecycle?.editKind,
+    customerFiles: lifecycle?.customerFiles === true,
     selectedDossierEnvKeys: lifecycle?.selectedDossierEnvKeys,
   };
-  // A fork carries its parent's record of a customer save in the same
-  // transaction as the new row, never one without the other.
-  return params.parentVersionId
+  // A fork carries its parent's record of a customer save, and the customer's
+  // import writes its own, in the same transaction as the new row, never one
+  // without the other.
+  return params.parentVersionId || params.customerFiles
     ? db.transaction((tx) => insertDraftVersionRow(tx as unknown as typeof db, params))
     : insertDraftVersionRow(db, params);
 }

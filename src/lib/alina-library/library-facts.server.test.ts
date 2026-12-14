@@ -213,6 +213,30 @@ describe("readLibraryItemSourceWithStatus", () => {
     expect(unreachable.definitive).toBe(false);
   });
 
+  // L4 PR E, granskningens F3: den som fryser källan ska se att bedömningen eller upplösningen inte lästes.
+  // N2 på #2256: bara ett kastat fel eller en timeout är oläst; bibliotekets eget nej är dess svar.
+  it("skiljer ett svar, bibliotekets eget nej och ett anrop som inte besvarades", async () => {
+    const checks = async () => (await readLibraryItemSourceWithStatus({ registry: "@shadcn", name: "accordion" }, signal)).checks;
+    expect(await checks()).toEqual({ compatibility: "answered", dependencies: "answered" });
+    libraryAnswers({
+      assess_compatibility: async () => {
+        throw new LibraryClientError("timeout", "slow");
+      },
+      resolve_dependencies: async () => {
+        throw new LibraryClientError("network", "down");
+      },
+    });
+    expect(await checks()).toEqual({ compatibility: "unread", dependencies: "unread" });
+    libraryAnswers({ assess_compatibility: async () => toolError("Okänd stil."), resolve_dependencies: async () => toolError("Internt fel.") });
+    expect(await checks()).toEqual({ compatibility: "refused", dependencies: "refused" });
+    libraryAnswers({
+      assess_compatibility: async () => ok({ items: [], failures: [{ item: "@shadcn/accordion", error: "Kan inte bedömas." }], complete: false }),
+    });
+    const refused = await readLibraryItemSourceWithStatus({ registry: "@shadcn", name: "accordion" }, signal);
+    expect(refused.checks).toEqual({ compatibility: "refused", dependencies: "answered" });
+    expect(refused.source.facts).toMatchObject({ compatibility: "unknown", compatibilityReasons: ["Kan inte bedömas."] });
+  });
+
   it("varnar när beroendena inte gick att lösa men visar ändå källan", async () => {
     libraryAnswers({
       resolve_dependencies: async () => {

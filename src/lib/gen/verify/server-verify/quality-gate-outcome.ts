@@ -3,7 +3,8 @@
  * response exists. The HTTP route and the postcheck chain are two projections
  * of it (`qualityGateHttpResponse` and `verificationOutcomeFromQualityGate`).
  */
-import type { QualityGateStopVerdict } from "@/lib/db/services/generation-billing";
+import type { QualityGateStopCause, QualityGateStopVerdict } from "@/lib/db/services/generation-billing";
+import { toolingInstallFailureKind } from "../gate-code-refusal";
 import type { VisualQAResult } from "../visual-qa";
 import type { QualityGateCheckResult } from "../preview-quality-gate";
 import type { Tier3ReadinessResult } from "../tier3-readiness";
@@ -65,14 +66,34 @@ export type QualityGateOutcomeKind = QualityGateOutcome["kind"];
  * for every outcome that leaves the row anything but `failed`. A failed
  * gate whose failing checks are all tooling or configuration failures
  * (`repairable: false`) is our fault, the same split the server-verify lane
- * makes (`partitionServerVerifyFailures`). A blocked promotion is the
- * finalize verifier's blocking findings on the code: a rejection.
+ * makes (`partitionServerVerifyFailures`). So is an install that failed on
+ * our own tooling (timeout, network, memory, a killed process, no output),
+ * which the host marks repairable (`toolingInstallFailureKind`, SM-224, the
+ * same reading as the repair route). A blocked promotion is the finalize
+ * verifier's blocking findings on the code: a rejection.
  */
 export function qualityGateStopVerdict(outcome: QualityGateOutcome): QualityGateStopVerdict | undefined {
   if (outcome.kind === "promotion_blocked") return "rejected";
   if (outcome.kind !== "failed") return undefined;
   const failing = outcome.evidence.checks.filter((check) => !check.passed);
-  return failing.length > 0 && failing.every((check) => check.repairable === false) ? "our_fault" : "rejected";
+  return failing.length > 0 &&
+    failing.every((check) => check.repairable === false || toolingInstallFailureKind(check) !== null)
+    ? "our_fault"
+    : "rejected";
+}
+
+/**
+ * F2 on #2254: an `our_fault` verdict that the customer's code can bring
+ * about, because one of its failing checks is an install on our tooling (a
+ * lifecycle script or an `.npmrc` can produce npm's text for every one of the
+ * five kinds). The stop then counts in the cap of ten
+ * (`QualityGateStopCause`); undefined for every other outcome.
+ */
+export function qualityGateStopCause(outcome: QualityGateOutcome): QualityGateStopCause | undefined {
+  if (qualityGateStopVerdict(outcome) !== "our_fault" || outcome.kind !== "failed") return undefined;
+  return outcome.evidence.checks.some((check) => !check.passed && toolingInstallFailureKind(check) !== null)
+    ? "install_tooling"
+    : undefined;
 }
 
 function stopped(reason: string, retryable: boolean, vmGatePassed = false): VersionVerificationOutcome {

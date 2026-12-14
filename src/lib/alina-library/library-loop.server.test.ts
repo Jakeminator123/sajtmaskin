@@ -8,6 +8,8 @@ vi.mock("@/lib/config", () => ({
   OPENCLAW: { gatewayUrl: "https://gateway.invalid", gatewayToken: "test-token" },
 }));
 vi.mock("./library-usage.server", () => ({
+  LIBRARY_USAGE_WORKLOAD: "alina_library_lab",
+  PREPARATION_USAGE_WORKLOAD: "alina_preparation",
   recordLibraryUsageRound: usageMock.record,
   libraryRoundTokens: (usage: Record<string, number> | null) => ({
     prompt: usage?.prompt_tokens ?? 0,
@@ -167,6 +169,30 @@ describe("runLibraryTurn", () => {
       round: 1,
       toolCalls: 5,
     });
+  });
+
+  it("förberedelsen: egen workload med projektet per runda och en påminnelse om förslag", async () => {
+    fetchMock.mockResolvedValueOnce(completion({ text: "Bokning passar er." }));
+    const { promise } = turn({
+      surface: { kind: "preparation", projectId: "project-1", preparationRevision: 3 },
+      userId: "user-1",
+    });
+    await promise;
+    expect(usageMock.record.mock.calls[0][0]).toMatchObject({
+      workload: "alina_preparation",
+      projectId: "project-1",
+      preparationRevision: 3,
+      userId: "user-1",
+    });
+    expect(bodies()[0].messages[1].content).toContain("[Förberedelse]");
+  });
+
+  it("labbet: labbets workload och ingen förberedelsepåminnelse", async () => {
+    fetchMock.mockResolvedValueOnce(completion({ text: "Hej." }));
+    await turn().promise;
+    expect(usageMock.record.mock.calls[0][0]).toMatchObject({ workload: "alina_library_lab" });
+    expect(usageMock.record.mock.calls[0][0]).not.toHaveProperty("projectId");
+    expect(bodies()[0].messages[1].content).not.toContain("[Förberedelse]");
   });
 
   it("skickar ingen systemprompt i en pågående konversation", async () => {

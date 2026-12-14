@@ -7,7 +7,10 @@ import { engineVersionErrorLogs } from "@/lib/db/schema";
  * that the customer saved a change to a version's files (`/files`
  * PUT/PATCH/DELETE, `updateVersionFiles` with `customerEdit`). Written in the
  * save's transaction when `files_json` changes, once per version, whatever the
- * version's verdict. A version created from a base that has it carries it
+ * version's verdict. A version whose code is the customer's own (a ZIP or
+ * GitHub import, the customer's quick edit, never the site-effects toggle)
+ * gets it in the transaction that inserts it
+ * (`insertDraftVersionRow`, G6). A version created from a base that has it carries it
  * ({@link carryCustomerFilesEdit}), through any number of steps. A system
  * autofix is verified only on a version without it, and for a forked version
  * only when its parent has none either (`system-autofix.ts`): the newest
