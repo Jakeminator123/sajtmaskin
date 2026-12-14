@@ -141,7 +141,7 @@ describe("admin generation billing route", () => {
     );
 
   it("reopens an account's quality-gate build block with the admin as actor, and reconciles nothing", async () => {
-    reopenAccountBuildBlocks.mockResolvedValue({ released: 3, unbilledOrdersReleased: 0 });
+    reopenAccountBuildBlocks.mockResolvedValue({ released: 3, versionRepairCapsReleased: 0, unbilledOrdersReleased: 0 });
     const response = await reopen({ action: "reopen_quality_gate_block", userId: " user_1 " });
     expect(response.status).toBe(200);
     expect(reopenAccountBuildBlocks).toHaveBeenCalledExactlyOnceWith({ userId: "user_1", actorId: "admin_1" });
@@ -151,11 +151,32 @@ describe("admin generation billing route", () => {
 
   // Both blocks reopen in one transaction (fynd 7 on #2237): `reopenAccountBuildBlocks`.
   it("F07 step 5: the same action reopens the cap on orders without a version, and says how many it released", async () => {
-    reopenAccountBuildBlocks.mockResolvedValue({ released: 0, unbilledOrdersReleased: 5 });
+    reopenAccountBuildBlocks.mockResolvedValue({ released: 0, versionRepairCapsReleased: 0, unbilledOrdersReleased: 5 });
     const response = await reopen({ action: "reopen_quality_gate_block", userId: "user_1" });
     expect(response.status).toBe(200);
     expect(reopenAccountBuildBlocks).toHaveBeenCalledExactlyOnceWith({ userId: "user_1", actorId: "admin_1" });
-    await expect(response.json()).resolves.toEqual({ success: true, reopened: { released: 0, unbilledOrdersReleased: 5 } });
+    await expect(response.json()).resolves.toEqual({
+      success: true,
+      reopened: { released: 0, versionRepairCapsReleased: 0, unbilledOrdersReleased: 5 },
+    });
+  });
+
+  // SM-206: a reopening that only lifted a version's repair cap says so, in
+  // the answer and in the log line.
+  it("SM-206: says how many version repair caps it lifted when the block released none", async () => {
+    reopenAccountBuildBlocks.mockResolvedValue({ released: 0, versionRepairCapsReleased: 2, unbilledOrdersReleased: 0 });
+    const info = vi.spyOn(console, "info").mockImplementation(() => undefined);
+    const response = await reopen({ action: "reopen_quality_gate_block", userId: "user_1" });
+    expect(response.status).toBe(200);
+    await expect(response.json()).resolves.toEqual({
+      success: true,
+      reopened: { released: 0, versionRepairCapsReleased: 2, unbilledOrdersReleased: 0 },
+    });
+    expect(info).toHaveBeenCalledWith(
+      "[API/admin/generation-billing] Quality-gate build block reopened",
+      expect.objectContaining({ released: 0, versionRepairCapsReleased: 2 }),
+    );
+    info.mockRestore();
   });
 
   it("answers 500 when the blocks cannot be reopened", async () => {
