@@ -498,7 +498,7 @@ samordnaren 2026-12-12. Det som stycket «Slutligt stoppad» kallar agentens val
 | --- | --- | --- | --- | --- |
 | Leverantörsfel utan version (kvot, ogiltig nyckel, kapacitet, 5xx), också när kunden tryckt Avbryt | Inga | Ingen (ingen version) | Nej: raden med `OUR_FAULT_LOG_PREFIX` dras av | Ingen version |
 | Infrastrukturfel utan version (vår databas eller vårt nätverk), också mitt i en fil eller när kunden tryckt Avbryt | Inga (F07; tidigare fast pris) | Ingen | Nej: raden dras av | Ingen version; en gratis reparationsbokning lämnas tillbaka |
-| Accepterad bygg- eller reparationsorder som slutar utan version av annat skäl (text utan kod, `stream_ended_without_version`, tomt svar, avklippt svar utan kod eller med en halv fil, `customer_form_scope_unresolved`, F3-spärrens tredje runda utan kod, verktygsanrop som slutar tomt, ett oklassat fel, en fråga som systemet ställer efter att modellen misslyckats: tyst F3-runda, F3-runda 2 som bara föreslår igen, trasigt integrationsanrop) | Inga (F07); usage står i `llm_usage` som vår kostnad | Ingen | Ja, som förut (ingen rad för vårt fel) | Ingen version |
+| Accepterad bygg- eller reparationsorder som slutar utan version av annat skäl (text utan kod, `stream_ended_without_version`, tomt svar, avklippt svar utan kod eller med en halv fil, `customer_form_scope_unresolved`, ett registerblock som inte kunde verifieras (`registry_block_unverified`), F3-spärrens tredje runda utan kod, verktygsanrop som slutar tomt, ett oklassat fel, en fråga som systemet ställer efter att modellen misslyckats: tyst F3-runda, F3-runda 2 som bara föreslår igen, trasigt integrationsanrop) | Inga (F07); usage står i `llm_usage` som vår kostnad | Ingen | Ja, som förut (ingen rad för vårt fel) | Ingen version |
 | Ofullständig leverantörsström utan version (`provider_stream_incomplete`) | Inga | Ingen | Nej: raden dras av | Ingen version |
 | Delversion efter vårt fel: återställd, eller sparad efter ofullständig ström | 0 (`stream_interrupted_unbilled`), också för sen usage | Ingen | Nej. Återställd: raden dras av. Sparad efter ofullständig ström: ingen egen rad; snabbkampanjens markör bär `quickBuilderInterruptedByOurFault`, så platsen räknas inte, varken behållen eller släppt av verifieringen | Två gratis, sedan vanliga (raderna nedan) |
 | Version som kvalitetsgrinden slutligt stoppar (D04, definitionen nedan): underkänd kod eller vårt eget fel i kontrollen | 0 (`quality_gate_rejected_unbilled` respektive `verification_failed_unbilled`), också för sen usage, utan tak och oavsett markörens ålder; det som drogs vid finalize medan kontrollen pågick går tillbaka, en gång | Ingen; en plats som togs vid finalize lämnas tillbaka | Kampanjens markörer följer sina egna regler (oförändrat) | Två gratis, sedan vanliga (samma räknare som raderna nedan) |
@@ -506,7 +506,9 @@ samordnaren 2026-12-12. Det som stycket «Slutligt stoppad» kallar agentens val
 | Beställning som en gång godkänts och sedan fälls (kundens egen ändring, en autofix på plats), som kunden själv ändrat medan den var öppen (`edited`), eller en delversion som strömmen sparade och fällde efter ett stopp som inte var vårt fel: Avbryt, en klient som lämnat, ett avklippt svar, ett okänt fel (`recovered`) | Som förut: debiterad, inget utslag | Behålls | Oförändrat | Versionens vanliga regel |
 | Stoppad version som senare godkänns (en gratis reparation accepteras automatiskt eller av kunden, en ny körning går igenom) | 0 för originalbygget och de gratis reparationerna, för alltid; bara en betald reparation (3+) debiteras, på sin egen usage | Den återlämnade platsen förblir återlämnad | Oförändrat | Versionens räknare som förut |
 | Tredje underkännandet (`rejected`) för samma konto inom ett rullande dygn | Varje stoppad version kostar ändå 0; nya byggstarter nekas sedan med 403 `quality_gate_build_block` före modellanrop, tills fönstret glidit eller en admin öppnat | Som förut | Oförändrat | De två gratis reparationerna per version går som vanligt; en betald reparation är en ny beställning och nekas med samma 403 före modellanrop, på alla vägar (samordnarens tolkning av B och C, F07 steg 2) |
-| Femte slutliga ordern utan version till kostnad 0 (raden om order utan version ovan, där modellen svarade; aldrig efter ett kastat eller oklassat fel eller en fråga som systemet ställt, se «Tak för order utan version») för samma konto inom ett rullande dygn | Varje sådan order kostar ändå 0; nya byggstarter och uttryckligen betalda nya reparationer nekas sedan med 403 `unbilled_order_build_block` före modellanrop, tills fönstret glidit eller en admin öppnat (samordnarens gränsvärde, F07 steg 5) | Som förut | Oförändrat | Som spärren på tre underkända; de två taken summeras aldrig |
+| Femte slutliga ordern utan version till kostnad 0 (raden om order utan version ovan, där modellen svarade; aldrig efter ett kastat eller oklassat fel, en fråga som systemet ställt eller en systemstartad autofix, se «Tak för order utan version») för samma konto inom ett rullande dygn | Varje sådan order kostar ändå 0; nya byggstarter och uttryckligen betalda nya reparationer nekas sedan med 403 `unbilled_order_build_block` före modellanrop, tills fönstret glidit eller en admin öppnat (samordnarens gränsvärde, F07 steg 5) | Som förut | Oförändrat | Som spärren på tre underkända; de två taken summeras aldrig |
+| Tionde slutliga ordern utan version till kostnad 0 som kunden själv kan upprepa (`change_not_applied`, en begäran som leverantören nekar som för lång eller för stor) för samma konto inom ett rullande dygn | Varje sådan order kostar ändå 0; nya byggstarter och uttryckligen betalda nya reparationer nekas sedan med 403 `repeated_order_build_block` före modellanrop, tills fönstret glidit eller en admin öppnat (samordnarens beslut 2026-12-14, `SM-214`) | Som förut | Oförändrat | Som taket på fem; taket summeras aldrig med de fem, och håller båda svarar de fem |
+| Order utan version till kostnad 0 efter ett annat kastat fel eller ett pipelinefel som inte är modellens utfall, och i en systemstartad autofix som servern verifierat även varje slut som annars räknas mot de fem eller tio | Inga; ordern skrivs i journalen (`f07-unbilled-journal`) men räknas i inget tak och spärrar aldrig kunden (samordnarens beslut 2026-12-14) | Ingen | Ja, som förut | Ingen version |
 | Autofix på plats som vårt fel bröt (leverantör, vår databas eller vårt nätverk) på en version som redan har en vanlig markör (`SM-180`) | Begärans egen usage 0: den stoppas som `our_fault` på sin nyckel; resten av versionen som förut | Som förut | Oförändrat | Versionens vanliga regel |
 | Samma delversion när kunden trycker Avbryt eller lämnar ett bygge som inte körs klart | Versionens usage som förut | Som en vanlig version | Ja, om inget fel från oss kom före avbrottet | Versionens vanliga regel |
 | Avklippt svar (längdtak, `output_truncated`) | Versionens usage utan det avklippta anropet, som förut; anropet är vår kostnad (`SM-170`); utan version inga (F07) | Som en vanlig version | Ja | Versionens vanliga regel |
@@ -597,7 +599,8 @@ utan kod och när verktygsanrop slutar tomt räknas ordern som slutligt utan
 version och kostar 0. Känd risk: sparade finalize versionen innan den kastade, står den
 utan markör och debiteras aldrig (`SM-210`). Fem slutliga order utan version
 till kostnad 0 per konto och dygn stoppar nya byggstarter (F07 steg 5, stycket
-«Tak för order utan version» nedan).
+«Tak för order utan version» nedan), och tio som kunden själv kan upprepa gör
+det också (`SM-214`, stycket «Tak på tio för slut som kunden kan upprepa»).
 
 **Slutligt stoppad (D04).** En version är slutligt stoppad när verifieringens
 ägare avslutade sin körning med ett slutligt stopp och ett uttryckligt utslag,
@@ -891,13 +894,15 @@ reparationsrutten och deployreparationen, som frågar efter kreditgrinden och
 lämnar tillbaka sin betalda bokning (`paidRepairBuildBlockRefusal` i
 [quality-gate-build-block.ts](../../src/lib/credits/quality-gate-build-block.ts)).
 Spärren nekar aldrig planläget, återbetalningen, en av de två gratis
-reparationerna per version och felkedja (kundens rätt), en reparation av en
+reparationerna per version och felkedja (kundens rätt), en systemstartad
+autofix som servern verifierat (stycket «Systemstartad autofix» nedan) av en
 version vars egen beställning fortfarande är öppen (`isQualityGateOrderOpen`,
 läst efter noteringen i `bookWaivedVersionRepair`), en efterbyggesreparation
 vars identitet och bevis servern prövat, eller reparationsruttens och
 deployreparationens vanliga reparation, som också prövar en fälld kod. En autofix där bara klientens
-metadata säger reparation, på en version vars beställning är stängd, är en
-byggstart och nekas (fynd F3 på #2210). Reparationstakets tillägg (`notice`)
+metadata säger reparation är en byggstart och nekas, både när versionens
+beställning är stängd (fynd F3 på #2210) och när den är öppen (`SM-201`): ett
+eget klientprogram ska inte ta sig förbi spärren. Reparationstakets tillägg (`notice`)
 läggs inte på spärrens svar. `our_fault` räknas inte, och testkonton och
 kampanjförmåner spärras inte.
 
@@ -948,46 +953,116 @@ Strömmen (`chargeRunWithoutVersion`) säger till sin anropare
 (`onUnbilledWithoutVersion`) när en order slutat slutligt utan version till
 kostnad 0 och modellen svarade utan att någon version blev till: text utan
 kod, tom utdata (också en tyst modell, som pipelinen märker `silentModel`),
-`customer_form_scope_unresolved`, F3-spärrens tredje runda (uttömd
+`customer_form_scope_unresolved`, ett registerblock som inte kunde verifieras
+(`registry_block_unverified`: finalize underkänner modellens leverans med ett
+typat fel, `RegistryBlockUnverifiedError`, som formulärets räckvidd),
+F3-spärrens tredje runda (uttömd
 verktygsloop), ett annat verktygsanrop följt av tomt slut, ett avklippt svar
 utan kod (`output_truncated`) och en halv fil. Den säger aldrig till vid vårt
 infrastrukturfel, leverantörsfel, kundens stopp, en fråga till kunden eller en
 runda som systemet lämnat öppen för kunden (tyst F3-runda, F3-runda 2 som bara
 föreslår igen, trasigt integrationsanrop). En sådan runda är inte slutlig, så
 taket räknar order och inte rundor (samordnarens beslut på fynd 1 i #2236).
-Den säger inte heller till när slutet följer på ett kastat fel eller ett
-pipelinefel som inte är modellens eget utfall (ett oklassat fel, en begäran
-som leverantören nekade som för lång eller stor, ett avbrott från leverantören,
-finalize som kastar): ordern kostar fortfarande 0, men räknas inte
-(samordnarens beslut på fynd 2 i #2237, inte ägarens ord: ramen «vårt driftfel
-får inte förbruka kundens rättigheter» väger tyngst, och ett kastat fel är
-oftare vårt än kundens). Textdialogen och planläget kommer aldrig dit.
-Anroparen (`createUnbilledOrderRecorder` i
+När slutet följer på ett kastat fel eller ett pipelinefel som inte är
+modellens eget utfall (ett oklassat fel, en begäran som leverantören nekade som
+för lång eller stor, ett avbrott från leverantören, finalize som kastar)
+kostar ordern fortfarande 0, men räknas inte mot de fem (samordnarens beslut på
+fynd 2 i #2237, inte ägarens ord: ramen «vårt driftfel får inte förbruka
+kundens rättigheter» väger tyngst, och ett kastat fel är oftare vårt än
+kundens). Strömmen säger då till med `kind: "repeated"` när leverantören nekade
+begäran som för lång eller för stor (`isRequestTooLarge`), annars med
+`kind: "journal"` (stycket nedan). Textdialogen och planläget kommer aldrig
+dit. Anroparen (`createUnbilledOrderRecorder` i
 [credits-handler.ts](../../src/lib/api/engine/chats/credits-handler.ts))
-räknar bara starter som spärren får neka (`counts`: meddelandeströmmens
-`!buildBlockExempt`; i create-chat alltid, eftersom planläget redan svarat)
-och aldrig testkonton eller kampanjförmåner. Den skriver en rad per körning
-(`claimKey`) i `prompt_handoffs` ([datalagret](../contracts/data-layer.md)).
-En följdändring som vakterna backade helt (`change_not_applied`) kostade 0
-redan före F07 (ägarbeslut 2026-12-10) och räknas inte (samordnarens beslut på
-fynd 3 i #2237, inte ägarens ord): backningen är vårt systems underkännande av
+räknar bara starter som spärren får neka och som kunden startat (`counts`:
+meddelandeströmmens `!buildBlockExempt` och ingen verifierad systemstartad
+autofix; i create-chat alltid, eftersom planläget redan svarat), aldrig
+testkonton eller kampanjförmåner. Den skriver en rad per körning (`claimKey`) i
+`prompt_handoffs` ([datalagret](../contracts/data-layer.md)). En följdändring
+som vakterna backade helt (`change_not_applied`) kostade 0 redan före F07
+(ägarbeslut 2026-12-10) och räknas inte mot de fem (samordnarens beslut på fynd
+3 i #2237, inte ägarens ord): backningen är vårt systems underkännande av
 modellens ändring, inte kundens fel, och fem sådana på ett dygn ska inte låsa en
-kund. Kostnadsrisken som står kvar på den vägen är `SM-214`.
+kund. Den räknas mot taket på tio, utom efter vårt fel eller kundens stopp.
 
-Taket är fail-open (samordnaren godkände det). Kan raden inte skrivas loggas
+**Tak på tio för slut som kunden kan upprepa (`SM-214`).** Samordnarens beslut
+2026-12-14 på granskningen av #2244, inte ägarens ord: efter tio order per
+konto under ett rullande dygn som slutat utan version till kostnad 0 och som
+kunden själv kan upprepa (`change_not_applied` och en begäran som leverantören
+nekar som för lång eller för stor; `REPEATED_ORDER_BUILD_BLOCK_ORDERS`)
+stoppas nya byggstarter och uttryckligen betalda nya reparationer på samma
+vägar och med samma 403, men med `code: "repeated_order_build_block"` och
+texten «Tio av dina beställningar har slutat utan en ny version det senaste
+dygnet, för att ändringen inte gick att genomföra eller underlaget blev för
+långt. De kostade inga credits. Nya byggen och betalda reparationer är pausade
+till {tid}; kontakta oss om du behöver bygga tidigare.» Ordern kostar
+fortfarande 0. Raderna har källan `f07-repeated-order` och samma id per körning
+som de fem, så en körning skrivs högst en gång. Båda taken läses i samma fråga
+och summeras aldrig; håller båda svarar de fem. Samma adminöppning lyfter båda
+(`reopened.unbilledOrdersReleased` räknar raderna i båda).
+
+**Journalen.** Ett slut efter ett annat kastat fel eller ett pipelinefel som
+inte är modellens utfall spärrar aldrig kunden, eftersom felet oftare är vårt
+och kan bestå tills vi rättat det. Raden skrivs ändå, med källan
+`f07-unbilled-journal` och samma id per körning, så att antalet går att läsa
+och larma på; inget tak läser den och adminöppningen rör den inte. En
+systemstartad autofix som servern verifierat skriver här även de slut som
+annars räknas mot de fem eller tio (stycket nedan). Leverantörsfel, vårt infrastrukturfel, kundens stopp och en
+fråga till kunden skriver ingen rad alls (samordnarens beslut 2026-12-14).
+
+**Systemstartad autofix (`SM-201`, `SM-215`).** Byggarens automatiska
+CSS-autofix efter ett färdigt bygge ber om ett kvitto med `meta.systemAutofix`;
+märket ger ingenting i sig. Servern verifierar själv under chattens lås
+([system-autofix.ts](../../src/lib/api/engine/chats/system-autofix.ts)):
+basen är chattens nyaste version vid den revision servern läste; revisionen kom
+från vår egen generering eller reparation (versionens `edit_kind` är tom, alltså
+ingen snabbändring `quick_edit`, återställning, import eller kampanjutkast, och
+kunden har inte sparat egna ändringar genom `/files` i versionen eller i den
+version den gafflades från); serverns egen CSS-kontroll (`validateFiles`)
+hittar fel; och ingen tidigare tur bär ett kvitto för samma version och
+revision. Kundens sparning genom `/files` lämnar en serverägd rad med id
+`customer-files-edit:<version>` i `engine_version_error_logs`, i sparningens
+transaktion och bara när koden ändras
+([customer-files-edit.ts](../../src/lib/db/services/customer-files-edit.ts));
+repair-passens städning rör den inte. Då skriver servern reparationsprompten
+ur sina egna fynd (`buildAutoFixPrompt`), med bara regel, fil och rad, aldrig
+text ur filerna, släpper klientens text och systemprompt, och skriver kvittot
+(`sajtmaskin-system-autofix`) på kundturen. En tur formad som den automatiska
+autofixen som servern inte kan verifiera (en historik eller en rad om kundens
+sparning som inte kan läsas, en nyare version eller revision, en revision som
+inte är vår, ett andra försök, inget CSS-fel) körs inte: servern svarar 409
+`system_autofix_unverified` före allt arbete och debiterar inget, och byggaren
+avslutar turen tyst. En tur som inte är formad som den automatiska autofixen
+(en annan källa, planläge, projektbyte, `buildOrder`, `promptSource`, fält för
+efterbyggesreparation eller hero, bilagor, eller en betald reparation som
+kunden godkänt) är kundens och märket ignoreras. En verifierad autofix av en
+öppen order är undantagen från spärren; en av en stängd order nekas av spärren
+som förut. Ingen av dem räknas i något tak (samordnarens beslut 2026-12-14,
+skärpt i andra rättningsrundan på #2244): servern kör dem bara på sin egen
+revision, en gång per version och revision. Ett slut utan version skrivs i
+journalen (`journalOnly` till `createUnbilledOrderRecorder`, vilken sort
+strömmen än anger), så att antalet går att läsa. Varje annan autofix (Fixa-knappen, Alinas `request_repair`, ett
+eget klientprogram som sätter `promptSourceKind: "autofix"`) är kundens start
+och följer reglerna ovan: en av de två gratis reparationerna är fortfarande
+undantagen och räknas aldrig, men en öppen order ger inget undantag, och
+spärren får neka den och den räknas mot de fem.
+
+Taken är fail-open (samordnaren godkände det). Kan raden inte skrivas loggas
 felet, strömmen slutar som förut och taket missar den ordern. Kan taket inte
-läsas släpps bygget in, som vid spärren ovan. Taket läses utan lås, och en
+läsas släpps bygget in, som vid spärren ovan. Taken läses utan lås, och en
 order som pågår har ingen rad förrän den slutat. Adminöppningen
-(`reopenAccountBuildBlocks`) öppnar kvalitetsspärren och taket i en
+(`reopenAccountBuildBlocks`) öppnar kvalitetsspärren och båda taken i en
 transaktion: faller den öppnas ingen, och ett nytt försök börjar rent.
 
 Kända gränser: raden gäller körningen, inte ordern. En order vars kvitto inte
 bekräftas (varken misslyckat eller klart) kan startas om under samma order-id
 och ge en andra rad; varje rad är ett riktigt modellanrop till kostnad 0
-(fynd 6 i #2237). Klientens automatiska autofix av en version vars order är
-stängd räknas som en byggstart, eftersom servern inte kan skilja den från en
-kundstartad körning utan klientens egen uppgift (`SM-215`, samordnarens beslut
-på fynd 4 i #2237).
+(fynd 6 i #2237). Upprepad modellkostnad efter vårt eget kastade fel har inget
+tak; skyddet är journalraden och anropsgränserna, och det godtas för piloten på
+preview (samordnarens beslut 2026-12-14). Kvittot för en systemstartad autofix
+bygger bara på CSS-fel, den enda automatiska autofix klienten startar. En kund
+som själv ändrar filerna får ingen verifierad autofix på den versionen; en ny
+betald generering ger en ny version, och den får en.
 
 **Utanför stoppet.** Bara ett vanligt kontos markör med en öppen beställning
 får ett utslag. Kampanjens markörer (snabbstarten och den klassiska

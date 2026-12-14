@@ -260,6 +260,13 @@ const RETIRED_ID_LEDGER = Object.freeze([
   // grundversion, och "sida anvandbar" kraver passed.
   "SM-187",
   "SM-188",
+  // 2026-12-14: serverns kvitto for systemstartad autofix (en egen klient tar
+  // sig inte forbi sparren, en verifierad autofix raknas i inget tak) och ett
+  // tak pa tio for slut utan version som kunden kan upprepa; resten ar ett
+  // godtaget beslut (beslutsregistret 2026-12-14).
+  "SM-201",
+  "SM-214",
+  "SM-215",
   // 2026-12-14: ett utslag utan begarans nyckel faller versionens oppna
   // reparation, och deployreparationen gar genom reparationsruttens
   // kostnadskontroll.

@@ -77,13 +77,21 @@ export const STREAM_INCOMPLETE_CODE = "provider_stream_incomplete";
 export const STREAM_INCOMPLETE_SV =
   "Bygget avbröts innan någon kod hann skrivas, och ingen version sparades. Starta bygget igen med samma beskrivning.";
 
+/** The provider refused the request as too long (`context_length_exceeded`). */
+const CONTEXT_TOO_LONG_SV =
+  "Underlaget blev för långt för att bygga på en gång. Försök med en kortare beskrivning eller en mindre ändring i taget.";
+
+/** The provider refused the request as too large (HTTP 413). */
+const REQUEST_TOO_LARGE_SV =
+  "Det du skickade är för stort. Försök med kortare text eller färre och mindre filer.";
+
 const CODE_TO_USER_MESSAGE: Record<string, Mapping> = {
   insufficient_quota: { sv: OUR_FAULT_PERMANENT_SV, permanent: true, providerFault: true },
   // OpenAI's Responses API reports an empty prepaid balance with this code and
   // `type: insufficient_quota`; only `code` is read here, so it needs its own row.
   credit_balance_exhausted: { sv: OUR_FAULT_PERMANENT_SV, permanent: true, providerFault: true },
   rate_limit_exceeded: { sv: OUR_FAULT_TRANSIENT_SV, permanent: false, providerFault: true },
-  context_length_exceeded: { sv: "Underlaget blev för långt för att bygga på en gång. Försök med en kortare beskrivning eller en mindre ändring i taget.", permanent: true },
+  context_length_exceeded: { sv: CONTEXT_TOO_LONG_SV, permanent: true },
   invalid_api_key: { sv: OUR_FAULT_PERMANENT_SV, permanent: true, providerFault: true },
   permission_denied: { sv: OUR_FAULT_PERMANENT_SV, permanent: true, providerFault: true },
   model_not_found: { sv: OUR_FAULT_PERMANENT_SV, permanent: true, providerFault: true },
@@ -98,7 +106,7 @@ const STATUS_TO_USER_MESSAGE: Record<number, Mapping> = {
   401: { sv: OUR_FAULT_PERMANENT_SV, permanent: true, providerFault: true },
   402: { sv: OUR_FAULT_PERMANENT_SV, permanent: true, providerFault: true },
   403: { sv: OUR_FAULT_PERMANENT_SV, permanent: true, providerFault: true },
-  413: { sv: "Det du skickade är för stort. Försök med kortare text eller färre och mindre filer.", permanent: true },
+  413: { sv: REQUEST_TOO_LARGE_SV, permanent: true },
   429: { sv: OUR_FAULT_TRANSIENT_SV, permanent: false, providerFault: true },
   500: { sv: OUR_FAULT_TRANSIENT_SV, permanent: false, providerFault: true },
   502: { sv: OUR_FAULT_TRANSIENT_SV, permanent: false, providerFault: true },
@@ -221,6 +229,18 @@ function extractMessage(err: unknown, fallback: string): string {
     if (typeof e.message === "string" && e.message.trim()) return e.message.trim();
   }
   return fallback;
+}
+
+/**
+ * `SM-214`: the provider refused the request as too long or too large. The
+ * customer can repeat such a request, so an order that ends this way counts
+ * toward the cap of ten (`unbilled-order-block.ts`), unlike any other error
+ * beside the model's answer. Read from a classification, by its code or its
+ * text (the 413 row has no code, and each text belongs to one row).
+ */
+export function isRequestTooLarge(classified: Pick<ProviderErrorClassification, "code" | "userMessage">): boolean {
+  return classified.code === "context_length_exceeded" ||
+    classified.userMessage === CONTEXT_TOO_LONG_SV || classified.userMessage === REQUEST_TOO_LARGE_SV;
 }
 
 /**

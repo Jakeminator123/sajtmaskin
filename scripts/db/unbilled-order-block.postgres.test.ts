@@ -169,6 +169,27 @@ describe.skipIf(!target.url)("the cap on unbilled orders against real Postgres (
     expect(await block.getUnbilledOrderBuildBlock(userId)).toMatchObject({ blocked: true, orders: 5 });
   });
 
+  // SM-214 (the coordinator's decision 2026-12-14): endings the customer can
+  // repeat have a cap of ten, read in the same query and reopened in the same
+  // statement; journal rows (after our own error) are never read by a cap.
+  it("keeps the cap of ten apart from the five, never counts the journal, and reopens both caps together", async () => {
+    const userId = newUser("repeated");
+    const write = (runKey: string, kind: "repeated" | "journal") => block.recordUnbilledOrder({
+      userId, projectId: null, chatId: `chat_${runKey}`, runKey, reason: "change_not_applied", kind,
+    });
+    await Promise.all(Array.from({ length: 4 }, (_, index) => record(userId, `counted_${index}`)));
+    await Promise.all(Array.from({ length: 9 }, (_, index) => write(`ten_${index}`, "repeated")));
+    await Promise.all(Array.from({ length: 12 }, (_, index) => write(`journal_${index}`, "journal")));
+    expect(await block.getUnbilledOrderBuildBlock(userId)).toEqual({ blocked: false });
+
+    expect(await write("ten_9", "repeated")).toBe(true);
+    expect(await block.getUnbilledOrderBuildBlock(userId))
+      .toMatchObject({ blocked: true, kind: "repeated_orders", orders: 10 });
+
+    expect(await block.reopenUnbilledOrderBuildBlock({ userId, actorId: "admin_1" })).toEqual({ released: 14 });
+    expect(await block.getUnbilledOrderBuildBlock(userId)).toEqual({ blocked: false });
+  });
+
   it("reopens through the admin's one action, in one transaction with the quality-gate block (fynd 7 on #2237)", async () => {
     const billing = await import("../../src/lib/db/services/generation-billing");
     const userId = newUser("admin_action");
