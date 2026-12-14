@@ -414,7 +414,7 @@ const SURFACES: SurfaceEntry[] = [
   },
   {
     surface: "Förberedelsen före första bygget (byggaren, «Förbered med Alina»)",
-    who: "Inloggad ägare av projektet, inom `ALINA_AVATAR_AUDIENCE` (admin alltid, alla konton med `accounts`)",
+    who: "Inloggad ägare av projektet, inom `ALINA_PREPARATION_AUDIENCE` (admin alltid, alla konton med `accounts`; skild från avatarens publik)",
     what: "Samma uppslag som registerlabbet, med en smalare verktygsuppsättning och utan byggdirektiv. Hennes kort blir förslag under kraven och skissändringar blir förslag som kunden själv tillämpar. Kontexten byggs på servern ur kundens eget underlag. Bara krav och val följer med till bygget, inte samtalet.",
     sources: [
       "src/app/api/projects/[id]/preparation/alina/route.ts",
@@ -593,9 +593,14 @@ const ENV = {
     decisions: [],
   },
   ALINA_AVATAR_AUDIENCE: {
-    controls: "Vem som får röst och bild (se «Röst och bild»).",
+    controls: "Vem som får röst och bild (se «Röst och bild»). Öppnar inte förberedelsens Alina.",
     unset: "Bara admin.",
     decisions: [DECISION.rost, DECISION.rostMejl, DECISION.publiken],
+  },
+  ALINA_PREPARATION_AUDIENCE: {
+    controls: "Vem som får fråga Alina i förberedelsen före första bygget: kolumnen och rutten. Öppnar inte röst och bild.",
+    unset: "Bara admin. Ett okänt värde håller stängt.",
+    decisions: [],
   },
   ALINA_USER_DAILY_USD: {
     controls: "Rösttak per konto och dygn.",

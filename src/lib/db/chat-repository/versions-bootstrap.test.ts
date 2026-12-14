@@ -368,6 +368,21 @@ describe("atomic trusted new finalize bootstrap", () => {
   });
   // F5 on #2263: the autofix repair has no sketch input; the writer checks the
   // replaced message's sketch receipt again against the repaired files.
+  // N4 on #2263: the receipt names the saved version and the files it checked.
+  it("binds a new version's sketch receipt to the saved version and files", async () => {
+    const { readSketchBuildReceipt, sketchReceiptPart } = await import("@/lib/gen/verify/sketch-receipt");
+    const { sketchReceiptBasis } = await import("@/lib/gen/verify/sketch-receipt-basis.server");
+    const receipt = {
+      v: 1 as const, preparation: { id: "prep_1", revision: 2, digest: "d1" }, checked: true,
+      parts: [], effects: [], functions: [], pinned: [], sourcesDigest: null,
+    };
+    const filesJson = JSON.stringify([{ path: "app/page.tsx", content: "export default function P(){return null}" }]);
+    const built = await addAssistantMessageAndCreateDraftVersion("chat", "built", filesJson, { uiParts: [{ type: "plan" }, sketchReceiptPart(receipt)] });
+    expect(readSketchBuildReceipt(built.message.ui_parts)?.basis).toEqual(sketchReceiptBasis(built.version.id, filesJson));
+    expect(built.message.ui_parts?.[0]).toEqual({ type: "plan" });
+    const plain = await addAssistantMessageAndCreateDraftVersion("chat", "no sketch", filesJson, { uiParts: [{ type: "plan" }] });
+    expect(plain.message.ui_parts).toEqual([{ type: "plan" }]);
+  });
   it("gives the repaired version a fresh sketch receipt from the replaced message", async () => {
     const { readSketchBuildReceipt, sketchReceiptPart } = await import("@/lib/gen/verify/sketch-receipt");
     const receipt = {
@@ -383,10 +398,13 @@ describe("atomic trusted new finalize bootstrap", () => {
       { path: "components/gallery-lightbox.tsx", content: 'export function GalleryLightbox(){return <div data-sajtmaskin-part="p14" />}' },
     ]);
     const repaired = await addAssistantMessageAndUpdateExistingVersion("chat", version.id, "repair", repairedFiles);
+    const { sketchReceiptBasis } = await import("@/lib/gen/verify/sketch-receipt-basis.server");
     expect(readSketchBuildReceipt(repaired.message.ui_parts)).toMatchObject({
       preparation: receipt.preparation, checked: true,
       parts: [expect.objectContaining({ id: "p14", use: "on_page" })],
       functions: [expect.objectContaining({ id: "gallery-lightbox", use: "used" })],
+      // N4: bound to the repaired files, not the built ones.
+      basis: sketchReceiptBasis(version.id, repairedFiles),
     });
     const plain = await addAssistantMessageAndCreateDraftVersion("chat", "no sketch", "[]");
     const plainRepair = await addAssistantMessageAndUpdateExistingVersion("chat", plain.version.id, "repair", repairedFiles);
