@@ -5,13 +5,16 @@ import {
   MAX_PAGE_COUNT_CHOICE,
   SITE_TYPE_SCAFFOLD_IDS,
   autoPageCountHelpText,
+  bindInitBuildChoicesToProject,
   buildInitBuildChoicesInstructions,
   buildInitBuildChoicesMeta,
   describeInitHero,
   editInitBuildChoices,
   getCurrentInitBuildChoices,
+  hydrateGuidedInitBuildChoices,
   isSiteTypeAllowedForTarget,
   resetInitBuildChoices,
+  resetInitBuildChoicesProjectForTests,
   setCurrentInitBuildChoices,
   subscribeInitBuildChoices,
   restoreSubmittedInitBuildChoices,
@@ -315,6 +318,41 @@ describe("init build choices store (delad källa panel ↔ useCreateChat)", () =
       resetInitBuildChoices();
       expect(getCurrentInitBuildChoices()).toEqual(DEFAULT_INIT_BUILD_CHOICES);
     } finally {
+      resetInitBuildChoices();
+    }
+  });
+});
+
+// Review of #2255, F-C: the guided order's choices belong to its project, so the
+// next ordinary project starts from the defaults instead of inheriting them.
+describe("guided choices are bound to the order's project", () => {
+  it("resets them when the page moves to another project, and keeps them on the order's own", () => {
+    resetInitBuildChoicesProjectForTests();
+    resetInitBuildChoices();
+    try {
+      const guided = withChoices({ siteType: "landing", style: "warm" });
+      expect(hydrateGuidedInitBuildChoices(guided, "proj_guided")).toBe(true);
+      bindInitBuildChoicesToProject("proj_guided");
+      expect(getCurrentInitBuildChoices()).toEqual(guided);
+
+      bindInitBuildChoicesToProject("proj_next");
+      expect(getCurrentInitBuildChoices()).toEqual(DEFAULT_INIT_BUILD_CHOICES);
+    } finally {
+      resetInitBuildChoicesProjectForTests();
+      resetInitBuildChoices();
+    }
+  });
+
+  it("without the order's project the first ordinary project only takes ownership (the old behaviour)", () => {
+    resetInitBuildChoicesProjectForTests();
+    resetInitBuildChoices();
+    try {
+      const guided = withChoices({ siteType: "landing" });
+      hydrateGuidedInitBuildChoices(guided);
+      bindInitBuildChoicesToProject("proj_next");
+      expect(getCurrentInitBuildChoices()).toEqual(guided);
+    } finally {
+      resetInitBuildChoicesProjectForTests();
       resetInitBuildChoices();
     }
   });

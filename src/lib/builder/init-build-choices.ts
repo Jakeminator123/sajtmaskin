@@ -515,8 +515,14 @@ export function bindInitBuildChoicesToProject(projectId: string | null): void {
  * customer's own draft already restored theirs after a reload or login
  * (SM-144): those started from the guided ones and add what the customer
  * changed. Returns whether the guided choices were applied.
+ *
+ * `projectId`, the order's project, then owns the choices (#2255 F-C): the
+ * guided entry binds no project itself, so without it the next ordinary
+ * project's first bind would only take ownership and keep the guided choices.
+ * Also when the customer's restored draft wins: those choices are this order's too.
  */
-export function hydrateGuidedInitBuildChoices(choices: InitBuildChoices): boolean {
+export function hydrateGuidedInitBuildChoices(choices: InitBuildChoices, projectId?: string | null): boolean {
+  if (projectId) initBuildChoicesProjectId = projectId;
   if (draftRestoredInitBuildChoices) return false;
   setCurrentInitBuildChoices(choices, { source: "hydration" });
   return true;

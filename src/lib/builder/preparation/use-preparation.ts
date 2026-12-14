@@ -59,6 +59,14 @@ export const PREPARATION_SAVE_DEBOUNCE_MS = 800;
  */
 export const PREPARATION_KEEPALIVE_MAX_BYTES = 60_000;
 
+/**
+ * How long «Bekräfta och bygg» waits for the confirmation (#2255 N2). The
+ * server reads the sketch's sources for at most 25 s before it refuses, so
+ * this leaves room for that and the database. A confirmation that answers
+ * after it is harmless: the same revision confirmed again writes nothing.
+ */
+export const PREPARATION_CONFIRM_TIMEOUT_MS = 40_000;
+
 /** JSON with sorted keys and no `undefined`: two equal bases give equal text. */
 function canonicalText(value: unknown): string {
   const canonical = (input: unknown): unknown => {
@@ -800,11 +808,15 @@ export function usePreparation({
     if (!projectId || current.dirty || current.status === "stale" || revision === null || !digest) {
       return { ok: false, reason: "unsaved", message: "Underlaget är inte sparat ännu." };
     }
+    // Our own timer (not `AbortSignal.timeout`), so the panel is never locked longer than this.
+    const timeout = new AbortController();
+    const timer = setTimeout(() => timeout.abort(), PREPARATION_CONFIRM_TIMEOUT_MS);
     try {
       const response = await fetch(preparationUrl(projectId, true), {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({ revision, digest, ...(acknowledgedCapacity && { acknowledgedCapacity }) }),
+        signal: timeout.signal,
       });
       const json = await readJson(response);
       const message = messageOf(json, "Underlaget kunde inte bekräftas.");
@@ -831,7 +843,15 @@ export function usePreparation({
       }
       return { ok: false, reason: "error", message };
     } catch {
-      return { ok: false, reason: "error", message: "Underlaget kunde inte bekräftas. Kontrollera anslutningen." };
+      return {
+        ok: false,
+        reason: "error",
+        message: timeout.signal.aborted
+          ? "Bekräftelsen svarade inte i tid, så inget bygge har startat. Försök igen."
+          : "Underlaget kunde inte bekräftas. Kontrollera anslutningen.",
+      };
+    } finally {
+      clearTimeout(timer);
     }
   }, [load, projectId, publish]);
 

@@ -9,6 +9,8 @@ export type CreateChatOptions = {
   planMode?: boolean;
   /** L5b PR M: start from this confirmed revision of the build basis (no client brief). */
   preparation?: { revision: number };
+  /** A prepared start only: called once when the server took the order (the composer lets go of its text). */
+  onTurnAccepted?: () => void;
 };
 
 const _inverted = Object.entries(QUALITY_TO_MODEL).reduce(
