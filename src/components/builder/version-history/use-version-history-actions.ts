@@ -283,12 +283,22 @@ export function useVersionHistoryActions({
         return;
       }
       if (!res.ok) {
-        throw new Error(data?.error || `Restore failed (HTTP ${res.status})`);
+        throw new Error(data?.error || `Kunde inte återställa versionen (HTTP ${res.status}).`);
       }
       if (data?.versionId) {
         onVersionSelect(String(data.versionId));
       }
-      toast.success(rollbackMode ? "Rollback skapade en ny draftversion" : "Version restored som ny draftversion");
+      if (rollbackMode) {
+        toast.success("Rollback skapade en ny draftversion");
+      } else if (version.verificationState === "failed") {
+        // Kopian ärver källans utslag (F-01), och byggaren väljer inte en
+        // underkänd version av sig själv: säg det i stället för «klart».
+        toast.info(
+          "Versionen återställdes som ny draftversion. Den är underkänd i kvalitetskontrollen, precis som originalet, och behöver repareras innan den kan visas och publiceras.",
+        );
+      } else {
+        toast.success("Versionen återställdes som ny draftversion");
+      }
       await Promise.resolve(mutate());
       // Fas 4: tvinga en re-push av preview-sessionen mot den nya (återställda)
       // versionen EFTER att versionslistan refetchats (så raden finns när
@@ -300,7 +310,9 @@ export function useVersionHistoryActions({
       setConfirmRestoreVersion(null);
     } catch (error) {
       console.error("Restore error:", error);
-      toast.error(error instanceof Error ? error.message : "Failed to restore version");
+      toast.error(
+        error instanceof Error ? error.message : "Kunde inte återställa versionen. Försök igen.",
+      );
     } finally {
       setRestoringVersionId(null);
     }

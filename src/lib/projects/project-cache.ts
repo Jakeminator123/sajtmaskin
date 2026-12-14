@@ -7,9 +7,15 @@
  * raderats slutar svaras direkt. Projektets rad läses därför alltid färsk; bara
  * datan (kod, filer, meddelanden) cachas.
  *
- * Varje skrivare anropar `invalidateProjectCaches` efter sin commit:
- * `saveProjectData` och de andra skrivarna i `services/projects.ts`, så att
- * också inställningar, miljövariabler, chattstart och export syns direkt.
+ * Skrivarna av projektets data och namn anropar `invalidateProjectCaches`
+ * efter sin commit: `saveProjectData`, skapa, ändra, byt namn, tumnagel, radera
+ * och övertagandet av ett gästprojekt i `services/projects.ts`, så att också
+ * inställningar, miljövariabler, chattstart och export syns direkt.
+ *
+ * Nollar inte (listan kan visa det gamla i högst 120 s, som före versionerna):
+ * Vercel-länken, publiceringsidentiteten och domänfunktionerna i samma fil,
+ * flytten av kampanjprojekt till kundens konto (`kostnadsfri-account.ts`),
+ * `domain-orders.ts` och städningen i `project-cleanup.ts`.
  */
 import {
   bumpCacheVersions,

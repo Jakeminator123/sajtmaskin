@@ -170,6 +170,8 @@ const MAX_VERSIONED_CACHE_TTL = 86400;
 // Lever längre än varje post: när en version går ut och läses som saknad igen
 // finns ingen post kvar som skrevs under den tidigare «saknad».
 const CACHE_VERSION_TTL = 2 * MAX_VERSIONED_CACHE_TTL;
+const CACHE_VERSION_BUMP_WAIT_MS = 2000;
+const BUMP_TIMED_OUT = Symbol("cache-version-bump-timed-out");
 
 /**
  * `stamp` är versionerna som de lästes i samma anrop som posten. Vid miss
@@ -243,7 +245,25 @@ export async function bumpCacheVersions(versionKeys: readonly string[]): Promise
     for (const versionKey of new Set(versionKeys)) {
       pipeline.set(`${CACHE_VERSION_PREFIX}${versionKey}`, randomUUID(), "EX", CACHE_VERSION_TTL);
     }
-    const results = await pipeline.exec();
+    // Skrivaren väntar på höjningen innan den svarar. Ett Redis som inte
+    // svarar (återanslutning, upp till cirka 30 s) får inte hålla kvar kundens
+    // sparning: efter gränsen går anropet vidare, höjningen får landa när den
+    // kan, och i värsta fall lever en gammal post tills dess TTL går ut.
+    const exec = pipeline.exec();
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const results = await Promise.race([
+      exec,
+      new Promise<typeof BUMP_TIMED_OUT>((resolve) => {
+        timer = setTimeout(() => resolve(BUMP_TIMED_OUT), CACHE_VERSION_BUMP_WAIT_MS);
+      }),
+    ]).finally(() => clearTimeout(timer));
+    if (results === BUMP_TIMED_OUT) {
+      exec.catch(() => undefined);
+      console.error(
+        `[Redis] Cache version bump did not answer within ${CACHE_VERSION_BUMP_WAIT_MS} ms; continuing.`,
+      );
+      return;
+    }
     const failed = results?.find(([error]) => error);
     if (failed) throw failed[0];
   } catch (error) {

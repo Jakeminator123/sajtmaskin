@@ -402,8 +402,9 @@ const NON_PRODUCTION_VERCEL_ENVS = new Set(["preview", "development"]);
  * F-05: live Stripe keys on Vercel preview or development would take real
  * payments and register real domains (`resolveServerBillingMode`) from a
  * branch deploy, against a database shared with dev. Returns the env keys
- * that must be refused. Keyed to `VERCEL_ENV`, so a local run or CI without
- * it, and any run without Stripe keys, is untouched.
+ * that must be refused. Keyed to `VERCEL_ENV`, so CI or a local run without
+ * it, and any run without Stripe keys, is untouched. A `.env.local` pulled
+ * from Vercel carries `VERCEL_ENV=development` and is covered on purpose.
  */
 export function stripeLiveKeysOutsideProduction(env: {
   VERCEL_ENV?: string;

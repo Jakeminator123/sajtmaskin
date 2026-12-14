@@ -14,6 +14,9 @@ import {
 import { assertDbConfigured } from "./shared";
 import type { User } from "./shared";
 
+const UNDECRYPTABLE_LOG_MAX_USERS = 1000;
+const undecryptableGitHubTokenLogged = new Set<string>();
+
 /**
  * F-06: the GitHub token is stored with the same AES-GCM path as the
  * projects' env vars. Rows written before that are plaintext; they are read
@@ -29,9 +32,17 @@ export function withReadableGitHubToken(user: User): User {
     return { ...user, github_token: decryptValue(stored) };
   } catch (error) {
     if (!(error instanceof DecryptionError)) throw error;
-    console.error("[users] GitHub token could not be decrypted; treating it as not connected.", {
-      userId: user.id,
-    });
+    // Every request reads the user row: log once per user and process.
+    if (!undecryptableGitHubTokenLogged.has(user.id)) {
+      if (undecryptableGitHubTokenLogged.size >= UNDECRYPTABLE_LOG_MAX_USERS) {
+        undecryptableGitHubTokenLogged.clear();
+      }
+      undecryptableGitHubTokenLogged.add(user.id);
+      console.error(
+        "[users] GitHub token could not be decrypted; treating it as not connected.",
+        { userId: user.id },
+      );
+    }
     return { ...user, github_token: null };
   }
 }

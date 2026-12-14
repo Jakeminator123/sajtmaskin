@@ -8,7 +8,9 @@
  *
  * The password fingerprint (`pwf`, F-03) is not checked here: the proxy
  * never reads the user row. Every route that serves account data goes
- * through `getCurrentUser`, which does.
+ * through `getCurrentUser`, which does. The one surface gated only here is
+ * Alina's private presenter assets (static video files): a token from before
+ * a password change still opens them until it expires.
  */
 
 import { getAuthTokenFromRequest } from "@/lib/auth/host-cookies";

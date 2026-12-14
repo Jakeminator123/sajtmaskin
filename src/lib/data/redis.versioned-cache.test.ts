@@ -4,7 +4,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 // skrivning får inte lägga tillbaka sin gamla kopia efter skrivarens nollning.
 
 const store = vi.hoisted(() => new Map<string, string>());
-const control = vi.hoisted(() => ({ failReads: false }));
+const control = vi.hoisted(() => ({ failReads: false, hangBumps: false }));
 
 vi.mock("@/lib/config", () => ({
   FEATURES: { useRedisCache: true },
@@ -33,6 +33,7 @@ vi.mock("ioredis", () => {
           return pipeline;
         },
         async exec() {
+          if (control.hangBumps) return new Promise<never>(() => undefined);
           for (const [key, value] of ops) store.set(key, value);
           return ops.map(() => [null, "OK"] as [null, string]);
         },
@@ -55,6 +56,7 @@ const {
 beforeEach(() => {
   store.clear();
   control.failReads = false;
+  control.hangBumps = false;
   vi.spyOn(console, "error").mockImplementation(() => undefined);
 });
 
@@ -100,6 +102,29 @@ describe("versioned cache", () => {
 
     await writeVersionedCache("list:u1", read.stamp, ["x"], 120);
     expect(store.size).toBe(0);
+  });
+
+  // Skrivaren väntar på höjningen: ett Redis som inte svarar får inte hålla
+  // kvar sparningen längre än gränsen.
+  it("stops waiting for a bump that Redis never answers", async () => {
+    vi.useFakeTimers();
+    try {
+      control.hangBumps = true;
+      let settled = false;
+      const bump = bumpCacheVersions(["owner:u1"]).then(() => {
+        settled = true;
+      });
+
+      await vi.advanceTimersByTimeAsync(1999);
+      expect(settled).toBe(false);
+      await vi.advanceTimersByTimeAsync(1);
+      await bump;
+
+      expect(settled).toBe(true);
+      expect(store.size).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
 

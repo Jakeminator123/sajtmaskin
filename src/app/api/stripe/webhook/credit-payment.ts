@@ -13,6 +13,11 @@ export type CreditPaymentVerdict =
  * Priserna i öre som paketet har sålts för med just det antalet credits:
  * dagens storlek och tidigare storlekar (`PREVIOUS_CREDIT_PACKAGE_SIZES`).
  * En checkout som startades före en prisändring betalar sitt eget pris.
+ *
+ * Inte täckt: ett prisbyte som behåller antalet credits. Listan över tidigare
+ * storlekar kräver ett annat antal (`credit-packages.test.ts`), så det gamla
+ * priset måste då godtas här först; annars får köp som startats före bytet
+ * (en checkout lever upp till 24 h) `amount_mismatch` och inga credits.
  */
 function catalogPricesOre(packageId: string, credits: number): number[] {
   const pkg = getCreditPackageById(packageId);
