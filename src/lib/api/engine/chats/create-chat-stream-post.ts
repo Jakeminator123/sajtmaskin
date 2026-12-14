@@ -80,7 +80,7 @@ import {
   summarizeDesignReferences,
 } from "@/lib/gen/request-metadata";
 import { parseChatRequestMeta } from "./parse-chat-request-meta";
-import { agentBuildOrderPart, appendAgentBuildReferences } from "@/lib/openclaw/agent-build-order";
+import { AGENT_ORDER_CAPACITY_MESSAGE, agentBuildOrderPart, appendAgentBuildReferences } from "@/lib/openclaw/agent-build-order";
 import { getCurrentUser } from "@/lib/auth/auth";
 import { completeBuildRequest, settleBuildRequest, acceptBuildRequest, bindBuildRequestChat, failBuildRequest, identifyBuildRequest, readBuildStopRequested, replayBuildRequest, validBuildRequestId, type BuildRequest } from "@/lib/db/services/build-request";
 import {
@@ -363,6 +363,15 @@ export async function handleCreateChatStreamPost(req: Request): Promise<Response
         const { message: submittedMessage, ...submittedOptions } = validationResult.data;
         if (!validBuildRequestId(req.headers.get("x-build-request-id"))) return attachSessionCookie(NextResponse.json({ error: "invalid_build_request_id" }, { status: 400 }));
         const submittedMeta = parseChatRequestMeta(submittedOptions.meta);
+        // Alina's order over a cap is refused whole before the project, claim,
+        // chat or credits, as in a follow-up (`chat-message-stream/handler.ts`).
+        if (submittedMeta.buildOrderRejection) {
+          return attachSessionCookie(NextResponse.json({
+            error: submittedMeta.buildOrderRejection.reason,
+            message: AGENT_ORDER_CAPACITY_MESSAGE,
+            overflow: submittedMeta.buildOrderRejection.overflow,
+          }, { status: 422 }));
+        }
         if (submittedOptions.meta?.buildOrder?.registryChoice) {
           return attachSessionCookie(NextResponse.json({
             error: "registry_choice_requires_version",

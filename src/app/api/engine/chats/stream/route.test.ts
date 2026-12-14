@@ -1795,6 +1795,55 @@ describe("POST /api/engine/chats/stream own-engine route (migrated from v0)", ()
     expect(vi.mocked(prepareGenerationCredits).mock.calls.at(-1)?.[4]).toEqual({ qualityGateBuildBlock: true });
   });
 
+  // Leverans 4 §4 (PR I): Alina's order over a cap is refused whole, never cut, also in a new chat.
+  describe("Alina's order over a cap", () => {
+    const blocks = (count: number) => Array.from({ length: count }, (_, index) => `@shadcn/block-${index + 1}`);
+    const send = (components: string[]) => {
+      createChatSchemaSafeParse.mockImplementationOnce((body: Record<string, unknown>) => ({
+        success: true,
+        data: {
+          message: String(body.message), attachments: [], projectId: null, system: "", modelId: "test-model-id",
+          thinking: true, imageGenerations: true, chatPrivacy: "private", designSystemId: null,
+          meta: { appProjectId: "app_proj_1", buildOrder: {
+            originalCustomerPrompt: "Lägg in blocken", agentCustomerTurnId: "turn_1", agentActionId: "action_1",
+            references: { components },
+          } },
+        },
+      }));
+      return POST(new Request("https://example.com/api/engine/chats/stream", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "x-build-request-id": "11111111-1111-4111-8111-111111111111" },
+        body: JSON.stringify({ message: "Bygg med blocken" }),
+      }));
+    };
+
+    it("answers 422 agent_order_capacity before the project, claim, chat and credits", async () => {
+      const response = await send(blocks(3));
+      expect(response.status).toBe(422);
+      expect(await response.json()).toEqual({
+        error: "agent_order_capacity",
+        message: "Beställningen är större än ett snabbt bygge tar. Lägg delarna i skissen och be kunden bekräfta.",
+        overflow: { components: 3 },
+      });
+      expect(buildOrders.replay).not.toHaveBeenCalled();
+      expect(buildOrders.accept).not.toHaveBeenCalled();
+      expect(prepareCredits).not.toHaveBeenCalled();
+      expect(createChat).not.toHaveBeenCalled();
+      expect(createGenerationPipeline).not.toHaveBeenCalled();
+    });
+
+    it("lets an order at the cap through to the credit gate", async () => {
+      prepareCredits.mockResolvedValueOnce({
+        ok: false, cost: 10,
+        response: new Response(JSON.stringify({ error: "insufficient_credits" }), { status: 402, headers: { "content-type": "application/json" } }),
+      });
+      const response = await send(blocks(2));
+      expect(response.status).toBe(402);
+      expect(prepareCredits).toHaveBeenCalledOnce();
+      expect(createChat).not.toHaveBeenCalled();
+    });
+  });
+
   // Fynd 1 on #2237: the first build's tie to the account's cap (F07 step 5),
   // like the follow-up's `countsTowardCap`. An order that ends without a
   // version at cost 0 reaches the recorder made for this chat and order.
