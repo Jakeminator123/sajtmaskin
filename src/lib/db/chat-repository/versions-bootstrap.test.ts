@@ -78,6 +78,10 @@ vi.mock("../client", () => ({
       } }) }),
       execute: async (statement: SQL) => {
         const query = new PgDialect().sqlToQuery(statement);
+        if (query.sql.includes("INSERT INTO engine_version_error_logs") && query.sql.includes("v0_version_id")) {
+          // F-01: a restore copies its source's gate evidence; no record of a customer save.
+          return { rows: [], rowCount: 0 };
+        }
         if (query.sql.includes("INSERT INTO engine_version_error_logs")) {
           // The carry reads its bases' records; the version's own record reads the version row.
           const own = !query.sql.includes("FROM engine_version_error_logs source");
@@ -106,7 +110,12 @@ vi.mock("../client", () => ({
         return { rows: [{ id: query.params[0] }], rowCount: 1 };
       },
       select: () => ({ from: (table: Table) => ({
-        where: (where: SQL) => ({ for: async () => [], limit: async () =>
+        where: (where: SQL) => ({ for: async () => {
+          // F-01: a restore reads its source locked, by chat and version id.
+          if (getTableName(table) !== "engine_versions") return [];
+          const [chatId, versionId] = new PgDialect().sqlToQuery(where).params;
+          return state.versions.filter((version) => version.chatId === chatId && version.id === versionId);
+        }, limit: async () =>
           getTableName(table) === "engine_versions" ? state.versions.slice(-1) : state.messages.slice(-1),
           orderBy: () => ({ limit: async (count: number) => {
             const [chatId] = new PgDialect().sqlToQuery(where).params;
@@ -558,7 +567,9 @@ describe("atomic trusted new finalize bootstrap", () => {
       expect(state.order).toEqual(["message", "version", "own_record", "carry", "commit"]);
       expect(state.ownRecords).toEqual([expect.arrayContaining([record(quick.version.id), quick.version.id])]);
 
-      await addAssistantMessageAndCreateDraftVersion("chat", "restore", "[]", { editKind: "restore", sourceVersionId: root.version.id });
+      await addAssistantMessageAndCreateDraftVersion("chat", "restore", "[]", {
+        editKind: "restore", sourceVersionId: root.version.id, sourceFilesRevision: root.version.files_revision,
+      });
       await addAssistantMessageAndCreateDraftVersion("chat", "follow-up", "[]", { sourceVersionId: root.version.id });
       expect(state.ownRecords).toHaveLength(1);
     });
@@ -602,7 +613,7 @@ describe("atomic trusted new finalize bootstrap", () => {
       expect(systemAutofixFor(onQuick.version)).toBeNull();
 
       const restored = await addAssistantMessageAndCreateDraftVersion("chat", "restore", "[]",
-        { editKind: "restore", sourceVersionId: quick.version.id });
+        { editKind: "restore", sourceVersionId: quick.version.id, sourceFilesRevision: quick.version.files_revision });
       const onRestore = await addAssistantMessageAndCreateDraftVersion("chat", "follow-up", JSON.stringify([broken]),
         { sourceVersionId: restored.version.id });
       expect(systemAutofixFor(onRestore.version)).toBeNull();

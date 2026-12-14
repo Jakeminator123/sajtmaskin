@@ -22,7 +22,7 @@ Gå först igenom kraven under «Domänköp» i [MVP-säkerhetsplanen](../plans/
 
 ## Avstämning i preview
 
-Vercel kör schemalagda jobb på produktionsdeploymenter. Riktiga köp går bara i produktion: `src/lib/env.ts` ignorerar Stripes livenycklar när `VERCEL_ENV` är `preview` eller `development` (`stripeLiveKeysOutsideProduction`), så preview kör med testnycklar eller utan betalning. Ett godkänt pilotprov av avstämningen i preview behöver dessutom anropa `GET /api/domains/orders/reconcile` med miljöns `CRON_SECRET` som bearer-token. Upprepa efter orderns nästa avstämning och följ ordern till kvitterad registrering, DNS och HTTPS eller ett dokumenterat slutbesked. Använd testets isolerade databas och avsedda leverantörskonton. [Vercels cron-dokumentation](https://vercel.com/docs/cron-jobs/manage-cron-jobs)
+Vercel kör schemalagda jobb på produktionsdeploymenter. Köp med Stripes livenycklar går inte på Vercels preview eller development: `src/lib/env.ts` ignorerar nycklarna när `VERCEL_ENV` är `preview` eller `development` (`stripeLiveKeysOutsideProduction`), så preview kör med testnycklar eller utan betalning. Ett godkänt pilotprov av avstämningen i preview behöver dessutom anropa `GET /api/domains/orders/reconcile` med miljöns `CRON_SECRET` som bearer-token. Upprepa efter orderns nästa avstämning och följ ordern till kvitterad registrering, DNS och HTTPS eller ett dokumenterat slutbesked. Använd testets isolerade databas och avsedda leverantörskonton. [Vercels cron-dokumentation](https://vercel.com/docs/cron-jobs/manage-cron-jobs)
 
 ## Kundens befintliga DNS
 

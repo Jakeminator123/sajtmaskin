@@ -283,7 +283,10 @@ export function useVersionHistoryActions({
         return;
       }
       if (!res.ok) {
-        throw new Error(data?.error || `Kunde inte återställa versionen (HTTP ${res.status}).`);
+        // Bara 409-svaren bär en text skriven för kunden; övriga fel har
+        // serverns engelska felrad.
+        const customerText = res.status === 409 ? data?.error : null;
+        throw new Error(customerText || `Kunde inte återställa versionen (HTTP ${res.status}).`);
       }
       if (data?.versionId) {
         onVersionSelect(String(data.versionId));
