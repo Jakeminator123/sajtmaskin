@@ -97,6 +97,47 @@ interface DossierRenderOptions {
    * inflates the auto-repair/follow-up prompt by ~5k chars per 3D pass.
    */
   previousFilePaths?: string[] | null;
+  /**
+   * The functions the customer chose themselves: the confirmed choices of an
+   * init build (`initBuildChoices.dossierIds`, clicks and confirmed sketch
+   * functions). Never what the brief or the model picked.
+   */
+  confirmedDossierIds?: readonly string[] | null;
+}
+
+/**
+ * Leverans 4: a function the customer chose is delivered only when a page
+ * uses it, not when its file exists (two test builds left the clicked gallery
+ * as an unused file and wrote their own). Each confirmed soft dossier with a
+ * component gets a line naming that component and where it goes: where the
+ * build order places it, else on the start page. Brief or model picks get no
+ * line; hard dossiers keep their own rules (placeholder UI until the customer
+ * connects an account), and a dossier without a component has nothing to mount.
+ */
+export function renderConfirmedFunctionMounts(
+  dossierSel: DossierSelectionResult,
+  confirmedDossierIds: readonly string[] | null | undefined,
+): string[] {
+  const confirmed = new Set(confirmedDossierIds ?? []);
+  const rows = dossierSel.selected.flatMap(({ entry }) => {
+    if (!confirmed.has(entry.id) || entry.class === "hard") return [];
+    const components = (entry.exposes ?? []).filter((item) => item.type === "component");
+    if (components.length === 0) return [];
+    const byImport = new Map<string, string[]>();
+    for (const item of components) byImport.set(item.import, [...(byImport.get(item.import) ?? []), `\`${item.name}\``]);
+    const names = [...byImport].map(([from, exported]) => `${exported.join(", ")} from \`${from}\``);
+    const what = components.length === 1 ? names[0] : `at least one of ${names.join("; ")}`;
+    return [`- **${entry.label}** (\`${entry.id}\`): import and render ${what}.`];
+  });
+  if (rows.length === 0) return [];
+  return [
+    "## Confirmed Functions To Mount",
+    "",
+    "The customer chose these functions themselves. Each one is delivered only when a page renders the dossier's own component; a file that no page imports does not count. Render it where the build order places it. When the order names no place for it, render it on the start page (`app/page.tsx`) as its own section, with content that fits the site. Do not write your own version of the function instead, and do not leave the component unused.",
+    "",
+    ...rows,
+    "",
+  ];
 }
 
 function shouldUseFullInstructions(
@@ -467,6 +508,7 @@ export function renderDossierBlocks(
     parts.push(`  - ${e.summary}`);
   }
   parts.push("");
+  parts.push(...renderConfirmedFunctionMounts(dossierSel, opts.confirmedDossierIds));
 
   const withInstructions = dossierSel.selected.filter((s) => s.entry.instructions);
   if (withInstructions.length > 0) {

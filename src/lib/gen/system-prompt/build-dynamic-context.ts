@@ -310,6 +310,8 @@ export function buildDynamicContext(options: DynamicContextOptions): BuildDynami
       generationMode,
       requestedCapabilityTiers: options.dossierPromptContext?.requestedCapabilityTiers ?? null,
       previousFilePaths: options.dossierPromptContext?.previousFilePaths ?? null,
+      // Leverans 4: the customer's own confirmed choices get a mount line.
+      confirmedDossierIds: buildSpec?.initBuildChoices?.dossierIds ?? null,
     }),
   );
   // Plan 11 / open-question #12: when the follow-up was classified as

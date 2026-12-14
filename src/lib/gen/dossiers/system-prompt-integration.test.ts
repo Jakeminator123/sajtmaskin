@@ -218,4 +218,22 @@ describe("buildDynamicContext + new dossier shape", () => {
     expect(result.context).toContain("export function ThreeCanvasShell");
     expect(result.context).toContain("SSR-safe 3D shells");
   });
+
+  // Leverans 4: the init build's confirmed choices reach the mount line; the
+  // same selection without them (brief-picked) gets none.
+  it("mounts the customer's confirmed function from the build spec's init choices, not a brief pick", async () => {
+    const selection = selectDossiersForRequest({ requestedCapabilities: ["gallery-lightbox"] });
+    expect(selection.selected.map(({ entry }) => entry.id)).toContain("gallery-lightbox");
+    const context = async (initBuildChoices?: BuildSpec["initBuildChoices"]) => (await buildDynamicContext({
+      intent: "website",
+      generationMode: "init",
+      brief: { projectTitle: "Galleri" },
+      buildSpec: { ...TINY_BUILD_SPEC, scaffoldId: "landing-page", ...(initBuildChoices ? { initBuildChoices } : {}) },
+      scaffoldContext: "scaffold",
+      dossierSelection: selection,
+    })).context;
+    expect(await context({ dossierIds: ["gallery-lightbox"] })).toContain(
+      "- **Bildgalleri med lightbox** (`gallery-lightbox`): import and render `GalleryLightbox` from `@/components/gallery-lightbox`.");
+    expect(await context()).not.toContain("## Confirmed Functions To Mount");
+  });
 });
