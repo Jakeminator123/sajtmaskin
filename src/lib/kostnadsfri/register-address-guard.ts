@@ -46,10 +46,13 @@ export function sameStreet(a: string, b: string | null | undefined): boolean {
  * bekräftat just den gatan. Läsningarna sker i ordning och bara när de behövs.
  * `readConfirmed` ska kasta vid ett läsfel (`readBusinessFactsForProject`), så
  * att läsfel skiljs från «inget sparat»: vid ett läsfel går turen igenom.
+ * `presentText` är det som redan står i filerna turen skriver om (SM-190): en
+ * gata som redan finns där lägger Alina inte till.
  */
 export async function turnHasUnconfirmedRegisterStreet(input: {
   text: string;
   customerText?: string | null;
+  presentText?: string | null;
   readRegisterStreet: () => Promise<string | null>;
   readConfirmed: () => Promise<BusinessAddress | null>;
 }): Promise<boolean> {
@@ -58,6 +61,7 @@ export async function turnHasUnconfirmedRegisterStreet(input: {
     const registerStreet = await input.readRegisterStreet();
     if (!registerStreet || !textMentionsStreet(input.text, registerStreet)) return false;
     if (input.customerText && textMentionsStreet(input.customerText, registerStreet)) return false;
+    if (input.presentText && textMentionsStreet(input.presentText, registerStreet)) return false;
     const confirmed = await input.readConfirmed();
     return !sameStreet(registerStreet, confirmed?.street);
   } catch (error) {

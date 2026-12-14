@@ -107,6 +107,8 @@ describe("kostnadsfri mail register contract", () => {
         initialVersionId: null,
         completedAt: null,
         latestGenerationSucceeded: null,
+        lastActivityAt: new Date("2026-12-12T09:50:00Z"),
+        now: new Date("2026-12-12T10:00:00Z"),
       }).state,
     ).toBe("in-progress");
     expect(
@@ -157,6 +159,29 @@ describe("kostnadsfri mail register contract", () => {
     expect(imported(null)).toBe("not-started");
     // A failed log still wins, fresh or not.
     expect(imported(ago(KOSTNADSFRI_GENERATION_IN_PROGRESS_WINDOW_MS + 1), false)).toBe("failed");
+  });
+
+  // SM-216: the classic path (a bound chat without any version) has the same window.
+  it("bounds in-progress for a bound chat without a version by the same activity window", () => {
+    const now = new Date("2026-12-12T10:00:00Z");
+    const classic = (lastActivityAt: Date | null, latestGenerationSucceeded: boolean | null = null) =>
+      resolveKostnadsfriGenerationProjection({
+        projectId: "site_1",
+        initialChatId: "chat_1",
+        initialVersionId: null,
+        completedAt: null,
+        latestGenerationSucceeded,
+        lastActivityAt,
+        now,
+      }).state;
+    const ago = (ms: number) => new Date(now.getTime() - ms);
+
+    expect(classic(ago(KOSTNADSFRI_GENERATION_IN_PROGRESS_WINDOW_MS))).toBe("in-progress");
+    expect(classic(ago(KOSTNADSFRI_GENERATION_IN_PROGRESS_WINDOW_MS + 1))).toBe("not-started");
+    expect(classic(null)).toBe("not-started");
+    // A succeeded log without a version (a question, Avbryt) does not keep it in progress either.
+    expect(classic(ago(KOSTNADSFRI_GENERATION_IN_PROGRESS_WINDOW_MS + 1), true)).toBe("not-started");
+    expect(classic(ago(KOSTNADSFRI_GENERATION_IN_PROGRESS_WINDOW_MS + 1), false)).toBe("failed");
   });
 
   describe("advertised metadata envelopes", () => {

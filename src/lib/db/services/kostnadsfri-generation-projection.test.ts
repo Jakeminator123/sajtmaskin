@@ -259,6 +259,8 @@ describe("getKostnadsfriGenerationBySlug keeps the bound-chat projection", () =>
   });
 
   it("lets a bound campaign chat win over the project fallback", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2026-10-18T21:10:00Z"));
     rowsByTable.set(kostnadsfriCampaignEntitlements, [
       { ...entitlement, initial_chat_id: "chat_bound" },
     ]);
@@ -269,11 +271,56 @@ describe("getKostnadsfriGenerationBySlug keeps the bound-chat projection", () =>
     ]);
 
     const result = await getKostnadsfriGenerationBySlug(["acme-ab"]);
+    vi.useRealTimers();
 
     expect(result.get("acme-ab")).toEqual({
       state: "in-progress",
       completedAt: null,
       siteId: null,
+    });
+  });
+});
+
+// SM-216: the classic campaign path binds the chat before its first version.
+describe("getKostnadsfriGenerationBySlug for a bound chat without a version", () => {
+  const bound = { ...entitlement, initial_chat_id: "chat_c" };
+  const turn = { chatId: "chat_c", role: "user", createdAt: new Date("2026-12-12T08:02:00Z") };
+
+  beforeEach(() => {
+    rowsByTable.set(kostnadsfriCampaignEntitlements, [bound]);
+    rowsByTable.set(users, [{ id: "user_1", email: "kund@example.com" }]);
+    rowsByTable.set(engineMessages, [{ chatId: "chat_c", role: "assistant", createdAt: new Date("2026-12-12T09:00:00Z") }, turn]);
+    vi.useFakeTimers({ toFake: ["Date"] });
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it("is in progress while the customer's latest turn is fresh", async () => {
+    vi.setSystemTime(new Date("2026-12-12T08:20:00Z"));
+
+    expect((await getKostnadsfriGenerationBySlug(["acme-ab"])).get("acme-ab")).toEqual({
+      state: "in-progress", completedAt: null, siteId: null,
+    });
+  });
+
+  it("falls back to not-started once the latest turn and log are older than the window", async () => {
+    rowsByTable.set(engineGenerationLogs, [
+      { chatId: "chat_c", success: true, createdAt: new Date("2026-12-12T08:05:00Z") },
+    ]);
+    vi.setSystemTime(new Date("2026-12-12T08:35:01Z")); // 30 min and 1 s after the log
+
+    expect((await getKostnadsfriGenerationBySlug(["acme-ab"])).get("acme-ab")).toEqual(notStarted);
+  });
+
+  it("stays in progress on a fresh log after an old turn", async () => {
+    rowsByTable.set(engineGenerationLogs, [
+      { chatId: "chat_c", success: true, createdAt: new Date("2026-12-12T09:00:00Z") },
+    ]);
+    vi.setSystemTime(new Date("2026-12-12T09:10:00Z"));
+
+    expect((await getKostnadsfriGenerationBySlug(["acme-ab"])).get("acme-ab")).toEqual({
+      state: "in-progress", completedAt: null, siteId: null,
     });
   });
 });
