@@ -292,12 +292,10 @@ const RETIRED_ID_LEDGER = Object.freeze([
   "SM-208",
   "SM-211",
   "SM-221",
-  // Samma dag, betalreparationen: rutten utan sammanhang ger `rejected` bara
-  // pa en redan fald version, en aterstallning nollar inte versionens
+  // Samma dag, betalreparationen: en aterstallning nollar inte versionens
   // reparationstak, byggaren minns versionstakets avslag till `reopensAt`, och
   // servergranskningens reparationsslinga ger `our_fault` efter vart
-  // installfel.
-  "SM-195",
+  // installfel. (SM-195 ar bara delvis ratt och star kvar oppen.)
   "SM-202",
   "SM-204",
   "SM-226",
