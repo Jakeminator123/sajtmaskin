@@ -82,6 +82,12 @@ const promptMetaSchema = z
      */
     acceptPaidRepair: z.boolean().optional(),
     /**
+     * `SM-201`, `SM-215`: the builder's automatic CSS autofix asks the server
+     * to verify it as system-started (`system-autofix.ts`). The label grants
+     * nothing by itself; only the server's own check does.
+     */
+    systemAutofix: z.literal(true).optional(),
+    /**
      * B9: the turn's text is Alina's, sent unedited (her fill of the composer,
      * or her order through the builder bridge), also when pictures, an inspect
      * point or a Figma link ride along. Only the register-address guard reads it.

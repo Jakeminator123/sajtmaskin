@@ -19,7 +19,7 @@ per kriterium. Den skrivs om när läget ändras; git är historiken.
 
 **Fas två är inte kodklar.** Alla åtta områden i 06 §3 är genomförda och
 mergade till `preview`, men blockerarna nedan återstår i koden, bland dem
-`SM-199` och `SM-214` (kostnadsloop) och `SM-198` (fel debitering), och
+`SM-199` (kostnadsloop) och `SM-198` (fel debitering), och
 Jakobs liveprov är inte körda. Frasen «kodklar – liveacceptans väntar» (06 §6)
 får användas först när blockerarna i tabellen är rättade eller uttryckligen
 godtagna av ägaren (samordnarens bedömning 2026-12-13).
@@ -44,9 +44,9 @@ en buggrad i koden:
 | B4 | #2238: plan-läget följer grindens utkast, kortad text vinner vid `pagehide` (`SM-182`, `SM-183` rättade) | Delvis | `SM-217`; ingen webbläsartest |
 | B5 | Inget nytt | Delvis | `SM-154`, `SM-155`, `SM-176` |
 | B7 | #2239: ett befintligt bokningssystem väljer inte Cal.com, Alinas fråga räknas i sista stycket, en lösning per projekt (`SM-185`, `SM-186`, `SM-189` rättade) | Delvis | `SM-218`; ingen kontroll av att vald del finns i bygget |
-| B10 | F07 genomförd i fem steg (#2236 steg 4, #2237 steg 5) | Delvis | `SM-093`, `SM-167`, `SM-178`, `SM-181`, `SM-192`–`SM-199`, `SM-201`–`SM-206`, `SM-210`, `SM-213`–`SM-215` |
+| B10 | F07 genomförd i fem steg (#2236 steg 4, #2237 steg 5); tak på tio för slut som kunden kan upprepa, journal för övriga slut efter vårt fel och serverns kvitto för systemstartad autofix (`SM-201`, `SM-214`, `SM-215` rättade) | Delvis | `SM-093`, `SM-167`, `SM-178`, `SM-181`, `SM-192`–`SM-199`, `SM-202`–`SM-206`, `SM-210`, `SM-213` |
 | K2 | #2235: misslyckade anrop med tokens och modell utan pris i kostnadsjournalen (`SM-170`, `SM-175` rättade) | Delvis | `SM-207`, `SM-208`, `SM-211`, `SM-212` |
-| K4 | F07:s steg 4 och 5, som B10 | Delvis | `SM-192`–`SM-199`, `SM-201`–`SM-206`, `SM-210`, `SM-213`–`SM-215` |
+| K4 | F07:s steg 4 och 5 och taken i strömmen, som B10 | Delvis | `SM-192`–`SM-199`, `SM-202`–`SM-206`, `SM-210`, `SM-213` |
 
 ### Kvarvarande blockerare
 
@@ -58,9 +58,6 @@ därför blockerare, inte förbättringar:
 |---|---|---|
 | `SM-198` | B10, K4 | En betald reparation som fälls av ett utslag utanför sin egen begäran debiteras ändå. |
 | `SM-199` | B10, K4 | «Publicera om med fix» kör fixerns modellanrop utan kreditgrind och byggspärr, en kostnadsloop för ett tomt eller spärrat konto. |
-| `SM-201` | B10, K4 | Ett spärrat konto kan gå förbi spärren med en egen klient, så kvoten håller inte. |
-| `SM-214` | B10, K4 | Slut efter fel som inte räknas saknar tak, så modellkostnad kan upprepas till kostnad 0. |
-| `SM-215` | B10, K4 | Klientens automatiska autofix räknas i kundens tak för order utan version, fast kunden inte startade den. |
 | F22 | Drift mot beslut | `SAJTMASKIN_PREVIEW_PREWARM` är påslagen i alla tre miljöer medan beslutet säger «behålls av» (avsnitt 5, Driftpunkter). |
 | `SM-192`–`SM-197`, `SM-202`–`SM-206`, `SM-210`, `SM-213` | B10, K4 | Debiteringen eller kvoten blir fel i kantfall av F07. |
 | `SM-178` | B10 | Med kvalitetsgrinden av räknas mejllänkens versioner som misslyckade, och gratisändringarna stoppas. |
@@ -107,11 +104,11 @@ och #2235–#2241 hade `buggranskning` `success` på sin head (avläst 2026-12-1
 | **B7** En uttrycklig funktion («Boka ett möte») blir en synlig, fungerande demofunktion | Ja (05 §3B, F04, F14) | Delvis: kubens «Boka ett möte» blir en bokningsförfrågan i demoläge (#2219); flera kompatibla funktioner i samma bygge (#2221); beställda sidor länkas i menyn (#2218) och modellen får regeln att länka dem (#2226, F14); ett befintligt bokningssystem väljer inte Cal.com, Alinas fråga räknas i sista stycket, en lösning per projekt (#2239) | #2219 `0e19c4fa9`, #2221 `083b04915`, #2218 `954d7a9c4`, #2226 `fb88da79d`, #2239 `c0b3675ff` | Vercel `success`; gatewayns `TOOLS.md` från #2221 och #2239 först vid release från `master` | Tester, typecheck, granskat; riktigt bygge nej | `SM-218`; kontroll att vald del finns i byggt resultat saknas; F14: efterbehandlingen når 3 av 11 riktiga headers i fixturerna, regelns effekt inte mätt |
 | **B8** En sida är förval; valda delar blir sektioner; tre sidor är ett tak, inget löfte | Ja (D02, 05 §3C) | Ja: Auto, 1, 2 eller 3 sidor och en sida som förval; inga universella mängdkrav i första mejlbygget (#2207) | #2207 `d6658bfc7` | Vercel `success` | Tester; riktigt bygge nej | Att en tunn första sajt räcker syns bara i Jakobs prov |
 | **B9** Verifierade kontaktuppgifter enligt policy, utan påhittade uppgifter och utan hela registret till modellen | Ja (F25, 06 §3) | Delvis: registrets adress är källmärkt underlag för Alina, inte på sajten (#2205); bekräftade fakta når kampanjens första bygge bara från bolagets Företagsuppgifter, och en spärr stoppar registrets obekräftade gata (#2216); Alinas text bär hennes kännetecken till spärren, och byggkortet visar klartext (#2227) | #2205 `2b5bdfc3c`, #2216 `a55cb1adb`, #2227 `7b4d5de38` | Vercel `success` | Tester, granskat; riktigt bygge nej | `SM-190`, `SM-191`; begränsningen från fynd 2 i [`kostnadsfri-mail-register.md`](../../../contracts/kostnadsfri-mail-register.md) |
-| **B10** Varje kvalitets- och retryfall har test och dokumenterad debitering och kvot, också en delvis sparad version | Ja (D04, 05 §3D, F07) | Delvis: avbruten ström (#2192, #2201), återställd version (#2197), högst två gratis reparationer (#2201); slutligt stoppad version kostar 0 och tre underkännanden per dygn spärrar (#2210); F07 genomförd i fem steg: vägar utanför efterkontrollen (#2230), betald reparation som fälls, Deep Brief bakom spärren och schemats körning som vår kostnad (#2231), tak per version (#2232), en accepterad order som slutar utan version kostar 0 (#2236), högst fem sådana order per konto och rullande dygn (#2237) | #2192 `ec020451d`, #2197 `87950dc85`, #2201 `fafb99939`, #2210 `6bfe336e9`, #2230 `c6a97f506`, #2231 `b19368baa`, #2232 `bc645cc53`, #2236 `01e0fbb19`, #2237 `a529af45b` | Vercel `success` | Tester och tung CI, granskat; riktigt bygge nej | `SM-093`, `SM-167`, `SM-178`, `SM-181`, `SM-192`–`SM-199`, `SM-201`–`SM-206`, `SM-210`, `SM-213`–`SM-215` |
+| **B10** Varje kvalitets- och retryfall har test och dokumenterad debitering och kvot, också en delvis sparad version | Ja (D04, 05 §3D, F07) | Delvis: avbruten ström (#2192, #2201), återställd version (#2197), högst två gratis reparationer (#2201); slutligt stoppad version kostar 0 och tre underkännanden per dygn spärrar (#2210); F07 genomförd i fem steg: vägar utanför efterkontrollen (#2230), betald reparation som fälls, Deep Brief bakom spärren och schemats körning som vår kostnad (#2231), tak per version (#2232), en accepterad order som slutar utan version kostar 0 (#2236), högst fem sådana order per konto och rullande dygn (#2237) | #2192 `ec020451d`, #2197 `87950dc85`, #2201 `fafb99939`, #2210 `6bfe336e9`, #2230 `c6a97f506`, #2231 `b19368baa`, #2232 `bc645cc53`, #2236 `01e0fbb19`, #2237 `a529af45b` | Vercel `success` | Tester och tung CI, granskat; riktigt bygge nej | `SM-093`, `SM-167`, `SM-178`, `SM-181`, `SM-192`–`SM-199`, `SM-202`–`SM-206`, `SM-210`, `SM-213` |
 | **K1** Ett körnings-id följer Alina, brief, kodgenerering, verifiering, reparation, shadow och media | Ja (02) | Delvis: Alinas turer får chatt, session och gäst; finalize skriver körningens `run_id` (#2202); shadow-raderna har `run_id` (#2217) | #2202 `e2845b9cd`, #2217 `eeea0a887` | Vercel `success` | Tester; riktigt bygge nej | Kedjan inte mätt |
 | **K2** Egenkostnad skild från kunddebiterbar kostnad; betalda fel och shadow syns; okänd kostnad är inte noll | Ja (D04, F30) | Delvis: Alinas turer som egenkostnad (#2202); shadow, tips och demo med `customerBillable: false`, okänd kostnad `NULL` med `costStatus` `unknown` (#2217); schemats körning (#2231); källanalys och webbsökning märkta (#2233); misslyckade anrop med tokens och anrop till en modell utan pris journalförs (#2235) | #2202 `e2845b9cd`, #2217 `eeea0a887`, #2231 `b19368baa`, #2233 `ab956ca34`, #2235 `b99065343` | Vercel `success` | Tester, typecheck, granskat; avräkningens SQL inte körd mot en shadow-rad | `SM-207`, `SM-208`, `SM-211`, `SM-212` |
 | **K3** Faktisk modell, nivå och prisversion fryses; okänd nivå märks | Ja (raden 2026-12-11, D03) | Ja för nya rader: serverad nivå (#2191), Alinas Fast-tur och bildrader (#2202) | #2191 `c0346a13d`, #2202 `e2845b9cd` | Vercel `success` | Tester; riktigt bygge nej | Alinas standardväg förblir `unknown` tills gatewayn rapporterar nivån |
-| **K4** Hela strömfelkedjan har en uttrycklig kvot- och avdragsregel; ingen dubbeldebitering | Ja (D04, 05 §3D) | Delvis: #2192, #2197, #2201, #2210 och F07:s fem steg (#2230–#2232, #2236, #2237); regeln per händelse står i [llm-pipeline](../../../architecture/llm-pipeline.md#fel-avbrott-och-debitering-per-händelse) | Som B10 | Vercel `success` | Tester och tung CI, granskat | `SM-192`–`SM-199`, `SM-201`–`SM-206`, `SM-210`, `SM-213`–`SM-215`; inget Postgres-test bokar två gratis reparationer samtidigt |
+| **K4** Hela strömfelkedjan har en uttrycklig kvot- och avdragsregel; ingen dubbeldebitering | Ja (D04, 05 §3D) | Delvis: #2192, #2197, #2201, #2210 och F07:s fem steg (#2230–#2232, #2236, #2237); regeln per händelse står i [llm-pipeline](../../../architecture/llm-pipeline.md#fel-avbrott-och-debitering-per-händelse) | Som B10 | Vercel `success` | Tester och tung CI, granskat | `SM-192`–`SM-199`, `SM-202`–`SM-206`, `SM-210`, `SM-213`; inget Postgres-test bokar två gratis reparationer samtidigt |
 | **K5** Startkrav, slutavdrag, text vid lågt saldo och paketvärde är begripliga och stöds av data | Ja (D03, raden 2026-12-11) | Delvis: startkraven höjda (#2191) | #2191 `c0346a13d` | Vercel `success` | Tester | Kalibrering mot representativa data inte gjord |
 | **K6** Hela kundresan (skiss, wizard, tal, Alina, init, uppföljning, retry) går att summera utan dubbelräkning | Ja (02, F21) | Inte påbörjat (mätning) | – | – | Nej | Mät efter Jakobs prov |
 
@@ -130,7 +127,7 @@ Inget är provat med ett riktigt bygge och inget är på `master`.
 
 | Område | Läge | Kvar | Kriterier |
 |---|---|---|---|
-| 1. Slutligt kvalitetsunderkänd leverans | Genomfört och mergat: D04 (#2210 `6bfe336e9`) och F07 i fem steg (#2230 `c6a97f506`, #2231 `b19368baa`, #2232 `bc645cc53`, #2236 `01e0fbb19`, #2237 `a529af45b`) | `SM-093`, `SM-178`, `SM-181`, `SM-192`–`SM-199`, `SM-201`–`SM-206`, `SM-210`, `SM-213`–`SM-215` | B10, K4 |
+| 1. Slutligt kvalitetsunderkänd leverans | Genomfört och mergat: D04 (#2210 `6bfe336e9`) och F07 i fem steg (#2230 `c6a97f506`, #2231 `b19368baa`, #2232 `bc645cc53`, #2236 `01e0fbb19`, #2237 `a529af45b`) | `SM-093`, `SM-178`, `SM-181`, `SM-192`–`SM-199`, `SM-202`–`SM-206`, `SM-210`, `SM-213` | B10, K4 |
 | 2. Gratis reparation och eget avbrott | Genomfört och mergat (#2201 `fafb99939`); autofix som vårt fel bröt debiteras inte (#2231) | `SM-167`; manuella reparationsvägen och Postgres-test (avsnitt 5, Inte visat i koden) | B10, K4 |
 | 3. Kostnadsjournal och shadow | Genomfört och mergat: #2202 `e2845b9cd`, #2217 `eeea0a887`, #2231 `b19368baa`, #2233 `ab956ca34`, #2235 `b99065343` | `SM-207`, `SM-208`, `SM-211`, `SM-212`; avräkningens SQL mot en shadow-rad | K1, K2 |
 | 4. Projektgräns före brief | Genomfört och mergat (#2212 `bbd61d949`) | `SM-154`, `SM-155` | B5, K2 |
@@ -166,8 +163,12 @@ Samordnarens beslut 2026-12-13, inte ägarens ord (beslutsregistrets rader
   kundens stopp; en fråga som systemet satt är ingen fråga.
 - Vårt fel och leverantörens fel går före kundens stopp.
 - Slut efter ett kastat fel eller ett pipelinefel som inte är modellens utfall
-  räknas inte i taket; inte heller `change_not_applied` (det saknade taket är
-  blockeraren `SM-214`, inte en accepterad rest).
+  räknas inte i taket på fem; inte heller `change_not_applied`. De slut kunden
+  själv kan upprepa (`change_not_applied`, en begäran som leverantören nekar som
+  för lång) räknas i ett tak på tio per konto och rullande dygn (`SM-214`);
+  upprepad modellkostnad efter vårt eget kastade fel har inget tak, bara en
+  journalrad och anropsgränserna, och det godtas för piloten på preview
+  (samordnarens beslut 2026-12-14).
 - `output_truncated` räknas i vår kostnad, aldrig i kundens pris (#2235).
 - `in-progress` faller tillbaka till `not-started` efter 30 minuter (#2240,
   agentens gräns); den klassiska vägen är `SM-216`.

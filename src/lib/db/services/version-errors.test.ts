@@ -158,6 +158,7 @@ import { PgDialect } from "drizzle-orm/pg-core";
 import { db } from "@/lib/db/client";
 import { F3_READINESS_MISSING_ENV_CATEGORY } from "@/lib/integrations/log-tier3-missing-env";
 import { PREVIEW_CLIENT_ERROR_CATEGORY } from "@/lib/builder/preview-client-error-report";
+import { CUSTOMER_FILES_EDIT_LOG_CATEGORY } from "./customer-files-edit";
 import {
   commitProductPostcheckResult,
   reopenFailedProductPostcheckRun,
@@ -307,6 +308,12 @@ describe("pruneStaleVersionErrorLogs", () => {
 
   it("undantagslistan täcker preview:install-peer-fallback", () => {
     expect(PRUNE_EXEMPT_CATEGORIES).toContain("preview:install-peer-fallback");
+  });
+
+  // SM-201: kundens egen sparning stänger systemautofixen för versionen; ett
+  // senare repair-pass får inte radera beviset.
+  it("undantagslistan täcker kundens filändring", () => {
+    expect(PRUNE_EXEMPT_CATEGORIES).toContain(CUSTOMER_FILES_EDIT_LOG_CATEGORY);
   });
 
   it("undantar alla product_postcheck.*-rader från repair-prunet", async () => {
