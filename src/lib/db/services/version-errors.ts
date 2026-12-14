@@ -15,6 +15,7 @@ import type { VersionErrorLog } from "./shared";
 import { appendBugRegisterEntries } from "@/lib/logging/bug-register";
 import { classifyVersionDefect } from "@/lib/logging/version-defect-signature";
 import { CUSTOMER_FILES_EDIT_LOG_CATEGORY } from "./customer-files-edit";
+import { RESTORE_SOURCE_LOG_CATEGORY } from "./restore-lineage";
 
 type VersionErrorLogPayload = {
   chatId: string;
@@ -60,6 +61,8 @@ export const PRUNE_EXEMPT_CATEGORIES = [
   SERVER_REPAIR_BUDGET_LOG_CATEGORY,
   // SM-201: the record of the customer's own file save must outlive repair passes.
   CUSTOMER_FILES_EDIT_LOG_CATEGORY,
+  // SM-202: a restored version's source, read by the repair cap, must outlive repair passes.
+  RESTORE_SOURCE_LOG_CATEGORY,
   "f3-readiness:missing-env",
   "preview:client-error",
   "server-repair:phase",

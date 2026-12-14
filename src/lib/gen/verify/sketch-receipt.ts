@@ -50,6 +50,8 @@ export type SketchReceiptPart = {
   static: SketchPartStatic;
   use: SketchPartUse;
   deferredBecause: SketchPartDeferralReason | null;
+  /** The clicked function this part builds, when it is one: the rendered check's evidence for that function (§5 B). */
+  dossierId?: string;
   /** Reserved for the rendered check in product-postcheck (§5 B); not set by the static check. */
   render?: "present" | "present_hidden" | "missing" | "deferred" | "unverified";
 };
@@ -119,6 +121,7 @@ function readPart(value: unknown): SketchReceiptPart | null {
   const use = oneOf(value.use, PART_USES);
   const statik = oneOf(value.static, PART_STATICS);
   if (!id || !use || !statik) return null;
+  const dossierId = text(value.dossierId);
   return {
     id,
     kind: text(value.kind) ?? "section",
@@ -128,6 +131,7 @@ function readPart(value: unknown): SketchReceiptPart | null {
     static: statik,
     use,
     deferredBecause: oneOf(value.deferredBecause, DEFERRALS),
+    ...(dossierId && { dossierId }),
   };
 }
 

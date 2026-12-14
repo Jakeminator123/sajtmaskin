@@ -304,6 +304,13 @@ const RETIRED_ID_LEDGER = Object.freeze([
   "SM-219",
   "SM-225",
   "SM-230",
+  // Samma dag, betalreparationen: en aterstallning nollar inte versionens
+  // reparationstak, byggaren minns versionstakets avslag till `reopensAt`, och
+  // servergranskningens reparationsslinga ger `our_fault` efter vart
+  // installfel. (SM-195 ar bara delvis ratt och star kvar oppen.)
+  "SM-202",
+  "SM-204",
+  "SM-226",
 ]);
 
 /**

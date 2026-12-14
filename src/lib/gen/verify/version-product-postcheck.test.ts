@@ -4,7 +4,9 @@ const mocks = vi.hoisted(() => ({
   version: vi.fn(), chat: vi.fn(), session: vi.fn(), lookup: vi.fn(), claim: vi.fn(), commit: vi.fn(),
   crawl: vi.fn(), begin: vi.fn(), finish: vi.fn(), remove: vi.fn(), abandon: vi.fn(), verdict: vi.fn(),
   policySkip: vi.fn(), hero: vi.fn(), telemetry: vi.fn(), summary: vi.fn(), storedDesignPlan: vi.fn(),
+  replacePart: vi.fn(),
 }));
+vi.mock("@/lib/db/chat-repository/messages", () => ({ replaceVersionMessageUiPart: mocks.replacePart }));
 vi.mock("@/lib/db/services/generation-telemetry", () => ({
   getVersionHeroChoice: mocks.hero, getTelemetryForVersion: mocks.telemetry,
 }));
@@ -43,6 +45,7 @@ import { FEATURES } from "@/lib/config";
 import { buildVersionDesignPlanPart, type DesignPlan } from "@/lib/builder/design-plan";
 import { verdictFromProductPostcheckResult } from "./product-postcheck-verdict";
 import { FOCUS_POINT_MARKER } from "@/lib/builder/focus-point-prompt";
+import { sketchReceiptPart, type SketchBuildReceiptV1 } from "./sketch-receipt";
 function setF2ProductPostcheck(value: boolean) {
   Object.defineProperty(FEATURES, "f2ProductPostcheck", { value, configurable: true });
 }
@@ -91,6 +94,7 @@ beforeEach(() => {
   mocks.hero.mockResolvedValue(undefined);
   mocks.telemetry.mockResolvedValue([]);
   mocks.policySkip.mockResolvedValue({ status: "stored", logs: [{ id: "policy1" }] });
+  mocks.replacePart.mockResolvedValue(true);
 });
 afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks(); vi.unstubAllEnvs(); });
 describe("wrapper and held core", () => {
@@ -472,5 +476,84 @@ Källa: ${previewUrl}
     mocks.acquire.mockResolvedValue(null);
     expect(await runVersionProductPostcheck(input)).toEqual({ kind: "unavailable", code: "lease_unavailable" });
     expect(mocks.claim).not.toHaveBeenCalled(); expect(mocks.crawl).not.toHaveBeenCalled();
+  });
+});
+
+// Leverans 4 §5 B: the rendered sketch receipt is saved beside the static one and never decides the version.
+describe("rendered sketch receipt", () => {
+  const SKETCH: SketchBuildReceiptV1 = {
+    v: 1, preparation: { id: "prep:1", revision: 1, digest: "d".repeat(64) }, checked: true,
+    parts: [
+      { id: "p1", kind: "section", title: "Hero", route: "/", item: null, static: "marked", use: "on_page", deferredBecause: null },
+      { id: "p3", kind: "capability", title: "Galleri", route: "/galleri", item: null, static: "marked", use: "file_only",
+        deferredBecause: null, dossierId: "gallery-lightbox" },
+    ],
+    effects: [],
+    functions: [
+      { id: "gallery-lightbox", label: "Bildgalleri med lightbox", use: "file_only" },
+      { id: "calcom-booking", label: "Bokning", use: "used" },
+    ],
+    pinned: [], sourcesDigest: null,
+  };
+  function withSketchMessage() {
+    mocks.version.mockResolvedValue({ ...version, message_id: "result" });
+    mocks.chat.mockResolvedValue({ id: "c1", messages: [
+      { id: "result", chat_id: "c1", role: "assistant", ui_parts: [sketchReceiptPart(SKETCH)] },
+    ] });
+  }
+  const sketchRender = [
+    { id: "p1", render: "present", desktop: "present", mobile: "present", reachable: true },
+    { id: "p3", render: "missing", desktop: "missing", mobile: "missing", reachable: true },
+  ];
+
+  it("asks the browser for the sketch's parts and saves what it saw on the version's message, bound to the checked files", async () => {
+    withSketchMessage();
+    mocks.crawl.mockResolvedValue({ ...clean, sketchRender });
+    const response = await runVersionProductPostcheck(input);
+
+    expect(mocks.crawl).toHaveBeenCalledWith(expect.objectContaining({ sketchRenderPlan: {
+      parts: [{ id: "p1", route: "/", item: null }, { id: "p3", route: "/galleri", item: null }], routes: ["/", "/galleri"],
+    } }));
+    expect(mocks.replacePart).toHaveBeenCalledTimes(1);
+    const [write] = mocks.replacePart.mock.calls[0];
+    expect(write).toMatchObject({ chatId: "c1", versionId: "v1", messageId: "result", filesRevision: "rev1",
+      part: { type: "sketch-render-receipt", v: 1, versionId: "v1", filesRevision: "rev1", checked: true, parts: sketchRender } });
+    expect(write.keepIf).toBeUndefined();
+    // The file-only gallery is missing on the page; booking needs the customer's account (a hard dossier in the catalogue).
+    expect(write.part.functions).toEqual([
+      { id: "gallery-lightbox", render: "missing", needsSetup: false },
+      { id: "calcom-booking", render: "unverified", needsSetup: true },
+    ]);
+    // Report only: the missing part neither blocks nor warns.
+    expect(response).toMatchObject({ kind: "result", result: { productBlocked: false, warnings: [] } });
+  });
+
+  it("saves «not checked on the page» when the browser could not run, without failing or blocking the version", async () => {
+    withSketchMessage();
+    mocks.crawl.mockResolvedValue({ ...clean, skipped: true, skippedReason: "playwright_unavailable", routesChecked: 0 });
+    const response = await runVersionProductPostcheck(input);
+
+    const [write] = mocks.replacePart.mock.calls[0];
+    expect(write.part).toMatchObject({ checked: false, reason: "playwright_unavailable" });
+    expect(write.part.parts.every(({ render }: { render: string }) => render === "unverified")).toBe(true);
+    // A run that could not read the site never replaces one that did, for the same files.
+    expect(write.keepIf).toEqual({ type: "sketch-render-receipt", filesRevision: "rev1", checked: true });
+    expect(response).toMatchObject({ kind: "result", result: { skipped: true, productBlocked: false } });
+    expect(mocks.commit.mock.calls[0][0].result.productBlocked).toBe(false);
+  });
+
+  it("keeps the stored result when the receipt cannot be written", async () => {
+    withSketchMessage();
+    mocks.crawl.mockResolvedValue({ ...clean, sketchRender });
+    mocks.replacePart.mockRejectedValue(new Error("db down"));
+    const response = await runVersionProductPostcheck(input);
+    expect(response).toMatchObject({ kind: "result", result: { productBlocked: false,
+      storageReceipt: { status: "stored", versionId: "v1", filesRevision: "rev1" } } });
+  });
+
+  it("writes nothing for a version that was not built from a sketch", async () => {
+    await runVersionProductPostcheck(input);
+    expect(mocks.crawl).toHaveBeenCalledWith(expect.not.objectContaining({ sketchRenderPlan: expect.anything() }));
+    expect(mocks.replacePart).not.toHaveBeenCalled();
   });
 });

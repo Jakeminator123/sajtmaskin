@@ -4,10 +4,8 @@ import {
   bookStreamInterruptionRepair,
   establishGenerationBilling,
   getGenerationBillingMarkerPolicy,
-  getQualityGateVersionRepairCap,
   isGenerationBillingMarkerFreeForRepair,
   isRepairBookedOnWaivedVersion,
-  type QualityGateVersionRepairCap,
   releaseStreamInterruptionRepair,
   STREAM_INTERRUPTION_REPAIR_CAP_SV,
 } from "@/lib/db/services/generation-billing";
@@ -18,6 +16,7 @@ import {
 import { prepareCredits } from "@/lib/credits/server";
 import { resolveRepairTierPlan } from "@/lib/models/repair-tier";
 import {
+  readVersionRepairCap,
   streamInterruptionRepairCapResponse,
   withStreamInterruptionRepairCapNotice,
 } from "./waived-version-repair";
@@ -114,10 +113,8 @@ export async function prepareRepairBilling(
     // three repairs of this version stopped at cost 0 in the last 24 hours,
     // a repair that is not one of its free ones is refused before any model
     // call. Read before the booking, so a capped version is never booked
-    // as a paid repair. A markerless version has no stops.
-    const versionCap: QualityGateVersionRepairCap = billingMarker
-      ? await getQualityGateVersionRepairCap({ versionId, chatId })
-      : { capped: false };
+    // as a paid repair.
+    const versionCap = await readVersionRepairCap({ chatId, versionId, hasMarker: Boolean(billingMarker) });
     // Ägarbeslut 2026-12-12 («ja 2»): a version waived after our fault
     // gets two free repairs, counted with the autofix stream's repairs of
     // the same version. One booking under the marker's lock answers free

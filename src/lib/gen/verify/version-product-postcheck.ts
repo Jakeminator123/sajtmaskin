@@ -33,7 +33,13 @@ import {
   type ProductPostcheckPreviewProbe,
 } from "./product-postcheck-preview-wait";
 import { formatProductPostcheckSkippedMessage, isNonFinalProductPostcheckSkipReason } from "./product-postcheck-skip";
-import { assessCustomerRender, createCustomerRenderPlan, readAcceptedRegistryRenderTarget, readObservedOpeningHours, type CustomerRenderReceipt } from "./customer-render-evidence";
+import {
+  assessCustomerRender, buildSketchRenderReceipt, createCustomerRenderPlan, createSketchRenderPlan,
+  readAcceptedRegistryRenderTarget, readObservedOpeningHours, type CustomerRenderReceipt,
+} from "./customer-render-evidence";
+import { getDossierById } from "@/lib/gen/dossiers/registry";
+import { readSketchBuildReceipt, type SketchBuildReceiptV1 } from "./sketch-receipt";
+import { SKETCH_RENDER_PART_TYPE, sketchRenderReceiptPart } from "./sketch-render-receipt";
 import { assessMotionLibrarySource } from "./customer-motion-library";
 import { customerFocusRoute } from "./customer-render-browser";
 import { filesRevisionFromPostcheckMeta, isNonBlockingPreviewBootResult, productPostcheckResultFromVerdict, PRODUCT_POSTCHECK_SUMMARY_CATEGORY } from "./product-postcheck-verdict";
@@ -194,6 +200,66 @@ function findVersionMessage(
     message.id === version.message_id && message.chat_id === version.chat_id && message.role === "assistant");
 }
 
+/**
+ * A clicked function that needs the customer's own provider account before it
+ * works for real: a hard dossier (`DossierEntry.class`, which the validator
+ * ties to declared `providers`). Reported in its own group, never as missing
+ * or delivered. An unreadable catalogue answers false (the row then follows
+ * the rendered check like any other function).
+ */
+function functionNeedsCustomerSetup(dossierId: string): boolean {
+  try {
+    return getDossierById(dossierId)?.class === "hard";
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Leverans 4 §5 B: the rendered sketch receipt on the version's message, after
+ * the postcheck's result is stored. Report only and best effort: a failed
+ * write is logged and changes nothing about the version, its verdict or its
+ * bill. A result without a browser read (a skipped run, our own failure)
+ * writes `checked: false`, and never replaces a receipt that did read the same
+ * files.
+ */
+async function saveSketchRenderReceipt(input: {
+  chatId: string;
+  versionId: string;
+  messageId: string | null | undefined;
+  filesRevision: string;
+  receipt: SketchBuildReceiptV1 | null;
+  result: ProductPostcheckResult;
+}): Promise<void> {
+  if (!input.receipt || !input.messageId) return;
+  try {
+    const parts = input.result.sketchRender ?? null;
+    const rendered = buildSketchRenderReceipt({
+      versionId: input.versionId,
+      filesRevision: input.filesRevision,
+      receipt: input.receipt,
+      parts,
+      reason: parts ? null : input.result.skipped ? input.result.skippedReason ?? "skipped" : "no_part_to_read",
+      needsSetup: functionNeedsCustomerSetup,
+    });
+    // Loaded here, not at module top: the messages repository opens the DB
+    // client on import, and callers of this module load without a database.
+    const { replaceVersionMessageUiPart } = await import("@/lib/db/chat-repository/messages");
+    await replaceVersionMessageUiPart({
+      chatId: input.chatId,
+      versionId: input.versionId,
+      messageId: input.messageId,
+      filesRevision: input.filesRevision,
+      part: sketchRenderReceiptPart(rendered),
+      ...(!rendered.checked && {
+        keepIf: { type: SKETCH_RENDER_PART_TYPE, filesRevision: input.filesRevision, checked: true },
+      }),
+    });
+  } catch (error) {
+    console.warn("[product-postcheck] sketch render receipt not saved:", error);
+  }
+}
+
 /** Public server wrapper. Authorization belongs to its HTTP/parent caller. */
 export async function runVersionProductPostcheck(input: VersionProductPostcheckInput): Promise<VersionProductPostcheckOutcome> {
   const deadlineAt = input.deadlineAt ?? Date.now() + PRODUCT_POSTCHECK_ROUTE_BUDGET_MS;
@@ -337,6 +403,9 @@ export async function runHeldVersionProductPostcheck(input: VersionProductPostch
       getChat(input.chatId),
     ]);
     if (!(await current())) return await discard();
+    // Leverans 4 §5 B: the confirmed sketch's parts, from the receipt finalize saved on this version's message.
+    const sketchReceipt = readSketchBuildReceipt(findVersionMessage(chat, version)?.ui_parts);
+    const sketchRenderPlan = createSketchRenderPlan(sketchReceipt);
     const key = claimKey(input.versionId, target, mutationRevision);
     const claim = await claimProductPostcheckRun({ chatId: input.chatId, owner: input.userId, key,
       requireHeroReceipt: Boolean(heroChoice) });
@@ -353,6 +422,8 @@ export async function runHeldVersionProductPostcheck(input: VersionProductPostch
       if (stored.status === "superseded") return await discard();
       if (stored.status !== "stored") return unavailable("claim_unavailable");
       result.storageReceipt = { status: "stored", versionId: input.versionId, filesRevision: input.held.filesRevision };
+      await saveSketchRenderReceipt({ chatId: input.chatId, versionId: input.versionId, messageId: version.message_id,
+        filesRevision: input.held.filesRevision, receipt: sketchReceipt, result });
       if (result.skipped && result.attestation && !isNonFinalProductPostcheckSkipReason(result.skippedReason) && result.skippedReason !== "preview_not_ready") {
         emitPostcheckDegraded({ versionId: input.versionId, chatId: input.chatId,
           reason: result.skippedReason ?? "unknown", checkedUrl: result.checkedUrl ?? null,
@@ -446,7 +517,8 @@ export async function runHeldVersionProductPostcheck(input: VersionProductPostch
         lifecycleToken: target.lifecycleToken, versionNumber: version.version_number,
         liveReviewAllowed: liveReviewSession?.allowed === true,
         ...(liveReviewPilotRoute ? { liveReviewPilotRoute } : {}),
-        ...(customerRenderPlan ? { customerRenderPlan, customerRenderBefore, customerMotionLibrary } : {}) });
+        ...(customerRenderPlan ? { customerRenderPlan, customerRenderBefore, customerMotionLibrary } : {}),
+        ...(sketchRenderPlan ? { sketchRenderPlan } : {}) });
       if (!(await current())) return await discard();
       if (acceptedRegistrySection !== undefined && !productResult.productBlocked &&
           productResult.skippedReason !== "preview_superseded" &&

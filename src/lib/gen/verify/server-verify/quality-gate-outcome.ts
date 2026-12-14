@@ -4,7 +4,7 @@
  * of it (`qualityGateHttpResponse` and `verificationOutcomeFromQualityGate`).
  */
 import type { QualityGateStopCause, QualityGateStopVerdict } from "@/lib/db/services/generation-billing";
-import { toolingInstallFailureKind } from "../gate-code-refusal";
+import { gateFailedOnlyOnOurTooling } from "../gate-code-refusal";
 import type { VisualQAResult } from "../visual-qa";
 import type { QualityGateCheckResult } from "../preview-quality-gate";
 import type { Tier3ReadinessResult } from "../tier3-readiness";
@@ -75,11 +75,7 @@ export type QualityGateOutcomeKind = QualityGateOutcome["kind"];
 export function qualityGateStopVerdict(outcome: QualityGateOutcome): QualityGateStopVerdict | undefined {
   if (outcome.kind === "promotion_blocked") return "rejected";
   if (outcome.kind !== "failed") return undefined;
-  const failing = outcome.evidence.checks.filter((check) => !check.passed);
-  return failing.length > 0 &&
-    failing.every((check) => check.repairable === false || toolingInstallFailureKind(check) !== null)
-    ? "our_fault"
-    : "rejected";
+  return gateFailedOnlyOnOurTooling(outcome.evidence.checks) ? "our_fault" : "rejected";
 }
 
 /**
@@ -90,10 +86,8 @@ export function qualityGateStopVerdict(outcome: QualityGateOutcome): QualityGate
  * (`QualityGateStopCause`); undefined for every other outcome.
  */
 export function qualityGateStopCause(outcome: QualityGateOutcome): QualityGateStopCause | undefined {
-  if (qualityGateStopVerdict(outcome) !== "our_fault" || outcome.kind !== "failed") return undefined;
-  return outcome.evidence.checks.some((check) => !check.passed && toolingInstallFailureKind(check) !== null)
-    ? "install_tooling"
-    : undefined;
+  if (outcome.kind !== "failed") return undefined;
+  return gateFailedOnlyOnOurTooling(outcome.evidence.checks)?.installTooling ? "install_tooling" : undefined;
 }
 
 function stopped(reason: string, retryable: boolean, vmGatePassed = false): VersionVerificationOutcome {
