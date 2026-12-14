@@ -145,6 +145,38 @@ describe.each(MODES)("confirmedChoicesOnly on %s", (mode) => {
     expect(order).toContain("Site subject: Hair salon in Lund");
   });
 
+  // L2 PR C: a click beats a "no" in the free text, the confirmed requirements
+  // included; only the basis' own deselection removes a block.
+  it("keeps a clicked block that the free text says no to", async () => {
+    const booking = { dossierIds: ["calcom-booking"] };
+    const refusing = `${prompt}\n\nSka inte med:\n- Ingen bokning`;
+    const clicked = await resolve({ confirmedChoicesOnly: true, initBuildChoices: booking });
+    const refused = await resolve({
+      confirmedChoicesOnly: true, initBuildChoices: booking, prompt: refusing, originalCustomerPrompt: refusing,
+    });
+    expect(chosen(clicked).dossiers).toContain("calcom-booking");
+    expect(chosen(refused)).toEqual(chosen(clicked));
+  });
+
+  it("builds no block the basis deselected, also when a requirement asks for it", async () => {
+    const asking = `${prompt}\n\nSka med:\n- Onlinebokning`;
+    const base = await resolve({
+      confirmedChoicesOnly: true, prompt: asking, originalCustomerPrompt: asking,
+      initBuildChoices: { dossierIds: ["gallery-lightbox"], excludedDossierIds: ["calcom-booking"] },
+    });
+    expect(chosen(base)).toEqual(onlyGallery);
+  });
+
+  it("adds no function and no contract for a requirement that names one (webbshop med Stripe)", async () => {
+    const asking = `${prompt}\n\nSka med:\n- Webbshop med Stripe`;
+    const base = await resolve({
+      confirmedChoicesOnly: true, prompt: asking, originalCustomerPrompt: asking, initBuildChoices: contactClick,
+    });
+    expect(chosen(base)).toEqual(onlyContactForm);
+    expect(contractProviders(base)).not.toContain("stripe");
+    expect(JSON.stringify(base.dossierRequestedCapabilities)).not.toMatch(/ecommerce|payments/u);
+  });
+
   it("still honors a deselection of a block the text names (init-exclusions)", async () => {
     const run = (excludedDossierIds?: string[]) => resolve({
       confirmedChoicesOnly: true, customerIntent: bookingIntent,
@@ -159,6 +191,15 @@ describe.each(MODES)("confirmedChoicesOnly on %s", (mode) => {
 });
 
 describe("without confirmedChoicesOnly (today's outcome)", () => {
+  it("keyword: a no in the text still removes a clicked block", async () => {
+    vi.stubEnv(ENV_KEY, "keyword");
+    const refusing = `${prompt}\n\nIngen bokning.`;
+    const base = await resolve({
+      initBuildChoices: { dossierIds: ["calcom-booking"] }, prompt: refusing, originalCustomerPrompt: refusing,
+    });
+    expect(chosen(base).dossiers).not.toContain("calcom-booking");
+  });
+
   it("keyword: the intent's booking claim adds booking next to the click", async () => {
     vi.stubEnv(ENV_KEY, "keyword");
     const base = await resolve({ initBuildChoices: { dossierIds: ["gallery-lightbox"] }, customerIntent: bookingIntent });

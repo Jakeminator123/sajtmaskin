@@ -192,6 +192,7 @@ vi.mock("@/lib/auth/session", () => ({
 }));
 
 vi.mock("@/lib/builder/prompt-limits", () => ({
+  MAX_CHAT_MESSAGE_CHARS: 20_000,
   WARN_CHAT_MESSAGE_CHARS: 20_000,
   WARN_CHAT_SYSTEM_CHARS: 20_000,
   MAX_AI_BRIEF_PROMPT_CHARS: 20_000,
@@ -462,6 +463,7 @@ import { acquireUserGenerationLock, resetChatGenerationLocksForTests } from "@/l
 import { GENERATION_STOP_POLL_MS, GenerationStoppedError } from "@/lib/gen/stream/generation-work";
 import { tryGenerateServerAutoBrief } from "@/lib/builder/site-brief-generation";
 import { buildInitBuildChoicesInstructions, DEFAULT_INIT_BUILD_CHOICES } from "@/lib/builder/init-build-choices";
+import { MAX_CHAT_MESSAGE_CHARS } from "@/lib/builder/prompt-limits";
 import { POST, maxDuration, runtime } from "./route";
 
 const realHandleCreateChatStreamPost = (
@@ -1123,23 +1125,42 @@ describe("POST /api/engine/chats/stream own-engine route (migrated from v0)", ()
     });
 
     // Review of #2248: with only the clicks counting, the order carries no contact quotes from the
-    // intent. The confirmed facts' phone and e-mail still reach the build, from the project the claim checked.
-    it("carries the confirmed business facts' phone and e-mail to the build", async () => {
-      const facts = {
-        hours: { mode: "unspecified", week: null },
+    // intent. Review of #2251, F3: the facts frozen at confirmation reach the build (phone and e-mail
+    // included), never a new read: facts changed since, or a read that fails, do not change the build.
+    it("builds the business facts frozen at confirmation, not the project's current ones", async () => {
+      const confirmedFacts = {
+        hours: { mode: "unspecified" as const, week: null },
         contact: { phone: "040-12 34 56", email: "hej@frisor.test", orgNumber: null, address: null },
         lastSetAt: "2026-12-13T09:00:00.000Z",
       };
-      loadBusinessFactsForProject.mockResolvedValueOnce(facts);
+      const changedFacts = { ...confirmedFacts, contact: { ...confirmedFacts.contact, email: "ny@frisor.test" } };
+      preparationService.claim.mockResolvedValueOnce({ ok: true,
+        frozen: { ...frozen, facts: { business: confirmedFacts, lastSetAt: confirmedFacts.lastSetAt } } });
+      loadBusinessFactsForProject.mockResolvedValue(changedFacts);
       buildFinishes();
+      shouldRunServerAutoBrief.mockReturnValueOnce(true);
       const response = await preparedRequest();
       expect(response.status).toBe(200);
       await response.text();
-      expect(preparationService.claim).toHaveBeenCalledWith(owner, expect.anything());
-      expect(loadBusinessFactsForProject).toHaveBeenCalledWith(owner.projectId);
+      const factReads = loadBusinessFactsForProject.mock.calls.length;
+      loadBusinessFactsForProject.mockReset().mockResolvedValue(null);
+      expect(factReads).toBe(0);
       const input = resolveOrchestrationBase.mock.calls[0]![0] as Record<string, unknown>;
       expect(input.confirmedChoicesOnly).toBe(true);
-      expect(input.businessFacts).toEqual(facts);
+      expect(input.businessFacts).toEqual(confirmedFacts);
+      expect(tryGenerateServerAutoBrief).toHaveBeenCalledWith(expect.objectContaining({ businessFacts: confirmedFacts }));
+    });
+
+    // Review of #2251, F1: a revision confirmed before its requirements were counted may be too long; never cut.
+    it("refuses an order with requirements over the start's ceiling with 409 and writes no receipt", async () => {
+      preparationService.claim.mockResolvedValueOnce({ ok: true, frozen: { ...frozen, basis: { ...frozen.basis,
+        prompt: "x".repeat(MAX_CHAT_MESSAGE_CHARS - 20),
+        requirements: { goals: ["Fler bokningar"], tone: null, include: ["Prislista"], exclude: [] } } } });
+      const response = await preparedRequest();
+      expect(response.status).toBe(409);
+      expect(await response.json()).toMatchObject({ reason: "preparation_capacity" });
+      expect(prepareCredits).not.toHaveBeenCalled();
+      expect(buildOrders.accept).not.toHaveBeenCalled();
     });
 
     it("lets one of two keys build: the start that finds another live order fails its own receipt and gets 409", async () => {

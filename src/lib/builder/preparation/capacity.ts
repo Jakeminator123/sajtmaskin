@@ -5,8 +5,10 @@
  *
  * - `"init-choices"` (L2's start, `InitBuildChoices`): pages
  *   `MAX_PAGE_COUNT_CHOICE`, dossier ids `MAX_INIT_DOSSIER_IDS`, the order as
- *   the chat message (`MAX_CHAT_MESSAGE_CHARS`). The choices have no component
- *   field, so a component only travels as description.
+ *   the chat message (`MAX_CHAT_MESSAGE_CHARS`), counted with the customer's
+ *   requirements block (`preparedOrderText`), as the start sends it. The
+ *   choices have no component field, so a component only travels as
+ *   description.
  * - `"agent-order"` (the agent's `start_build`, the sketch's order in PR B and
  *   L4): `MAX_AGENT_CAPABILITIES`, `MAX_AGENT_COMPONENTS` and
  *   `START_BUILD_PROMPT_MAX_CHARS`, which that transport cuts silently today.
@@ -20,6 +22,7 @@ import { MAX_CHAT_MESSAGE_CHARS } from "@/lib/builder/prompt-limits";
 import { MAX_AGENT_CAPABILITIES, MAX_AGENT_COMPONENTS } from "@/lib/openclaw/agent-build-order";
 import { START_BUILD_PROMPT_MAX_CHARS } from "@/lib/openclaw/text-field-actions";
 import { preparationDigest } from "./digest";
+import { preparedOrderText } from "./order-text";
 import { sketchCapacityInput } from "./sketch-basis";
 import type { CapacityItem, CapacityReport, CapacityTransport, PreparationBasisV1 } from "./types";
 
@@ -99,11 +102,19 @@ function componentsItem(components: string[], limit: number): CapacityItem {
   };
 }
 
-function orderTextItem(length: number, limit: number): CapacityItem {
+function orderTextItem(length: number, limit: number, withRequirements: boolean): CapacityItem {
   return length <= limit
     ? { key: "orderText", limit, requested: length, outcome: "fits", ids: [], customerText: "Beställningstexten ryms." }
     : { key: "orderText", limit, requested: length, outcome: "rejected", ids: [],
-        customerText: `Beställningen är ${length} tecken, och bygget tar högst ${limit}. Korta den innan ni bekräftar.` };
+        customerText: withRequirements
+          ? `Beställningen med era krav är ${length} tecken, och bygget tar högst ${limit}. Korta texten eller kraven innan ni bekräftar.`
+          : `Beställningen är ${length} tecken, och bygget tar högst ${limit}. Korta den innan ni bekräftar.` };
+}
+
+/** The `init-choices` start sends the requirements in its order text; without them the item is as before. */
+function orderTextOf(basis: PreparationBasisV1, transport: CapacityTransport, limit: number): CapacityItem {
+  const text = transport === "init-choices" ? preparedOrderText(basis) : basis.prompt;
+  return orderTextItem(text.length, limit, text !== basis.prompt);
 }
 
 /**
@@ -134,7 +145,7 @@ export function evaluatePreparationCapacity(
     },
     hardConnectionsItem(hard),
     componentsItem(unique(sketch.components), limits.components),
-    orderTextItem(basis.prompt.length, limits.orderText),
+    orderTextOf(basis, transport, limits.orderText),
   ];
   return { transport, items, digest: preparationDigest({ transport, items }) };
 }

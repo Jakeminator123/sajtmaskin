@@ -239,10 +239,13 @@ describe.skipIf(!target.url)("the build basis against real Postgres (delivery 2,
     await receipts.failBuildRequest(first);
     expect(await claim(owner, 1, k2)).toMatchObject({ ok: true });
 
-    // Stopped by the customer after admission: a new key takes over.
-    await admit(owner, k2, id);
+    // Stopped by the customer after admission: locked while the stopped build can still save and charge
+    // (review of #2251, F2); once it settled without a version, a new key takes over.
+    const second = await admit(owner, k2, id);
     expect(await claim(owner, 1, k3)).toMatchObject({ ok: false, reason: "already_started" });
     expect(await receipts.stopBuildRequest(owner.userId, owner.projectId, k2, null)).toMatchObject({ stopped: true });
+    expect(await claim(owner, 1, k3)).toMatchObject({ ok: false, reason: "already_started" });
+    await receipts.settleBuildRequest(second);
     expect(await claim(owner, 1, k3)).toMatchObject({ ok: true });
 
     // Stopped before admission: the tombstone names no confirmation, the late order builds nothing.
@@ -272,7 +275,7 @@ describe.skipIf(!target.url)("the build basis against real Postgres (delivery 2,
     expect(await claim(owner, 1, k1)).toMatchObject({ ok: true });
   });
 
-  it("writes the confirmation into the receipt, and a stopped receipt that got its version locks (PR C)", async () => {
+  it("writes the confirmation into the receipt; a stopped receipt locks while its build runs and once it got its version (PR C)", async () => {
     const owner = await newProject("stopped_version");
     const saved = await save(owner, null);
     const { id } = await confirm(owner, 1, saved.digest);
@@ -281,10 +284,14 @@ describe.skipIf(!target.url)("the build basis against real Postgres (delivery 2,
     const first = await admit(owner, k1, id);
     expect((await rawPayload(first.id))?.preparation).toEqual(receiptPreparation(id));
 
-    // Avbryt while the build runs: no version yet, so the stop releases the confirmation.
+    // Avbryt while the build runs: no version yet, but the stopped build can still save one and be charged.
     expect(await receipts.stopBuildRequest(owner.userId, owner.projectId, k1, null)).toMatchObject({ stopped: true });
+    expect(await otherLive(owner, id, k2)).toEqual({ requestKey: k1 });
+    // A stopped receipt that outlived its build frees the confirmation (the alias's own created_at decides).
+    await pool.query("update prompt_handoffs set created_at = now() - interval '2 days' where id = $1", [first.id]);
     expect(await otherLive(owner, id, k2)).toBeNull();
-    // The build saved its version anyway: the revision was built and charged, so it locks.
+    await pool.query("update prompt_handoffs set created_at = now() where id = $1", [first.id]);
+    // The build saved its version: the revision was built and charged, so it locks.
     await receipts.completeBuildRequest(first, randomUUID());
     expect(await rawPayload(first.id)).toMatchObject({ stopRequested: true, pending: false });
     expect(await otherLive(owner, id, k2)).toEqual({ requestKey: k1 });

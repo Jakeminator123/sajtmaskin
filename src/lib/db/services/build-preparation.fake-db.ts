@@ -17,6 +17,8 @@ export type FakeHandoffRow = {
   user_id: string | null;
   session_id: string | null;
   payload: Record<string, unknown> | null;
+  /** Milliseconds since the epoch; a row without one was written just now. */
+  created_at?: number;
 };
 
 type Statement = { text: string; params: unknown[] };
@@ -31,7 +33,7 @@ const INSERT_WHILE_OWNED =
   `on conflict ("id") do nothing returning "id"`;
 
 /** `otherLiveOrder` as rendered: another live receipt on the confirmation. */
-const LIVE_ORDER = String.raw`\("receipt"\."source" = \$(\d+) and "receipt"\."user_id" = \$(\d+) and "receipt"\."project_id" = \$(\d+) and "receipt"\."payload"->'preparation'->>'id' = \$(\d+) and "receipt"\."id" <> \$(\d+) and coalesce\("receipt"\."payload"->>'failed', ''\) <> 'true' and \(coalesce\("receipt"\."payload"->>'stopRequested', ''\) <> 'true' or "receipt"\."payload"->>'versionId' is not null\)\)`;
+const LIVE_ORDER = String.raw`\("receipt"\."source" = \$(\d+) and "receipt"\."user_id" = \$(\d+) and "receipt"\."project_id" = \$(\d+) and "receipt"\."payload"->'preparation'->>'id' = \$(\d+) and "receipt"\."id" <> \$(\d+) and coalesce\("receipt"\."payload"->>'failed', ''\) <> 'true' and \(coalesce\("receipt"\."payload"->>'stopRequested', ''\) <> 'true' or "receipt"\."payload"->>'versionId' is not null or \("receipt"\."payload"->>'pending' = 'true' and coalesce\("receipt"\."payload"->>'settled', ''\) <> 'true' and "receipt"\."created_at" > now\(\) - \$(\d+) \* interval '1 second'\)\)\)`;
 // A single-table select names the column without the alias.
 const SELECT_LIVE_ORDER = new RegExp(String.raw`^select "payload" from ${ROW} "receipt" where ${LIVE_ORDER} limit \$(\d+)$`);
 
@@ -42,14 +44,17 @@ export function createPreparationFakeDb() {
 
   const param = (params: unknown[], index: string) => params[Number(index) - 1];
 
-  /** The receipts `LIVE_ORDER` matches, with its capture groups 1–5. */
+  /** The receipts `LIVE_ORDER` matches, with its capture groups 1–6. */
   const liveOrders = (m: RegExpExecArray, params: unknown[]) => [...rows.values()].filter((receipt) => {
     const payload = receipt.payload ?? {};
     const preparation = payload.preparation as { id?: unknown } | undefined;
+    const now = Date.now();
+    const stillRunning = String(payload.pending) === "true" && String(payload.settled) !== "true" &&
+      (receipt.created_at ?? now) > now - Number(param(params, m[6]!)) * 1000;
     return receipt.source === param(params, m[1]!) && receipt.user_id === param(params, m[2]!) &&
       receipt.project_id === param(params, m[3]!) && preparation?.id === param(params, m[4]!) &&
       receipt.id !== param(params, m[5]!) && String(payload.failed) !== "true" &&
-      (String(payload.stopRequested) !== "true" || (payload.versionId ?? null) !== null);
+      (String(payload.stopRequested) !== "true" || (payload.versionId ?? null) !== null || stillRunning);
   });
 
   /** Every predicate the service writes, as a regex over the rendered WHERE and its check. */

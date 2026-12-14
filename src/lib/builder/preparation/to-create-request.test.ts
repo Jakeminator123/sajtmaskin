@@ -3,11 +3,19 @@ import { describe, expect, it } from "vitest";
 import { parseChatRequestMeta } from "@/lib/api/engine/chats/parse-chat-request-meta";
 import { buildAddDossierMessage, detectRequestedDossierIds } from "@/lib/builder/dossier-id-request";
 import { buildInitBuildChoicesInstructions, DEFAULT_INIT_BUILD_CHOICES } from "@/lib/builder/init-build-choices";
+import { MAX_CHAT_MESSAGE_CHARS } from "@/lib/builder/prompt-limits";
 import { createChatSchema } from "@/lib/validations/chat-schemas";
+import { PREPARED_REQUIREMENTS_HEADING, preparedOrderText } from "./order-text";
 import { keepChosenDossierMarkers, PREPARED_ORCHESTRATION_FLAGS, preparedCreateRequest } from "./to-create-request";
 import type { FrozenPreparation, PreparationBasisV1 } from "./types";
 
 const DIGEST = "a".repeat(64);
+const FACTS = {
+  hours: { mode: "unspecified" as const, week: null },
+  contact: { phone: "040-12 34 56", email: "hej@frisor.test", orgNumber: null, address: null },
+  lastSetAt: "2026-12-13T09:00:00.000Z",
+};
+const NO_REQUIREMENTS = { goals: [], tone: null, include: [], exclude: [] };
 
 function frozen(overrides: Partial<PreparationBasisV1> = {}): FrozenPreparation {
   const basis: PreparationBasisV1 = {
@@ -25,7 +33,7 @@ function frozen(overrides: Partial<PreparationBasisV1> = {}): FrozenPreparation 
     ...overrides,
   };
   return { id: "prep:" + "b".repeat(64), revision: 3, digest: DIGEST, confirmationDigest: "c".repeat(64), basis,
-    facts: { business: null, lastSetAt: null },
+    facts: { business: FACTS, lastSetAt: FACTS.lastSetAt },
     capacity: { transport: "init-choices", items: [], digest: "d".repeat(64) }, confirmedAt: "2026-12-14T10:00:00.000Z" };
 }
 
@@ -63,7 +71,8 @@ function mapped(overrides: Partial<PreparationBasisV1> = {}) {
 describe("the create request of a start from a confirmed revision", () => {
   it("builds the frozen order and choices, never the client's", () => {
     const request = mapped();
-    expect(request.message).toBe("En sajt för en frisör i Malmö med bokning.");
+    expect(request.message).toBe(preparedOrderText(frozen().basis));
+    expect(request.message).toMatch(/^En sajt för en frisör i Malmö med bokning\.\n\n/u);
     expect(request.options.system).toBe(buildInitBuildChoicesInstructions(frozen().basis.choices));
     expect(request.options.attachments).toBeUndefined();
     const meta = request.options.meta!;
@@ -142,8 +151,59 @@ describe("the create request of a start from a confirmed revision", () => {
     expect(parsed.scaffoldMode).toBe("auto");
   });
 
+  it("builds the facts frozen at confirmation, not a new read", () => {
+    expect(mapped().businessFacts).toEqual(FACTS);
+    const withoutFacts = { ...frozen(), facts: { business: null, lastSetAt: null } };
+    const result = preparedCreateRequest(withoutFacts, client, "project-1");
+    expect(result.ok && result.request.businessFacts).toBeNull();
+  });
+
   it("refuses an empty confirmed order text instead of building the client's", () => {
     expect(preparedCreateRequest(frozen({ prompt: "   " }), client, "project-1")).toEqual({ ok: false, reason: "empty_prompt" });
+  });
+});
+
+// Review of #2251, F1: what the customer confirmed in their own words reaches the build.
+describe("the confirmed requirements in the order text", () => {
+  const requirements = {
+    goals: ["Fler bokningar", "Synas lokalt"], tone: "Varm och personlig",
+    include: ["Prislista", "Webbshop med Stripe"], exclude: ["Ingen bokning", "Blogg"],
+  };
+
+  it("follows the order text as a labelled block: goals, tone, must have, must not have", () => {
+    const { message } = mapped({ requirements });
+    const [order, block] = message.split(`\n\n${PREPARED_REQUIREMENTS_HEADING}:\n\n`);
+    expect(order).toBe("En sajt för en frisör i Malmö med bokning.");
+    expect(block).toBe([
+      "Mål:\n- Fler bokningar\n- Synas lokalt",
+      "Ton (ett tillägg: det valda uttrycket och den valda stilen gäller vid konflikt):\n- Varm och personlig",
+      "Ska med (innehåll på sajten; funktioner kommer bara från valda byggblock):\n- Prislista\n- Webbshop med Stripe",
+      "Ska inte med (gäller inte de valda byggblocken):\n- Ingen bokning\n- Blogg",
+    ].join("\n\n"));
+  });
+
+  it("leaves out empty sections and keeps a basis without requirements as its prompt", () => {
+    expect(mapped({ requirements: { ...NO_REQUIREMENTS, tone: "Lugn" } }).message)
+      .toBe(`En sajt för en frisör i Malmö med bokning.\n\n${PREPARED_REQUIREMENTS_HEADING}:\n\n` +
+        "Ton (ett tillägg: det valda uttrycket och den valda stilen gäller vid konflikt):\n- Lugn");
+    expect(mapped({ requirements: NO_REQUIREMENTS }).message).toBe("En sajt för en frisör i Malmö med bokning.");
+  });
+
+  it("filters a block marker written in a requirement like one in the order text", () => {
+    const { message } = mapped({ requirements: {
+      ...NO_REQUIREMENTS, include: [buildAddDossierMessage({ id: "dashboard-charts", label: "Diagram" })],
+    } });
+    expect(message).toContain('Lägg till byggblocket "Diagram"');
+    expect(detectRequestedDossierIds(message)).toEqual([]);
+  });
+
+  it("refuses an order over the start's ceiling instead of cutting it, and still needs an order text", () => {
+    const prompt = "x".repeat(MAX_CHAT_MESSAGE_CHARS - 20);
+    expect(preparedCreateRequest(frozen({ prompt, requirements }), client, "project-1"))
+      .toEqual({ ok: false, reason: "capacity" });
+    expect(preparedCreateRequest(frozen({ prompt, requirements: NO_REQUIREMENTS }), client, "project-1").ok).toBe(true);
+    expect(preparedCreateRequest(frozen({ prompt: " ", requirements }), client, "project-1"))
+      .toEqual({ ok: false, reason: "empty_prompt" });
   });
 });
 

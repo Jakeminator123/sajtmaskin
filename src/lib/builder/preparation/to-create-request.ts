@@ -1,9 +1,9 @@
 /**
  * A start from a confirmed revision (L2 PR C): the create request the build
- * runs, made from the frozen basis alone. What to build (the order text, the
- * Byggval choices, the clicked blocks, the look) comes only from the
- * confirmation; the request may only say how to run it (model, thinking,
- * images, privacy). The client's `meta.brief`, `system`, attachments, handoff
+ * runs, made from the frozen basis alone. What to build (the order text with
+ * the customer's requirements, the Byggval choices, the clicked blocks, the
+ * look, the confirmed business facts) comes only from the confirmation; the
+ * request may only say how to run it (model, thinking, images, privacy). The client's `meta.brief`, `system`, attachments, handoff
  * id and every other meta field are dropped, so nothing can be slipped past
  * what the customer confirmed. No database, no model; the scaffold of a chosen
  * variant is read from the static variant registry.
@@ -22,7 +22,10 @@ import {
 import { getVariantById } from "@/lib/gen/scaffold-variants/registry";
 import type { ScaffoldId } from "@/lib/gen/scaffolds/types";
 import type { OrchestrationInput } from "@/lib/gen/orchestrate/types";
+import { MAX_CHAT_MESSAGE_CHARS } from "@/lib/builder/prompt-limits";
+import type { BusinessFactsPersisted } from "@/lib/projects/business-facts-schema";
 import type { createChatSchema } from "@/lib/validations/chat-schemas";
+import { preparedOrderText } from "./order-text";
 import type { FrozenPreparation } from "./types";
 
 type CreateChatOptions = Omit<z.infer<typeof createChatSchema>, "message">;
@@ -63,6 +66,8 @@ export type PreparedCreateRequest = {
   /** Hashed into the server brief's identity, so a brief belongs to one confirmed revision. */
   briefHashFields: { preparationDigest: string };
   orchestration: typeof PREPARED_ORCHESTRATION_FLAGS;
+  /** The facts frozen at confirmation (the claim refuses a start once they changed), never a new read. */
+  businessFacts: BusinessFactsPersisted | null;
 };
 
 /**
@@ -87,17 +92,24 @@ export function keepChosenDossierMarkers(text: string, chosen: readonly string[]
  * The create request for a claimed start. `client` is the validated request;
  * only its run settings are kept. `appProjectId` is the owner-checked project.
  * An empty confirmed order text cannot start a build in L2 (the sketch reaches
- * the build only in L4).
+ * the build only in L4). The requirements block joins the order text before
+ * the markers are filtered, so a marker in it is filtered too. An order text
+ * over the start's ceiling (confirmed before the requirements were counted at
+ * confirmation) is refused, never cut.
  */
 export function preparedCreateRequest(
   frozen: FrozenPreparation,
   client: CreateChatOptions,
   appProjectId: string,
-): { ok: true; request: PreparedCreateRequest } | { ok: false; reason: "empty_prompt" } {
+): { ok: true; request: PreparedCreateRequest } | { ok: false; reason: "empty_prompt" | "capacity" } {
   const { basis } = frozen;
   const choicesMeta = buildInitBuildChoicesMeta(basis.choices);
-  const message = keepChosenDossierMarkers(basis.prompt, choicesMeta.dossierIds ?? []).trim();
-  if (!message) return { ok: false, reason: "empty_prompt" };
+  const chosenIds = choicesMeta.dossierIds ?? [];
+  if (!keepChosenDossierMarkers(basis.prompt, chosenIds).trim()) return { ok: false, reason: "empty_prompt" };
+  // The same text and ceiling as the confirmation's capacity check (`capacity.ts`, `init-choices`).
+  const orderText = preparedOrderText(basis);
+  if (orderText.length > MAX_CHAT_MESSAGE_CHARS) return { ok: false, reason: "capacity" };
+  const message = keepChosenDossierMarkers(orderText, chosenIds).trim();
 
   const { designThemePreset, themeColors } = basis.theme;
   const scaffoldId = scaffoldForConfirmedVariant(basis.choices, choicesMeta.variantId) ?? choicesMeta.scaffoldId;
@@ -141,6 +153,7 @@ export function preparedCreateRequest(
       receipt: { id: frozen.id, revision: frozen.revision, digest: frozen.digest },
       briefHashFields: { preparationDigest: frozen.digest },
       orchestration: PREPARED_ORCHESTRATION_FLAGS,
+      businessFacts: frozen.facts.business,
     },
   };
 }

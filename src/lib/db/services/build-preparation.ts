@@ -27,7 +27,7 @@ import type {
   PreparationFacts,
 } from "@/lib/builder/preparation/types";
 import { readBusinessFactsForProject } from "@/lib/projects/business-facts-loader";
-import { BUILD_REQUEST_PREFIX, BUILD_REQUEST_SOURCE } from "./build-request";
+import { BUILD_REQUEST_DEAD_AFTER_SECONDS, BUILD_REQUEST_PREFIX, BUILD_REQUEST_SOURCE } from "./build-request";
 
 /**
  * The build basis as two row types in `prompt_handoffs`, no migration: one
@@ -133,10 +133,14 @@ async function insertWhileOwned(
  * Another order that builds, or built, from this confirmation. A live order is
  * a build receipt of the account and project whose
  * `payload->'preparation'->>'id'` names the confirmation (`acceptBuildRequest`
- * writes it), that did not fail, and that the customer did not stop before it
- * saved a version: a stopped build that still finished (`versionId` set) built
- * the revision and was charged, so it locks like any completed one. A
- * tombstone (a stop before admission) is failed and names nothing. The
+ * writes it) and that did not fail. A stopped order still locks while its build
+ * can run (pending, not settled, younger than `BUILD_REQUEST_DEAD_AFTER_SECONDS`):
+ * Avbryt frees the account at once, but the stopped build saves what it has and
+ * is charged. It also locks once it saved a version (`versionId`). It frees the
+ * confirmation when it ended without one (failed, settled or completed without
+ * a version) or outlived its build. A tombstone (a stop before admission) is
+ * failed and names nothing. The age is the receipt alias's own `created_at`,
+ * never `receiptOutlivedItsBuild()`, which names the outer table. The
  * caller's own order is not another one: its receipt replays. Scoped by the
  * receipt's columns, not by an id computed from a holder, so an account move
  * takes the lock along.
@@ -150,7 +154,7 @@ function otherLiveOrder(owner: PreparationOwner, confirmationId: string, key: st
     sql`${receipt.payload}->'preparation'->>'id' = ${confirmationId}`,
     ne(receipt.id, buildReceiptId(owner, key)),
     sql`coalesce(${receipt.payload}->>'failed', '') <> 'true'`,
-    sql`(coalesce(${receipt.payload}->>'stopRequested', '') <> 'true' or ${receipt.payload}->>'versionId' is not null)`,
+    sql`(coalesce(${receipt.payload}->>'stopRequested', '') <> 'true' or ${receipt.payload}->>'versionId' is not null or (${receipt.payload}->>'pending' = 'true' and coalesce(${receipt.payload}->>'settled', '') <> 'true' and ${receipt.created_at} > now() - ${BUILD_REQUEST_DEAD_AFTER_SECONDS} * interval '1 second'))`,
   )!;
   return { receipt, where };
 }
@@ -348,10 +352,10 @@ export type ClaimPreparationStartResult =
  * `x-build-request-id`). The same key again is the same order. Any key is
  * refused while another order is live on this confirmation: an accepted
  * build receipt that names it in `payload->'preparation'->>'id'`, did not
- * fail, and was not stopped before it saved a version (`otherLiveOrder`),
+ * fail, and, if stopped, still runs or saved a version (`otherLiveOrder`),
  * whichever key holds the claim. A holder whose start never became a live
- * order (it failed before or after `acceptBuildRequest`, was stopped without a
- * version, or never got that far) is taken over. The conditional UPDATE is the
+ * order (it failed before or after `acceptBuildRequest`, was stopped and ended
+ * without a version, or never got that far) is taken over. The conditional UPDATE is the
  * arbiter between parallel claims. A facts read that fails throws: the start
  * must not read it as «no facts».
  */

@@ -217,6 +217,7 @@ const PREPARATION_REFUSALS = {
   facts_changed: "Företagsuppgifterna har ändrats sedan bekräftelsen. Bekräfta byggunderlaget igen.",
   already_started: "Ett bygge från den här bekräftelsen pågår redan eller är klart.",
   empty_prompt: "Byggunderlaget saknar beställningstext. Skriv vad som ska byggas och bekräfta igen.",
+  capacity: "Beställningen med era krav är för lång för ett bygge. Korta texten eller kraven och bekräfta igen.",
 } as const;
 
 const preparationRefusal = (status: number, reason: string, message: string, extra: Record<string, unknown> = {}) =>
@@ -647,7 +648,7 @@ export async function handleCreateChatStreamPost(req: Request): Promise<Response
             modelTier: resolvedModelTier,
             assistModelHint,
             // H15: facts stated in the wizard (or portal) before the first build.
-            businessFacts: await loadBusinessFactsForProject(projectIdForChat),
+            businessFacts: prepared ? prepared.businessFacts : await loadBusinessFactsForProject(projectIdForChat),
             imageGenerations: resolvedImageGenerations,
             signal: createServerAutoBriefSignal(generationAbortSignal(req)),
             variantHints: variantHintsText,
@@ -903,7 +904,7 @@ export async function handleCreateChatStreamPost(req: Request): Promise<Response
           );
           const planModel = plannerSettings.modelId;
           const engineIntent = metaBuildIntent;
-          const planBusinessFacts = await loadBusinessFactsForProject(projectIdForChat);
+          const planBusinessFacts = prepared ? prepared.businessFacts : await loadBusinessFactsForProject(projectIdForChat);
           const planOrchestrationStartedAt = Date.now();
           const planOrchestration = await prepareGenerationContext({
             prompt: optimizedMessage,
@@ -1124,8 +1125,9 @@ export async function handleCreateChatStreamPost(req: Request): Promise<Response
           // placeholder-UI. Läs projektets env-karta i stället — men aldrig
           // `undefined`, som skulle falla tillbaka på plattformens process.env.
           const configuredEnvKeys = await resolveConfiguredEnvKeys(projectIdForChat);
-          // Företagsuppgifter (portal) — owner-verified hours/contact for the prompt.
-          const businessFacts = await loadBusinessFactsForProject(projectIdForChat);
+          // Företagsuppgifter (portal) — owner-verified hours/contact for the prompt. A start from a
+          // confirmed revision builds the facts frozen at confirmation, never a new read (L2 PR C).
+          const businessFacts = prepared ? prepared.businessFacts : await loadBusinessFactsForProject(projectIdForChat);
 
           const orchestrationInput = {
             prompt: optimizedMessage,

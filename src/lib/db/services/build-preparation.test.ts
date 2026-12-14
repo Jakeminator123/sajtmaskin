@@ -22,7 +22,7 @@ vi.mock("@/lib/builder/preparation/sketch-basis", async (importOriginal) => ({
 import { DEFAULT_INIT_BUILD_CHOICES } from "@/lib/builder/init-build-choices";
 import type { PreparationBasisV1 } from "@/lib/builder/preparation/types";
 import type { BusinessFactsPersisted } from "@/lib/projects/business-facts-schema";
-import { BUILD_REQUEST_SOURCE, identifyBuildRequest } from "./build-request";
+import { BUILD_REQUEST_DEAD_AFTER_SECONDS, BUILD_REQUEST_SOURCE, identifyBuildRequest } from "./build-request";
 import { preparationFakeDb as fake } from "./build-preparation.fake-db";
 import {
   claimPreparationStart,
@@ -70,14 +70,14 @@ const insertsInto = (prefix: string) =>
  * (`payload.preparation.id`); `payload` adds what `failBuildRequest`,
  * `stopBuildRequest` or `completeBuildRequest` merge into it later.
  */
-function receiptFor(key: string, preparationId: string | null, payload: Record<string, unknown> = {}, who = owner) {
+function receiptFor(key: string, preparationId: string | null, payload: Record<string, unknown> = {}, who = owner, createdAt?: number) {
   const order = identifyBuildRequest(
     new Request("https://example.test/api/engine/chats/stream", { headers: { "x-build-request-id": key } }),
     who.userId, who.projectId, {},
   )!;
   fake.rows.set(order.id, { id: order.id, prompt: "", source: BUILD_REQUEST_SOURCE, project_id: who.projectId,
     user_id: who.userId, session_id: null, payload: { digest: "a".repeat(64), pending: true, requestKey: key,
-      ...(preparationId && { preparation: { id: preparationId } }), ...payload } });
+      ...(preparationId && { preparation: { id: preparationId } }), ...payload }, ...(createdAt && { created_at: createdAt }) });
 }
 
 async function confirmedRevision(b = basis()) {
@@ -379,7 +379,8 @@ describe("claiming the confirmed revision for a start", () => {
   // The review of 1ac0172c8, finding 3, and the coordinator's addition 2.
   it.each([
     ["failed (failBuildRequest, cost 0)", { failed: true }],
-    ["stopped by the customer after admission", { stopRequested: true }],
+    ["was stopped and settled without a version", { stopRequested: true, settled: true }],
+    ["was stopped and completed without a version", { stopRequested: true, pending: false }],
     ["stopped, then ended as a stopped build does", { stopRequested: true, failed: true, settled: true }],
   ])("lets a new key take over when the order on the confirmation %s", async (_, ended) => {
     const confirmed = await confirmedRevision();
@@ -388,6 +389,22 @@ describe("claiming the confirmed revision for a start", () => {
 
     expect(await claimPreparationStart(owner, { revision: 1, buildRequestKey: KEY_2 })).toMatchObject({ ok: true });
     expect(draftRow()?.payload?.confirmed).toMatchObject({ startedBy: KEY_2 });
+  });
+
+  // Review of #2251, F2: Avbryt frees the account at once, but the stopped build still runs, saves what it has
+  // and is charged. Until it has ended the confirmation stays locked; a receipt that outlived its build does not.
+  it("refuses a new key while the stopped order's build still runs, and lets one in once it outlived it", async () => {
+    const confirmed = await confirmedRevision();
+    await claimPreparationStart(owner, { revision: 1, buildRequestKey: KEY_1 });
+    receiptFor(KEY_1, confirmed.id, { stopRequested: true });
+
+    expect(await claimPreparationStart(owner, { revision: 1, buildRequestKey: KEY_2 }))
+      .toEqual({ ok: false, reason: "already_started", startedBy: KEY_1 });
+    expect(await findOtherLivePreparationOrder(owner, confirmed.id, KEY_2)).toEqual({ requestKey: KEY_1 });
+
+    receiptFor(KEY_1, confirmed.id, { stopRequested: true }, owner, Date.now() - (BUILD_REQUEST_DEAD_AFTER_SECONDS + 60) * 1000);
+    expect(await findOtherLivePreparationOrder(owner, confirmed.id, KEY_2)).toBeNull();
+    expect(await claimPreparationStart(owner, { revision: 1, buildRequestKey: KEY_2 })).toMatchObject({ ok: true });
   });
 
   // The review of PR A (påverkan 2), fixed in PR C: Avbryt pressed, but the build still finished and was charged.
@@ -441,7 +458,7 @@ describe("another live order on the confirmation after admission", () => {
 
   it.each([
     ["failed", { failed: true }],
-    ["stopped without a version", { stopRequested: true }],
+    ["stopped and settled without a version", { stopRequested: true, settled: true }],
   ])("does not count an order that %s, the caller's own, or one of another confirmation or account", async (_, ended) => {
     const confirmed = await confirmedRevision();
     receiptFor(KEY_1, confirmed.id);
