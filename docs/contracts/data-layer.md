@@ -388,8 +388,10 @@ skyddet räknar kontots rader med `created_at` inom det senaste dygnet och
 konto (högst 10), under `pg_advisory_xact_lock` per konto. Byggstarten
 (B1 och B1b på #2290, `admitOurCostBuildStart`) läser samma rader utan lås och
 räknar bara grindstopp på vårt verktyg, `payload.reason` `install_tooling`
-eller `gate_tooling`; vid 10 nekas starten. Admin öppnar spärren genom att
-sätta `consumed_at` på kontots `our-cost-run`-rader.
+eller `gate_tooling`; vid 10 nekas starten. `gate_tooling` täcker också våra
+egna konfigurationsfel i grinden och vakthundens fällning av en rad vars grind
+startade men aldrig blev klar (R7, T1). Admin öppnar spärren genom att sätta
+`consumed_at` på kontots `our-cost-run`-rader.
 `our-cost-refused` är journalen för en körning eller byggstart som skyddet
 nekade, med `scope` (`version`, `account` eller `build`) och `runs` i
 `payload`; en nekad byggstart har `reason = 'build_start'` och

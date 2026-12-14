@@ -369,6 +369,7 @@ const waivedRepair = await import("@/lib/api/engine/chats/waived-version-repair"
 const { ourCostBuildBlockResponse, readAccountBuildBlock } = await import("@/lib/credits/quality-gate-build-block");
 const { ourCostBuildStartLimit } = await import("./our-cost-guard");
 const { qualityGateStopCause } = await import("@/lib/gen/verify/server-verify/quality-gate-outcome");
+const { GATE_TOOLING_STOP_CAUSE } = await import("@/lib/gen/verify/gate-code-refusal");
 
 const USER = "user_h25";
 const CHAT = "chat_h25";
@@ -1786,6 +1787,30 @@ describe("D04: en version som kvalitetsgrinden slutligt stoppar", () => {
       expect(state.transactions.filter((row) => row.type === "generation_usage")).toEqual([]);
     });
 
+    // T1 on #2290: a `next build` that hangs leaves the version pending; the
+    // watchdog later fails the integrations row as our fault and gives back
+    // the charge. With the gate's lane started it names the gate's cause, so
+    // ten such stops close the build start; without it the stop is not counted.
+    it("T1: tio vakthundsstopp efter en startad grind nekar byggstarten; utan startad grind räknas de inte", async () => {
+      seedUser({ diamonds: 100, free_generation_available: false });
+      state.chatOwner = USER;
+      const watchdogStop = (versionId: string, laneStarted: boolean) => {
+        if (!state.billings.has(versionId)) seedOrder(versionId);
+        gateRow(versionId, "failed");
+        return billing.settleFailedOrder({ chatId: CHAT, versionId, verdict: "our_fault",
+          source: "stale_verification_watchdog", ...(laneStarted && { cause: GATE_TOOLING_STOP_CAUSE }) });
+      };
+      for (let i = 1; i <= 12; i++) await watchdogStop(`n${i}`, false);
+      expect(buildStartAfterRecordedStops()).toBeNull();
+      for (let i = 1; i <= 10; i++) {
+        expect(buildStartAfterRecordedStops()).toBeNull();
+        await watchdogStop(`h${i}`, true);
+      }
+      expect(ourCostRuns.filter((row) => row.reason === "gate_tooling")).toHaveLength(10);
+      expect(buildStartAfterRecordedStops()).toMatchObject({ scope: "build", runs: 10 });
+      expect(user()).toMatchObject({ diamonds: 100 });
+    });
+
     it("installfel och övriga verktygsfel räknas tillsammans mot samma gräns", async () => {
       seedUser({ diamonds: 100, free_generation_available: false });
       for (let i = 1; i <= 4; i++) await stopOnOurTooling(`i${i}`, "install_tooling");
@@ -1795,8 +1820,8 @@ describe("D04: en version som kvalitetsgrinden slutligt stoppar", () => {
       expect(buildStartAfterRecordedStops()).toMatchObject({ scope: "build", runs: 10 });
     });
 
-    // A crash of ours, the watchdog and a provider fault give no gate result
-    // and no cause: they never close the build start.
+    // A crash of ours, the watchdog where the gate never started and a
+    // provider fault give no cause: they never close the build start.
     it("andra our_fault-stopp stänger aldrig byggstarten, hur många de än är", async () => {
       seedUser({ diamonds: 100, free_generation_available: false });
       for (let i = 1; i <= 12; i++) await stopOnOurTooling(`o${i}`, null);

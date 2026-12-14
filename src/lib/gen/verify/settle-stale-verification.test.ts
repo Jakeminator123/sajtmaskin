@@ -21,6 +21,7 @@ vi.mock("@/lib/db/services/generation-billing", () => ({
   settleFailedOrder: (...args: unknown[]) => settleFailedOrder(...args),
 }));
 
+import { GATE_LANE_STOPPED_SUMMARY, GATE_TOOLING_STOP_CAUSE } from "./gate-code-refusal";
 import { REPAIR_ABORTED_SUMMARY } from "./repair-abort-copy";
 import { settleStaleVerificationIfNeeded } from "./settle-stale-verification";
 
@@ -87,6 +88,44 @@ describe("settleStaleVerificationIfNeeded", () => {
     );
     expect(res.failed).toBe(true);
     expect(failVersionVerificationIfUnleased).toHaveBeenCalledOnce();
+  });
+
+  // T1 on #2290: a pending integrations row whose gate lane started on the
+  // customer's files and never finished (a `next build` that hangs) was
+  // stopped in the gate: its free stop counts for the build start
+  // (`gate_tooling`). A gate that never started, and every other stale row,
+  // give no cause and are not counted.
+  describe("T1 on #2290: the cause of a stale row stopped in the gate", () => {
+    const watchdogStop = (cause?: string) => ({ chatId: "chat_1", versionId: "v1", verdict: "our_fault",
+      source: "stale_verification_watchdog", ...(cause && { cause }) });
+
+    it("gives a pending integrations row whose gate lane started the gate's cause", async () => {
+      failVersionVerificationIfUnleased.mockResolvedValue(appliedFail());
+      await settleStaleVerificationIfNeeded(makeVersion({ verification_state: "pending",
+        lifecycle_stage: "integrations", verification_summary: GATE_LANE_STOPPED_SUMMARY }));
+      expect(settleFailedOrder).toHaveBeenCalledExactlyOnceWith(watchdogStop(GATE_TOOLING_STOP_CAUSE));
+      expect(GATE_TOOLING_STOP_CAUSE).toBe("gate_tooling");
+    });
+
+    it.each([
+      ["a pending row whose gate never started (the default reset)",
+        { verification_state: "pending", lifecycle_stage: "integrations",
+          verification_summary: "Automatic verification could not run (verify lane unavailable). Retry shortly." }],
+      ["a pending row never verified", { verification_state: "pending", lifecycle_stage: "integrations", verification_summary: null }],
+      ["a stuck verifying row", { verification_state: "verifying", verification_summary: GATE_LANE_STOPPED_SUMMARY }],
+    ])("gives no cause to %s", async (_label, overrides) => {
+      failVersionVerificationIfUnleased.mockResolvedValue(appliedFail());
+      await settleStaleVerificationIfNeeded(makeVersion(overrides));
+      expect(settleFailedOrder).toHaveBeenCalledExactlyOnceWith(watchdogStop());
+    });
+
+    it("gives no cause to a dead repairing row", async () => {
+      leaseTableExists.mockResolvedValue("exists");
+      failVersionVerificationIfUnleased.mockResolvedValue(appliedFail());
+      await settleStaleVerificationIfNeeded(makeVersion({ verification_state: "repairing",
+        verification_summary: GATE_LANE_STOPPED_SUMMARY }));
+      expect(settleFailedOrder).toHaveBeenCalledExactlyOnceWith(watchdogStop());
+    });
   });
 
   it("DOES fail a stale verifying design row (verify actually started)", async () => {

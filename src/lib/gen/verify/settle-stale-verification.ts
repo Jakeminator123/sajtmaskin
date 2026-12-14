@@ -11,6 +11,7 @@ import {
   leaseTableExists,
   type Version,
 } from "@/lib/db/chat-repository-pg";
+import { GATE_LANE_STOPPED_SUMMARY, GATE_TOOLING_STOP_CAUSE } from "./gate-code-refusal";
 import { REPAIR_ABORTED_SUMMARY } from "./repair-abort-copy";
 import {
   isCurrentIntegrationMigrationHold,
@@ -260,10 +261,16 @@ export async function settleStaleVerificationIfNeeded(
   if (timedOutVersion?.applied) {
     // F07, point D: the verification never finished, so the order failed by
     // our fault. An open order costs 0 and never counts toward the build
-    // block; an approved or already stopped one is left as it is.
+    // block; an approved or already stopped one is left as it is. T1 on
+    // #2290: a pending row (integrations only, above) whose gate lane started
+    // on the customer's files and never finished was stopped in the gate, so
+    // the guard on our cost counts it with the gate's other stops on our
+    // tooling; a gate that never started gives no cause and is not counted.
+    const stoppedInGate = version.verification_state === "pending" &&
+      version.verification_summary === GATE_LANE_STOPPED_SUMMARY;
     const { settleFailedOrder } = await import("@/lib/db/services/generation-billing");
     await settleFailedOrder({ chatId: version.chat_id, versionId: version.id, verdict: "our_fault",
-      source: "stale_verification_watchdog" });
+      source: "stale_verification_watchdog", ...(stoppedInGate && { cause: GATE_TOOLING_STOP_CAUSE }) });
     return { version: timedOutVersion.version, failed: true };
   }
   return { version, failed: false };

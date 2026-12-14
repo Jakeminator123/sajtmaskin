@@ -275,7 +275,8 @@ export async function admitOurCostRun(
  * B1 and B1b on #2290: the build start's limit over the account's counted
  * runs in the window. Only gate stops on our tooling count, the kind the
  * customer's files can bring about (install, build, typecheck, a missing tool,
- * a full disk), together. Any other `our_fault` (our crash, the watchdog, a
+ * a full disk, a gate that started and never finished; T1), together. Any
+ * other `our_fault` (our crash, the watchdog where the gate never started, a
  * provider fault, a repair route's or deploy repair's run) never closes a
  * build start.
  */

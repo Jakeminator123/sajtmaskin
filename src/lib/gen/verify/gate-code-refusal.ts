@@ -104,6 +104,22 @@ export const GATE_TOOLING_STOP_CAUSES = ["install_tooling", "gate_tooling"] as c
 export type GateToolingStopCause = (typeof GATE_TOOLING_STOP_CAUSES)[number];
 
 /**
+ * Every gate stop on our tooling that is not an install on our tooling. Also
+ * the cause of a gate whose verify lane started on the customer's files and
+ * never finished, once the stale-verification watchdog fails it (T1 on #2290).
+ */
+export const GATE_TOOLING_STOP_CAUSE: GateToolingStopCause = "gate_tooling";
+
+/**
+ * T1 on #2290: the summary of a version whose gate verify lane started on its
+ * files and then did not finish (the lane was lost, or the time budget ran
+ * out), reset to `pending`. The watchdog reads it: such a row it fails was
+ * stopped in the gate ({@link GATE_TOOLING_STOP_CAUSE}). A gate that never
+ * started (not configured, a deadline before the lane) keeps the default.
+ */
+export const GATE_LANE_STOPPED_SUMMARY = "Automatic verification did not finish (verify lane stopped). Retry shortly.";
+
+/**
  * D04: the gate failed, and only on our side. Every failed check is our
  * tooling's or configuration's (`repairable: false`) or an install that
  * failed on our tooling (`toolingInstallFailureKind`, SM-224). Null when
@@ -119,5 +135,5 @@ export function gateFailedOnlyOnOurTooling(
   if (failing.length === 0) return null;
   const installTooling = failing.filter((result) => toolingInstallFailureKind(result) !== null);
   if (!failing.every((result) => result.repairable === false || installTooling.includes(result))) return null;
-  return { cause: installTooling.length > 0 ? "install_tooling" : "gate_tooling" };
+  return { cause: installTooling.length > 0 ? "install_tooling" : GATE_TOOLING_STOP_CAUSE };
 }

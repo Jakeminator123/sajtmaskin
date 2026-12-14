@@ -636,15 +636,19 @@ journalförs en gång under startens egen nyckel och räknas aldrig. Ett avbrott
 i vårt install- eller byggsteg (registret nere, värdens minne, full disk, en
 full installkö) räknas också, så en kund som bygger tio gånger under ett långt
 avbrott kan stängas ute i upp till 24 timmar (D2 på granskningen av #2290).
-Admin öppnar spärren genom att sätta `consumed_at` på kontots
-`our-cost-run`-rader. Andra `our_fault`-stopp ger inget grindresultat och
-stänger aldrig byggstarten: vår krasch, vakthunden och fixerns
-leverantörsfel. Grindens tidsgräns ger inget stopp alls: en byggkörning som
-kundens kod får att hänga avbryts vid gränsen, versionen går tillbaka till
-väntande och beställningen avräknas som vanligt. Känd rest: i integrationsläget
-kan vakthunden senare fälla en sådan väntande rad som `our_fault` (kostnad 0,
-räknas inte i byggstartens gräns), eftersom raden inte skiljer grindens
-tidsgräns från ett avbrott hos oss.
+`gate_tooling` täcker också våra egna konfigurationsfel i grinden (till exempel
+ett verktyg som saknas i vår baslinje), som då stoppar varje bygge, och en
+byggkörning som når tidsgränsen efter att grinden startat (R7 och T1 på
+granskningen av #2290). Admin öppnar spärren genom att sätta `consumed_at` på
+kontots `our-cost-run`-rader. En byggkörning som kundens kod får att hänga
+avbryts vid grindens tidsgräns: versionen går tillbaka till väntande med
+sammanfattningen `GATE_LANE_STOPPED_SUMMARY` (grinden startade på kundens
+filer) och beställningen avräknas som vanligt. När vakthunden i
+integrationsläget senare fäller raden som `our_fault` och betalar tillbaka
+räknas stoppet som `gate_tooling` (T1). Andra `our_fault`-stopp ger inget
+grindresultat och stänger aldrig byggstarten: vår krasch, fixerns
+leverantörsfel och en vakthundsfällning där grinden aldrig startade (en grind
+utan konfiguration, en tidsgräns före grinden).
 Kundens egen filändring, en snabbändring, effektbrytaren, planläget, en betald
 reparation som kunden godkänt, en av de två gratis reparationerna och en
 autofix som servern verifierat nekas aldrig; en autofix som servern inte kunde

@@ -42,6 +42,7 @@ import {
   type VersionStatusDisplay,
 } from "./version-status-display";
 import { productPostcheckSkipReasonFromMessage } from "@/lib/gen/verify/product-postcheck-skip";
+import { GATE_LANE_STOPPED_SUMMARY } from "@/lib/gen/verify/gate-code-refusal";
 import { PRODUCT_POSTCHECK_ADVISORY_META_KEY } from "@/lib/db/services/reported-quality-gate";
 
 /** Subset of shadcn `Badge` variants this surface uses. */
@@ -262,6 +263,7 @@ export function localizeVerificationSummary(
       "Automatisk verifiering kunde inte köras eftersom inga kontroller kördes.",
     "Automatic verification could not run (verify lane unavailable). Retry shortly.":
       "Automatisk verifiering kunde inte köras eftersom verify-lane inte var tillgänglig. Försök igen strax.",
+    [GATE_LANE_STOPPED_SUMMARY]: "Automatisk verifiering blev inte klar eftersom verify-lane stannade. Försök igen strax.",
     "Server-side repair in progress.": "Serverreparation pågår.",
     "Server repair completed. Waiting for acceptance.":
       "Serverreparation klar. Väntar på godkännande.",
