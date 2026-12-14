@@ -20,11 +20,13 @@ import {
   closePreparationSession,
   getPreparationSession,
   markPreparationStarting,
+  reportPreparationStartRefusal,
   usePreparationSession,
 } from "@/lib/builder/preparation/preparation-session";
+import { readProjectChatId } from "@/lib/builder/preparation/project-chat";
 import { usePreparation, type PreparationController } from "@/lib/builder/preparation/use-preparation";
 import { normalizeDesignTheme, type DesignTheme } from "@/lib/builder/theme-presets";
-import { useWelcomeComposer } from "@/lib/builder/welcome-composer-bridge";
+import { getWelcomeComposerSnapshot, useWelcomeComposer } from "@/lib/builder/welcome-composer-bridge";
 import { PrepCompanyPart } from "./PrepCompanyPart";
 import { PrepConfirmBar } from "./PrepConfirmBar";
 import { PrepFunctionsPart } from "./PrepFunctionsPart";
@@ -74,7 +76,20 @@ export function PreparationPanel({ projectId, designTheme, onDesignThemeChange, 
     resumeSaveId: session.resumeSaveId,
   });
   const [tab, setTab] = useState("functions");
+  // Review F-A: nothing in the panel changes while the confirmation runs, so
+  // the confirmed revision is the basis the customer saw when clicking. N1:
+  // the panel cannot be left then either; the confirmation is a short wait.
+  const [confirming, setConfirming] = useState(false);
   const rootRef = useRef<HTMLDivElement>(null);
+  // N1: a confirmation that answers after the panel closed, unmounted or
+  // changed project starts nothing (the confirmation itself stays, it is free).
+  const mountedRef = useRef(true);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
   const loaded = controller.revision !== null || controller.status === "idle";
 
   // A panel that mounts while «starting» came back without a chat: the start
@@ -143,7 +158,7 @@ export function PreparationPanel({ projectId, designTheme, onDesignThemeChange, 
   }, [controller]);
 
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
-    if (event.key !== "Escape" || event.defaultPrevented || session.starting) return;
+    if (event.key !== "Escape" || event.defaultPrevented || session.starting || confirming) return;
     // An open list, menu or dialog closes first.
     const target = event.target as HTMLElement | null;
     if (target?.closest('[role="listbox"],[role="menu"],[role="dialog"],[data-radix-popper-content-wrapper]')) return;
@@ -152,15 +167,28 @@ export function PreparationPanel({ projectId, designTheme, onDesignThemeChange, 
   };
 
   const start = (revision: number) => {
-    const begin = welcome.startPrepared;
-    if (!begin) return;
+    const begin = getWelcomeComposerSnapshot().startPrepared;
+    const now = getPreparationSession();
+    if (!begin || !mountedRef.current || !now.open || (now.projectId !== null && now.projectId !== projectId)) return;
     markPreparationStarting();
     begin({ preparation: { revision } });
   };
 
-  // Review F-A: nothing in the panel changes while the confirmation runs, so
-  // the confirmed revision is the basis the customer saw when clicking.
-  const [confirming, setConfirming] = useState(false);
+  // #2256: the confirmation refused an already started revision. Same state as
+  // the start's refusal: a link to the build, nothing read again or started.
+  const alreadyStarted = async ({ message, startedBy }: { message: string; startedBy: string | null }) => {
+    const chatId = projectId ? await readProjectChatId(projectId) : null;
+    const now = getPreparationSession();
+    if (!mountedRef.current || !now.open) return;
+    reportPreparationStartRefusal({
+      reason: "preparation_already_started",
+      message,
+      startedBy,
+      chatId,
+      chatHref: chatId && projectId ? `/builder?${new URLSearchParams({ chatId, project: projectId }).toString()}` : null,
+    });
+  };
+
   const stale = controller.status === "stale";
   const locked = session.starting || stale || confirming;
 
@@ -180,7 +208,7 @@ export function PreparationPanel({ projectId, designTheme, onDesignThemeChange, 
           </h2>
           <SaveStatus controller={controller} />
         </div>
-        <Button type="button" variant="ghost" size="sm" onClick={() => void close()} disabled={session.starting}>
+        <Button type="button" variant="ghost" size="sm" onClick={() => void close()} disabled={session.starting || confirming}>
           <ArrowLeft className="size-4" aria-hidden="true" />
           Tillbaka till Bygg direkt
         </Button>
@@ -235,6 +263,7 @@ export function PreparationPanel({ projectId, designTheme, onDesignThemeChange, 
             controller={controller}
             canStart={Boolean(welcome.startPrepared)}
             onBusyChange={setConfirming}
+            onAlreadyStarted={alreadyStarted}
             syncBeforeConfirm={syncBeforeConfirm}
             onStart={start}
             refusal={session.refusal}

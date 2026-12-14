@@ -50,18 +50,7 @@ import {
   serializeAttachmentUrls,
 } from "@/lib/builder/pending-builder-draft";
 import { reportPreparationStartRefusal } from "@/lib/builder/preparation/preparation-session";
-
-/** The project's chat (`project-restore` reads the same route), or null. Never throws. */
-async function readProjectChatId(projectId: string, signal: AbortSignal): Promise<string | null> {
-  try {
-    const response = await fetch(`/api/projects/${encodeURIComponent(projectId)}/chat`, { signal });
-    if (!response.ok) return null;
-    const data = (await response.json()) as { chatId?: unknown };
-    return typeof data.chatId === "string" && data.chatId.trim() ? data.chatId : null;
-  } catch {
-    return null;
-  }
-}
+import { readProjectChatId } from "@/lib/builder/preparation/project-chat";
 
 export function useCreateChat(
   params: ChatMessagingParams,

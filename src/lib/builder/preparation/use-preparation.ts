@@ -96,7 +96,11 @@ export type PreparationServerBasis = { revision: number; digest: string; basis: 
 export type PreparationConfirmResult =
   | { ok: true; confirmed: Omit<PreparationConfirmation, "startedBy">; capacity: CapacityReport }
   | { ok: false; reason: "unsaved" | "stale" | "error"; message: string }
-  | { ok: false; reason: "capacity"; message: string; capacity: CapacityReport };
+  | { ok: false; reason: "capacity"; message: string; capacity: CapacityReport }
+  /** #2256: this revision builds, or was built; a new build needs a changed basis. Nothing is read again. */
+  | { ok: false; reason: "already_started"; message: string; startedBy: string | null }
+  /** #2256: the sketch's component sources could not be read; nothing was confirmed. Try again. */
+  | { ok: false; reason: "sources_unreadable"; message: string; items: string[] };
 
 export interface PreparationController {
   status: PreparationStatus;
@@ -762,6 +766,14 @@ export function usePreparation({
         const confirmed = json.confirmed as Omit<PreparationConfirmation, "startedBy">;
         publish({ confirmed: { ...confirmed, startedBy: null } });
         return { ok: true, confirmed, capacity: json.capacity as CapacityReport };
+      }
+      if (response.status === 409 && json.error === "preparation_already_started") {
+        return { ok: false, reason: "already_started", message,
+          startedBy: typeof json.startedBy === "string" ? json.startedBy : null };
+      }
+      if (response.status === 503 && json.error === "preparation_sources_unreadable") {
+        const items = Array.isArray(json.items) ? json.items.filter((item): item is string => typeof item === "string") : [];
+        return { ok: false, reason: "sources_unreadable", message, items };
       }
       if (response.status === 409) {
         // Another writer saved after this tab: read again before a new confirmation.

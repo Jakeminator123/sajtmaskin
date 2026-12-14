@@ -15,6 +15,7 @@ import {
   setCurrentInitBuildChoices,
 } from "@/lib/builder/init-build-choices";
 import {
+  claimPreparationSession,
   closePreparationSession,
   getPreparationSession,
   openPreparationSession,
@@ -40,6 +41,8 @@ const ALLOWED = [
   /^\/api\/dossiers\/catalog$/,
   /^\/api\/builder\/init-catalog(\?|$)/,
   new RegExp(`^/api/projects/${PROJECT}/preferences$`),
+  // Only after the confirmation said the revision already builds (#2256): the link to that build.
+  new RegExp(`^/api/projects/${PROJECT}/chat$`),
 ];
 
 const INIT_CATALOG: CustomerInitCatalogResponse = {
@@ -69,7 +72,9 @@ function respond(status: number, body: unknown): Response {
   return Response.json(body, { status });
 }
 
-function fakeServer(options: { capacityFirst?: boolean; holdConfirm?: Promise<void> } = {}) {
+type ServerOptions = { capacityFirst?: boolean; holdConfirm?: Promise<void>; confirmAnswer?: { status: number; body: unknown } };
+
+function fakeServer(options: ServerOptions = {}) {
   const state = { revision: 0, basis: null as PreparationBasisV1 | null, confirmations: 0 };
   const calls: Call[] = [];
   const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -92,6 +97,7 @@ function fakeServer(options: { capacityFirst?: boolean; holdConfirm?: Promise<vo
     }
     if (url === `${ROUTE}/confirm` && method === "POST" && body) {
       if (options.holdConfirm) await options.holdConfirm;
+      if (options.confirmAnswer) return respond(options.confirmAnswer.status, options.confirmAnswer.body);
       if (options.capacityFirst && body.acknowledgedCapacity !== DEFERRED_PAGE.digest) {
         return respond(422, { error: "preparation_capacity", message: "Allt ryms inte.", capacity: DEFERRED_PAGE });
       }
@@ -104,6 +110,7 @@ function fakeServer(options: { capacityFirst?: boolean; holdConfirm?: Promise<vo
     if (url === "/api/dossiers/catalog") return respond(200, catalogResponse());
     if (url.startsWith("/api/builder/init-catalog")) return respond(200, INIT_CATALOG);
     if (url === `/api/projects/${PROJECT}/preferences`) return respond(200, { success: true, business: null, lastSetAt: null });
+    if (url === `/api/projects/${PROJECT}/chat`) return respond(200, { chatId: "chat_started" });
     return respond(404, { error: "not_found" });
   });
   return { state, calls, fetchMock, puts: () => calls.filter((call) => call.method === "PUT") };
@@ -111,7 +118,7 @@ function fakeServer(options: { capacityFirst?: boolean; holdConfirm?: Promise<vo
 
 let server: ReturnType<typeof fakeServer>;
 
-function startServer(options?: { capacityFirst?: boolean; holdConfirm?: Promise<void> }) {
+function startServer(options?: ServerOptions) {
   server = fakeServer(options);
   vi.stubGlobal("fetch", server.fetchMock);
   return server;
@@ -360,6 +367,107 @@ describe("PreparationPanel: confirm and build", () => {
     expect(server.calls.filter(({ url }) => url === `${ROUTE}/confirm`)).toHaveLength(1);
     // One start is one order: `useCreateChat` gives it one `x-build-request-id`.
     expect(start).toHaveBeenCalledExactlyOnceWith({ preparation: { revision: 1 } });
+  });
+});
+
+// #2256: the confirmation itself can refuse an already started revision, or
+// fail to read the sketch's sources. Neither reads the basis again in a loop.
+describe("PreparationPanel: the confirmation's own refusals", () => {
+  async function confirmOnce(confirmAnswer: { status: number; body: unknown }) {
+    startServer({ confirmAnswer });
+    renderWelcome();
+    fireEvent.click(screen.getByRole("button", { name: /^Förbered/ }));
+    await settle();
+    fireEvent.click(screen.getByRole("button", { name: /Bekräfta och bygg/ }));
+    await settle();
+    return () => server.calls.filter(({ method, url }) => method === "GET" && url === ROUTE).length;
+  }
+
+  it("shows 409 preparation_already_started like the start's refusal: a link, no new reading, no start", async () => {
+    const reads = await confirmOnce({ status: 409, body: {
+      error: "preparation_already_started",
+      message: "Den här versionen av underlaget har redan börjat byggas.",
+      confirmation: { id: "confirmed_1" },
+      startedBy: "11111111-1111-4111-8111-111111111111",
+    } });
+    const readsAfter = reads();
+    await settle(5 * PREPARATION_SAVE_DEBOUNCE_MS);
+
+    expect(screen.getByRole("alert").textContent).toMatch(/redan startat/);
+    expect(screen.queryByText(/ändrades medan du bekräftade/)).toBeNull();
+    expect(screen.getByRole("link", { name: "Öppna bygget" }).getAttribute("href")).toBe("/builder?chatId=chat_started&project=proj_1");
+    expect(getPreparationSession().refusal).toMatchObject({
+      reason: "preparation_already_started", startedBy: "11111111-1111-4111-8111-111111111111", chatId: "chat_started",
+    });
+    // Nothing read again, nothing confirmed again by itself, nothing started.
+    expect(reads()).toBe(readsAfter);
+    expect(server.calls.filter(({ url }) => url === `${ROUTE}/confirm`)).toHaveLength(1);
+    expect(start).not.toHaveBeenCalled();
+  });
+
+  it("shows 503 preparation_sources_unreadable with the parts and a try-again, and starts nothing", async () => {
+    await confirmOnce({ status: 503, body: {
+      error: "preparation_sources_unreadable",
+      message: "Skissens komponenter kunde inte hämtas just nu, så inget bekräftades. Försök igen om en stund.",
+      items: ["@magicui/marquee"],
+    } });
+    const alert = screen.getByRole("alert").textContent ?? "";
+    expect(alert).toMatch(/inget bekräftades/);
+    expect(alert).toContain("@magicui/marquee");
+    expect(alert).toMatch(/Försök igen/);
+    expect(start).not.toHaveBeenCalled();
+    // Trying again is the next step: the button is open.
+    expect((screen.getByRole("button", { name: /Bekräfta och bygg/ }) as HTMLButtonElement).disabled).toBe(false);
+  });
+});
+
+// Review of #2255, N1: «Esc lämnar panelen utan start». While the confirmation
+// runs the panel cannot be left, and a confirmation that answers after the
+// panel was closed some other way starts nothing.
+describe("PreparationPanel: leaving during the confirmation", () => {
+  async function confirmHeld() {
+    let release!: () => void;
+    startServer({ holdConfirm: new Promise<void>((resolve) => { release = resolve; }) });
+    const view = renderWelcome();
+    fireEvent.click(screen.getByRole("button", { name: /^Förbered/ }));
+    await settle();
+    fireEvent.click(screen.getByRole("button", { name: /Bekräfta och bygg/ }));
+    await settle();
+    return { ...view, release: async () => { await act(async () => release()); await settle(); } };
+  }
+
+  it("keeps the panel on Esc and offers no way back while the confirmation runs", async () => {
+    const { release } = await confirmHeld();
+    fireEvent.keyDown(screen.getByRole("region", { name: "Förbered bygget" }), { key: "Escape" });
+    expect(getPreparationSession().open).toBe(true);
+    expect((screen.getByRole("button", { name: /Tillbaka till Bygg direkt/ }) as HTMLButtonElement).disabled).toBe(true);
+    await release();
+    // The customer stayed, so the confirmed basis starts.
+    expect(start).toHaveBeenCalledExactlyOnceWith({ preparation: { revision: 1 } });
+  });
+
+  it("starts nothing when the panel was closed another way before the confirmation answered", async () => {
+    const { release } = await confirmHeld();
+    act(() => closePreparationSession());
+    await release();
+    expect(start).not.toHaveBeenCalled();
+    expect(getPreparationSession().starting).toBe(false);
+    // The confirmation itself went through: it is free and the customer can build later.
+    expect(server.state.confirmations).toBe(1);
+  });
+
+  it("starts nothing when the panel unmounted before the confirmation answered", async () => {
+    const { release, unmount } = await confirmHeld();
+    unmount();
+    await release();
+    expect(start).not.toHaveBeenCalled();
+  });
+
+  it("starts nothing when the project changed before the confirmation answered", async () => {
+    const { release } = await confirmHeld();
+    act(() => claimPreparationSession("proj_other"));
+    await release();
+    expect(start).not.toHaveBeenCalled();
   });
 });
 

@@ -27,8 +27,8 @@ import { CapacityNotice, capacityNeedsChanges } from "./CapacityNotice";
 export function describeStartRefusal(refusal: PreparationStartRefusal): string {
   switch (refusal.reason) {
     case "preparation_already_started":
-      return "Bygget är redan startat från det här underlaget. Har du nyss avbrutit ett bygge avslutas det först på servern, " +
-        "vilket kan ta upp till cirka 20 minuter. Öppna bygget, eller bekräfta igen om en stund.";
+      return "Bygget är redan startat från det här underlaget. Öppna bygget, eller ändra något i underlaget och bekräfta " +
+        "igen för ett nytt bygge. Ett avbrutet bygge avslutas först på servern, vilket kan ta upp till cirka 20 minuter.";
     case "preparation_unconfirmed_changes":
     case "preparation_not_latest":
     case "preparation_facts_changed":
@@ -52,6 +52,17 @@ export interface PrepConfirmBarProps {
   starting: boolean;
   /** The panel locks its parts while the confirmation runs (review F-A). */
   onBusyChange?: (busy: boolean) => void;
+  /**
+   * #2256: the confirmation says this revision already builds or was built.
+   * The panel shows it as the start's own refusal (a link, no new reading).
+   */
+  onAlreadyStarted?: (refusal: { message: string; startedBy: string | null }) => Promise<void>;
+}
+
+/** #2256: the sketch's sources could not be read; nothing was confirmed and nothing is charged. */
+export function describeSourcesUnreadable(items: string[]): string {
+  const parts = items.length > 0 ? ` Det gäller ${items.slice(0, 5).join(", ")}${items.length > 5 ? " med flera" : ""}.` : "";
+  return `Skissens delar kunde inte hämtas just nu, så inget bekräftades.${parts} Försök igen om en stund.`;
 }
 
 export function PrepConfirmBar({
@@ -63,6 +74,7 @@ export function PrepConfirmBar({
   onRefusalSeen,
   starting,
   onBusyChange,
+  onAlreadyStarted,
 }: PrepConfirmBarProps) {
   const [busy, setBusy] = useState(false);
   // A second click before the re-render still finds the first one running.
@@ -100,6 +112,15 @@ export function PrepConfirmBar({
       if (result.reason === "capacity") {
         setCapacity(result.capacity);
         setAcknowledged(false);
+        return;
+      }
+      if (result.reason === "already_started") {
+        if (onAlreadyStarted) await onAlreadyStarted({ message: result.message, startedBy: result.startedBy });
+        else setMessage(result.message);
+        return;
+      }
+      if (result.reason === "sources_unreadable") {
+        setMessage(describeSourcesUnreadable(result.items));
         return;
       }
       setMessage(result.reason === "stale"
