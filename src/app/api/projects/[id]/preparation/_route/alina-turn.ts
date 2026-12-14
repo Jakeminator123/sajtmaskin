@@ -9,6 +9,8 @@ import type { PreparationBasisV1, PreparationFacts } from "@/lib/builder/prepara
 import type { LibraryItemRef } from "@/lib/alina-library/contract";
 import { PRESENT_PROPOSALS_TOOL } from "@/lib/alina-library/providers/presentation.server";
 import { catalogueLicenceUnverified } from "@/lib/alina-library/providers/sajtmaskin.server";
+import type { LibrarySketch } from "@/lib/alina-library/sketch/model";
+import { createEmptySketch } from "@/lib/alina-library/sketch/operations";
 import { STUDIO_TOOL_PREFIX } from "@/lib/alina-library/providers/studio.server";
 
 /** The project context's parts, so the requirements and facts always fit before the order text. */
@@ -45,15 +47,30 @@ export const CUSTOMER_PRESENTATION_TOOLS: ReadonlySet<string> = new Set([PRESENT
 export const CUSTOMER_SKETCH_TOOLS: ReadonlySet<string> = new Set(["sketch_read", "sketch_apply"]);
 
 /**
- * Owner decision 2026-12-14: in the preparation Alina never proposes a part
+ * Owner decision 2026-12-14, for the sketch tool in the preparation: a part
  * from a registry whose licence is marked but not verified
- * (`catalogueLicenceUnverified`, read from the registry's own entry). The rest
- * of the builder is not affected: only this route passes the rule in.
+ * (`catalogueLicenceUnverified`, read from the registry's own entry) is not put
+ * on the sketch. With `excludeRegistry` on Sajtmaskin's catalogue it is not
+ * searched or shown either; the library's own search and the cards are not
+ * filtered. A part that is already on the sketch is never a model at the
+ * confirmation (`sourceUse`). The rest of the builder passes neither rule.
  */
 export function preparationSourceRefusal(ref: LibraryItemRef): string | null {
   return catalogueLicenceUnverified(ref.registry)
     ? `${ref.registry} används inte i förberedelsen: användningsrätten är inte verifierad. Välj ett block ur ett annat register.`
     : null;
+}
+
+/**
+ * The sketch Alina starts from when the draft has none: the start page, in the
+ * colour mode the customer chose in Byggval (the sketch's mode goes before the
+ * choice at the start). «Auto» keeps the sketch's own default. The page count
+ * is not guessed here: the proposal card says when it differs from Byggval.
+ */
+export function preparationStartSketch(basis: PreparationBasisV1 | null): LibrarySketch {
+  const sketch = createEmptySketch();
+  const mode = basis?.choices.colorMode;
+  return mode === "light" || mode === "dark" ? { ...sketch, tokens: { ...sketch.tokens, mode } } : sketch;
 }
 
 function listLine(label: string, items: readonly string[]): string | null {

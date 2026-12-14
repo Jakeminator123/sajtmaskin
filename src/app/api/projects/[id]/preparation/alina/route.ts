@@ -18,7 +18,8 @@
  *   and the conversation ticket; `project`, `lane`, `sketch` and
  *   `baseRevision` from the client are refused (strict schema).
  * - The sketch comes from the server's draft; a draft without one gives an
- *   empty sketch with the start page `/`, so Alina can propose a first sketch.
+ *   empty sketch with the start page `/` in the customer's colour mode, so
+ *   Alina can propose a first sketch (`preparationStartSketch`).
  *   Every `sketch` and `proposals` event carries the draft revision the
  *   question was asked from, so the panel can tell a late change from a fresh
  *   one, and a sketch change is always a proposal there: nothing is saved
@@ -45,7 +46,6 @@ import { runLibraryTurn } from "@/lib/alina-library/library-loop.server";
 import { createPresentationToolProvider } from "@/lib/alina-library/providers/presentation.server";
 import { catalogueLicenceUnverified, createSajtmaskinToolProvider } from "@/lib/alina-library/providers/sajtmaskin.server";
 import { createStudioToolProvider } from "@/lib/alina-library/providers/studio.server";
-import { createEmptySketch } from "@/lib/alina-library/sketch/operations";
 import { createSketchToolProvider } from "@/lib/alina-library/sketch/tools.server";
 import { restrictToolProvider, type LibraryToolProvider } from "@/lib/alina-library/tool-provider";
 import { readRequestJsonWithLimit } from "@/lib/api/read-limited-body";
@@ -67,6 +67,7 @@ import {
   CUSTOMER_STUDIO_TOOLS,
   preparationContext,
   preparationSourceRefusal,
+  preparationStartSketch,
 } from "../_route/alina-turn";
 import { resolvePreparationOwner } from "../_route/owner";
 
@@ -172,7 +173,7 @@ export async function POST(request: NextRequest, { params }: RouteParams) {
       // Without a sketch in the draft Alina starts from an empty one (page `/`), so she can
       // propose a first sketch. Every change she makes is the customer's proposal on the
       // client; nothing is saved here.
-      const sketch = createSketchToolProvider(draft?.basis.sketch ?? createEmptySketch(), {
+      const sketch = createSketchToolProvider(draft?.basis.sketch ?? preparationStartSketch(draft?.basis ?? null), {
         readSource: (ref, signal) => readExistingLibraryItemSource(ref, signal),
         refuseSource: preparationSourceRefusal,
       });

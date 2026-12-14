@@ -20,14 +20,19 @@
  *   report tells the customer before they confirm (`capacity.ts`).
  * - **Use in a customer site (`sourceUse`, Q1 as decided for the pilot):** a
  *   block from a switched-on catalogue registry is a model (`reference`),
- *   except a preview-only registry in production (`none`). Another library
+ *   except a preview-only registry in production and a registry whose licence
+ *   is marked but not verified (`none`, not read). Another library
  *   item is a model only with a licence on the allowlist and not
  *   `incompatible`; otherwise its structure (`structure`), and `none` when it
  *   is incompatible or the library does not have it.
  */
 import { libraryItemId, type LibraryItemFacts, type LibraryItemRef } from "@/lib/alina-library/contract";
 import { normalizeLibraryRef, readLibraryItemSourceWithStatus } from "@/lib/alina-library/library-facts.server";
-import { catalogueLicenceNote, isCatalogueRegistry } from "@/lib/alina-library/providers/sajtmaskin.server";
+import {
+  catalogueLicenceNote,
+  catalogueLicenceUnverified,
+  isCatalogueRegistry,
+} from "@/lib/alina-library/providers/sajtmaskin.server";
 import type { LibrarySketch } from "@/lib/alina-library/sketch/model";
 import type { ComponentSourceFile } from "@/lib/openclaw/component-source";
 import {
@@ -76,15 +81,28 @@ function parseLicense(license: string | null): { spdx: string | null; status: st
 }
 
 /**
+ * Owner decision 2026-12-14: a block from a registry whose licence is marked
+ * but not verified (`catalogueLicenceUnverified`) is never a model, also when
+ * it is already on the sketch. Its code is neither read nor frozen; the part is
+ * built without a model, and the confirmation says so.
+ */
+const UNVERIFIED_LICENCE: { use: "none"; reason: string } = {
+  use: "none",
+  reason: "Registrets licens är inte verifierad, så blocket används inte som förlaga.",
+};
+
+/**
  * How a customer site may use an item's source. `item` is `@registry/name`.
  * Pure: the same facts and environment always give the same answer.
  */
 export function sourceUse(facts: LibraryItemFacts, item: string, env: SourceEnvironment): { use: SourceUse; reason: string } {
-  const namespace = item.slice(0, item.indexOf("/"));
+  // Lower case, as the library read normalises it: `@KlarHimmel` is `@klarhimmel`.
+  const namespace = item.slice(0, item.indexOf("/")).toLowerCase();
   if (isCatalogueRegistry(namespace)) {
     if (env === "production" && getRegistryDescriptor(namespace)?.availability === "preview-only") {
       return { use: "none", reason: "Registret finns bara i förhandsmiljön, inte i produktion." };
     }
+    if (catalogueLicenceUnverified(namespace)) return UNVERIFIED_LICENCE;
     if (!facts.exists) return { use: "none", reason: "Blocket finns inte i Sajtmaskins katalog." };
     return { use: "reference", reason: "Block ur Sajtmaskins påslagna register." };
   }
@@ -155,6 +173,8 @@ async function readCatalogueSeed(ref: LibraryItemRef, item: string, signal: Abor
   if (!descriptor || (env === "production" && descriptor.availability === "preview-only")) {
     return { status: "missing", reason: "Registret finns bara i förhandsmiljön, inte i produktion." };
   }
+  // Owner decision 2026-12-14: not read at all, so its code is never frozen or seeded (`sourceUse` gives the same answer).
+  if (catalogueLicenceUnverified(ref.registry)) return { status: "missing", reason: UNVERIFIED_LICENCE.reason };
   if (!componentNamespaceOf(item)) {
     return { status: "missing", reason: "Registret är inte påslaget för förslag i den här miljön." };
   }
