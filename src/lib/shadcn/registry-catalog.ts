@@ -64,6 +64,12 @@ export interface RegistryCatalog {
   items: RegistryCatalogItem[];
   /** How each registry was read; `seed` for an index registry = local fallback. */
   origins: Record<string, RegistryCatalogOrigin>;
+  /**
+   * Registries with a published index that could not be read (offline,
+   * timeout, empty): their items are the local fallback, so a name missing
+   * from them is not the registry's answer.
+   */
+  unreadIndexes: string[];
 }
 
 function withOverride(descriptor: RegistryDescriptor, item: RegistryCatalogItem): RegistryCatalogItem {
@@ -134,6 +140,7 @@ export async function loadRegistryCatalog(
       : Promise.resolve(null)));
   const items: RegistryCatalogItem[] = [];
   const origins: Record<string, RegistryCatalogOrigin> = {};
+  const unreadIndexes: string[] = [];
   descriptors.forEach((descriptor, position) => {
     const index = indexes[position];
     if (descriptor.source === "in-process") {
@@ -145,7 +152,8 @@ export async function loadRegistryCatalog(
     } else {
       items.push(...fromSeed(descriptor));
       origins[descriptor.namespace] = "seed";
+      if (descriptor.index && descriptor.source === "http") unreadIndexes.push(descriptor.namespace);
     }
   });
-  return { items, origins };
+  return { items, origins, unreadIndexes };
 }

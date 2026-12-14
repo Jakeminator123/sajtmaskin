@@ -3,6 +3,7 @@ import {
   buildCommunityRegistryRequest,
   communityRegistryFetchHeaders,
   readRegistryItemSource,
+  readRegistryItemSourceWithStatus,
   registryDescriptorForUrl,
   rewriteCommunityRegistryUrl,
 } from "./community-registry-fetch";
@@ -137,6 +138,28 @@ describe("readRegistryItemSource — preview-only registries", () => {
     const [url, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit | undefined];
     expect(String(url)).toBe("https://ui.klarhimmel.com/r/contact-booking.json");
     expect(JSON.stringify(init?.headers ?? {})).not.toContain(FAKE_KEY);
+  });
+
+  // Rest 3 on #2256: a 404 is the registry's lasting answer; no answer or another status is not.
+  it("tells a 404 from a registry that did not answer, and keeps readRegistryItemSource as before", async () => {
+    vi.stubEnv("VERCEL_ENV", "preview");
+    const answers: (() => Promise<Response>)[] = [
+      async () => new Response("not found", { status: 404 }),
+      async () => new Response("gone", { status: 410 }),
+      async () => new Response("oops", { status: 500 }),
+      async () => {
+        throw new TypeError("fetch failed");
+      },
+      async () => new Response(JSON.stringify(item), { status: 200 }),
+    ];
+    const fetchMock = vi.fn(() => answers.shift()!());
+    vi.stubGlobal("fetch", fetchMock);
+    const status = async () => (await readRegistryItemSourceWithStatus("@klarhimmel", "contact-booking")).status;
+    expect([await status(), await status(), await status(), await status(), await status()])
+      .toEqual(["not-found", "not-found", "unreadable", "unreadable", "ok"]);
+    answers.push(async () => new Response("not found", { status: 404 }));
+    expect(await readRegistryItemSource("@klarhimmel", "contact-booking")).toBeNull();
+    expect(await readRegistryItemSourceWithStatus("@sajtmaskin", "does-not-exist")).toEqual({ status: "not-found" });
   });
 
   it("maps the new hosts only to their own descriptors", () => {
