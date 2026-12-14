@@ -97,6 +97,41 @@ describe("resend contact route — spam guard (H05)", () => {
   });
 });
 
+describe("resend contact route — kroppen och ämnesraden (F-17)", () => {
+  withRealResendEnv();
+
+  function postRaw(body: string) {
+    return POST(
+      new Request("http://localhost/api/contact", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body,
+      }) as never,
+    );
+  }
+
+  it.each(["null", "[]", "42", '"text"'])(
+    "svarar 400 invalid-json, inte 500, på JSON som inte är ett objekt (%s)",
+    async (body) => {
+      const res = await postRaw(body);
+      expect(res.status).toBe(400);
+      expect(await res.json()).toEqual({ ok: false, error: "invalid-json" });
+      expect(sendMock).not.toHaveBeenCalled();
+    },
+  );
+
+  it("gör radbrytningar i ämnet till mellanslag innan mejlet skickas", async () => {
+    const res = await post({
+      ...VALID,
+      subject: "Offert\r\nBcc: annan@example.com\n\nmer",
+      elapsedMs: 8000,
+    });
+    expect(res.status).toBe(200);
+    expect(sendMock).toHaveBeenCalledTimes(1);
+    expect(sendMock.mock.calls[0][0].subject).toBe("Offert Bcc: annan@example.com mer");
+  });
+});
+
 describe("ContactForm — spam guard fields and visitor copy (H05)", () => {
   afterEach(() => {
     vi.unstubAllGlobals();

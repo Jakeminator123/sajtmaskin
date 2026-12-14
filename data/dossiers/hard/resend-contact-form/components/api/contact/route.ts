@@ -62,16 +62,26 @@ export async function POST(request: NextRequest) {
 
   // Validate first so demo mode behaves exactly like the real path (same 400 /
   // 422 responses) — only the final delivery is faked when no real key is set.
-  let payload: ContactPayload;
+  let parsed: unknown;
   try {
-    payload = (await request.json()) as ContactPayload;
+    parsed = await request.json();
   } catch {
     return NextResponse.json({ ok: false, error: "invalid-json" }, { status: 400 });
   }
+  // `null`, en lista eller ett tal är giltig JSON men inget meddelande. Utan
+  // kontrollen kastar `payload.name` och besökaren får 500 i stället för 400.
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+    return NextResponse.json({ ok: false, error: "invalid-json" }, { status: 400 });
+  }
+  const payload = parsed as ContactPayload;
 
   const name = asTrimmedString(payload.name);
   const email = asTrimmedString(payload.email);
-  const subject = Array.from(asTrimmedString(payload.subject) || "Contact form submission")
+  // Ämnesraden blir en rubrikrad i mejlet: radbrytningar från formuläret ska
+  // aldrig kunna börja en ny rad där.
+  const subject = Array.from(
+    asTrimmedString(payload.subject).replace(/\s*[\r\n]+\s*/g, " ") || "Contact form submission",
+  )
     .slice(0, MAX_SUBJECT_CHARS)
     .join("");
   const message = asTrimmedString(payload.message);

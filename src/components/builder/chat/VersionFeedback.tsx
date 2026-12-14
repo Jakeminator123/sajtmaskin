@@ -27,6 +27,7 @@ export function VersionFeedback({ chatId, versionId, className }: VersionFeedbac
   const [comment, setComment] = useState("");
   const [submitted, setSubmitted] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [submitError, setSubmitError] = useState<string | null>(null);
 
   const toggleCategory = (key: string) => {
     setCategories((prev) => {
@@ -44,6 +45,7 @@ export function VersionFeedback({ chatId, versionId, className }: VersionFeedbac
     if (!canSubmit || isSubmitting) return;
 
     setIsSubmitting(true);
+    setSubmitError(null);
     try {
       const res = await fetch(
         `${engineChatBaseUrl(chatId)}/versions/${encodeURIComponent(versionId)}/feedback`,
@@ -58,10 +60,13 @@ export function VersionFeedback({ chatId, versionId, className }: VersionFeedbac
         },
       );
 
-      if (!res.ok) throw new Error("Failed to submit feedback");
+      if (!res.ok) throw new Error(`Feedback answered HTTP ${res.status}`);
       setSubmitted(true);
     } catch (err) {
       console.error("[VersionFeedback] Submit failed:", err);
+      // Utan besked ser ett misslyckat klick ut som att ingenting hände, och
+      // kunden vet inte att omdömet aldrig sparades.
+      setSubmitError("Feedbacken kunde inte skickas. Försök igen.");
     } finally {
       setIsSubmitting(false);
     }
@@ -165,6 +170,12 @@ export function VersionFeedback({ chatId, versionId, className }: VersionFeedbac
         >
           {isSubmitting ? "Skickar..." : "Skicka feedback"}
         </Button>
+      )}
+
+      {submitError && (
+        <p role="alert" className="text-xs text-red-400">
+          {submitError}
+        </p>
       )}
     </div>
   );

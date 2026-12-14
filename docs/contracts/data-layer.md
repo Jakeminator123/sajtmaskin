@@ -117,11 +117,14 @@ URL `db:init` anslöt till utan problem. Runtime-motsvarigheten är
 `resolvePoolSslConfig` i `src/lib/db/client.ts`.
 
 **Schema-drift fångas av automatisk test:**
-`src/lib/db/schema-drift.test.ts` kör i `npm run test:ci` och fångar
-när Drizzle-schemat deklarerar ett index/tabell som inte motsvaras av
-någon runtime-källa (`db-init.mjs`, `add-performance-indexes.mjs`,
-eller `src/lib/db/migrations/*.sql`). Förhindrar att deklarerade index
-aldrig faktiskt skapas i DB:n.
+`src/lib/db/schema-drift.test.ts` fångar när Drizzle-schemat deklarerar
+ett index/tabell som inte motsvaras av någon runtime-källa (`db-init.mjs`,
+`add-performance-indexes.mjs`, eller `src/lib/db/migrations/*.sql`).
+Förhindrar att deklarerade index aldrig faktiskt skapas i DB:n. Den
+blockerar via CI-jobbet `schema-drift` (`npm run db:schema-drift`) i
+standard- och tung profil, och ingår dessutom i `test:ci` (tung profil)
+och i den lokala `test:stability`. Den jämför tabeller och index, inte
+kolumner; kolumnjämförelsen står kvar under «Framtida arbete».
 
 **Live-paritet fångas av `db:schema-parity`:** den statiska testen ser
 bara repo-filer — `scripts/db/check-schema-parity.mjs` jämför i stället
@@ -501,14 +504,20 @@ redeploy med hård polling).
 
 ## Redis — vad cachas och varför
 
-### Två klienter, samma databas
+### Två klienter, var sin konfiguration
 
 | Klient                       | Path                                               | Användning                                                                        |
 | ---------------------------- | -------------------------------------------------- | --------------------------------------------------------------------------------- |
-| `ioredis` (TCP)              | `src/lib/data/redis.ts`, `src/lib/redis-pubsub.ts` | Ad-hoc cache, prompt-handoff, audit-cache, preview-session, deploy-status pub/sub |
+| `ioredis` (TCP)              | `src/lib/data/redis.ts`, `src/lib/redis-pubsub.ts` | Ad-hoc cache, prompt-handoff, audit-cache, preview-session, deploy-status pub/sub, bygglåsen |
 | `@upstash/redis` (HTTP/REST) | `src/lib/rate-limit.ts`                             | Rate-limiting (cold-start-vänligt i serverless)                                   |
 
-Båda pratar med samma Upstash-instans. Detta är teknisk skuld vi
+Klienterna konfigureras var för sig: TCP-klienten läser `REDIS_URL` (eller
+`KV_URL`), HTTP-klienten `UPSTASH_REDIS_REST_URL` (eller `KV_REST_API_URL`).
+Koden kräver inte att de pekar på samma databas; bygglåsen i
+`src/lib/gen/stream/generation-lock.ts` går bara via TCP-klienten och
+samordnas inte med rate-limitern. Enligt driftbeslutet D05 (2026-12-12) delar
+dev, preview och produktion i dag en Upstash-databas på gratisnivån; mappningen
+är inte kontrollerad i den här filen. Två klienter är teknisk skuld vi
 medvetet bär — full migration till HTTP-klienten lever på P2-listan.
 Till dess krymper båda klienternas connection-overhead via:
 
@@ -517,8 +526,11 @@ Till dess krymper båda klienternas connection-overhead via:
 
 ### Nyckel-namnrymd
 
-Alla nycklar prefixas per miljö så dev/preview/prod inte kolliderar
-även om de delar databas (vilket de gör idag):
+Nycklarna prefixas per miljö (`dev:`, `preview:` eller `prod:`, se
+`REDIS_KEY_PREFIX` i `src/lib/config.ts`) så miljöerna inte kolliderar även om
+de delar databas (vilket de gör idag). Undantaget är kontots bygglås, som
+medvetet saknar miljöprefix eftersom Development och Preview delar DEV-konton
+och credits:
 
 ```
 dev:cache:{key}                      → ad-hoc cache, TTL 1h
@@ -526,12 +538,14 @@ dev:prompt_handoff:{id}              → prompt-handoff, TTL 7 dagar
 dev:audit:{auditId}                  → audit-resultat, TTL 24h
 dev:preview-session:session:{chatId} → Tier-2 VM-session, TTL 2h
 dev:brief:v1:{model}:{chat}:{hash}   → /api/ai/brief cache, TTL 24h
+dev:generation-lock:{chatId}         → chattens bygglås, TTL 3 min (förnyas), skrivlås 60 s
+sajtmaskin:shared-entitlement:user-generation-lock:{userId} → kontots bygglås, TTL 20 min, utan miljöprefix
 sajtmaskin:dev:ratelimit:{endpoint}:{client}  → rate-limit räknare
 prod:health:probe:*                  → backoffice self-test, TTL 30s
 ```
 
 Källa: `src/lib/data/redis.ts` toppkommentar, `src/lib/api/ai/brief-cache.ts`,
-`src/lib/rate-limit.ts`.
+`src/lib/gen/stream/generation-lock.ts`, `src/lib/rate-limit.ts`.
 
 ### Best-practices vi följer
 
@@ -582,7 +596,7 @@ Mappade mot Redis-skill-reglerna:
 | Tjänst                 | Plan idag   | Pris/månad | Vad du faktiskt använder                                                     |
 | ---------------------- | ----------- | ---------- | ---------------------------------------------------------------------------- |
 | **Supabase**           | Pro         | ~$25       | BARA Postgres + connection pooler. Ingen Auth, Storage, Realtime, PostgREST. |
-| **Upstash Redis**      | Free        | $0         | 82k/500k commands per månad — gott om utrymme                                |
+| **Upstash Redis**      | Free        | $0         | En databas för dev, preview och produktion, tak 500 000 kommandon per månad. Taket nåddes 2026-12-10; byte till PAYG är beslutat men inte genomfört (D05) |
 | **Vercel**             | Pro         | $20        | Hosting + Functions + Blob                                                   |
 | **Anthropic + OpenAI** | Pay-per-use | varierar   | LLM-anrop                                                                    |
 
@@ -600,7 +614,8 @@ i dashboard-räknarna eftersom direkta Postgres-connections inte räknas där
 
 ### Optimerings­scenarier (icke-bindande)
 
-- **A. Status quo.** Supabase Pro kvarstår. Vi har gott om utrymme på Redis Free.
+- **A. Status quo.** Supabase Pro kvarstår. Redis Free räcker inte längre (taket
+  nåddes 2026-12-10); se D05 för betalplanen.
   Lägsta arbetsinsats; dagens kostnad är hanterbar.
 - **B. Konsolidera dev till en Supabase-branch.** Branching ingår i Pro;
   spara $25/mån genom att inte ha ett separat dev-projekt. Kräver

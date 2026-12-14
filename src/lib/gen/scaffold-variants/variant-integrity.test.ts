@@ -350,11 +350,10 @@ describe("scaffold-variant integrity", () => {
   });
 
   it("variant-embeddings index matches the variant set exactly (no stale/missing entries)", () => {
+    // Git-ignorerad artefakt som `npm run embeddings:ensure` hämtar (CI kör den
+    // före sviten). Saknas den ska testet falla, inte räknas som godkänt.
     if (!fs.existsSync(EMBEDDINGS_PATH)) {
-      console.warn(
-        `[skip] ${EMBEDDINGS_PATH} missing — run: npm run embeddings:sync (or scaffolds:variant-embeddings)`,
-      );
-      return;
+      throw new Error(`${EMBEDDINGS_PATH} saknas: kör npm run embeddings:ensure`);
     }
     const embeddings = JSON.parse(fs.readFileSync(EMBEDDINGS_PATH, "utf-8")) as {
       embeddings?: Array<{ id?: string; scaffoldId?: string }>;
