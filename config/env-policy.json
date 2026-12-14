@@ -120,6 +120,8 @@
     "ALINA_BRIDGE_TOKEN",
     "ALINA_CAMPAIGN_PAGE_DAILY_USD",
     "ALINA_GLOBAL_DAILY_USD",
+    "ALINA_LIBRARY_MCP_URL",
+    "ALINA_LIBRARY_TOKEN",
     "ALINA_STUDIO_URL",
     "ALINA_USER_DAILY_USD",
     "ADMIN_CREDENTIALS",
@@ -955,6 +957,18 @@
       "classification": "optional_runtime",
       "recommendedVercelTargets": ["preview", "production"],
       "notes": "Server-only shared secret for the Alina worker. Set the same secret on the worker and on the corresponding site deployment."
+    },
+    {
+      "key": "ALINA_LIBRARY_MCP_URL",
+      "classification": "optional_runtime",
+      "recommendedVercelTargets": ["development", "preview"],
+      "notes": "Full JSON-RPC URL (ending in /mcp) of the bridge in front of Alina's component library (Shadcn Registry Studio), used by the admin library lab /api/admin/alina-library/*. https, or http only on loopback for the local bridge (http://127.0.0.1:4319/mcp). Together with ALINA_LIBRARY_TOKEN this is the only switch: unset closes the lab (503). Read in src/lib/alina-library/library-client.server.ts."
+    },
+    {
+      "key": "ALINA_LIBRARY_TOKEN",
+      "classification": "optional_runtime",
+      "recommendedVercelTargets": ["development", "preview"],
+      "notes": "Server-only Bearer key for ALINA_LIBRARY_MCP_URL. Set the same key on the library bridge. Never sent to the browser or to the model."
     },
     {
       "key": "OPENCLAW_GATEWAY_URL",
