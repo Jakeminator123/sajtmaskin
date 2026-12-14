@@ -1,299 +1,236 @@
 # Fas två: kvitto per kriterium
 
-Status: active (fas två inte stängd och inte kodklar: alla åtta områden är mergade till preview; kodblockerare och liveacceptans återstår)
-Skrivet 2026-12-12 från `preview` `d6658bfc7` (efter #2207), omskrivet samma
-dag från `a55cb1adb` (efter #2216) och 2026-12-13 från `bc645cc53` (efter
-#2232). Den här versionen är skriven mot `preview` `a529af45b` (efter #2237),
-med #2233–#2241 inräknade.
+Status: active (fas två inte stängd och inte kodklar: 36 blockerare öppna i koden; två riktiga byggen körda på preview; inget på `master`)
+Avstämd 2026-12-14 mot `preview` `cf26200f5` (efter #2270): varje rad nedan är
+prövad mot koden på den commiten, mot bugglistan och mot mergade PR:er. Där
+bara samordnarens körlogg utanför repot är stöd står «antagande». Äldre
+versioner av filen (med merge-SHA per PR för #2191–#2241) finns i git.
 
-Det här är ett kvitto, ingen plan. Planen är ägarens dokument 02 (kriterierna
-B1–B10 och K1–K6), 05 (beslut och arbetsordning) och 06 (avslut av fas två) i
-mappen `Desktop\granskning-sajtmaskin`, utanför repot. Besluten står i
-[beslutsregistret](../../../decisions/README.md) (raderna 2026-12-12 och
-2026-12-13, och
-[Avgjorda frågor 2026-12-12](../../../decisions/README.md#avgjorda-frågor-2026-12-12)),
-och fel i [bugglistan](../../../../BUG-SWARM-BACKLOG.md). Filen visar bara läget
-per kriterium. Den skrivs om när läget ändras; git är historiken.
+Det här är ett kvitto, ingen plan. Planerna är ägarens dokument 02 (kriterierna
+B1–B10 och K1–K6), 05, 06 och 07 (sex leveranser) i
+`Desktop\granskning-sajtmaskin`, utanför repot. Besluten står i
+[beslutsregistret](../../../decisions/README.md) och felen i
+[bugglistan](../../../../BUG-SWARM-BACKLOG.md). Filen skrivs om när läget
+ändras; git är historiken.
 
-## 1. Läget
+## 1. Läget i tre delar
 
-**Fas två är inte kodklar.** Alla åtta områden i 06 §3 är genomförda och
-mergade till `preview`, men blockerarna nedan återstår i koden, bland dem
-F07:s kantfall (`SM-192`–`SM-197`, `SM-202`–`SM-206`); `SM-198`, `SM-199`, `SM-201`,
-`SM-214`, `SM-215` och `SM-224` är rättade, och Jakobs liveprov är inte körda. Frasen «kodklar – liveacceptans väntar» (06 §6)
-får användas först när blockerarna i tabellen är rättade eller uttryckligen
-godtagna av ägaren (samordnarens bedömning 2026-12-13).
-
-Vad som också återstår:
-
-- 0 % är provat med ett riktigt bygge. Jakob startar de betalande proven (D01).
-- Inget av PR:erna i avsnitt 2 och 3 utom #2208 (gatewayn, avsnitt 4) är på
-  `master` eller i produktionen; `origin/master` står på `cd44711aa` (#2208,
-  2026-12-12).
-- Fas två är inte stängd.
-
-Skattning av kodkriterierna, samma metod som förra kvittot (helt = 1, delvis =
-½, inte påbörjat = 0, 16 kriterier): 4 helt (B1, B6, B8, K3), 11 delvis, 1 inte
-påbörjat (K6), alltså (4 + 11 × ½ + 0) / 16 = 9,5 / 16 ≈ **59 %**, oförändrat.
-Inget kriterium höjs till helt, eftersom varje berört kriterium har kvar minst
-en buggrad i koden:
-
-| Kriterium | Ändrat sedan förra kvittot | Läge | Varför inte helt |
-|---|---|---|---|
-| B3 | #2240: `in-progress` får en tidsgräns, «sida användbar» kräver `passed` (`SM-187`, `SM-188` rättade) | Delvis | `SM-216` |
-| B4 | #2238: plan-läget följer grindens utkast, kortad text vinner vid `pagehide` (`SM-182`, `SM-183` rättade) | Delvis | `SM-217`; ingen webbläsartest |
-| B5 | Inget nytt | Delvis | `SM-154`, `SM-155`, `SM-176` |
-| B7 | #2239: ett befintligt bokningssystem väljer inte Cal.com, Alinas fråga räknas i sista stycket, en lösning per projekt (`SM-185`, `SM-186`, `SM-189` rättade) | Delvis | `SM-218`; ingen kontroll av att vald del finns i bygget |
-| B10 | F07 genomförd i fem steg (#2236 steg 4, #2237 steg 5); tak på tio för slut som kunden kan upprepa, journal för övriga slut efter vårt fel och serverns kvitto för systemstartad autofix (`SM-201`, `SM-214`, `SM-215` rättade); reparationsvägarna: deployreparationen bakom kreditgrinden men bara vid kodfel (samordnarens beslut 2026-12-14), ett utslag utanför begäran stoppar den öppna reparationen, och platsen går tillbaka när en reparation inte skrev något (`SM-198`, `SM-199` rättade); vårt installfel ger `our_fault` i kedjan och `/quality-gate` (`SM-224` rättad) och räknas i taket på tio (F2 på #2254) | Delvis | `SM-093`, `SM-167`, `SM-178`, `SM-181`, `SM-192`–`SM-197`, `SM-202`–`SM-206`, `SM-210`, `SM-213`, `SM-220`–`SM-223`, `SM-225`, `SM-226` |
-| K2 | #2235: misslyckade anrop med tokens och modell utan pris i kostnadsjournalen (`SM-170`, `SM-175` rättade) | Delvis | `SM-207`, `SM-208`, `SM-211`, `SM-212` |
-| K4 | F07:s steg 4 och 5, taken i strömmen och reparationsvägarna, som B10 | Delvis | `SM-192`–`SM-197`, `SM-202`–`SM-206`, `SM-210`, `SM-213` |
-
-### Kvarvarande blockerare
-
-Dokument 06 §6: «En blockerare blir inte en förbättring genom namnbyte». Raderna
-nedan rör debitering, kvot, kostnadsloop eller ett B/K-kriterium och är
-därför blockerare, inte förbättringar:
-
-| Blockerare | Kriterium | Varför (en mening) |
+| Del | Läge | Bevis |
 |---|---|---|
-| `SM-223` | B10 | Deployreparationens oavgjorda väg saknar tak, och ett hängande `preinstall` gör den till en kostnadsloop på vår bekostnad. |
-| F22 | Drift mot beslut | `SAJTMASKIN_PREVIEW_PREWARM` är påslagen i alla tre miljöer medan beslutet säger «behålls av» (avsnitt 5, Driftpunkter). |
-| `SM-192`–`SM-197`, `SM-202`–`SM-206`, `SM-210`, `SM-213` | B10, K4 | Debiteringen eller kvoten blir fel i kantfall av F07. |
-| `SM-178` | B10 | Med kvalitetsgrinden av räknas mejllänkens versioner som misslyckade, och gratisändringarna stoppas. |
-| `SM-093` | B10 | Serverns återupptagning som slutar med `superseded` eller `starting` räknas inte mot något försökstak, så ett retryfall saknar kvot i upp till sju dagar. |
-| `SM-167` | B10 | Ett stopp, läget Fråga eller en avstängd befogenhet avbryter inte en reparation som Sajtagenten startat, så ett reparationsfall körs mot kundens stopp. |
-| `SM-207`, `SM-208`, `SM-211`, `SM-212` | K2 | Egenkostnaden står fel eller stäms inte av i kostnadsjournalen. |
-| `SM-176` | B5 | Två flikar i den klassiska wizarden ger två projekt. |
-| `SM-154`, `SM-155` | B5 | Projekttaket följer saldot, inte köp, och spärrar ombygge av äldre projekt utan chattrad över taket. |
-| `SM-216` | B3 | Registrets läge kan stå på `in-progress` utan tidsgräns i den klassiska kampanjvägen. |
-| `SM-217` | B4 | Kundens återställda text och byggval kan försvinna innan de når en sparad start. |
-| `SM-218` | B7 | Ett omnämnt bokningssystem kan ge Cal.com, som kunden inte bett om. |
-| `SM-190`, `SM-191` | B9 | Spärren för registrets gata stoppar för mycket i Alinas snabbändring och prövar inte äldre flikar. |
-| `SM-181` | B10 | En version som bara ändrar `npm-shrinkwrap.json` eller lokala paket kan prövas mot gamla beroenden, så grindens utslag kan bli fel. |
+| Kod på `preview` | **Inte kodklar.** 36 buggrader och F22 är öppna blockerare (avsnitt 2 och 3). Av de 42 buggrader som stått som blockerare sedan kvittot 2026-12-13 (34 då, 8 tillkomna) är 6 stängda (`SM-198`, `SM-199`, `SM-201`, `SM-214`, `SM-215`, `SM-224`), alltså 14 % räknat i antal rader. Leverans 4 del G, H2 och I samt leverans 5 del O är inte byggda | `RETIRED_ID_LEDGER` i `scripts/dev/check-bug-backlog.mjs`; varje öppen rad läst på `cf26200f5` |
+| Liveprov | **Två riktiga byggen på preview**, båda via byggarens förberedelse: M1 (skript, 0,72 USD) och M2 (startytan i webbläsare, 0,74 USD). Båda gratisversioner. Ej körda: mejlvägarna (B2), skissbygget (M3), betalt bygge med credits, pilot | Samordnarens körlogg (avsnitt 4); inte i repot |
+| Produktion | **Inget av fas två är på `master`.** `origin/master` = `cd44711aa` (#2208, 2026-12-12) | `git log origin/master`, avläst 2026-12-14 |
 
-`SM-219` (indexet för kontots tak) står under Driftpunkter i avsnitt 5. Övriga
-öppna ID (`SM-136`, `SM-141`, `SM-142`, `SM-145`, `SM-149`, `SM-151`–`SM-153`,
-`SM-165`, `SM-166`, `SM-168`, `SM-169` och `SM-179`) bedöms ligga utanför fas
-tvås kriterier: raderna gäller projektlistans prestanda, hostens startsida och
-omladdningar, projektnamn, texter och kontrast, felloggen före första
-versionen, inloggningar efter lösenordsbyte, interna skript och mallvalets
-ord «glass», och ingen av dem visar debitering, kvot eller en kostnad som
-upprepas (min bedömning).
+Kriterierna med samma metod som förut (helt = 1, delvis = ½, inte påbörjat =
+0, 16 kriterier): 4 helt, 11 delvis, 1 inte påbörjat = 9,5 / 16 ≈ 59 %,
+oförändrat. Inget kriterium byter nivå: varje delvis-kriterium har kvar minst
+en öppen rad, och de två byggena prövar byggarens väg, inte mejlvägarna som
+B1, B2 och B8 gäller.
 
-## 2. Kriterierna B1–B10 och K1–K6
+## 2. Betalning: avstämning
 
-Mergat betyder mergat till `preview`. Driftsatt betyder att Vercels
-commitstatus för merge-SHA:n är `success` (`gh api
-repos/Jakeminator123/sajtmaskin/commits/<sha>/status`); annars står «mergat,
-deploy ej avläst». Alla merge-SHA:er i tabellen hade `success` vid
-avläsningarna 2026-12-12 och 2026-12-13. Inget av det nedan utom #2208
-(gatewayn, avsnitt 4) är på `master` eller i produktionen. Inget kriterium är provat med ett riktigt bygge.
-«Granskat» betyder att statusen `buggranskning` var `success` på PR:ns head
-(oberoende granskning). #2226, #2227 och #2230–#2241 hade etiketten `ci-tung`,
-och #2235–#2241 hade `buggranskning` `success` på sin head (avläst 2026-12-13).
+Påverkan 1–5. Bevisraderna gäller `cf26200f5`. «Slutsats ur koden» betyder att
+felet är läst men inte kört.
 
-| Kriterium (dokument 02) | Beslutat | Implementerat | Mergat | Driftsatt | Provat | Kvar |
-|---|---|---|---|---|---|---|
-| **B1** Alla nya mejlkunder får samma överlämning: samma fakta, svar, plan och bilder ger samma initbeslut | Ja (02, 05 §3B) | Ja i koden: en start som aldrig nådde servern lämnas ut igen (#2200); kundens val styr första mejlbygget (#2207); byggval och nivå överlever inloggning, omladdning och återbesök (#2213); bekräftade fakta når första bygget från servern (#2216); Alinas oredigerade text bär sitt kännetecken till spärren (#2227) | #2200 `9d9f3edd3`, #2207 `d6658bfc7`, #2213 `2480d6411`, #2216 `a55cb1adb`, #2227 `7b4d5de38` | Vercel `success` | Tester, typecheck, granskat; riktigt bygge nej | Att samma underlag ger samma initbeslut över mejlvägarna syns först i Jakobs prov (B2) |
-| **B2** Kortlänk, reservlänk och kod provas med samma syntetiska företag | Ja (D01) | Provrecept per mejlväg skrivna ([`provrecept-mejlvagar.md`](../../../runbooks/provrecept-mejlvagar.md), #2214) | #2214 `81321c271` | Vercel `success` | Nej | Jakob kör acceptansbyggena; inget är kört |
-| **B3** Skiss, svar, init, sparad version och användbar sida är skilda händelser; import räknas inte som AI-bygge | Ja (02) | Delvis: trattsteget «byggstart» räknas när bygget tagits emot (#2200); avbruten ström har egen felkod (#2192); «version sparad» och «sida användbar» är skilda steg, och en importerad skiss räknas inte som AI-bygge (#2223); `in-progress` faller tillbaka till `not-started` efter 30 minuter för en importerad grundversion, och «sida användbar» kräver `passed` (#2240) | #2200 `9d9f3edd3`, #2192 `ec020451d`, #2223 `aceb4ebfe`, #2240 `b3352ad6c` | Vercel `success` | Tester, typecheck, granskat; riktigt bygge nej | `SM-216` (klassiska vägen utan tidsgräns); JakobScrapes texter om fältet (avsnitt 5, Inte visat i koden) |
-| **B4** Kundens krav följer UI → sparad start → brief → sida; tomma svar, bortval och ändrade svar hanteras | Ja (02, 05 §3B–§3C) | Delvis: bolagets bekräftade omfattning styr första mejlbygget (#2207); byggval över inloggning (#2213); en urkryssad förvald del når motorn som bortval (#2219); plan-läget efter 401/402 följer grindens utkast, och kortad text vinner vid `pagehide` (#2238) | #2207 `d6658bfc7`, #2213 `2480d6411`, #2219 `0e19c4fa9`, #2238 `9065d559b` | Vercel `success` | Tester, typecheck, granskat; ingen webbläsartest, riktigt bygge nej | `SM-217`; hela kedjan inte provad |
-| **B5** Två klick eller flikar, timeout och inloggningsretur ger inga dubbla projekt eller extra kvot | Ja (02, 06 §3) | Delvis: nivåbyte förbrukar inte starten (#2193); en tur per start (#2200); projekttaket prövas före klientens Deep Brief (#2212); omladdning under skick ger ingen ny beställning (#2213) | #2193 `8529d2a17`, #2200 `9d9f3edd3`, #2212 `bbd61d949`, #2213 `2480d6411` | Vercel `success` | Tester, typecheck, granskat; två flikar och Postgres-samtidighet inte provade | `SM-154`, `SM-155`, `SM-176` |
-| **B6** Känd, okänd, saknad och Övrigt-bransch har samma förväntan och kontraktstest i båda repon | Ja (05 §3B) | Ja: gemensam branschfixtur och test i båda repona (#2215; JakobScrape #40, bara test och fixtur) | #2215 `da6889b65`; JakobScrape #40 `14bdc4c9` till `jakob-branch` | Vercel `success`; dashen: Render-deploy `dep-dcenjq95efls73928p60` live 2026-12-12 16:47 UTC (avläst igen 2026-12-13 cirka 22:43 UTC) | Tester, granskat | JakobScrape har ingen CI, så testet där körs bara för hand |
-| **B7** En uttrycklig funktion («Boka ett möte») blir en synlig, fungerande demofunktion | Ja (05 §3B, F04, F14) | Delvis: kubens «Boka ett möte» blir en bokningsförfrågan i demoläge (#2219); flera kompatibla funktioner i samma bygge (#2221); beställda sidor länkas i menyn (#2218) och modellen får regeln att länka dem (#2226, F14); ett befintligt bokningssystem väljer inte Cal.com, Alinas fråga räknas i sista stycket, en lösning per projekt (#2239) | #2219 `0e19c4fa9`, #2221 `083b04915`, #2218 `954d7a9c4`, #2226 `fb88da79d`, #2239 `c0b3675ff` | Vercel `success`; gatewayns `TOOLS.md` från #2221 och #2239 först vid release från `master` | Tester, typecheck, granskat; riktigt bygge nej | `SM-218`; kontroll att vald del finns i byggt resultat saknas; F14: efterbehandlingen når 3 av 11 riktiga headers i fixturerna, regelns effekt inte mätt |
-| **B8** En sida är förval; valda delar blir sektioner; tre sidor är ett tak, inget löfte | Ja (D02, 05 §3C) | Ja: Auto, 1, 2 eller 3 sidor och en sida som förval; inga universella mängdkrav i första mejlbygget (#2207) | #2207 `d6658bfc7` | Vercel `success` | Tester; riktigt bygge nej | Att en tunn första sajt räcker syns bara i Jakobs prov |
-| **B9** Verifierade kontaktuppgifter enligt policy, utan påhittade uppgifter och utan hela registret till modellen | Ja (F25, 06 §3) | Delvis: registrets adress är källmärkt underlag för Alina, inte på sajten (#2205); bekräftade fakta når kampanjens första bygge bara från bolagets Företagsuppgifter, och en spärr stoppar registrets obekräftade gata (#2216); Alinas text bär hennes kännetecken till spärren, och byggkortet visar klartext (#2227) | #2205 `2b5bdfc3c`, #2216 `a55cb1adb`, #2227 `7b4d5de38` | Vercel `success` | Tester, granskat; riktigt bygge nej | `SM-190`, `SM-191`; begränsningen från fynd 2 i [`kostnadsfri-mail-register.md`](../../../contracts/kostnadsfri-mail-register.md) |
-| **B10** Varje kvalitets- och retryfall har test och dokumenterad debitering och kvot, också en delvis sparad version | Ja (D04, 05 §3D, F07) | Delvis: avbruten ström (#2192, #2201), återställd version (#2197), högst två gratis reparationer (#2201); slutligt stoppad version kostar 0 och tre underkännanden per dygn spärrar (#2210); F07 genomförd i fem steg: vägar utanför efterkontrollen (#2230), betald reparation som fälls, Deep Brief bakom spärren och schemats körning som vår kostnad (#2231), tak per version (#2232), en accepterad order som slutar utan version kostar 0 (#2236), högst fem sådana order per konto och rullande dygn (#2237) | #2192 `ec020451d`, #2197 `87950dc85`, #2201 `fafb99939`, #2210 `6bfe336e9`, #2230 `c6a97f506`, #2231 `b19368baa`, #2232 `bc645cc53`, #2236 `01e0fbb19`, #2237 `a529af45b` | Vercel `success` | Tester och tung CI, granskat; riktigt bygge nej | `SM-093`, `SM-167`, `SM-178`, `SM-181`, `SM-192`–`SM-197`, `SM-202`–`SM-206`, `SM-210`, `SM-213`, `SM-220`–`SM-223`, `SM-225`, `SM-226` |
-| **K1** Ett körnings-id följer Alina, brief, kodgenerering, verifiering, reparation, shadow och media | Ja (02) | Delvis: Alinas turer får chatt, session och gäst; finalize skriver körningens `run_id` (#2202); shadow-raderna har `run_id` (#2217) | #2202 `e2845b9cd`, #2217 `eeea0a887` | Vercel `success` | Tester; riktigt bygge nej | Kedjan inte mätt |
-| **K2** Egenkostnad skild från kunddebiterbar kostnad; betalda fel och shadow syns; okänd kostnad är inte noll | Ja (D04, F30) | Delvis: Alinas turer som egenkostnad (#2202); shadow, tips och demo med `customerBillable: false`, okänd kostnad `NULL` med `costStatus` `unknown` (#2217); schemats körning (#2231); källanalys och webbsökning märkta (#2233); misslyckade anrop med tokens och anrop till en modell utan pris journalförs (#2235) | #2202 `e2845b9cd`, #2217 `eeea0a887`, #2231 `b19368baa`, #2233 `ab956ca34`, #2235 `b99065343` | Vercel `success` | Tester, typecheck, granskat; avräkningens SQL inte körd mot en shadow-rad | `SM-207`, `SM-208`, `SM-211`, `SM-212` |
-| **K3** Faktisk modell, nivå och prisversion fryses; okänd nivå märks | Ja (raden 2026-12-11, D03) | Ja för nya rader: serverad nivå (#2191), Alinas Fast-tur och bildrader (#2202) | #2191 `c0346a13d`, #2202 `e2845b9cd` | Vercel `success` | Tester; riktigt bygge nej | Alinas standardväg förblir `unknown` tills gatewayn rapporterar nivån |
-| **K4** Hela strömfelkedjan har en uttrycklig kvot- och avdragsregel; ingen dubbeldebitering | Ja (D04, 05 §3D) | Delvis: #2192, #2197, #2201, #2210 och F07:s fem steg (#2230–#2232, #2236, #2237); regeln per händelse står i [llm-pipeline](../../../architecture/llm-pipeline.md#fel-avbrott-och-debitering-per-händelse) | Som B10 | Vercel `success` | Tester och tung CI, granskat | `SM-192`–`SM-197`, `SM-202`–`SM-206`, `SM-210`, `SM-213`; inget Postgres-test bokar två gratis reparationer samtidigt |
-| **K5** Startkrav, slutavdrag, text vid lågt saldo och paketvärde är begripliga och stöds av data | Ja (D03, raden 2026-12-11) | Delvis: startkraven höjda (#2191) | #2191 `c0346a13d` | Vercel `success` | Tester | Kalibrering mot representativa data inte gjord |
-| **K6** Hela kundresan (skiss, wizard, tal, Alina, init, uppföljning, retry) går att summera utan dubbelräkning | Ja (02, F21) | Inte påbörjat (mätning) | – | – | Nej | Mät efter Jakobs prov |
+### Stängt sedan förra kvittot
 
-Övriga PR:er: #2195 (hjärtslaget vilar i dold flik), #2203 (grindens
-typkontroll länkar paketen), #2199 och #2204 (bugglistan och tung CI), #2206
-(beslutsregistret), #2208 och #2209 (gatewayn), #2220 (Alinas röstspår väljer
-nivå per tur, `c53f92584`), #2222 (F24, `41bbdb9f0`), #2224 (F23, `a42aa5e1b`),
-#2225 och #2234 (det här kvittot, `4f2797170` och `5bc603d15`), #2229
-(registrets kanoniska källa, `14fa66d0c`) och #2241 (domänköpets dokumentation,
-`5d5e30ded`).
-
-## 3. Dokument 06 §3: de åtta områdena
-
-Alla åtta är genomförda och mergade till `preview` (2026-12-13, `a529af45b`).
-Inget är provat med ett riktigt bygge och inget är på `master`.
-
-| Område | Läge | Kvar | Kriterier |
+| Id | Vad | Stängd av | Bevis |
 |---|---|---|---|
-| 1. Slutligt kvalitetsunderkänd leverans | Genomfört och mergat: D04 (#2210 `6bfe336e9`) och F07 i fem steg (#2230 `c6a97f506`, #2231 `b19368baa`, #2232 `bc645cc53`, #2236 `01e0fbb19`, #2237 `a529af45b`) | `SM-093`, `SM-178`, `SM-181`, `SM-192`–`SM-197`, `SM-202`–`SM-206`, `SM-210`, `SM-213` | B10, K4 |
-| 2. Gratis reparation och eget avbrott | Genomfört och mergat (#2201 `fafb99939`); autofix som vårt fel bröt debiteras inte (#2231) | `SM-167`; manuella reparationsvägen och Postgres-test (avsnitt 5, Inte visat i koden) | B10, K4 |
-| 3. Kostnadsjournal och shadow | Genomfört och mergat: #2202 `e2845b9cd`, #2217 `eeea0a887`, #2231 `b19368baa`, #2233 `ab956ca34`, #2235 `b99065343` | `SM-207`, `SM-208`, `SM-211`, `SM-212`; avräkningens SQL mot en shadow-rad | K1, K2 |
-| 4. Projektgräns före brief | Genomfört och mergat (#2212 `bbd61d949`) | `SM-154`, `SM-155` | B5, K2 |
-| 5. Val över inloggning | Genomfört och mergat (#2213 `2480d6411`, #2238 `9065d559b`) | `SM-217` | B4, B5 |
-| 6. Första mejlbyggets omfattning | Genomfört och mergat (#2207 `d6658bfc7`) | Inget provbygge kört | B4, B8 |
-| 7. Adress och bekräftade fakta | Genomfört och mergat (#2205 `2b5bdfc3c`, #2216 `a55cb1adb`, #2227 `7b4d5de38`) | `SM-190`, `SM-191`; begränsningen från fynd 2 | B9 |
-| 8. Mejllänkar och bransch | Genomfört: JakobScrape #39 och #40, kontraktsprov i båda repona (#2215 `da6889b65`) | JakobScrape saknar CI | B1, B6 |
+| `SM-198` | Betald reparation fälld av ett utslag utanför sin begäran debiterades | #2246 `d767871c2` | Ledgern; beslutsraden 2026-12-14 om deployreparationen |
+| `SM-199` | «Publicera om med fix» körde fixern utan kreditgrind | #2246 | Ledgern; `src/app/api/v0/deployments/repair/route.ts` |
+| `SM-201` | Spärrat konto gick förbi spärren med egen klient | #2244 `6bf44f501`, #2249 `bb8c9d205` | Ledgern; `src/lib/api/engine/chats/system-autofix.ts` |
+| `SM-214` | Slut efter fel som inte räknas saknade tak | #2244 | Ledgern; tak tio i `src/lib/db/services/unbilled-order-block.ts`. Resten (vårt kastade fel) godtagen, avsnitt 6 |
+| `SM-215` | Klientens autofix räknades i kundens tak | #2244 | Ledgern |
+| `SM-224` | Vårt installfel gav `rejected` i grindvägen | #2254 `e35e6f98b` | Ledgern; `src/lib/gen/verify/quality-gate-outcome.ts` |
+| G7 | En bekräftad revision kunde ge två debiterade byggen (avbrutet bygge, ombekräftelse, anspråkets fönster) | #2251 `2d2b0bd6a`, #2256 `8f8cd199c`, #2262 `2d63055a2` | Radlås i `src/lib/db/services/build-preparation.ts:389`; `scripts/db/build-preparation.postgres.test.ts`; M1: andra start 409, samma nyckel utan ny debitering (antagande: körloggen) |
 
-## 4. Driftsatt i dag
+### Öppet
 
-| Tjänst | Release | Bevis | Inte provat | Återställning |
+| Id | Vad | Påverkan | Bevis |
+|---|---|---|---|
+| `SM-228` | Två samtidiga publiceringar av samma version debiteras båda | 2 | `src/app/api/v0/deployments/_route/post.ts:657`, `:682` |
+| Effektlistan | En följdändring som bara ändrar effektlistan återställs, men `changeNotApplied` ser inte det: en debiterad version kan bli identisk med basen | 2 (skattning) | `src/lib/gen/stream/finalize-version/runner.ts:757-761`; `restored` i `src/lib/gen/stream/finalize-merge.ts:147`. Ingen buggrad |
+| Studio «not found» | Ett protokollfel från Studio fryses som saknad källa i 15 min; kunden kan betala för ett bygge utan blocket | 2 | `src/lib/alina-library/library-client.server.ts:303-305`, `library-facts.server.ts:195`. Utkast #2271 rättar. Ingen buggrad |
+| Prisbyte | Ett prisbyte som behåller antalet credits ger 409 `amount_mismatch` för köp som pågår: betalt utan credits | 2 (bara vid prisbyte) | `src/app/api/stripe/webhook/credit-payment.ts:17-31`, `:79`; `src/lib/billing/credit-packages.ts:72`. Ingen buggrad; larmet saknar mottagare |
+| `SM-223` | Deployreparationens oavgjorda väg saknar tak (kostnadsloop för oss); tidsgräns i slutgrinden gratis men tidsbudget före grinden debiteras | 2 | `src/lib/gen/verify/server-verify/build-error-trigger.ts:254-268`. Väntar på ägaren |
+| `SM-226` | Vårt installfel i servergranskningen ger `rejected` och räknas i spärren på tre | 2 | `src/lib/gen/verify/server-verify/failures.ts:41-57`; `verify-run.ts:1322` |
+| `SM-178` | Med grinden av räknas mejllänkens versioner som misslyckade (latent: grinden är på) | 2 | `src/lib/db/services/kostnadsfri-campaign.ts:347-353` |
+| `SM-093` | Återupptagning som slutar `superseded`/`starting` saknar tak i upp till sju dagar | 2 | `src/lib/db/services/server-repair-budget.ts:102`, `:107`, `:518` |
+| `SM-192` | Utslag som inte kunde skrivas: stoppad version debiteras ändå | 2 | `src/lib/db/services/generation-billing.ts:2013-2047`. Kräver migrering |
+| `SM-202` | Återställning nollar versionens reparationstak | 2 | `versions/route.ts:496-504`; `repair-billing-preflight.ts:118-120` |
+| `SM-193`–`SM-197`, `SM-203`–`SM-206`, `SM-210`, `SM-213` | Kantfall i F07 (utslag, stopp, tak, admin) | 1 | Rader i bugglistan, alla lästa på `cf26200f5` |
+| `SM-167` | Kundens stopp avbryter inte Sajtagentens reparation | 1 | `src/lib/openclaw/openclaw-store.ts:519-530` |
+| `SM-220`–`SM-222`, `SM-225` | Deployreparationens betalerbjudande, Postgres-test, text, formatkontrakt | 1 | Rader i bugglistan |
+| `SM-207`, `SM-208`, `SM-211`, `SM-212` | Egenkostnaden i journalen (ingen kundeffekt) | 1 | `generation-billing.ts:1563`, `:1569`, `:2120`, `:2436` |
+| Manuell reparation | Ett kastat fel lämnar tillbaka gratisbokningen också när reparationen sparats | 1 | `src/app/api/engine/chats/[chatId]/repair/route.ts:1063-1069`; avsiktligt sedan #2246 och #2254, beslutsfråga |
+| Liveprov | Betalt bygge med credits är aldrig kört; Stripe-nyckelns typ på preview är inte avläst | 3 | Avsnitt 5 (b) |
+
+## 3. Övriga blockerare (B- och K-kriterier)
+
+| Id | Kriterium | Vad | Påverkan | Läge på `cf26200f5` |
 |---|---|---|---|---|
-| Vercel preview | `preview.sajtmaskin.se` → deployment `dpl_CSnfdJBjTGTBVnEdZe5BoCQig37t`, READY, skapad 2026-12-13 22:31:47 UTC, commit `a529af45b956d43574efab980d0630f62a66bc93` (= `origin/preview`, #2237) | Samordnarens avläsning med `vercel inspect` och Vercels API cirka 22:40 UTC; Vercels commitstatus `success` 22:33:46 UTC och CI `success` på `a529af45b` (avläst här) | Ett riktigt bygge | Vercels rollback till föregående deploy |
-| Vercel produktion | `sajtmaskin.se` → `dpl_G6khqJ7o9YfYuuVqJPrec9kPQLwa`, READY, skapad 2026-12-12 17:46:02 UTC, commit `cd44711aa843bd0465f3b3cffb33930cf5957c1f` (master, #2208); en ny deploy på samma commit för Loopias flaggor (#2241) | Samordnarens avläsning; `origin/master` = `cd44711aa` (avläst här) | – | Vercels rollback |
-| Fly `vm-fly-jakem` (preview-host och gästbild, delas av dev, preview och master) | Senaste release v81, 2026-12-12 07:50 UTC; ingen nyare (avläst här 2026-12-13 22:43 UTC). Att v81 är `b62229329` med gästbild `g19360c424d30-b62229329` (#2203) är samordnarens uppgift 2026-12-12 | `fly releases`; health och rökprov 17,4 s enligt samordnarens rapport 2026-12-12, inte avläst igen | `guest-verify-deps` i ett riktigt bygge | Föregående gästbild `gafe1951ba2b3-350d2909c` |
-| Render `openclaw-sajtagenten` (Alinas gateway, delad med produktionen) | Deploy `dep-dcegtr8jo6nc73c1ii3g`, live 2026-12-12 09:11 UTC, från master `cd44711aa` (#2208); fortfarande senaste deploy | Renders deploylista (avläst här 2026-12-13 cirka 22:43 UTC) | En riktig chattur och en `alina-init`-tur | Render-rollback till `dep-dcbbd1s0916s73el4q7g` |
-| Render `sajtmaskin-dash` (JakobScrape) | Deploy `dep-dcenjq95efls73928p60` från `jakob-branch` `14bdc4c9` (#40), live 2026-12-12 16:47 UTC; fortfarande senaste deploy | Renders deploylista (avläst här samma tid) | – (bara test och fixtur) | Render-rollback till `dep-dcefu7e8bjmc7381f43g` (#39) |
+| F22 | Drift | Prewarm är på i alla tre miljöer mot beslutet «behålls av» | 2 | Väntar på ägaren; inte avläst här |
+| `SM-217` | B4 | Återställd text och byggval kan försvinna före sparad start | 2 | `src/components/builder/chat/ChatInterface.tsx:637`, `:700` |
+| `SM-216` | B3 | Klassiska kampanjvägen: `in-progress` utan tidsgräns | 2 | `src/lib/kostnadsfri/mail-register-contract.ts:113-120` |
+| `SM-218` | B7 | Ett namn efter «bokningssystem» ger Cal.com | 2 | `src/lib/builder/follow-up-capability-vocabulary.ts:172-178` |
+| `SM-176` | B5 | Två flikar i klassiska wizarden ger två projekt | 2 | `src/components/kostnadsfri/kostnadsfri-page.tsx:273-292` |
+| `SM-154`, `SM-155` | B5 | Projekttaket följer saldot; ombygge av äldre projekt spärras | 2 | `src/lib/projects/project-limit.ts:36-41`; `project-cap.ts:55` |
+| `SM-190`, `SM-191` | B9 | Gatuspärren i Alinas snabbändring | 2, 1 | `src/app/api/engine/chats/[chatId]/quick-edit/route.ts:220-223` |
+| `SM-181` | B10 | Fingeravtrycket läser inte `npm-shrinkwrap.json` | 1 | `preview-host/src/runtime/package-install.js:940-953`; kräver hostdeploy |
+| Klickad funktion som fil | B7 | En klickad funktion (galleriet i M1 och M2) kan ligga som fil utan att visas; ingen kontroll fäller det | 3 | Ingen kontroll på `cf26200f5`; skisskvittot (#2263, utkast) och den renderade kontrollen ska fånga det |
 
-Öppna PR:er (avläst 2026-12-13): #2228 (adminlabbet för Alinas
-registerbibliotek, utkast, ägarens sidochatt, eget spår) och #2039
-(promptcache för Anthropic, inte utkast men parkerad, utanför fas två).
+Utanför fas tvås kriterier (min bedömning, ingen visar debitering, kvot eller
+upprepad kostnad): `SM-136`, `SM-141`, `SM-142`, `SM-145`, `SM-151`–`SM-153`,
+`SM-165`, `SM-168`, `SM-169`, `SM-179`, `SM-227`, `SM-229`, `SM-230`.
+`SM-219` står under produktion i avsnitt 5 (c). Bugglistan har 51 öppna rader:
+36 blockerare, 15 utanför.
 
-## 5. Kvar
+## 4. Kriterierna B1–B10 och K1–K6
 
-### Accepterade rester
+«Provat» betyder riktigt bygge. M1 och M2 är byggarens förberedelse på
+preview, inte mejlvägarna.
 
-Samordnarens beslut 2026-12-13, inte ägarens ord (beslutsregistrets rader
-2026-12-13 och F07-raden i Avgjorda frågor):
+| Kriterium | Läge | Nytt sedan 2026-12-13 | Provat | Kvar |
+|---|---|---|---|---|
+| B1 samma överlämning för mejlkunder | Helt i koden | – | Nej | Mejlvägarnas prov (B2) |
+| B2 kortlänk, reservlänk och kod | Delvis | – | Nej | Inget mejlprov kört |
+| B3 skilda händelser, import ej AI-bygge | Delvis | – | Nej | `SM-216` |
+| B4 krav följer UI → start → brief → sida | Delvis | Bekräftat underlag på servern och start från bekräftad revision (#2243, #2251, #2252); bekräftade val vinner över tolkningen (#2248); startytan (#2255, #2269); skissen fryses och når starten (#2256, #2257, #2260) | M1, M2: bortval, «ingen webbshop», kravets rubrik och karta höll (antagande: körloggen) | `SM-217`; mejlvägen |
+| B5 inga dubbla projekt eller extra kvot | Delvis | En revision ger ett bygge (G7, avsnitt 2) | M1: andra start 409 (antagande) | `SM-154`, `SM-155`, `SM-176` |
+| B6 bransch med samma kontrakt i båda repona | Helt | – | Tester | JakobScrape saknar CI |
+| B7 uttrycklig funktion blir synlig demofunktion | Delvis | Katalog och inspiration (#2247), förberedelsens funktionslista (#2250) | M1, M2: karta användes; galleriet låg som fil utan att visas | `SM-218`; klickad funktion som fil; fri text som «bokning av tid» ger ingen funktion och ingen signal |
+| B8 en sida förval, tre som tak | Helt | – | M2: en sida med ankarlänkar | Mejlvägen |
+| B9 verifierade kontaktuppgifter | Delvis | – | Nej | `SM-190`, `SM-191` |
+| B10 test, debitering och kvot per kvalitets- och retryfall | Delvis | #2244, #2246, #2249, #2254 (avsnitt 2) | Gratisversion, 0 credits i M1 och M2; inget fel- eller retryfall live | Avsnitt 2 |
+| K1 körnings-id genom kedjan | Delvis | – | Nej | Kedjan inte mätt |
+| K2 egenkostnad skild från kundkostnad | Delvis | – | M1, M2: kostnad per fas avläst i `llm_usage` (antagande) | `SM-207`, `SM-208`, `SM-211`, `SM-212` |
+| K3 modell, nivå, prisversion fryses | Helt för nya rader | – | – | Alinas standardväg `unknown` |
+| K4 kvot- och avdragsregel per strömfel | Delvis | Som B10 | Nej | Som B10 |
+| K5 begripliga startkrav och paketvärde | Delvis | – | Nej | Nivån och kostnaden syns inte vid bekräftelsen (fynd ur M2) |
+| K6 hela kundresan utan dubbelräkning | Inte påbörjat | – | Nej | Mät efter piloten |
 
-- Taket för order utan version är fem per konto och rullande dygn; det är en
-  spärr, ingen avgift.
-- Det fasta priset utan version gäller bara modellens riktiga fråga eller
-  kundens stopp; en fråga som systemet satt är ingen fråga.
-- Vårt fel och leverantörens fel går före kundens stopp.
-- Slut efter ett kastat fel eller ett pipelinefel som inte är modellens utfall
-  räknas inte i taket på fem; inte heller `change_not_applied`. De slut kunden
-  själv kan upprepa (`change_not_applied`, en begäran som leverantören nekar som
-  för lång) räknas i ett tak på tio per konto och rullande dygn (`SM-214`);
-  upprepad modellkostnad efter vårt eget kastade fel har inget tak, bara en
-  journalrad och anropsgränserna, och det godtas för piloten på preview
-  (samordnarens beslut 2026-12-14).
-- `output_truncated` räknas i vår kostnad, aldrig i kundens pris (#2235).
-- `in-progress` faller tillbaka till `not-started` efter 30 minuter (#2240,
-  agentens gräns); den klassiska vägen är `SM-216`.
-- Text på välkomstsidan efter «Ny chatt», utan omladdning, sparas inte, i
-  stället för att sparas under fel chatt (#2238).
-- Två kända falska bokningsorder godtas (#2239); övriga är `SM-218`.
+## 5. Det som återstår
 
-### Driftpunkter
+### (a) Kod på `preview`
 
-- **F22:** `SAJTMASKIN_PREVIEW_PREWARM` är påslagen i Vercels Development,
-  Preview och Production (samordnarens avläsning 2026-12-13, inte avläst här),
-  mot beslutet «behålls av». Väntar på ägaren; samordnarens rekommendation står
-  i F22-raden.
-- **F23:** schemalagd serveråterupptagning är inte påslagen (inget schema för
-  `/api/engine/postchecks` i `vercel.json` på `a529af45b`). Före aktivering:
-  #2224 utrullad i miljön; kostnaden är skattad till högst 3–12 USD per fastnad
-  version och i värsta fall cirka 0–60 USD per dygn på preview (över gränsen
-  för kostnadsbesked); om anropen tar sig förbi Vercel Authentication är inte
-  prövat. Körningen debiterar inte kunden (#2231).
-- **`idx_prompt_handoffs_user`** finns i schemat men inte i `db-init.mjs`
-  (`SM-219`); om indexet finns i DEV och PROD är inte avläst.
-- **Gatewayn** får `TOOLS.md` från #2221 och #2239 först vid release från
-  `master`.
-- **Upstash** betalnivå (D05, Jakobs kort).
-- **Gatewayns minne:** kvarvarande tillväxt cirka 0,2 GB per dygn
-  (skattning); mät efter releasen, ingen nattlig omstart är införd (06 §4).
-- **Loopia:** köp är inte möjligt förrän `LOOPIA_SE_RESELLER_TARIFF` finns
-  (#2241, registrets rad 2026-12-12 om domäner).
-- **Promote** till `master` bara på ägarens ord; F07 steg 4 och steg 5 går
-  till `master` tillsammans.
+| Vad | Läge |
+|---|---|
+| Blockerarna i avsnitt 2 och 3 | 36 buggrader och F22 öppna; ungefär hälften ryms i små PR:er utan migrering, resten kräver migrering, hostdeploy eller beslut (skattning) |
+| Leverans 4 del G: skisskvittot (del på sidan, inte bara fil) och kvittokortet | #2263, utkast, granskning pågår |
+| Leverans 4 del H2: effektbrytaren i kvittokortet | Byggs efter G; servern finns (#2245), ingen klient anropar rutten |
+| Renderad kvittokontroll (L4-kontraktet §5 B: `sketch_part` i produktkontrollen, desktop och mobil, nåbar från `/`) | Inte byggd; egen PR före acceptansbygget |
+| Leverans 4 del I: Alinas agent-order utan kapning (`overflow` i `agent-build-order.ts`) | Inte byggd; efter acceptansbygget |
+| Leverans 5 del O: mejlkundens förifyllnad (`basisFromQuickStart` → PUT `by: "prefill"`) | Inte byggd; schemat tar emot `prefill`, ingen anropare |
+| Chattkortet «Arbetar med din sajt» står kvar efter klart bygge (fynd ur M2, påverkan 3) | Orsaken är inte fastställd: meddelandets id stämmer på `cf26200f5`, så ett annat villkor faller (antagande). Prövas i webbläsare före rättning |
+| Studios protokollfel som saknad källa | #2271, utkast |
 
-### Kvarvarande liveprov
+### (b) Liveprov
 
-- Jakobs acceptansbyggen per mejlväg enligt
-  [`provrecept-mejlvagar.md`](../../../runbooks/provrecept-mejlvagar.md) (B2):
-  init efter skiss, omladdning och två flikar, bortval och företagsfakta,
-  avbrott och underkännande, kostnad och kvot. Inget är kört.
-- Mätningar efter proven: `guest-verify-deps`, byggtiden, väntan med och utan
-  prewarm (F22) och kundresan (K6).
-- Webbläsartest av #2238 (plan-läget och `pagehide`).
-- Ett provköp av en domän när tariffen finns.
+| Prov | Läge |
+|---|---|
+| M1: bygge från bekräftat underlag | Gjort 2026-12-14 (0,72 USD, 6 anrop, gratisversion) |
+| M2: samma via startytan | Gjort 2026-12-14 (0,74 USD, 6 anrop, gratisversion) |
+| M3: skissbygge på Mellan, brytaren av och på utan nytt bygge | Inte kört; kräver ägarens ja (skattning cirka 3 USD, 2–6). Skisser bekräftade före #2260 måste bekräftas om |
+| Pilot: ett mejllänksbygge med skiss och ett betalt bygge med credits | Inte kört; kräver ägarens ja |
+| Mejlvägarna enligt [provrecepten](../../../runbooks/provrecept-mejlvagar.md) (B2) | Inte kört |
+| Mätningar: `guest-verify-deps`, byggtid, prewarm, kundresan (K6) | Inte gjorda |
+| Inloggat samtal med Alina i adminlabbet på preview | Inte gjort |
 
-### Nästa förbättringar (fas tre)
+### (c) Kvar till produktion
 
-- Dokument 04:s förberedelseyta i byggaren, valfri Alina före init och
-  återbruk av brief.
-- Ändra skissen före byggstart; Alina på `/q` ägs av ägarens sidochatt (#2228).
-- Katalog och dossiers i Backoffice (F03).
-- Inspiration och design: fotomotiv, layout, färg och stil åtskilda.
-- Kostnad och kvalitet efter små mätningar (F18, F21).
+| Steg | När | Läge |
+|---|---|---|
+| Promote `preview` → `master` | Bara på ägarens ord | Inte gjort; F07 steg 4 och 5 går tillsammans |
+| GitHub-token: `scripts/db/encrypt-github-tokens.ts --apply` mot PROD | Först efter promote (koden före #2258 dekrypterar inte) | Kört i DEV (1 rad, 0 kvar); inte i PROD |
+| Spärrlistan: kör om bara `INSERT … SELECT … ON CONFLICT DO NOTHING` (rad 20–35 i `src/lib/db/migrations/add-kostnadsfri-mail-suppressions.sql`) mot PROD, och läs dashens Render-logg tills raden «Spärrlistan tog inte emot alla «nej tack»» upphör | Efter promote | Migreringen körd i DEV och PROD 2026-12-14 (antagande: sidosessionens överlämning) |
+| `SM-193`: markörer utan `qualityGateOrder` | Vid promote | Engångsskript (DB-mandat) eller beslut att låta övergången gå |
+| `SM-219`: `idx_prompt_handoffs_user` saknas i `db-init.mjs` | Före promote | Om indexet finns i DEV och PROD är inte avläst |
+| F23: schemalagd serveråterupptagning | Efter beslut | Inget schema för `/api/engine/postchecks` i `vercel.json` |
+| Gatewayn får `TOOLS.md` från #2221 och #2239 | Vid release från `master` | – |
+| Upstash betalnivå (D05) | – | Ägarens kort |
+| Loopia: `LOOPIA_SE_RESELLER_TARIFF` | – | Saknas |
+| Sessioner utan lösenordets fingeravtryck | Upp till 7 dygn efter promote | Gäller tills de löper ut |
 
-### Inte visat i koden, följs upp
+## 6. Samordnarens beslut (inte ägarens ord)
 
-Bugglistan tar bara fel som är visade i koden. De här punkterna är inte det:
+Ägaren har delegerat avvägningar och gränsvärden till samordnaren (2026-12-11,
+2026-12-12, 2026-12-14). Besluten gäller piloten på preview och står i
+[beslutsregistret](../../../decisions/README.md) där de rör pris:
 
-- **#2240, testlucka:** genereringsloggens del av senaste aktivitet
-  (`src/lib/db/services/kostnadsfri.ts:1017`) har inget test.
-- **#2237, testluckor (granskningens fynd 4a och 4b):** att leverantörens
-  avbrott inte bär `silentModel`, och admins id
-  (`qualityGateBlockReleasedBy`) i kvalitetsspärrens spår, är inte testade.
-- **#2238:** Alinas förslagsväg (N5) har inget test, och inget är prövat i en
-  riktig webbläsare.
-- **#2239:** en fråga i eget stycke följd av ett stycke utan fråga
-  («…?\n\nSäg bara till.») räknas inte som Alinas fråga.
-- **#2241:** att tabellen `domain_orders` finns i DEV och PROD är inte
-  verifierat; bara `db-schema-parity` är grön.
-- **#2217, testlucka:** avräkningens SQL är inte körd mot en riktig shadow-rad
-  i Postgres; enhetstesterna visar filtret.
-- **#2218, typluckor:** fem konstruerade typluckor i nav-synken (samordnarens
-  uppgift, inte verifierat här), och efterbehandlingen når 3 av 11 riktiga
-  headers i fixturerna.
-- **#2219:** ingen kontroll av att den del kunden valt finns i det byggda
-  resultatet.
-- **#2220:** röstturens tidsgräns mot gatewayn är 90 s
-  (`src/app/api/openclaw/chat/route.ts:909-912`); om den räcker för det starka
-  spåret är inte mätt.
-- **#2221:** tokenbudgetens siffror finns inte i Sajtagentens kontext, så
-  prompten kan bara säga «dela upp». Ett prov av F04 på preview är inte
-  tillförlitligt före gatewayreleasen från `master`.
-- **Manuella reparationsvägen** lämnar tillbaka en gratis bokning vid varje
-  fel, också `QualityGateUnavailableError` efter att fixern kört
-  (`src/app/api/engine/chats/[chatId]/repair/route.ts:1080-1106`). En väg förbi
-  taket kräver upprepat fel hos oss och är inte reproducerad.
-- **Postgres-test** saknas för två samtidiga gratisbokningar i
-  `generation_billings` och för vaktens JSON-fråga.
-- **#2205, adressfiltret:** ovanliga c/o-, vånings- och lägenhetsformer (0
-  träffar i 6 833 leads), `Gata 12-3` och kyrilliska tecken är hypotetiska, och
-  dokument 06 stoppar fler regexfilter. Gatewayns sessionstranskript är inte
-  kontrollerade på disken.
-- **#2203:** en kommentar i `preview-host/src/runtime/verify-jobs.js` lovar mer
-  än README; bara text. Kod som `postinstall` genererar är inte prövad mot
-  fingeravtrycket (`npm-shrinkwrap.json` och `file:`/`link:` är `SM-181`).
-- **#2200, «Bygget har redan startats»:** efter ett misslyckat bygge med
-  förlorad ström står `sentAt` kvar tills klienten lämnar tillbaka starten;
-  var kunden ser texten är inte spårat. `releaseQuickStart` läser inte
-  `sentAt`, så en annan flik kan lämna tillbaka starten under ett pågående
-  bygge; ingen följd är visad (rader enligt preview `a55cb1adb`).
-- **#2201:s kända begränsningar** står i beslutsraden; inga fel mot den.
-- **Instabilt test** `src/components/kostnadsfri/quick-demo-page.test.tsx:779`
-  (ordningen på trattsteg): rött i #2207:s tunga CI, grönt vid omkörning.
-  Trolig mekanism, inte körd: kubens frågor rapporteras i en effekt efter
-  `requestAnimationFrame`, och testet klickar före. Ett testfel, inget
-  produktfel.
-- **Kodkommentarerna från #2202** byter plats på `SM-173` och `SM-174`. Bara
-  text.
-- **JakobScrape, «Sida genererad»:** README och handoff på `jakob-branch`
-  `14bdc4c` kan bära den gamla betydelsen från före #2223 (samordnarens
-  bedömning, inte prövad här). En push dit kräver ägarens ord.
-- **JakobScrape #40, GitGuardian-incident 43121277:** falsklarm enligt
-  samordnaren, inte verifierat här; ägaren markerar det.
-- **JakobScrape-worktree** `C:\Users\jakem\.cursor\worktrees\jakobscrape\branschkontrakt`
-  står kvar; skalvakten lät inte samordnaren ta bort den.
+- Tak fem order utan version per konto och dygn; tak tio för slut kunden kan
+  upprepa; vårt eget kastade fel spärrar aldrig, och upprepad kostnad efter det
+  har inget tak (godtaget för piloten, skattning 1–3 USD per försök).
+- Deployreparationen följer reparationsregeln bara vid kodfel; annars vår
+  kostnad.
+- Gratis systemautofix bara på kod från vår egen generering.
+- Fel i vårt installverktyg är gratis men räknas i taket tio (försiktigt val,
+  ägarfråga nedan).
+- Start från bekräftat underlag: bara klick räknas; klick vinner över
+  uteslutning i fri text; inget kapas tyst; ett avbrutet bygge låser tills det
+  är klart.
+- L4: förlaga bara med licens MIT, Apache-2.0, ISC eller BSD; taket två block
+  gäller Alinas `start_build`, inte skissdelar; inget prisavdrag för saknad del.
+- L5: 30 Alina-frågor per projekt och dygn, 90 per konto och dygn i
+  förberedelsen.
+- Godtagna rester: `in-progress` faller tillbaka efter 30 minuter (klassiska
+  vägen är `SM-216`); två kända falska bokningsorder (#2239); text på
+  välkomstsidan efter «Ny chatt» utan omladdning sparas inte.
 
-Struket sedan förra versionen: #2220:s frågeigenkänning (`SM-186`, rättad i
-#2239).
+## 7. Väntar på ägarens ord
 
-## 6. Nästa agent läser först
+1. Promote till `master`, och därmed stegen i 5 (c).
+2. Provbyggen: M3 och piloten (5 b); coachens förslag om stående ja med tak 20
+   USD är inte besvarat.
+3. F22: prewarm av eller på.
+4. Installfel i taket tio (#2254), och `SM-223` med tidsgräns kontra
+   tidsbudget.
+5. Manuella reparationsvägen: gratisbokningen tillbaka vid kastat fel efter
+   sparad reparation.
+6. Produktfrågor ur M1: ska verifieraren fälla en klickad funktion som inte
+   visas, och ska startytan säga vad fri text inte ger?
+7. Publikinställningen som öppnar både röstavataren och Alina i förberedelsen
+   (#2259 F6).
+8. Ur bugglistans genomgång (#2258): Mailchimp-kärnans migreringsplan
+   (`SM-227`); radering av gamla publika exportzippar; Stripe-nyckelns typ på
+   preview; omkörning av Resend-dossierns bevis; extern övervakning mot
+   `/api/health?probe=1`.
+9. Upstash betalnivå och Loopias tariff.
+
+## 8. Driftsatt i dag
+
+| Tjänst | Release | Avläst |
+|---|---|---|
+| Vercel preview | `cf26200f5` (#2270), Vercels commitstatus `success` 09:26 UTC | 2026-12-14, `gh api …/commits/cf26200f5/status` |
+| Vercel produktion | `master` `cd44711aa` (#2208) | 2026-12-14, `origin/master` |
+| Fly `vm-fly-jakem` (preview-host, gästbild) | v81, 2026-12-12 07:50 UTC; ingen nyare | 2026-12-14, `fly releases` |
+| Render `openclaw-sajtagenten` (gatewayn) | `dep-dcegtr8jo6nc73c1ii3g` från `cd44711aa`, live sedan 2026-12-12 | 2026-12-14, Render CLI |
+| Render `sajtmaskin-dash` (JakobScrape) | `dep-dcfrj8h42hec738onlog` från `741a99580` (JakobScrape #42), live 2026-12-14 09:43 UTC | 2026-12-14, Render CLI och `gh pr list` |
+
+Öppna PR:er mot `preview` (2026-12-14): #2263 (G), #2271 (Studios
+protokollfel), #2039 (promptcache, parkerad) och fem Dependabot-PR:er.
+
+## 9. Inte visat i koden, följs upp
+
+| Punkt | Varför den står här |
+|---|---|
+| Postgres-test för två samtidiga gratisbokningar och vaktens JSON-fråga | Saknas; `SM-221` gäller två andra funktioner |
+| Avräkningens SQL mot en riktig shadow-rad (#2217) | Bara enhetstest |
+| Röstturens tidsgräns 90 s mot gatewayn (#2220) | Inte mätt |
+| Tappat svar från Vercel efter accepterad deploy: kunden återbetalas och sajten kan gå live | Antagande ur granskningen av #2258, inte kört |
+| Tabellen `domain_orders` i DEV och PROD (#2241) | Inte avläst |
+| Ostadigt test `src/components/kostnadsfri/quick-demo-page.test.tsx:779` | Händelseordning; rött ibland i tung CI |
+| JakobScrape: README om «Sida genererad», GitGuardian-incident 43121277 | Samordnarens bedömning, inte prövad här |
+
+## 10. Nästa agent läser först
 
 1. Det här kvittot.
-2. [Beslutsregistrets](../../../decisions/README.md) rader 2026-12-12 och
-   2026-12-13, och Avgjorda frågor 2026-12-12.
-3. [Bugglistan](../../../../BUG-SWARM-BACKLOG.md).
+2. [Bugglistan](../../../../BUG-SWARM-BACKLOG.md) och `npm run check:bug-backlog`.
+3. [Beslutsregistret](../../../decisions/README.md), raderna 2026-12-12 till
+   2026-12-14 och Avgjorda frågor 2026-12-12.
 4. [`llm-pipeline.md`](../../../architecture/llm-pipeline.md#fel-avbrott-och-debitering-per-händelse),
-   avsnittet om fel, avbrott och debitering.
+   fel, avbrott och debitering.
 5. [Provrecepten](../../../runbooks/provrecept-mejlvagar.md).
 
-Därefter, vid behov: dokument 02, 05 och 06 i `Desktop\granskning-sajtmaskin`
-(kravbas, beslut, avslut), 03 och 04 före fas tre. Livekod och aktuella tester
-avgör vad som redan är gjort.
+Därefter vid behov ägarens dokument 02, 05, 06 och 07 i
+`Desktop\granskning-sajtmaskin`. Livekod och aktuella tester avgör vad som är
+gjort.
