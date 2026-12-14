@@ -183,7 +183,7 @@ export async function POST(req: NextRequest) {
       if (!payment.ok) {
         // Betalt, men inte vad katalogen säger att paketet kostar. Vår egen
         // checkout kan inte ge det (inga rabattkoder, moms ingår, tidigare
-        // storlekar räknas), så inget krediteras. Felsvaret låter Stripe
+        // priser och storlekar räknas), så inget krediteras. Felsvaret låter Stripe
         // försöka igen i upp till tre dagar och leveransen syns som
         // misslyckad i Stripe: där rättas den för hand (återbetalning eller
         // ny leverans efter rättad katalog). Fast tagg för larmet.

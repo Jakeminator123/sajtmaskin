@@ -32,6 +32,7 @@ import {
 import { QuickEditBaseChangedError } from "@/lib/gen/quick-edit/types";
 import { rebindVersionRegistrySourceParts } from "@/lib/gen/context/version-registry-source";
 import { buildVersionOrderOriginPart, readVersionOrderOrigin } from "@/lib/gen/context/version-order-origin";
+import { refreshSketchReceiptPart } from "@/lib/gen/verify/sketch-parts";
 
 const MAX_VERSION_INSERT_RETRIES = 3;
 
@@ -556,6 +557,9 @@ export async function addAssistantMessageAndUpdateExistingVersion(
     if (inheritedIds.length > 0) serverParts.push(buildInstructionDossierPart(versionId, inheritedIds));
     const designPlan = designPlanFromExactVersion(versionId, target, forkSource);
     if (designPlan) serverParts.push(buildVersionDesignPlanPart(versionId, designPlan));
+    // L4 PR G: the replaced message's sketch receipt, checked again against the repaired files.
+    const sketchReceipt = refreshSketchReceiptPart(target?.uiParts, filesJson);
+    if (sketchReceipt) serverParts.push(sketchReceipt);
     // The version's message_id moves to the repair response. Keep its original
     // customer turn reachable, even after several repairs or an intervening sibling.
     const orderSource = target?.messageId ? target : forkSource;

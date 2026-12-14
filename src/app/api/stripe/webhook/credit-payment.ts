@@ -11,19 +11,19 @@ export type CreditPaymentVerdict =
 
 /**
  * Priserna i öre som paketet har sålts för med just det antalet credits:
- * dagens storlek och tidigare storlekar (`PREVIOUS_CREDIT_PACKAGE_SIZES`).
- * En checkout som startades före en prisändring betalar sitt eget pris.
- *
- * Inte täckt: ett prisbyte som behåller antalet credits. Listan över tidigare
- * storlekar kräver ett annat antal (`credit-packages.test.ts`), så det gamla
- * priset måste då godtas här först; annars får köp som startats före bytet
- * (en checkout lever upp till 24 h) `amount_mismatch` och inga credits.
+ * dagens pris och tidigare priser för samma antal (`previousPrices` på
+ * paketet), och tidigare storlekar (`PREVIOUS_CREDIT_PACKAGE_SIZES`). En
+ * checkout som startades före en prisändring (den lever upp till 24 h)
+ * betalar sitt eget pris och får sina credits.
  */
 function catalogPricesOre(packageId: string, credits: number): number[] {
   const pkg = getCreditPackageById(packageId);
   if (!pkg) return [];
   const prices: number[] = [];
-  if (pkg.credits === credits) prices.push(pkg.price * 100);
+  if (pkg.credits === credits) {
+    prices.push(pkg.price * 100);
+    for (const price of pkg.previousPrices) prices.push(price * 100);
+  }
   for (const size of PREVIOUS_CREDIT_PACKAGE_SIZES) {
     if (size.id === pkg.id && size.credits === credits) prices.push(size.price * 100);
   }
@@ -62,7 +62,8 @@ function paidAmounts(session: Stripe.Checkout.Session): Array<{ currency: string
  *   inklusive moms, utan rabattkoder och utan automatisk skatt, och ett
  *   konfigurerat Stripe-pris används bara när det har paketets belopp i bara
  *   sek. En riktig betalning från vår checkout har därför alltid exakt det
- *   beloppet, också efter en prisändring (tidigare storlekar räknas).
+ *   beloppet, också efter en prisändring (tidigare priser och storlekar
+ *   räknas). Ett belopp som inte är något av paketets priser nekas.
  */
 export function verifyCreditCheckoutPayment(
   session: Stripe.Checkout.Session,
