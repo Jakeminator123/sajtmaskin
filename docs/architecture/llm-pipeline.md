@@ -1024,14 +1024,17 @@ märket ger ingenting i sig. Servern verifierar själv under chattens lås
 basen är chattens nyaste version vid den revision servern läste; revisionen kom
 från vår egen generering eller reparation (versionens `edit_kind` är tom, alltså
 ingen snabbändring `quick_edit`, återställning, import eller kampanjutkast, och
-kunden har inte sparat egna ändringar genom `/files` i versionen eller i den
-version den gafflades från); serverns egen CSS-kontroll (`validateFiles`)
-hittar fel; och ingen tidigare tur bär ett kvitto för samma version och
-revision. Kundens sparning genom `/files` lämnar en serverägd rad med id
-`customer-files-edit:<version>` i `engine_version_error_logs`, i sparningens
-transaktion och bara när koden ändras
-([customer-files-edit.ts](../../src/lib/db/services/customer-files-edit.ts));
-repair-passens städning rör den inte. Då skriver servern reparationsprompten
+kunden har inte sparat egna ändringar genom `/files` i versionen, i den version
+den gafflades från eller i någon bas den byggdes på); serverns egen
+CSS-kontroll (`validateFiles`) hittar fel; och ingen tidigare tur bär ett
+kvitto för samma version och revision. Kundens sparning genom `/files` lämnar
+en serverägd rad med id `customer-files-edit:<version>` i
+`engine_version_error_logs`, i sparningens transaktion och varje gång
+`files_json` ändras
+([customer-files-edit.ts](../../src/lib/db/services/customer-files-edit.ts)).
+En version som byggs på en bas med raden (uppföljning, snabbändring,
+återställning, gaffling) får en egen rad i samma transaktion som versionen, i
+varje led; repair-passens städning rör den inte. Då skriver servern reparationsprompten
 ur sina egna fynd (`buildAutoFixPrompt`), med bara regel, fil och rad, aldrig
 text ur filerna, släpper klientens text och systemprompt, och skriver kvittot
 (`sajtmaskin-system-autofix`) på kundturen. En tur formad som den automatiska
