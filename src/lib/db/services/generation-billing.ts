@@ -24,6 +24,7 @@ import {
 } from "@/lib/billing/model-cost";
 import { resolveChatDisplayTitle } from "@/lib/db/chat-display-title";
 import { db } from "@/lib/db/client";
+import type { GateToolingStopCause } from "@/lib/gen/verify/gate-code-refusal";
 import {
   appProjects,
   deployments,
@@ -226,8 +227,8 @@ export type GenerationBillingTarget = {
    */
   qualityGateVerdict?: QualityGateStopVerdict;
   /**
-   * With an `our_fault` verdict, an install that failed on our tooling
-   * ({@link QualityGateStopCause}): the reason the guard on our cost journals.
+   * With an `our_fault` verdict, a gate that failed only on our tooling
+   * ({@link QualityGateStopCause}): the reason the guard on our cost counts.
    */
   qualityGateStopCause?: QualityGateStopCause;
   /**
@@ -346,16 +347,16 @@ export const VERIFICATION_FAILED_UNBILLED_STATUS = "verification_failed_unbilled
 export type QualityGateStopVerdict = "rejected" | "our_fault";
 
 /**
- * An `our_fault` stop the customer's code can bring about: an install that
- * failed on our tooling (`toolingInstallFailureKind`: a timeout, the network,
- * memory, a killed process, no output) is read from npm's own text, which a
- * lifecycle script or an `.npmrc` in the customer's code can produce. The
+ * An `our_fault` stop of a gate that failed only on our tooling, which the
+ * customer's code can bring about: every gate check is a tooling run on the
+ * customer's own files (`GateToolingStopCause`: an install on our tooling, or
+ * any other tooling failure such as a full disk or a missing tool). The
  * owner's decision 2026-12-14 (PR E, replacing F2 on #2254): like every
  * `our_fault` stop it costs 0, counts in none of the customer's caps, and
  * counts in the internal guard on runs at our cost (`our-cost-guard.ts`),
- * with this cause as the journal's reason.
+ * with this cause as the journal's reason (B1b on #2290).
  */
-export type QualityGateStopCause = "install_tooling";
+export type QualityGateStopCause = GateToolingStopCause;
 
 /** `price_breakdown` key: the recorded verdict, written once. */
 const QUALITY_GATE_STOP_FIELD = "qualityGateStop";
@@ -2817,7 +2818,7 @@ export async function settleFailedOrder(input: {
   versionId: string;
   userId?: string | null;
   verdict: QualityGateStopVerdict;
-  /** SM-226: with `our_fault`, an install that failed on our tooling ({@link QualityGateStopCause}). */
+  /** SM-226: with `our_fault`, a gate that failed only on our tooling ({@link QualityGateStopCause}). */
   cause?: QualityGateStopCause;
   /** Which path failed the version, for the log line. */
   source: string;

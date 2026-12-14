@@ -3,6 +3,7 @@ import { createHash } from "node:crypto";
 import { and, eq, gt, isNull, like, or, sql } from "drizzle-orm";
 import { db, dbConfigured } from "@/lib/db/client";
 import { promptHandoffs } from "@/lib/db/schema";
+import { GATE_TOOLING_STOP_CAUSES } from "@/lib/gen/verify/gate-code-refusal";
 
 /**
  * PR E, the owner's decision 2026-12-14 (Jakob, about 11:40): a verified
@@ -21,12 +22,13 @@ import { promptHandoffs } from "@/lib/db/schema";
  * repair's undecided path, a gate that refused only on our install tooling in
  * the repair route or the postchecks chain), and, since the review of #2290
  * (B1, the coordinator's choice (a)), a new build start once the account's
- * stops on our install tooling reach the account limit
- * ({@link admitOurCostBuildStart}): the customer's code can bring that fault
- * about (`preinstall`, `.npmrc`), and every such build costs 0. Nothing else
- * is ever refused: the customer's own edit, a quick edit and a repair under
- * the ordinary rules run as before, and no other kind of `our_fault` stops a
- * build start.
+ * gate stops on our tooling reach the account limit
+ * ({@link admitOurCostBuildStart}): every gate check is a tooling run on the
+ * customer's own files, so the customer's code can bring such a stop about
+ * (`preinstall`, `.npmrc`, a deleted tool, a full disk's text; B1b), and every
+ * such build costs 0. Nothing else is ever refused: the customer's own edit,
+ * a quick edit and a repair under the ordinary rules run as before, and no
+ * other kind of `our_fault` stops a build start.
  *
  * Fail-open like the caps: a database error lets the run through and is logged.
  */
@@ -54,16 +56,18 @@ export const OUR_COST_REFUSED_SOURCE = "our-cost-refused";
 export const OUR_COST_PREFIX = "our-cost:";
 
 /**
- * `payload.reason` of a stop on our install tooling (the settlement's
- * `QualityGateStopCause`): the only runs a build start reads.
+ * `payload.reason` of a gate stop on our tooling (the settlement's
+ * `QualityGateStopCause`: `install_tooling`, `gate_tooling`): the only runs a
+ * build start reads (B1, B1b on #2290). Every cause the gate's one
+ * classification gives is in it, so a new kind of tooling failure counts.
  */
-export const OUR_COST_INSTALL_REASON = "install_tooling";
+export const OUR_COST_BUILD_START_COUNTED_REASONS: ReadonlySet<unknown> = new Set(GATE_TOOLING_STOP_CAUSES);
 
 /** `payload.reason` of a refused build start's journal row. */
 export const OUR_COST_BUILD_START_REASON = "build_start";
 
 export type OurCostGuardRefusal = {
-  /** `build`: a build start refused after the account's stops on our install tooling. */
+  /** `build`: a build start refused after the account's gate stops on our tooling. */
   scope: "version" | "account" | "build";
   /** Counted runs in the window for that scope. */
   runs: number;
@@ -97,7 +101,7 @@ export function ourCostGuardMessage(refusal: OurCostGuardRefusal): string {
   if (refusal.scope === "build") {
     return (
       "Felet ligger hos oss och inget har debiterats. " +
-      `Dina byggen har stoppats i vårt installationssteg ${OUR_COST_GUARD_PER_ACCOUNT} gånger det senaste dygnet, ` +
+      `Dina byggen har stoppats i vårt installations- eller kontrollsteg ${OUR_COST_GUARD_PER_ACCOUNT} gånger det senaste dygnet, ` +
       `så fler byggen är stoppade tills vidare. Du kan bygga igen från ${reopens}. ` +
       "Du kan fortfarande ändra filerna själv eller kontakta oss."
     );
@@ -268,15 +272,18 @@ export async function admitOurCostRun(
 }
 
 /**
- * B1 on #2290: the build start's limit over the account's counted runs in the
- * window. Only stops on our install tooling count; any other `our_fault` (an
- * incident of ours, a crash, the watchdog) never closes a build start.
+ * B1 and B1b on #2290: the build start's limit over the account's counted
+ * runs in the window. Only gate stops on our tooling count, the kind the
+ * customer's files can bring about (install, build, typecheck, a missing tool,
+ * a full disk), together. Any other `our_fault` (our crash, the watchdog, a
+ * provider fault, a repair route's or deploy repair's run) never closes a
+ * build start.
  */
 export function ourCostBuildStartLimit(
   runs: ReadonlyArray<{ reason: unknown; createdAt: Date | string | null }>,
 ): OurCostGuardRefusal | null {
   const times = runs
-    .filter((run) => run.reason === OUR_COST_INSTALL_REASON)
+    .filter((run) => OUR_COST_BUILD_START_COUNTED_REASONS.has(run.reason))
     .map((run) => new Date(run.createdAt ?? 0).getTime());
   const limit = limitOf(times, OUR_COST_GUARD_PER_ACCOUNT);
   return limit ? { scope: "build", ...limit } : null;
@@ -285,8 +292,8 @@ export function ourCostBuildStartLimit(
 /**
  * B1 on #2290 (the coordinator's choice (a), 2026-12-14): a new build start
  * (first build or follow-up) is refused before generation, booking or charge
- * once the account has {@link OUR_COST_GUARD_PER_ACCOUNT} stops on our install
- * tooling in the window. The stops still cost 0 and never count in the
+ * once the account has {@link OUR_COST_GUARD_PER_ACCOUNT} gate stops on our
+ * tooling in the window (B1b). The stops still cost 0 and never count in the
  * customer's caps; this is the guard's limit. Read only: the start itself is
  * never counted, and the account's generation lease already serializes
  * starts. A refusal is journaled once under the start's own key (never

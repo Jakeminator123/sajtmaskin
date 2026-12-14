@@ -66,9 +66,10 @@ describe("qualityGateStopVerdict (D04, SM-224)", () => {
   });
 });
 
-// Kundens kod kan framkalla vårt installfel (livscykelskript, `.npmrc`), så
-// ett sådant `our_fault` namnges; sedan PR E är det skälet i skyddet mot
-// omtag på vår bekostnad, aldrig i kundens tak.
+// Kundens kod kan framkalla varje grindstopp på vårt verktyg (livscykelskript,
+// `.npmrc`, ett raderat verktyg, diskens text), så varje sådant `our_fault`
+// namnges; sedan PR E är det skälet i skyddet mot omtag på vår bekostnad,
+// aldrig i kundens tak (B1b på #2290: alla namnges, inte bara installen).
 describe("qualityGateStopCause", () => {
   const cause = (...checks: QualityGateCheckResult[]) =>
     qualityGateStopCause({ kind: "failed", evidence: evidence(checks), hostAdvisories: [] });
@@ -82,10 +83,27 @@ describe("qualityGateStopCause", () => {
     },
   );
 
-  it("övriga `our_fault`, rejected och andra utfall namnges inte", () => {
-    expect(cause(tooling)).toBeUndefined();
+  // B1b: ett `preinstall` som skriver ENOSPC och avslutar med 1 (värden: `no_space`,
+  // `repairable: false`), och ett `postinstall` som raderar typescript (sonden:
+  // `repairable: false`), är vårt fel och namnges, så skyddet räknar dem.
+  it.each([
+    ["ENOSPC i preinstall (värdens skäl)", { check: "install", passed: false, repairable: false, exitCode: 1,
+      failureKind: "tooling", output: "npm install --no-audit --include=dev failed with exit code 1 (no_space)" }],
+    ["ENOSPC i preinstall (råutskrift)", { check: "install", passed: false, repairable: false, exitCode: 1,
+      failureKind: "tooling", output: "ENOSPC: no space left on device, write" }],
+    ["raderat typescript (sonden)", { check: "typecheck", passed: false, repairable: false, exitCode: 2,
+      failureKind: "tooling", output: "typecheck tooling/configuration error: installed project is missing " +
+        "node_modules/typescript/bin/tsc. No package download was attempted." }],
+    ["full disk i bygget", tooling],
+  ])("övriga verktygsfel i grinden namnges som gate_tooling: %s", (_label, row) => {
+    expect(failed(row as QualityGateCheckResult)).toBe("our_fault");
+    expect(cause(row as QualityGateCheckResult)).toBe("gate_tooling");
+  });
+
+  it("rejected och andra utfall namnges inte", () => {
     expect(cause(install("missing_package"))).toBeUndefined();
     expect(cause(install("timeout"), typecheck)).toBeUndefined();
+    expect(cause(tooling, typecheck)).toBeUndefined();
     expect(qualityGateStopCause({ kind: "promotion_blocked", evidence: evidence([typecheck]) })).toBeUndefined();
     expect(qualityGateStopCause({ kind: "time_budget_exceeded" })).toBeUndefined();
   });

@@ -368,6 +368,7 @@ const order = await import("./quality-gate-order");
 const waivedRepair = await import("@/lib/api/engine/chats/waived-version-repair");
 const { ourCostBuildBlockResponse, readAccountBuildBlock } = await import("@/lib/credits/quality-gate-build-block");
 const { ourCostBuildStartLimit } = await import("./our-cost-guard");
+const { qualityGateStopCause } = await import("@/lib/gen/verify/server-verify/quality-gate-outcome");
 
 const USER = "user_h25";
 const CHAT = "chat_h25";
@@ -1714,13 +1715,15 @@ describe("D04: en version som kvalitetsgrinden slutligt stoppar", () => {
   // 0 and counts in none of the customer's caps (G1, G2); like every
   // `our_fault` stop it counts once in the internal guard on our cost.
   // B1 on #2290 (the coordinator's choice (a)): ten such stops in 24 hours
-  // close the account's next build start in the guard, before any work.
+  // close the account's next build start in the guard, before any work; since
+  // B1b every other gate stop on our tooling counts with them.
   describe("PR E: vårt installfel räknas bara i det interna skyddet, aldrig i taket på tio", () => {
     const buildStartAfterRecordedStops = () => ourCostBuildStartLimit(ourCostRuns.map((row) => ({
       reason: row.reason, createdAt: row.created_at as Date,
     })));
 
-    const stopOnOurTooling = (versionId: string, cause: "install_tooling" | null = "install_tooling",
+    const stopOnOurTooling = (versionId: string,
+      cause: import("./generation-billing").QualityGateStopCause | null = "install_tooling",
       verdict: "rejected" | "our_fault" = "our_fault", repairRequest?: { claimKey: string; ordinaryPaid: true }) => {
       if (!state.billings.has(versionId)) seedOrder(versionId);
       gateRow(versionId, "failed");
@@ -1755,6 +1758,45 @@ describe("D04: en version som kvalitetsgrinden slutligt stoppar", () => {
       expect(state.transactions.filter((row) => row.type === "generation_usage")).toEqual([]);
     });
 
+    // B1b on #2290: the review's two tricks, a `preinstall` that writes ENOSPC
+    // and exits 1 (the host: `no_space`, `repairable: false`) and a
+    // `postinstall` that deletes typescript (the probe: `repairable: false`).
+    // The gate's own classification names them, and they count with the
+    // installs: the tenth stop closes the next build start, nothing is charged.
+    it("B1b: ENOSPC i preinstall och raderat typescript räknas i skyddet; det elfte bygget nekas, inget debiteras", async () => {
+      seedUser({ diamonds: 100, free_generation_available: false });
+      const enospc = { check: "install", passed: false, repairable: false, exitCode: 1, failureKind: "tooling" as const,
+        output: "npm install --no-audit --include=dev failed with exit code 1 (no_space)" };
+      const noTypescript = { check: "typecheck", passed: false, repairable: false, exitCode: 2, failureKind: "tooling" as const,
+        output: "typecheck tooling/configuration error: installed project is missing node_modules/typescript/bin/tsc. " +
+          "No package download was attempted." };
+      const gateCause = (check: typeof enospc) => qualityGateStopCause({ kind: "failed", hostAdvisories: [],
+        evidence: { passed: false, checks: [check], verifyLaneDurationMs: 1, firstFailureCheck: check.check,
+          jobStartedAt: null, jobFinishedAt: null } });
+      for (let i = 1; i <= 10; i++) {
+        expect(buildStartAfterRecordedStops()).toBeNull();
+        const cause = gateCause(i % 2 === 1 ? enospc : noTypescript);
+        expect(cause).toBe("gate_tooling");
+        expect(await stopOnOurTooling(`b${i}`, cause ?? null)).toMatchObject({ status: OUR_FAULT, creditsCharged: 0 });
+      }
+      expect(ourCostRuns.map((row) => row.reason)).toEqual(Array.from({ length: 10 }, () => "gate_tooling"));
+      expect(buildStartAfterRecordedStops()).toMatchObject({ scope: "build", runs: 10 });
+      expect(await readAccountBuildBlock(USER)).toBeNull();
+      expect(user()).toMatchObject({ diamonds: 100 });
+      expect(state.transactions.filter((row) => row.type === "generation_usage")).toEqual([]);
+    });
+
+    it("installfel och övriga verktygsfel räknas tillsammans mot samma gräns", async () => {
+      seedUser({ diamonds: 100, free_generation_available: false });
+      for (let i = 1; i <= 4; i++) await stopOnOurTooling(`i${i}`, "install_tooling");
+      for (let i = 1; i <= 5; i++) await stopOnOurTooling(`g${i}`, "gate_tooling");
+      expect(buildStartAfterRecordedStops()).toBeNull();
+      await stopOnOurTooling("g6", "gate_tooling");
+      expect(buildStartAfterRecordedStops()).toMatchObject({ scope: "build", runs: 10 });
+    });
+
+    // A crash of ours, the watchdog and a provider fault give no gate result
+    // and no cause: they never close the build start.
     it("andra our_fault-stopp stänger aldrig byggstarten, hur många de än är", async () => {
       seedUser({ diamonds: 100, free_generation_available: false });
       for (let i = 1; i <= 12; i++) await stopOnOurTooling(`o${i}`, null);

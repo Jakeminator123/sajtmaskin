@@ -152,20 +152,22 @@ describe.skipIf(!target.url)("the guard on runs at our cost against real Postgre
     expect(await count(userId, guard.OUR_COST_RUN_SOURCE)).toBe(1);
   });
 
-  // B1 on #2290 (the coordinator's choice (a)): ten stops on our install
-  // tooling close the account's build start; no other `our_fault` does.
-  it("refuses the build start after ten install stops, never after other stops, and journals it once", async () => {
+  // B1 and B1b on #2290: ten gate stops on our tooling (installs and other
+  // tooling failures together) close the account's build start; no other
+  // `our_fault` does. An admin opens it by consuming the account's rows.
+  it("refuses the build start after ten gate stops on our tooling, never after other stops, and journals it once", async () => {
     const userId = newUser("build");
     const record = (index: number, reason: string) => guard.recordOurCostRun({ userId, chatId: "chat_1",
       versionId: `v_${reason}_${index}`, runKey: `order-stop:v_${reason}_${index}`, reason });
-    const start = () => guard.admitOurCostBuildStart({ userId, chatId: "chat_1", runKey: "build_claim" });
+    const start = (runKey = "build_claim") => guard.admitOurCostBuildStart({ userId, chatId: "chat_1", runKey });
 
     for (let index = 0; index < 12; index += 1) await record(index, "our_fault");
-    for (let index = 0; index < 9; index += 1) await record(index, "install_tooling");
+    for (let index = 0; index < 4; index += 1) await record(index, "install_tooling");
+    for (let index = 0; index < 5; index += 1) await record(index, "gate_tooling");
     expect(await start()).toBeNull();
     expect(await count(userId, guard.OUR_COST_REFUSED_SOURCE)).toBe(0);
 
-    await record(9, "install_tooling");
+    await record(5, "gate_tooling");
     expect(await start()).toMatchObject({ scope: "build", runs: 10 });
     expect(await start()).toMatchObject({ scope: "build", runs: 10 });
     expect(await count(userId, guard.OUR_COST_REFUSED_SOURCE)).toBe(1);
@@ -173,6 +175,12 @@ describe.skipIf(!target.url)("the guard on runs at our cost against real Postgre
 
     await pool.query("update prompt_handoffs set created_at = now() - interval '25 hours' where id = $1",
       [guard.ourCostRunId(userId, "order-stop:v_install_tooling_0")]);
-    expect(await guard.admitOurCostBuildStart({ userId, chatId: "chat_1", runKey: "build_claim_2" })).toBeNull();
+    expect(await start("build_claim_2")).toBeNull();
+
+    await record(4, "install_tooling");
+    expect(await start("build_claim_3")).toMatchObject({ scope: "build", runs: 10 });
+    await pool.query("update prompt_handoffs set consumed_at = now() where user_id = $1 and source = $2",
+      [userId, guard.OUR_COST_RUN_SOURCE]);
+    expect(await start("build_claim_4")).toBeNull();
   });
 });

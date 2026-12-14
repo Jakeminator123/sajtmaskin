@@ -36,7 +36,7 @@ export { qualityGateBuildBlockResponse } from "./quality-gate-build-block";
  * `admission.ourCostBuildBlock` (B1 on #2290, the coordinator's choice (a)):
  * the caller starts a build (first build or follow-up), not a paid repair the
  * customer accepted. It is then refused with 409 `our_cost_retry_limit` while
- * the guard on our cost holds for the account's stops on our install tooling
+ * the guard on our cost holds for the account's gate stops on our tooling
  * (`admitOurCostBuildStart`), after the caps and under the same lease.
  */
 export async function prepareGenerationCredits(

@@ -2221,8 +2221,9 @@ describe("POST quality-gate", () => {
       qualityGateAllPassed.mockReturnValue(false);
 
       expect((await send()).status).toBe(200);
+      // B1b on #2290: named, so the guard on our cost counts it for the build start.
       expect(settleGenerationBillingAfterVerification).toHaveBeenCalledExactlyOnceWith(
-        expect.objectContaining({ qualityGateVerdict: "our_fault" }));
+        expect.objectContaining({ qualityGateVerdict: "our_fault", qualityGateStopCause: "gate_tooling" }));
     });
 
     // SM-224: an install that failed on our own tooling, which the host marks

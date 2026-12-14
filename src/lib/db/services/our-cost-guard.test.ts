@@ -68,12 +68,12 @@ vi.mock("@/lib/db/client", () => {
 import {
   admitOurCostBuildStart,
   admitOurCostRun,
+  OUR_COST_BUILD_START_COUNTED_REASONS,
   OUR_COST_BUILD_START_REASON,
   OUR_COST_GUARD_CODE,
   OUR_COST_GUARD_PER_ACCOUNT,
   OUR_COST_GUARD_PER_VERSION,
   OUR_COST_GUARD_WINDOW_MS,
-  OUR_COST_INSTALL_REASON,
   OUR_COST_PREFIX,
   OUR_COST_REFUSED_SOURCE,
   OUR_COST_RUN_SOURCE,
@@ -83,6 +83,7 @@ import {
   recordOurCostRun,
   releaseOurCostRun,
 } from "./our-cost-guard";
+import { GATE_TOOLING_STOP_CAUSES } from "@/lib/gen/verify/gate-code-refusal";
 
 function renderSql(value: unknown): { sql: string; params: unknown[] } {
   const query = new PgDialect().sqlToQuery(value as never);
@@ -134,7 +135,7 @@ describe("the guard's documented limits (the owner's decision 2026-12-14)", () =
   it("tells a refused build start the fault is ours, nothing was charged, builds stop and when they open", () => {
     const build = ourCostGuardMessage({ scope: "build", runs: 10, reopensAt: new Date("2026-12-14T09:30:00.000Z") });
     expect(build).toBe("Felet ligger hos oss och inget har debiterats. Dina byggen har stoppats i vårt " +
-      "installationssteg 10 gånger det senaste dygnet, så fler byggen är stoppade tills vidare. Du kan bygga igen " +
+      "installations- eller kontrollsteg 10 gånger det senaste dygnet, så fler byggen är stoppade tills vidare. Du kan bygga igen " +
       "från 2026-12-14 10:30. Du kan fortfarande ändra filerna själv eller kontakta oss.");
   });
 
@@ -217,28 +218,43 @@ describe("admitOurCostRun", () => {
   });
 });
 
-// B1 on #2290 (the coordinator's choice (a)): after ten stops on our install
-// tooling in 24 hours, the account's next build start is refused; no other
-// `our_fault` closes a build start.
+// B1 and B1b on #2290: after ten gate stops on our tooling in 24 hours (an
+// install on our tooling and every other tooling failure, together), the
+// account's next build start is refused; no other `our_fault` closes it.
 describe("the build start's limit (B1 on #2290)", () => {
   const stop = (key: string, hoursAgo: number, reason: string) => ({
     ...run(key, `v-${key}`, hoursAgo), payload: { chatId: "chat-1", versionId: `v-${key}`, reason },
   });
   const installStops = (count: number) =>
-    Array.from({ length: count }, (_, index) => stop(`i${index}`, index + 1, OUR_COST_INSTALL_REASON));
+    Array.from({ length: count }, (_, index) => stop(`i${index}`, index + 1, "install_tooling"));
   const otherStops = (count: number) =>
     Array.from({ length: count }, (_, index) => stop(`o${index}`, index + 1, "our_fault"));
   const start = { userId: "user-1", chatId: "chat-1", runKey: "build-claim" };
   const limitOver = (rows: ReturnType<typeof stop>[]) =>
     ourCostBuildStartLimit(rows.map((row) => ({ reason: row.payload.reason, createdAt: row.createdAt })));
 
-  it("counts only stops on our install tooling, ten per account", () => {
+  it("counts only gate stops on our tooling, ten per account", () => {
     expect(limitOver(installStops(10))).toEqual({
       scope: "build", runs: 10, reopensAt: new Date(at(10).getTime() + 24 * HOUR),
     });
     expect(limitOver(installStops(9))).toBeNull();
     expect(limitOver([...installStops(9), ...otherStops(12)])).toBeNull();
     expect(limitOver(otherStops(15))).toBeNull();
+    // Our crash, the watchdog, a provider fault, a repair route's or deploy
+    // repair's run: never counted for a build start.
+    const notCounted = ["our_fault", "repair_route_our_tooling", "repair_route_provider_fault",
+      "repair_route_time_budget", "deploy_repair_undecided", "our_tooling"];
+    expect(limitOver(notCounted.flatMap((reason, index) =>
+      [stop(`n${index}a`, 1, reason), stop(`n${index}b`, 2, reason)]))).toBeNull();
+  });
+
+  it("counts every gate cause together (B1b): four installs and six other tooling stops close the start", () => {
+    for (const cause of GATE_TOOLING_STOP_CAUSES) expect(OUR_COST_BUILD_START_COUNTED_REASONS.has(cause)).toBe(true);
+    const gateStops = Array.from({ length: 6 }, (_, index) => stop(`g${index}`, index + 5, "gate_tooling"));
+    expect(limitOver([...installStops(4), ...gateStops])).toEqual({
+      scope: "build", runs: 10, reopensAt: new Date(at(10).getTime() + 24 * HOUR),
+    });
+    expect(limitOver([...installStops(3), ...gateStops])).toBeNull();
   });
 
   it("refuses the eleventh build start, journals the refusal under the start's own key and never counts it", async () => {

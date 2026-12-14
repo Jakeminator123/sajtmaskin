@@ -386,8 +386,10 @@ beställning, annars en nyckel per körning), `prompt` är tom och `payload` är
 skyddet räknar kontots rader med `created_at` inom det senaste dygnet och
 `consumed_at IS NULL`, per version (`payload.versionId`, högst 3) och per
 konto (högst 10), under `pg_advisory_xact_lock` per konto. Byggstarten
-(B1 på #2290, `admitOurCostBuildStart`) läser samma rader utan lås och räknar
-bara de med `payload.reason = 'install_tooling'`; vid 10 nekas starten.
+(B1 och B1b på #2290, `admitOurCostBuildStart`) läser samma rader utan lås och
+räknar bara grindstopp på vårt verktyg, `payload.reason` `install_tooling`
+eller `gate_tooling`; vid 10 nekas starten. Admin öppnar spärren genom att
+sätta `consumed_at` på kontots `our-cost-run`-rader.
 `our-cost-refused` är journalen för en körning eller byggstart som skyddet
 nekade, med `scope` (`version`, `account` eller `build`) och `runs` i
 `payload`; en nekad byggstart har `reason = 'build_start'` och

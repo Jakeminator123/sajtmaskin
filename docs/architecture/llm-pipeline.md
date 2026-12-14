@@ -612,21 +612,39 @@ fortfarande ändra själv eller kontakta oss.» Texten säger körningar, inte
 reparationer, eftersom alla slag av körningar på vår bekostnad räknas (R4 på
 granskningen av #2290). Efterkontrollkedjan ger versionen `our_fault` som
 förut. (2) En ny byggstart (första bygget och följdbyggen) nekas när kontot
-har 10 stopp på vårt installverktyg (`install_tooling`) under det rullande
-dygnet (samordnarens val (a) på fynd B1 i granskningen av #2290): kundens kod
-kan framkalla installfelet med `preinstall` eller `.npmrc`, och varje sådant
-bygge kostar 0, så utan gränsen gick det att bygga gratis hur många gånger som
-helst. Stoppen räknas fortfarande inte i kundens tak fem eller tio.
+har 10 grindstopp på vårt verktyg under det rullande dygnet (samordnarens val
+(a) på fynd B1 och beslutet om B1b i granskningen av #2290). Varje kontroll i
+grinden är en verktygskörning mot kundens egna filer (install, bygge,
+typkontroll, lint, ett saknat verktyg, full disk), så kundens kod kan framkalla
+varje sådant stopp: ett `preinstall` som skriver ENOSPC, ett `postinstall` som
+raderar typescript, en `.npmrc`. Varje sådant bygge kostar 0, så utan gränsen
+gick det att bygga gratis hur många gånger som helst. Orsaken sätts på ett
+ställe, där grindens utslag blir `our_fault` (`gateFailedOnlyOnOurTooling` i
+[gate-code-refusal.ts](../../src/lib/gen/verify/gate-code-refusal.ts)):
+`install_tooling` när en install föll på vårt verktyg, annars `gate_tooling`.
+Båda räknas mot samma gräns, så ett nytt felslag räknas av sig självt. Stoppen
+räknas fortfarande inte i kundens tak fem eller tio.
 `prepareGenerationCredits` frågar skyddet under kontots lease, efter kundens
 tak och före generering, bokning och debitering (`admitOurCostBuildStart`), och
 svarar 409 med samma kod, `reason`, `limitReached`, `retryable: false`,
 `reopensAt` och texten «Felet ligger hos oss och inget har debiterats. Dina
-byggen har stoppats i vårt installationssteg 10 gånger det senaste dygnet, så
-fler byggen är stoppade tills vidare. Du kan bygga igen från {tid}. Du kan
-fortfarande ändra filerna själv eller kontakta oss.» Byggaren visar texten och
-stänger beställningen (`isDefiniteBuildRejection`). Avslaget journalförs en
-gång under startens egen nyckel och räknas aldrig. Andra `our_fault`-stopp
-(en incident hos oss, en krasch, vakthunden) stänger aldrig byggstarten.
+byggen har stoppats i vårt installations- eller kontrollsteg 10 gånger det
+senaste dygnet, så fler byggen är stoppade tills vidare. Du kan bygga igen från
+{tid}. Du kan fortfarande ändra filerna själv eller kontakta oss.» Byggaren
+visar texten och stänger beställningen (`isDefiniteBuildRejection`). Avslaget
+journalförs en gång under startens egen nyckel och räknas aldrig. Ett avbrott
+i vårt install- eller byggsteg (registret nere, värdens minne, full disk, en
+full installkö) räknas också, så en kund som bygger tio gånger under ett långt
+avbrott kan stängas ute i upp till 24 timmar (D2 på granskningen av #2290).
+Admin öppnar spärren genom att sätta `consumed_at` på kontots
+`our-cost-run`-rader. Andra `our_fault`-stopp ger inget grindresultat och
+stänger aldrig byggstarten: vår krasch, vakthunden och fixerns
+leverantörsfel. Grindens tidsgräns ger inget stopp alls: en byggkörning som
+kundens kod får att hänga avbryts vid gränsen, versionen går tillbaka till
+väntande och beställningen avräknas som vanligt. Känd rest: i integrationsläget
+kan vakthunden senare fälla en sådan väntande rad som `our_fault` (kostnad 0,
+räknas inte i byggstartens gräns), eftersom raden inte skiljer grindens
+tidsgräns från ett avbrott hos oss.
 Kundens egen filändring, en snabbändring, effektbrytaren, planläget, en betald
 reparation som kunden godkänt, en av de två gratis reparationerna och en
 autofix som servern verifierat nekas aldrig; en autofix som servern inte kunde
@@ -714,10 +732,11 @@ två:
   `SM-224`). Vårt avbrott är vår kostnad (05 §3D). Ett `our_fault`-stopp
   räknas i inget av kundens tak, bara i skyddet mot omtag på vår bekostnad
   (stycket «Skyddet mot omtag på vår bekostnad» ovan, ägarbeslutet 2026-12-14
-  som ersatte F2 på #2254); installfelet,
-  som kundens kod kan framkalla (livscykelskript, `.npmrc`), står där med sin
-  orsak (`QualityGateStopCause`), och tio sådana stopp under ett rullande dygn
-  stänger kontots nästa byggstart i skyddet (B1 på #2290). Samma läsning gäller när servergranskningens
+  som ersatte F2 på #2254); varje sådant grindstopp, som kundens kod kan
+  framkalla (livscykelskript, `.npmrc`, ett raderat verktyg, diskens text),
+  står där med sin orsak (`QualityGateStopCause`: `install_tooling` eller
+  `gate_tooling`), och tio sådana stopp under ett rullande dygn stänger
+  kontots nästa byggstart i skyddet (B1 och B1b på #2290). Samma läsning gäller när servergranskningens
   reparationsslinga slutar med versionen fälld (`repair_settled` i
   `verifyVersionUnderLease`): föll grinden bara på vårt verktyg
   (`gateFailedOnlyOnOurTooling`) och återskapade slingan inget kodfel före

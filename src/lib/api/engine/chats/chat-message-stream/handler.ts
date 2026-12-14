@@ -877,7 +877,7 @@ export async function handleMessageStreamRequest(
         }, {
           qualityGateBuildBlock: !buildBlockExempt,
           // B1 on #2290: the guard on our cost refuses a build start after the
-          // account's stops on our install tooling, never a paid repair the
+          // account's gate stops on our tooling, never a paid repair the
           // customer accepted (an ordinary repair under the usual rules) or a
           // system autofix the server verified. An autofix the server could
           // not verify is the customer's build start, as for the caps.

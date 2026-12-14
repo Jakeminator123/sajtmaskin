@@ -89,7 +89,7 @@ export function accountBuildBlockResponse(
 
 /**
  * B1 on #2290 (the coordinator's choice (a)): the guard on our cost refuses a
- * new build start after the account's stops on our install tooling. 409 with
+ * new build start after the account's gate stops on our tooling. 409 with
  * the guard's code (also as `reason`, so the builder closes the order for good:
  * `isDefiniteBuildRejection`), `limitReached` and the text in `error`, so the
  * builder shows the server's words with no new surface. Nothing has run and
