@@ -248,11 +248,25 @@ export interface PrepAlinaColumnProps {
    * `confirm` the confirmation or the start, `stale` another tab changed the basis.
    */
   lockReason?: "confirm" | "stale" | null;
+  /**
+   * Puts what the customer wrote outside the column (the composer's text) into
+   * the basis before the question saves it: Alina reads the project from the
+   * server's draft only, and the composer's text otherwise reaches the draft
+   * first at the confirmation (pilot 2 F3, 2026-12-14).
+   */
+  syncBeforeAsk?: () => void;
   /** Tests and the browser check inject a canned transport; the default is the project's route. */
   transport?: LibraryTransport;
 }
 
-export function PrepAlinaColumn({ projectId, controller, disabled = false, lockReason = null, transport }: PrepAlinaColumnProps) {
+export function PrepAlinaColumn({
+  projectId,
+  controller,
+  disabled = false,
+  lockReason = null,
+  syncBeforeAsk,
+  transport,
+}: PrepAlinaColumnProps) {
   const inputId = useId();
   const [text, setText] = useState("");
   const [turns, setTurns] = useState<Turn[]>([]);
@@ -264,6 +278,10 @@ export function PrepAlinaColumn({ projectId, controller, disabled = false, lockR
   useEffect(() => {
     controllerRef.current = controller;
   }, [controller]);
+  const syncRef = useRef(syncBeforeAsk);
+  useEffect(() => {
+    syncRef.current = syncBeforeAsk;
+  }, [syncBeforeAsk]);
 
   const chat = useMemo(
     () => transport ?? createLibraryTransport({ endpoint: preparationAlinaEndpoint(projectId), authMessage: SIGNED_OUT_TEXT }),
@@ -336,7 +354,9 @@ export function PrepAlinaColumn({ projectId, controller, disabled = false, lockR
     setTurns((all) => [...all, { id: turnId, question, answer: null, cards: [], state: "running", notice: null }]);
     const controller = new AbortController();
     abortRef.current = controller;
-    // The customer's waiting change is saved first: Alina reads the project from the server.
+    // The customer's waiting change is saved first, the composer's text with it:
+    // Alina reads the project from the server.
+    syncRef.current?.();
     await controllerRef.current.saveNow().catch(() => undefined);
     let outcome: "done" | "failed" | null = null;
     let notice: string | null = null;

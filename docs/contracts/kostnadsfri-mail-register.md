@@ -310,7 +310,7 @@ utan ordlistor och utan textmatchning, och ingen del får två sektioner
 (`src/lib/kostnadsfri/draft-floor.ts`). Varje sektion ur skissen behåller
 skissens rubrik ordagrant, i alla teman och i fotomallarna. Underlaget räknar
 upp kubens delar som kunden lämnat urkryssade, och bygget lägger inte till dem,
-inte heller som nya sektioner. Kundens bekräftade delar och funktioner styr
+inte heller som nya sektioner, menypunkter eller länkar. Kundens bekräftade delar och funktioner styr
 omfånget, inget antal (dokument 05 §3C, granskarbeslut 2026-12-12 på Jakobs
 uttryckliga delegation, antaget av Jakob samma dag): underlaget kräver inget
 antal sektioner, nya sektioner, interaktiva komponenter eller ord. Skissens
@@ -477,6 +477,11 @@ bygger samma plan igen och behåller bara dess egna id:n; ett val med okänt id
 släpps helt och bygget går utan plan; detsamma gäller ett sparat val som
 namnger en del planen inte längre har. Etiketterna står i kundens första
 meddelande («Sajten ska ha: …») och delarnas instruktioner i byggets underlag.
+De delar kuben förvalde och kunden kryssade ur står i samma meddelande som
+uttryckliga bortval («Vi har valt bort: … Inga avsnitt, menypunkter eller
+länkar för dem.», `alinaPlanUntickedLabels`; en del som aldrig var förvald är
+inget bortval), och förifyllningen av förberedelsens utkast lägger dem under
+`requirements.exclude` (pilot 1 fynd 1, 2026-12-14).
 En del blir ett avsnitt på startsidan. Första bygget gör en sida som standard
 (`DEFAULT_FIRST_BUILD_PAGE_COUNT`, ägarbeslut 2026-12-10,
 `src/lib/gen/route-plan/page-ceiling.ts`): väljer kunden fler delar än så säger

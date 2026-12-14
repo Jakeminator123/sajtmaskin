@@ -83,6 +83,19 @@ describe("PrepAlinaColumn", () => {
     expect(screen.getByText("Hej!")).toBeTruthy();
   });
 
+  it("puts the composer's text in the basis before the save that precedes the question (pilot 2 F3)", async () => {
+    const order: string[] = [];
+    const ctrl = controller({ saveNow: vi.fn(async () => { order.push("save"); }) });
+    const sync = vi.fn(() => { order.push("sync"); });
+    const { transport, requests } = canned([{ type: "answer", text: "Hej!" }, { type: "done", usage }]);
+    render(<PrepAlinaColumn projectId="p1" controller={ctrl} transport={transport} syncBeforeAsk={sync} />);
+    expect(sync).not.toHaveBeenCalled();
+
+    await ask("Föreslå en första skiss");
+    expect(order).toEqual(["sync", "save"]);
+    expect(requests).toHaveLength(1);
+  });
+
   it("sends her cards as her own suggestions from the revision she read; the customer still adds each one", async () => {
     const basis = { ...emptyPreparationBasis(), suggestions: [{ id: "alina:@x/old", text: "Gammalt", by: "alina" as const }] };
     const ctrl = controller({ basis });

@@ -13,8 +13,9 @@
  *   preparation (`admitPreparationAlinaTurn`, closed when the counter cannot
  *   be read: 503), then the account's daily cap for all of Alina
  *   (`admitOpenClawChatTurn`).
- * - Context: built HERE from the project's own draft (prompt and
- *   requirements) and its confirmed facts. The body carries only the question
+ * - Context: built HERE from the project's own name, its draft (prompt and
+ *   requirements) and its confirmed facts; every question reminds her that
+ *   only this project counts (pilot 2 F4). The body carries only the question
  *   and the conversation ticket; `project`, `lane`, `sketch` and
  *   `baseRevision` from the client are refused (strict schema).
  * - The sketch comes from the server's draft; a draft without one gives an
@@ -106,7 +107,7 @@ export async function POST(request: NextRequest, { params }: RouteParams) {
     return failure(503, PREPARATION_ALINA_UNAVAILABLE_COPY, "alina_unavailable");
   }
   if ("response" in resolved) return resolved.response;
-  const { owner, user } = resolved;
+  const { owner, user, projectName } = resolved;
   // Outside the audience the route does not exist for this account (no new flag).
   if (!preparationAlinaAdmits(user)) return failure(404, "Hittades inte.", "not_found");
   if (request.headers.get("content-type")?.split(";")[0].trim().toLowerCase() !== "application/json") {
@@ -211,7 +212,7 @@ export async function POST(request: NextRequest, { params }: RouteParams) {
           emit({ type: "session", session: scope.ticket });
           void runLibraryTurn({
             question: parsed.data.question,
-            project: preparationContext(draft?.basis ?? null, facts) || null,
+            project: preparationContext(draft?.basis ?? null, facts, projectName) || null,
             lane: PREPARATION_LANE,
             sessionUser,
             isNewSession: parsed.data.session === undefined,
