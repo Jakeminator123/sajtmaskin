@@ -8,7 +8,7 @@ import { acquireVersionLease, releaseVersionLease } from "@/lib/db/chat-reposito
 import { getVersionFilesSnapshot } from "@/lib/gen/version-manager";
 import type { settleGenerationBillingAfterVerification } from "@/lib/db/services/generation-billing";
 import { qualityGateHttpResponse } from "@/lib/gen/verify/server-verify/quality-gate-http";
-import { qualityGateStopVerdict, type QualityGateOutcome } from "@/lib/gen/verify/server-verify/quality-gate-outcome";
+import { qualityGateStopCause, qualityGateStopVerdict, type QualityGateOutcome } from "@/lib/gen/verify/server-verify/quality-gate-outcome";
 import { QualityGateRunCrashedError, runVersionQualityGateUnderLease } from "@/lib/gen/verify/server-verify/quality-gate-run";
 import { DESIGN_PREVIEW_QUALITY_GATE_CHECKS, QUALITY_GATE_CHECK_VALUES } from "@/lib/gen/verify/quality-gate-checks";
 
@@ -117,10 +117,13 @@ async function handlePOST(req: Request, ctx: { params: Promise<{ chatId: string 
       }
       // D04: the gate's verdict on a version it failed for good, settled while this route still holds the lease.
       const qualityGateVerdict = qualityGateStopVerdict(outcome);
+      // F2 on #2254: an install on our tooling counts in the cap of ten.
+      const stopCause = qualityGateStopCause(outcome);
       await settle({
         quickVerificationTerminal: ["failed", "promotion_blocked", "superseded"].includes(outcome.kind),
         quickVerificationRevision: snapshot.filesRevision,
         ...(qualityGateVerdict && { qualityGateVerdict }),
+        ...(stopCause && { qualityGateStopCause: stopCause }),
       });
       const http = qualityGateHttpResponse(outcome);
       return NextResponse.json(http.body, { status: http.status });

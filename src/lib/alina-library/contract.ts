@@ -150,19 +150,37 @@ export interface LibraryUsage {
   ms: number;
 }
 
+/** A sketch change as Alina's sketch tools emit it during a turn. */
+export interface LibrarySketchChange {
+  type: "sketch";
+  sketch: LibrarySketch;
+  label: string;
+}
+
+/** The events a turn emits; the chat route stamps the request's `baseRevision` on each sketch change. */
+export type LibraryTurnEvent = Exclude<LibraryChatEvent, { type: "sketch" }> | LibrarySketchChange;
+
 /**
  * NDJSON events streamed by `POST /api/admin/alina-library/chat`.
  * `session` carries the ticket for the next question; null means the
  * conversation cannot be continued and the next question starts a new one.
  * A question that ends without `done` also ends its conversation.
+ * `sketch` carries the build basis revision the question was asked from
+ * (`LibraryChatRequest.baseRevision`), so the lab can tell a late change from
+ * a fresh one: a change from an older revision becomes a proposal.
  */
 export type LibraryChatEvent =
   | { type: "session"; session: string | null }
   | { type: "round"; round: number }
   | { type: "trace"; event: LibraryTraceEvent }
-  | { type: "proposals"; proposals: LibraryProposal[] }
+  | {
+      type: "proposals";
+      proposals: LibraryProposal[];
+      /** The customer's preparation (L5c PR N): the draft revision the question was asked from. Absent in the lab. */
+      baseRevision?: number | null;
+    }
   | { type: "directive"; directive: LibraryBuildDirective }
-  | { type: "sketch"; sketch: LibrarySketch; label: string }
+  | (LibrarySketchChange & { baseRevision: number | null })
   | { type: "answer"; text: string }
   | { type: "done"; usage: LibraryUsage }
   | { type: "error"; message: string };
@@ -177,6 +195,12 @@ export interface LibraryChatRequest {
   project?: string;
   /** The sketch on the workbench, when there is one. Alina reads and changes it through her sketch tools. */
   sketch?: LibrarySketch;
+  /**
+   * The build basis revision the sketch was read from when the question was
+   * asked (`GET /api/projects/[id]/preparation`); null before the project's
+   * first draft or without a project. Echoed on every `sketch` event.
+   */
+  baseRevision?: number | null;
 }
 
 /** Answer of `GET /api/admin/alina-library/status`. */

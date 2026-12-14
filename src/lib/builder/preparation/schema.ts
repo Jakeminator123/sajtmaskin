@@ -11,6 +11,7 @@ import { sketchBasisSchema } from "./sketch-basis";
 import type {
   CapacityReport,
   ConfirmedPreparationPayload,
+  FrozenSourcesV1,
   PreparationBasisV1,
   PreparationDraftPayload,
 } from "./types";
@@ -93,7 +94,7 @@ const capacityReportSchema = z.strictObject({
   transport: z.enum(["init-choices", "agent-order"]),
   items: z.array(
     z.strictObject({
-      key: z.enum(["pages", "softFunctions", "effects", "hardConnections", "components", "orderText"]),
+      key: z.enum(["pages", "softFunctions", "effects", "hardConnections", "components", "orderText", "sketch", "sources"]),
       limit: z.number().int().nullable(),
       requested: z.number().int(),
       outcome: z.enum(["fits", "deferred", "reduced", "rejected"]),
@@ -111,6 +112,32 @@ const factsSchema = z.strictObject({
   ).nullable(),
   lastSetAt: z.string().nullable(),
 });
+
+/** The sketch's sources as the server froze them at confirmation (L4 PR E). Never sent by a client. */
+export const frozenSourcesSchema = z.strictObject({
+  v: z.literal(1),
+  items: z.array(
+    z.strictObject({
+      item: z.string(),
+      ref: z.strictObject({ registry: z.string(), name: z.string(), style: z.string().optional() }),
+      provider: z.enum(["catalogue", "studio"]),
+      type: z.string().nullable(),
+      contentDigest: preparationDigestSchema,
+      fileDigests: z.record(z.string(), preparationDigestSchema),
+      npm: z.array(z.string()),
+      registryDependencies: z.array(z.string()),
+      license: z.string().nullable(),
+      compatibility: z.enum(["candidate", "needs-adaptation", "incompatible", "unknown"]),
+      complete: z.boolean(),
+      warnings: z.array(z.string()),
+      use: z.enum(["reference", "structure", "none"]),
+      reason: z.string(),
+      chars: z.number().int().min(0),
+    }),
+  ),
+  digest: preparationDigestSchema,
+  budgetChars: z.number().int().min(0),
+}) satisfies z.ZodType<FrozenSourcesV1>;
 
 /** A stored draft as the server wrote it. */
 export const preparationDraftPayloadSchema = z.strictObject({
@@ -140,6 +167,8 @@ export const confirmedPreparationPayloadSchema = z.strictObject({
   basis: preparationBasisSchema,
   facts: factsSchema,
   capacity: capacityReportSchema,
+  // Optional: a confirmation without a sketch with sources, and every row written before L4 PR E, has none.
+  sources: frozenSourcesSchema.optional(),
   confirmedAt: z.string(),
   confirmedBy: z.literal("customer"),
 }) satisfies z.ZodType<ConfirmedPreparationPayload>;

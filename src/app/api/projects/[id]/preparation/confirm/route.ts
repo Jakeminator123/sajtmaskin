@@ -38,6 +38,16 @@ export async function POST(request: NextRequest, { params }: RouteParams) {
           });
         case "facts_unreadable":
           return preparationError(503, "facts_unreadable", "Företagsuppgifterna kunde inte läsas just nu. Försök igen om en stund.");
+        case "sources_unreadable":
+          // Our failure (L4 PR E): nothing was frozen or locked, and nothing is charged.
+          return preparationError(503, "preparation_sources_unreadable",
+            "Skissens komponenter kunde inte hämtas just nu, så inget bekräftades. Försök igen om en stund.",
+            { items: result.items });
+        case "already_started":
+          // G7: the revision builds, or was built, from its confirmation; a new one would carry no lock.
+          return preparationError(409, "preparation_already_started",
+            "Den här versionen av underlaget har redan börjat byggas. Ändra underlaget och bekräfta igen för ett nytt bygge.",
+            { confirmation: { id: result.id }, ...(result.startedBy && { startedBy: result.startedBy }) });
       }
     } catch (error) {
       console.error("[API/preparation] confirm failed:", error);

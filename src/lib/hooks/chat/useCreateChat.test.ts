@@ -16,6 +16,11 @@ import { usePersistedChatMessages } from "@/lib/hooks/usePersistedChatMessages";
 import { loadPersistedMessages, persistMessages } from "@/lib/builder/messages-storage";
 import { readPendingBuilderDraft } from "@/lib/builder/pending-builder-draft";
 import { STREAM_RESPONSE_TIMEOUT_MS } from "./constants";
+import {
+  closePreparationSession,
+  getPreparationSession,
+  openPreparationSession,
+} from "@/lib/builder/preparation/preparation-session";
 
 const handleSseStream = vi.hoisted(() => vi.fn());
 const toast = vi.hoisted(() => {
@@ -724,5 +729,105 @@ describe.each(["create", "send"] as const)("replay lifecycle through the real me
       }
       vi.useRealTimers();
     }
+  });
+});
+
+// L5b PR M, prov 9: the start from the confirmed build basis (#2251).
+describe("useCreateChat: start from the confirmed preparation", () => {
+  const PROJECT = "proj_prep";
+  const UUID_V4 = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+
+  afterEach(() => closePreparationSession());
+
+  function prepared(overrides?: Partial<ChatMessagingParams>) {
+    return createHarness({
+      appProjectId: PROJECT,
+      // A client brief from an earlier attempt must not ride along.
+      pendingBriefRef: { current: { projectTitle: "En gammal brief" } } as unknown as ChatMessagingParams["pendingBriefRef"],
+      ...overrides,
+    });
+  }
+
+  it("sends meta.preparation with the revision, no client brief, and an order key as a UUID v4", async () => {
+    fetchMock.mockResolvedValueOnce(sseResponse());
+    handleSseStream.mockResolvedValueOnce({});
+    const { result } = prepared();
+    await act(async () => {
+      await result.current.createNewChat("Bygg en kaffesajt", { preparation: { revision: 3 } });
+    });
+    const init = fetchMock.mock.calls[0][1] as RequestInit;
+    const body = JSON.parse(String(init.body));
+    expect(body.meta.preparation).toEqual({ revision: 3 });
+    expect(body.meta).not.toHaveProperty("brief");
+    expect((init.headers as Record<string, string>)["x-build-request-id"]).toMatch(UUID_V4);
+  });
+
+  it("keeps today's start without meta.preparation", async () => {
+    fetchMock.mockResolvedValueOnce(sseResponse());
+    handleSseStream.mockResolvedValueOnce({});
+    const { result } = prepared();
+    await create(result);
+    const body = JSON.parse(String((fetchMock.mock.calls[0][1] as RequestInit).body));
+    expect(body.meta).not.toHaveProperty("preparation");
+    expect(body.meta.brief).toMatchObject({ projectTitle: "En gammal brief" });
+  });
+
+  it("offers an already started build as a link and never opens it by itself", async () => {
+    openPreparationSession(PROJECT);
+    fetchMock
+      .mockResolvedValueOnce(jsonResponse(409, {
+        reason: "preparation_already_started",
+        message: "Ett bygge från den här bekräftelsen pågår redan eller är klart.",
+        startedBy: "11111111-1111-4111-8111-111111111111",
+      }))
+      .mockResolvedValueOnce(jsonResponse(200, { chatId: "chat_started" }));
+    const { result, params } = prepared();
+    let ok = true;
+    await act(async () => {
+      ok = await result.current.createNewChat("Bygg en kaffesajt", { preparation: { revision: 3 } });
+    });
+    expect(ok).toBe(false);
+    expect(String(fetchMock.mock.calls[1][0])).toBe(`/api/projects/${PROJECT}/chat`);
+    expect(params.setChatId).not.toHaveBeenCalled();
+    expect(params.router.replace).not.toHaveBeenCalled();
+    expect(handleSseStream).not.toHaveBeenCalled();
+    const { open, refusal } = getPreparationSession();
+    expect(open).toBe(true);
+    expect(refusal).toMatchObject({
+      reason: "preparation_already_started",
+      startedBy: "11111111-1111-4111-8111-111111111111",
+      chatId: "chat_started",
+    });
+    expect(refusal?.chatHref).toContain("chatId=chat_started");
+  });
+
+  it.each([
+    [409, "preparation_unconfirmed_changes"],
+    [409, "preparation_facts_changed"],
+    [409, "preparation_capacity"],
+    [409, "preparation_unsupported_entry"],
+    [404, "preparation_not_found"],
+  ])("reports a %i %s to the panel without looking for a chat", async (status, reason) => {
+    fetchMock.mockResolvedValueOnce(jsonResponse(status, { reason, message: "Servern sa nej." }));
+    const { result } = prepared();
+    await act(async () => {
+      await result.current.createNewChat("Bygg en kaffesajt", { preparation: { revision: 2 } });
+    });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(getPreparationSession().refusal).toMatchObject({ reason, message: "Servern sa nej.", chatId: null, chatHref: null });
+  });
+
+  it("gives each revision its own order: a new confirmation gets a new key", async () => {
+    fetchMock.mockResolvedValue(jsonResponse(409, { reason: "preparation_unconfirmed_changes", message: "Bekräfta igen." }));
+    const { result } = prepared();
+    await act(async () => {
+      await result.current.createNewChat("Bygg en kaffesajt", { preparation: { revision: 2 } });
+    });
+    await act(async () => {
+      await result.current.createNewChat("Bygg en kaffesajt", { preparation: { revision: 3 } });
+    });
+    const key = (call: number) => ((fetchMock.mock.calls[call][1] as RequestInit).headers as Record<string, string>)["x-build-request-id"];
+    expect(key(1)).not.toBe(key(0));
+    expect(JSON.parse(String((fetchMock.mock.calls[1][1] as RequestInit).body)).meta.preparation).toEqual({ revision: 3 });
   });
 });

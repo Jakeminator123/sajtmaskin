@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { directiveToBuildOrder } from "./build-order";
+import { MAX_AGENT_CAPABILITIES, MAX_AGENT_COMPONENTS } from "@/lib/openclaw/agent-build-order";
+import { START_BUILD_PROMPT_MAX_CHARS } from "@/lib/openclaw/text-field-actions";
+import { directiveToBuildOrder, sketchOrderText } from "./build-order";
 import type { LibraryBuildDirective, LibraryDirectiveStep } from "./contract";
 import { compileSketchDirective } from "./sketch/compile";
 import { renderSiteEffectsModule } from "./sketch/markers";
@@ -33,6 +35,11 @@ describe("directiveToBuildOrder from a sketch", () => {
       packages: [],
       capabilities: ["booking-request", "site-search", "scroll-parallax", "motion"],
     });
+  });
+
+  it("writes the same order text as the pure sketchOrderText, without the agent order's notes", () => {
+    expect(sketchOrderText(directive)).toBe(order.prompt);
+    for (const note of order.notes) expect(order.prompt).not.toContain(note);
   });
 
   it("ships the effect manifest as a file", () => {
@@ -127,16 +134,25 @@ describe("directiveToBuildOrder from a free directive", () => {
     expect(order.notes.some((note) => note.startsWith("Steg"))).toBe(false);
   });
 
-  it("names the components and capabilities that do not fit, and a prompt over the limit", () => {
+  it("reports the components, capabilities and prompt over the limits without cutting them", () => {
     const sources = ["a", "b", "c"].map((name) => freeStep({ source: { registry: "@magicui", name }, instruction: "x".repeat(2_500) }));
-    const capabilities = ["one", "two", "three", "four", "five", "six", "seven"].map((id) =>
+    const names = ["one", "two", "three", "four", "five", "six", "seven"];
+    const capabilities = names.map((id) =>
       freeStep({ target: { route: "/", placement: "Sist", action: "capability" }, instruction: `Add it (capability ${id}-cap).` }));
     const order = directiveToBuildOrder(freeDirective([...sources, ...sources.slice(0, 1), ...capabilities]));
     expect(order.references.components).toEqual(["@magicui/a", "@magicui/b", "@magicui/c"]);
-    expect(order.references.capabilities).toHaveLength(6);
+    expect(order.references.capabilities).toEqual(names.map((id) => `${id}-cap`));
+    expect(order.over).toEqual({ components: ["@magicui/c"], capabilities: ["seven-cap"], promptChars: order.prompt.length });
     expect(order.notes[0]).toContain("@magicui/c och byggblock från andra bibliotek följer bara med i ordertexten.");
-    expect(order.notes[1]).toBe("Bygget kan i dag ta emot högst 6 funktioner direkt. Resten följer bara med i ordertexten: seven-cap.");
+    expect(order.notes[1]).toBe("Bygget kan i dag ta emot högst 6 funktioner direkt. Välj vilka som ska med; de här ryms inte: seven-cap.");
     expect(order.notes[2]).toMatch(/^Ordertexten är \d+ tecken, fler än de 6000 som bygget tar emot i dag\. Den visas ändå hel här/);
     expect(order.prompt.length).toBeGreaterThan(6_000);
+    expect(order.prompt).toContain("x".repeat(2_500));
+  });
+
+  it("reads its limits from the agent order's owners, the same the build basis' capacity policy reads", () => {
+    expect([MAX_AGENT_COMPONENTS, MAX_AGENT_CAPABILITIES, START_BUILD_PROMPT_MAX_CHARS]).toEqual([2, 6, 6_000]);
+    const order = directiveToBuildOrder(freeDirective([freeStep({})]));
+    expect(order.over).toEqual({ components: [], capabilities: [], promptChars: null });
   });
 });

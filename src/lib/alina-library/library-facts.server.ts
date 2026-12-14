@@ -322,20 +322,52 @@ export async function readLibraryItemSource(
 }
 
 /**
+ * How the library answered one check of an item it returned:
+ * - `answered`: it gave the assessment or the dependency graph.
+ * - `refused`: it answered with its own no (`isError`, or `failures` without
+ *   an item). That is the library's answer: the source keeps `unknown` or the
+ *   warning with the reason, and a caller may freeze it.
+ * - `unread`: the call never got an answer (unreachable, timed out). A
+ *   caller that freezes the source (the sketch's confirmation) must retry,
+ *   never take that for the library's answer.
+ */
+export type LibraryItemCheck = "answered" | "refused" | "unread";
+
+export interface LibraryItemSourceChecks {
+  compatibility: LibraryItemCheck;
+  dependencies: LibraryItemCheck;
+}
+
+function compatibilityCheck(assess: PromiseSettledResult<LibraryCallResult>): LibraryItemCheck {
+  if (assess.status === "rejected") return "unread";
+  const answered = assess.value.ok && isRecord(assess.value.value) &&
+    Array.isArray(assess.value.value.items) && assess.value.value.items.some(isRecord);
+  return answered ? "answered" : "refused";
+}
+
+function dependencyCheck(resolved: PromiseSettledResult<LibraryCallResult>): LibraryItemCheck {
+  if (resolved.status === "rejected") return "unread";
+  return resolved.value.ok && isRecord(resolved.value.value) ? "answered" : "refused";
+}
+
+/**
  * `readLibraryItemSource` plus whether a missing item is the library's own
- * answer (`definitive`) or a failed read (unreachable, timed out).
+ * answer (`definitive`) or a failed read (unreachable, timed out), and how
+ * the library answered the item's checks (`checks`; both `answered` for
+ * Sajtmaskin's catalogue and for a missing item).
  */
 export async function readLibraryItemSourceWithStatus(
   ref: LibraryItemRef,
   signal: AbortSignal,
   options: ItemSourceOptions = {},
-): Promise<{ source: LibraryItemSource; definitive: boolean }> {
+): Promise<{ source: LibraryItemSource; definitive: boolean; checks: LibraryItemSourceChecks }> {
   const normalized = normalizeLibraryRef(ref);
   if (isCatalogueRegistry(normalized.registry)) {
     const source = await readCatalogueItemSource(normalized, { signal });
     return {
       source: options.primitives === false ? source : await withCataloguePrimitives(source, signal),
       definitive: true,
+      checks: { compatibility: "answered", dependencies: "answered" },
     };
   }
   const args = itemArgs(normalized);
@@ -352,6 +384,7 @@ export async function readLibraryItemSourceWithStatus(
     return {
       source: { ref: normalized, facts: read.facts, files: [], dependencyFiles: [], npm: [], warnings: [] },
       definitive: read.definitive,
+      checks: { compatibility: "answered", dependencies: "answered" },
     };
   }
 
@@ -385,6 +418,7 @@ export async function readLibraryItemSourceWithStatus(
       warnings,
     },
     definitive: true,
+    checks: { compatibility: compatibilityCheck(assess), dependencies: dependencyCheck(resolved) },
   };
 }
 

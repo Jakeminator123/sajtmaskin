@@ -1,8 +1,9 @@
 // @vitest-environment node
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-// PR A's sketch is always null; the sketch's metrics are PR B's. Here the
-// stub's output is set per test, so the policy is proven before B fills it.
+// The sketch's metrics are `sketch-basis.ts`'s (tested there with real
+// sketches). Here they are set per test, so the policy is proven on its own.
+// Only the agent order counts them: the init start does not carry the sketch.
 const sketch = vi.hoisted(() => ({
   input: { routes: [] as string[], soft: [] as string[], hard: [] as string[],
     effects: [] as { id: string; capabilityId?: string | null }[], components: [] as string[] },
@@ -59,7 +60,7 @@ describe("the limits come from their owners", () => {
 describe("the capacity policy", () => {
   it("defers pages beyond the first build's three as suggestions for later pages", () => {
     sketch.input.routes = ["/", "/tjanster", "/om-oss", "/kontakt"];
-    const report = evaluatePreparationCapacity(basis(), "init-choices");
+    const report = evaluatePreparationCapacity(basis(), "agent-order");
 
     expect(item(report, "pages")).toMatchObject({ outcome: "deferred", requested: 4, limit: 3, ids: ["/kontakt"] });
     expect(item(report, "pages").customerText).toContain("förslag till senare sidor");
@@ -108,7 +109,8 @@ describe("the capacity policy", () => {
     const init = evaluatePreparationCapacity(basis(), "init-choices");
 
     expect(item(agent, "components")).toMatchObject({ outcome: "reduced", ids: ["testimonial-wall"] });
-    expect(item(init, "components")).toMatchObject({ outcome: "reduced", ids: ["hero-split", "pricing-table", "testimonial-wall"] });
+    // The init start does not carry the sketch, so its components are not promised there.
+    expect(item(init, "components")).toMatchObject({ outcome: "fits", requested: 0, limit: 0 });
   });
 
   it("rejects an order text over the agent order's limit instead of cutting it", () => {
@@ -144,8 +146,10 @@ describe("the capacity policy", () => {
   it("gives the same digest for the same report and another for a changed one", () => {
     const a = evaluatePreparationCapacity(basis(), "init-choices");
     expect(evaluatePreparationCapacity(basis(), "init-choices").digest).toBe(a.digest);
-    expect(evaluatePreparationCapacity(basis(), "agent-order").digest).not.toBe(a.digest);
+    const agent = evaluatePreparationCapacity(basis(), "agent-order");
+    expect(agent.digest).not.toBe(a.digest);
     sketch.input.hard = ["stripe-checkout"];
-    expect(evaluatePreparationCapacity(basis(), "init-choices").digest).not.toBe(a.digest);
+    expect(evaluatePreparationCapacity(basis(), "agent-order").digest).not.toBe(agent.digest);
+    expect(evaluatePreparationCapacity(basis(), "init-choices").digest).toBe(a.digest);
   });
 });

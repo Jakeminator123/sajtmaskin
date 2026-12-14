@@ -76,6 +76,19 @@ function makeArgs(
 }
 
 describe("useBuilderPromptActions", () => {
+  // L5b PR M, prov 9: the server writes the brief from the frozen revision.
+  it("runs no client brief for a start from the confirmed preparation and drops an old one", async () => {
+    const pendingBriefRef = { current: { projectTitle: "En gammal brief" } } as unknown as Parameters<typeof useBuilderPromptActions>[0]["pendingBriefRef"];
+    const args = makeArgs({ appProjectId: crypto.randomUUID(), pendingBriefRef, isAuthReady: true, isAuthenticated: true });
+    const { result } = renderHook(() => useBuilderPromptActions(args));
+    await act(async () => {
+      await result.current.requestCreateChat("Bygg kaffebaren", { preparation: { revision: 4 } });
+    });
+    expect(args.generateDynamicInstructions).not.toHaveBeenCalled();
+    expect(pendingBriefRef.current).toBeNull();
+    expect(args.createNewChat).toHaveBeenCalledWith(
+      "Bygg kaffebaren", expect.objectContaining({ preparation: { revision: 4 } }), undefined);
+  });
   it("reconnects an already submitted full order before calling the separate paid brief endpoint again", async () => {
     const appProjectId = crypto.randomUUID();
     const args = makeArgs({ appProjectId });

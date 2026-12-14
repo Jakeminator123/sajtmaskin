@@ -20,8 +20,11 @@ export interface PreviewBackdropStageProps {
    * ingen kontinuerlig rörelse i texten, och ingen animation på första ritningen.
    */
   statusKey: string;
-  /** `welcome` lägger byggförvalen vid ytans vänsterkant. */
-  variant?: "status" | "welcome";
+  /**
+   * `welcome` lägger byggförvalen vid ytans vänsterkant. `prepare` är samma
+   * yta, bredare, för förberedelsepanelen (L5b PR M).
+   */
+  variant?: "status" | "welcome" | "prepare";
   children: ReactNode;
 }
 
@@ -65,19 +68,22 @@ export function PreviewBackdropStage({
     <div
       className={cn(
         "relative isolate flex h-full flex-col overflow-hidden px-3 pt-4 pb-16 sm:px-6",
-        variant === "welcome" ? "items-start justify-start" : "items-center justify-center",
+        variant === "status" ? "items-center justify-center" : "items-start justify-start",
       )}
     >
       <PreviewBackdrop motion={motion} />
       {/* Opak kortyta håller text och kontroller läsbara över scenen. */}
       <div
-        className="bg-card border-border/70 relative z-10 flex max-h-full w-full max-w-md flex-col overflow-y-auto rounded-xl border p-4 shadow-lg"
+        className={cn(
+          "bg-card border-border/70 relative z-10 flex max-h-full w-full flex-col overflow-y-auto rounded-xl border p-4 shadow-lg",
+          variant === "prepare" ? "max-w-2xl" : "max-w-md",
+        )}
       >
         <div
           ref={contentRef}
           className={cn(
             "text-muted-foreground flex flex-col",
-            variant === "welcome" ? "items-stretch text-left" : "items-center text-center",
+            variant === "status" ? "items-center text-center" : "items-stretch text-left",
           )}
         >
           {children}

@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import type { LibraryChatEvent, LibraryChatRequest } from "@/lib/alina-library/contract";
 import {
+  createLibraryTransport,
   LibraryStreamError,
   parseLibraryEventLine,
   readErrorMessage,
@@ -146,6 +147,23 @@ describe("streamLibraryChat", () => {
     expect(url).toBe("/api/admin/alina-library/chat");
     expect(init.method).toBe("POST");
     expect(JSON.parse(String(init.body))).toEqual(request);
+  });
+
+  it("posts to the endpoint it is given, with its own text for a missing login (L5c PR N)", async () => {
+    const fetchImpl = vi.fn(async () => new Response(streamOf([line({ type: "answer", text: "Hej" })]), { status: 200 }));
+    const transport = createLibraryTransport({
+      endpoint: "/api/projects/p1/preparation/alina",
+      authMessage: "Logga in för att fråga Alina.",
+      fetchImpl: fetchImpl as unknown as typeof fetch,
+    });
+    expect((await collect(transport({ question: "Hej" }, new AbortController().signal))).map((e) => e.type)).toEqual(["answer"]);
+    expect((fetchImpl.mock.calls[0] as unknown as [string])[0]).toBe("/api/projects/p1/preparation/alina");
+
+    fetchImpl.mockResolvedValueOnce(new Response(JSON.stringify({ error: "Forbidden" }), { status: 401 }));
+    await expect(collect(transport({ question: "Hej" }, new AbortController().signal))).rejects.toMatchObject({
+      message: "Logga in för att fråga Alina.",
+      status: 401,
+    });
   });
 
   it("throws the server's error text on a non-2xx answer", async () => {

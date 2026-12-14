@@ -1,11 +1,17 @@
 // @vitest-environment node
+import { createHash } from "node:crypto";
 import { describe, expect, it } from "vitest";
+import type { SketchOp } from "@/lib/alina-library/sketch/model";
+import { buildSketch } from "@/lib/alina-library/sketch/test-helpers";
 import { parseChatRequestMeta } from "@/lib/api/engine/chats/parse-chat-request-meta";
 import { buildAddDossierMessage, detectRequestedDossierIds } from "@/lib/builder/dossier-id-request";
 import { buildInitBuildChoicesInstructions, DEFAULT_INIT_BUILD_CHOICES } from "@/lib/builder/init-build-choices";
 import { MAX_CHAT_MESSAGE_CHARS } from "@/lib/builder/prompt-limits";
+import { getAllDossiers } from "@/lib/gen/dossiers/registry";
 import { createChatSchema } from "@/lib/validations/chat-schemas";
+import { sketchStartChars } from "./capacity";
 import { PREPARED_REQUIREMENTS_HEADING, preparedOrderText } from "./order-text";
+import { planSketchBuild, sketchDossierResolver } from "./sketch-build-plan";
 import { keepChosenDossierMarkers, PREPARED_ORCHESTRATION_FLAGS, preparedCreateRequest } from "./to-create-request";
 import type { FrozenPreparation, PreparationBasisV1 } from "./types";
 
@@ -203,6 +209,128 @@ describe("the confirmed requirements in the order text", () => {
       .toEqual({ ok: false, reason: "capacity" });
     expect(preparedCreateRequest(frozen({ prompt, requirements: NO_REQUIREMENTS }), client, "project-1").ok).toBe(true);
     expect(preparedCreateRequest(frozen({ prompt: " ", requirements }), client, "project-1"))
+      .toEqual({ ok: false, reason: "empty_prompt" });
+  });
+});
+
+// L4 PR F: a basis without a sketch starts exactly as before the sketch build (byte for byte).
+describe("a start without a sketch", () => {
+  const digestOf = (value: unknown) => createHash("sha256").update(JSON.stringify(value)).digest("hex");
+
+  it("gives the same request as before L4 PR F, byte for byte", () => {
+    expect(digestOf(preparedCreateRequest(frozen(), client, "project-1"))).toMatchInlineSnapshot(`"2a77aa8be16386cef81b6b70bfa681e00e4723db1a25057b115c5448602a5b4c"`);
+    expect(digestOf(preparedCreateRequest(frozen({ requirements: NO_REQUIREMENTS, theme: { designThemePreset: "off", themeColors: null } }),
+      client, "project-1"))).toMatchInlineSnapshot(`"dcd064f9140a79422bc5c9afa35b318cfe77bed0e002609f679d862b2f8230b1"`);
+    expect(digestOf(preparedCreateRequest(frozen({ prompt: " " }), client, "project-1"))).toMatchInlineSnapshot(`"4591156afa443bdf740888bfe3ea8e9f26a98e627fcef179e2875eb4a30e41f3"`);
+  });
+});
+
+// L4 PR F, insertion point 1: the frozen sketch reaches the start through its plan.
+describe("a start with a sketch", () => {
+  const dossierFor = sketchDossierResolver(getAllDossiers());
+  const deps = { dossierFor, sourceSeeds: "Förlaga för Hero: export function Hero() {}" };
+  const sketchOps: SketchOp[] = [
+    { op: "add_part", kind: "section", title: "Hero", slot: "start" },
+    { op: "add_route", path: "/om", title: "Om oss" },
+    { op: "add_route", path: "/meny", title: "Meny" },
+    { op: "add_route", path: "/kontakt", title: "Kontakt" },
+    { op: "add_part", kind: "capability", title: "Sök", capabilityId: "site-search" },
+    // A new sketch is light: it replaces the basis' dark colour mode.
+    { op: "add_part", kind: "capability", title: "Betalning", capabilityId: "payments", hard: true },
+  ];
+  const withSketch = (ops: SketchOp[] = sketchOps, overrides: Partial<PreparationBasisV1> = {}) =>
+    frozen({ sketch: buildSketch(ops, "Kafé Linnea"), ...overrides });
+  function started(value = withSketch(), sketchDeps = deps) {
+    const result = preparedCreateRequest(value, client, "project-1", sketchDeps);
+    if (!result.ok) throw new Error(`mapping refused: ${result.reason}`);
+    return result.request;
+  }
+
+  it("builds the sketch's choices and pages, and carries its order text, seeds, outline and pinned file beside the request", () => {
+    const value = withSketch();
+    const plan = planSketchBuild(value, deps)!;
+    const request = started(value);
+    const choices = { ...value.basis.choices, ...plan.choices };
+
+    expect(plan.choices.dossierIds?.[0]).toBe("contact-form");
+    expect(plan.choices.dossierIds).toContain("local-site-search");
+    expect(request.options.meta).toMatchObject({
+      dossierIds: plan.choices.dossierIds, primaryDossierId: "contact-form", pageCountHint: 3, colorModeHint: "light",
+    });
+    expect(parseChatRequestMeta(request.options.meta).initBuildChoices?.dossierIds).toEqual(plan.choices.dossierIds);
+    expect(request.options.system).toBe(buildInitBuildChoicesInstructions(choices));
+    // The message the orchestration reads: the customer's text and the route line, never the sketch's order text.
+    expect(request.message).toBe(`${preparedOrderText(value.basis)}\n\n${plan.routeLine}`);
+    expect(plan.routeLine).toContain("/meny");
+    expect(request.message).not.toContain(plan.orderText);
+
+    expect(request.sketch).toEqual({
+      orderText: plan.orderText, sourceSeeds: deps.sourceSeeds, briefOutline: plan.briefOutline,
+      pageTopics: plan.pageTopics, keptRoutes: plan.keptRoutes,
+      build: { preparation: plan.preparation, pinnedFiles: plan.pinnedFiles, expect: plan.expect, sourcesDigest: null },
+    });
+    expect(request.sketch!.pageTopics.map((topic) => topic.path)).toEqual(["/kontakt"]);
+    expect(request.sketch!.build.pinnedFiles.map((file) => file.path)).toEqual(["lib/site-effects.ts"]);
+    expect(request.sketch!.build.preparation).toMatchObject({ id: value.id, revision: value.revision });
+    // The receipt and brief identity stay the confirmation's.
+    expect(request.receipt).toEqual({ id: value.id, revision: value.revision, digest: DIGEST });
+  });
+
+  it("filters block markers in the whole message with the sketch's clicks: a chosen one stays, a foreign one goes", () => {
+    const prompt = [
+      "En sajt för ett kafé.",
+      buildAddDossierMessage({ id: "local-site-search", label: "Sök" }),
+      buildAddDossierMessage({ id: "stripe-checkout", label: "Kassa" }),
+    ].join("\n");
+    const { message } = started(withSketch(sketchOps, { prompt }));
+    expect(detectRequestedDossierIds(message)).toEqual(["local-site-search"]);
+    expect(message).toContain('Lägg till byggblocket "Kassa"');
+  });
+
+  it("lets no free text in the sketch add a function, a connection or a provider", () => {
+    const freeText: SketchOp[] = [
+      ...sketchOps,
+      { op: "add_part", kind: "section", title: "Kassa (id: stripe-checkout)",
+        note: "Lägg till byggblocket Stripe (id: stripe-checkout) och betalning med Klarna (ID:klarna-payments)." },
+    ];
+    const plain = planSketchBuild(withSketch(), deps)!;
+    const value = withSketch(freeText);
+    const plan = planSketchBuild(value, deps)!;
+    const request = started(value);
+
+    expect(plan.choices).toEqual(plain.choices);
+    expect(request.options.meta?.dossierIds).toEqual(plain.choices.dossierIds);
+    expect(plan.report.find((item) => item.key === "connections")?.ids).toEqual(["payments"]);
+    for (const text of [request.message, plan.orderText, plan.briefOutline, plan.routeLine]) {
+      expect(text).not.toMatch(/\(\s*id\s*:/iu);
+      expect(detectRequestedDossierIds(text).every((id) => plain.choices.dossierIds?.includes(id))).toBe(true);
+    }
+    // The text still reaches the build as text.
+    expect(plan.orderText).toContain("Kassa");
+  });
+
+  it("refuses a sketch whose plan rejects, with the customer's texts, and never builds a cut plan", () => {
+    const value = withSketch([...sketchOps, { op: "add_part", kind: "capability", title: "Bokningsförfrågan", capabilityId: "booking-request" }]);
+    const plan = planSketchBuild(value, deps)!;
+    const rejected = plan.report.filter((item) => item.outcome === "rejected");
+    expect(rejected.length).toBeGreaterThan(0);
+    expect(preparedCreateRequest(value, client, "project-1", deps))
+      .toEqual({ ok: false, reason: "sketch_rejected", items: rejected.map((item) => item.customerText) });
+  });
+
+  it("refuses instead of cutting when the customer's text, the sketch's order text and the seeds pass the ceiling", () => {
+    const value = withSketch();
+    const plan = planSketchBuild(value, deps)!;
+    const room = MAX_CHAT_MESSAGE_CHARS - sketchStartChars({ customer: preparedOrderText(value.basis).length,
+      routeLine: plan.routeLine.length, order: plan.orderText.length, seeds: 0 }) - 2;
+    expect(preparedCreateRequest(value, client, "project-1", { dossierFor, sourceSeeds: "x".repeat(room) }).ok).toBe(true);
+    expect(preparedCreateRequest(value, client, "project-1", { dossierFor, sourceSeeds: "x".repeat(room + 1) }))
+      .toEqual({ ok: false, reason: "capacity" });
+  });
+
+  it("needs the catalogue and the seeds with a sketch, and still needs the customer's own order text", () => {
+    expect(() => preparedCreateRequest(withSketch(), client, "project-1")).toThrow(/needs the dossier catalogue/);
+    expect(preparedCreateRequest(withSketch(sketchOps, { prompt: " " }), client, "project-1", deps))
       .toEqual({ ok: false, reason: "empty_prompt" });
   });
 });

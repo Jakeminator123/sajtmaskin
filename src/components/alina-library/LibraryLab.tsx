@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Button } from "@/components/ui/button";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import type { LibraryProposal } from "@/lib/alina-library/contract";
 import type { SketchPart, SketchPhase } from "@/lib/alina-library/sketch/model";
@@ -10,7 +11,7 @@ import { sketchBuildReadiness, sketchPhaseStatus } from "@/lib/alina-library/ske
 import { cn } from "@/lib/utils";
 import { ChatColumn } from "./ChatColumn";
 import { DirectivePanel } from "./DirectivePanel";
-import { browserStorage, labStorageKeys, readStoredFlag, writeStoredFlag } from "./lab-storage";
+import { browserStorage, labStorageKeys, readStoredFlag, writeStoredFlag, type ProjectSketchStore } from "./lab-storage";
 import { findProposal, proposalGroups } from "./lab-state";
 import { askAboutPartPrefix } from "./lab-text";
 import {
@@ -29,7 +30,7 @@ import { StatusStrip, type LabTab } from "./StatusStrip";
 import { StylePanel } from "./StylePanel";
 import { TraceDrawer } from "./TraceDrawer";
 import { ItemLoaderContext } from "./use-item-source";
-import { useLibraryLab } from "./use-library-lab";
+import { useLibraryLab, type LibraryLabController } from "./use-library-lab";
 import { useLibraryStatus } from "./use-library-status";
 import { WholeSketchView } from "./WholeSketchView";
 
@@ -44,6 +45,58 @@ export interface LibraryLabProps {
   loadStatus?: LibraryStatusLoader;
   /** Prefix for what the browser remembers; a test surface uses its own so it never touches the real sketch. */
   storageNamespace?: string;
+  /** The project whose build basis keeps the sketch (`?projekt=`); without one it stays in this browser. */
+  projectId?: string | null;
+  /** Reads and saves the project's basis. Defaults to the preparation routes. */
+  projectStore?: ProjectSketchStore;
+}
+
+const PROJECT_STATUS_TEXT = {
+  loading: "Läser projektets skiss …",
+  ready: "Sparad på projektet",
+  saving: "Sparar på projektet …",
+  stale: "Inte sparad",
+  error: "Inte sparad",
+} as const;
+
+/**
+ * Where the sketch is kept when a project is chosen, and the two choices the
+ * lab never makes by itself: a stale save, and Alina's late change.
+ */
+function ProjectSketchBar({ lab }: { lab: LibraryLabController }) {
+  const { projectSketch: sync, state } = lab;
+  if (sync.mode !== "project") return null;
+  const revision = sync.revision === null ? "" : ` · version ${sync.revision}`;
+  return (
+    <div role="status" className="text-muted-foreground mb-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs">
+      <span>
+        {sync.status === "ready" && sync.revision === null ? "Inget sparat på projektet än" : PROJECT_STATUS_TEXT[sync.status]}
+        {revision}
+      </span>
+      {sync.message ? <span className="text-foreground">{sync.message}</span> : null}
+      {sync.status === "stale" ? (
+        <span className="flex gap-2">
+          <Button size="sm" variant="outline" onClick={() => lab.resolveStale("server")}>
+            Läs in den sparade
+          </Button>
+          <Button size="sm" variant="outline" onClick={() => lab.resolveStale("mine")}>
+            Spara min över
+          </Button>
+        </span>
+      ) : null}
+      {sync.proposal ? (
+        <span className="flex items-center gap-2">
+          <span className="text-foreground">Alinas förslag: {sync.proposal.label}</span>
+          <Button size="sm" variant="outline" disabled={state.running !== null} onClick={lab.applyAlinaProposal}>
+            Använd förslaget
+          </Button>
+          <Button size="sm" variant="ghost" onClick={lab.dismissAlinaProposal}>
+            Släng
+          </Button>
+        </span>
+      ) : null}
+    </div>
+  );
 }
 
 function isTyping(target: EventTarget | null): boolean {
@@ -64,8 +117,10 @@ export function LibraryLab({
   loadItem = fetchLibraryItem,
   loadStatus = fetchLibraryStatus,
   storageNamespace,
+  projectId = null,
+  projectStore,
 }: LibraryLabProps) {
-  const lab = useLibraryLab({ transport, storageNamespace });
+  const lab = useLibraryLab({ transport, storageNamespace, projectId, projectStore });
   const { state } = lab;
   const status = useLibraryStatus(loadStatus);
   const itemLoader = useMemo(() => createCachedItemLoader(loadItem), [loadItem]);
@@ -249,6 +304,7 @@ export function LibraryLab({
             onTab={setTab}
             proposalCount={proposalCount}
           />
+          <ProjectSketchBar lab={lab} />
           <div className="border-border bg-background grid min-h-0 flex-1 grid-cols-1 overflow-hidden rounded-xl border @3xl:grid-cols-[minmax(290px,330px)_minmax(0,1fr)] @6xl:grid-cols-[minmax(320px,360px)_minmax(0,1fr)_minmax(340px,380px)]">
             <ChatColumn
               className={cn(tab === "chat" ? "flex" : "hidden", "border-border/70 @3xl:flex @3xl:border-r")}
@@ -359,6 +415,8 @@ export function LibraryLab({
           sketch={sketch}
           alinaDirective={state.alinaDirective?.directive ?? null}
           initialOrigin={directiveOrigin}
+          apply={lab.apply}
+          locked={locked}
         />
         <TraceDrawer
           open={traceQuestionsOpen}

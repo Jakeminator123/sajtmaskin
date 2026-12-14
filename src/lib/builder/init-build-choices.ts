@@ -480,11 +480,34 @@ export function setCurrentInitBuildChoices(choices: InitBuildChoices, options?: 
   for (const listener of listeners) listener();
 }
 
+/** Tests: forget the page's project. */
+export function resetInitBuildChoicesProjectForTests(): void {
+  initBuildChoicesProjectId = null;
+}
+
 /** Called by useCreateChat after a successful create (choices consumed). */
 export function resetInitBuildChoices(): void {
   setCurrentInitBuildChoices(DEFAULT_INIT_BUILD_CHOICES, { source: "hydration" });
   customerChangedInitBuildChoices = false;
   draftRestoredInitBuildChoices = false;
+}
+
+/** The project whose page the choices were made on (L5b PR M). */
+let initBuildChoicesProjectId: string | null = null;
+
+/**
+ * The store is one per page, but its choices belong to one project: moving
+ * from project A to project B resets them, so A's choices (and A's «the
+ * customer changed them» flag) never reach B's first build or B's saved
+ * build basis. The page's first project id only takes ownership, so choices
+ * made before it arrives (a guest, a project still being created) stay. A
+ * moment without a project (`null`) keeps the owner.
+ */
+export function bindInitBuildChoicesToProject(projectId: string | null): void {
+  if (!projectId || projectId === initBuildChoicesProjectId) return;
+  const previous = initBuildChoicesProjectId;
+  initBuildChoicesProjectId = projectId;
+  if (previous !== null) resetInitBuildChoices();
 }
 
 /**

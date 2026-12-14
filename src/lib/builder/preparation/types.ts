@@ -5,6 +5,7 @@
  * no migration. The shapes here are the contract the start (PR C) and the
  * sketch (PR B) build against.
  */
+import type { LibraryCompatibility, LibraryItemRef } from "@/lib/alina-library/contract";
 import type { InitBuildChoices } from "@/lib/builder/init-build-choices";
 import type { ThemeColors } from "@/lib/builder/theme-palette";
 import type { BusinessFactsPersisted } from "@/lib/projects/business-facts-schema";
@@ -38,7 +39,7 @@ export type PreparationBasisV1 = {
   /** Alina's unconfirmed suggestions. Never reach the build in L2. */
   suggestions: { id: string; text: string; by: "alina" }[];
   factSuggestions: { registerAddress: PreparationRegisterAddressSuggestion | null };
-  /** PR A: always `null`. PR B: the library sketch. */
+  /** The lab's library sketch, or `null` (`./sketch-basis`). Reaches the build from L4 PR F (`planSketchBuild`). */
   sketch: SketchBasis;
 };
 
@@ -88,7 +89,11 @@ export type CapacityItemKey =
   | "effects"
   | "hardConnections"
   | "components"
-  | "orderText";
+  | "orderText"
+  /** `init-choices` with a sketch (L4 PR F): what the sketch build's plan reports besides pages, functions and connections. */
+  | "sketch"
+  /** The sketch's frozen sources (L4 PR E): parts that travel only as structure or description. Only with sources. */
+  | "sources";
 
 export type CapacityItem = {
   key: CapacityItemKey;
@@ -109,17 +114,72 @@ export type CapacityReport = {
   digest: string;
 };
 
+/**
+ * How the build may use a sketch part's library source (L4 PR E, contract §3):
+ * `reference` = the code is a model in the build prompt; `structure` = title,
+ * file names and exports, no code; `none` = built from the part's title and note.
+ */
+export type SourceUse = "reference" | "structure" | "none";
+
+/**
+ * One library item a sketch part is built from, as read at confirmation.
+ * Digests and facts only: the code itself is never stored in the row, so
+ * licensed source stays out of the database.
+ */
+export type FrozenSourceV1 = {
+  /** `@registry/name`. */
+  item: string;
+  /** The normalised ref the item was read with (`normalizeLibraryRef`). */
+  ref: LibraryItemRef;
+  /** `catalogue`: Sajtmaskin's own registries; `studio`: the library (Shadcn Registry Studio). */
+  provider: "catalogue" | "studio";
+  type: string | null;
+  /** sha256 of the sorted `[key, sha256(content)]` pairs of `fileDigests`: the item's identity (Studio has no versions). */
+  contentDigest: string;
+  /** sha256 per file: own files by path, registry dependency files as `<item>#<path>`. */
+  fileDigests: Record<string, string>;
+  npm: string[];
+  registryDependencies: string[];
+  license: string | null;
+  compatibility: LibraryCompatibility;
+  /** False when a registry dependency came back without files; the seed says so. */
+  complete: boolean;
+  warnings: string[];
+  use: SourceUse;
+  /** Swedish, for the customer and the receipt. */
+  reason: string;
+  /** Characters of the item's own files: what `reference` puts in the build prompt. */
+  chars: number;
+};
+
+export type FrozenSourcesV1 = {
+  v: 1;
+  /** One per distinct item, in the sketch's page order (the order the budget is spent in). */
+  items: FrozenSourceV1[];
+  /** `preparationDigest` of the items' `[item, contentDigest, use]`: part of the confirmation id. */
+  digest: string;
+  /** The source budget the `reference` items were fitted into. */
+  budgetChars: number;
+};
+
 /** Row 2: an immutable confirmation. */
 export type ConfirmedPreparationPayload = {
   v: 1;
   revision: number;
   /** The basis digest of the revision (same value as the draft's `digest`). */
   digest: string;
-  /** `preparationDigest({ basis, facts })`: binds the facts snapshot to the confirmation. */
+  /**
+   * `preparationDigest({ basis, facts })`: binds the facts snapshot to the
+   * confirmation. With frozen sources also their digest
+   * (`{ basis, facts, sources: sources.digest }`), so changed sources give a
+   * new confirmation; without them the formula is unchanged.
+   */
   confirmationDigest: string;
   basis: PreparationBasisV1;
   facts: PreparationFacts;
   capacity: CapacityReport;
+  /** The sketch's sources, read at confirmation (L4 PR E). Absent without a sketch with sources, and on older rows. */
+  sources?: FrozenSourcesV1;
   confirmedAt: string;
   confirmedBy: "customer";
 };
@@ -133,5 +193,7 @@ export type FrozenPreparation = {
   basis: PreparationBasisV1;
   facts: PreparationFacts;
   capacity: CapacityReport;
+  /** The frozen sources; `claimPreparationStart` always sets it, `null` without any. */
+  sources?: FrozenSourcesV1 | null;
   confirmedAt: string;
 };

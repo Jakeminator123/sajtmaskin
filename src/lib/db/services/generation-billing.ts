@@ -1,4 +1,4 @@
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 
 import { and, eq, gte, ne, or, sql, type SQL } from "drizzle-orm";
 import { nanoid } from "nanoid";
@@ -53,7 +53,7 @@ import {
   readQualityGateOrder,
   type QualityGateOpenRepair,
 } from "./quality-gate-order";
-import { reopenUnbilledOrderBuildBlock } from "./unbilled-order-block";
+import { recordUnbilledOrder, reopenUnbilledOrderBuildBlock } from "./unbilled-order-block";
 import { isTestUser } from "./users";
 import { assertDbConfigured } from "./shared";
 
@@ -218,6 +218,12 @@ export type GenerationBillingTarget = {
    */
   qualityGateVerdict?: QualityGateStopVerdict;
   /**
+   * F2 on #2254: with an `our_fault` verdict, an install that failed on our
+   * tooling. A stop this call writes then counts in the cap of ten
+   * ({@link QualityGateStopCause}).
+   */
+  qualityGateStopCause?: QualityGateStopCause;
+  /**
    * F07 step 2 (R2): the repair request whose result the verdict is on. When
    * the order itself can no longer be stopped, a paid repair is stopped as
    * its own order instead ({@link recordQualityGateRepairStop}).
@@ -331,6 +337,22 @@ export const VERIFICATION_FAILED_UNBILLED_STATUS = "verification_failed_unbilled
 
 /** Why the quality gate finally stopped a version (D04). */
 export type QualityGateStopVerdict = "rejected" | "our_fault";
+
+/**
+ * F2 on #2254 (the coordinator's decision 2026-12-14, the owner is asked
+ * afterwards): an `our_fault` stop the customer's code can bring about. An
+ * install that failed on our tooling (`toolingInstallFailureKind`: a timeout,
+ * the network, memory, a killed process, no output) is read from npm's own
+ * text, which a lifecycle script or an `.npmrc` in the customer's code can
+ * produce. Such a stop still costs 0 and blocks nothing on its own, but it
+ * counts in the cap of ten (`REPEATED_ORDER_BUILD_BLOCK_ORDERS`), like the
+ * other endings the customer can repeat. Every other `our_fault` counts in
+ * no cap.
+ */
+export type QualityGateStopCause = "install_tooling";
+
+/** `reason` of the cap-of-ten row an install on our tooling writes (F2 on #2254). */
+export const INSTALL_TOOLING_STOP_REASON = "install_tooling";
 
 /** `price_breakdown` key: the recorded verdict, written once. */
 const QUALITY_GATE_STOP_FIELD = "qualityGateStop";
@@ -1061,6 +1083,8 @@ export async function settleRepairInterruptedByOurFault(input: {
   repairRequest: QualityGateRepairRequest;
   /** Which path ended the repair, for the log line. */
   source: string;
+  /** F2 on #2254: the repair's gate refused only on our install tooling; the stop counts in the cap of ten. */
+  cause?: QualityGateStopCause;
 }): Promise<boolean> {
   const stopped = await recordOurFaultRepairInterruption({
     chatId: input.chatId,
@@ -1069,6 +1093,7 @@ export async function settleRepairInterruptedByOurFault(input: {
     ...(input.repairRequest.ordinaryPaid && { ordinaryPaid: true as const }),
   });
   if (!stopped) return false;
+  if (input.cause === "install_tooling") await countInstallToolingStop(input);
   try {
     await settleExistingGenerationBillingIfPresent({ chatId: input.chatId, versionId: input.versionId });
   } catch (error) {
@@ -1081,6 +1106,39 @@ export async function settleRepairInterruptedByOurFault(input: {
     });
   }
   return true;
+}
+
+/**
+ * F2 on #2254: one row toward the cap of ten for an `our_fault` stop on our
+ * install tooling, which this caller has just written (a stop is written once,
+ * so the row is too; its key is new each time). The account is the chat's, as
+ * for the settlement; a test account is never counted, and a campaign or
+ * quick-builder marker is never stopped. Never throws: a failed write is
+ * logged and the cap misses that stop (fail-open, like the stream's rows).
+ */
+async function countInstallToolingStop(input: {
+  chatId: string;
+  versionId: string;
+  userId?: string | null;
+  isTest?: boolean;
+}): Promise<void> {
+  try {
+    const owner = await resolveBillingOwner(input.chatId, input.userId);
+    if (!owner || (input.isTest ?? isTestUser(owner))) return;
+    await recordUnbilledOrder({
+      userId: owner.id,
+      projectId: null,
+      chatId: input.chatId,
+      runKey: `install-tooling:${input.versionId}:${randomUUID()}`,
+      reason: INSTALL_TOOLING_STOP_REASON,
+      kind: "repeated",
+    });
+  } catch (error) {
+    console.error("[generation-billing] Could not count the install stop in the cap of ten; the cap misses it:", {
+      versionId: input.versionId,
+      error: error instanceof Error ? error.message : String(error),
+    });
+  }
 }
 
 /** SM-198: stop the marker's open repair (read under its lock) instead of a named request. */
@@ -1979,7 +2037,7 @@ export async function settleGenerationBilling(
   assertDbConfigured();
   const verdict = input.qualityGateVerdict;
   if (!verdict) return settleGenerationBillingOnce(input);
-  await withQualityGateStopRetries(() =>
+  const stopped = await withQualityGateStopRetries(() =>
     recordOrderOrRepairStop({
       chatId: input.chatId,
       versionId: input.versionId,
@@ -1987,6 +2045,10 @@ export async function settleGenerationBilling(
       ...(input.repairRequest && { repairRequest: input.repairRequest }),
     }),
   );
+  // F2 on #2254: a stop on our install tooling, written now, counts in the cap of ten.
+  if (stopped && verdict === "our_fault" && input.qualityGateStopCause === "install_tooling") {
+    await countInstallToolingStop(input);
+  }
   return withQualityGateStopRetries(() => settleGenerationBillingOnce(input));
 }
 

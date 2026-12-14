@@ -251,17 +251,24 @@ export function partEditOps(input: {
   const { part } = input;
   const title = input.title.trim();
   const note = input.note.trim();
-  const overrides = tokenOverrides(input.site, input.tokens);
-  const drafted = {
-    primary: overrides.primary?.trim() ?? null,
-    accent: overrides.accent?.trim() ?? null,
-    radius: overrides.radius ?? null,
+  const comparable = (tokens: SketchPartTokens) => {
+    const overrides = tokenOverrides(input.site, tokens);
+    return {
+      primary: overrides.primary?.trim() ?? null,
+      accent: overrides.accent?.trim() ?? null,
+      radius: overrides.radius ?? null,
+    };
   };
+  // The drafts and the part as it was opened, reduced the same way: a part
+  // colour equal to the site's counts as following the site on both sides, so
+  // leaving it alone sends nothing (not a `null` over what Alina set meanwhile).
+  const drafted = comparable(input.tokens);
+  const opened = comparable(part.tokens);
   // Only the token fields the customer changed: `update_part` merges per field,
   // so one Alina set meanwhile on another field is kept.
   const tokens: SketchPartTokens = {};
   for (const key of ["primary", "accent", "radius"] as const) {
-    if (drafted[key] !== (part.tokens[key] ?? null)) Object.assign(tokens, { [key]: drafted[key] });
+    if (drafted[key] !== opened[key]) Object.assign(tokens, { [key]: drafted[key] });
   }
   const fields = {
     ...(title && title !== part.title ? { title } : {}),

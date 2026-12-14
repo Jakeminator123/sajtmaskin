@@ -3,12 +3,9 @@
 import {
   AlertCircle,
   ArrowLeft,
-  ArrowRight,
-  ChevronDown,
   Loader2,
   MessageCircleQuestion,
   RotateCcw,
-  SlidersHorizontal,
   Wand2,
 } from "lucide-react";
 import {
@@ -22,33 +19,18 @@ import {
   type PreviewLifecycleState,
 } from "@/lib/builder/preview-lifecycle";
 import type { DesignTheme } from "@/lib/builder/theme-presets";
-import { useEffect, useState } from "react";
+import { useEffect } from "react";
 import { useSearchParams } from "next/navigation";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
 import { PreviewBackdropStage } from "./PreviewBackdropStage";
-import { PreviewPanelInitControls } from "./composer/PreviewPanelInitControls";
+import { WelcomeStart, type WelcomePreparationEntry } from "@/components/builder/preparation/WelcomeStart";
 import { useRepairBlocked } from "@/lib/builder/repair-blocked";
 import {
   clearFirstBuildFromWelcome,
   noteFirstBuildFromWelcome,
-  useWelcomeComposer,
 } from "@/lib/builder/welcome-composer-bridge";
 import { cn } from "@/lib/utils";
-
-/**
- * "i chatten till vänster" stämmer bara på desktop. Under `lg` ligger chatten
- * i en egen flik, så texten säger det i stället (CSS väljer, inget JS-mått).
- */
-function ChatLocation() {
-  return (
-    <>
-      <span className="hidden lg:inline">till vänster</span>
-      <span className="lg:hidden">(fliken Chatt)</span>
-    </>
-  );
-}
 
 interface PreviewPanelEmptyStateProps {
   chatId: string | null;
@@ -116,6 +98,11 @@ interface PreviewPanelEmptyStateProps {
    * 2026-12-10, about 3 s on every return visit).
    */
   openingChat?: boolean;
+  /**
+   * L5b PR M: the builder's own entry offers «Bygg direkt» and «Förbered».
+   * Absent (guided, kostnadsfri, audit), the welcome is today's.
+   */
+  preparation?: WelcomePreparationEntry | null;
 }
 
 export function PreviewPanelEmptyState({
@@ -145,14 +132,10 @@ export function PreviewPanelEmptyState({
   onRetryTemplateInit = null,
   hasPrefilledPrompt = false,
   openingChat = false,
+  preparation = null,
 }: PreviewPanelEmptyStateProps) {
-  const [buildChoicesOpen, setBuildChoicesOpen] = useState(false);
-
   // Täcker både pågående generering och deterministisk /finalize-design.
   const repairBlocked = useRepairBlocked(isGenerating);
-  // Chattens utkast + start (publiceras av komposern före första bygget). Tom
-  // ögonblicksbild → neutralt förslag och ingen startknapp, aldrig en död knapp.
-  const welcomeComposer = useWelcomeComposer();
   // A template entry (`?templateId=...`) is never a blank onboarding start:
   // the template already decides site type/pages/style, and the chat is being
   // initialized in the background. Until `chatId` hydrates, show the loading
@@ -351,63 +334,15 @@ export function PreviewPanelEmptyState({
   }, [showWelcome]);
 
   if (showWelcome) {
-    const welcomeDescription = welcomeComposer.draft;
-    const welcomeStart =
-      welcomeComposer.start && welcomeDescription.trim() ? welcomeComposer.start : null;
+    // Före första bygget: dagens välkomst, och med förberedelse även «Förbered» (L5b PR M).
     return (
-      <PreviewBackdropStage motion statusKey="welcome" variant="welcome">
-        <div className="w-full text-left">
-          <h2 className="text-foreground mb-2 text-lg font-semibold tracking-tight">
-            {hasPrefilledPrompt ? "Din beskrivning är klar" : "Vad vill du bygga?"}
-          </h2>
-          <p className="text-muted-foreground mb-4 text-sm leading-relaxed">
-            {hasPrefilledPrompt ? (
-              <>
-                Den ligger i chatten <ChatLocation />.{" "}
-                {welcomeStart
-                  ? "Skapa första utkastet eller anpassa byggförvalen först."
-                  : "Anpassa byggförvalen om du vill och tryck sedan på pilen i chatten för att skapa första utkastet."}
-              </>
-            ) : (
-              <>
-                Beskriv din sajt i chatten <ChatLocation /> för att starta. Du kan också välja
-                färgtema och andra byggförval.
-              </>
-            )}
-          </p>
-
-          <Collapsible open={buildChoicesOpen} onOpenChange={setBuildChoicesOpen}>
-            <CollapsibleTrigger asChild>
-              <Button type="button" variant="outline" className="w-full justify-start gap-2">
-                <SlidersHorizontal className="size-4" aria-hidden="true" />
-                Byggförval
-                <ChevronDown
-                  className={cn(
-                    "ml-auto size-4 transition-transform",
-                    buildChoicesOpen && "rotate-180",
-                  )}
-                  aria-hidden="true"
-                />
-              </Button>
-            </CollapsibleTrigger>
-            <CollapsibleContent className="pt-3">
-              <PreviewPanelInitControls
-                designTheme={designTheme}
-                onDesignThemeChange={onDesignThemeChange}
-                themeLocked={themeLocked}
-                description={welcomeDescription}
-              />
-            </CollapsibleContent>
-          </Collapsible>
-
-          {welcomeStart ? (
-            <Button type="button" className="mt-3 w-full" onClick={welcomeStart}>
-              Skapa första utkastet
-              <ArrowRight className="size-4" aria-hidden="true" />
-            </Button>
-          ) : null}
-        </div>
-      </PreviewBackdropStage>
+      <WelcomeStart
+        preparation={preparation}
+        hasPrefilledPrompt={hasPrefilledPrompt}
+        designTheme={designTheme}
+        onDesignThemeChange={onDesignThemeChange}
+        themeLocked={themeLocked}
+      />
     );
   }
 

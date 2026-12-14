@@ -120,6 +120,8 @@ describe("POST site-effects", () => {
       '    { part: "p1", effect: "scroll-reveal", enabled: false, level: null },',
     ]);
     expect(call.guardSyntax).toBeUndefined();
+    // F5 on #2254: the toggle is our change, never the customer's own save (G6).
+    expect(call.customerFiles).toBeUndefined();
     expect(runLlmFixer).not.toHaveBeenCalled();
   });
 

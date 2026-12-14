@@ -118,6 +118,13 @@ export interface GenerationInputPackage extends OrchestrationBase {
    * and never in a dump.
    */
   campaignDraftPhotos?: CodeFile[];
+  /**
+   * L4 PR F: a start from a confirmed revision with a sketch. Finalize pins
+   * `pinnedFiles` (`lib/site-effects.ts`) in the first build's version; the
+   * receipt (PR G) checks `expect`. Post-processing input, not prompt/hash
+   * input, and never in a dump.
+   */
+  sketchBuild?: import("@/lib/builder/preparation/to-create-request").SketchBuildInput;
   /** Imported repos remain scaffold-less; these hashes bind the prompt to its structural map. */
   importedRepoMode: boolean;
   importedRepoContractHashes: { baseline: string | null; current: string } | null;
@@ -147,6 +154,7 @@ export type GenerationFinalizeInput = Pick<
   | "businessFacts"
   | "campaignFirstBuild"
   | "campaignDraftPhotos"
+  | "sketchBuild"
 >;
 
 /**
