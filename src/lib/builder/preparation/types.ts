@@ -88,7 +88,9 @@ export type CapacityItemKey =
   | "effects"
   | "hardConnections"
   | "components"
-  | "orderText";
+  | "orderText"
+  /** `init-choices` with a sketch: the start does not carry the sketch (L4 does). Deferred, never counted. */
+  | "sketch";
 
 export type CapacityItem = {
   key: CapacityItemKey;

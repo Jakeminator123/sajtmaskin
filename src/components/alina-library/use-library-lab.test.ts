@@ -452,17 +452,32 @@ type SaveInput = Parameters<ProjectSketchStore["save"]>[1];
  */
 function fakeProjectStore(initial: ProjectBasis | null) {
   const saves: SaveInput[] = [];
-  const box = { server: initial, readOk: true };
+  const box = {
+    server: initial,
+    readOk: true,
+    lastSaveId: null as string | null,
+    /** Answers the next save this way instead (the save itself may still go through). */
+    next: null as ((input: SaveInput) => Promise<ProjectBasisSave> | ProjectBasisSave) | null,
+  };
   const store: ProjectSketchStore = {
     read: vi.fn(async () => (box.readOk ? { ok: true as const, draft: box.server } : { ok: false as const, message: "Kunde inte läsas." })),
     save: vi.fn(async (_projectId: string, input: SaveInput): Promise<ProjectBasisSave> => {
       saves.push(input);
-      if ((box.server?.revision ?? null) !== input.baseRevision) return { ok: false, reason: "stale", current: box.server };
-      box.server = { revision: (box.server?.revision ?? 0) + 1, basis: input.basis };
-      return { ok: true, revision: box.server.revision };
+      const answer = box.next;
+      box.next = null;
+      if (answer) return answer(input);
+      return commit(input);
     }),
   };
-  return { store, saves, box };
+  // As the service: the same save id resent is the same save; any other from an old revision is stale.
+  function commit(input: SaveInput): ProjectBasisSave {
+    if (box.server && input.saveId === box.lastSaveId) return { ok: true, revision: box.server.revision };
+    if ((box.server?.revision ?? null) !== input.baseRevision) return { ok: false, reason: "stale", current: box.server };
+    box.server = { revision: (box.server?.revision ?? 0) + 1, basis: input.basis };
+    box.lastSaveId = input.saveId;
+    return { ok: true, revision: box.server.revision };
+  }
+  return { store, saves, box, commit };
 }
 
 function savedSketch(name: string): LibrarySketch {
@@ -476,7 +491,7 @@ async function settleAll(): Promise<void> {
   for (let i = 0; i < 6; i += 1) await settle();
 }
 
-async function setupProject(initial: ProjectBasis | null) {
+async function setupProject(initial: ProjectBasis | null, saveDebounceMs = 0) {
   const fake = fakeTransport();
   const project = fakeProjectStore(initial);
   const hook = renderHook(() =>
@@ -485,11 +500,11 @@ async function setupProject(initial: ProjectBasis | null) {
       storageNamespace: "test:use-library-lab",
       projectId: "proj-1",
       projectStore: project.store,
-      saveDebounceMs: 0,
+      saveDebounceMs,
     }),
   );
   await settleAll();
-  return { ...fake, ...project, result: hook.result };
+  return { ...fake, ...project, result: hook.result, unmount: hook.unmount };
 }
 
 describe("useLibraryLab: the sketch kept on a project", () => {
@@ -662,5 +677,108 @@ describe("useLibraryLab: the sketch kept on a project", () => {
     expect(result.current.state.sketch.present).toEqual(customers);
     expect(result.current.projectSketch.proposal).toMatchObject({ sketch: later.sketch, label: "Lade till sidan Om oss" });
     expect(saves).toHaveLength(1);
+  });
+
+  // Review F3.
+  it("resends the same waiting save with the same id, so a lost answer to a save that went through is not refused", async () => {
+    const { result, saves, box, commit } = await setupProject({ revision: 1, basis: { ...emptyLabBasis(), sketch: savedSketch("Ett") } });
+    // The save goes through on the server, but its answer is lost on the way back.
+    box.next = (input) => {
+      commit(input);
+      return { ok: false, reason: "error", message: "Nätet föll bort." };
+    };
+    act(() => {
+      result.current.apply(rename("Kundens namn"), "name");
+    });
+    await settleAll();
+    expect(result.current.projectSketch).toMatchObject({ status: "error", message: "Nätet föll bort." });
+    expect(box.server?.revision).toBe(2);
+
+    // Asking sends the waiting change first: the same content from the same revision, with the same id.
+    act(() => {
+      result.current.ask("Lägg till en prissida");
+    });
+    await settleAll();
+    expect(saves).toHaveLength(2);
+    expect(saves[1].saveId).toBe(saves[0].saveId);
+    expect(saves[1].baseRevision).toBe(1);
+    expect(result.current.projectSketch).toMatchObject({ status: "ready", revision: 2 });
+    expect(box.server?.revision).toBe(2);
+
+    // New content gets a new id.
+    act(() => result.current.stop());
+    act(() => {
+      result.current.apply(rename("Ett nytt namn"), "name");
+    });
+    await settleAll();
+    expect(saves[2].saveId).not.toBe(saves[0].saveId);
+    expect(saves[2].baseRevision).toBe(2);
+  });
+
+  // Review F4.
+  it("still sends a change made during a save when the lab is closed, from the revision that save made", async () => {
+    const { result, saves, box, commit, unmount } = await setupProject({ revision: 1, basis: { ...emptyLabBasis(), sketch: savedSketch("Ett") } });
+    let release: () => void = () => {};
+    box.next = (input) => new Promise((resolve) => {
+      release = () => resolve(commit(input));
+    });
+    act(() => {
+      result.current.apply(rename("Första"), "name");
+    });
+    await settleAll();
+    expect(saves).toHaveLength(1);
+    act(() => {
+      result.current.apply(rename("Andra"), "name");
+    });
+    unmount();
+    await act(async () => release());
+    await settleAll();
+    expect(saves.map((save) => [save.baseRevision, save.basis.sketch?.name])).toEqual([[1, "Första"], [2, "Andra"]]);
+    expect(box.server?.basis.sketch?.name).toBe("Andra");
+  });
+
+  it("makes Alina's change a proposal while a save is stale, and keeps an unsaved one as a proposal when the saved sketch is loaded", async () => {
+    const { result, calls, box } = await setupProject({ revision: 1, basis: { ...emptyLabBasis(), sketch: savedSketch("Ett") } }, 60_000);
+    // Alina's change lands on the board; the long pause means it is not saved yet.
+    act(() => {
+      result.current.ask("Lägg till en prissida");
+    });
+    await settleAll();
+    const withAlina = alinaSketch(result.current.current());
+    await drive(() => calls[0].push({ type: "sketch", sketch: withAlina, label: "Lade till sidan Priser", baseRevision: 1 }));
+    await drive(() => {
+      calls[0].push({ type: "done", usage });
+      calls[0].end();
+    });
+    expect(result.current.state.sketch.present).toEqual(withAlina);
+    act(() => {
+      result.current.apply(rename("Kundens namn"), "name");
+    });
+    // Saved from another tab meanwhile; the next question sends the waiting change first and finds it stale.
+    box.server = { revision: 2, basis: { ...emptyLabBasis(), sketch: savedSketch("Från andra fliken") } };
+    act(() => {
+      result.current.ask("Och en kontaktsida");
+    });
+    await settleAll();
+    expect(result.current.projectSketch.status).toBe("stale");
+
+    const more = applySketchOp(result.current.current(), { op: "add_route", path: "/kontakt", title: "Kontakt" }, "alina");
+    if (!more.ok) throw new Error(more.reason);
+    const board = result.current.current();
+    await drive(() => calls[1].push({ type: "sketch", sketch: more.sketch, label: "Lade till sidan Kontakt", baseRevision: 1 }));
+    expect(result.current.state.sketch.present).toBe(board);
+    expect(result.current.projectSketch.proposal).toMatchObject({ label: "Lade till sidan Kontakt" });
+    await drive(() => {
+      calls[1].push({ type: "done", usage });
+      calls[1].end();
+    });
+
+    act(() => result.current.dismissAlinaProposal());
+    act(() => result.current.resolveStale("server"));
+    await settleAll();
+    expect(result.current.state.sketch.present.name).toBe("Från andra fliken");
+    // The first answer's change was on the board but never saved: it is a proposal now, not gone.
+    expect(result.current.projectSketch.proposal).toMatchObject({ label: "Lade till sidan Priser" });
+    expect(result.current.projectSketch.proposal?.sketch.routes.map((route) => route.path)).toContain("/priser");
   });
 });

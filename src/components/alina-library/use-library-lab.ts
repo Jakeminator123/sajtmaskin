@@ -129,6 +129,14 @@ interface ProjectSync {
   turn: { questionId: string; base: number | null; chain: number | null; noticed: boolean } | null;
   stale: ProjectBasis | null;
   proposal: AlinaSketchProposal | null;
+  /**
+   * The save that has not had an ok or stale answer yet: the same content
+   * from the same revision is resent with the same id, so a lost answer to a
+   * save that went through is replayed by the server, not refused as stale.
+   */
+  pending: { sketch: LibrarySketch; baseRevision: number | null; by: "customer" | "alina"; saveId: string } | null;
+  /** An Alina change is on the board but not saved yet. */
+  unsavedAlina: boolean;
 }
 
 const PROJECT_LOAD_ERROR = "Projektets skiss kunde inte läsas. Inget sparas förrän den gått att läsa.";
@@ -139,6 +147,8 @@ function freshAlinaChange(sync: ProjectSync, questionId: string, baseRevision: n
   const turn = sync.turn;
   return Boolean(
     turn &&
+      // While a save is stale nothing on the board can be saved: Alina's change waits as a proposal.
+      sync.status !== "stale" &&
       turn.questionId === questionId &&
       turn.base === baseRevision &&
       (sync.server?.revision ?? null) === turn.chain,
@@ -183,6 +193,7 @@ export function useLibraryLab(options: UseLibraryLabOptions): LibraryLabControll
     // A load is what the server (or storage) already holds; every other change waits for its save.
     if (sync && action.type !== "sketch/load" && stateRef.current.sketch.present !== before) {
       sync.author = action.type === "event" || (action.type === "sketch/commit" && action.by === "alina") ? "alina" : "customer";
+      if (sync.author === "alina") sync.unsavedAlina = true;
     }
   }, []);
 
@@ -214,47 +225,53 @@ export function useLibraryLab(options: UseLibraryLabOptions): LibraryLabControll
    * Saves the waiting change now, one request at a time, from the revision the
    * lab last saw. A stale answer never overwrites: the customer's own change
    * waits for `resolveStale`; Alina's becomes a proposal and the saved sketch
-   * comes back.
+   * comes back. `leaving`: the lab is closing, and the waiting change is still
+   * sent (after the save in flight) even though nothing is shown any more.
    */
   const flush = useCallback(
-    async (sync: ProjectSync): Promise<void> => {
+    async (sync: ProjectSync, options: { leaving?: boolean } = {}): Promise<void> => {
       if (sync.timer !== null) {
         window.clearTimeout(sync.timer);
         sync.timer = null;
       }
       while (sync.inflight) await sync.inflight;
-      if (syncRef.current !== sync || sync.saved === null || sync.status === "stale") return;
+      if ((!options.leaving && syncRef.current !== sync) || sync.saved === null || sync.status === "stale") return;
       const sketch = stateRef.current.sketch.present;
       if (sketch === sync.saved) return;
       const by = sync.author;
       const baseRevision = sync.server?.revision ?? null;
       const basis = basisWithSketch(sync.server?.basis ?? null, sketch);
+      const same = sync.pending;
+      const saveId = same && same.sketch === sketch && same.baseRevision === baseRevision && same.by === by
+        ? same.saveId
+        : globalThis.crypto.randomUUID();
+      sync.pending = { sketch, baseRevision, by, saveId };
       sync.status = "saving";
       publish(sync, {});
       const run = (async () => {
-        const result = await store.save(sync.projectId, {
-          baseRevision,
-          saveId: globalThis.crypto.randomUUID(),
-          by,
-          basis,
-        });
-        if (syncRef.current !== sync) return;
+        const result = await store.save(sync.projectId, { baseRevision, saveId, by, basis });
+        // The bookkeeping is kept also after leaving, so a last waiting change is sent from the right revision.
         if (result.ok) {
+          sync.pending = null;
           sync.server = { revision: result.revision, basis };
           sync.saved = sketch;
+          if (stateRef.current.sketch.present === sketch) sync.unsavedAlina = false;
           if (sync.turn && sync.turn.chain === baseRevision) sync.turn.chain = result.revision;
           sync.status = "ready";
           publish(sync, { message: null });
           return;
         }
         if (result.reason === "error") {
+          // The same content is resent with the same id.
           sync.status = "error";
           publish(sync, { message: result.message });
           return;
         }
+        sync.pending = null;
         if (by === "alina") {
           sync.proposal = { sketch, label: sync.lastAlinaLabel || "Alinas ändring", baseRevision };
-          adoptServer(sync, result.current);
+          sync.unsavedAlina = false;
+          if (syncRef.current === sync) adoptServer(sync, result.current);
           sync.status = "ready";
           publish(sync, { message: LATE_ALINA_TEXT });
           return;
@@ -327,6 +344,8 @@ export function useLibraryLab(options: UseLibraryLabOptions): LibraryLabControll
       turn: null,
       stale: null,
       proposal: null,
+      pending: null,
+      unsavedAlina: false,
     };
     syncRef.current = sync;
     setProjectSketch({ mode: "project", status: "loading", revision: null, message: null, proposal: null });
@@ -342,8 +361,9 @@ export function useLibraryLab(options: UseLibraryLabOptions): LibraryLabControll
       publish(sync, { message: null });
     });
     return () => {
-      // Leaving: a waiting change is still sent.
-      if (sync.timer !== null && sync.saved !== null) void flush(sync);
+      // Leaving: a waiting change is still sent, also one made while a save was in flight.
+      if (sync.saved !== null && stateRef.current.sketch.present !== sync.saved) void flush(sync, { leaving: true });
+      else if (sync.timer !== null) window.clearTimeout(sync.timer);
       if (syncRef.current === sync) syncRef.current = null;
     };
   }, [projectId, store, publish, adoptServer, flush]);
@@ -530,6 +550,15 @@ export function useLibraryLab(options: UseLibraryLabOptions): LibraryLabControll
       if (!sync || sync.status !== "stale") return;
       const server = sync.stale;
       sync.stale = null;
+      if (keep === "server" && sync.unsavedAlina) {
+        // Alina's change on the board was never saved: it is kept as a proposal, not dropped with the rest.
+        sync.proposal = {
+          sketch: stateRef.current.sketch.present,
+          label: sync.lastAlinaLabel || "Alinas ändring",
+          baseRevision: sync.server?.revision ?? null,
+        };
+        sync.unsavedAlina = false;
+      }
       if (keep === "server") adoptServer(sync, server);
       else sync.server = server;
       sync.status = "ready";
