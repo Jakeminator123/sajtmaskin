@@ -81,6 +81,11 @@ const tx = {
       state.order.push("insert:engine_versions");
       return { rows: [{ id: query.params[0] }] };
     }
+    // #2249: kundens filsparning följer med från källan (`carryCustomerFilesEdit`).
+    if (query.sql.includes("'customer_files_edit'")) {
+      state.order.push("carry:customer_files_edit");
+      return { rows: [] };
+    }
     if (query.sql.includes("INSERT INTO engine_version_error_logs")) {
       state.evidenceCopy = query;
       state.order.push("copy:gate_evidence");
@@ -136,11 +141,14 @@ describe("addAssistantMessageAndCreateDraftVersion — restore (F-01)", () => {
       parentVersionId: null,
       editKind: "restore",
     });
-    expect(state.order.slice(0, 5)).toEqual([
+    expect(state.order.slice(0, 6)).toEqual([
       "insert:engine_messages",
       "update:engine_chats",
       "source_lock:share",
       "insert:engine_versions",
+      // En återställd version bär källans kundsparning, så gratis systemautofix
+      // förblir nekad för den (#2244, #2249).
+      "carry:customer_files_edit",
       "copy:gate_evidence",
     ]);
     const copy = state.evidenceCopy!;
