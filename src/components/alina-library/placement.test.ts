@@ -319,9 +319,44 @@ describe("placement", () => {
     expect(renamed).toEqual([{ op: "update_part", id: part.id, title: "Välkommen", note: "Lugn ton" }]);
     const recoloured = partEditOps({ ...unchanged, tokens: { ...unchanged.tokens, accent: "#0f766e" }, effects: part.effects });
     expect(recoloured).toEqual([
-      { op: "update_part", id: part.id, tokens: { primary: null, accent: "#0f766e", radius: null } },
+      { op: "update_part", id: part.id, tokens: { accent: "#0f766e" } },
     ]);
     expect(applySketchOps(sketch, recoloured, "customer").failed).toBeNull();
+  });
+
+  it("sends only the colour the customer changed, so a part colour Alina set meanwhile is kept", () => {
+    const base = applySketchOp(
+      createEmptySketch("Salong"),
+      { op: "add_part", kind: "section", title: "Hero", route: "/", tokens: { accent: "#be123c" } },
+      "customer",
+    );
+    if (!base.ok) throw new Error(base.reason);
+    const opened = { part: base.sketch.parts[0], site: base.sketch.tokens };
+    const later = applySketchOp(base.sketch, { op: "update_part", id: opened.part.id, tokens: { primary: "#1d4ed8" } }, "alina");
+    if (!later.ok) throw new Error(later.reason);
+
+    const ops = partEditOps({
+      ...opened,
+      title: opened.part.title,
+      note: opened.part.note ?? "",
+      tokens: { primary: opened.site.primary, accent: "#0f766e", radius: opened.site.radius },
+      effects: opened.part.effects,
+    });
+    expect(ops).toEqual([{ op: "update_part", id: opened.part.id, tokens: { accent: "#0f766e" } }]);
+    const saved = applySketchOps(later.sketch, ops, "customer");
+    expect(saved.failed).toBeNull();
+    expect(saved.sketch.parts[0].tokens).toEqual({ primary: "#1d4ed8", accent: "#0f766e" });
+
+    // Clearing a colour still sends that field alone, as null.
+    const cleared = partEditOps({
+      ...opened,
+      title: opened.part.title,
+      note: opened.part.note ?? "",
+      tokens: { primary: opened.site.primary, accent: opened.site.accent, radius: opened.site.radius },
+      effects: opened.part.effects,
+    });
+    expect(cleared).toEqual([{ op: "update_part", id: opened.part.id, tokens: { accent: null } }]);
+    expect(applySketchOps(later.sketch, cleared, "customer").sketch.parts[0].tokens).toEqual({ primary: "#1d4ed8" });
   });
 
   it("compares the drafts with the part as it was when they were taken, so Alina's later changes are not written back", () => {

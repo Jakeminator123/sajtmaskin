@@ -252,16 +252,21 @@ export function partEditOps(input: {
   const title = input.title.trim();
   const note = input.note.trim();
   const overrides = tokenOverrides(input.site, input.tokens);
-  const tokens = {
+  const drafted = {
     primary: overrides.primary?.trim() ?? null,
     accent: overrides.accent?.trim() ?? null,
     radius: overrides.radius ?? null,
   };
-  const tokensChanged = (["primary", "accent", "radius"] as const).some((key) => tokens[key] !== (part.tokens[key] ?? null));
+  // Only the token fields the customer changed: `update_part` merges per field,
+  // so one Alina set meanwhile on another field is kept.
+  const tokens: SketchPartTokens = {};
+  for (const key of ["primary", "accent", "radius"] as const) {
+    if (drafted[key] !== (part.tokens[key] ?? null)) Object.assign(tokens, { [key]: drafted[key] });
+  }
   const fields = {
     ...(title && title !== part.title ? { title } : {}),
     ...(note !== (part.note ?? "") ? { note: note || null } : {}),
-    ...(tokensChanged ? { tokens } : {}),
+    ...(Object.keys(tokens).length ? { tokens } : {}),
   };
   return [
     ...(Object.keys(fields).length ? [{ op: "update_part" as const, id: part.id, ...fields }] : []),

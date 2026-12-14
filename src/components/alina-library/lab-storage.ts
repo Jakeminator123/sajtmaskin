@@ -55,6 +55,27 @@ function write(storage: Storage | null, key: string, value: string | null): void
   }
 }
 
+/**
+ * A sketch saved by an earlier version of the lab, brought up to the current
+ * rules. Before 2026-12-13 a hard function (a connection that needs the
+ * customer's own account) could carry effects; it no longer can, and such a
+ * sketch would otherwise be refused. The effects are dropped from those parts
+ * only, since they never reached a build. Anything else is returned as is.
+ */
+export function migrateStoredSketch(input: unknown): unknown {
+  if (!input || typeof input !== "object" || !Array.isArray((input as { parts?: unknown }).parts)) return input;
+  const sketch = input as { parts: unknown[] };
+  let changed = false;
+  const parts = sketch.parts.map((part) => {
+    if (!part || typeof part !== "object") return part;
+    const p = part as { hard?: unknown; effects?: unknown };
+    if (p.hard !== true || !Array.isArray(p.effects) || p.effects.length === 0) return part;
+    changed = true;
+    return { ...p, effects: [] };
+  });
+  return changed ? { ...sketch, parts } : input;
+}
+
 /** The stored sketch, or null. An invalid one is dropped so it cannot break the next visit. */
 export function readStoredSketch(storage: Storage | null, key: string): LibrarySketch | null {
   const raw = read(storage, key);
@@ -66,8 +87,10 @@ export function readStoredSketch(storage: Storage | null, key: string): LibraryS
     write(storage, key, null);
     return null;
   }
-  const sketch = parseSketch(parsed);
+  const migrated = migrateStoredSketch(parsed);
+  const sketch = parseSketch(migrated);
   if (!sketch) write(storage, key, null);
+  else if (migrated !== parsed) writeStoredSketch(storage, key, sketch);
   return sketch;
 }
 
