@@ -673,6 +673,7 @@ export function BuilderShellContent(vm: BuilderViewModel) {
               versionId={vm.activeVersionId}
               canonicalVersionStatus={previewStatus.canonical}
               previewVisible={previewStatus.previewVisible}
+              activeVersionIsLatest={activeVersionIsLatest}
               messages={vm.messages}
               showStructuredParts={vm.showStructuredChat}
               onQuickReply={async (text, options) => {
