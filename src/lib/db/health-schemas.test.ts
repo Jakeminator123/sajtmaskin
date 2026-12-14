@@ -261,7 +261,7 @@ describe("redis-health-check-report.schema.json", () => {
       },
       summary: {
         total_keys: 6,
-        total_prefix_buckets: 9,
+        total_prefix_buckets: 10,
         total_keys_in_buckets: 6,
         probe_round_trip_ms: 346,
       },
@@ -299,7 +299,8 @@ describe("redis-health-check-report.schema.json", () => {
     expect(trackedBuckets).toEqual([
       { scope: "env", label: "cache", pattern: "dev:cache:*" },
       { scope: "env", label: "audit", pattern: "dev:audit:*" },
-      { scope: "env", label: "audit_list", pattern: "dev:audit_list:*" },
+      { scope: "env", label: "vcache", pattern: "dev:vcache:*" },
+      { scope: "env", label: "vcache-version", pattern: "dev:vcache-version:*" },
       {
         scope: "env",
         label: "preview-session:session",

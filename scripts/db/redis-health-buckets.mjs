@@ -4,7 +4,9 @@
 const ENV_BUCKETS = [
   { label: "cache", suffix: "cache:*" },
   { label: "audit", suffix: "audit:*" },
-  { label: "audit_list", suffix: "audit_list:*" },
+  // Versionerad cache: projektlistor, projektdata och analyslistan (F-14).
+  { label: "vcache", suffix: "vcache:*" },
+  { label: "vcache-version", suffix: "vcache-version:*" },
   { label: "preview-session:session", suffix: "preview-session:session:*" },
   { label: "sandbox-preview:session (legacy)", suffix: "sandbox-preview:session:*" },
   { label: "prompt_handoff", suffix: "prompt_handoff:*" },
