@@ -1,0 +1,244 @@
+"use client";
+
+/**
+ * Förberedelsen före första bygget (L5b PR M, kontrakt §3). Två delar i
+ * flikar, sparstatus, «Tillbaka till Bygg direkt» och «Bekräfta och bygg».
+ *
+ * Valen bor i Byggval-storen och speglas av `usePreparation`; komposerns text
+ * blir underlagets `prompt` och skalets palett dess `theme`. Inget här anropar
+ * en modell (kontrakt §8): öppna, välja och färga läser bara underlaget och de
+ * statiska katalogerna.
+ */
+import { useCallback, useEffect, useRef, useState, type KeyboardEvent } from "react";
+import { ArrowLeft, Check, Loader2 } from "lucide-react";
+import { Button } from "@/components/ui/button";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { fillChatInput } from "@/lib/builder/fill-chat-input";
+import {
+  clearPreparationStartRefusal,
+  clearPreparationStarting,
+  closePreparationSession,
+  getPreparationSession,
+  markPreparationStarting,
+  usePreparationSession,
+} from "@/lib/builder/preparation/preparation-session";
+import { usePreparation, type PreparationController } from "@/lib/builder/preparation/use-preparation";
+import { normalizeDesignTheme, type DesignTheme } from "@/lib/builder/theme-presets";
+import { useWelcomeComposer } from "@/lib/builder/welcome-composer-bridge";
+import { PrepCompanyPart } from "./PrepCompanyPart";
+import { PrepConfirmBar } from "./PrepConfirmBar";
+import { PrepFunctionsPart } from "./PrepFunctionsPart";
+
+/** A start that never left the page (no unmount) frees the panel again after this long. */
+const STARTING_FALLBACK_MS = 15_000;
+
+/** The palette as the basis keeps it: a preset, or none («Auto» and own colours). */
+function presetOf(theme: DesignTheme | undefined): string | null {
+  return !theme || theme === "off" || theme === "custom" ? null : theme;
+}
+
+function SaveStatus({ controller }: { controller: PreparationController }) {
+  const { status, dirty, revision } = controller;
+  const text =
+    status === "loading" ? "Läser in…"
+      : status === "saving" ? "Sparar…"
+        : status === "stale" ? "Ändrat i en annan flik"
+          : status === "error" ? "Inte sparat"
+            : dirty ? "Ändrat"
+              : revision !== null ? "Sparat"
+                : "";
+  return (
+    <p role="status" aria-live="polite" className="text-muted-foreground inline-flex min-h-4 items-center gap-1 text-xs">
+      {status === "saving" || status === "loading" ? <Loader2 className="size-3 animate-spin" aria-hidden="true" /> : null}
+      {text === "Sparat" ? <Check className="size-3" aria-hidden="true" /> : null}
+      {text}
+    </p>
+  );
+}
+
+export interface PreparationPanelProps {
+  /** `null` while the builder is still creating the project after the sign-in. */
+  projectId: string | null;
+  designTheme?: DesignTheme;
+  onDesignThemeChange?: (theme: DesignTheme) => void;
+  themeLocked?: boolean;
+}
+
+export function PreparationPanel({ projectId, designTheme, onDesignThemeChange, themeLocked = false }: PreparationPanelProps) {
+  const session = usePreparationSession();
+  const welcome = useWelcomeComposer();
+  const controller = usePreparation({
+    projectId,
+    // Nothing is read or saved once the start is handed over.
+    enabled: Boolean(projectId) && !session.starting,
+    resumeSaveId: session.resumeSaveId,
+  });
+  const [tab, setTab] = useState("functions");
+  const rootRef = useRef<HTMLDivElement>(null);
+  const loaded = controller.revision !== null || controller.status === "idle";
+
+  // A panel that mounts while «starting» came back without a chat: the start
+  // ended (payment, sign-in, network) without the server's refusal.
+  useEffect(() => {
+    if (getPreparationSession().starting) clearPreparationStarting();
+  }, []);
+  useEffect(() => {
+    if (!session.starting) return;
+    const timer = setTimeout(clearPreparationStarting, STARTING_FALLBACK_MS);
+    return () => clearTimeout(timer);
+  }, [session.starting]);
+
+  useEffect(() => {
+    rootRef.current?.focus();
+  }, []);
+
+  // The composer's text is the basis's prompt. Not on open (opening saves
+  // nothing), only when the customer writes while the panel is open.
+  const { basis, update } = controller;
+  const draft = welcome.draft.trim();
+  const firstDraftRef = useRef<string | null>(draft);
+  useEffect(() => {
+    if (firstDraftRef.current === draft) return;
+    firstDraftRef.current = null;
+    if (draft && draft !== basis.prompt) update({ prompt: draft });
+  }, [basis.prompt, draft, update]);
+
+  // A saved prompt comes back to an empty composer (the return after the sign-in, a reload).
+  const promptFilledRef = useRef(false);
+  useEffect(() => {
+    if (promptFilledRef.current || !loaded || !basis.prompt) return;
+    promptFilledRef.current = true;
+    if (!draft) fillChatInput(basis.prompt);
+  }, [basis.prompt, draft, loaded]);
+
+  // The palette: the saved one comes back to the shell, and the customer's change is saved.
+  const savedPreset = basis.theme.designThemePreset;
+  const themeRestoredRef = useRef(false);
+  useEffect(() => {
+    if (themeRestoredRef.current || !loaded) return;
+    themeRestoredRef.current = true;
+    if (savedPreset && presetOf(designTheme) === null && designTheme !== "custom") {
+      onDesignThemeChange?.(normalizeDesignTheme(savedPreset));
+    }
+  }, [designTheme, loaded, onDesignThemeChange, savedPreset]);
+  const firstThemeRef = useRef<DesignTheme | undefined | null>(designTheme);
+  useEffect(() => {
+    if (firstThemeRef.current === designTheme) return;
+    firstThemeRef.current = null;
+    const preset = presetOf(designTheme);
+    if (preset !== savedPreset) update({ theme: { designThemePreset: preset, themeColors: null } });
+  }, [designTheme, savedPreset, update]);
+
+  const syncBeforeConfirm = useCallback(() => {
+    const patch: Parameters<PreparationController["update"]>[0] = {};
+    if (draft && draft !== basis.prompt) patch.prompt = draft;
+    const preset = presetOf(designTheme);
+    if (preset !== basis.theme.designThemePreset) patch.theme = { designThemePreset: preset, themeColors: null };
+    if (Object.keys(patch).length > 0) update(patch);
+  }, [basis.prompt, basis.theme.designThemePreset, designTheme, draft, update]);
+
+  const close = useCallback(async () => {
+    await controller.saveNow();
+    closePreparationSession();
+  }, [controller]);
+
+  const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
+    if (event.key !== "Escape" || event.defaultPrevented || session.starting) return;
+    // An open list, menu or dialog closes first.
+    const target = event.target as HTMLElement | null;
+    if (target?.closest('[role="listbox"],[role="menu"],[role="dialog"],[data-radix-popper-content-wrapper]')) return;
+    event.preventDefault();
+    void close();
+  };
+
+  const start = (revision: number) => {
+    const begin = welcome.start;
+    if (!begin) return;
+    markPreparationStarting();
+    begin({ preparation: { revision } });
+  };
+
+  const stale = controller.status === "stale";
+  const locked = session.starting || stale;
+
+  return (
+    <div
+      ref={rootRef}
+      tabIndex={-1}
+      role="region"
+      aria-labelledby="prep-panel-title"
+      onKeyDown={onKeyDown}
+      className="w-full text-left outline-none"
+    >
+      <div className="mb-3 flex flex-wrap items-start justify-between gap-2">
+        <div>
+          <h2 id="prep-panel-title" className="text-foreground text-lg font-semibold tracking-tight">
+            Förbered bygget
+          </h2>
+          <SaveStatus controller={controller} />
+        </div>
+        <Button type="button" variant="ghost" size="sm" onClick={() => void close()} disabled={session.starting}>
+          <ArrowLeft className="size-4" aria-hidden="true" />
+          Tillbaka till Bygg direkt
+        </Button>
+      </div>
+
+      {stale ? (
+        <div role="alert" className="mb-3 space-y-2 rounded-md border border-amber-500/30 bg-amber-500/10 px-3 py-2">
+          <p className="text-xs leading-relaxed text-amber-100">
+            Underlaget ändrades i en annan flik. Välj vilket som ska gälla.
+          </p>
+          <div className="flex flex-wrap gap-2">
+            <Button type="button" size="xs" variant="outline" onClick={() => controller.resolveStale("server")}>
+              Använd den andra flikens
+            </Button>
+            <Button type="button" size="xs" variant="outline" onClick={() => controller.resolveStale("mine")}>
+              Behåll mina val
+            </Button>
+          </div>
+        </div>
+      ) : null}
+      {controller.status === "error" && controller.error ? (
+        <p role="alert" className="mb-3 text-xs leading-relaxed text-rose-300">{controller.error}</p>
+      ) : null}
+
+      {projectId ? (
+        <>
+          <Tabs value={tab} onValueChange={setTab}>
+            <TabsList className="w-full">
+              <TabsTrigger value="functions">Funktioner och utseende</TabsTrigger>
+              <TabsTrigger value="company">Om företaget</TabsTrigger>
+            </TabsList>
+            <TabsContent value="functions" className="pt-3">
+              <PrepFunctionsPart
+                active={!session.starting}
+                description={welcome.draft}
+                designTheme={designTheme}
+                onDesignThemeChange={onDesignThemeChange}
+                themeLocked={themeLocked}
+                disabled={locked}
+              />
+            </TabsContent>
+            <TabsContent value="company" className="pt-3">
+              <PrepCompanyPart projectId={projectId} controller={controller} disabled={locked} />
+            </TabsContent>
+          </Tabs>
+          <PrepConfirmBar
+            controller={controller}
+            canStart={Boolean(welcome.start)}
+            syncBeforeConfirm={syncBeforeConfirm}
+            onStart={start}
+            refusal={session.refusal}
+            onRefusalSeen={clearPreparationStartRefusal}
+            starting={session.starting}
+          />
+        </>
+      ) : (
+        <p className="text-muted-foreground inline-flex items-center gap-2 text-sm">
+          <Loader2 className="size-4 animate-spin" aria-hidden="true" />
+          Projektet skapas…
+        </p>
+      )}
+    </div>
+  );
+}

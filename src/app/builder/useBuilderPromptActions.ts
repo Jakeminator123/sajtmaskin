@@ -347,7 +347,11 @@ export function useBuilderPromptActions({
         }, { projectId: appProjectId, scaffoldSelectionChanged: scaffoldSelectionChangedRef?.current }) : null;
         // A dropped build already has its immutable brief/body in storage. Reopen
         // it before calling /api/ai/brief again, including after a page reload.
-        const userInstructions = pending ? null : await applyDynamicInstructionsForNewChat(message, options?.attachments);
+        // L5b PR M: a start from the confirmed build basis runs no client brief;
+        // the server writes its brief from the frozen revision.
+        const prepared = Boolean(options?.preparation);
+        if (prepared) pendingBriefRef.current = null;
+        const userInstructions = pending || prepared ? null : await applyDynamicInstructionsForNewChat(message, options?.attachments);
         // Dynamic path sets pendingInstructionsRef synchronously to `combined`; captureInstructionSnapshot
         // would overwrite it with stale `customInstructions` from the previous render (setState is async).
         if (userInstructions == null) {
@@ -415,6 +419,7 @@ export function useBuilderPromptActions({
       enableThinking,
       scaffoldId,
       promptAssistModel,
+      pendingBriefRef,
     ],
   );
 

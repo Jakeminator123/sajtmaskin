@@ -49,6 +49,19 @@ import {
   savePendingBuilderDraft,
   serializeAttachmentUrls,
 } from "@/lib/builder/pending-builder-draft";
+import { reportPreparationStartRefusal } from "@/lib/builder/preparation/preparation-session";
+
+/** The project's chat (`project-restore` reads the same route), or null. Never throws. */
+async function readProjectChatId(projectId: string, signal: AbortSignal): Promise<string | null> {
+  try {
+    const response = await fetch(`/api/projects/${encodeURIComponent(projectId)}/chat`, { signal });
+    if (!response.ok) return null;
+    const data = (await response.json()) as { chatId?: unknown };
+    return typeof data.chatId === "string" && data.chatId.trim() ? data.chatId : null;
+  } catch {
+    return null;
+  }
+}
 
 export function useCreateChat(
   params: ChatMessagingParams,
@@ -202,7 +215,11 @@ export function useCreateChat(
       }
 
       const guidedHandoffId = promptHandoffId?.startsWith("guided_") ? promptHandoffId : null;
-      const createKey = guidedHandoffId ? `guided:${appProjectId}:${guidedHandoffId}` : buildCreateChatKey(
+      // L5b PR M: a start from the confirmed build basis has one key per
+      // project and revision, like the guided start's.
+      const preparedRevision = options.preparation?.revision ?? null;
+      const createKey = guidedHandoffId ? `guided:${appProjectId}:${guidedHandoffId}`
+        : preparedRevision !== null ? `prep:${appProjectId}:${preparedRevision}` : buildCreateChatKey(
         initialMessage,
         options,
         selectedModelTier,
@@ -654,10 +671,13 @@ export function useCreateChat(
           promptMeta.promptSourceTechnical = options.promptSourceMeta.isTechnical;
           promptMeta.promptSourcePreservePayload = options.promptSourceMeta.preservePayload;
         }
-        if (requestBrief) {
+        // The prepared start never carries a client brief: the server writes
+        // one from the frozen revision (contract §6 p. 4, §8).
+        if (requestBrief && preparedRevision === null) {
           promptMeta.brief = requestBrief;
           promptMeta.promptAssistDeep = true;
         }
+        if (preparedRevision !== null) promptMeta.preparation = { revision: preparedRevision };
         if (promptHandoffId && (isAuditHandoff || buildMethod === "kostnadsfri" || guidedHandoffId)) {
           promptMeta.promptHandoffId = promptHandoffId;
         }
@@ -714,6 +734,33 @@ export function useCreateChat(
             // ignore
           }
           streamController.signal.throwIfAborted();
+          // L5b PR M: the server refused the start from the confirmed basis
+          // (#2251). It wrote no receipt, so the order is done; the welcome's
+          // panel opens again with the reason and offers the next step.
+          const preparationReason = preparedRevision === null ? null
+            : typeof errorData?.reason === "string" && errorData.reason.startsWith("preparation_") ? errorData.reason
+              : response.status === 404 ? "preparation_not_found" : null;
+          if (preparationReason) {
+            finishBuildRequest(orderScope, order.id);
+            const startedChatId = preparationReason === "preparation_already_started" && appProjectId
+              ? await readProjectChatId(appProjectId, streamController.signal) : null;
+            streamController.signal.throwIfAborted();
+            if (startedChatId) {
+              setChatId(startedChatId);
+              const params = buildBuilderParams({ chatId: startedChatId, project: appProjectId ?? undefined, buildIntent: effectiveBuildIntent });
+              router.replace(`/builder?${params.toString()}`);
+            }
+            setMessages([]);
+            reportPreparationStartRefusal({
+              reason: preparationReason,
+              message: typeof errorData?.message === "string" && errorData.message.trim()
+                ? errorData.message : "Bygget kunde inte startas från byggunderlaget.",
+              startedBy: typeof errorData?.startedBy === "string" ? errorData.startedBy : null,
+              chatId: startedChatId,
+            });
+            if (startedChatId) toast("Bygget har redan startats och visas här.");
+            return Boolean(startedChatId);
+          }
           if (isDefiniteBuildRejection(response.status, errorData)) {
             finishBuildRequest(orderScope, order.id);
           }

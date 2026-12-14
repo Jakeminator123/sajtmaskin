@@ -104,6 +104,12 @@ export interface PreviewPanelProps {
   hasPrefilledPrompt?: boolean;
   /** A saved chat and its versions are still being read (return visit). */
   isOpeningChat?: boolean;
+  /**
+   * L5b PR M: the builder's own entry offers «Förbered» before the first
+   * build (the project is `mediaProjectId`). `null` for guided, kostnadsfri
+   * and audit entries, which keep today's welcome.
+   */
+  preparationEntry?: { signedIn: boolean; onRequestSignIn: () => void } | null;
   refreshToken?: number;
   /**
    * Called after a manual file save. When the Fast Edit Lane created a new minor

@@ -18,6 +18,14 @@
 
 import { useSyncExternalStore } from "react";
 
+export interface WelcomeStartOptions {
+  /**
+   * L5b PR M: build from this confirmed revision of the project's build basis
+   * (`meta.preparation`). Without it the start is «Bygg direkt», today's path.
+   */
+  preparation?: { revision: number };
+}
+
 export interface WelcomeComposerSnapshot {
   /** The composer's current text. Empty when a chat already exists. */
   draft: string;
@@ -25,7 +33,7 @@ export interface WelcomeComposerSnapshot {
    * Starts the first build exactly like the composer's send action, routed as
    * a build. `null` while sending is not possible (empty, uploading, busy).
    */
-  start: (() => void) | null;
+  start: ((options?: WelcomeStartOptions) => void) | null;
 }
 
 const EMPTY_SNAPSHOT: WelcomeComposerSnapshot = Object.freeze({ draft: "", start: null });

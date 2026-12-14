@@ -126,7 +126,8 @@ import {
 } from "@/lib/builder/pending-builder-draft";
 import { resetInitBuildChoices, restoreSubmittedInitBuildChoices } from "@/lib/builder/init-build-choices";
 import { INIT_BRIEF_STATUS_EVENT, type InitBriefStatusDetail } from "@/lib/hooks/useInitBrief";
-import { publishWelcomeComposer } from "@/lib/builder/welcome-composer-bridge";
+import { publishWelcomeComposer, type WelcomeStartOptions } from "@/lib/builder/welcome-composer-bridge";
+import { resumePreparationSession } from "@/lib/builder/preparation/preparation-session";
 import { filterBuildOrderSourceImages } from "@/lib/openclaw/agent-build-order";
 import {
   FILL_CHAT_INPUT_EVENT,
@@ -147,6 +148,8 @@ type MessageOptions = {
   promptSource?: OpenClawPreparedPromptSource;
   /** Servern har tagit emot turen (`MessageOptions` i `hooks/chat/types.ts`). */
   onTurnAccepted?: () => void;
+  /** L5b PR M: the first build starts from this confirmed revision of the build basis. */
+  preparation?: { revision: number };
 };
 
 type InspectPointToken = {
@@ -646,6 +649,11 @@ export function ChatInterface({
     if (!draftContextRef.current.chatId && draft.modelTier) {
       draftContextRef.current.onSelectedModelTierChange?.(draft.modelTier);
     }
+    // L5b PR M: the guest asked to prepare the build; the panel opens again
+    // and its first save resends the id kept over the sign-in.
+    if (!draftContextRef.current.chatId && draft.preparationOpen && draft.preparationSaveId) {
+      resumePreparationSession(draft.preparationSaveId);
+    }
     setInput(draft.text);
     if (draft.attachmentUrls.length > 0) {
       setFiles(
@@ -698,9 +706,15 @@ export function ChatInterface({
       // is that chat's order: never overwrite it with this chat's text.
       if (ownDraft && !builderDraftMatchesContext(ownDraft.returnTo, currentBuilderReturnTo())) return;
       const gateDraft = ownDraft;
+      // L5b PR M: a guest's open preparation goes with the draft whatever
+      // the box says, so the panel opens again after the sign-in.
+      const preparation = gateDraft?.preparationOpen && gateDraft.preparationSaveId
+        ? { preparationOpen: true as const, preparationSaveId: gateDraft.preparationSaveId } : null;
       if (!text) {
-        // An emptied box withdraws this page's own draft.
-        if (gateDraft) clearPendingBuilderDraft();
+        // An emptied box withdraws this page's own draft, but not the preparation.
+        if (gateDraft && preparation) {
+          savePendingBuilderDraft({ text: "", returnTo: gateDraft.returnTo, ...pendingInitDraftChoices(tier), ...preparation });
+        } else if (gateDraft) clearPendingBuilderDraft();
         return;
       }
       const boxAttachmentUrls = serializeAttachmentUrls(currentFiles.filter((file) => file.status === "success"));
@@ -720,6 +734,7 @@ export function ChatInterface({
             ? gateDraft.attachmentUrls
             : [...new Set([...gateDraft.attachmentUrls, ...boxAttachmentUrls])],
           ...pendingInitDraftChoices(tier),
+          ...(preparation ?? {}),
         });
         // The page can come back from the back/forward cache: the rewritten
         // gate draft still stands for the same box text.
@@ -1118,7 +1133,7 @@ export function ChatInterface({
 
   const sendMessagePayload = async (
     baseMessage: string,
-    options: { clearDraft?: boolean; planMode?: boolean; promptSourceMeta?: PromptSourceMeta; userBuild?: boolean; mayQueue?: boolean; versionId?: string; agentAuthored?: boolean } = {},
+    options: { clearDraft?: boolean; planMode?: boolean; promptSourceMeta?: PromptSourceMeta; userBuild?: boolean; mayQueue?: boolean; versionId?: string; agentAuthored?: boolean; preparation?: { revision: number } } = {},
   ) => {
     // Inputen hålls öppen under ett bygge för Sajtagentens skull; byggvägen
     // (plan, textuppladdning, vanligt utskick) väntar tills turen är klar.
@@ -1128,7 +1143,8 @@ export function ChatInterface({
     }
     setSendingScope(composerScope);
     try {
-      const firstStudioBuild = !chatId && welcomeConversation;
+      // The prepared start builds from the confirmed basis, never from the welcome conversation.
+      const firstStudioBuild = !chatId && welcomeConversation && !options.preparation;
       const instruction = firstStudioBuild ? studioFirstBuildBrief(baseMessage) : baseMessage;
       if (instruction === null) {
         setClarification({ chatId, text: baseMessage.trim(), question: "Vilken sajt vill du bygga? Beskriv det du vill ha med i första versionen." });
@@ -1176,6 +1192,7 @@ export function ChatInterface({
         promptSource: chatId ? preparedSource ?? undefined : undefined,
         ...(preparedSource && payload.buildOrder && { buildOrder: payload.buildOrder }),
         ...(agentAuthored && { agentAuthored: true }),
+        ...(options.preparation && !chatId && { preparation: options.preparation }),
       };
       const queued = chatId && options.mayQueue && !preparedSource &&
         queueUserBuild?.(chatId, payload.finalMessage, msgOpts);
@@ -1375,7 +1392,9 @@ export function ChatInterface({
   const allowEmptySubmit = Boolean(auditHandoff && !chatId) ||
     (Boolean(emptyDraftQuestion) && resolveDecisionFor(emptyDraftQuestion).route === "agent");
 
-  const handleSubmit = async ({ text, replyToBuilder = false }: { text: string; replyToBuilder?: boolean }) => {
+  const handleSubmit = async ({ text, replyToBuilder = false, preparation }: {
+    text: string; replyToBuilder?: boolean; preparation?: { revision: number };
+  }) => {
     if (submitDisabled || activeComposerScopeRef.current !== composerScope) return;
     if (replyToBuilder && (text !== input || !canAnswerBuilderExplicitly(text))) return;
     const trimmed = text.trim() || emptyDraftQuestion;
@@ -1522,7 +1541,8 @@ export function ChatInterface({
     await sendMessagePayload(baseMessage, {
       userBuild: true,
       mayQueue: canQueueUserBuild,
-      planMode: continuePlanMode || undefined,
+      planMode: preparation ? undefined : continuePlanMode || undefined,
+      ...(preparation && !chatId && { preparation }),
     });
   };
 
@@ -1584,11 +1604,15 @@ export function ChatInterface({
   // Välkomstpanelen (paket F, `welcome-composer-bridge.ts`) visar ett förslag
   // utifrån utkastet och «Skapa första utkastet». Knappen finns bara när
   // Skicka skulle bygga, och den gör exakt samma utskick som Skicka.
-  const welcomeStartRef = useRef<() => void>(() => {});
+  // L5b PR M: «Bekräfta och bygg» starts the same way, from the confirmed revision.
+  const welcomeStartRef = useRef<(options?: WelcomeStartOptions) => void>(() => {});
   useEffect(() => {
-    welcomeStartRef.current = () => void handleSubmit({ text: input });
+    welcomeStartRef.current = (options) => void handleSubmit({
+      text: input,
+      ...(options?.preparation && { preparation: options.preparation }),
+    });
   });
-  const startFromWelcome = useCallback(() => welcomeStartRef.current(), []);
+  const startFromWelcome = useCallback((options?: WelcomeStartOptions) => welcomeStartRef.current(options), []);
   const welcomeCanStart =
     !chatId && !submitDisabled && Boolean(input.trim()) && routeDescription.tone === "build";
   useEffect(() => {

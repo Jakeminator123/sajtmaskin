@@ -1,0 +1,53 @@
+"use client";
+
+/**
+ * Del 2 av förberedelsen (L5b PR M): företagets uppgifter och kraven.
+ * Uppgifterna sparas där de alltid sparas (`project_data.meta.business`);
+ * kraven är en del av byggunderlaget och speglas av `usePreparation`.
+ * Alinas kolumn hör till en senare PR (N).
+ */
+import { BusinessFactsSection } from "@/components/projects/BusinessFactsSection";
+import type { PreparationController } from "@/lib/builder/preparation/use-preparation";
+import { RequirementsEditor } from "./RequirementsEditor";
+
+export interface PrepCompanyPartProps {
+  projectId: string;
+  controller: Pick<PreparationController, "basis" | "update" | "refresh">;
+  disabled?: boolean;
+}
+
+export function PrepCompanyPart({ projectId, controller, disabled = false }: PrepCompanyPartProps) {
+  return (
+    <div className="space-y-6">
+      <section aria-labelledby="prep-company-facts">
+        <h3 id="prep-company-facts" className="text-foreground mb-1 text-sm font-semibold tracking-tight">
+          Om företaget
+        </h3>
+        <p className="text-muted-foreground mb-3 text-xs leading-relaxed">
+          Öppettider och kontakt som sajten ska visa. Sparas på projektet.
+        </p>
+        <BusinessFactsSection
+          projectId={projectId}
+          hasLiveVersion={false}
+          support="unknown"
+          mode="preparation"
+          onSaved={() => void controller.refresh()}
+        />
+      </section>
+      <section aria-labelledby="prep-company-requirements">
+        <h3 id="prep-company-requirements" className="text-foreground mb-1 text-sm font-semibold tracking-tight">
+          Krav på sajten
+        </h3>
+        <p className="text-muted-foreground mb-3 text-xs leading-relaxed">
+          Skriv med egna ord. Bara det som står här följer med till bygget.
+        </p>
+        <RequirementsEditor
+          requirements={controller.basis.requirements}
+          suggestions={controller.basis.suggestions}
+          disabled={disabled}
+          onChange={(requirements) => controller.update({ requirements })}
+        />
+      </section>
+    </div>
+  );
+}

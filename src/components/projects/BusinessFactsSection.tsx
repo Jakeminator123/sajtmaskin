@@ -40,6 +40,13 @@ type BusinessFactsSectionProps = {
    * customer to the builder for a one-time upgrade; `unknown` stays neutral.
    */
   support: BusinessFactsSupportState;
+  /**
+   * `preparation` (L5b PR M): the section in the build preparation, before
+   * any build. It says nothing about publishing; a save is reported to
+   * `onSaved` so the preparation reads the facts again.
+   */
+  mode?: "project" | "preparation";
+  onSaved?: () => void;
 };
 
 /**
@@ -253,8 +260,13 @@ export function BusinessFactsSection({
   builderUi,
   hasLiveVersion,
   support,
+  mode = "project",
+  onSaved,
 }: BusinessFactsSectionProps) {
-  const copy = supportCopy(support, hasLiveVersion);
+  const preparing = mode === "preparation";
+  const copy = preparing
+    ? { toast: "Sparat. Uppgifterna används när sajten byggs.", footer: "", callout: null }
+    : supportCopy(support, hasLiveVersion);
   const [form, setForm] = useState<FormState>(() => toForm(null));
   const [lastSetAt, setLastSetAt] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
@@ -303,6 +315,7 @@ export function BusinessFactsSection({
       setLastSetAt(saved.lastSetAt);
       setDirty(false);
       toast.success(copy.toast);
+      onSaved?.();
     } catch (error) {
       toast.error(error instanceof Error ? error.message : "Kunde inte spara företagsuppgifter");
     } finally {
@@ -499,8 +512,8 @@ export function BusinessFactsSection({
                 hour: "2-digit",
                 minute: "2-digit",
               })}.`
-            : "Inget sparat ännu."}{" "}
-          {copy.footer}
+            : "Inget sparat ännu."}
+          {copy.footer ? <> {copy.footer}</> : null}
         </p>
       </div>
       {copy.callout && (
