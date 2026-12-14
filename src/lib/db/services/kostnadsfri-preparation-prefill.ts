@@ -11,10 +11,10 @@ import type { PreparationOwner } from "./build-preparation";
 import type { KostnadsfriPage } from "./shared";
 
 /**
- * The campaign's side of the mail customer's prefill (leverans 5, PR O): what
- * the company answered and chose on the proposal page, for the project the
- * invitation's builder opened. Reads only; it decides nothing about cost,
- * quota or the start.
+ * The campaign's side of the build basis (leverans 5, PR O): what the company
+ * answered and chose on the proposal page, for the project the invitation's
+ * builder opened, and whether a project is such a project. Reads only; it
+ * decides nothing about cost or quota.
  */
 
 /**
@@ -45,6 +45,26 @@ export function quickStartPrefillFromPage(
       extractKostnadsfriCompanyProfile(page.extra_data as Record<string, unknown> | null),
     ),
   };
+}
+
+/**
+ * Whether the project is an invitation's builder project: it has a campaign
+ * entitlement (`openQuickBuilder` writes it with the project, its marker chat
+ * and the sketch version), whichever account holds it now. Such a project
+ * already has its chat, and its free first build runs as the campaign's
+ * follow-up in that chat (`quickStart`). A start from the build basis would
+ * create a second chat on ordinary credits instead, so the create route
+ * refuses it before the claim (`preparation_unsupported_entry`) until the
+ * campaign's own prepared start exists. A plain read: no lock, no claim.
+ */
+export async function isCampaignInvitationProject(projectId: string): Promise<boolean> {
+  if (!dbConfigured) throw new Error("Database not configured.");
+  const rows = await db
+    .select({ id: kostnadsfriCampaignEntitlements.id })
+    .from(kostnadsfriCampaignEntitlements)
+    .where(eq(kostnadsfriCampaignEntitlements.project_id, projectId))
+    .limit(1);
+  return rows.length > 0;
 }
 
 /**

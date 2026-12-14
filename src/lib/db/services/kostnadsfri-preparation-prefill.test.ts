@@ -5,13 +5,24 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 // invitation pages give a prefill, read from the page row alone. The one query
 // in `readQuickStartPrefill` is the shape `readCampaignRegisterAddress` already
 // runs (`kostnadsfri-quick-start.test.ts`); here only what is made of its row.
-vi.mock("@/lib/db/client", () => ({ db: {}, dbConfigured: true }));
+// `isCampaignInvitationProject` runs drizzle's real statement over a proxy that records it.
+const proxy = vi.hoisted(() => ({ statements: [] as { sql: string; params: unknown[] }[], rows: [] as unknown[][] }));
+vi.mock("@/lib/db/client", async () => {
+  const { drizzle } = await import("drizzle-orm/pg-proxy");
+  return {
+    db: drizzle(async (sql, params) => {
+      proxy.statements.push({ sql, params });
+      return { rows: proxy.rows };
+    }),
+    dbConfigured: true,
+  };
+});
 
 import { buildAlinaQuestions } from "@/lib/kostnadsfri/alina-questions";
 import { newQuickDemo } from "@/lib/kostnadsfri/quick-access";
 import type { QuickStartRecord } from "@/lib/kostnadsfri/quick-start";
 import { prepareQuickSite } from "@/lib/kostnadsfri/quick-site";
-import { quickStartPrefillFromPage } from "./kostnadsfri-preparation-prefill";
+import { isCampaignInvitationProject, quickStartPrefillFromPage } from "./kostnadsfri-preparation-prefill";
 import type { KostnadsfriPage } from "./shared";
 
 const slug = "provekafe-ab";
@@ -87,5 +98,22 @@ describe("quickStartPrefillFromPage", () => {
     expect(quickStartPrefillFromPage(page({ status: "expired" }), slug, projectId)).toBeNull();
     extra = { ...extra, unsubscribedAt: new Date().toISOString() };
     expect(quickStartPrefillFromPage(page(), slug, projectId)).toBeNull();
+  });
+});
+
+describe("isCampaignInvitationProject", () => {
+  beforeEach(() => {
+    proxy.statements.length = 0;
+    proxy.rows = [];
+  });
+
+  it("asks for the project's entitlement only, whichever account holds it", async () => {
+    expect(await isCampaignInvitationProject(projectId)).toBe(false);
+    expect(proxy.statements).toEqual([{
+      sql: `select "id" from "kostnadsfri_campaign_entitlements" where "kostnadsfri_campaign_entitlements"."project_id" = $1 limit $2`,
+      params: [projectId, 1],
+    }]);
+    proxy.rows = [["entitlement-1"]];
+    expect(await isCampaignInvitationProject(projectId)).toBe(true);
   });
 });

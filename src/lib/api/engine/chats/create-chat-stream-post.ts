@@ -223,6 +223,7 @@ const PREPARATION_REFUSALS = {
   sketch_rejected: "Skissen kan inte byggas som den är. Ändra det som står nedan och bekräfta igen.",
   sources_changed: "Ett eller flera block i skissen har ändrats sedan bekräftelsen. Bekräfta byggunderlaget igen, så byggs de nya versionerna.",
   sources_unreadable: "Vi kunde inte läsa skissens block just nu. Försök igen om en stund. Inget har dragits och bekräftelsen gäller fortfarande.",
+  unsupported_entry: "Den här sajten kommer från ert mejl och byggs vidare i chatten här i byggaren. Ett bygge från byggunderlaget går inte att starta för den ännu. Inget har dragits.",
 } as const;
 
 const preparationRefusal = (status: number, reason: string, message: string, extra: Record<string, unknown> = {}) =>
@@ -252,6 +253,13 @@ async function claimPreparedStart(input: {
   const key = input.buildRequest?.key;
   if (!key) {
     return { response: preparationRefusal(400, "preparation_requires_build_request_id", "Bygget saknar beställnings-id.") };
+  }
+  // Leverans 5 PR O: an invitation's project already has its chat, and its free first build runs as the
+  // campaign's follow-up there (`quickStart`). Here it would get a second chat on ordinary credits, so it is
+  // refused before the claim, the chat and the credits. Loaded on use, like the service below.
+  const campaign = await import("@/lib/db/services/kostnadsfri-preparation-prefill");
+  if (await campaign.isCampaignInvitationProject(input.projectId)) {
+    return { response: preparationRefusal(409, "preparation_unsupported_entry", PREPARATION_REFUSALS.unsupported_entry) };
   }
   const owner: PreparationOwner = { userId: input.ownerUserId, projectId: input.projectId };
   // Loaded on use: the module binds the database client at import, and an ordinary start never needs it.
