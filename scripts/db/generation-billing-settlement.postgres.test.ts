@@ -1759,4 +1759,127 @@ describe.skipIf(!target.url)("generationsdebitering mot riktig Postgres", () => 
       );
     }
   }, 60_000);
+
+  // SM-198: the stream's commit of an autofix in place makes its request the
+  // version's open repair (the conflict branch's SQL), every settlement keeps
+  // it, a verdict that names no request stops it, and an approval, the
+  // customer's own change and a stop that was not our fault close it.
+  it("SM-198: den öppna reparationen skrivs, bärs, fälls utan nyckel och stängs i riktig Postgres", async () => {
+    const { db } = await import("../../src/lib/db/client");
+    const { markQualityGateOrderApproved, markQualityGateOrderEdited } = await import(
+      "../../src/lib/db/services/quality-gate-order"
+    );
+    const settings = await billing.getGenerationBillingSettings();
+    const charge = (providerCostMicroUsd: number) => calculateCustomerCharge({
+      providerCostMicroUsd,
+      usdToSekOre: settings.usdToSekOre,
+      markupBasisPoints: settings.markupBasisPoints,
+      sekPerCreditOre: settings.sekPerCreditOre,
+    }).credits;
+    const fixVersion = firstVersionId;
+    const approvedVersion = secondVersionId;
+    const editedVersion = thirdVersionId;
+    const recoveredVersion = fourthVersionId;
+    const all = [fixVersion, approvedVersion, editedVersion, recoveredVersion];
+    const fixKey = `claim-sm198-fix-${runTag}`;
+    const openRepair = async (versionId: string) => {
+      const { rows } = await pool.query<{ open: { claimKey: string; ordinaryPaid?: boolean } | null; order_state: string | null }>(
+        `select price_breakdown -> 'qualityGateOpenRepair' as open, price_breakdown ->> 'qualityGateOrder' as order_state
+           from generation_billings where version_id = $1`,
+        [versionId],
+      );
+      return rows[0];
+    };
+    await pool.query("update users set free_generation_available = false where id = $1", [userId]);
+    try {
+      for (const versionId of all) {
+        await billing.establishGenerationBilling({ chatId, versionId, userId, claimKey: `claim-sm198-${versionId}` });
+      }
+      // A fresh marker has no open repair.
+      await expect(openRepair(fixVersion)).resolves.toEqual({ open: null, order_state: "open" });
+      await pool.query(
+        `update generation_billings
+            set price_breakdown = price_breakdown || '{"qualityGateOrder":"approved"}'::jsonb
+          where version_id = any($1::text[])`,
+        [[fixVersion, approvedVersion, editedVersion]],
+      );
+
+      // The stream notes the autofix and commits it in place: the conflict branch opens it.
+      await expect(billing.noteOrdinaryRepairRequest({ versionId: fixVersion, chatId, claimKey: fixKey })).resolves.toBe(true);
+      await billing.establishGenerationBilling({ chatId, versionId: fixVersion, userId, claimKey: fixKey });
+      await expect(openRepair(fixVersion)).resolves.toEqual({ open: { claimKey: fixKey }, order_state: "approved" });
+      await pool.query(
+        `insert into llm_usage (
+           id, chat_id, version_id, user_id, phase, provider, model,
+           input_tokens, cached_input_tokens, cache_write_tokens, output_tokens,
+           reasoning_tokens, cost_microusd, pricing_version, cost_breakdown, meta, ok
+         ) values ($1, $2, $3, $4, 'repair', 'openai', $5, $6, 0, 0, $7, 0, $8, 'gbtest-v1', $9, $10, true)`,
+        [
+          autofixRepairUsageId, chatId, fixVersion, userId, model, inputTokens, outputTokens, frozenCostMicroUsd,
+          JSON.stringify({
+            ...(calculateModelCost(model, {
+              inputTokens, cachedInputTokens: 0, cacheWriteTokens: 0, outputTokens, reasoningTokens: 0,
+            }) ?? {}),
+            priceVersion: "gbtest-v1",
+          }),
+          JSON.stringify({ claimKey: fixKey }),
+        ],
+      );
+      await expect(billing.settleGenerationBilling({ chatId, versionId: fixVersion, userId })).resolves.toMatchObject({
+        creditsCharged: charge(2 * frozenCostMicroUsd),
+      });
+      // The settlement's rewrite of the breakdown keeps it.
+      await expect(openRepair(fixVersion)).resolves.toMatchObject({ open: { claimKey: fixKey } });
+
+      // The watchdog's verdict names no request: the open repair is stopped, once.
+      await pool.query("update engine_versions set verification_state = 'failed', release_state = 'draft' where id = any($1::text[])", [all]);
+      await Promise.all([0, 1, 2].map(() => billing.settleFailedOrder({
+        chatId, versionId: fixVersion, verdict: "our_fault", source: "stale_verification",
+      })));
+      const { rows: fixRows } = await pool.query<{
+        credits_charged: number;
+        repair_stops: Array<{ claimKey: string; verdict: string }> | null;
+      }>(
+        `select credits_charged, price_breakdown -> 'qualityGateRepairStops' as repair_stops
+           from generation_billings where version_id = $1`,
+        [fixVersion],
+      );
+      expect(fixRows[0]).toMatchObject({
+        credits_charged: charge(frozenCostMicroUsd),
+        repair_stops: [{ claimKey: fixKey, verdict: "our_fault", stoppedAt: expect.any(String) }],
+      });
+      await expect(openRepair(fixVersion)).resolves.toEqual({ open: null, order_state: "approved" });
+
+      // A route's paid repair marked under the lease, closed by an approval
+      // although the order was approved before.
+      await expect(billing.markQualityGateOpenRepair({
+        chatId, versionId: approvedVersion, repairRequest: { claimKey: `claim-sm198-route-${runTag}`, ordinaryPaid: true },
+      })).resolves.toBe(true);
+      await expect(openRepair(approvedVersion)).resolves.toEqual({
+        open: { claimKey: `claim-sm198-route-${runTag}`, ordinaryPaid: true }, order_state: "approved",
+      });
+      await db.transaction((tx) => markQualityGateOrderApproved(tx, approvedVersion, new Date()));
+      await expect(openRepair(approvedVersion)).resolves.toEqual({ open: null, order_state: "approved" });
+
+      // The customer's own change closes it the same way and leaves the order approved.
+      await billing.establishGenerationBilling({ chatId, versionId: editedVersion, userId, claimKey: `claim-sm198-edit-${runTag}` });
+      await expect(openRepair(editedVersion)).resolves.toMatchObject({ open: { claimKey: `claim-sm198-edit-${runTag}` } });
+      await db.transaction((tx) => markQualityGateOrderEdited(tx, editedVersion, new Date()));
+      await expect(openRepair(editedVersion)).resolves.toEqual({ open: null, order_state: "approved" });
+
+      // A stream stop that was not our fault (N2) closes the open order and the open repair together.
+      await billing.establishGenerationBilling({ chatId, versionId: recoveredVersion, userId, claimKey: `claim-sm198-a-${runTag}` });
+      await expect(openRepair(recoveredVersion)).resolves.toEqual({ open: { claimKey: `claim-sm198-a-${runTag}` }, order_state: "open" });
+      await billing.establishGenerationBilling({
+        chatId, versionId: recoveredVersion, userId, claimKey: `claim-sm198-b-${runTag}`, recoveredAfterStreamAbort: true,
+      });
+      await expect(openRepair(recoveredVersion)).resolves.toEqual({ open: null, order_state: "recovered" });
+    } finally {
+      await pool.query("delete from llm_usage where id = $1", [autofixRepairUsageId]);
+      await pool.query(
+        "update engine_versions set verification_state = 'pending', release_state = 'draft' where id = any($1::text[])",
+        [all],
+      );
+    }
+  }, 60_000);
 });

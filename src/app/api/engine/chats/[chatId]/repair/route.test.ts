@@ -26,6 +26,8 @@ const appendGenerationBillingClaimKey = vi.hoisted(() => vi.fn());
 const bookStreamInterruptionRepair = vi.hoisted(() => vi.fn());
 const releaseStreamInterruptionRepair = vi.hoisted(() => vi.fn());
 const settleFailedOrder = vi.hoisted(() => vi.fn());
+/** SM-198: the request marked as the version's open repair under the lease. */
+const markQualityGateOpenRepair = vi.hoisted(() => vi.fn());
 /** The account's quality-gate build block, read by the real refusal (F07 step 2). */
 const getQualityGateBuildBlock = vi.hoisted(() => vi.fn());
 /** F07 step 5: the account's cap on orders that ended without a version, read by the same refusal. */
@@ -79,6 +81,7 @@ vi.mock("@/lib/db/services/generation-billing", async (importOriginal) => {
     bookStreamInterruptionRepair,
     releaseStreamInterruptionRepair,
     settleFailedOrder,
+    markQualityGateOpenRepair,
     getQualityGateBuildBlock,
     getQualityGateVersionRepairCap,
   };
@@ -208,6 +211,7 @@ beforeEach(() => {
   bookStreamInterruptionRepair.mockReset().mockResolvedValue("free");
   releaseStreamInterruptionRepair.mockReset().mockResolvedValue(undefined);
   settleFailedOrder.mockReset().mockResolvedValue(undefined);
+  markQualityGateOpenRepair.mockReset().mockResolvedValue(true);
   getQualityGateBuildBlock.mockReset().mockResolvedValue({ blocked: false });
   getUnbilledOrderBuildBlock.mockReset().mockResolvedValue({ blocked: false });
   getQualityGateVersionRepairCap.mockReset().mockResolvedValue({ capped: false });
@@ -2419,6 +2423,38 @@ describe("POST repair — F07 verdicts come from the route's own checks", () => 
 
     expect(res.status).toBe(200);
     expect(settleFailedOrder).toHaveBeenCalledExactlyOnceWith(rejectedFree);
+  });
+
+  // SM-198: once the route holds the lease and marks the row repairing, its
+  // request is the version's open repair, so a verdict that names no request
+  // (the watchdog after a hard kill) stops it when it was paid.
+  it("SM-198: marks a paid repair as the version's open repair, vouched as paid, after the row is marked repairing", async () => {
+    await post({});
+
+    expect(markQualityGateOpenRepair).toHaveBeenCalledExactlyOnceWith({
+      chatId: "chat-1", versionId: "ver-1", repairRequest: PAID_REQUEST });
+    expect(markVersionRepairing.mock.invocationCallOrder[0]).toBeLessThan(
+      markQualityGateOpenRepair.mock.invocationCallOrder[0]!);
+  });
+
+  it("SM-198: marks a free repair without the paid word, so a verdict on it stops nothing", async () => {
+    getGenerationBillingMarkerPolicy.mockResolvedValue({
+      ...PAID_OPEN_MARKER, freeGenerationEligible: true, freeGenerationApplied: true });
+
+    await post({});
+
+    expect(markQualityGateOpenRepair).toHaveBeenCalledExactlyOnceWith({
+      chatId: "chat-1", versionId: "ver-1", repairRequest: { claimKey: expect.any(String) } });
+  });
+
+  it("SM-198: a repair that never got the lease marks nothing, and a failed mark does not stop the repair", async () => {
+    acquireVersionLease.mockResolvedValueOnce(null);
+    expect((await post({})).status).toBe(409);
+    expect(markQualityGateOpenRepair).not.toHaveBeenCalled();
+
+    markQualityGateOpenRepair.mockRejectedValueOnce(new Error("db down"));
+    expect((await post({})).status).toBe(200);
+    expect(settleFailedOrder).toHaveBeenCalledExactlyOnceWith(rejected);
   });
 
   it.each([

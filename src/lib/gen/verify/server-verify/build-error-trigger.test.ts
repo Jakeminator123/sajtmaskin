@@ -29,8 +29,9 @@ const persistF3ReadinessHold = vi.hoisted(() => vi.fn());
 const holdVersionForIntegrationMigration = vi.hoisted(() => vi.fn());
 const readServerRepairBudget = vi.hoisted(() => vi.fn());
 const settleFailedOrder = vi.hoisted(() => vi.fn());
+const markQualityGateOpenRepair = vi.hoisted(() => vi.fn());
 // F07: this entry (a deploy repair) records the verdict itself; loaded on use.
-vi.mock("@/lib/db/services/generation-billing", () => ({ settleFailedOrder }));
+vi.mock("@/lib/db/services/generation-billing", () => ({ settleFailedOrder, markQualityGateOpenRepair }));
 vi.mock("@/lib/db/services/server-repair-budget", () => ({ readServerRepairBudget }));
 
 vi.mock("@/lib/db/chat-repository-pg", () => ({
@@ -127,6 +128,84 @@ beforeEach(() => {
   persistF3ReadinessHold.mockResolvedValue(undefined);
   holdVersionForIntegrationMigration.mockResolvedValue("applied");
   settleFailedOrder.mockResolvedValue(undefined);
+  markQualityGateOpenRepair.mockResolvedValue(true);
+});
+
+// SM-198/SM-199: the manual deploy repair's own request, after the route's
+// billing preflight. Its loop's verdicts name it (R2), and it is the
+// version's open repair once the loop starts, so a verdict that names no
+// request (the watchdog, a later run aborting this hung row) stops it too.
+describe("triggerBuildErrorRepair — deployreparationens egen begäran (SM-198, SM-199)", () => {
+  const repairRequest = { claimKey: "deploy-req", ordinaryPaid: true };
+  const runWithRequest = () => triggerBuildErrorRepair({ chatId, versionId, force: true, repairRequest,
+    buildError: { stage: "vercel-deploy", message: "boom" } });
+
+  it("markerar begäran som öppen reparation innan loopen kör och namnger den i loopens utslag", async () => {
+    tryServerRepairLoop.mockResolvedValue({ reverifyCurrent: false, buildOriginated: true });
+
+    await runWithRequest();
+
+    expect(markQualityGateOpenRepair).toHaveBeenCalledExactlyOnceWith({ chatId, versionId, repairRequest });
+    expect(markQualityGateOpenRepair.mock.invocationCallOrder[0]).toBeLessThan(tryServerRepairLoop.mock.invocationCallOrder[0]!);
+    expect(settleFailedOrder).toHaveBeenCalledExactlyOnceWith({ chatId, versionId, verdict: "rejected",
+      source: "build_error_repair", repairRequest });
+  });
+
+  it("namnger begäran när loopen kraschar (vårt fel)", async () => {
+    tryServerRepairLoop.mockRejectedValue(new Error("repair exploded"));
+
+    await runWithRequest();
+
+    expect(settleFailedOrder).toHaveBeenCalledExactlyOnceWith({ chatId, versionId, verdict: "our_fault",
+      source: "build_error_repair", repairRequest });
+  });
+
+  it.each(["lease_lost", "time_budget_exceeded"] as const)("namnger begäran när %s fäller raden", async (reason) => {
+    resetVersionVerificationToPending.mockResolvedValue(null);
+    failVersionVerificationIfUnleased.mockResolvedValue({ applied: true });
+    tryServerRepairLoop.mockResolvedValue({ stop: { reason, retryable: true }, reverifyCurrent: false });
+
+    await repairBuildErrorUnderLease({ chatId, versionId, holderRunId: "holder", snapshot: snapshot(BASE_FILES_JSON) as never,
+      force: true, repairRequest, buildError: { stage: "vercel-deploy", message: "boom" } });
+
+    expect(settleFailedOrder).toHaveBeenCalledWith({ chatId, versionId, verdict: "our_fault",
+      source: "build_error_repair_interrupted", repairRequest });
+  });
+
+  it("namnger inte sin egen begäran när den avbryter en tidigare körnings hängda rad: den öppna reparationen tar det", async () => {
+    getVersionById.mockResolvedValue({ id: versionId, verification_state: "repairing", files_revision: "rev-a" });
+    failVersionVerificationIfUnleased.mockResolvedValueOnce({ applied: true });
+    tryServerRepairLoop.mockResolvedValue({ reverifyCurrent: true, buildOriginated: true });
+
+    await runWithRequest();
+
+    expect(settleFailedOrder).toHaveBeenCalledExactlyOnceWith({ chatId, versionId, verdict: "our_fault",
+      source: "build_error_repair_aborted" });
+  });
+
+  it("markerar ingenting när loopen aldrig startar (F3-hold) eller utan begäran (automatisk reparation)", async () => {
+    getVersionFilesSnapshot.mockResolvedValue({ ...snapshot(BASE_FILES_JSON), lifecycleStage: "integrations" });
+    evaluateServerOwnedF3Readiness.mockResolvedValue({ ready: false, ok: false, reason: "missing_env", retryable: false });
+    await runWithRequest();
+    expect(markQualityGateOpenRepair).not.toHaveBeenCalled();
+
+    getVersionFilesSnapshot.mockResolvedValue(snapshot(BASE_FILES_JSON));
+    tryServerRepairLoop.mockResolvedValue({ reverifyCurrent: false, buildOriginated: true });
+    await run();
+    expect(tryServerRepairLoop).toHaveBeenCalled();
+    expect(markQualityGateOpenRepair).not.toHaveBeenCalled();
+    expect(settleFailedOrder).toHaveBeenCalledWith({ chatId, versionId, verdict: "rejected", source: "build_error_repair" });
+  });
+
+  it("en markering som misslyckas stoppar inte reparationen", async () => {
+    markQualityGateOpenRepair.mockRejectedValue(new Error("db down"));
+    tryServerRepairLoop.mockResolvedValue({ reverifyCurrent: false, buildOriginated: true });
+
+    const outcome = await runWithRequest();
+
+    expect(outcome.started).toBe(true);
+    expect(tryServerRepairLoop).toHaveBeenCalledTimes(1);
+  });
 });
 
 describe("triggerBuildErrorRepair — terminalt tillstånd efter krasch", () => {

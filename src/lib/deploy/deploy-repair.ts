@@ -18,6 +18,7 @@ import { isQualityGateConfigured } from "@/lib/gen/verify/preview-quality-gate";
 import { withRepairPhaseSignal } from "@/lib/gen/verify/repair-phase-signal";
 import { getVercelDeploymentBuildLogText } from "@/lib/vercel/vercel-deploy";
 import { DEPLOY_REPAIR_ORIGIN } from "@/lib/db/repair-files-payload";
+import type { QualityGateRepairRequest } from "@/lib/db/services/generation-billing";
 
 export type DeployRepairStatus =
   /** En repair sparades och väntar på accept + manuell ompublicering. */
@@ -37,6 +38,8 @@ export interface RunDeployBuildRepairResult {
   repairAvailableAt?: string | null;
   /** Rådsignal från `triggerBuildErrorRepair` — endast för loggning/debug. */
   skippedReason?: string;
+  /** SM-199: loopen kördes men stoppades av vårt eget fel (en krasch), inte av koden. */
+  ourFault?: true;
 }
 
 export interface RunDeployBuildRepairParams {
@@ -48,6 +51,12 @@ export interface RunDeployBuildRepairParams {
   vercelDeploymentId?: string | null;
   /** Feltext som redan finns (från deploy-error-loggen), fallback för kontext. */
   fallbackMessage: string;
+  /**
+   * SM-198/SM-199: route:ns begäran, efter dess kostnadskontroll (`ordinaryPaid`
+   * när kreditgrinden släppte in den som betald). Loopens utslag namnger den,
+   * och den är versionens öppna reparation medan loopen kör.
+   */
+  repairRequest?: QualityGateRepairRequest;
 }
 
 /**
@@ -59,7 +68,7 @@ export interface RunDeployBuildRepairParams {
 export async function runDeployBuildRepair(
   params: RunDeployBuildRepairParams,
 ): Promise<RunDeployBuildRepairResult> {
-  const { chatId, versionId, deploymentId, vercelDeploymentId, fallbackMessage } = params;
+  const { chatId, versionId, deploymentId, vercelDeploymentId, fallbackMessage, repairRequest } = params;
 
   // Repair kräver DB + konfigurerad kvalitetskontroll (preview-host verify).
   // Skilj detta miljöfall från "redan igång" (inflight) så UI:t inte felaktigt
@@ -114,6 +123,7 @@ export async function runDeployBuildRepair(
     onRepairAvailable: (payload) => {
       repairPayloadRef.current = payload;
     },
+    ...(repairRequest && { repairRequest }),
   });
 
   if (outcome.repairAvailable && repairPayloadRef.current) {
@@ -148,6 +158,9 @@ export async function runDeployBuildRepair(
       return { status: "unavailable", skippedReason: outcome.skippedReason };
     default:
       // Loopen kördes (started) men sparade ingen repair → kunde inte fixa.
-      return { status: outcome.started ? "failed" : "unavailable" };
+      if (!outcome.started) return { status: "unavailable" };
+      return outcome.verification?.kind === "stop" && outcome.verification.gateVerdict === "our_fault"
+        ? { status: "failed", ourFault: true }
+        : { status: "failed" };
   }
 }
