@@ -26,7 +26,7 @@ export interface AgentBuildReferences {
 
 /** Catalog choices per `start_build`; more are cut. The agent prompt states the same number. */
 export const MAX_AGENT_CAPABILITIES = 6;
-const MAX_AGENT_COMPONENTS = 2;
+export const MAX_AGENT_COMPONENTS = 2;
 
 export interface AgentBuildOrder {
   originalCustomerPrompt: string;

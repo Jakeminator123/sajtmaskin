@@ -10,7 +10,6 @@ import {
   promptHandoffs,
 } from "@/lib/db/schema";
 import { assertDbConfigured } from "./shared";
-import { UNBILLED_ORDER_PREFIX } from "./unbilled-order-block";
 import { hasPostgresErrorCode } from "../postgres-errors";
 import { withProjectOwner } from "./project-owner";
 import { startedProjectCondition } from "./project-started";
@@ -48,11 +47,18 @@ function buildProjectOwnerCondition(scope: ProjectOwnerScope) {
 
 /**
  * Private rows share the handoff store and are never served or consumed by
- * the public handoff API: build receipts (`build-request.ts`) and the
- * unbilled orders of F07 step 5 (`unbilled-order-block.ts`).
+ * the public handoff API (`GET /api/prompts/[id]`): build receipts
+ * (`build_request:`, `build-request.ts`), the unbilled orders of F07 step 5
+ * (`f07-unbilled:`, `unbilled-order-block.ts`, whose count reads
+ * `consumed_at` as an admin's reopening) and the build basis (`prep_draft:`
+ * and `prep:`, `build-preparation.ts`). The rule is the id's form, so a new
+ * private row type is refused without being listed here: every private id
+ * is namespaced with `:`, and the public API only hands out ids that never
+ * contain one (a nanoid from `createPromptHandoff`, `guided_`/`audit_` plus
+ * hex from `audit-build-handoff.ts`).
  */
 function isPrivatePromptHandoffId(id: string): boolean {
-  return id.startsWith("build_request:") || id.startsWith(UNBILLED_ORDER_PREFIX);
+  return id.includes(":");
 }
 
 function buildPromptHandoffOwnerCondition(scope: ProjectOwnerScope) {
