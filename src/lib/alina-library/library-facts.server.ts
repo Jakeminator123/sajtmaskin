@@ -322,26 +322,38 @@ export async function readLibraryItemSource(
 }
 
 /**
- * Whether the library actually answered the compatibility check and the
- * dependency resolution of an item it returned. A failed or timed-out call
- * still gives a source (`unknown`, no dependency files) for a preview; a
- * caller that freezes the source (the sketch's confirmation) must not take
- * that for the library's answer.
+ * How the library answered one check of an item it returned:
+ * - `answered`: it gave the assessment or the dependency graph.
+ * - `refused`: it answered with its own no (`isError`, or `failures` without
+ *   an item). That is the library's answer: the source keeps `unknown` or the
+ *   warning with the reason, and a caller may freeze it.
+ * - `unread`: the call never got an answer (unreachable, timed out). A
+ *   caller that freezes the source (the sketch's confirmation) must retry,
+ *   never take that for the library's answer.
  */
+export type LibraryItemCheck = "answered" | "refused" | "unread";
+
 export interface LibraryItemSourceChecks {
-  compatibility: boolean;
-  dependencies: boolean;
+  compatibility: LibraryItemCheck;
+  dependencies: LibraryItemCheck;
 }
 
-function compatibilityAnswered(assess: PromiseSettledResult<LibraryCallResult>): boolean {
-  return assess.status === "fulfilled" && assess.value.ok && isRecord(assess.value.value) &&
+function compatibilityCheck(assess: PromiseSettledResult<LibraryCallResult>): LibraryItemCheck {
+  if (assess.status === "rejected") return "unread";
+  const answered = assess.value.ok && isRecord(assess.value.value) &&
     Array.isArray(assess.value.value.items) && assess.value.value.items.some(isRecord);
+  return answered ? "answered" : "refused";
+}
+
+function dependencyCheck(resolved: PromiseSettledResult<LibraryCallResult>): LibraryItemCheck {
+  if (resolved.status === "rejected") return "unread";
+  return resolved.value.ok && isRecord(resolved.value.value) ? "answered" : "refused";
 }
 
 /**
  * `readLibraryItemSource` plus whether a missing item is the library's own
- * answer (`definitive`) or a failed read (unreachable, timed out), and which
- * of the item's checks the library answered (`checks`; both true for
+ * answer (`definitive`) or a failed read (unreachable, timed out), and how
+ * the library answered the item's checks (`checks`; both `answered` for
  * Sajtmaskin's catalogue and for a missing item).
  */
 export async function readLibraryItemSourceWithStatus(
@@ -355,7 +367,7 @@ export async function readLibraryItemSourceWithStatus(
     return {
       source: options.primitives === false ? source : await withCataloguePrimitives(source, signal),
       definitive: true,
-      checks: { compatibility: true, dependencies: true },
+      checks: { compatibility: "answered", dependencies: "answered" },
     };
   }
   const args = itemArgs(normalized);
@@ -372,7 +384,7 @@ export async function readLibraryItemSourceWithStatus(
     return {
       source: { ref: normalized, facts: read.facts, files: [], dependencyFiles: [], npm: [], warnings: [] },
       definitive: read.definitive,
-      checks: { compatibility: true, dependencies: true },
+      checks: { compatibility: "answered", dependencies: "answered" },
     };
   }
 
@@ -406,10 +418,7 @@ export async function readLibraryItemSourceWithStatus(
       warnings,
     },
     definitive: true,
-    checks: {
-      compatibility: compatibilityAnswered(assess),
-      dependencies: resolved.status === "fulfilled" && resolved.value.ok && isRecord(resolved.value.value),
-    },
+    checks: { compatibility: compatibilityCheck(assess), dependencies: dependencyCheck(resolved) },
   };
 }
 
