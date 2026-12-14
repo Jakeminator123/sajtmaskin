@@ -123,6 +123,14 @@ export async function updateDeploymentStatus(
     inspectorUrl?: string | null;
     vercelDeploymentId?: string | null;
     vercelProjectId?: string | null;
+    /**
+     * SM-230: Vercel says this deployment went live (`promoted`/`succeeded`), so
+     * `ready` may also lift an `error` on the row with the same Vercel id. Such
+     * an `error` came from `checks.failed` (checks run again, or not blocking)
+     * or from our route after Vercel accepted it; a failed Vercel build never
+     * goes live, and a refunded publish has no Vercel id to match.
+     */
+    liftErrorOfVercelDeployment?: string | null;
   },
 ): Promise<UpdateDeploymentStatusResult> {
   // Metadata (url/inspectorUrl/…) must ALWAYS be written — even a repeated
@@ -179,6 +187,7 @@ export async function updateDeploymentStatus(
   // «bygger» igen. En ny Vercel-deploy för samma rad (annat
   // `vercelDeploymentId`) börjar om och får skriva.
   const newVercelDeploymentId = updates?.vercelDeploymentId ?? null;
+  const liftErrorOf = status === "ready" ? updates?.liftErrorOfVercelDeployment?.trim() || null : null;
   const applied = await db
     .update(deployments)
     .set({ ...metadataValues, status })
@@ -190,6 +199,9 @@ export async function updateDeploymentStatus(
           inArray(deployments.status, [...OPEN_DEPLOYMENT_STATUSES]),
           newVercelDeploymentId
             ? sql`${deployments.vercelDeploymentId} is distinct from ${newVercelDeploymentId}`
+            : undefined,
+          liftErrorOf
+            ? and(eq(deployments.status, "error"), eq(deployments.vercelDeploymentId, liftErrorOf))
             : undefined,
         ),
       ),

@@ -336,6 +336,28 @@ describe("POST /api/webhooks/vercel", () => {
     }));
   });
 
+  // SM-230: a later promoted/succeeded for the same Vercel deployment may lift
+  // the `error` that failed checks wrote; other events may not.
+  it.each(["deployment.promoted", "deployment.succeeded"])("asks %s to lift an error of the same Vercel deployment", async (type) => {
+    dbSelectResult.rows = [{ id: "dep_row_lift", chatId: "chat_1", versionId: "ver_1" }];
+    await POST(signedRequest({ type, payload: { deployment: { id: "dpl_lift" } } }));
+    expect(updateDeploymentStatus).toHaveBeenCalledWith(
+      "dep_row_lift",
+      "ready",
+      expect.objectContaining({ liftErrorOfVercelDeployment: "dpl_lift" }),
+    );
+  });
+
+  it.each(["deployment.created", "deployment.checks.succeeded", "deployment.canceled"])("never asks %s to lift an error", async (type) => {
+    dbSelectResult.rows = [{ id: "dep_row_nolift", chatId: "chat_1", versionId: "ver_1" }];
+    await POST(signedRequest({ type, payload: { deployment: { id: "dpl_nolift" } } }));
+    expect(updateDeploymentStatus).toHaveBeenCalledWith(
+      "dep_row_nolift",
+      expect.any(String),
+      expect.not.objectContaining({ liftErrorOfVercelDeployment: expect.anything() }),
+    );
+  });
+
   it("does not fan out an event that did not change the row (late or duplicate)", async () => {
     const publish = vi.fn(async () => 1);
     createRedisPublisher.mockReturnValue({ publish, disconnect: vi.fn() });

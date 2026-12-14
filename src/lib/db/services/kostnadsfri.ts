@@ -986,13 +986,34 @@ export async function getKostnadsfriGenerationBySlug(
   const latestLog = new Map<string, (typeof logs)[number]>();
   for (const log of logs) if (!latestLog.has(log.chatId)) latestLog.set(log.chatId, log);
 
-  const now = new Date();
-  const result = new Map<string, KostnadsfriGeneration>();
-  for (const row of entitlements) {
+  const resolved = entitlements.map((row) => {
     const marker = markerByEntitlement.get(row.id);
     const unbound = row.initial_chat_id ? undefined : unboundByProject.get(row.project_id);
     const chatId = row.initial_chat_id ?? unbound?.chatId ?? null;
     const versionId = row.initial_version_id ?? marker?.versionId ?? unbound?.version?.id ?? null;
+    return { row, marker, unbound, chatId, versionId };
+  });
+  // SM-216: a chat bound before its first version is in progress only while its
+  // latest customer turn or log is fresh, like the imported path (SM-187).
+  const pendingChatIds = [...new Set(resolved.flatMap(({ chatId, versionId }) =>
+    chatId && !versionId ? [chatId] : []))];
+  const pendingTurns =
+    pendingChatIds.length > 0
+      ? await db
+          .select({ chatId: engineMessages.chatId, createdAt: engineMessages.createdAt })
+          .from(engineMessages)
+          .where(and(inArray(engineMessages.chatId, pendingChatIds), eq(engineMessages.role, "user")))
+      : [];
+  const pendingTurnAt = new Map<string, Date>();
+  for (const turn of pendingTurns) {
+    const at = new Date(turn.createdAt);
+    const later = pendingTurnAt.get(turn.chatId);
+    if (!later || at.getTime() > later.getTime()) pendingTurnAt.set(turn.chatId, at);
+  }
+
+  const now = new Date();
+  const result = new Map<string, KostnadsfriGeneration>();
+  for (const { row, marker, unbound, chatId, versionId } of resolved) {
     const completedAt = versionId
       ? (versionById.get(versionId)?.createdAt ??
         unbound?.version?.createdAt ??
@@ -1015,6 +1036,10 @@ export async function getKostnadsfriGenerationBySlug(
           firstAiVersionAt: firstAiVersionAt.get(chatId) ?? null,
           generationRequested: lastTurnAt.has(chatId),
           lastActivityAt: latestActivity(lastTurnAt.get(chatId), latestLog.get(chatId)?.createdAt),
+          now,
+        } : {}),
+        ...(chatId && !versionId ? {
+          lastActivityAt: latestActivity(pendingTurnAt.get(chatId), latestLog.get(chatId)?.createdAt),
           now,
         } : {}),
       }),

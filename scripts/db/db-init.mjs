@@ -791,6 +791,8 @@ const schemaQueries = [
   `CREATE UNIQUE INDEX IF NOT EXISTS app_projects_branded_domain_unique ON app_projects(branded_domain) WHERE branded_domain IS NOT NULL`,
   `CREATE INDEX IF NOT EXISTS idx_prompt_handoffs_created_at ON prompt_handoffs(created_at)`,
   `CREATE INDEX IF NOT EXISTS idx_prompt_handoffs_consumed_at ON prompt_handoffs(consumed_at)`,
+  // SM-219: the account cap for orders without a version counts handoffs per user.
+  `CREATE INDEX IF NOT EXISTS idx_prompt_handoffs_user ON prompt_handoffs(user_id)`,
   `CREATE INDEX IF NOT EXISTS idx_project_data_project_id ON project_data(project_id)`,
   `CREATE INDEX IF NOT EXISTS idx_media_library_user_id ON media_library(user_id)`,
   `CREATE INDEX IF NOT EXISTS idx_media_library_project_id ON media_library(project_id)`,

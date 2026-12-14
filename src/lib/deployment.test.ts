@@ -429,6 +429,29 @@ describe("updateDeploymentStatus (BB#deploy2: atomic error-transition claim)", (
     expect(where.params).toContain("dpl_new");
   });
 
+  // SM-230: `checks.failed` set `error`, final for every later event, so a site
+  // Vercel promoted after the checks ran again stayed «error» while live.
+  it("lets ready lift an error of the same Vercel deployment when asked", async () => {
+    updateReturning.mockResolvedValue([{ id: "dep_1" }]);
+    const result = await updateDeploymentStatus("dep_1", "ready", { liftErrorOfVercelDeployment: "dpl_1" });
+
+    expect(result).toEqual({ transitionedToError: false, statusApplied: true });
+    const where = new PgDialect().sqlToQuery(updateWhere.mock.calls[0]![0] as SQL);
+    expect(where.sql).toContain('"deployments"."status" = $');
+    expect(where.sql).toContain('"deployments"."vercel_deployment_id" = $');
+    expect(where.params).toEqual(["dep_1", "pending", "building", "error", "dpl_1"]);
+    // The marker is no column: it never reaches the row.
+    expect(updateSet.mock.calls[0]![0]).not.toHaveProperty("liftErrorOfVercelDeployment");
+  });
+
+  it.each(["building", "cancelled"] as const)("never lifts an error for %s", async (status) => {
+    updateReturning.mockResolvedValue([]);
+    await updateDeploymentStatus("dep_1", status, { liftErrorOfVercelDeployment: "dpl_1" });
+    const where = new PgDialect().sqlToQuery(updateWhere.mock.calls[0]![0] as SQL);
+    expect(where.params).not.toContain("error");
+    expect(where.params).not.toContain("dpl_1");
+  });
+
   it("still lets an error replace a finished row (failed checks after a build)", async () => {
     updateReturning.mockResolvedValue([{ id: "dep_1" }]);
     const result = await updateDeploymentStatus("dep_1", "error");
