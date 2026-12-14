@@ -120,14 +120,14 @@ describe("auth token security", () => {
       const body = Buffer.from(JSON.stringify({ userId: "victim", email: "victim@example.test", iat: 1, exp: 4_000_000_000 })).toString("base64url");
       const signature = crypto.createHmac("sha256", "").update(`${header}.${body}`).digest("base64url");
       expect(auth.verifyToken(`${header}.${body}.${signature}`)).toBeNull();
-      expect(() => auth.createToken("victim", "victim@example.test")).toThrow("JWT_SECRET");
+      expect(() => auth.createToken("victim", "victim@example.test", null)).toThrow("JWT_SECRET");
     } finally {
       Object.defineProperty(SECRETS, "jwtSecret", { value: originalSecret, configurable: true });
     }
   });
 
   it("creates and verifies JWT tokens", () => {
-    const token = auth.createToken("user_1", "user@example.com");
+    const token = auth.createToken("user_1", "user@example.com", null);
     const payload = auth.verifyToken(token);
 
     expect(payload).not.toBeNull();
@@ -136,7 +136,7 @@ describe("auth token security", () => {
   });
 
   it("rejects tampered JWT signatures", () => {
-    const token = auth.createToken("user_2", "tamper@example.com");
+    const token = auth.createToken("user_2", "tamper@example.com", null);
     const [header, body, signature] = token.split(".");
     const tamperedSignature = `${signature.slice(0, -1)}x`;
     const tampered = `${header}.${body}.${tamperedSignature}`;
@@ -362,8 +362,8 @@ describe("server-component auth cookie reader", () => {
   });
 
   it("refuses a duplicated auth cookie name and does not let cookies() rescue it", async () => {
-    const first = auth.createToken("user_1", "one@example.com");
-    const second = auth.createToken("user_2", "two@example.com");
+    const first = auth.createToken("user_1", "one@example.com", null);
+    const second = auth.createToken("user_2", "two@example.com", null);
     mockIncomingHeaders({
       cookie: `${AUTH_COOKIE_LEGACY_NAME}=${first}; ${AUTH_COOKIE_LEGACY_NAME}=${second}`,
     });
@@ -379,7 +379,7 @@ describe("server-component auth cookie reader", () => {
   });
 
   it("ignores a lone leftover JWT once the request is on the HTTPS policy", async () => {
-    const token = auth.createToken("user_1", "one@example.com");
+    const token = auth.createToken("user_1", "one@example.com", null);
     mockIncomingHeaders({
       cookie: `${AUTH_COOKIE_LEGACY_NAME}=${token}`,
       "x-forwarded-proto": "https",
@@ -390,7 +390,7 @@ describe("server-component auth cookie reader", () => {
   });
 
   it("still reads the leftover JWT on local HTTP", async () => {
-    const token = auth.createToken("user_1", "one@example.com");
+    const token = auth.createToken("user_1", "one@example.com", null);
     mockIncomingHeaders({ cookie: `${AUTH_COOKIE_LEGACY_NAME}=${token}` });
 
     await expect(auth.getCurrentUserFromCookies()).resolves.toEqual({
@@ -399,8 +399,8 @@ describe("server-component auth cookie reader", () => {
   });
 
   it("uses the __Host- cookie over a shadowed leftover on HTTPS", async () => {
-    const host = auth.createToken("user_1", "one@example.com");
-    const parent = auth.createToken("user_2", "two@example.com");
+    const host = auth.createToken("user_1", "one@example.com", null);
+    const parent = auth.createToken("user_2", "two@example.com", null);
     mockIncomingHeaders({
       cookie: [
         `${AUTH_COOKIE_LEGACY_NAME}=${parent}`,
@@ -416,7 +416,7 @@ describe("server-component auth cookie reader", () => {
   });
 
   it("treats a session for a saved campaign account as signed out", async () => {
-    const token = auth.createToken("user_campaign", "kostnadsfri+zax@kampanj.sajtmaskin.invalid");
+    const token = auth.createToken("user_campaign", "kostnadsfri+zax@kampanj.sajtmaskin.invalid", null);
     mockIncomingHeaders({ cookie: `${AUTH_COOKIE_LEGACY_NAME}=${token}` });
     vi.mocked(users.getUserById).mockResolvedValue({
       id: "user_campaign",
@@ -495,7 +495,7 @@ describe("session password fingerprint", () => {
   });
 
   it("keeps a campaign or Google session that has no password", async () => {
-    const token = auth.createToken("user_campaign", "kampanj@example.com");
+    const token = auth.createToken("user_campaign", "kampanj@example.com", null);
     vi.mocked(users.getUserById).mockResolvedValue({ id: "user_campaign", password_hash: null } as never);
 
     await expect(auth.getCurrentUser(bearer(token))).resolves.toMatchObject({ id: "user_campaign" });
@@ -595,7 +595,7 @@ describe("leftover guest cookie at __Host- login", () => {
   });
 
   it("does not claim from an unambiguous leftover guest session", async () => {
-    const token = auth.createToken("user_1", "one@example.com");
+    const token = auth.createToken("user_1", "one@example.com", null);
     const { set } = mockCookieStore();
     mockIncomingHeaders({
       cookie: `${SESSION_COOKIE_LEGACY_NAME}=${VALID_GUEST}`,
@@ -613,7 +613,7 @@ describe("leftover guest cookie at __Host- login", () => {
   });
 
   it("does not claim from a shadowed leftover guest cookie", async () => {
-    const token = auth.createToken("user_1", "one@example.com");
+    const token = auth.createToken("user_1", "one@example.com", null);
     const { set } = mockCookieStore();
     mockIncomingHeaders({
       cookie: `${SESSION_COOKIE_LEGACY_NAME}=${VALID_GUEST}; ${SESSION_COOKIE_LEGACY_NAME}=${OTHER_GUEST}`,
@@ -629,7 +629,7 @@ describe("leftover guest cookie at __Host- login", () => {
   });
 
   it("does not claim on local HTTP, where the leftover is still the live cookie", async () => {
-    const token = auth.createToken("user_1", "one@example.com");
+    const token = auth.createToken("user_1", "one@example.com", null);
     const { set } = mockCookieStore();
     mockIncomingHeaders({
       cookie: `${SESSION_COOKIE_LEGACY_NAME}=${VALID_GUEST}`,
@@ -645,7 +645,7 @@ describe("leftover guest cookie at __Host- login", () => {
   });
 
   it("does not claim when a __Host- guest session is also present", async () => {
-    const token = auth.createToken("user_1", "one@example.com");
+    const token = auth.createToken("user_1", "one@example.com", null);
     mockCookieStore();
     mockIncomingHeaders({
       cookie: [

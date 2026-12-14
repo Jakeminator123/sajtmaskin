@@ -123,13 +123,15 @@ export function passwordFingerprint(
 
 /**
  * Create a simple JWT token (base64 encoded JSON with HMAC signature).
- * `passwordHash` is the stored hash of the row the session is for. Campaign
- * accounts have none, which is why the default is null for their callers.
+ * `passwordHash` is the stored hash of the row the session is for (null for
+ * accounts without a password). It is required on purpose: a caller that
+ * leaves it out for a row that has a hash would issue a session that
+ * `getCurrentUser` rejects at once.
  */
 export function createToken(
   userId: string,
   email: string,
-  passwordHash: string | null = null,
+  passwordHash: string | null | undefined,
 ): string {
   const now = Math.floor(Date.now() / 1000);
   const payload: SessionTokenClaims = {
