@@ -10,13 +10,16 @@ import {
 import { getEngineVersionForChatByIdForRequest, getRequestUserId } from "@/lib/tenant";
 import { createEngineVersionErrorLogs } from "@/lib/db/services/version-errors";
 import {
+  admitOurCostRunForChat,
   markQualityGateOpenRepair,
+  recordOurCostRunForChat,
+  releaseOurCostRunForChat,
   restoreQualityGateOpenRepair,
   settleFailedOrder,
   settleRepairInterruptedByOurFault,
-  type QualityGateStopCause,
   type QualityGateStopVerdict,
 } from "@/lib/db/services/generation-billing";
+import { OUR_COST_GUARD_CODE, ourCostGuardMessage } from "@/lib/db/services/our-cost-guard";
 import type { QualityGateOpenRepair } from "@/lib/db/services/quality-gate-order";
 import {
   prepareRepairBilling,
@@ -296,10 +299,17 @@ async function handlePOST(req: Request, ctx: { params: Promise<{ chatId: string 
   // deploy repair. On a waived version the stop reads the request's key in the
   // paid bookings (`writeQualityGateRepairStop`), which the release removes,
   // so a release first would leave no `our_fault` stop.
-  // F2 on #2254: `cause` names an install that failed on our tooling, which
-  // the customer's code can bring about, so the stop counts in the cap of ten.
+  // PR E (the owner's decision 2026-12-14, replacing F2 on #2254): every run
+  // that ended in our fault counts once in the internal guard on our cost
+  // (`our-cost-guard.ts`), never in the customer's caps. A run the guard
+  // refused before its fixer is settled the same way but not counted.
   let ourFaultSettled = false;
-  const settleOurFaultRun = async (versionId: string, source: string, cause?: QualityGateStopCause) => {
+  // The run's key in the guard: the request's usage claim key (set below).
+  let ourCostRunKey: string | null = null;
+  // The guard reserved this run before its fixer (`beforeFixer` below); a run
+  // that then does not end in our fault gives the place back (the finally).
+  let ourCostReserved = false;
+  const settleOurFaultRun = async (versionId: string, source: string, options: { countInGuard?: false } = {}) => {
     if (ourFaultSettled) return;
     ourFaultSettled = true;
     if (resolvedChatId && paidRepairClaimKey && dbConfigured) {
@@ -308,10 +318,17 @@ async function handlePOST(req: Request, ctx: { params: Promise<{ chatId: string 
         versionId,
         repairRequest: { claimKey: paidRepairClaimKey, ordinaryPaid: true },
         source,
-        ...(cause && { cause }),
       });
     }
     await releaseBookedRepair({ includePaid: true });
+    if (resolvedChatId && dbConfigured && options.countInGuard !== false) {
+      await recordOurCostRunForChat({
+        chatId: resolvedChatId,
+        versionId,
+        runKey: ourCostRunKey ?? `repair-route:${versionId}:${crypto.randomUUID()}`,
+        reason: source,
+      });
+    }
   };
   const ourToolingRefusal = (syntaxErrorsRemain = false) =>
     routeGateOurTooling && routeVerdict(syntaxErrorsRemain) === null;
@@ -397,6 +414,7 @@ async function handlePOST(req: Request, ctx: { params: Promise<{ chatId: string 
     // fixer, and uses the existing fixed refine price only as an eligibility
     // preflight. Dynamic usage settlement remains the only debit.
     const requestClaimKey = getLlmUsageContext().claimKey;
+    ourCostRunKey = requestClaimKey ?? `repair-route:${internalVersionId}:${crypto.randomUUID()}`;
     const preflight = await prepareRepairBilling(req, {
       chatId,
       versionId: internalVersionId,
@@ -850,7 +868,7 @@ async function handlePOST(req: Request, ctx: { params: Promise<{ chatId: string 
         // (its order stays open and is charged as before), so an empty call
         // can never turn an offered repair into a stop with two free repairs.
         if (failedNoContext && ourToolingRefusal()) {
-          await settleOurFaultRun(currentVersionId, "repair_route_our_tooling", "install_tooling");
+          await settleOurFaultRun(currentVersionId, "repair_route_our_tooling");
         } else if (failedNoContext) {
           await settleFailedVersion(currentVersionId, versionFailedBeforeRepair ? routeVerdict() : null);
         }
@@ -877,6 +895,24 @@ async function handlePOST(req: Request, ctx: { params: Promise<{ chatId: string 
         ]).catch((err) => {
           console.warn("[repair] Failed to log no-context repair outcome:", err);
         });
+      },
+      // PR E (`SM-223`, the owner's decision 2026-12-14): when the check
+      // before the fixer refused only on our install tooling (which the
+      // customer's code can bring about, a hanging `preinstall`), the fixer
+      // runs at our cost: the internal guard reserves the run, or refuses it
+      // at its limit. Any other run follows the ordinary rules and is never
+      // refused here.
+      beforeFixer: async () => {
+        if (!ourToolingRefusal() || !dbConfigured) return null;
+        const refusal = await admitOurCostRunForChat({
+          chatId,
+          versionId: currentVersionId,
+          runKey: ourCostRunKey ?? `repair-route:${currentVersionId}:${crypto.randomUUID()}`,
+          reason: "repair_route_our_tooling",
+          reserve: true,
+        });
+        if (!refusal) ourCostReserved = true;
+        return refusal;
       },
       onAttemptPromotion: async (projectContent, method, options) => {
         const promote = await promoteIfPostRepairGatePasses({
@@ -957,18 +993,52 @@ async function handlePOST(req: Request, ctx: { params: Promise<{ chatId: string 
       }
     }
 
+    // PR E (`SM-223`): the guard on our cost refused the fixer. No fixer ran;
+    // the run is ours as it would have been (a paid request stopped as
+    // `our_fault`, the booking back, no verdict), but it is not counted again.
+    // The version is failed as after a fixer that could not repair it.
+    const guardRefusal = loopResult.ourCostGuard;
+    if (guardRefusal) {
+      await settleOurFaultRun(currentVersionId, "repair_route_our_cost_guard", { countInGuard: false });
+      if (dbConfigured && !staleBaseNoOp) {
+        ownershipLost = !(await failAfterRepair(currentVersionId,
+          "Server repair not run: the limit for repairs at our cost was reached. Nothing was charged.", null));
+      }
+      logRepair(chatId, currentVersionId, "llm", false, 0, loopResult.remainingErrors, null,
+        repairContext.qualityGateMeta, loopResult.errorManifest);
+      return NextResponse.json(
+        {
+          success: false,
+          repaired: false,
+          error: ourCostGuardMessage(guardRefusal),
+          code: OUR_COST_GUARD_CODE,
+          retryable: false,
+          reopensAt: guardRefusal.reopensAt.toISOString(),
+        },
+        { status: 409 },
+      );
+    }
+
     // Point 4 of the review of #2246: the fixer's provider failed, so the run
     // ended in our fault, not the caller's. A booking goes back, also a paid
     // one; a paid request is stopped as `our_fault` (SM-180's rule) and the
     // version gets no `rejected` verdict from this run.
     // M1 on #2246: so did a gate that refused only on our own install tooling,
     // when no check of this run refused the code.
+    // F3 on #2254 (PR E, the owner's decision 2026-12-14): so did our time
+    // budget running out, when no check of this run refused the code. It
+    // costs 0 and counts in the guard on our cost, like the gate's own
+    // deadline (`repair_route_gate_unavailable` in the catch).
     const syntaxRefused = loopResult.remainingErrors > 0 || loopResult.improvedSyntax;
     const providerFault = loopResult.fixerProviderFault === true && !loopResult.promoted;
-    const ourFault = providerFault || (!loopResult.promoted && ourToolingRefusal(syntaxRefused));
+    const toolingFault = !loopResult.promoted && ourToolingRefusal(syntaxRefused);
+    const timeBudgetFault = !loopResult.promoted && loopResult.earlyStopReason === "time_budget_exceeded" &&
+      routeVerdict(syntaxRefused) === null;
+    const ourFault = providerFault || toolingFault || timeBudgetFault;
     if (ourFault) {
       if (providerFault) await settleOurFaultRun(currentVersionId, "repair_route_provider_fault");
-      else await settleOurFaultRun(currentVersionId, "repair_route_our_tooling", "install_tooling");
+      else if (toolingFault) await settleOurFaultRun(currentVersionId, "repair_route_our_tooling");
+      else await settleOurFaultRun(currentVersionId, "repair_route_time_budget");
     }
 
     if (!loopResult.promoted && dbConfigured && !staleBaseNoOp) {
@@ -987,9 +1057,8 @@ async function handlePOST(req: Request, ctx: { params: Promise<{ chatId: string 
       // needs the route's own checks to have refused that code in this run: the
       // gate failed it, a protected file is missing, or the server's syntax
       // check found errors (still there, or fixed only in the unsaved
-      // candidate). The time budget is no fault of ours here, since a large
-      // context from the caller makes every pass slower; without such a
-      // refusal there is no verdict.
+      // candidate). Without such a refusal there is no verdict; a run that
+      // ended in our fault (above, also our time budget since PR E) gives none.
       ownershipLost = !(await failAfterRepair(currentVersionId, failSummary,
         ourFault ? null : routeVerdict(syntaxRefused)));
     } else if (staleBaseNoOp) {
@@ -1051,7 +1120,7 @@ async function handlePOST(req: Request, ctx: { params: Promise<{ chatId: string 
                 : loopResult.earlyStopReason === "blocker_unresolved"
                   ? "Reparationen stoppades: samma fel fanns kvar efter två försök. Beskriv felet i chatten eller redigera filen manuellt."
                   : loopResult.earlyStopReason === "time_budget_exceeded"
-                    ? "Reparationen avbröts: tidsbudgeten tog slut innan felen kunde lösas. Försök igen eller redigera filen manuellt."
+                    ? `Reparationen avbröts: tidsbudgeten tog slut innan felen kunde lösas.${timeBudgetFault ? " Avbrottet låg hos oss och kostade ingenting." : ""} Försök igen eller redigera filen manuellt.`
                     : loopResult.remainingErrors === 0
                       ? `Automatisk reparation kunde inte lösa bygg-/typfelet efter ${llmPasses} försök (koden är syntaktiskt korrekt men quality-gaten failar fortfarande). Prova en mindre eller mer specifik prompt, eller redigera filen manuellt.`
                       : `Automatisk reparation ofullständig efter ${llmPasses} försök: ${loopResult.remainingErrors} kvarstående syntaxfel. Prova en mindre eller mer specifik prompt, eller redigera filen manuellt.`,
@@ -1068,13 +1137,15 @@ async function handlePOST(req: Request, ctx: { params: Promise<{ chatId: string 
     // throws, so nothing of it is settled here.
     // F1 on the review of #2254 (N1): only when no check of this run had
     // refused the code and no repair was saved. A verdict the route already
-    // has stays (`rejected`, counted as before), and a saved repair is charged
-    // as before; then only a free booking goes back.
+    // has stays (`rejected`, counted as before) and only a free booking goes
+    // back; a saved repair is charged as before.
+    // N3 on #2254 (PR E): a booking that produced a saved repair was used,
+    // free or not, so it never goes back.
     const caughtVerdict = routeVerdict();
     if (internalVersionId && caughtVerdict === null && !repairSaved) {
       await settleOurFaultRun(internalVersionId,
         err instanceof QualityGateUnavailableError ? "repair_route_gate_unavailable" : "repair_route_crash");
-    } else {
+    } else if (!repairSaved) {
       await releaseBookedRepair();
     }
     // #260 Codex P2 (no fail of B from a stale repair): a crash must NOT finalize
@@ -1133,6 +1204,11 @@ async function handlePOST(req: Request, ctx: { params: Promise<{ chatId: string 
     }
     return NextResponse.json({ error: "Repair failed" }, { status: 500 });
   } finally {
+    // PR E: a run the guard reserved before its fixer that did not end in our
+    // fault (a saved repair, a refused code) gives its place back.
+    if (ourCostReserved && !ourFaultSettled && resolvedChatId && ourCostRunKey) {
+      await releaseOurCostRunForChat({ chatId: resolvedChatId, runKey: ourCostRunKey });
+    }
     // Point 5 of the review of #2246: a run that saved nothing (no context, a
     // stale base, a failed gate, a crash) gives the open repair back to the
     // request whose code is still on the version, under the marker's lock and

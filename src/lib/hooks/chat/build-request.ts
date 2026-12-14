@@ -108,11 +108,18 @@ export { UNCONFIRMED_REGISTER_ADDRESS_MESSAGE, UNCONFIRMED_REGISTER_ADDRESS_REAS
 /** SM-201: the server could not verify the automatic fix and ran nothing (`system-autofix.ts`). */
 export { SYSTEM_AUTOFIX_UNVERIFIED_REASON };
 
+/**
+ * B1 on #2290: the guard on our cost refused the build start (the server's
+ * `OUR_COST_GUARD_CODE`). Written out here so the client bundle never imports
+ * the billing service.
+ */
+export const OUR_COST_RETRY_LIMIT_REASON = "our_cost_retry_limit";
+
 export function isDefiniteBuildRejection(status: number, data: Record<string, unknown> | null) {
   if ([400, 401, 403, 404, 412].includes(status)) return true;
   return status === 409 && ["stale_base_version", "build_request_failed", "draft_needs_first_build",
     "quick_start_taken", REPAIR_CAP_REACHED_REASON, UNCONFIRMED_REGISTER_ADDRESS_REASON,
-    SYSTEM_AUTOFIX_UNVERIFIED_REASON].includes(String(data?.reason));
+    SYSTEM_AUTOFIX_UNVERIFIED_REASON, OUR_COST_RETRY_LIMIT_REASON].includes(String(data?.reason));
 }
 
 export function finishBuildRequest(scope: string, id: string) {

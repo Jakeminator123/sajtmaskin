@@ -2221,13 +2221,14 @@ describe("POST quality-gate", () => {
       qualityGateAllPassed.mockReturnValue(false);
 
       expect((await send()).status).toBe(200);
+      // B1b on #2290: named, so the guard on our cost counts it for the build start.
       expect(settleGenerationBillingAfterVerification).toHaveBeenCalledExactlyOnceWith(
-        expect.objectContaining({ qualityGateVerdict: "our_fault" }));
+        expect.objectContaining({ qualityGateVerdict: "our_fault", qualityGateStopCause: "gate_tooling" }));
     });
 
     // SM-224: an install that failed on our own tooling, which the host marks
-    // repairable, is our fault too; one that failed on the code is not. F2 on
-    // #2254: the former is named, so its stop counts in the cap of ten.
+    // repairable, is our fault too; one that failed on the code is not. The
+    // former is named, as the guard on our cost's reason (PR E).
     it.each([
       ["timeout", "our_fault", "install_tooling"],
       ["missing_package", "rejected", undefined],

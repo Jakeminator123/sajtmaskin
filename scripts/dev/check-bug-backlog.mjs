@@ -314,6 +314,15 @@ const RETIRED_ID_LEDGER = Object.freeze([
   // En snabbandring (ocksa effektbrytaren) skriver samma kallkvitto och nollar
   // inte versionens reparationstak.
   "SM-232",
+  // Samma dag, PR E: SM-212 stangs som inte tillamplig (samordnarens beslut,
+  // snabbkampanjens markor far aldrig ett reparationsstopp); skyddet mot omtag
+  // pa var bekostnad (tre per version, tio per konto och dygn) tar
+  // deployreparationens oavgjorda vag, och en tidsbudget som tar slut i
+  // reparationsrutten ar vart fel (SM-223); kundens avbrutna reparation pa
+  // plats debiteras ocksa efter ett senare utslag (SM-231).
+  "SM-212",
+  "SM-223",
+  "SM-231",
 ]);
 
 /**

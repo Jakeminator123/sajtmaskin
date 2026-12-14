@@ -37,6 +37,8 @@ describe("build order identity across interrupted streams", () => {
     expect(isDefiniteBuildRejection(409, { reason: "draft_needs_first_build" })).toBe(true);
     // B9: the register address guard refused before anything was saved.
     expect(isDefiniteBuildRejection(409, { reason: "unconfirmed_register_address" })).toBe(true);
+    // B1 on #2290: the guard on our cost refused the build start before any work.
+    expect(isDefiniteBuildRejection(409, { reason: "our_cost_retry_limit" })).toBe(true);
     expect(isDefiniteBuildRejection(401, { requiresAuth: true })).toBe(true);
     expect(isDefiniteBuildRejection(412, { error: "tier3_env_not_ready" })).toBe(true);
   });

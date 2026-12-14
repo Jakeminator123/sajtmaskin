@@ -19,6 +19,7 @@ import { withRepairPhaseSignal } from "@/lib/gen/verify/repair-phase-signal";
 import { getVercelDeploymentBuildLogText } from "@/lib/vercel/vercel-deploy";
 import { DEPLOY_REPAIR_ORIGIN } from "@/lib/db/repair-files-payload";
 import type { QualityGateRepairRequest } from "@/lib/db/services/generation-billing";
+import type { OurCostGuardRefusal } from "@/lib/db/services/our-cost-guard";
 
 export type DeployRepairStatus =
   /** En repair sparades och väntar på accept + manuell ompublicering. */
@@ -30,7 +31,12 @@ export type DeployRepairStatus =
   /** En nyare version finns — reparera den senaste i stället. */
   | "superseded"
   /** Kunde inte startas (kvalitetskontroll otillgänglig / DB ej konfigurerad). */
-  | "unavailable";
+  | "unavailable"
+  /**
+   * PR E (`SM-223`): skyddet mot omtag på vår bekostnad stoppade fixern
+   * (tre per version, tio per konto och dygn). Inget debiterades.
+   */
+  | "our_cost_guard";
 
 export interface RunDeployBuildRepairResult {
   status: DeployRepairStatus;
@@ -50,6 +56,8 @@ export interface RunDeployBuildRepairResult {
    * nät, kvot eller en incident). Ingen fixer kördes.
    */
   notCodeError?: true;
+  /** PR E: skyddets avslag, för svaret (status `our_cost_guard`). */
+  ourCostGuard?: OurCostGuardRefusal;
 }
 
 export interface RunDeployBuildRepairParams {
@@ -137,6 +145,10 @@ export async function runDeployBuildRepair(
   });
 
   const ourCost = outcome.ourCost === true;
+  if (outcome.ourCostGuard) {
+    // PR E: no fixer ran; the run is ours and its booking goes back.
+    return { status: "our_cost_guard", ourFault: true, ourCostGuard: outcome.ourCostGuard };
+  }
   if (outcome.repairAvailable && repairPayloadRef.current) {
     return {
       status: "repair_available",

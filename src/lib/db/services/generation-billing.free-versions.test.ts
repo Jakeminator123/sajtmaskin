@@ -32,9 +32,9 @@ vi.mock("./kostnadsfri-campaign", () => ({
 const unbilledReopen = vi.hoisted(() =>
   vi.fn(async (_input: unknown, _now?: Date, _executor?: unknown) => ({ released: 0 })));
 /**
- * F2 on #2254: the rows of the cap of ten in `prompt_handoffs`, written here
- * by the cap's own writer's rule (one row per account and run key) and read by
- * the cap's real reader through the fake below.
+ * The rows of the caps in `prompt_handoffs`, written here by the caps' own
+ * writer's rule (one row per account and run key) and read by the caps' real
+ * reader through the fake below. PR E: an `our_fault` stop never writes one.
  */
 const handoffs = vi.hoisted(() => [] as Array<Record<string, unknown>>);
 const unbilledRecord = vi.hoisted(() => vi.fn(async (input: {
@@ -50,6 +50,20 @@ vi.mock("./unbilled-order-block", async (importOriginal) => ({
   ...await importOriginal<typeof import("./unbilled-order-block")>(),
   reopenUnbilledOrderBuildBlock: unbilledReopen,
   recordUnbilledOrder: unbilledRecord,
+}));
+/**
+ * PR E: the internal guard's counted runs, by its writer's rule (one row per
+ * account and run key). The guard's SQL has its own tests.
+ */
+const ourCostRuns = vi.hoisted(() => [] as Array<Record<string, unknown>>);
+vi.mock("./our-cost-guard", async (importOriginal) => ({
+  ...await importOriginal<typeof import("./our-cost-guard")>(),
+  recordOurCostRun: async (input: { userId: string; versionId: string; runKey: string; reason: string }) => {
+    if (ourCostRuns.some((row) => row.user_id === input.userId && row.run_key === input.runKey)) return false;
+    ourCostRuns.push({ user_id: input.userId, version_id: input.versionId, run_key: input.runKey, reason: input.reason,
+      created_at: new Date() });
+    return true;
+  },
 }));
 /** SM-202: restore groups by version; a version outside any group is alone. The SQL has its own tests. */
 const restoreGroups = vi.hoisted(() => new Map<string, string[]>());
@@ -352,8 +366,10 @@ fake.db = {
 const billing = await import("./generation-billing");
 const order = await import("./quality-gate-order");
 const waivedRepair = await import("@/lib/api/engine/chats/waived-version-repair");
-const { accountBuildBlockResponse, readAccountBuildBlock } = await import("@/lib/credits/quality-gate-build-block");
-const { REPEATED_ORDER_BUILD_BLOCK_CODE } = await import("./unbilled-order-block");
+const { ourCostBuildBlockResponse, readAccountBuildBlock } = await import("@/lib/credits/quality-gate-build-block");
+const { ourCostBuildStartLimit } = await import("./our-cost-guard");
+const { qualityGateStopCause } = await import("@/lib/gen/verify/server-verify/quality-gate-outcome");
+const { GATE_TOOLING_STOP_CAUSE } = await import("@/lib/gen/verify/gate-code-refusal");
 
 const USER = "user_h25";
 const CHAT = "chat_h25";
@@ -451,6 +467,7 @@ function resetState() {
   state.locks.clear();
   state.trace = [];
   handoffs.length = 0;
+  ourCostRuns.length = 0;
   restoreGroups.clear();
   txSeq = 0;
 }
@@ -1278,6 +1295,38 @@ describe("D04: en version som kvalitetsgrinden slutligt stoppar", () => {
     return settleStop(versionId, verdict);
   };
 
+  // SM-231 (PR E, fynd F1 on #2274): the customer stopped a repair in place
+  // while the order was open (the conflict notes the request, SQL in the
+  // recovery test). A later rejection stops the order and gives the build
+  // back, but the stopped repair's own usage stays charged (the owner's
+  // decision 2026-12-12: the customer's own stop is charged).
+  describe("SM-231: kundens avbrutna reparation på plats", () => {
+    const twoCalls = calculateCustomerCharge({ providerCostMicroUsd: 2 * COST_MICRO_USD, ...PRICING }).credits;
+
+    it("en senare underkänd kontroll ger tillbaka bygget men inte den avbrutna reparationens egen kostnad", async () => {
+      seedUser({ diamonds: 100, free_generation_available: false });
+      seedOrder("v1", { free_generation_eligible: false,
+        price_breakdown: { qualityGateOrder: "open", qualityGateCustomerStoppedRepairs: ["fix"] } });
+      repairUsage("v1", "fix");
+      expect(await settle("v1")).toMatchObject({ status: "charged", creditsCharged: twoCalls });
+      expect(breakdown("v1").qualityGateCustomerStoppedRepairs).toEqual(["fix"]);
+
+      expect(await stopped("v1")).toMatchObject({ status: "charged", creditsCharged: EXPECTED_CHARGE,
+        creditsRefundedThisRun: twoCalls - EXPECTED_CHARGE });
+      expect(user()).toMatchObject({ diamonds: 100 - EXPECTED_CHARGE });
+      expect(breakdown("v1")).toMatchObject({ qualityGateStop: "rejected", qualityGateCustomerStoppedRepairs: ["fix"] });
+    });
+
+    it("utan en avbruten reparation ger samma underkännande tillbaka allt, som förut", async () => {
+      seedUser({ diamonds: 100, free_generation_available: false });
+      seedOrder("v1", { free_generation_eligible: false });
+      repairUsage("v1", "fix");
+      expect(await settle("v1")).toMatchObject({ creditsCharged: twoCalls });
+      expect(await stopped("v1")).toMatchObject({ status: REJECTED, creditsCharged: 0 });
+      expect(user()).toMatchObject({ diamonds: 100 });
+    });
+  });
+
   describe("punkt A: kostar 0 och tar ingen gratisversion, exakt en gång", () => {
     it("ger tillbaka det som debiterades medan kontrollen pågick, och vår kostnad står kvar i usage och på markören", async () => {
       seedUser({ diamonds: 100, free_generation_available: false });
@@ -1662,62 +1711,162 @@ describe("D04: en version som kvalitetsgrinden slutligt stoppar", () => {
     });
   });
 
-  // F2 on #2254 (the coordinator's decision, the owner is asked afterwards):
-  // an `our_fault` stop on our install tooling, which the customer's code can
-  // bring about, still costs 0 but counts in the cap of ten (G4); every other
-  // `our_fault` counts in no cap.
-  describe("F2 på #2254: vårt installfel räknas i taket på tio", () => {
-    const stopOnOurTooling = (versionId: string, cause: "install_tooling" | null = "install_tooling",
-      verdict: "rejected" | "our_fault" = "our_fault") => {
+  // PR E (the owner's decision 2026-12-14, replacing F2 on #2254): our
+  // install tooling's stop, which the customer's code can bring about, costs
+  // 0 and counts in none of the customer's caps (G1, G2); like every
+  // `our_fault` stop it counts once in the internal guard on our cost.
+  // B1 on #2290 (the coordinator's choice (a)): ten such stops in 24 hours
+  // close the account's next build start in the guard, before any work; since
+  // B1b every other gate stop on our tooling counts with them.
+  describe("PR E: vårt installfel räknas bara i det interna skyddet, aldrig i taket på tio", () => {
+    const buildStartAfterRecordedStops = () => ourCostBuildStartLimit(ourCostRuns.map((row) => ({
+      reason: row.reason, createdAt: row.created_at as Date,
+    })));
+
+    const stopOnOurTooling = (versionId: string,
+      cause: import("./generation-billing").QualityGateStopCause | null = "install_tooling",
+      verdict: "rejected" | "our_fault" = "our_fault", repairRequest?: { claimKey: string; ordinaryPaid: true }) => {
       if (!state.billings.has(versionId)) seedOrder(versionId);
       gateRow(versionId, "failed");
       return billing.settleGenerationBilling({ chatId: CHAT, versionId, userId: USER, isTest: false,
-        qualityGateVerdict: verdict, ...(cause && { qualityGateStopCause: cause }) });
+        qualityGateVerdict: verdict, ...(cause && { qualityGateStopCause: cause }),
+        ...(repairRequest && { repairRequest }) });
     };
 
-    it("tio installfel samma dygn: det elfte bygget nekas med takets vanliga svar, och inget av dem debiteras", async () => {
+    it("elva installfel samma dygn: de tio första kostar 0 och står i skyddet, det elfte bygget nekas, inget debiteras", async () => {
       seedUser({ diamonds: 100, free_generation_available: false });
-      for (let i = 1; i <= 9; i++) {
+      for (let i = 1; i <= 10; i++) {
+        expect(buildStartAfterRecordedStops()).toBeNull();
         expect(await stopOnOurTooling(`t${i}`)).toMatchObject({ status: OUR_FAULT, creditsCharged: 0 });
       }
+      // The customer's caps are not touched: no row of the five or ten, no block of three.
       expect(await readAccountBuildBlock(USER)).toBeNull();
+      expect(handoffs).toEqual([]);
+      expect(await billing.getQualityGateBuildBlock(USER)).toEqual({ blocked: false });
+      expect(ourCostRuns).toHaveLength(10);
+      expect(ourCostRuns[0]).toMatchObject({ user_id: USER, version_id: "t1", run_key: "order-stop:t1", reason: "install_tooling" });
 
-      await stopOnOurTooling("t10");
-      const block = await readAccountBuildBlock(USER);
-      expect(block).toMatchObject({ blocked: true, kind: "repeated_orders", orders: 10 });
-      const refusal = accountBuildBlockResponse(block!);
-      expect(refusal.status).toBe(403);
-      expect(await refusal.json()).toMatchObject({ code: REPEATED_ORDER_BUILD_BLOCK_CODE, limitReached: true });
+      // The eleventh build start: the guard's limit over the stops the
+      // settlement recorded refuses it with 409 before generation, booking or charge.
+      const refusal = buildStartAfterRecordedStops();
+      expect(refusal).toMatchObject({ scope: "build", runs: 10 });
+      const response = ourCostBuildBlockResponse(refusal!);
+      expect(response.status).toBe(409);
+      expect(await response.json()).toMatchObject({ code: "our_cost_retry_limit", retryable: false, limitReached: true });
 
-      // Never charged, and the quality gate's block of three is not touched.
+      // Never charged.
       expect(user()).toMatchObject({ diamonds: 100 });
       expect(state.transactions.filter((row) => row.type === "generation_usage")).toEqual([]);
-      expect(handoffs.map((row) => row.reason)).toEqual(Array(10).fill(billing.INSTALL_TOOLING_STOP_REASON));
-      expect(await billing.getQualityGateBuildBlock(USER)).toEqual({ blocked: false });
     });
 
-    it("räknas en gång per stopp; övriga our_fault och ett underkännande räknas inte här", async () => {
+    // B1b on #2290: the review's two tricks, a `preinstall` that writes ENOSPC
+    // and exits 1 (the host: `no_space`, `repairable: false`) and a
+    // `postinstall` that deletes typescript (the probe: `repairable: false`).
+    // The gate's own classification names them, and they count with the
+    // installs: the tenth stop closes the next build start, nothing is charged.
+    it("B1b: ENOSPC i preinstall och raderat typescript räknas i skyddet; det elfte bygget nekas, inget debiteras", async () => {
+      seedUser({ diamonds: 100, free_generation_available: false });
+      const enospc = { check: "install", passed: false, repairable: false, exitCode: 1, failureKind: "tooling" as const,
+        output: "npm install --no-audit --include=dev failed with exit code 1 (no_space)" };
+      const noTypescript = { check: "typecheck", passed: false, repairable: false, exitCode: 2, failureKind: "tooling" as const,
+        output: "typecheck tooling/configuration error: installed project is missing node_modules/typescript/bin/tsc. " +
+          "No package download was attempted." };
+      const gateCause = (check: typeof enospc) => qualityGateStopCause({ kind: "failed", hostAdvisories: [],
+        evidence: { passed: false, checks: [check], verifyLaneDurationMs: 1, firstFailureCheck: check.check,
+          jobStartedAt: null, jobFinishedAt: null } });
+      for (let i = 1; i <= 10; i++) {
+        expect(buildStartAfterRecordedStops()).toBeNull();
+        const cause = gateCause(i % 2 === 1 ? enospc : noTypescript);
+        expect(cause).toBe("gate_tooling");
+        expect(await stopOnOurTooling(`b${i}`, cause ?? null)).toMatchObject({ status: OUR_FAULT, creditsCharged: 0 });
+      }
+      expect(ourCostRuns.map((row) => row.reason)).toEqual(Array.from({ length: 10 }, () => "gate_tooling"));
+      expect(buildStartAfterRecordedStops()).toMatchObject({ scope: "build", runs: 10 });
+      expect(await readAccountBuildBlock(USER)).toBeNull();
+      expect(user()).toMatchObject({ diamonds: 100 });
+      expect(state.transactions.filter((row) => row.type === "generation_usage")).toEqual([]);
+    });
+
+    // T1 and T1b on #2290: the watchdog fails a pending integrations row that
+    // is the chat's latest version as our fault, gives back the charge and
+    // names the gate's cause (`settle-stale-verification.test.ts`), whether
+    // the gate started and hung, the repair route overwrote the row's summary,
+    // or the customer's code stopped the chain before the gate. Ten such stops
+    // close the build start, alternating the paths.
+    it("T1b: tio vakthundsstopp på chattens senaste väntande version nekar byggstarten, också när grinden aldrig startade", async () => {
+      seedUser({ diamonds: 100, free_generation_available: false });
+      state.chatOwner = USER;
+      const watchdogStop = (versionId: string) => {
+        if (!state.billings.has(versionId)) seedOrder(versionId);
+        gateRow(versionId, "failed");
+        return billing.settleFailedOrder({ chatId: CHAT, versionId, verdict: "our_fault",
+          source: "stale_verification_watchdog", cause: GATE_TOOLING_STOP_CAUSE });
+      };
+      for (let i = 1; i <= 10; i++) {
+        expect(buildStartAfterRecordedStops()).toBeNull();
+        await watchdogStop(i % 2 === 1 ? `a${i}` : `b${i}`);
+      }
+      expect(ourCostRuns.map((row) => row.reason)).toEqual(Array.from({ length: 10 }, () => "gate_tooling"));
+      expect(buildStartAfterRecordedStops()).toMatchObject({ scope: "build", runs: 10 });
+      expect(user()).toMatchObject({ diamonds: 100 });
+      expect(state.transactions.filter((row) => row.type === "generation_usage")).toEqual([]);
+    });
+
+    it("installfel och övriga verktygsfel räknas tillsammans mot samma gräns", async () => {
+      seedUser({ diamonds: 100, free_generation_available: false });
+      for (let i = 1; i <= 4; i++) await stopOnOurTooling(`i${i}`, "install_tooling");
+      for (let i = 1; i <= 5; i++) await stopOnOurTooling(`g${i}`, "gate_tooling");
+      expect(buildStartAfterRecordedStops()).toBeNull();
+      await stopOnOurTooling("g6", "gate_tooling");
+      expect(buildStartAfterRecordedStops()).toMatchObject({ scope: "build", runs: 10 });
+    });
+
+    // Our crash or a provider fault in the generation, and the watchdog on a
+    // superseded version or another state, give no cause: they never close
+    // the build start.
+    it("andra our_fault-stopp stänger aldrig byggstarten, hur många de än är", async () => {
+      seedUser({ diamonds: 100, free_generation_available: false });
+      state.chatOwner = USER;
+      for (let i = 1; i <= 6; i++) await stopOnOurTooling(`o${i}`, null);
+      for (let i = 1; i <= 6; i++) {
+        seedOrder(`w${i}`);
+        gateRow(`w${i}`, "failed");
+        await billing.settleFailedOrder({ chatId: CHAT, versionId: `w${i}`, verdict: "our_fault",
+          source: "stale_verification_watchdog" });
+      }
+      expect(ourCostRuns).toHaveLength(12);
+      expect(ourCostRuns.map((row) => row.reason)).toEqual(Array.from({ length: 12 }, () => "our_fault"));
+      expect(buildStartAfterRecordedStops()).toBeNull();
+    });
+
+    it("räknas en gång per stopp, också övriga our_fault; ett underkännande räknas inte i skyddet", async () => {
       seedUser({ diamonds: 100, free_generation_available: false });
       await stopOnOurTooling("t1");
       await stopOnOurTooling("t1");
       await stopOnOurTooling("o1", null);
       await stopOnOurTooling("r1", "install_tooling", "rejected");
-      expect(handoffs).toEqual([expect.objectContaining({ user_id: USER, kind: "repeated", reason: "install_tooling" })]);
+      expect(ourCostRuns).toEqual([
+        expect.objectContaining({ version_id: "t1", reason: "install_tooling" }),
+        expect.objectContaining({ version_id: "o1", run_key: "order-stop:o1", reason: "our_fault" }),
+      ]);
+      expect(handoffs).toEqual([]);
     });
 
-    it("reparationsruttens betalda begäran som grinden vägrade på vårt verktyg räknas också, en gång", async () => {
+    it("en namngiven begäran räknas på sin egen nyckel, samma rad som reservationen före fixern", async () => {
+      seedUser({ diamonds: 100, free_generation_available: false });
+      await stopOnOurTooling("d1", null, "our_fault", { claimKey: "deploy-req", ordinaryPaid: true });
+      expect(ourCostRuns).toEqual([expect.objectContaining({ version_id: "d1", run_key: "deploy-req" })]);
+    });
+
+    it("reparationsruttens betalda begäran stoppas som vårt fel utan rad här: rutten räknar sin körning själv", async () => {
       seedUser({ diamonds: 100 });
       state.chatOwner = USER;
-      seedOrder("a", { free_generation_eligible: false, claim_keys: ["base", "dep", "prov"],
+      seedOrder("a", { free_generation_eligible: false, claim_keys: ["base", "dep"],
         price_breakdown: { qualityGateOrder: "approved" } });
-      const interrupted = (claimKey: string, cause?: "install_tooling") => billing.settleRepairInterruptedByOurFault({
-        chatId: CHAT, versionId: "a", repairRequest: { claimKey, ordinaryPaid: true },
-        source: "repair_route_our_tooling", ...(cause && { cause }) });
-
-      expect(await interrupted("dep", "install_tooling")).toBe(true);
-      expect(await interrupted("dep", "install_tooling")).toBe(false);
-      expect(await interrupted("prov")).toBe(true);
-      expect(handoffs).toEqual([expect.objectContaining({ user_id: USER, kind: "repeated", reason: "install_tooling" })]);
+      expect(await billing.settleRepairInterruptedByOurFault({ chatId: CHAT, versionId: "a",
+        repairRequest: { claimKey: "dep", ordinaryPaid: true }, source: "repair_route_our_tooling" })).toBe(true);
+      expect(handoffs).toEqual([]);
+      expect(ourCostRuns).toEqual([]);
     });
   });
 

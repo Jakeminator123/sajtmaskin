@@ -68,7 +68,7 @@ vi.mock("./f3-readiness", () => ({
 }));
 
 import { serializeCodeProject } from "@/lib/gen/parser";
-import { tryServerRepairLoop } from "./repair-execution";
+import { OUR_COST_GUARD_REPAIR_SUMMARY, tryServerRepairLoop } from "./repair-execution";
 
 const pageFile = {
   path: "app/page.tsx",
@@ -224,6 +224,27 @@ describe("tryServerRepairLoop threads verifyDeadlineEpochMs (C4)", () => {
       repairAuthority: "manual" });
 
     expect(seen).toEqual([refused ? { promoted: false, codeRefused: true } : { promoted: false }]);
+  });
+
+  // PR E: the guard on our cost reaches the loop, and its refusal fails the
+  // row without a fixer call and is passed on to the caller.
+  it("passes the guard on our cost to the loop and fails the row on its refusal", async () => {
+    const refusal = { scope: "version" as const, runs: 3, reopensAt: new Date("2026-12-15T10:00:00.000Z") };
+    const beforeFixer = vi.fn(async () => refusal);
+    runRepairLoop.mockImplementation(async (params: { beforeFixer?: typeof beforeFixer }) => {
+      const refused = await params.beforeFixer?.();
+      return { promoted: false, method: null, llmPasses: 0, earlyStopReason: null, remainingErrors: 0,
+        improvedSyntax: false, noContext: false, errorManifest: [], codeCheck: "undecided", ourCostGuard: refused };
+    });
+
+    const outcome = await tryServerRepairLoop({ chatId: "chat-c4", versionId: "ver-c4", codeFiles: projectFiles,
+      baseFilesJson: JSON.stringify(projectFiles), failedOutputs: [{ check: "build", exitCode: 1, output: "boom" }],
+      verifyLaneDurationMs: 0, firstFailureCheck: "build", jobStartedAt: null, jobFinishedAt: null, stage: "design",
+      repairAuthority: "manual", beforeFixer });
+
+    expect(beforeFixer).toHaveBeenCalledOnce();
+    expect(outcome).toMatchObject({ codeCheck: "undecided", ourCostGuard: refusal, reverifyCurrent: false });
+    expect(failVersionVerification).toHaveBeenCalledWith("ver-c4", OUR_COST_GUARD_REPAIR_SUMMARY, undefined);
   });
 
   it("hydrates authenticated history with its original scope and retains occupied slots", async () => {

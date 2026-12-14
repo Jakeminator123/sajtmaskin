@@ -11,6 +11,7 @@ import {
   leaseTableExists,
   type Version,
 } from "@/lib/db/chat-repository-pg";
+import { GATE_TOOLING_STOP_CAUSE } from "./gate-code-refusal";
 import { REPAIR_ABORTED_SUMMARY } from "./repair-abort-copy";
 import {
   isCurrentIntegrationMigrationHold,
@@ -102,7 +103,9 @@ export async function settleStaleVerificationIfNeeded(
      * eternal spinner). The caller threads the chat-head check (mirrors the
      * quality-gate route's `isLatestVersionForChat`). Omitted → treated as head
      * (backwards-compatible). Best-effort: a throw is treated as head so a
-     * transient read error never blocks the green recovery.
+     * transient read error never blocks the green recovery. T1b on #2290: it
+     * also decides whether a failed pending row counts in the guard on our
+     * cost (only the head does).
      */
     resolveIsHeadVersion?: () => Promise<boolean> | boolean;
   },
@@ -260,10 +263,20 @@ export async function settleStaleVerificationIfNeeded(
   if (timedOutVersion?.applied) {
     // F07, point D: the verification never finished, so the order failed by
     // our fault. An open order costs 0 and never counts toward the build
-    // block; an approved or already stopped one is left as it is.
+    // block; an approved or already stopped one is left as it is. T1b on
+    // #2290 (the coordinator's rule): a pending row (integrations only, above)
+    // that is the chat's latest version counts in the guard on our cost with
+    // the gate's other stops on our tooling, whatever its summary and whether
+    // or not the gate started. Once the customer's files exist we cannot tell
+    // our interruption from their code, and a limit the customer can opt out
+    // of is none. A superseded row, and every other state, gives no cause.
+    // The head read is best effort like the green branch above: omitted or a
+    // throw reads as head.
+    const countsAsGateStop = version.verification_state === "pending" &&
+      (await Promise.resolve().then(() => opts?.resolveIsHeadVersion?.()).catch(() => true)) !== false;
     const { settleFailedOrder } = await import("@/lib/db/services/generation-billing");
     await settleFailedOrder({ chatId: version.chat_id, versionId: version.id, verdict: "our_fault",
-      source: "stale_verification_watchdog" });
+      source: "stale_verification_watchdog", ...(countsAsGateStop && { cause: GATE_TOOLING_STOP_CAUSE }) });
     return { version: timedOutVersion.version, failed: true };
   }
   return { version, failed: false };

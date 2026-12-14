@@ -780,3 +780,46 @@ describe("runRepairLoop — the code check before the fixer and the fixer's prov
     expect(result).not.toHaveProperty("fixerProviderFault");
   });
 });
+
+// PR E (the owner's decision 2026-12-14): the caller's guard on runs at our
+// cost is asked once, after the check and before the first fixer call.
+describe("runRepairLoop — the guard on our cost before the fixer (PR E)", () => {
+  const base = { failedOutputs: [gateFailure], contextLines: [], maxLlmPasses: 2, llmTimeoutMs: 1_000,
+    enableTargetedRepair: false };
+  const refusal = { scope: "account" as const, runs: 10, reopensAt: new Date("2026-12-15T10:00:00.000Z") };
+
+  beforeEach(() => {
+    runLlmFixer.mockReset();
+  });
+
+  it("a refusal ends the loop without any fixer call and says so", async () => {
+    runLlmFixer.mockResolvedValue(fixerSucceedsWithChange);
+    const beforeFixer = vi.fn(async () => refusal);
+    const result = await runRepairLoop({ ...base, initialContent: validPage, beforeFixer,
+      onAttemptPromotion: async () => ({ promoted: false }) });
+
+    expect(beforeFixer).toHaveBeenCalledExactlyOnceWith({ codeCheck: "undecided" });
+    expect(runLlmFixer).not.toHaveBeenCalled();
+    expect(result).toMatchObject({ promoted: false, llmPasses: 0, codeCheck: "undecided", ourCostGuard: refusal });
+  });
+
+  it("an admitted run goes on to the fixer, and the guard is asked once for all passes", async () => {
+    runLlmFixer.mockResolvedValue(fixerSucceedsWithChange);
+    const beforeFixer = vi.fn(async () => null);
+    const result = await runRepairLoop({ ...base, initialContent: validPage, beforeFixer,
+      onAttemptPromotion: async () => ({ promoted: false }) });
+
+    expect(beforeFixer).toHaveBeenCalledTimes(1);
+    expect(runLlmFixer).toHaveBeenCalled();
+    expect(result).not.toHaveProperty("ourCostGuard");
+  });
+
+  it("is never asked when the check before the fixer settled the run", async () => {
+    const beforeFixer = vi.fn(async () => refusal);
+    const result = await runRepairLoop({ ...base, initialContent: validPage, beforeFixer,
+      onAttemptPromotion: async () => ({ promoted: true }) });
+
+    expect(result.promoted).toBe(true);
+    expect(beforeFixer).not.toHaveBeenCalled();
+  });
+});

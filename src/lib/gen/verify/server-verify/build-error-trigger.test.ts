@@ -32,9 +32,11 @@ const settleFailedOrder = vi.hoisted(() => vi.fn());
 const markQualityGateOpenRepair = vi.hoisted(() => vi.fn());
 const restoreQualityGateOpenRepair = vi.hoisted(() => vi.fn());
 const settleRepairInterruptedByOurFault = vi.hoisted(() => vi.fn());
+const admitOurCostRunForChat = vi.hoisted(() => vi.fn());
+const recordOurCostRunForChat = vi.hoisted(() => vi.fn());
 // F07: this entry (a deploy repair) records the verdict itself; loaded on use.
 vi.mock("@/lib/db/services/generation-billing", () => ({ settleFailedOrder, markQualityGateOpenRepair,
-  restoreQualityGateOpenRepair, settleRepairInterruptedByOurFault }));
+  restoreQualityGateOpenRepair, settleRepairInterruptedByOurFault, admitOurCostRunForChat, recordOurCostRunForChat }));
 vi.mock("@/lib/db/services/server-repair-budget", () => ({ readServerRepairBudget }));
 
 vi.mock("@/lib/db/chat-repository-pg", () => ({
@@ -133,6 +135,8 @@ beforeEach(() => {
   settleFailedOrder.mockResolvedValue(undefined);
   markQualityGateOpenRepair.mockResolvedValue({ previous: null });
   restoreQualityGateOpenRepair.mockResolvedValue(true);
+  admitOurCostRunForChat.mockResolvedValue(null);
+  recordOurCostRunForChat.mockResolvedValue(undefined);
   settleRepairInterruptedByOurFault.mockResolvedValue(true);
 });
 
@@ -355,6 +359,90 @@ describe("triggerBuildErrorRepair — deployreparationen och kodfelet (samordnar
     expect(outcome.ourCost).toBeUndefined();
     expect(settleFailedOrder).toHaveBeenCalledExactlyOnceWith({ chatId, versionId, verdict: "rejected",
       source: "build_error_repair" });
+    expect(tryServerRepairLoop.mock.calls[0]![0]).not.toHaveProperty("beforeFixer");
+    expect(recordOurCostRunForChat).not.toHaveBeenCalled();
+  });
+});
+
+// PR E (`SM-223`, the owner's decision 2026-12-14): the deploy repair's fixer
+// at our cost is limited by the internal guard (three per version, ten per
+// account in 24 hours); a reproduced code error follows the repair rule.
+describe("triggerBuildErrorRepair — skyddet mot omtag på vår bekostnad (SM-223)", () => {
+  const repairRequest = { claimKey: "deploy-req", ordinaryPaid: true };
+  const refusal = { scope: "version" as const, runs: 3, reopensAt: new Date("2026-12-15T10:00:00.000Z") };
+  const deployRun = () => triggerBuildErrorRepair({ chatId, versionId, force: true, repairRequest,
+    repairProvenance: { origin: "deploy-repair", deploymentId: "dep-1" },
+    buildError: { stage: "vercel-deploy", message: "boom" } });
+  /** The loop asks the guard as the real one does, after its check and before its fixer. */
+  const loopAsking = (codeCheck: "reproduced" | "undecided", extra: Record<string, unknown> = {}) =>
+    tryServerRepairLoop.mockImplementation(async (input: { beforeFixer?: (signal: { codeCheck: string }) => Promise<unknown> }) => {
+      const refused = await input.beforeFixer?.({ codeCheck });
+      return { reverifyCurrent: false, buildOriginated: true, codeCheck, ...extra, ...(refused ? { ourCostGuard: refused } : {}) };
+    });
+
+  it("reserverar körningen under begärans nyckel innan fixern, och räknar den en gång", async () => {
+    loopAsking("undecided");
+
+    const outcome = await deployRun();
+
+    expect(admitOurCostRunForChat).toHaveBeenCalledExactlyOnceWith({ chatId, versionId, runKey: "deploy-req",
+      reason: "deploy_repair_our_cost", reserve: true });
+    expect(recordOurCostRunForChat).toHaveBeenCalledExactlyOnceWith({ chatId, versionId, runKey: "deploy-req",
+      reason: "deploy_repair_our_cost" });
+    expect(outcome).toMatchObject({ ourCost: true });
+    expect(outcome).not.toHaveProperty("ourCostGuard");
+  });
+
+  it("vid taket: ingen fixer, vårt fel utan utslag mot koden, begäran stoppas och räknas inte igen", async () => {
+    admitOurCostRunForChat.mockResolvedValue(refusal);
+    loopAsking("undecided");
+
+    const outcome = await deployRun();
+
+    expect(outcome).toMatchObject({ ourCost: true, ourCostGuard: refusal });
+    expect(settleFailedOrder).toHaveBeenCalledExactlyOnceWith({ chatId, versionId, verdict: "our_fault",
+      source: "build_error_repair", repairRequest });
+    expect(settleRepairInterruptedByOurFault).toHaveBeenCalledOnce();
+    expect(recordOurCostRunForChat).not.toHaveBeenCalled();
+    expect(restoreQualityGateOpenRepair).toHaveBeenCalledOnce();
+  });
+
+  it("ett kodfel som loopen återskapade frågar aldrig skyddet: reparationsregeln gäller", async () => {
+    admitOurCostRunForChat.mockResolvedValue(refusal);
+    loopAsking("reproduced");
+
+    const outcome = await deployRun();
+
+    expect(admitOurCostRunForChat).not.toHaveBeenCalled();
+    expect(outcome.ourCost).toBeUndefined();
+    expect(settleFailedOrder).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ verdict: "rejected" }));
+  });
+
+  it("fixerns leverantörsfel efter ett återskapat kodfel räknas i efterhand", async () => {
+    loopAsking("reproduced", { fixerProviderFault: true });
+
+    await deployRun();
+
+    expect(admitOurCostRunForChat).not.toHaveBeenCalled();
+    expect(recordOurCostRunForChat).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ runKey: "deploy-req" }));
+  });
+
+  it("en grind som klarade koden oförändrad körde ingen fixer och räknas inte", async () => {
+    tryServerRepairLoop.mockResolvedValue({ reverifyCurrent: false, buildOriginated: true, codeCheck: "not_reproduced" });
+
+    await deployRun();
+
+    expect(recordOurCostRunForChat).not.toHaveBeenCalled();
+  });
+
+  it.each(["lease_lost", "time_budget_exceeded"] as const)("%s som lämnar raden till pending räknas", async (reason) => {
+    tryServerRepairLoop.mockResolvedValue({ stop: { reason, retryable: true }, reverifyCurrent: false, codeCheck: "reproduced" });
+
+    await repairBuildErrorUnderLease({ chatId, versionId, holderRunId: "holder", snapshot: snapshot(BASE_FILES_JSON) as never,
+      force: true, repairRequest, buildError: { stage: "vercel-deploy", message: "boom" } });
+
+    expect(recordOurCostRunForChat).toHaveBeenCalledExactlyOnceWith({ chatId, versionId, runKey: "deploy-req",
+      reason: "deploy_repair_our_cost" });
   });
 });
 

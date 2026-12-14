@@ -89,20 +89,42 @@ export function qualityGateRefusedCode(results: readonly GateResultRow[] | null 
 }
 
 /**
+ * Why a gate that failed only on our side stopped the version: the reason the
+ * guard on our cost counts it under (PR E; B1 and B1b on #2290). Every check
+ * the gate runs is a tooling run on the customer's own files (install, build,
+ * typecheck, lint, a missing tool, a full disk), so the customer's code can
+ * bring every such failure about. `install_tooling`: one of the failures is an
+ * install on our tooling (`toolingInstallFailureKind`); `gate_tooling`: every
+ * other. All of them close the build start at the account limit
+ * (`ourCostBuildStartLimit`), so a new kind of tooling failure is counted
+ * without a change there.
+ */
+export const GATE_TOOLING_STOP_CAUSES = ["install_tooling", "gate_tooling"] as const;
+
+export type GateToolingStopCause = (typeof GATE_TOOLING_STOP_CAUSES)[number];
+
+/**
+ * Every gate stop on our tooling that is not an install on our tooling. Also
+ * the cause the stale-verification watchdog gives when it fails a pending
+ * integrations row that is the chat's latest version (T1 and T1b on #2290).
+ */
+export const GATE_TOOLING_STOP_CAUSE: GateToolingStopCause = "gate_tooling";
+
+/**
  * D04: the gate failed, and only on our side. Every failed check is our
  * tooling's or configuration's (`repairable: false`) or an install that
- * failed on our tooling (`toolingInstallFailureKind`, SM-224). `installTooling`
- * says one of them is such an install, which the customer's code can bring
- * about (F2 on #2254, the cap of ten). Null when nothing failed or a failed
- * check says the code is at fault. One reading for the gate path
- * (`qualityGateStopVerdict`) and the server-verify repair lane (SM-226).
+ * failed on our tooling (`toolingInstallFailureKind`, SM-224). Null when
+ * nothing failed or a failed check says the code is at fault. The one place
+ * where a gate's results become `our_fault` and get their cause: the gate path
+ * (`qualityGateStopVerdict`, `qualityGateStopCause`) and the server-verify
+ * lane (SM-226) both read it.
  */
 export function gateFailedOnlyOnOurTooling(
   results: readonly GateResultRow[] | null | undefined,
-): { installTooling: boolean } | null {
+): { cause: GateToolingStopCause } | null {
   const failing = results?.filter((result) => !result.passed) ?? [];
   if (failing.length === 0) return null;
   const installTooling = failing.filter((result) => toolingInstallFailureKind(result) !== null);
   if (!failing.every((result) => result.repairable === false || installTooling.includes(result))) return null;
-  return { installTooling: installTooling.length > 0 };
+  return { cause: installTooling.length > 0 ? "install_tooling" : GATE_TOOLING_STOP_CAUSE };
 }

@@ -404,6 +404,23 @@ describe("POST /api/v0/deployments/repair", () => {
       expect(ordinary.message).toMatch(/En fix är klar/);
     });
 
+    // PR E (`SM-223`): the guard on our cost refused the fixer. Its own code
+    // and text, the booking back (also a paid one), nothing charged.
+    it("svarar med skyddets egen kod och text och lämnar tillbaka också en betald bokning", async () => {
+      const booking = { claimKey: "k", paid: true };
+      prepareRepairBilling.mockResolvedValueOnce({ ok: true, booking, notice: null, paidClaimKey: "k" });
+      runDeployBuildRepair.mockResolvedValueOnce({ status: "our_cost_guard", ourFault: true,
+        ourCostGuard: { scope: "version", runs: 3, reopensAt: new Date("2026-12-15T09:30:00.000Z") } });
+      const res = await POST(repairRequest(body));
+      expect(res.status).toBe(409);
+      const json = (await res.json()) as Record<string, unknown>;
+      expect(json).toMatchObject({ status: "our_cost_guard", code: "our_cost_retry_limit", retryable: false,
+        reopensAt: "2026-12-15T09:30:00.000Z" });
+      expect(json.message).toMatch(/^Felet ligger hos oss och inget har debiterats\./);
+      expect(json.message).toMatch(/2026-12-15 10:30/);
+      expect(releaseRepairBooking).toHaveBeenCalledWith("ver_1", booking, { includePaid: true });
+    });
+
     it("bär kontrollens besked om en betald reparation i svaret", async () => {
       prepareRepairBilling.mockResolvedValueOnce({
         ok: true, booking: { claimKey: "k", paid: true }, notice: "kostar credits", paidClaimKey: "k",

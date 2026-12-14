@@ -14,7 +14,7 @@ import {
 import { completeServerPostchecks, isTerminalServerResumeFailureForRevision, readServerRepairBudget, readServerResumeControl, recordServerResumeHold,
   reserveServerResumeAttempt, settleServerResumeAttempt, type ServerResumeControlSnapshot, type ServerResumeHold,
   type ServerRepairBudgetSnapshot } from "@/lib/db/services/server-repair-budget";
-import { settleExistingGenerationBillingIfPresent, settleFailedOrder, type QualityGateStopCause, type QualityGateStopVerdict } from "@/lib/db/services/generation-billing";
+import { admitOurCostRunForChat, ourCostOrderStopKey, settleExistingGenerationBillingIfPresent, settleFailedOrder, type QualityGateStopCause, type QualityGateStopVerdict } from "@/lib/db/services/generation-billing";
 import { flushPendingUsageWrites, getLlmUsageContext, runWithLlmUsageContext } from "@/lib/observability/llm-usage";
 import { prepareVersionImages } from "../version-image-validation";
 import { ensureVersionPreview, persistVersionPreviewOutcome, type VersionPreviewReceipt } from "@/lib/gen/preview/ensure-version-preview";
@@ -191,9 +191,9 @@ export type VersionVerificationOutcome =
   /**
    * `gateVerdict` (D04): set only where this run failed the version row for
    * good, saying whether the gate rejected the code or our own verification
-   * broke. The postcheck chain hands it to settlement. `gateStopCause` (F2
-   * on #2254, SM-226): with `our_fault`, an install that failed on our
-   * tooling, so the stop counts in the cap of ten.
+   * broke. The postcheck chain hands it to settlement. `gateStopCause`
+   * (SM-226): with `our_fault`, a gate that failed only on our tooling, the
+   * reason the guard on our cost counts (PR E, B1b on #2290).
    */
   | { kind: "stop"; reason: string; retryable: boolean; vmGatePassed?: boolean; promoted?: false;
       gateVerdict?: QualityGateStopVerdict; gateStopCause?: QualityGateStopCause }
@@ -264,7 +264,7 @@ export async function runVersionPostchecks(input: VersionPostchecksInput): Promi
   let quickBillingOwner: string | undefined;
   const quickVerification: { terminalRevision?: string } = {};
   // D04: the verdict of a run that failed the version for good, for the ordinary settlement.
-  // F2 on #2254: `cause` when the lane's `our_fault` was an install on our tooling (the cap of ten).
+  // `cause` when the lane's `our_fault` was an install on our tooling (the guard's reason, PR E).
   const billingStop: { verdict?: QualityGateStopVerdict; cause?: QualityGateStopCause } = {};
   let failedProductClaim: Parameters<typeof reopenFailedProductPostcheckRun>[0] | null = null;
   const backgroundTypecheck: { pending: { snapshot: VersionFilesSnapshot; imported: boolean } | null } = { pending: null };
@@ -1093,6 +1093,10 @@ export async function verifyVersionUnderLease(params: HeldVersionVerificationInp
     const { failedOutputs, nonRepairableFailures } = partitionServerVerifyFailures(
       gateResult.results,
     );
+    // SM-226: read once, as the gate path does (`qualityGateStopVerdict`): the
+    // gate failed only on our side, and why (B1b on #2290: every such stop
+    // has a cause the guard on our cost counts).
+    const ourToolingFailure = gateFailedOnlyOnOurTooling(gateResult.results);
     if (nonRepairableFailures.length > 0) {
       await createEngineVersionErrorLogs(
         nonRepairableFailures.map((result) => ({
@@ -1110,7 +1114,8 @@ export async function verifyVersionUnderLease(params: HeldVersionVerificationInp
       ).catch(() => null);
       if (failedOutputs.length === 0) {
         // D04: only our tooling or configuration failed, never the code: our fault.
-        outcome = { kind: "stop", reason: "verification_stopped", retryable: false, gateVerdict: "our_fault" };
+        outcome = { kind: "stop", reason: "verification_stopped", retryable: false, gateVerdict: "our_fault",
+          ...(ourToolingFailure && { gateStopCause: ourToolingFailure.cause }) };
         await failVersionVerification(
           versionId,
           `ReleaseGate tooling/configuration failure (${nonRepairableFailures
@@ -1277,9 +1282,6 @@ export async function verifyVersionUnderLease(params: HeldVersionVerificationInp
       return;
     }
 
-    // SM-226: read before the loop, as the gate path does (`qualityGateStopVerdict`):
-    // the gate failed only on our side, an install our tooling broke among it.
-    const ourToolingFailure = gateFailedOnlyOnOurTooling(gateResult.results);
     checkVerificationDeadline(params.verifyDeadlineEpochMs);
     const repairOutcome = await tryServerRepairLoop({
       chatId,
@@ -1319,6 +1321,21 @@ export async function verifyVersionUnderLease(params: HeldVersionVerificationInp
               projectId: f3ReadinessContext.projectId,
             }
           : null,
+      // PR E (the owner's decision 2026-12-14): after a gate that failed only
+      // on our tooling, a fixer the loop's check did not show a code error for
+      // runs at our cost; the internal guard refuses it at its limit. Only
+      // checked here: the chain runs one build at a time per account, and its
+      // `our_fault` stop is counted by the settlement under the same key.
+      ...(ourToolingFailure && {
+        beforeFixer: async ({ codeCheck }: { codeCheck: "reproduced" | "not_reproduced" | "undecided" }) =>
+          codeCheck === "reproduced" ? null : admitOurCostRunForChat({
+            chatId,
+            versionId,
+            runKey: getLlmUsageContext().claimKey ?? ourCostOrderStopKey(versionId),
+            reason: ourToolingFailure.cause,
+            reserve: false,
+          }),
+      }),
     });
     if (repairOutcome.stop) {
       outcome = { kind: "stop", ...repairOutcome.stop };
@@ -1333,7 +1350,7 @@ export async function verifyVersionUnderLease(params: HeldVersionVerificationInp
     // (`codeCheck`): then the code was never judged, and the stop is ours.
     outcome = ourToolingFailure && repairOutcome.codeCheck !== "reproduced"
       ? { kind: "stop", reason: "repair_settled", retryable: false, gateVerdict: "our_fault",
-          ...(ourToolingFailure.installTooling && { gateStopCause: "install_tooling" as const }) }
+          gateStopCause: ourToolingFailure.cause }
       : { kind: "stop", reason: "repair_settled", retryable: false, gateVerdict: "rejected" };
     reverifyCurrent = repairOutcome.reverifyCurrent;
     reverifyFromContextCasMiss = repairOutcome.contextCasMiss === true;

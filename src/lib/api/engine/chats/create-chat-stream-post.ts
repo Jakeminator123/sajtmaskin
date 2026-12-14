@@ -571,7 +571,8 @@ export async function handleCreateChatStreamPost(req: Request): Promise<Response
           // kampanjprojekt ska visas som före H25. Bara för fältet i 402-svaret.
           campaignRefusalProjectId: metaPlanMode ? projectIdForChat : null,
           // D04, point B: a new build order waits out the account's quality-gate build block.
-        }, { qualityGateBuildBlock: !metaPlanMode });
+          // B1 on #2290: and the guard on our cost after the account's gate stops on our tooling.
+        }, { qualityGateBuildBlock: !metaPlanMode, ourCostBuildBlock: !metaPlanMode });
         if (!creditCheck.ok) {
           if (guidedOrder) {
             const latest = await readGuidedChatStart(projectIdForChat, guidedOrder.userId, guidedOrder.id);
