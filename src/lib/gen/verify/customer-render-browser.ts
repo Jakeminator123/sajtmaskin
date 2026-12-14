@@ -4,8 +4,10 @@ import { emailLiterals } from "@/lib/builder/customer-contact-order";
 import { registryLinkContent } from "@/lib/sajtmaskin-registry/customer-section";
 import { applyCaptureRequestGate, buildCaptureHostGate } from "@/lib/capture/browser";
 import { isTrustedCaptureDnsHost } from "@/lib/capture/preview-allowlist";
+import { ITEM_ATTRIBUTE, PART_ATTRIBUTE } from "@/lib/alina-library/sketch/markers";
 import {
   observeCustomerRender, type CustomerControlResult, type CustomerRenderObservation, type CustomerRenderPlan,
+  type SketchRenderObservation, type SketchRenderPlan,
 } from "./customer-render-evidence";
 
 export function customerSiteRoute(previewUrl: string, pageUrl: string): string | null {
@@ -272,6 +274,80 @@ export async function collectCustomerRenderObservation(input: {
     }));
     const observation = observeCustomerRender(plan, { route: expectedRoute, viewport }, { ...visible, visiblyLinkedAddresses, registryContent });
     return { ...observation, ...(visible.illustration && { illustration: visible.illustration }) };
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * The sketch parts (`data-sajtmaskin-part`) on one rendered page, Leverans 4
+ * §5 B. A part is `shown` when an element with its marker is laid out: not
+ * `display: none` up its ancestors, not `visibility: hidden`, and with a
+ * non-empty box (a `display: contents` wrapper answers through its children).
+ * Opacity is not read: a scroll reveal starts transparent below the fold.
+ * An element that is there but not laid out (a closed dialog, a copy for the
+ * other viewport) is `hidden`. The item marker stands in only for parts whose
+ * code lost the part marker, and never on a tag that carries another part's
+ * marker. On the start page the page's own links are read for reachability.
+ * Null when the page is not the expected route, shows the error overlay, or
+ * the read fails: the route then stays unread, never "missing".
+ */
+export async function collectSketchRenderObservation(input: {
+  page: Page;
+  previewUrl: string;
+  expectedRoute: string;
+  viewport: SketchRenderObservation["viewport"];
+  plan: SketchRenderPlan;
+  hasErrorOverlay: () => boolean;
+}): Promise<SketchRenderObservation | null> {
+  const { page, previewUrl, expectedRoute, viewport, plan } = input;
+  const targets = plan.parts.filter(({ route }) => route === expectedRoute);
+  // The start page is read for its links even without a part of its own.
+  if (!targets.length && expectedRoute !== "/") return null;
+  try {
+    if (customerSiteRoute(previewUrl, page.url()) !== expectedRoute ||
+        await page.evaluate(input.hasErrorOverlay)) return null;
+    const seen = await page.evaluate(({ partAttribute, itemAttribute, targets, readLinks }) => {
+      const laidOut = (element: Element, depth = 0): boolean => {
+        const style = getComputedStyle(element);
+        if (style.display === "contents") {
+          return depth < 3 && Array.from(element.children).some((child) => laidOut(child, depth + 1));
+        }
+        if (style.visibility === "hidden" || style.visibility === "collapse") return false;
+        for (let node: Element | null = element; node; node = node.parentElement) {
+          if (getComputedStyle(node).display === "none") return false;
+        }
+        return Array.from(element.getClientRects()).some((rect) => rect.width > 0 && rect.height > 0);
+      };
+      const read = (elements: Element[]): "shown" | "hidden" | null =>
+        !elements.length ? null : elements.some((element) => laidOut(element)) ? "shown" : "hidden";
+      // A quoted attribute value: only the quote and the backslash need escaping.
+      const quoted = (value: string) => `"${value.replace(/["\\]/g, "\\$&")}"`;
+      const parts: Record<string, "shown" | "hidden"> = {};
+      const items: Record<string, "shown" | "hidden"> = {};
+      for (const target of targets) {
+        const own = read(Array.from(document.querySelectorAll(`[${partAttribute}=${quoted(target.id)}]`)).slice(0, 20));
+        if (own) parts[target.id] = own;
+        if (!target.item || own || items[target.item]) continue;
+        // A tag with the part's own marker was read above; one with another part's marker is that part's.
+        const stand = read(Array.from(document.querySelectorAll(`[${itemAttribute}=${quoted(target.item)}]`))
+          .filter((element) => !element.hasAttribute(partAttribute)).slice(0, 20));
+        if (stand) items[target.item] = stand;
+      }
+      const links = readLinks
+        ? Array.from(document.querySelectorAll<HTMLAnchorElement>("a[href]")).slice(0, 400).map((anchor) => anchor.href)
+        : [];
+      return { parts, items, links };
+    }, { partAttribute: PART_ATTRIBUTE, itemAttribute: ITEM_ATTRIBUTE, targets, readLinks: expectedRoute === "/" });
+    const links = Array.from(new Set(seen.links.flatMap((href) => {
+      try {
+        const route = customerSiteRoute(previewUrl, href);
+        return route ? [route] : [];
+      } catch {
+        return [];
+      }
+    })));
+    return { route: expectedRoute, viewport, parts: seen.parts, items: seen.items, links };
   } catch {
     return null;
   }

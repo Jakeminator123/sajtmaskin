@@ -79,7 +79,7 @@ const filesReads = () => fetchMock.mock.calls.map(([url]) => String(url)).filter
 describe("skisskvittot mot versionen som visas (N4)", () => {
   it("the checked version and revision: current, without reading any files", () => {
     render(<MessageList chatId="chat-1" versionId="v1" versionFilesRevision="rev-1" messages={messagesWith(RECEIPT)} />);
-    expect(screen.getByText("1 av 1 delar på plats")).toBeTruthy();
+    expect(screen.getByText("1 av 1 delar i koden")).toBeTruthy();
     expect(screen.queryByText("Behöver kontrolleras igen")).toBeNull();
     expect(filesReads()).toEqual([]);
   });
@@ -89,16 +89,16 @@ describe("skisskvittot mot versionen som visas (N4)", () => {
     render(<MessageList chatId="chat-1" versionId="v1" versionFilesRevision="rev-2" activeVersionIsLatest messages={messagesWith(RECEIPT)} />);
     expect(await screen.findByText("Behöver kontrolleras igen")).toBeTruthy();
     expect(screen.getByText(/Utfallen nedan gäller en tidigare version/)).toBeTruthy();
-    expect(screen.queryByText("1 av 1 delar på plats")).toBeNull();
+    expect(screen.queryByText("1 av 1 delar i koden")).toBeNull();
     openCard();
-    expect(screen.getByText("Finns i sidans kod").closest("[data-freshness]")?.getAttribute("data-freshness")).toBe("stale");
+    expect(screen.getByText("Finns i sidans kod, inte kontrollerad på sidan").closest("[data-freshness]")?.getAttribute("data-freshness")).toBe("stale");
     expect(screen.queryByRole("switch")).toBeNull();
   });
 
   it("turns stale without a reload when the shown version's revision moves (repair accepted, customer edit)", async () => {
     versions.v1 = { filesRevision: "rev-2", files: [REPAIRED_PAGE, effectsFile(true)] };
     const { rerender } = render(<MessageList chatId="chat-1" versionId="v1" versionFilesRevision="rev-1" messages={messagesWith(RECEIPT)} />);
-    expect(screen.getByText("1 av 1 delar på plats")).toBeTruthy();
+    expect(screen.getByText("1 av 1 delar i koden")).toBeTruthy();
     rerender(<MessageList chatId="chat-1" versionId="v1" versionFilesRevision="rev-2" messages={messagesWith(RECEIPT)} />);
     expect(await screen.findByText("Behöver kontrolleras igen")).toBeTruthy();
   });
@@ -106,7 +106,7 @@ describe("skisskvittot mot versionen som visas (N4)", () => {
   it("the switch's own version (only the effect list changed): current, and the switch shows that version's state", async () => {
     versions["v1-1"] = { filesRevision: "rev-1-1", files: [effectsFile(false), PAGE] };
     render(<MessageList chatId="chat-1" versionId="v1-1" versionFilesRevision="rev-1-1" activeVersionIsLatest messages={messagesWith(RECEIPT)} />);
-    expect(await screen.findByText("1 av 1 delar på plats")).toBeTruthy();
+    expect(await screen.findByText("1 av 1 delar i koden")).toBeTruthy();
     openCard();
     const control = await screen.findByRole("switch", { name: "Tona in vid scroll på Hero" });
     await waitFor(() => expect(control.getAttribute("aria-checked")).toBe("false"));

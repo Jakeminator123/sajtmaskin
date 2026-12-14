@@ -45,6 +45,7 @@ import { SketchReceiptCard } from "./SketchReceiptCard";
 import { sketchEffectControl } from "./SketchEffectSwitch";
 import { useSketchReceiptFreshness } from "./sketch-receipt-freshness";
 import { readSketchBuildReceipt } from "@/lib/gen/verify/sketch-receipt";
+import { readSketchRenderReceipt } from "@/lib/gen/verify/sketch-render-receipt";
 import { useFullBuildLog, useFullBuildLogGesture } from "@/lib/builder/full-build-log";
 import { isGenerationReviewPart, reconcileCanonicalPreviewParts, type CanonicalGenerationStatus, type GenerationTurnKind } from "./generation-surface-state";
 import { code as streamdownCode } from "@streamdown/code";
@@ -870,6 +871,8 @@ const MessageListComponent = ({
 
                 {sketchReceipt ? <ShownVersionSketchReceipt receipt={sketchReceipt} superseded={sketchReceiptSuperseded}
                   shown={{ chatId, versionId, filesRevision: versionFilesRevision }}
+                  // Leverans 4 §5 B: what the browser saw on the built site, from the same message.
+                  rendered={readSketchRenderReceipt(rawMessage?.uiParts)}
                   // PR H2: switches only on the newest build's receipt while the chat's newest version is shown.
                   renderEffectControl={chatId && versionId && activeVersionIsLatest && messageIndex === lastGenMessageIndex
                     ? sketchEffectControl({ chatId, versionId, receipt: sketchReceipt, disabled: isStreaming || quickReplyDisabled })
