@@ -106,6 +106,16 @@ describe("server-only campaign fields in request meta (SKISSGOLV, M27)", () => {
   });
 });
 
+describe("a start from a confirmed revision (L2 PR C)", () => {
+  it("reads the revision, and nothing from a malformed or absent one", () => {
+    expect(parseChatRequestMeta({ preparation: { revision: 4 } }).preparation).toEqual({ revision: 4 });
+    for (const preparation of [undefined, null, {}, { revision: 0 }, { revision: 2.5 }, { revision: "4" }]) {
+      expect("preparation" in parseChatRequestMeta({ preparation }), JSON.stringify(preparation)).toBe(false);
+    }
+    expect("preparation" in parseChatRequestMeta({ engineOperation: "build" })).toBe(false);
+  });
+});
+
 describe("legacy palette payload in request meta", () => {
   it("ignores meta.palette from older clients instead of failing or exposing it", () => {
     const parsed = parseChatRequestMeta({

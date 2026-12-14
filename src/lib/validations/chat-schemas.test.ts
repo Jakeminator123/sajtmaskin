@@ -33,6 +33,15 @@ describe("chatSchemas prompt metadata guards", () => {
       expect(sendMessageSchema.safeParse({ message: "Bygg", meta: { quickStartId } }).success).toBe(false);
     }
   });
+  // L2 PR C: only the revision of the confirmed build basis comes from the request.
+  it("create: carries a confirmed revision and nothing else under meta.preparation", () => {
+    const parsed = createChatSchema.parse({ message: "Bygg", meta: { preparation: { revision: 2 } } });
+    expect(parsed.meta?.preparation).toEqual({ revision: 2 });
+    for (const preparation of [{ revision: 0 }, { revision: 1.5 }, { revision: "2" }, {}, { revision: 2, digest: "a".repeat(64) },
+      { revision: 2, userId: "user-2" }, { revision: 2, projectId: "project-2" }, null, 2]) {
+      expect(createChatSchema.safeParse({ message: "Bygg", meta: { preparation } }).success, JSON.stringify(preparation)).toBe(false);
+    }
+  });
   it("rejects oversized create-chat prompt metadata payloads", () => {
     const result = createChatSchema.safeParse({
       message: "Build a company site",
