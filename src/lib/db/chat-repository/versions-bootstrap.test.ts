@@ -418,7 +418,10 @@ describe("atomic trusted new finalize bootstrap", () => {
   });
 
   it.each(["imported_repo", "quick_edit", "restore"])("image choice never permits %s to bootstrap paid authority", async (editKind) => {
-    await expect(create({ ...bootstrap(), materializeImages: true }, editKind)).rejects.toThrow("Only normal finalize");
+    // F-01: a restore without its source is refused even earlier, before the version is written.
+    await expect(create({ ...bootstrap(), materializeImages: true }, editKind)).rejects.toThrow(
+      editKind === "restore" ? "Restore requires the source version" : "Only normal finalize",
+    );
     expect(state.receipts).toEqual([]);
     expect(state.messages).toEqual([]);
   });
