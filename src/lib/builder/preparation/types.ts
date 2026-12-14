@@ -38,7 +38,7 @@ export type PreparationBasisV1 = {
   /** Alina's unconfirmed suggestions. Never reach the build in L2. */
   suggestions: { id: string; text: string; by: "alina" }[];
   factSuggestions: { registerAddress: PreparationRegisterAddressSuggestion | null };
-  /** PR A: always `null`. PR B: the library sketch. */
+  /** The lab's library sketch, or `null` (`./sketch-basis`). Does not reach the build in L2. */
   sketch: SketchBasis;
 };
 
@@ -88,7 +88,9 @@ export type CapacityItemKey =
   | "effects"
   | "hardConnections"
   | "components"
-  | "orderText";
+  | "orderText"
+  /** `init-choices` with a sketch: the start does not carry the sketch (L4 does). Deferred, never counted. */
+  | "sketch";
 
 export type CapacityItem = {
   key: CapacityItemKey;

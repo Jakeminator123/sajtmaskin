@@ -12,12 +12,23 @@ function adminFirstName(name: string | null | undefined): string | null {
   return first ? first.slice(0, 40) : null;
 }
 
-export default async function AlinaLibraryPage() {
+/** `?projekt=<id>`: the project whose build basis keeps the sketch. The preparation routes prove it is the admin's own. */
+function projectParam(value: string | string[] | undefined): string | null {
+  const id = (Array.isArray(value) ? value[0] : value)?.trim();
+  return id && id.length <= 200 ? id : null;
+}
+
+export default async function AlinaLibraryPage({
+  searchParams,
+}: {
+  searchParams: Promise<{ [key: string]: string | string[] | undefined }>;
+}) {
   // The layout gates /admin too, but layout and page render in parallel: check here as well.
   const access = await getAdminUserForPage();
   if (!access.ok) {
     if (access.reason === "denied") redirect("/");
     return null;
   }
-  return <LibraryLab firstName={adminFirstName(access.user.name)} />;
+  const projectId = projectParam((await searchParams).projekt);
+  return <LibraryLab firstName={adminFirstName(access.user.name)} projectId={projectId} />;
 }

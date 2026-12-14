@@ -12,7 +12,7 @@
  */
 import {
   LIBRARY_LIMITS,
-  type LibraryChatEvent,
+  type LibraryTurnEvent,
   type LibraryLane,
   type LibraryUsage,
 } from "./contract";
@@ -48,7 +48,7 @@ export interface RunLibraryTurnInput {
   isNewSession: boolean;
   providers: LibraryToolProvider[];
   signal: AbortSignal;
-  emit: (event: LibraryChatEvent) => void;
+  emit: (event: LibraryTurnEvent) => void;
   userName?: string | null;
   /** The admin who asked, for the usage journal. */
   userId?: string | null;

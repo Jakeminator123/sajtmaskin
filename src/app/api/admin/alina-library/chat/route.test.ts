@@ -172,4 +172,23 @@ describe("registerlabbets chatt", () => {
     expect(input.providers.map((provider) => provider.id)).toEqual(["studio", "sajtmaskin", "presentation", "sketch"]);
     expect(input.sketchTools).toBe(true);
   });
+
+  it("stämplar varje skissändring med underlagets revision från frågetillfället", async () => {
+    const sketch = { revision: 3, name: "Tandläkaren", routes: [], parts: [] };
+    mocks.sketch.mockReturnValue({ id: "sketch", tools: vi.fn(), run: vi.fn(), current: () => sketch });
+    mocks.run.mockImplementation(async (input: RunLibraryTurnInput) => {
+      input.emit({ type: "sketch", sketch: sketch as never, label: "Lade till FAQ" });
+      input.emit({ type: "sketch", sketch: sketch as never, label: "Flyttade FAQ" });
+      input.emit({ type: "done", usage });
+      return { ok: true, usage };
+    });
+    const withBase = await lines(await POST(request({ question: "Lägg till en FAQ.", sketch, baseRevision: 4 })));
+    expect(withBase.filter((event) => event.type === "sketch").map((event) => event.type === "sketch" && event.baseRevision))
+      .toEqual([4, 4]);
+    const withoutBase = await lines(await POST(request({ question: "Lägg till en FAQ.", sketch })));
+    expect(withoutBase.find((event) => event.type === "sketch")).toMatchObject({ baseRevision: null });
+    for (const baseRevision of [0, 1.5, "4"]) {
+      expect((await POST(request({ question: "Hej", baseRevision }))).status).toBe(400);
+    }
+  });
 });

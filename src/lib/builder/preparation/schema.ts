@@ -93,7 +93,7 @@ const capacityReportSchema = z.strictObject({
   transport: z.enum(["init-choices", "agent-order"]),
   items: z.array(
     z.strictObject({
-      key: z.enum(["pages", "softFunctions", "effects", "hardConnections", "components", "orderText"]),
+      key: z.enum(["pages", "softFunctions", "effects", "hardConnections", "components", "orderText", "sketch"]),
       limit: z.number().int().nullable(),
       requested: z.number().int(),
       outcome: z.enum(["fits", "deferred", "reduced", "rejected"]),

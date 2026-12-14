@@ -395,6 +395,36 @@ describe("placement", () => {
     expect(saved.sketch.parts[0].effects[0].enabled).toBe(false);
   });
 
+  it("leaves a part colour equal to the site's alone, so a colour Alina set meanwhile is not cleared (#2228)", () => {
+    const site = applySketchOp(createEmptySketch("Salong"), { op: "set_tokens", tokens: { accent: "#be123c" } }, "customer");
+    if (!site.ok) throw new Error(site.reason);
+    // The part's own accent is the same colour as the site's.
+    const base = applySketchOp(
+      site.sketch,
+      { op: "add_part", kind: "section", title: "Hero", route: "/", tokens: { accent: "#be123c" } },
+      "customer",
+    );
+    if (!base.ok) throw new Error(base.reason);
+    const opened = { part: base.sketch.parts[0], site: base.sketch.tokens };
+    expect(opened.part.tokens).toEqual({ accent: "#be123c" });
+    // While the overlay stood open, Alina gave the part an accent of its own.
+    const later = applySketchOp(base.sketch, { op: "update_part", id: opened.part.id, tokens: { accent: "#0f766e" } }, "alina");
+    if (!later.ok) throw new Error(later.reason);
+
+    // The overlay drafts the accent as the site's (what it showed); the customer only writes a note.
+    const ops = partEditOps({
+      ...opened,
+      title: opened.part.title,
+      note: "Lugn ton",
+      tokens: { primary: opened.site.primary, accent: opened.site.accent, radius: opened.site.radius },
+      effects: opened.part.effects,
+    });
+    expect(ops).toEqual([{ op: "update_part", id: opened.part.id, note: "Lugn ton" }]);
+    const saved = applySketchOps(later.sketch, ops, "customer");
+    expect(saved.failed).toBeNull();
+    expect(saved.sketch.parts[0].tokens).toEqual({ accent: "#0f766e" });
+  });
+
   it("makes page paths from Swedish titles", () => {
     expect(slugifyRoute("Om oss")).toBe("/om-oss");
     expect(slugifyRoute("Våra tjänster & priser")).toBe("/vara-tjanster-priser");

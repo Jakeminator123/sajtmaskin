@@ -13,8 +13,6 @@ const mocks = vi.hoisted(() => ({
   getCurrentUser: vi.fn(),
   getProjectByIdForOwner: vi.fn(),
   readBusinessFactsForProject: vi.fn(),
-  sketchInput: { routes: [] as string[], soft: [] as string[], hard: [] as string[],
-    effects: [] as { id: string; capabilityId?: string | null }[], components: [] as string[] },
 }));
 vi.mock("@/lib/rate-limit", () => ({
   withRateLimit: (_req: Request, _bucket: string, handler: () => Promise<Response>) => handler(),
@@ -25,11 +23,8 @@ vi.mock("@/lib/db/services/projects", () => ({ getProjectByIdForOwner: mocks.get
 vi.mock("@/lib/projects/business-facts-loader", () => ({
   readBusinessFactsForProject: mocks.readBusinessFactsForProject,
 }));
-vi.mock("@/lib/builder/preparation/sketch-basis", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("@/lib/builder/preparation/sketch-basis")>()),
-  sketchCapacityInput: () => mocks.sketchInput,
-}));
 
+import { createEmptySketch } from "@/lib/alina-library/sketch/operations";
 import { DEFAULT_INIT_BUILD_CHOICES } from "@/lib/builder/init-build-choices";
 import { preparationFakeDb as fake } from "@/lib/db/services/build-preparation.fake-db";
 import { preparationDraftId } from "@/lib/db/services/build-preparation";
@@ -70,7 +65,6 @@ beforeEach(() => {
   mocks.getCurrentUser.mockResolvedValue({ id: USER });
   mocks.getProjectByIdForOwner.mockResolvedValue({ id: PROJECT, user_id: USER });
   mocks.readBusinessFactsForProject.mockResolvedValue(null);
-  mocks.sketchInput = { routes: [], soft: [], hard: [], effects: [], components: [] };
 });
 
 // §5 prov 4.
@@ -177,8 +171,8 @@ describe("conflicts and refusals", () => {
   });
 
   it("answers 422 with the capacity report until the customer acknowledges it", async () => {
-    mocks.sketchInput.hard = ["stripe-checkout"];
-    const saved = await (await save()).json();
+    // The init start does not carry the sketch, so a basis with one has a deferred item to acknowledge.
+    const saved = await (await save({ basis: { ...basis(), sketch: createEmptySketch("Kafé Linnea") } })).json();
 
     const refused = await call("POST", { revision: 1, digest: saved.digest });
     expect(refused.status).toBe(422);
