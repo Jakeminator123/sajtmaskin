@@ -344,8 +344,8 @@ då en beslutsrad ovan. De 30 frågorna från 2026-12-12 avgjordes i dokument 05
 | Fråga | Varför den spelar roll | Varifrån |
 | --- | --- | --- |
 | `SM-194` och `SM-195`: godtas förslaget? | Förslag: ett tomt `/repair` eller ett direkt `/quality-gate` på en `repair_available`-version svarar 409 utan utslag (`SM-195`), och `SM-194` godtas som den är. Rättningen ändrar debiteringsregeln för ett kantfall | Granskningen av #2280 och författaren till #2290, fas-kvittot avsnitt 4 |
-| Gatewayns härdning: byta Code Mode till `quickjs` och stänga minnesflushen? | Alinas gateway kör `exec` i `node:vm`, som inte är en säkerhetsgräns (sannolikhet 2, påverkan 5, skattning). Kräver PR mot `master` och omstart av gatewayn | Minnesutredningen efter pilot 2, fas-kvittot avsnitt 6 |
-| Gatewayns disk: radera resterna från tidigare «dreaming»? | 13 filer, 757 kB, cirka 249 sessioner från alla konton ligger kvar på disken; inget läckage mellan kunder är belagt | Minnesutredningen efter pilot 2, fas-kvittot avsnitt 6 |
+| Gatewayns härdning: byta Code Mode till `quickjs` och stänga minnesflushen? | Alinas gateway kör `exec` i `node:vm`, som inte är en säkerhetsgräns (enligt OpenClaws dokumentation, inte mätt; sannolikhet 2, påverkan 5, skattning). Kräver PR mot `master` och omstart av gatewayn | Minnesutredningen efter pilot 2, fas-kvittot avsnitt 6 |
+| Gatewayns disk: radera resterna från tidigare «dreaming»? | `memory/.dreams/session-corpus` (13 filer, 757 kB, cirka 249 sessioner), `memory/dreaming` (349 kB) och `DREAMS.md` (9,5 kB) ligger kvar på disken, från alla konton; inget läckage mellan kunder är belagt | Minnesutredningen efter pilot 2, fas-kvittot avsnitt 6 |
 | Promote av `preview` till `master` | Inget av fas två är i produktion; stegen efter promote står i fas-kvittot avsnitt 6 | Fas-kvittot |
 | Mailchimp-kärnan (`SM-227`): migreringsplan, ja eller nej | Kärnan är låst med fingeravtryck; rättningen kräver plan och nytt dossierbevis | Bugglistans genomgång (#2258) |
 | Gamla publika exportzippar i blob: radera? | Exporten är nu ägarbunden; de gamla ligger kvar | #2258 |
