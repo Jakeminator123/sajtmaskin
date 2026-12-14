@@ -44,6 +44,8 @@ import { createOwnEngineGenerationStream } from "./generation-stream";
 type StreamParams = Parameters<typeof createOwnEngineGenerationStream>[0];
 
 const commitCredits = vi.fn();
+/** F07 step 5: the account's cap hears only a final order at cost 0. */
+const onUnbilled = vi.fn(async (_reason: string) => {});
 
 function streamParams(chatId: string, pipelineStream: ReadableStream<Uint8Array>): StreamParams {
   return {
@@ -80,6 +82,7 @@ function streamParams(chatId: string, pipelineStream: ReadableStream<Uint8Array>
     resolvedScaffold: null,
     urlMap: {},
     commitCredits,
+    onUnbilledWithoutVersion: onUnbilled,
   };
 }
 
@@ -100,10 +103,29 @@ async function drain(stream: ReadableStream<Uint8Array>): Promise<void> {
   }
 }
 
+/** The customer presses Avbryt after the payload was read, as in the reviewer's prob 21 and 22. */
+function stopAfter(payload: string): { abortSignal: AbortSignal; pipelineStream: ReadableStream<Uint8Array> } {
+  const stop = new AbortController();
+  let pulls = 0;
+  return {
+    abortSignal: stop.signal,
+    pipelineStream: new ReadableStream<Uint8Array>({
+      pull(controller) {
+        if (pulls++ === 0) {
+          controller.enqueue(new TextEncoder().encode(payload));
+          return;
+        }
+        stop.abort();
+        controller.close();
+      },
+    }),
+  };
+}
+
 const ourFaultRows = () => logGenerationMock.mock.calls
   .filter((call) => String(call[5]).startsWith(OUR_FAULT_LOG_PREFIX));
 
-describe("infrastructureFault påverkar inte krediterna (granskningen av #2124, k4)", () => {
+describe("infrastructureFault utan version (granskningen av #2124, k4; F07)", () => {
   beforeEach(async () => {
     vi.clearAllMocks();
     logGenerationMock.mockResolvedValue(null);
@@ -113,14 +135,17 @@ describe("infrastructureFault påverkar inte krediterna (granskningen av #2124, 
     finalizeAndSaveVersionMock.mockRejectedValue(new EmptyGenerationError("chat_infra", null));
   });
 
-  it("en error-händelse med infrastructureFault debiteras som förut och markeras som vår", async () => {
+  // F07: an order that our infrastructure stopped without a version costs 0
+  // (it used to pay the fixed price), and the turn is still ours.
+  it("en error-händelse med infrastructureFault kostar 0 och markeras som vår", async () => {
     await drain(createOwnEngineGenerationStream(streamParams("chat_infra_event", ssePayload(
       formatSSEEvent("error", { message: "Anslutningen bröts.", infrastructureFault: true }),
     ))));
 
-    expect(commitCredits).toHaveBeenCalledTimes(1);
+    expect(commitCredits).not.toHaveBeenCalled();
     expect(ourFaultRows()).toHaveLength(1);
     expect(ourFaultRows()[0]?.[0]).toBe("chat_infra_event");
+    expect(onUnbilled).not.toHaveBeenCalled();
   });
 
   it("samma sak när flaggan kommer från pipelinen: ett socketfel mitt i strömmen", async () => {
@@ -143,8 +168,9 @@ describe("infrastructureFault påverkar inte krediterna (granskningen av #2124, 
     await drain(createOwnEngineGenerationStream(streamParams("chat_infra_socket",
       createCodeGenSSEStream(result, { meta: { chatId: "chat_infra_socket" } }))));
 
-    expect(commitCredits).toHaveBeenCalledTimes(1);
+    expect(commitCredits).not.toHaveBeenCalled();
     expect(ourFaultRows()).toHaveLength(1);
+    expect(onUnbilled).not.toHaveBeenCalled();
   });
 
   it("kontroll: ett leverantörsfel i samma form debiteras inte", async () => {
@@ -154,5 +180,109 @@ describe("infrastructureFault påverkar inte krediterna (granskningen av #2124, 
 
     expect(commitCredits).not.toHaveBeenCalled();
     expect(ourFaultRows()).toHaveLength(1);
+    expect(onUnbilled).not.toHaveBeenCalled();
+  });
+
+  // Samordnarens beslut på fynd 3 och 4 i granskningen av #2236 (inte ägarens
+  // ord): vårt fel och leverantörens fel går före kundens stopp. Avbryt under
+  // vårt fel kostar 0, och turen är vår som förut.
+  it.each([
+    ["vårt infrastrukturfel", { message: "Anslutningen bröts.", infrastructureFault: true }],
+    ["ett leverantörsfel", { message: "Kvoten är slut.", code: "insufficient_quota", providerFault: true }],
+  ])("Avbryt under %s kostar 0 och turen är vår", async (_label, errorPayload) => {
+    const onOurFault = vi.fn();
+    const stopped = stopAfter(formatSSEEvent("error", errorPayload));
+    await drain(createOwnEngineGenerationStream({
+      ...streamParams("chat_stop_and_fault", stopped.pipelineStream),
+      abortSignal: stopped.abortSignal,
+      onOurFault,
+    }));
+    expect(stopped.abortSignal.aborted).toBe(true);
+
+    expect(commitCredits).not.toHaveBeenCalled();
+    expect(ourFaultRows()).toHaveLength(1);
+    expect(onOurFault).toHaveBeenCalledOnce();
+    expect(onUnbilled).not.toHaveBeenCalled();
+  });
+
+  // Fynd A i andra granskningen av #2236 (mutant N12): modellens riktiga
+  // fråga till kunden går före vårt fel. Rundan slutade som den var tänkt,
+  // så den debiteras som förut, utan vår-fel-rad, och räknas inte i taket.
+  it.each([
+    ["en klargörande fråga", formatSSEEvent("tool-call", {
+      toolName: "askClarifyingQuestion",
+      args: { question: "Vilka öppettider ska stå på sajten?" },
+    })],
+    ["ett välformat integrationsförslag", formatSSEEvent("tool-call", {
+      toolName: "suggestIntegration",
+      args: { provider: "stripe", name: "Stripe", envVars: ["STRIPE_SECRET_KEY"] },
+    })],
+  ])("modellens fråga efter vårt infrastrukturfel (%s) debiteras som förut, utan vår-fel-rad", async (_label, question) => {
+    const onOurFault = vi.fn();
+    await drain(createOwnEngineGenerationStream({
+      ...streamParams("chat_question_after_infra", ssePayload(
+        formatSSEEvent("error", { message: "Anslutningen bröts.", infrastructureFault: true }) +
+          question +
+          formatSSEEvent("done", { promptTokens: 2, completionTokens: 1 }),
+      )),
+      onOurFault,
+    }));
+
+    expect(commitCredits).toHaveBeenCalledOnce();
+    expect(ourFaultRows()).toHaveLength(0);
+    expect(onOurFault).not.toHaveBeenCalled();
+    expect(onUnbilled).not.toHaveBeenCalled();
+  });
+
+  it("kontroll: Avbryt utan fel debiteras som förut", async () => {
+    const stopped = stopAfter(formatSSEEvent("content", { text: "Jag bygger" }));
+    await drain(createOwnEngineGenerationStream({
+      ...streamParams("chat_stop_only", stopped.pipelineStream),
+      abortSignal: stopped.abortSignal,
+    }));
+
+    expect(commitCredits).toHaveBeenCalledOnce();
+    expect(ourFaultRows()).toHaveLength(0);
+    expect(onUnbilled).not.toHaveBeenCalled();
+  });
+
+  // Samordnarens beslut på fynd 2 (#2236): en halv fil efter vårt fel får
+  // vår-fel-raden, så turen inte räknas som kundens kampanjförsök och en
+  // gratis reparationsbokning lämnas tillbaka (`onOurFault`).
+  it("en halv fil efter vårt infrastrukturfel kostar 0 och turen är vår", async () => {
+    const { PartialFileOutputError } = await import("@/lib/gen/stream/finalize-version");
+    finalizeAndSaveVersionMock.mockRejectedValue(new PartialFileOutputError("chat_partial_infra", null, ["app/page.tsx"]));
+    const onOurFault = vi.fn();
+    await drain(createOwnEngineGenerationStream({
+      ...streamParams("chat_partial_infra", ssePayload(
+        formatSSEEvent("content", { text: '```tsx file="app/page.tsx"\nexport default function' }) +
+          formatSSEEvent("error", { message: "Anslutningen bröts.", infrastructureFault: true }),
+      )),
+      onOurFault,
+    }));
+
+    expect(commitCredits).not.toHaveBeenCalled();
+    expect(ourFaultRows()).toHaveLength(1);
+    expect(onOurFault).toHaveBeenCalledOnce();
+    expect(onUnbilled).not.toHaveBeenCalled();
+  });
+
+  it("kontroll: en halv fil utan vårt fel är kundens tur", async () => {
+    const { PartialFileOutputError } = await import("@/lib/gen/stream/finalize-version");
+    finalizeAndSaveVersionMock.mockRejectedValue(new PartialFileOutputError("chat_partial_plain", null, ["app/page.tsx"]));
+    const onOurFault = vi.fn();
+    await drain(createOwnEngineGenerationStream({
+      ...streamParams("chat_partial_plain", ssePayload(
+        formatSSEEvent("content", { text: '```tsx file="app/page.tsx"\nexport default function' }),
+      )),
+      onOurFault,
+    }));
+
+    expect(commitCredits).not.toHaveBeenCalled();
+    expect(ourFaultRows()).toHaveLength(0);
+    expect(onOurFault).not.toHaveBeenCalled();
+    // A final order at cost 0 that was not our fault: counted toward the cap, once.
+    expect(onUnbilled).toHaveBeenCalledOnce();
+    expect(onUnbilled).toHaveBeenCalledWith("partial_file_output");
   });
 });

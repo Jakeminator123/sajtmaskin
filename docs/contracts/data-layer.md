@@ -214,8 +214,18 @@ mot kvalitetsgrinden (D04, fynd F1 på #2210;
 undantag för vårt fel eller efterbearbetning), aldrig av konfliktgrenen.
 `approved` och `qualityGateApprovedAt` (ISO 8601, UTC) skrivs i promotionens
 transaktion (`promoteVersion`, `promoteVersionIfUnleased`, `acceptRepair`) av en
-UPDATE som bara träffar en öppen beställning. En markör utan nyckeln är från
-före införandet och får aldrig ett utslag. Settlement avräknar markören till 0 credits, sätter
+UPDATE som bara träffar en öppen beställning. `edited` och
+`qualityGateEditedAt` (ISO 8601, UTC) skrivs i kundens eget sparande (`/files`,
+F07) av `markQualityGateOrderEdited`, efter att versionsraden låsts och filerna
+skrivits, bara när beställningen är öppen, raden inte redan var `failed` och
+sparandet ändrar någon fils sökväg eller innehåll (N3 på #2230).
+`recovered` och `qualityGateRecoveredAt` (ISO 8601, UTC) skrivs av
+`establishGenerationBilling` med `recoveredAfterStreamAbort` för en delversion
+som strömmen sparade och fällde efter ett stopp som inte var vårt fel (N2 på
+#2230): av insert i stället för `open`, och av konfliktgrenen bara när
+beställningen är öppen.
+En markör utan nyckeln är från före införandet och får aldrig ett utslag
+(`SM-193`). Settlement avräknar markören till 0 credits, sätter
 `free_generation_applied = false` och status `quality_gate_rejected_unbilled`
 respektive `verification_failed_unbilled` när priset är komplett;
 `provider_cost_*` står kvar. Ett senare godkännande ändrar inget (Jakobs
@@ -243,6 +253,42 @@ debiterar bara usage vars `claimKey` står i `paid` och bevarar listorna;
 resten av versionen står kvar på 0 credits. När bokningar lämnas tillbaka:
 [LLM-pipelinen](../architecture/llm-pipeline.md#fel-avbrott-och-debitering-per-händelse).
 
+`generation_billings.price_breakdown.qualityGateRepairRequests` (F07 steg 2,
+R2) listar requestnycklarna för de vanliga autofixar som skrivit över
+versionen på plats. `noteOrdinaryRepairRequest` skriver nyckeln under
+markörens radlås när autofix-strömmen släpps in, före arbetet, bara på en
+vanlig markör i chatten (utan undantag, inte kampanj eller snabbstart); den
+skapar ingen markör och ändrar varken `claim_keys`, status eller
+usage-gränsen. `qualityGateRepairStops` är en lista med
+`{ claimKey, verdict, stoppedAt, acceptedPaid? }` (`verdict` som
+`qualityGateStop`, `stoppedAt` ISO 8601, UTC, `acceptedPaid: true` bara på en
+betald bokning på en markör med undantag, alltså en reparation som kunden
+uttryckligen godkänt att betala): betalda reparationsbegäranden som grinden
+slutligt fällt när versionens beställning inte längre kunde stoppas.
+`recordQualityGateRepairStop` skriver en post per nyckel, en gång, under
+markörens radlås och med status `pending`, bara när
+`engine_versions.verification_state` är `failed`, markören inte är kampanj
+eller snabbstart och begäran var betald: nyckeln står i
+`streamInterruptionRepairs.paid` på en markör med undantag, eller, på en
+markör utan `free_generation_applied` och `campaign_free_applied`, i
+`qualityGateRepairRequests` eller i `claim_keys` när reparationsrutten säger
+att begäran var en vanlig betald reparation. `recordOurFaultRepairInterruption`
+(`SM-180`) skriver en post med `our_fault` på samma villkor men utan kravet på
+`failed`, när vårt fel bröt en autofix på plats av en version som redan hade
+en markör. Settlement lämnar usage vars
+`claimKey` står i listan utanför kundens debitering och bevarar båda
+listorna. Om debiteringen är komplett avgörs på usage utanför listan, så en
+stoppad begärans ofullständiga rad håller inte tillbaka återbetalningen.
+`qualityGateRepairStopsReleasedAt` skrivs när en admin öppnar spärren, på
+varje markör med en `rejected`-post i fönstret;
+spärren räknar poster med `acceptedPaid: true` och `rejected` vars
+`stoppedAt` ligger inom det senaste dygnet och efter släppmarkeringen. En
+post utan `acceptedPaid` (också en skriven före fältet) räknas aldrig i
+spärren. Versionens tak (`SM-200`, `getQualityGateVersionRepairCap`) räknar
+alla `rejected`-poster på markören med samma fönster och släppmarkering, med
+eller utan `acceptedPaid`; tre eller fler nekar nya reparationer av versionen
+som inte är en av dess gratis reparationer.
+
 `generation_billings.price_breakdown.quickBuilderInterruptedByOurFault = true`
 står på en snabbkampanjs markör (`quick_followup_*`) för en version som sparats
 efter att leverantörens ström slutade före sitt sista besked. En kampanjmarkör
@@ -252,6 +298,23 @@ misslyckade när verifieringen senare släpper platsen
 uttryckliga delegation). Det skrivs bara när markören skapas, och varje
 settlement bevarar det, också när platsen släpps.
 
+`generation_billings.provider_cost_microusd` och `provider_cost_ore` är vår
+kostnad för markörens usage: lyckade anrop och misslyckade (`ok = false`) som
+förbrukat tokens (`SM-170`). `billable_ore` och kundens credits byggs bara på
+de lyckade anropen, som förut. De misslyckade, också de som klipptes vid
+längdtaket (`error_code = 'output_truncated'`), står i `price_breakdown.calls`
+med `errorCode` och `customerBillable: false`, och en modell utan pris bland dem
+i `price_breakdown.ownCostUnpricedModels`, som aldrig gör kundens pris
+ofullständigt. `price_breakdown.unpricedAtPriceVersion` är pristabellens
+innehållsversion (`PRICE_TABLE_CONTENT_VERSION`, en hash av `models` i
+`config/ai_models/pricing.json`) när kundens pris bara väntar på en modells pris
+(`SM-175`). Avstämningen (`generationBillingReconciliationCandidateSql`) tar då
+upp en markör med status `unpriced` eller `needs_reconciliation` igen först när
+ny usage kommit eller fältet skiljer sig från den aktuella innehållsversionen,
+alltså när en modell eller ett pris lagts till eller ändrats, också utan ny
+`schemaVersion` eller `verifiedAt`. Nästa settlement skriver om eller tar bort
+fältet, så markören tas upp en gång per ändring.
+
 `generation_billings.usage_started_at` är en nullable, inklusiv nedre gräns
 för markerens debiterbara `llm_usage`. Normal finalize lämnar den `NULL` och
 inkluderar därmed brief/codegen-usage som skrevs före markern. En marker som
@@ -259,6 +322,30 @@ skapas precis före LLM-post-processing på en äldre/importerad version får
 databasens `NOW()` och exkluderar versionens historiska usage. Efterföljande
 repair-upserts bevarar både gränsen och den frysta pris-snapshoten, men lägger
 till requestens claim-nyckel.
+
+`prompt_handoffs` med `source = 'f07-unbilled-order'` (F07 steg 5,
+[unbilled-order-block.ts](../../src/lib/db/services/unbilled-order-block.ts))
+är en rad per accepterad bygg- eller reparationsorder som slutat utan version
+och kostat 0 enligt F07, för kontots tak. Raden kräver ingen migrering: `id` är
+`f07-unbilled:` plus sha256 av `[user_id, körningens claimKey]`, så
+primärnyckeln räknar en körning en gång. `prompt` är tom, och `payload` är
+`{ chatId, reason, buildRequestId? }`. Taket räknar kontots rader med källan
+och prefixet, `created_at` inom det senaste dygnet och `consumed_at IS NULL`.
+En admin som öppnar spärren sätter `consumed_at` och `payload.releasedAt` och
+`releasedBy` i en sats, i samma transaktion som kvalitetsspärrens öppning
+(`reopenAccountBuildBlocks`). Läsningen går via `idx_prompt_handoffs_user`, som
+finns i `schema.ts` och `add-performance-indexes.mjs` men inte i `db-init.mjs`;
+utan det avgränsar `idx_prompt_handoffs_created_at` läsningen till dygnet.
+Ingen städning eller TTL tar bort tabellens rader:
+ingen kod i `src` raderar ur den och inget schema rör den.
+`scripts/db/wipe-generated-sites.mjs` är en manuell rensning av dev. De
+andra läsarna filtrerar på sin egen källa eller sitt eget id (`build-request.ts`,
+`guided-chat-order.ts`, `guided-chat-start.ts`, `audit-build-handoff.ts`), och
+den publika handoff-API:n (`getPromptHandoffByIdForOwner`,
+`consumePromptHandoffForOwner` i `projects.ts`) vägrar prefixet. En
+kontosammanslagning (`kostnadsfri-account.ts`) flyttar raderna med kontot.
+Skrivningen är fail-open: ett fel loggas och strömmen slutar som förut, och
+taket missar då den ordern.
 
 ### Säkerhets-strikthet (constraints i DB:n)
 
@@ -548,7 +635,7 @@ flowchart TD
 | `domain_orders`                                       | Finansiella records, raderas explicit i `deleteProject()` och cleanup-scriptet                                                                                                                                                                                                |
 | `company_profiles`                                    | `project_id` är `TEXT` **utan FK** → kaskaderar INTE, och `deleteProject()` raderar den inte explicit (kommentaren där säger felaktigt "FK CASCADE"). **Orphan-rader vid projekt-radering** — spårad bugg i `BUG-SWARM-BACKLOG.md`.                                           |
 | `prompt_logs`                                         | Telemetri, ska överleva projekt-radering så analytics inte tappas                                                                                                                                                                                                             |
-| `llm_usage`                                           | Förbrukning är en ekonomisk händelse: `chat_id`/`version_id`/`user_id` är `TEXT` **utan FK** så kostnadshistoriken överlever att chatten städas bort, och anrop kan loggas innan en version finns (brief, scaffold-val). `run_id` är körningens requestnyckel (`claimKey`, plus `:repair-N` för en reparation); äldre rader har `root`/`repair-N`. `user_id` är `users.id` eller `guest:<sessionId>`. Alinas turer (fas `openclaw`) har `chat_id` och `session_id` men aldrig `version_id`, eftersom varje rad med versionens id ingår i dess avräkning; projekt och öppen version står i `meta`. Samma gäller gatewayanropen i tipsrutten och demons `chat`/`advice` (fas `openclaw`, `workload` `openclaw_tips`, `openclaw_demo_chat`, `openclaw_demo_advice`; F30): en rad per gjort anrop, också ett misslyckat, och tipsets eget pris är oförändrat. Shadow-anropen (fas `shadow`, `workload` `customer_interpretation_shadow` och `brief_starter_shadow`) är Sajtmaskins egenkostnad (F30): en rad per anrop, också ett misslyckat, med `run_id`, session och ägare men aldrig `version_id` och utan `meta.claimKey`, så varken efterstämplingen eller avräkningens återställning kan lägga dem i en version. `chat_id` finns bara när turen redan har en chatt (uppföljning); vid första bygget och i `/api/ai/brief` saknas den, och raden knyts till körningen bara via `run_id`. Alla rader i fas `openclaw` och `shadow` har `meta.customerBillable` `false`, och utan tokenantal eller pris står `meta.costStatus` `unknown` och `cost_microusd` `NULL`. `wipe-generated-sites.mjs` rensar den vid dev-reset. |
+| `llm_usage`                                           | Förbrukning är en ekonomisk händelse: `chat_id`/`version_id`/`user_id` är `TEXT` **utan FK** så kostnadshistoriken överlever att chatten städas bort, och anrop kan loggas innan en version finns (brief, scaffold-val). `run_id` är körningens requestnyckel (`claimKey`, plus `:repair-N` för en reparation); äldre rader har `root`/`repair-N`. `user_id` är `users.id` eller `guest:<sessionId>`. Alinas turer (fas `openclaw`) har `chat_id` och `session_id` men aldrig `version_id`, eftersom varje rad med versionens id ingår i dess avräkning; projekt och öppen version står i `meta`. Samma gäller gatewayanropen i tipsrutten och demons `chat`/`advice` (fas `openclaw`, `workload` `openclaw_tips`, `openclaw_demo_chat`, `openclaw_demo_advice`; F30): en rad per gjort anrop, också ett misslyckat, och tipsets eget pris är oförändrat. Shadow-anropen (fas `shadow`, `workload` `customer_interpretation_shadow` och `brief_starter_shadow`) är Sajtmaskins egenkostnad (F30): en rad per anrop, också ett misslyckat, med `run_id`, session och ägare men aldrig `version_id` och utan `meta.claimKey`, så varken efterstämplingen eller avräkningens återställning kan lägga dem i en version. `chat_id` finns bara när turen redan har en chatt (uppföljning); vid första bygget och i `/api/ai/brief` saknas den, och raden knyts till körningen bara via `run_id`. Alla rader i fas `openclaw` och `shadow` har `meta.customerBillable` `false`, och utan tokenantal eller pris står `meta.costStatus` `unknown` och `cost_microusd` `NULL`. Märkningen kommer från fasen själv (`OWN_COST_PHASES` i `src/lib/observability/llm-usage.ts`), inte från anroparen, så också Alinas källanalys (`read-task.ts`) och webbsökning (`agent-web-search.server.ts`) har den. En körning som schemat startar (F07 steg 2, `customerBillable: false` i usage-sammanhanget) skriver sina rader på samma sätt: `meta.customerBillable` `false`, aldrig `version_id` och utan `meta.claimKey`. `wipe-generated-sites.mjs` rensar den vid dev-reset. |
 | `generation_billing_settings` / `generation_billings` | Prisregeln och de ekonomiska snapshotsen saknar innehålls-FK. Historiska debiteringar ska kunna revideras även efter att en chat/version har städats bort.                                                                                                                    |
 | `pricing_settings`                                    | Singleton (`id = 'default'`) med operatörsstyrt domänpåslag och de fasta creditpriserna. Egen tabell, inte kolumner på `generation_billing_settings`: den ägs av LLM-avräkningen och fryses per generering. Ingen FK — raden beskriver produkten, inte ett projekt.          |
 | Externa Supabase/Neon hos genererade sajter           | Ägs av användarens egna konto, helt utanför sajtmaskins DB                                                                                                                                                                                                                    |

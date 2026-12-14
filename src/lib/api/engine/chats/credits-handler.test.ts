@@ -5,6 +5,10 @@ const getLlmUsageContext = vi.hoisted(() => vi.fn(() => ({ claimKey: "claim_1" }
 const establishGenerationBilling = vi.hoisted(() => vi.fn());
 const settleGenerationBilling = vi.hoisted(() => vi.fn());
 const reattributeGenerationBillingUsage = vi.hoisted(() => vi.fn());
+const recordQualityGateStopWithRetries = vi.hoisted(() => vi.fn());
+const recordOurFaultRepairInterruption = vi.hoisted(() => vi.fn());
+const recordUnbilledOrder = vi.hoisted(() => vi.fn());
+const dbState = vi.hoisted(() => ({ configured: true }));
 
 vi.mock("@/lib/observability/llm-usage", () => ({
   attachVersionToPendingUsageAsync,
@@ -14,7 +18,14 @@ vi.mock("@/lib/db/services/generation-billing", () => ({
   establishGenerationBilling,
   settleGenerationBilling,
   reattributeGenerationBillingUsage,
+  recordQualityGateStopWithRetries,
+  recordOurFaultRepairInterruption,
 }));
+vi.mock("@/lib/db/client", () => ({
+  get dbConfigured() { return dbState.configured; },
+  db: {},
+}));
+vi.mock("@/lib/db/services/unbilled-order-block", () => ({ recordUnbilledOrder }));
 vi.mock("@/lib/db/services/transactions", () => ({
   InsufficientCreditsError: class InsufficientCreditsError extends Error {
     readonly code = "INSUFFICIENT_CREDITS";
@@ -28,7 +39,7 @@ vi.mock("@/lib/db/services/transactions", () => ({
   },
 }));
 
-const { createCommitCreditsOnce } = await import("./credits-handler");
+const { createCommitCreditsOnce, createUnbilledOrderRecorder } = await import("./credits-handler");
 
 function creditCheck(overrides: Record<string, unknown> = {}) {
   return {
@@ -72,6 +83,29 @@ describe("createCommitCreditsOnce", () => {
     expect(attachVersionToPendingUsageAsync.mock.invocationCallOrder[0]).toBeLessThan(reattributeGenerationBillingUsage.mock.invocationCallOrder[0]!);
     expect(reattributeGenerationBillingUsage.mock.invocationCallOrder[0]).toBeLessThan(settleGenerationBilling.mock.invocationCallOrder[0]!);
     expect(check.commit).not.toHaveBeenCalled();
+  });
+
+  it("F07: records finalize's verdict on the marker before the usage is attached, so a failed attachment keeps it", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+    recordQualityGateStopWithRetries.mockResolvedValue(true);
+    attachVersionToPendingUsageAsync.mockRejectedValue(new Error("usage store unavailable"));
+    await createCommitCreditsOnce(creditCheck() as never)({ chatId: "chat_1", versionId: "version_1",
+      qualityGateVerdict: "rejected" });
+    // F07 step 2 (R2): the request is named, so a paid autofix booking on a
+    // version whose order is already stopped is stopped on its own.
+    expect(recordQualityGateStopWithRetries).toHaveBeenCalledExactlyOnceWith({ chatId: "chat_1", versionId: "version_1",
+      verdict: "rejected", repairRequest: { claimKey: "claim_1" } });
+    expect(establishGenerationBilling.mock.invocationCallOrder[0]).toBeLessThan(recordQualityGateStopWithRetries.mock.invocationCallOrder[0]!);
+    expect(recordQualityGateStopWithRetries.mock.invocationCallOrder[0]).toBeLessThan(attachVersionToPendingUsageAsync.mock.invocationCallOrder[0]!);
+    expect(settleGenerationBilling).not.toHaveBeenCalled();
+  });
+
+  it("F07: records no verdict without one, nor on a version our own interruption already waived", async () => {
+    await createCommitCreditsOnce(creditCheck() as never)({ chatId: "chat_1", versionId: "version_1" });
+    await createCommitCreditsOnce(creditCheck() as never)({ chatId: "chat_1", versionId: "version_2",
+      interruptedByOurFault: true, qualityGateVerdict: "rejected" });
+    expect(recordQualityGateStopWithRetries).not.toHaveBeenCalled();
+    expect(settleGenerationBilling).toHaveBeenCalledTimes(2);
   });
 
   it("does not settle a partial bill if the separate brief attachment fails", async () => {
@@ -148,6 +182,30 @@ describe("createCommitCreditsOnce", () => {
     expect(check.commit).not.toHaveBeenCalled();
   });
 
+  // F07 (N2 on #2230): a recovered version a stop that was not our fault cut
+  // short closes its order on the marker; with our fault the waiver decides.
+  it.each([
+    ["a stop that was not our fault", {}, { recoveredAfterStreamAbort: true }],
+    ["our fault", { interruptedByOurFault: true }, { interruptedByOurFault: true }],
+  ])("forwards a recovered version after %s to its marker", async (_label, target, expected) => {
+    await createCommitCreditsOnce(creditCheck() as never)({
+      chatId: "chat_1",
+      versionId: "version_1",
+      campaignGenerationEligible: false,
+      recoveredAfterStreamAbort: true,
+      ...target,
+    });
+
+    expect(establishGenerationBilling).toHaveBeenCalledExactlyOnceWith({
+      chatId: "chat_1",
+      versionId: "version_1",
+      userId: "user_1",
+      isTest: false,
+      claimKey: "claim_1",
+      ...expected,
+    });
+  });
+
   // A version finalize saved after the provider's stream stopped before its
   // final event keeps its campaign eligibility; the marker writer ignores the
   // waiver on a campaign marker (`generation-billing.ts`).
@@ -187,6 +245,28 @@ describe("createCommitCreditsOnce", () => {
 
     expect(onStreamInterruptionWaiver).toHaveBeenCalledExactlyOnceWith(written);
     expect(establishGenerationBilling.mock.invocationCallOrder[0]).toBeLessThan(onStreamInterruptionWaiver.mock.invocationCallOrder[0]!);
+  });
+
+  // SM-180 (F07 step 2): an autofix in place that our fault cut short found
+  // the version's marker, so no waiver was written; its own request is our
+  // cost, recorded before the settlement.
+  it("SM-180: waives the request of a version our fault cut short when the marker already existed", async () => {
+    establishGenerationBilling.mockResolvedValue({ streamInterruptionWaived: false });
+    await createCommitCreditsOnce(creditCheck() as never)({ chatId: "chat_1", versionId: "version_1", interruptedByOurFault: true });
+    expect(recordOurFaultRepairInterruption).toHaveBeenCalledExactlyOnceWith({
+      chatId: "chat_1", versionId: "version_1", claimKey: "claim_1",
+    });
+    expect(recordOurFaultRepairInterruption.mock.invocationCallOrder[0]).toBeLessThan(settleGenerationBilling.mock.invocationCallOrder[0]!);
+  });
+
+  it.each([
+    ["a fresh marker that carries the waiver", { streamInterruptionWaived: true }, { interruptedByOurFault: true }],
+    ["a version our fault did not cut", { streamInterruptionWaived: false }, {}],
+  ])("SM-180: waives no request for %s", async (_label, marker, target) => {
+    establishGenerationBilling.mockResolvedValue(marker);
+    await createCommitCreditsOnce(creditCheck() as never)({ chatId: "chat_1", versionId: "version_1", ...target });
+    expect(recordOurFaultRepairInterruption).not.toHaveBeenCalled();
+    expect(settleGenerationBilling).toHaveBeenCalledOnce();
   });
 
   it("asks nothing about the waiver for a version our fault did not cut", async () => {
@@ -504,5 +584,64 @@ describe("createCommitCreditsOnce", () => {
       "[generation-billing] Kunde inte debitera completion-markören:",
       expect.any(Error),
     );
+  });
+});
+
+// F07 step 5 (SM-209): the stream's report of an order that ended without a
+// version at cost 0 becomes one row toward the account's cap.
+describe("createUnbilledOrderRecorder", () => {
+  const order = { counts: true, chatId: "chat_1", projectId: "proj_1", buildRequestId: "build_request:order-1" };
+  const check = (overrides: Record<string, unknown> = {}) =>
+    ({ user: { id: "user_1" }, isTest: false, campaignBenefit: null, ...overrides }) as never;
+
+  beforeEach(() => {
+    recordUnbilledOrder.mockReset().mockResolvedValue(true);
+    getLlmUsageContext.mockReturnValue({ claimKey: "claim_1" });
+    dbState.configured = true;
+  });
+
+  it("records the run under the account, keyed on the request's claim key", async () => {
+    const record = createUnbilledOrderRecorder(check(), order);
+    await record!("stream_ended_without_version");
+    expect(recordUnbilledOrder).toHaveBeenCalledExactlyOnceWith({
+      userId: "user_1", projectId: "proj_1", chatId: "chat_1", runKey: "claim_1",
+      reason: "stream_ended_without_version", buildRequestId: "build_request:order-1",
+    });
+  });
+
+  it("keys a run without a claim key on one key per recorder", async () => {
+    getLlmUsageContext.mockReturnValue({ claimKey: null } as never);
+    const record = createUnbilledOrderRecorder(check(), { ...order, buildRequestId: undefined });
+    await record!("a");
+    await record!("b");
+    const keys = recordUnbilledOrder.mock.calls.map(([input]) => (input as { runKey: string }).runKey);
+    expect(keys[0]).toMatch(/^run:/);
+    expect(keys[1]).toBe(keys[0]);
+    expect(recordUnbilledOrder.mock.calls[0]![0]).toMatchObject({ buildRequestId: null });
+  });
+
+  it.each([
+    ["a start the build block never refuses (plan, free repair, open order)", check(), { ...order, counts: false }],
+    ["a test account", check({ isTest: true }), order],
+    ["a campaign benefit", check({ campaignBenefit: { entitlementId: "e1", phase: "initial" } }), order],
+  ])("never counts %s", (_label, credit, input) => {
+    expect(createUnbilledOrderRecorder(credit, input)).toBeUndefined();
+  });
+
+  it("writes nothing without a database", async () => {
+    dbState.configured = false;
+    await createUnbilledOrderRecorder(check(), order)!("x");
+    expect(recordUnbilledOrder).not.toHaveBeenCalled();
+  });
+
+  it("never throws: a failed write is logged as an error and the cap misses that order", async () => {
+    recordUnbilledOrder.mockRejectedValue(new Error("db blink"));
+    const errors = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    await expect(createUnbilledOrderRecorder(check(), order)!("x")).resolves.toBeUndefined();
+    expect(errors).toHaveBeenCalledWith(
+      "[generation-billing] Could not count the unbilled order (F07 step 5); the cap misses it:",
+      expect.any(Error),
+    );
+    errors.mockRestore();
   });
 });

@@ -1,5 +1,8 @@
-import { and, eq, gte, ne, sql } from "drizzle-orm";
+import { createHash } from "node:crypto";
+
+import { and, eq, gte, ne, or, sql, type SQL } from "drizzle-orm";
 import { nanoid } from "nanoid";
+import priceTable from "@/../config/ai_models/pricing.json";
 import {
   CREDIT_PACKAGE_SEK_PER_CREDIT_ORE,
   CREDIT_PACKAGE_VAT_PERCENT,
@@ -42,10 +45,12 @@ import {
 } from "@/lib/kostnadsfri/quick-builder-campaign";
 import { settleQuickBuilderCampaignSlot, shouldWriteQuickBuilderCampaignMarker } from "./kostnadsfri-campaign";
 import {
-  QUALITY_GATE_APPROVED_AT_FIELD,
   QUALITY_GATE_ORDER_FIELD,
+  QUALITY_GATE_ORDER_FIELDS,
+  QUALITY_GATE_RECOVERED_AT_FIELD,
   readQualityGateOrder,
 } from "./quality-gate-order";
+import { reopenUnbilledOrderBuildBlock } from "./unbilled-order-block";
 import { isTestUser } from "./users";
 import { assertDbConfigured } from "./shared";
 
@@ -192,6 +197,16 @@ export type GenerationBillingTarget = {
    */
   interruptedByOurFault?: boolean;
   /**
+   * F07 (N2 on #2230): the stream saved this version as a partial after a
+   * stop that was not our fault (Avbryt, a client that left, a cut answer, an
+   * unknown error) and failed it. Such a build is charged as before
+   * (ägarbeslut 2026-12-12), so the order is closed as `recovered`
+   * (quality-gate-order.ts): by the insert, and by a conflict on a marker
+   * whose order is still open (a repair in place of a version with a marker).
+   * Ignored with {@link interruptedByOurFault}, whose waiver decides instead.
+   */
+  recoveredAfterStreamAbort?: boolean;
+  /**
    * Set only by a verification owner whose run failed the version for good,
    * with the reason: the post-finalize chain under its lease
    * (`runVersionPostchecks`) and the quality-gate route under its lease. The
@@ -199,6 +214,24 @@ export type GenerationBillingTarget = {
    * and then waives the version (D04). Everyone else leaves it out.
    */
   qualityGateVerdict?: QualityGateStopVerdict;
+  /**
+   * F07 step 2 (R2): the repair request whose result the verdict is on. When
+   * the order itself can no longer be stopped, a paid repair is stopped as
+   * its own order instead ({@link recordQualityGateRepairStop}).
+   */
+  repairRequest?: QualityGateRepairRequest;
+};
+
+/** A repair request a verdict may stop on its own (F07 step 2, R2). */
+export type QualityGateRepairRequest = {
+  /** The request's usage key (`llm_usage.meta.claimKey`). */
+  claimKey: string;
+  /**
+   * The caller ran the request as an ordinary paid repair on this marker (the
+   * repair route's credit gate let it in). Without it only a paid booking on
+   * a waived version ({@link bookStreamInterruptionRepair}) can be stopped.
+   */
+  ordinaryPaid?: boolean;
 };
 
 export function normalizeGenerationBillingClaimKeys(value: unknown): string[] {
@@ -311,11 +344,17 @@ const QUALITY_GATE_STOP_FIELDS = [
 ] as const;
 
 /**
- * Point B: after this many `rejected` stops per account within
+ * Point B: after this many counted `rejected` stops per account within
  * {@link QUALITY_GATE_BUILD_BLOCK_WINDOW_MS}, new build starts stop before any
- * model call. The refunds themselves, the repair route and a repair the
- * server verified are never blocked; an autofix the client's meta alone calls
- * one is a build start (fynd F3 on #2210).
+ * model call. Counted are stopped build orders and stopped paid repairs the
+ * customer explicitly accepted (`acceptPaid`), never an autofix the client or
+ * Alina started on its own nor an ordinary repair (the coordinator's decision
+ * on fynd F1 and F5, #2231, its reading of points B and C). The block refuses
+ * new build starts, the Deep Brief and an explicitly paid new repair; never a
+ * refund, a free repair, a repair of an open order, a post-build repair the
+ * server verified or the repair route's ordinary repair. An autofix the
+ * client's meta alone calls one, on a version whose order is closed, is a
+ * build start (fynd F3 on #2210).
  */
 export const QUALITY_GATE_BUILD_BLOCK_REJECTIONS = 3;
 
@@ -325,17 +364,60 @@ export const QUALITY_GATE_BUILD_BLOCK_WINDOW_MS = 24 * 60 * 60 * 1000;
 /** `code` of the refusal a blocked build start gets. */
 export const QUALITY_GATE_BUILD_BLOCK_CODE = "quality_gate_build_block";
 
-/** The customer's explanation of the block, with the time it lifts. */
-export function qualityGateBuildBlockMessage(reopensAt: Date): string {
-  const time = new Intl.DateTimeFormat("sv-SE", {
+/**
+ * The customer's explanation of the block, with the time it lifts, true in
+ * either state (fynd F4 on #2231): while a counted stopped version still has
+ * a free repair it says so; otherwise, and always for a refused paid repair,
+ * it says that new builds and paid repairs wait until then.
+ */
+export function qualityGateBuildBlockMessage(reopensAt: Date, options: { freeRepairsLeft?: boolean } = {}): string {
+  const time = formatQualityGateReopenTime(reopensAt);
+  const intro =
+    "Tre av dina beställningar har stoppats av den tekniska kvalitetskontrollen det senaste dygnet. " +
+    "De kostade inga credits. ";
+  return options.freeRepairsLeft
+    ? intro +
+        `Nya byggen kan startas igen ${time}; kontakta oss om du behöver bygga tidigare. ` +
+        "Stoppade versioner som har kostnadsfria reparationer kvar kan fortfarande repareras."
+    : intro + `Nya byggen och betalda reparationer är pausade till ${time}; kontakta oss om du behöver bygga tidigare.`;
+}
+
+function formatQualityGateReopenTime(reopensAt: Date): string {
+  return new Intl.DateTimeFormat("sv-SE", {
     dateStyle: "short",
     timeStyle: "short",
     timeZone: "Europe/Stockholm",
   }).format(reopensAt);
+}
+
+/**
+ * SM-200, F07 step 3 (the coordinator's decision 2026-12-13 under the owner's
+ * policy B, «interna kostnads-/omförsöksskydd behålls»; not the owner's
+ * words): an internal cap per version. Once this many repairs of one version
+ * were stopped as `rejected` at cost 0 ({@link QualityGateRepairStop}) within
+ * {@link QUALITY_GATE_BUILD_BLOCK_WINDOW_MS}, a new model-running repair of
+ * that version is refused before any model call: the repair route's ordinary
+ * and paid repair and the stream's autofix, with or without the customer's
+ * yes to pay. It never locks the account and never counts toward the
+ * account's build block; `our_fault` never counts (our fault must not use up
+ * the customer's rights). The two shared free repairs of a waived version
+ * are never refused, and once used they are no exemption from it. The
+ * customer can still change the site and start a new build. The cap lifts
+ * when the window passes or an admin reopens the account
+ * ({@link reopenQualityGateBuildBlock}).
+ */
+export const QUALITY_GATE_VERSION_REPAIR_CAP = 3;
+
+/** `code` of the refusal a repair of a capped version gets. */
+export const QUALITY_GATE_VERSION_REPAIR_CAP_CODE = "quality_gate_version_repair_cap";
+
+/** The customer's explanation of the per-version repair cap, with the time it lifts. */
+export function qualityGateVersionRepairCapMessage(reopensAt: Date): string {
   return (
-    "Tre av dina beställningar har stoppats av den tekniska kvalitetskontrollen det senaste dygnet. " +
-    `De kostade inga credits. Nya byggen kan startas igen ${time}; kontakta oss om du behöver bygga tidigare. ` +
-    "De stoppade versionerna kan fortfarande repareras."
+    "Den här versionen har reparerats tre gånger det senaste dygnet utan att klara den tekniska kvalitetskontrollen. " +
+    "Reparationerna kostade inga credits. " +
+    `Nya reparationer av versionen kan startas igen ${formatQualityGateReopenTime(reopensAt)}; ` +
+    "du kan ändra själv eller kontakta oss."
   );
 }
 
@@ -352,15 +434,79 @@ export function readQualityGateStop(priceBreakdown: unknown): QualityGateStopVer
 }
 
 /**
- * The order's quality-gate keys (quality-gate-order.ts) and the recorded
- * stop's keys, carried through every settlement's rewrite of `price_breakdown`.
+ * F07 step 2 (R2): `price_breakdown` key, the paid repair requests on this
+ * version that were finally stopped after the order itself could no longer
+ * be (an approved, edited, recovered or already stopped order). A paid repair
+ * is its own order (point C), so one that delivered nothing costs 0 (point
+ * A): the settlement leaves its usage out of the customer's charge, and a
+ * `rejected` one the customer explicitly accepted to pay (`acceptedPaid`)
+ * counts toward the build block (point B; fynd F1 on #2231).
+ */
+const QUALITY_GATE_REPAIR_STOPS_FIELD = "qualityGateRepairStops";
+/** `price_breakdown` key: an admin reopened the build block; the repair stops before it no longer count. */
+const QUALITY_GATE_REPAIR_STOPS_RELEASED_AT_FIELD = "qualityGateRepairStopsReleasedAt";
+const QUALITY_GATE_REPAIR_STOP_FIELDS = [
+  QUALITY_GATE_REPAIR_STOPS_FIELD,
+  QUALITY_GATE_REPAIR_STOPS_RELEASED_AT_FIELD,
+] as const;
+
+/**
+ * F07 step 2 (R2): `price_breakdown` key, the ordinary autofix requests that
+ * ran on this version in place, by request claim key
+ * ({@link noteOrdinaryRepairRequest}). Such a request is charged on its usage
+ * by the version's own settlement, so it is a paid repair the verdict on its
+ * result can stop as its own order.
+ */
+const QUALITY_GATE_REPAIR_REQUESTS_FIELD = "qualityGateRepairRequests";
+
+/** The ordinary autofix requests noted on the marker (F07 step 2, R2). */
+export function readQualityGateRepairRequests(priceBreakdown: unknown): string[] {
+  return normalizeGenerationBillingClaimKeys(readPriceBreakdownRecord(priceBreakdown)?.[QUALITY_GATE_REPAIR_REQUESTS_FIELD]);
+}
+
+/** One stopped paid repair request (F07 step 2, R2). */
+export type QualityGateRepairStop = {
+  claimKey: string;
+  verdict: QualityGateStopVerdict;
+  /** ISO 8601, UTC. */
+  stoppedAt: string;
+  /**
+   * A paid booking the customer explicitly accepted (`acceptPaid`, past the
+   * free repairs of a waived version). Only such a stop counts toward the
+   * build block (the coordinator's reading of points B and C, fynd F1 on
+   * #2231); an ordinary autofix or repair the client or Alina started never does.
+   */
+  acceptedPaid?: true;
+};
+
+/** The paid repair requests stopped on the marker; malformed entries are skipped. */
+export function readQualityGateRepairStops(priceBreakdown: unknown): QualityGateRepairStop[] {
+  const value = readPriceBreakdownRecord(priceBreakdown)?.[QUALITY_GATE_REPAIR_STOPS_FIELD];
+  if (!Array.isArray(value)) return [];
+  return value.flatMap((entry): QualityGateRepairStop[] => {
+    const stop = readPriceBreakdownRecord(entry);
+    const claimKey = typeof stop?.claimKey === "string" ? stop.claimKey.trim() : "";
+    const verdict = stop?.verdict;
+    const stoppedAt = stop?.stoppedAt;
+    return claimKey && (verdict === "rejected" || verdict === "our_fault") && typeof stoppedAt === "string"
+      ? [{ claimKey, verdict, stoppedAt, ...(stop?.acceptedPaid === true && { acceptedPaid: true as const }) }]
+      : [];
+  });
+}
+
+/**
+ * The order's quality-gate keys (quality-gate-order.ts), the recorded
+ * stop's keys, the noted autofix requests and the stopped repair requests,
+ * carried through every settlement's rewrite of `price_breakdown`.
  */
 function carryQualityGateFields(priceBreakdown: unknown): Record<string, unknown> {
   const record = readPriceBreakdownRecord(priceBreakdown);
   if (!record) return {};
   const fields = [
-    ...(readQualityGateOrder(record) ? [QUALITY_GATE_ORDER_FIELD, QUALITY_GATE_APPROVED_AT_FIELD] : []),
+    ...(readQualityGateOrder(record) ? QUALITY_GATE_ORDER_FIELDS : []),
     ...(readQualityGateStop(record) ? QUALITY_GATE_STOP_FIELDS : []),
+    ...(readQualityGateRepairRequests(record).length > 0 ? [QUALITY_GATE_REPAIR_REQUESTS_FIELD] : []),
+    ...(readQualityGateRepairStops(record).length > 0 ? QUALITY_GATE_REPAIR_STOP_FIELDS : []),
   ];
   return Object.fromEntries(fields.filter((field) => record[field] !== undefined).map((field) => [field, record[field]]));
 }
@@ -444,7 +590,11 @@ export async function establishGenerationBilling(
   // (quality-gate-order.ts). Insert-only like the waiver: a conflict (retry,
   // a repair in place) never reopens an approved or stopped order.
   const qualityGateOrderOpen = !campaignEntitlementId && !streamInterruptionWaived && !input.usageStartsAtNow;
+  // F07 (N2 on #2230): a stream stop that was not our fault closes the order
+  // at the source, so no later verdict on any route gives the charge back.
+  const recoveredByCustomerStop = input.recoveredAfterStreamAbort === true && input.interruptedByOurFault !== true;
   const now = new Date();
+  const recoveredAt = now.toISOString();
 
   const writeMarker = (writer: Pick<typeof db, "insert">) => writer
     .insert(generationBillings)
@@ -471,12 +621,26 @@ export async function establishGenerationBilling(
         price_breakdown: { [QUICK_BUILDER_OUR_FAULT_FIELD]: true },
       }),
       ...(qualityGateOrderOpen && {
-        price_breakdown: { [QUALITY_GATE_ORDER_FIELD]: "open" },
+        price_breakdown: recoveredByCustomerStop
+          ? { [QUALITY_GATE_ORDER_FIELD]: "recovered", [QUALITY_GATE_RECOVERED_AT_FIELD]: recoveredAt }
+          : { [QUALITY_GATE_ORDER_FIELD]: "open" },
       }),
     })
     .onConflictDoUpdate({
       target: generationBillings.version_id,
       set: {
+        // N2: only an order still open is closed; any other marker (approved,
+        // stopped, edited, campaign, waived, keyless) keeps its breakdown.
+        ...(recoveredByCustomerStop && {
+          price_breakdown: sql`CASE
+            WHEN ${generationBillings.price_breakdown} ->> ${sql.raw(`'${QUALITY_GATE_ORDER_FIELD}'`)} = 'open'
+            THEN ${generationBillings.price_breakdown} || jsonb_build_object(
+              ${sql.raw(`'${QUALITY_GATE_ORDER_FIELD}'`)}, 'recovered',
+              ${sql.raw(`'${QUALITY_GATE_RECOVERED_AT_FIELD}'`)}, ${recoveredAt}::text
+            )
+            ELSE ${generationBillings.price_breakdown}
+          END`,
+        }),
         chat_id: input.chatId,
         user_id: sql`COALESCE(${generationBillings.user_id}, ${input.userId ?? null})`,
         status: "pending",
@@ -676,6 +840,65 @@ export async function releaseStreamInterruptionRepair(input: {
   });
 }
 
+/**
+ * F07 step 2 (R2): notes an ordinary autofix request on the version it
+ * overwrites in place, under the marker's row lock, before any model work.
+ * The version's own settlement charges the request's usage, so a verdict on
+ * its result can stop it as its own paid order
+ * ({@link recordQualityGateRepairStop}) when the version's order itself can
+ * no longer be stopped. Written only on an ordinary marker of the chat: a
+ * waived version books its repairs with {@link bookStreamInterruptionRepair},
+ * and a campaign or quick-builder slot keeps its own rules. Whether there was
+ * anything to give back is decided at the stop. Never creates a marker and
+ * never changes the claim keys, the usage boundary or the status. True when
+ * the marker carries the request.
+ */
+export async function noteOrdinaryRepairRequest(input: {
+  versionId: string;
+  chatId: string;
+  claimKey?: string | null;
+}): Promise<boolean> {
+  assertDbConfigured();
+  const claimKey = input.claimKey?.trim();
+  if (!claimKey) return false;
+  return db.transaction(async (tx) => {
+    const marker = (await lockMarkerForRepairBooking(tx, input.versionId))[0];
+    if (!marker || marker.chatId !== input.chatId) return false;
+    if (isWaivedVersionMarker(marker.priceBreakdown)) return false;
+    if (marker.campaignEntitlementId || marker.campaignPhase || readQuickBuilderBillingEntitlementId(marker)) return false;
+    const requests = readQualityGateRepairRequests(marker.priceBreakdown);
+    if (requests.includes(claimKey)) return true;
+    await tx
+      .update(generationBillings)
+      .set({
+        price_breakdown: {
+          ...readPriceBreakdownRecord(marker.priceBreakdown),
+          [QUALITY_GATE_REPAIR_REQUESTS_FIELD]: [...requests, claimKey],
+        },
+        updated_at: new Date(),
+      })
+      .where(eq(generationBillings.id, marker.id));
+    return true;
+  });
+}
+
+/**
+ * Whether the version's own build order is still open (it waits for the
+ * quality gate's verdict), so a repair of it belongs to the original order:
+ * the build block never refuses it (the coordinator's decision on fynd F5,
+ * #2231). Read without a lock, only for that exemption.
+ */
+export async function isQualityGateOrderOpen(input: { versionId: string; chatId: string }): Promise<boolean> {
+  assertDbConfigured();
+  const rows = await db
+    .select({ chatId: generationBillings.chat_id, priceBreakdown: generationBillings.price_breakdown })
+    .from(generationBillings)
+    .where(eq(generationBillings.version_id, input.versionId))
+    .limit(1);
+  const row = rows[0];
+  return Boolean(row && row.chatId === input.chatId && readQualityGateOrder(row.priceBreakdown) === "open");
+}
+
 /** A version with a ready deployment is published: the gate did not stop its delivery. */
 async function isVersionPublished(executor: Pick<typeof db, "select">, versionId: string): Promise<boolean> {
   const rows = await executor
@@ -741,6 +964,119 @@ export async function recordQualityGateStop(input: {
   });
 }
 
+/**
+ * F07 step 2 (R2): stops one paid repair request as its own order, under the
+ * marker's row lock, for a verdict the order itself can no longer take
+ * ({@link recordQualityGateStop} refused it). The settlement then leaves the
+ * request's usage out of the charge (points A and C), exactly once: the stop
+ * is written once per request and every settlement recomputes the charge
+ * from the marker under the same lock. The marker is `pending` afterwards,
+ * so the catch-up gives the refund if the settlement that follows fails.
+ *
+ * Only a paid request is stopped: a paid booking past the free repairs of a
+ * waived version, or an ordinary repair on a marker that is not free, which
+ * either the caller vouches for (`ordinaryPaid`, the key is on the marker) or
+ * the autofix stream noted ({@link noteOrdinaryRepairRequest}). A free repair
+ * costs nothing and is part of its version's order. Refused (false) also when the
+ * marker belongs to another chat, is a campaign or quick-builder slot, the
+ * request was stopped before, or the version row is not `failed` now.
+ */
+export async function recordQualityGateRepairStop(input: {
+  chatId: string;
+  versionId: string;
+  verdict: QualityGateStopVerdict;
+  repairRequest: QualityGateRepairRequest;
+}): Promise<boolean> {
+  return writeQualityGateRepairStop(input, { requireFailedVersion: true });
+}
+
+/**
+ * SM-180 (F07 step 2): an ordinary autofix in place that our provider or
+ * infrastructure cut short is our cost. The version already had a marker, so
+ * no waiver was written; the request the stream noted
+ * ({@link noteOrdinaryRepairRequest}) is stopped on its own as `our_fault`
+ * instead, whatever the version row says, so its usage leaves the charge and
+ * the rest of the version is charged as before. `our_fault` never counts
+ * toward the build block. Never throws: a failure of every attempt is logged
+ * and the request is charged as before.
+ */
+export async function recordOurFaultRepairInterruption(input: {
+  chatId: string;
+  versionId: string;
+  claimKey: string;
+}): Promise<boolean> {
+  const stop = { chatId: input.chatId, versionId: input.versionId, verdict: "our_fault" as const,
+    repairRequest: { claimKey: input.claimKey } };
+  try {
+    return await withQualityGateStopRetries(() => writeQualityGateRepairStop(stop, { requireFailedVersion: false }));
+  } catch (error) {
+    console.error("[generation-billing] Interrupted repair could not be waived:", {
+      versionId: input.versionId,
+      error: error instanceof Error ? error.message : String(error),
+    });
+    return false;
+  }
+}
+
+async function writeQualityGateRepairStop(
+  input: { chatId: string; versionId: string; verdict: QualityGateStopVerdict; repairRequest: QualityGateRepairRequest },
+  options: { requireFailedVersion: boolean },
+): Promise<boolean> {
+  assertDbConfigured();
+  const claimKey = input.repairRequest.claimKey.trim();
+  if (!claimKey) return false;
+  return db.transaction(async (tx) => {
+    const marker = (await lockMarkerForRepairBooking(tx, input.versionId))[0];
+    if (!marker || marker.chatId !== input.chatId) return false;
+    if (marker.campaignEntitlementId || marker.campaignPhase || readQuickBuilderBillingEntitlementId(marker)) return false;
+    const stops = readQualityGateRepairStops(marker.priceBreakdown);
+    if (stops.some((stop) => stop.claimKey === claimKey)) return false;
+    // A paid booking on a waived version exists only after the customer's
+    // explicit yes (`acceptPaid`): the one kind of repair the block counts.
+    const acceptedPaid = isWaivedVersionMarker(marker.priceBreakdown);
+    const paid = acceptedPaid
+      ? readStreamInterruptionRepairs(marker.priceBreakdown).paid.includes(claimKey)
+      : !marker.freeGenerationApplied &&
+        !marker.campaignFreeApplied &&
+        ((input.repairRequest.ordinaryPaid === true &&
+          normalizeGenerationBillingClaimKeys(marker.claimKeys).includes(claimKey)) ||
+          readQualityGateRepairRequests(marker.priceBreakdown).includes(claimKey));
+    if (!paid) return false;
+    if (options.requireFailedVersion && (await readVersionGateState(tx, input)) !== "failed") return false;
+    const now = new Date();
+    await tx
+      .update(generationBillings)
+      .set({
+        status: "pending",
+        price_breakdown: {
+          ...readPriceBreakdownRecord(marker.priceBreakdown),
+          [QUALITY_GATE_REPAIR_STOPS_FIELD]: [
+            ...stops,
+            { claimKey, verdict: input.verdict, stoppedAt: now.toISOString(), ...(acceptedPaid && { acceptedPaid: true }) },
+          ],
+        },
+        updated_at: now,
+      })
+      .where(eq(generationBillings.id, marker.id));
+    return true;
+  });
+}
+
+/**
+ * The verdict on the order, or, when the order can no longer take one, on the
+ * paid repair request the verdict is about. True when either was stopped now.
+ */
+async function recordOrderOrRepairStop(input: {
+  chatId: string;
+  versionId: string;
+  verdict: QualityGateStopVerdict;
+  repairRequest?: QualityGateRepairRequest;
+}): Promise<boolean> {
+  const { repairRequest, ...order } = input;
+  if (await recordQualityGateStop(order)) return true;
+  return repairRequest ? recordQualityGateRepairStop({ ...order, repairRequest }) : false;
+}
+
 const priceBreakdownText = (field: string) =>
   sql`${generationBillings.price_breakdown} ->> ${sql.raw(`'${field}'`)}`;
 
@@ -758,9 +1094,94 @@ function countedQualityGateStops(userId: string, since: string) {
   );
 }
 
+/** The account's markers that carry stopped repair requests (R2); few per account. */
+function markersWithRepairStops(userId: string) {
+  return and(
+    eq(generationBillings.user_id, userId),
+    sql`${generationBillings.price_breakdown} -> ${sql.raw(`'${QUALITY_GATE_REPAIR_STOPS_FIELD}'`)} IS NOT NULL`,
+  );
+}
+
+/**
+ * The stopped repair requests on one marker that count toward the build
+ * block, by when they were stopped: paid repairs the customer explicitly
+ * accepted, `rejected`, after `since` and after the marker's last reopening
+ * by an admin. Our own faults never count (point B), and neither does an
+ * autofix or ordinary repair without the customer's explicit yes to pay
+ * (the coordinator's reading of points B and C, fynd F1 on #2231).
+ */
+function countedRepairStopTimes(priceBreakdown: unknown, since: string): string[] {
+  return rejectedRepairStopTimes(priceBreakdown, since, { acceptedPaidOnly: true });
+}
+
+/**
+ * The repair requests on one marker stopped as `rejected` after `since` and
+ * after the marker's last reopening by an admin, by when they were stopped.
+ * The build block counts only those the customer explicitly accepted to pay
+ * (`acceptedPaidOnly`); the per-version repair cap counts them all (SM-200).
+ */
+function rejectedRepairStopTimes(
+  priceBreakdown: unknown,
+  since: string,
+  options: { acceptedPaidOnly: boolean },
+): string[] {
+  const releasedAt = readPriceBreakdownRecord(priceBreakdown)?.[QUALITY_GATE_REPAIR_STOPS_RELEASED_AT_FIELD];
+  return readQualityGateRepairStops(priceBreakdown)
+    .filter((stop) => (!options.acceptedPaidOnly || stop.acceptedPaid === true) &&
+      stop.verdict === "rejected" && stop.stoppedAt > since &&
+      (typeof releasedAt !== "string" || stop.stoppedAt > releasedAt))
+    .map((stop) => stop.stoppedAt);
+}
+
+export type QualityGateVersionRepairCap =
+  | { capped: false }
+  | { capped: true; rejections: number; reopensAt: Date };
+
+/**
+ * SM-200: whether the version's repair cap holds
+ * ({@link QUALITY_GATE_VERSION_REPAIR_CAP}), counted from the repair stops on
+ * its marker (`price_breakdown`, no migration). Read without a lock, before
+ * any model call: a repair still running has no verdict yet, so no lock could
+ * count it, and the stop it may get is written under the marker's own lock.
+ * The cap lifts when enough stops leave the window (`reopensAt`) or an admin
+ * reopens the account. No marker, no stops: not capped. A marker of another
+ * chat is never read (fynd V2 on #2232).
+ */
+export async function getQualityGateVersionRepairCap(
+  input: { versionId: string; chatId: string },
+  now = new Date(),
+): Promise<QualityGateVersionRepairCap> {
+  assertDbConfigured();
+  const since = new Date(now.getTime() - QUALITY_GATE_BUILD_BLOCK_WINDOW_MS).toISOString();
+  const rows = await db
+    .select({ chatId: generationBillings.chat_id, priceBreakdown: generationBillings.price_breakdown })
+    .from(generationBillings)
+    .where(eq(generationBillings.version_id, input.versionId))
+    .limit(1);
+  const marker = rows[0]?.chatId === input.chatId ? rows[0] : undefined;
+  const stops = rejectedRepairStopTimes(marker?.priceBreakdown, since, { acceptedPaidOnly: false })
+    .map((stoppedAt) => Date.parse(stoppedAt))
+    .filter((time) => Number.isFinite(time))
+    .sort((a, b) => a - b);
+  if (stops.length < QUALITY_GATE_VERSION_REPAIR_CAP) return { capped: false };
+  // The cap lifts once fewer than the limit remain inside the window.
+  const reopensAt = new Date(stops[stops.length - QUALITY_GATE_VERSION_REPAIR_CAP]! + QUALITY_GATE_BUILD_BLOCK_WINDOW_MS);
+  return { capped: true, rejections: stops.length, reopensAt };
+}
+
 export type QualityGateBuildBlock =
   | { blocked: false }
-  | { blocked: true; rejections: number; reopensAt: Date };
+  | {
+      blocked: true;
+      rejections: number;
+      reopensAt: Date;
+      /**
+       * A counted stopped build order still has one of its free repairs
+       * (fynd F4 on #2231): the refusal then says the stopped versions can be
+       * repaired. Absent reads as none left.
+       */
+      freeRepairsLeft?: boolean;
+    };
 
 /**
  * Point B: with {@link QUALITY_GATE_BUILD_BLOCK_REJECTIONS} or more counted
@@ -768,29 +1189,48 @@ export type QualityGateBuildBlock =
  * start is refused before any model call (`prepareGenerationCredits`). The
  * block lifts when enough of them leave the window (`reopensAt`) or when an
  * admin reopens it ({@link reopenQualityGateBuildBlock}). It never touches a
- * refund: every stopped version stays free, however many there are.
+ * refund: every stopped version stays free, however many there are. A paid
+ * repair stopped as its own order counts like an order (F07 step 2, R2).
  */
 export async function getQualityGateBuildBlock(userId: string, now = new Date()): Promise<QualityGateBuildBlock> {
   assertDbConfigured();
   const since = new Date(now.getTime() - QUALITY_GATE_BUILD_BLOCK_WINDOW_MS).toISOString();
   const rows = await db
-    .select({ stoppedAt: priceBreakdownText(QUALITY_GATE_STOPPED_AT_FIELD) })
+    .select({
+      stoppedAt: priceBreakdownText(QUALITY_GATE_STOPPED_AT_FIELD),
+      orderBreakdown: generationBillings.price_breakdown,
+    })
     .from(generationBillings)
     .where(countedQualityGateStops(userId, since));
-  const stops = rows
-    .map((row) => Date.parse(String(row.stoppedAt)))
+  const repairRows = await db
+    .select({ id: generationBillings.id, repairStopBreakdown: generationBillings.price_breakdown })
+    .from(generationBillings)
+    .where(markersWithRepairStops(userId));
+  const stops = [
+    ...rows.map((row) => String(row.stoppedAt)),
+    ...repairRows.flatMap((row) => countedRepairStopTimes(row.repairStopBreakdown, since)),
+  ]
+    .map((stoppedAt) => Date.parse(stoppedAt))
     .filter((time) => Number.isFinite(time))
     .sort((a, b) => a - b);
   if (stops.length < QUALITY_GATE_BUILD_BLOCK_REJECTIONS) return { blocked: false };
   // The block lifts once fewer than the limit remain inside the window.
   const reopensAt = new Date(stops[stops.length - QUALITY_GATE_BUILD_BLOCK_REJECTIONS]! + QUALITY_GATE_BUILD_BLOCK_WINDOW_MS);
-  return { blocked: true, rejections: stops.length, reopensAt };
+  // A counted paid repair was booked past its version's free repairs, so only
+  // a stopped order can still have one.
+  const freeRepairsLeft = rows.some((row) =>
+    readStreamInterruptionRepairs(row.orderBreakdown).free.length < STREAM_INTERRUPTION_FREE_REPAIRS);
+  return { blocked: true, rejections: stops.length, reopensAt, freeRepairsLeft };
 }
 
 /**
  * Point B, manual reopening: an admin marks the account's counted stops as
  * reopened (when and by whom, on each marker), so they no longer count. The
- * verdicts and the refunds stay as they are; new stops count again.
+ * verdicts and the refunds stay as they are; new stops count again. A marker
+ * with stopped repair requests (R2) gets the time of the reopening, and its
+ * requests stopped before it no longer count, neither toward the block nor
+ * toward the version's repair cap (SM-200), which the reopening lifts too.
+ * `released` counts the block's stops only.
  */
 export async function reopenQualityGateBuildBlock(input: {
   userId: string;
@@ -798,35 +1238,112 @@ export async function reopenQualityGateBuildBlock(input: {
 }): Promise<{ released: number }> {
   assertDbConfigured();
   const now = new Date();
-  const since = new Date(now.getTime() - QUALITY_GATE_BUILD_BLOCK_WINDOW_MS).toISOString();
+  return db.transaction((tx) => releaseQualityGateStops(tx, input, now));
+}
+
+/**
+ * The admin's one action (POST `/api/admin/generation-billing`): the
+ * quality-gate block and the cap on orders that ended without a version
+ * (F07 step 5) reopen in one transaction, so a failure leaves both as they
+ * were and a retry starts clean (fynd 7 on #2237).
+ */
+export async function reopenAccountBuildBlocks(input: {
+  userId: string;
+  actorId: string;
+}): Promise<{ released: number; unbilledOrdersReleased: number }> {
+  assertDbConfigured();
+  const now = new Date();
   return db.transaction(async (tx) => {
-    const rows = await tx
-      .select({
-        id: generationBillings.id,
-        priceBreakdown: generationBillings.price_breakdown,
-        stoppedAt: priceBreakdownText(QUALITY_GATE_STOPPED_AT_FIELD),
-      })
-      .from(generationBillings)
-      .where(countedQualityGateStops(input.userId, since))
-      .for("update");
-    for (const row of rows) {
-      await tx
-        .update(generationBillings)
-        .set({
-          price_breakdown: {
-            ...readPriceBreakdownRecord(row.priceBreakdown),
-            [QUALITY_GATE_BLOCK_RELEASED_AT_FIELD]: now.toISOString(),
-            [QUALITY_GATE_BLOCK_RELEASED_BY_FIELD]: input.actorId,
-          },
-          updated_at: now,
-        })
-        .where(eq(generationBillings.id, row.id));
-    }
-    return { released: rows.length };
+    const qualityGate = await releaseQualityGateStops(tx, input, now);
+    const unbilledOrders = await reopenUnbilledOrderBuildBlock(input, now, tx);
+    return { released: qualityGate.released, unbilledOrdersReleased: unbilledOrders.released };
   });
 }
 
+async function releaseQualityGateStops(
+  tx: Parameters<Parameters<typeof db.transaction>[0]>[0],
+  input: { userId: string; actorId: string },
+  now: Date,
+): Promise<{ released: number }> {
+  const since = new Date(now.getTime() - QUALITY_GATE_BUILD_BLOCK_WINDOW_MS).toISOString();
+  const rows = await tx
+    .select({
+      id: generationBillings.id,
+      priceBreakdown: generationBillings.price_breakdown,
+      stoppedAt: priceBreakdownText(QUALITY_GATE_STOPPED_AT_FIELD),
+    })
+    .from(generationBillings)
+    .where(countedQualityGateStops(input.userId, since))
+    .for("update");
+  const repairRows = await tx
+    .select({ id: generationBillings.id, repairStopBreakdown: generationBillings.price_breakdown })
+    .from(generationBillings)
+    .where(markersWithRepairStops(input.userId))
+    .for("update");
+  // One write per marker: one with both kinds of stops gets both keys.
+  const patches = new Map<string, Record<string, unknown>>();
+  const patch = (id: string, priceBreakdown: unknown, fields: Record<string, unknown>) =>
+    patches.set(id, { ...(patches.get(id) ?? readPriceBreakdownRecord(priceBreakdown)), ...fields });
+  for (const row of rows) {
+    patch(row.id, row.priceBreakdown, {
+      [QUALITY_GATE_BLOCK_RELEASED_AT_FIELD]: now.toISOString(),
+      [QUALITY_GATE_BLOCK_RELEASED_BY_FIELD]: input.actorId,
+    });
+  }
+  let released = rows.length;
+  for (const row of repairRows) {
+    // Every stop the block counts is one the version's cap counts too.
+    if (rejectedRepairStopTimes(row.repairStopBreakdown, since, { acceptedPaidOnly: false }).length === 0) continue;
+    released += countedRepairStopTimes(row.repairStopBreakdown, since).length;
+    patch(row.id, row.repairStopBreakdown, { [QUALITY_GATE_REPAIR_STOPS_RELEASED_AT_FIELD]: now.toISOString() });
+  }
+  for (const [id, priceBreakdown] of patches) {
+    await tx
+      .update(generationBillings)
+      .set({ price_breakdown: priceBreakdown, updated_at: now })
+      .where(eq(generationBillings.id, id));
+  }
+  return { released };
+}
+
 type UsageRow = typeof llmUsage.$inferSelect;
+
+/**
+ * SM-175: the price table version a settlement used when the customer's price
+ * waited only for a model's price (`price_breakdown`). The reconciliation
+ * leaves such a marker alone until new usage arrives or the table changes.
+ */
+const UNPRICED_AT_PRICE_VERSION_FIELD = "unpricedAtPriceVersion";
+
+/**
+ * SM-175 (finding F3 on #2235): the version of the price table's models, read
+ * from their content. `MODEL_PRICE_VERSION` (`schemaVersion:verifiedAt`) stays
+ * the same when a missing price is added, so a marker that waits for that
+ * price would never be taken up again; this changes with every edit of a
+ * model or its rates.
+ */
+export function priceTableContentVersion(models: unknown): string {
+  return `models:${createHash("sha256").update(JSON.stringify(models)).digest("hex").slice(0, 16)}`;
+}
+
+export const PRICE_TABLE_CONTENT_VERSION = priceTableContentVersion(priceTable.models);
+
+/**
+ * SM-175: a model without a price leaves the customer's price incomplete (or,
+ * for a failed call that is only our cost, our own cost too low), so every
+ * settlement that meets one says so in the log, the way this module reports
+ * its other faults.
+ */
+function alarmUnpricedModels(target: { chatId: string; versionId: string }, quote: GenerationQuote): void {
+  if (quote.unpricedModels.length === 0 && quote.ownCostUnpricedModels.length === 0) return;
+  console.error("[generation-billing] Model without a price in config/ai_models/pricing.json:", {
+    versionId: target.versionId,
+    chatId: target.chatId,
+    unpricedModels: quote.unpricedModels,
+    ownCostUnpricedModels: quote.ownCostUnpricedModels,
+    priceVersion: MODEL_PRICE_VERSION,
+  });
+}
 
 export type GenerationQuote = {
   llmCalls: number;
@@ -835,23 +1352,33 @@ export type GenerationQuote = {
   cacheWriteTokens: number;
   outputTokens: number;
   reasoningTokens: number;
+  /** Our provider cost: every priced call, also a failed one that consumed tokens (SM-170). */
   providerCostMicroUsd: number;
+  /** The part of {@link providerCostMicroUsd} the customer's price is built on. */
+  customerCostMicroUsd: number;
   firstUsageAt: Date | null;
   lastUsageAt: Date | null;
+  /** Models without a price among the customer's calls: the customer's price is incomplete. */
   unpricedModels: string[];
+  /** Models without a price among failed calls that are only our cost: alarmed, never the customer's (SM-175). */
+  ownCostUnpricedModels: string[];
   estimatedModels: string[];
   incompleteUsageIds: string[];
   pricingVersions: string[];
-  breakdown: Array<ModelCost & { phase: string; usageId: string; priceVersion: string }>;
+  breakdown: Array<
+    ModelCost & { phase: string; usageId: string; priceVersion: string; errorCode?: string; customerBillable?: false }
+  >;
 };
 
 export function buildGenerationQuote(rows: UsageRow[]): GenerationQuote {
   const breakdown: GenerationQuote["breakdown"] = [];
   const unpriced = new Set<string>();
+  const ownCostUnpriced = new Set<string>();
   const estimated = new Set<string>();
   const incompleteUsageIds: string[] = [];
   const pricingVersions = new Set<string>();
   let providerCostMicroUsd = 0;
+  let customerCostMicroUsd = 0;
   let inputTokens = 0;
   let cachedInputTokens = 0;
   let cacheWriteTokens = 0;
@@ -879,11 +1406,15 @@ export function buildGenerationQuote(rows: UsageRow[]): GenerationQuote {
     // Failed calls are persisted even without tokens and will never gain any.
     // Only a still-pending successful row (ok !== false, all token cols null)
     // must block pricing as incomplete usage.
-    if (!hasTokenUsage && row.ok !== false) incompleteUsageIds.push(row.id);
-    // Exclude failed rows from pricing entirely. calculateModelCost of an
-    // unknown/unpriced model would otherwise populate unpricedModels, set
-    // hasCompletePrice=false and fall back to lockedCredits (often 0).
-    if (row.ok === false) continue;
+    const failed = row.ok === false;
+    if (!hasTokenUsage && !failed) incompleteUsageIds.push(row.id);
+    // A failed call without tokens has no cost to count.
+    if (failed && !hasTokenUsage) continue;
+    // SM-170: a failed call with tokens is our provider cost only, also a
+    // response cut at the length cap. It never touches the customer's price,
+    // its completeness or its estimate flag, so the customer pays what the
+    // version cost before (the coordinator's decision on finding F1 of #2235).
+    const customerBillable = !failed;
 
     const frozenBreakdown =
       row.cost_breakdown &&
@@ -901,21 +1432,24 @@ export function buildGenerationQuote(rows: UsageRow[]): GenerationQuote {
         reasoningTokens: row.reasoning_tokens,
       });
     if (!priced) {
-      unpriced.add(row.model);
+      (customerBillable ? unpriced : ownCostUnpriced).add(row.model);
       continue;
     }
     const priceVersion =
       row.pricing_version ?? frozenBreakdown?.priceVersion ?? MODEL_PRICE_VERSION;
     const callCostMicroUsd = row.cost_microusd ?? costUsdToMicroUsd(priced.costUsd);
     providerCostMicroUsd += callCostMicroUsd;
+    if (customerBillable) customerCostMicroUsd += callCostMicroUsd;
     pricingVersions.add(priceVersion);
-    if (priced.estimated) estimated.add(row.model);
+    if (priced.estimated && customerBillable) estimated.add(row.model);
     breakdown.push({
       ...priced,
       costUsd: callCostMicroUsd / 1_000_000,
       phase: row.phase,
       usageId: row.id,
       priceVersion,
+      ...(failed && row.error_code ? { errorCode: row.error_code } : {}),
+      ...(!customerBillable && { customerBillable: false as const }),
     });
   }
 
@@ -927,9 +1461,11 @@ export function buildGenerationQuote(rows: UsageRow[]): GenerationQuote {
     outputTokens,
     reasoningTokens,
     providerCostMicroUsd,
+    customerCostMicroUsd,
     firstUsageAt,
     lastUsageAt,
     unpricedModels: [...unpriced].sort(),
+    ownCostUnpricedModels: [...ownCostUnpriced].sort(),
     estimatedModels: [...estimated].sort(),
     incompleteUsageIds,
     pricingVersions: [...pricingVersions].sort(),
@@ -1277,7 +1813,12 @@ export async function settleGenerationBilling(
   const verdict = input.qualityGateVerdict;
   if (!verdict) return settleGenerationBillingOnce(input);
   await withQualityGateStopRetries(() =>
-    recordQualityGateStop({ chatId: input.chatId, versionId: input.versionId, verdict }),
+    recordOrderOrRepairStop({
+      chatId: input.chatId,
+      versionId: input.versionId,
+      verdict,
+      ...(input.repairRequest && { repairRequest: input.repairRequest }),
+    }),
   );
   return withQualityGateStopRetries(() => settleGenerationBillingOnce(input));
 }
@@ -1332,12 +1873,21 @@ async function settleGenerationBillingOnce(
       };
     }
 
+    // SM-170: the customer's price is built on the customer's calls; our own
+    // cost (`provider_cost_*`) on every priced call, also a failed one.
     const customerCharge = calculateCustomerCharge({
+      providerCostMicroUsd: quote.customerCostMicroUsd,
+      usdToSekOre: locked.usd_to_sek_ore,
+      markupBasisPoints: locked.markup_basis_points,
+      sekPerCreditOre: locked.sek_per_credit_ore,
+    });
+    const ownCost = calculateCustomerCharge({
       providerCostMicroUsd: quote.providerCostMicroUsd,
       usdToSekOre: locked.usd_to_sek_ore,
       markupBasisPoints: locked.markup_basis_points,
       sekPerCreditOre: locked.sek_per_credit_ore,
     });
+    alarmUnpricedModels(input, quote);
     const hasCompletePrice =
       quote.llmCalls > 0 &&
       quote.unpricedModels.length === 0 &&
@@ -1415,10 +1965,32 @@ async function settleGenerationBillingOnce(
     // crash, stays free.
     const waived = streamInterruptionWaived || qualityGateStop !== null;
     const repairLedger = readStreamInterruptionRepairs(locked.price_breakdown);
-    const paidRepairKeys = new Set(waived ? repairLedger.paid : []);
+    // F07 step 2 (R2): a paid repair finally stopped as its own order
+    // delivered nothing, so its usage is never the customer's (points A and C).
+    const stoppedRepairKeys = new Set(
+      quick || quickEntitlementId ? [] : readQualityGateRepairStops(locked.price_breakdown).map((stop) => stop.claimKey),
+    );
+    const isStoppedRepairUsage = (row: UsageRow) => stoppedRepairKeys.has(readUsageClaimKey(row.meta) ?? "");
+    const paidRepairKeys = new Set(waived ? repairLedger.paid.filter((key) => !stoppedRepairKeys.has(key)) : []);
     const paidRepairQuote = paidRepairKeys.size > 0
       ? buildGenerationQuote(usageRows.filter((row) => paidRepairKeys.has(readUsageClaimKey(row.meta) ?? "")))
       : null;
+    // Not waived: the stopped requests' usage leaves the customer's charge,
+    // and its completeness with it: a stopped request costs 0 whether or not
+    // its own usage is priced yet (fynd F3 on #2231), so an incomplete row of
+    // it never holds back the refund. Their provider cost stays on the marker
+    // as our own cost, and the whole quote stays its diagnostic record. When
+    // all of the marker's usage is stopped requests' (a markerless version
+    // the repair route gave a marker), nothing is left to charge: the charge
+    // is 0, not incomplete (fynd N1 on #2231). A refund never exceeds what
+    // the marker charged (`resolveSettlementBalanceChange`).
+    const chargedQuote = !waived && stoppedRepairKeys.size > 0
+      ? buildGenerationQuote(usageRows.filter((row) => !isStoppedRepairUsage(row)))
+      : null;
+    const billedQuote = chargedQuote ?? quote;
+    const billedCompletePrice = chargedQuote
+      ? chargedQuote.unpricedModels.length === 0 && chargedQuote.incompleteUsageIds.length === 0
+      : hasCompletePrice;
     // H25: räknas efter användarens radlås, bara när versionen kan ta en plats.
     const freeGenerationsUsed =
       owner &&
@@ -1441,11 +2013,18 @@ async function settleGenerationBillingOnce(
     } : resolveGenerationChargeDecision({
       hasOwner: Boolean(owner),
       ownerIsTest,
-      hasCompletePrice,
-      hasEstimatedPrice: quote.estimatedModels.length > 0,
-      llmCalls: quote.llmCalls,
-      hasIncompleteUsage: quote.incompleteUsageIds.length > 0,
-      calculatedCredits: customerCharge.credits,
+      hasCompletePrice: billedCompletePrice,
+      hasEstimatedPrice: billedQuote.estimatedModels.length > 0,
+      llmCalls: billedQuote.llmCalls,
+      hasIncompleteUsage: billedQuote.incompleteUsageIds.length > 0,
+      calculatedCredits: chargedQuote
+        ? calculateCustomerCharge({
+            providerCostMicroUsd: chargedQuote.customerCostMicroUsd,
+            usdToSekOre: locked.usd_to_sek_ore,
+            markupBasisPoints: locked.markup_basis_points,
+            sekPerCreditOre: locked.sek_per_credit_ore,
+          }).credits
+        : customerCharge.credits,
       // Avskrivna credits räknas som redan avräknade: ofullständig usage ska
       // varken ta ut dem igen eller låta versionen bli gratis i efterhand.
       lockedCredits: locked.credits_charged + priorWrittenOffCredits,
@@ -1463,7 +2042,7 @@ async function settleGenerationBillingOnce(
             paidRepairQuote.unpricedModels.length === 0 && paidRepairQuote.incompleteUsageIds.length === 0,
           hasEstimatedPrice: paidRepairQuote.estimatedModels.length > 0,
           calculatedCredits: calculateCustomerCharge({
-            providerCostMicroUsd: paidRepairQuote.providerCostMicroUsd,
+            providerCostMicroUsd: paidRepairQuote.customerCostMicroUsd,
             usdToSekOre: locked.usd_to_sek_ore,
             markupBasisPoints: locked.markup_basis_points,
             sekPerCreditOre: locked.sek_per_credit_ore,
@@ -1472,6 +2051,39 @@ async function settleGenerationBillingOnce(
       }),
     });
     const { desiredCredits, freeGenerationApplied, campaignFreeApplied } = decision;
+    // F07 (N5 on #2230): without a resolvable account (the chat's project has
+    // no user, and the caller named none) a refund or a free version given back
+    // has no one to go to. Writing the lower charge anyway would drop it from
+    // the marker without paying it back, so the marker is left as it is: a
+    // recorded stop stays `pending` for the catch-up at the account's next
+    // build start (`settlePendingQualityGateStops`, which names the account)
+    // or the admin reconciliation.
+    if (
+      !owner &&
+      !ownerIsTest &&
+      !quick &&
+      (locked.credits_charged > desiredCredits || (locked.free_generation_applied && !freeGenerationApplied))
+    ) {
+      console.error("[generation-billing] No account for a settlement that gives back; marker left for the catch-up:", {
+        versionId: input.versionId,
+        chatId: input.chatId,
+        creditsCharged: locked.credits_charged,
+        desiredCredits,
+        qualityGateStop,
+      });
+      return {
+        status: locked.status,
+        creditsCharged: locked.credits_charged,
+        creditsAddedThisRun: 0,
+        creditsRefundedThisRun: 0,
+        creditsWrittenOff: priorWrittenOffCredits,
+        balanceAfter: null,
+        providerCostMicroUsd: locked.provider_cost_microusd,
+        unpricedModels: [],
+        freeGenerationApplied: locked.free_generation_applied,
+        campaignFreeApplied: locked.campaign_free_applied,
+      };
+    }
     if (decision.shouldClaimCampaignFree && campaignEntitlement) {
       await tx
         .update(kostnadsfriCampaignEntitlements)
@@ -1593,7 +2205,7 @@ async function settleGenerationBillingOnce(
         user_id: owner?.id ?? locked.user_id ?? input.userId ?? null,
         status,
         provider_cost_microusd: quote.providerCostMicroUsd,
-        provider_cost_ore: customerCharge.providerCostOre,
+        provider_cost_ore: ownCost.providerCostOre,
         billable_ore: customerCharge.billableOre,
         credits_charged: totalCredits,
         free_generation_applied: freeGenerationApplied,
@@ -1610,8 +2222,16 @@ async function settleGenerationBillingOnce(
         price_breakdown: {
           calls: quote.breakdown,
           unpricedModels: quote.unpricedModels,
+          ...(quote.ownCostUnpricedModels.length > 0 && { ownCostUnpricedModels: quote.ownCostUnpricedModels }),
           estimatedModels: quote.estimatedModels,
           incompleteUsageIds: quote.incompleteUsageIds,
+          // SM-175: the customer's price waits only for a model's price, so
+          // the reconciliation leaves the marker until new usage arrives or
+          // a model or its price in the table changes.
+          ...(billedQuote.unpricedModels.length > 0 &&
+            billedQuote.incompleteUsageIds.length === 0 && {
+              [UNPRICED_AT_PRICE_VERSION_FIELD]: PRICE_TABLE_CONTENT_VERSION,
+            }),
           ...(writtenOffCredits > 0 && { writtenOffCredits }),
           ...(quickEntitlementId && { quickBuilderEntitlementId: quickEntitlementId }),
           ...(quick?.revision && { quickBuilderVerifiedRevision: quick.revision }),
@@ -1787,6 +2407,78 @@ export async function settleGenerationBillingAfterVerification(
   if (qualityGateVerdict) await settleGenerationBilling({ ...target, qualityGateVerdict });
 }
 
+/**
+ * F07: records a verdict on the version's marker with the settlement's
+ * retries, for a caller that settles later itself (finalize's commit records
+ * it before the usage is attached, so a failed attachment still leaves the
+ * stop for the next settlement or the catch-up). True when this call stopped
+ * the order, or with `repairRequest` that paid repair (F07 step 2, R2). Never
+ * throws: a refusal is false, and a failure of every attempt is logged and
+ * false.
+ */
+export async function recordQualityGateStopWithRetries(input: {
+  chatId: string;
+  versionId: string;
+  verdict: QualityGateStopVerdict;
+  repairRequest?: QualityGateRepairRequest;
+}): Promise<boolean> {
+  try {
+    return await withQualityGateStopRetries(() => recordOrderOrRepairStop(input));
+  } catch (error) {
+    console.error("[generation-billing] Quality-gate stop could not be recorded:", {
+      versionId: input.versionId,
+      verdict: input.verdict,
+      error: error instanceof Error ? error.message : String(error),
+    });
+    return false;
+  }
+}
+
+/**
+ * F07: a path outside the verification chain failed the version for good and
+ * knows why: the watchdog, the repair route, a deploy repair, the repair
+ * route's re-verification, or a chain that crashed. Records the verdict on
+ * the order's marker and settles it, the two steps the chain takes
+ * ({@link settleGenerationBilling}), so an order without a delivered version
+ * costs 0 and gives back its free version, exactly once. Only an open order
+ * is stopped ({@link recordQualityGateStop}): an approved, edited or already
+ * stopped order, and a version without a marker, are left as they are.
+ * Campaign markers (quick and classic) are not touched: these paths have no
+ * campaign verdict to give, so their slots follow their own rules. Never
+ * throws: a failure is logged, and a recorded stop is settled by the next
+ * settlement or the catch-up at the account's next build start.
+ *
+ * F07 step 2 (R2): with `repairRequest`, a paid repair whose order can no
+ * longer be stopped is stopped on its own ({@link recordQualityGateRepairStop}).
+ */
+export async function settleFailedOrder(input: {
+  chatId: string;
+  versionId: string;
+  userId?: string | null;
+  verdict: QualityGateStopVerdict;
+  /** Which path failed the version, for the log line. */
+  source: string;
+  repairRequest?: QualityGateRepairRequest;
+}): Promise<void> {
+  try {
+    await settleGenerationBillingAfterVerification({
+      chatId: input.chatId,
+      versionId: input.versionId,
+      userId: input.userId ?? null,
+      qualityGateVerdict: input.verdict,
+      ...(input.repairRequest && { repairRequest: input.repairRequest }),
+      ordinaryOnly: true,
+    });
+  } catch (error) {
+    console.error("[generation-billing] Failed order could not be settled:", {
+      versionId: input.versionId,
+      source: input.source,
+      verdict: input.verdict,
+      error: error instanceof Error ? error.message : String(error),
+    });
+  }
+}
+
 /** How many of an account's unsettled stops one build start settles at most (D04, F5a). */
 const QUALITY_GATE_STOP_CATCH_UP_LIMIT = 5;
 
@@ -1810,7 +2502,11 @@ export async function settlePendingQualityGateStops(userId: string): Promise<num
         and(
           eq(generationBillings.user_id, userId),
           eq(generationBillings.status, "pending"),
-          sql`${priceBreakdownText(QUALITY_GATE_STOP_FIELD)} IS NOT NULL`,
+          // A stopped order, or a stopped paid repair (R2).
+          or(
+            sql`${priceBreakdownText(QUALITY_GATE_STOP_FIELD)} IS NOT NULL`,
+            sql`${generationBillings.price_breakdown} -> ${sql.raw(`'${QUALITY_GATE_REPAIR_STOPS_FIELD}'`)} IS NOT NULL`,
+          ),
         ),
       )
       .limit(QUALITY_GATE_STOP_CATCH_UP_LIMIT);
@@ -1884,6 +2580,57 @@ export async function reattributeGenerationBillingUsage(input: {
 }
 
 /**
+ * Which billing markers the reconciliation takes up (alias `gb`). Exported
+ * for the Postgres lane, which runs it against chosen rows.
+ *
+ * SM-175: a marker whose customer price waits only for a model's price
+ * (`unpricedAtPriceVersion`, written at the price table's content version) is
+ * taken up again only when new usage has arrived since that settlement (a
+ * count that no longer matches, or claimed usage not yet attached) or a model
+ * or its price in the table has changed ({@link PRICE_TABLE_CONTENT_VERSION},
+ * finding F3 on #2235); retrying it otherwise changes nothing.
+ */
+export function generationBillingReconciliationCandidateSql(): SQL {
+  return sql`(
+    gb.status IN (
+      'pending',
+      'no_usage',
+      'usage_incomplete',
+      'campaign_verification_pending'
+    )
+    OR (
+      gb.status IN ('unpriced', 'needs_reconciliation')
+      AND (gb.price_breakdown ->> ${sql.raw(`'${UNPRICED_AT_PRICE_VERSION_FIELD}'`)}) IS DISTINCT FROM ${PRICE_TABLE_CONTENT_VERSION}::text
+    )
+    OR gb.llm_calls <> (
+      SELECT COUNT(*)::integer
+      FROM llm_usage counted
+      WHERE counted.version_id = gb.version_id
+        AND (
+          gb.usage_started_at IS NULL
+          OR counted.created_at >= gb.usage_started_at
+        )
+    )
+    OR EXISTS (
+      SELECT 1
+      FROM llm_usage unattached
+      WHERE (
+        unattached.chat_id = gb.chat_id
+        OR (
+          unattached.chat_id IS NULL
+          AND unattached.phase = 'brief'
+          AND unattached.user_id = gb.user_id
+        )
+      )
+        AND unattached.version_id IS NULL
+        AND unattached.meta ->> 'claimKey' IS NOT NULL
+        AND COALESCE(gb.claim_keys, '[]'::jsonb)
+          @> jsonb_build_array(unattached.meta ->> 'claimKey')
+    )
+  )`;
+}
+
+/**
  * Retries durable billing rows. Missing rows are deliberately not inferred
  * from versioned usage: a version id exists before finalize has completed, so
  * usage alone is not a safe completion signal. Every retry is idempotent.
@@ -1906,40 +2653,7 @@ export async function reconcilePendingGenerationBillings(
       gb.user_id AS "userId",
       gb.claim_keys AS "claimKeys"
     FROM generation_billings gb
-    WHERE
-      gb.status IN (
-        'pending',
-        'no_usage',
-        'usage_incomplete',
-        'unpriced',
-        'needs_reconciliation',
-        'campaign_verification_pending'
-      )
-      OR gb.llm_calls <> (
-        SELECT COUNT(*)::integer
-        FROM llm_usage counted
-        WHERE counted.version_id = gb.version_id
-          AND (
-            gb.usage_started_at IS NULL
-            OR counted.created_at >= gb.usage_started_at
-          )
-      )
-      OR EXISTS (
-        SELECT 1
-        FROM llm_usage unattached
-        WHERE (
-          unattached.chat_id = gb.chat_id
-          OR (
-            unattached.chat_id IS NULL
-            AND unattached.phase = 'brief'
-            AND unattached.user_id = gb.user_id
-          )
-        )
-          AND unattached.version_id IS NULL
-          AND unattached.meta ->> 'claimKey' IS NOT NULL
-          AND COALESCE(gb.claim_keys, '[]'::jsonb)
-            @> jsonb_build_array(unattached.meta ->> 'claimKey')
-      )
+    WHERE ${generationBillingReconciliationCandidateSql()}
     ORDER BY gb.updated_at ASC
     LIMIT ${safeLimit}
   `);
@@ -2117,9 +2831,10 @@ function chargedCreditValueSql(tableAlias?: "gb") {
 /**
  * Our cost at the served service tier for each billing row `gb` (#2130,
  * llm_usage.meta), as `served.priced_calls`, `served.uncertain_calls` and
- * `served.delta_microusd`. Same rows as the settlement: this version, from
- * usage_started_at, ok calls. A row frozen at its served tier (ägarbeslut
- * 2026-12-11) has tierCostMicroUsd = cost_microusd, so its delta is 0.
+ * `served.delta_microusd`. Same rows as our cost in the settlement: this
+ * version, from usage_started_at, ok calls and failed calls with tokens
+ * (SM-170). A row frozen at its served tier (ägarbeslut 2026-12-11) has
+ * tierCostMicroUsd = cost_microusd, so its delta is 0.
  */
 function servedTierLateralSql() {
   return sql`LEFT JOIN LATERAL (
@@ -2134,7 +2849,10 @@ function servedTierLateralSql() {
       FROM llm_usage lu
       WHERE lu.version_id = gb.version_id
         AND (gb.usage_started_at IS NULL OR lu.created_at >= gb.usage_started_at)
-        AND lu.ok IS NOT FALSE
+        AND (
+          lu.ok IS NOT FALSE
+          OR COALESCE(lu.input_tokens, lu.cached_input_tokens, lu.cache_write_tokens, lu.output_tokens, lu.reasoning_tokens) IS NOT NULL
+        )
     ) served ON true`;
 }
 

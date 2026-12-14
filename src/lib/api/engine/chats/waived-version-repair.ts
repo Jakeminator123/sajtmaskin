@@ -2,11 +2,19 @@ import { NextResponse } from "next/server";
 import { dbConfigured } from "@/lib/db/client";
 import {
   bookStreamInterruptionRepair,
+  getQualityGateVersionRepairCap,
+  isQualityGateOrderOpen,
+  noteOrdinaryRepairRequest,
+  QUALITY_GATE_BUILD_BLOCK_CODE,
+  qualityGateBuildBlockMessage,
+  type QualityGateVersionRepairCap,
   releaseStreamInterruptionRepair,
   STREAM_INTERRUPTION_REPAIR_CAP_CODE,
   STREAM_INTERRUPTION_REPAIR_CAP_SV,
   STREAM_INTERRUPTION_REPAIR_OFFER_SV,
 } from "@/lib/db/services/generation-billing";
+import { UNBILLED_ORDER_BUILD_BLOCK_CODE } from "@/lib/db/services/unbilled-order-block";
+import { qualityGateVersionRepairCapResponse } from "@/lib/credits/quality-gate-build-block";
 import type { GenerationChargeTarget } from "./credits-handler";
 
 /**
@@ -31,9 +39,24 @@ export function streamInterruptionRepairCapResponse(): Response {
   );
 }
 
-/** The credit gate's refusal of a paid repair, opened with why it is not free. */
+/**
+ * The credit gate's refusal of a paid repair, opened with why it is not free.
+ * The build block's refusal keeps the build start's own words (F07 step 2),
+ * in the variant that says paid repairs are paused: this one is refused, so
+ * the text never promises that it can run (fynd F4 on #2231). The cap on
+ * orders without a version (F07 step 5) always says so, and keeps its words.
+ */
 export async function withStreamInterruptionRepairCapNotice(response: Response): Promise<Response> {
   const body = (await response.clone().json().catch(() => null)) as Record<string, unknown> | null;
+  if (body?.code === UNBILLED_ORDER_BUILD_BLOCK_CODE) return response;
+  if (body?.code === QUALITY_GATE_BUILD_BLOCK_CODE) {
+    const reopensAt = typeof body.reopensAt === "string" ? new Date(body.reopensAt) : null;
+    if (!reopensAt || !Number.isFinite(reopensAt.getTime())) return response;
+    return NextResponse.json(
+      { ...body, error: qualityGateBuildBlockMessage(reopensAt, { freeRepairsLeft: false }) },
+      { status: response.status },
+    );
+  }
   const error = typeof body?.error === "string" && body.error.trim()
     ? `${STREAM_INTERRUPTION_REPAIR_CAP_SV} ${body.error}`
     : STREAM_INTERRUPTION_REPAIR_CAP_SV;
@@ -77,15 +100,25 @@ export type WaivedVersionRepair = {
 };
 
 export type WaivedVersionRepairBooking =
-  | { kind: "none" }
+  /**
+   * `openOrder`: the version's own build order still waits for its verdict,
+   * so the autofix repairs that order and the build block never refuses it
+   * (the coordinator's decision on fynd F5, #2231).
+   */
+  | { kind: "none"; openOrder?: boolean }
   | { kind: "refused"; response: Response }
   | { kind: "booked"; repair: WaivedVersionRepair };
 
 /**
  * Books an autofix on the version it overwrites. `none` leaves every other
- * version on its old path, without a cap. `refused` is answered before any
- * work: past the free ones without the customer's yes (`acceptPaid`), or when
- * the booking cannot be written (untracked work is never started).
+ * version on its old path, without a cap; on an ordinary version the request
+ * is noted on the marker first (F07 step 2, R2: `noteOrdinaryRepairRequest`),
+ * so a final verdict on its result costs the customer 0 for it, and the
+ * answer says whether the version's order is still open. `refused` is
+ * answered before any work: past the free ones without the customer's yes
+ * (`acceptPaid`), while the version's repair cap holds and the repair is not
+ * one of its free ones (SM-200), or when the cap, the booking or the note
+ * cannot be read or written (untracked work is never started).
  */
 export async function bookWaivedVersionRepair(input: {
   chatId: string;
@@ -95,13 +128,22 @@ export async function bookWaivedVersionRepair(input: {
 }): Promise<WaivedVersionRepairBooking> {
   if (!dbConfigured) return { kind: "none" };
   let booking: Awaited<ReturnType<typeof bookStreamInterruptionRepair>>;
+  let openOrder = false;
+  let versionCap: QualityGateVersionRepairCap = { capped: false };
   try {
+    // SM-200: read before the booking, so a capped version is never booked
+    // as a paid repair; one of its free repairs still runs.
+    versionCap = await getQualityGateVersionRepairCap({ versionId: input.versionId, chatId: input.chatId });
     booking = await bookStreamInterruptionRepair({
       versionId: input.versionId,
       chatId: input.chatId,
       claimKey: input.claimKey,
-      acceptPaid: input.acceptPaid,
+      acceptPaid: input.acceptPaid && !versionCap.capped,
     });
+    if (booking === "not_waived" && !versionCap.capped) {
+      await noteOrdinaryRepairRequest({ versionId: input.versionId, chatId: input.chatId, claimKey: input.claimKey });
+      openOrder = await isQualityGateOrderOpen({ versionId: input.versionId, chatId: input.chatId });
+    }
   } catch (error) {
     console.error("[autofix] Repair booking unavailable; refusing untracked work:", error);
     return {
@@ -116,7 +158,11 @@ export async function bookWaivedVersionRepair(input: {
       ),
     };
   }
-  if (booking === "not_waived") return { kind: "none" };
+  // SM-200: refused before any model call; this request booked and noted nothing new.
+  if (versionCap.capped && booking !== "free") {
+    return { kind: "refused", response: qualityGateVersionRepairCapResponse(versionCap) };
+  }
+  if (booking === "not_waived") return { kind: "none", openOrder };
   if (booking === "cap_reached") return { kind: "refused", response: streamInterruptionRepairCapResponse() };
 
   const { versionId } = input;

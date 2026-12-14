@@ -259,7 +259,7 @@ export function createOpeningAiImageSession(input: {
       // fallerar eller bilden aldrig används: den behövs för avstämningen mot
       // OpenAI och för sajtens tak. En bild som aldrig når sidan skrivs med
       // `ok: false`, och den raden räknas inte i kundens pris
-      // (`buildGenerationQuote` hoppar över `ok === false`).
+      // (`buildGenerationQuote` räknar den bara som vår kostnad, SM-170).
       const recordCost = (outcome: "delivered" | "blob_put_failed" | "opening_image_unused") => recordLlmUsage({
         phase: "image",
         model: image.model,

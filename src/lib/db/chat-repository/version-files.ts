@@ -12,6 +12,36 @@ import {
   versionWriteWhere,
 } from "./internal";
 import { leaseTableExists } from "./leases";
+import { markQualityGateOrderEdited } from "../services/quality-gate-order";
+import type { CodeFile } from "@/lib/gen/parser";
+import { parseStoredCodeFilesJson } from "@/lib/gen/stored-code-files";
+
+/** The locked row's `verification_state` and `files_json` from a raw `execute` (rows array or `{ rows }`). */
+function readLockedRow(result: unknown): { verificationState: string | null; filesJson: string | null } {
+  const rows = Array.isArray(result) ? result : (result as { rows?: unknown[] } | null)?.rows;
+  const row = rows?.[0] as { verification_state?: unknown; files_json?: unknown } | undefined;
+  return {
+    verificationState: typeof row?.verification_state === "string" ? row.verification_state : null,
+    filesJson: typeof row?.files_json === "string" ? row.files_json : null,
+  };
+}
+
+/**
+ * F07 (N3 on #2230): whether a customer save changes the version's code, by
+ * path and content. Saving the same files again (another serialization, a
+ * file's `locked` flag or language) changes nothing. A snapshot that cannot
+ * be read counts as changed.
+ */
+function changesFileContents(beforeJson: string | null, afterJson: string): boolean {
+  if (beforeJson === afterJson) return false;
+  const before = beforeJson === null ? null : parseStoredCodeFilesJson(beforeJson);
+  const after = parseStoredCodeFilesJson(afterJson);
+  if (!before || !after) return true;
+  const contents = (files: CodeFile[]) => new Map(files.map((file) => [file.path, file.content]));
+  const was = contents(before);
+  const now = contents(after);
+  return was.size !== now.size || [...was].some(([path, content]) => now.get(path) !== content);
+}
 
 export async function updateVersionFiles(
   versionId: string,
@@ -80,6 +110,16 @@ export async function updateVersionFiles(
      */
     expectedVerificationState?: EngineVersionVerificationState;
     expectedReleaseState?: EngineVersionReleaseState;
+    /**
+     * F07 (R1): the customer's own save (`/files`). In the save's transaction
+     * an open build order on the version is closed as `edited`, so a later
+     * rejection of the changed files gives nothing back
+     * ({@link markQualityGateOrderEdited}). A row that had failed before the
+     * save keeps its order open: that order failed before the change. So does
+     * a save that changes no file's path or content (N3 on #2230). Not on the
+     * lock-timeout heal path.
+     */
+    customerEdit?: boolean;
   },
 ): Promise<boolean> {
   const baseValues = {
@@ -235,8 +275,23 @@ export async function updateVersionFiles(
       await tx.execute(
         sql`SELECT set_config('lock_timeout', ${String(LEASE_LOCK_TIMEOUT_MS)}, true)`,
       );
-      await tx.execute(sql`SELECT 1 FROM engine_versions WHERE id = ${versionId} FOR UPDATE`);
-      return await tx.update(engineVersions).set(setValues).where(where);
+      if (!options?.customerEdit) {
+        await tx.execute(sql`SELECT 1 FROM engine_versions WHERE id = ${versionId} FOR UPDATE`);
+        return await tx.update(engineVersions).set(setValues).where(where);
+      }
+      const locked = readLockedRow(await tx.execute(
+        sql`SELECT verification_state, files_json FROM engine_versions WHERE id = ${versionId} FOR UPDATE`,
+      ));
+      const written = await tx.update(engineVersions).set(setValues).where(where);
+      // N3 on #2230: a save that changes no code leaves the order open.
+      if (
+        (written.rowCount ?? 0) > 0 &&
+        locked.verificationState !== "failed" &&
+        changesFileContents(locked.filesJson, filesJson)
+      ) {
+        await markQualityGateOrderEdited(tx, versionId, new Date());
+      }
+      return written;
     });
   } catch (err) {
     if (!holderRunId && isLockTimeoutError(err)) {

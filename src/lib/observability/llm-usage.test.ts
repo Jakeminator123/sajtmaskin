@@ -35,6 +35,7 @@ const {
   buildLlmUsageRecord,
   getLlmUsageContext,
   normalizeUsage,
+  OWN_COST_PHASES,
   recordLlmUsageAsync,
   resetLlmUsageWarning,
   runWithLlmUsageContext,
@@ -223,6 +224,57 @@ describe("buildLlmUsageRecord", () => {
         });
       },
     );
+  });
+
+  // F07 steg 2: en körning som schemat startar är aldrig kundens kostnad.
+  it("skriver varje anrop i ett scope med customerBillable false som vår egen kostnad, också i nästlade scope", () => {
+    runWithLlmUsageContext({ chatId: "chat_1", versionId: "ver_1", runId: "run_1", customerBillable: false }, () => {
+      runWithLlmUsageContext({ modelTier: "max" }, () => {
+        const record = buildLlmUsageRecord({ phase: "fixer", model: "openai/gpt-5.4", usage: { inputTokens: 10 } });
+        expect(record).toMatchObject({ chatId: "chat_1", versionId: null, runId: "run_1", modelTier: "max" });
+        expect(record?.meta).toMatchObject({ customerBillable: false });
+        expect(record?.meta).not.toHaveProperty("claimKey");
+      });
+    });
+    runWithLlmUsageContext({ chatId: "chat_1", versionId: "ver_1" }, () => {
+      const record = buildLlmUsageRecord({ phase: "fixer", model: "openai/gpt-5.4", usage: { inputTokens: 10 } });
+      expect(record).toMatchObject({ versionId: "ver_1" });
+      expect(record?.meta).not.toHaveProperty("customerBillable");
+    });
+  });
+
+  // SM-184: källanalysen och webbsökningen skrev fas openclaw utan märkning.
+  // Fasen bär märkningen själv, så ingen anropare kan glömma den.
+  it("märker varje rad i fas openclaw och shadow som vår egen kostnad utan flagga från anroparen", () => {
+    expect(OWN_COST_PHASES).toEqual(new Set(["openclaw", "shadow"]));
+    runWithLlmUsageContext({ chatId: "chat_1", versionId: "ver_1", sessionId: "sess_1" }, () => {
+      for (const phase of ["openclaw", "shadow"]) {
+        // Källanalysens och webbsökningens lyckade anrop, med pris.
+        const priced = buildLlmUsageRecord({
+          phase, model: "gpt-6.2-sol", userId: "user_1", usage: { input_tokens: 100, output_tokens: 10 },
+          serviceTier: "default", durationMs: 5, ok: true,
+        });
+        expect(priced).toMatchObject({ chatId: "chat_1", versionId: null, userId: "user_1" });
+        expect(priced?.meta).toMatchObject({ customerBillable: false });
+        expect(priced?.meta).not.toHaveProperty("costStatus");
+        expect(priced?.meta).not.toHaveProperty("claimKey");
+        // Deras felväg: ingen usage, alltså okänt pris.
+        const failed = buildLlmUsageRecord({
+          phase, model: "gpt-6.2-sol", userId: "user_1", ok: false, durationMs: 5, errorCode: "provider_error",
+        });
+        expect(failed).toMatchObject({ versionId: null, ok: false, errorCode: "provider_error" });
+        expect(failed?.meta).toMatchObject({ customerBillable: false, costStatus: "unknown" });
+        expect(failed?.meta).not.toHaveProperty("claimKey");
+        // Ett lyckat anrop utan tokensiffror blir en rad med okänt pris i stället för ingen rad.
+        const empty = buildLlmUsageRecord({ phase, model: "gpt-6.2-sol", usage: null, ok: true });
+        expect(empty?.meta).toMatchObject({ customerBillable: false, costStatus: "unknown" });
+      }
+      // Kundens faser behåller version och claim-nyckel.
+      const codegen = buildLlmUsageRecord({ phase: "codegen", model: "gpt-6.2-sol", usage: { inputTokens: 1 } });
+      expect(codegen).toMatchObject({ versionId: "ver_1" });
+      expect(codegen?.meta).not.toHaveProperty("customerBillable");
+      expect(codegen?.meta).toHaveProperty("claimKey");
+    });
   });
 
   it("skriver scopets claim-nyckel i meta", () => {

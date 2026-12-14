@@ -65,8 +65,15 @@ export const POLICY_FLOORS = Object.freeze({
   // 2026-12-12: 103 ID pensionerades när bugglistan bantades till visade fel
   // (102 rader ur den gamla listan och SM-172). Samma dag SM-171, SM-173 och
   // SM-174, rättade av #2202, SM-156 (projekttaket före briefen), SM-144
-  // (byggvalen över inloggning) och SM-177 (slutligt stoppad version kostar 0).
-  retiredBugIdsSha256: "d4f4d1ec21cb4d8388705051fe97a422da6b7c7598fe8675f6405ad31fb0f96d",
+  // (byggvalen över inloggning), SM-177 (slutligt stoppad version kostar 0) och
+  // SM-180 (en autofix som vårt fel bröt debiteras inte). 2026-12-13 SM-200
+  // (internt tak per version för reparationer som fälls till kostnad 0),
+  // SM-184 (fasen openclaw och shadow bär egenkostnadens märkning själv),
+  // SM-170 (misslyckade anrop med tokens är vår kostnad), SM-175 (en modell
+  // utan pris larmar och stoppar avstämningens upprepning) och SM-209 (taket
+  // för order utan version, F07 steg 5). Samma dag SM-182 och SM-183 (#2238),
+  // SM-185, SM-186 och SM-189 (#2239), SM-187 och SM-188 (#2240).
+  retiredBugIdsSha256: "45918245900a3a9c802ba53eb5517fb80f65a9d8ef52a7600ef599cb1c53f526",
   // Canonical required PR-head checks and the workflow that may publish them.
   // GitHubs live ruleset is mergeägare; denna karta hindrar namnspoofing.
   requiredCheckOwners: REQUIRED_CHECK_OWNERS,

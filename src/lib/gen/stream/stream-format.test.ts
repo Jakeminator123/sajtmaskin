@@ -1010,7 +1010,7 @@ describe("createCodeGenSSEStream recognizes a stream that stopped before the fin
   it("keeps a clean empty ending with the final event as before", async () => {
     expect(errorsOf(await runCodegen([toolStep(), cleanEmptyStep()]))).toEqual([]);
     expect(errorsOf(await runCodegen([cleanEmptyStep()]))).toEqual([
-      { message: "Model produced no text events (silent output). No code was emitted for this run." },
+      { message: "Model produced no text events (silent output). No code was emitted for this run.", silentModel: true },
     ]);
   });
 

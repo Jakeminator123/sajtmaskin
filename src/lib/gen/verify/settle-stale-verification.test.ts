@@ -5,6 +5,7 @@ import { STALE_VERIFICATION_TIMEOUT_MS } from "@/lib/gen/defaults";
 const failVersionVerificationIfUnleased = vi.fn();
 const leaseTableExists = vi.fn();
 const getRunningVersionLease = vi.fn();
+const settleFailedOrder = vi.fn();
 
 // Mock the DB module so importing the settle helper does not require a live
 // connection (`@/lib/db/chat-repository-pg` throws at import time otherwise).
@@ -13,6 +14,11 @@ vi.mock("@/lib/db/chat-repository-pg", () => ({
     failVersionVerificationIfUnleased(...args),
   leaseTableExists: (...args: unknown[]) => leaseTableExists(...args),
   getRunningVersionLease: (...args: unknown[]) => getRunningVersionLease(...args),
+}));
+
+// F07: the watchdog's fail stops an open order as our fault.
+vi.mock("@/lib/db/services/generation-billing", () => ({
+  settleFailedOrder: (...args: unknown[]) => settleFailedOrder(...args),
 }));
 
 import { REPAIR_ABORTED_SUMMARY } from "./repair-abort-copy";
@@ -28,6 +34,7 @@ const EXPECTED_VERIFYING_NULL_REV = {
 function makeVersion(overrides: Record<string, unknown> = {}): TestVersion {
   return {
     id: "v1",
+    chat_id: "chat_1",
     verification_state: "verifying",
     created_at: new Date(Date.now() - STALE_VERIFICATION_TIMEOUT_MS - 10_000).toISOString(),
     ...overrides,
@@ -46,6 +53,7 @@ beforeEach(() => {
   leaseTableExists.mockReset();
   getRunningVersionLease.mockReset();
   getRunningVersionLease.mockResolvedValue(null);
+  settleFailedOrder.mockReset().mockResolvedValue(undefined);
 });
 
 describe("settleStaleVerificationIfNeeded", () => {
@@ -97,6 +105,9 @@ describe("settleStaleVerificationIfNeeded", () => {
     expect(res.failed).toBe(true);
     expect(res.version).toBe(updated);
     expect(failVersionVerificationIfUnleased).toHaveBeenCalledOnce();
+    // F07: the verification never finished, so the order failed by our fault.
+    expect(settleFailedOrder).toHaveBeenCalledExactlyOnceWith({ chatId: "chat_1", versionId: "v1",
+      verdict: "our_fault", source: "stale_verification_watchdog" });
   });
 
   it("keeps the version unchanged when the lease guard no-ops the fail", async () => {
@@ -105,6 +116,7 @@ describe("settleStaleVerificationIfNeeded", () => {
     const res = await settleStaleVerificationIfNeeded(v);
     expect(res.failed).toBe(false);
     expect(res.version).toBe(v);
+    expect(settleFailedOrder).not.toHaveBeenCalled();
   });
 
   it("skips a stale 'repairing' row when the lease table is absent (legacy fallback)", async () => {

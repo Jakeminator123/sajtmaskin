@@ -143,7 +143,8 @@ export function useInitBrief(params: PromptAssistConfig) {
           if (isBriefRouteAuthRefusal(res.status, err)) {
             throw new BuilderAuthRequiredError(readAuthRequiredMessage(err));
           }
-          // SM-156: projekttaket nekade starten före briefens modellanrop.
+          // SM-156: projekttaket, eller byggspärren efter tre underkända
+          // beställningar (F07), nekade starten före briefens modellanrop.
           if (isProjectLimitRefusal(res.status, err)) {
             throw new ProjectLimitRefusalError(
               buildApiErrorMessage({ response: res, errorData: err, fallbackMessage: "Projektgränsen har nåtts." }),

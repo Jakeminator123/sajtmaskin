@@ -1,5 +1,5 @@
 import type { prepareCredits } from "@/lib/credits/server";
-import type { SettlementResult } from "@/lib/db/services/generation-billing";
+import type { QualityGateStopVerdict, SettlementResult } from "@/lib/db/services/generation-billing";
 import { isQuickBuilderCampaignPhase } from "@/lib/kostnadsfri/quick-builder-campaign";
 
 type CreditCheck = Awaited<ReturnType<typeof prepareCredits>> & { ok: true };
@@ -18,6 +18,21 @@ export type GenerationChargeTarget = {
    * the customer's failed one.
    */
   interruptedByOurFault?: boolean;
+  /**
+   * F07 (N2 on #2230): the stream saved and failed a partial version after a
+   * stop that was not our fault (Avbryt, a client that left, a cut answer, an
+   * unknown error). It is charged as before, and its marker closes the order
+   * as `recovered` so no later verdict gives the charge back. Ignored with
+   * {@link interruptedByOurFault}.
+   */
+  recoveredAfterStreamAbort?: boolean;
+  /**
+   * F07: finalize already failed the version for good (preflight hard errors,
+   * `runner.ts`), so the order has no delivered version. Recorded on the
+   * marker right after it is written, before the usage is attached; the
+   * settlement then charges 0 and takes no free version (D04, point A).
+   */
+  qualityGateVerdict?: QualityGateStopVerdict;
 };
 
 /**
@@ -71,14 +86,57 @@ export type CommitCreditsOnceOptions = {
    */
   rejectIfNegativeFixedCommit?: boolean;
   /**
-   * The build order's receipt id (H20). A build that ends without a version
-   * charges the fixed price, and that row has no version to be found by. With
+   * The build order's receipt id (H20). A turn that ends without a version
+   * and is still charged (a question to the customer, a run the customer
+   * stopped, plan mode) charges the fixed price; any other build that ends
+   * without a version costs 0 and never comes here (F07,
+   * `generation-stream.ts`). The fixed-price row has no version to be found by. With
    * the order's id as its idempotency key, a receipt whose invocation died
    * after the charge is seen as charged (build-request.ts) and is not built
    * again, and the same order can never be charged the fixed price twice.
    */
   fixedChargeKey?: string | null;
 };
+
+/**
+ * F07 step 5: the stream's report of an accepted order that ended without a
+ * version at cost 0 (`onUnbilledWithoutVersion`), written as one row toward
+ * the account's cap (`unbilled-order-block.ts`). `counts`: the caller starts
+ * an order the account's build block refuses (a new build start, or a paid
+ * repair the customer explicitly accepted), the same starts and exceptions as
+ * the quality-gate block: never the plan dialog, a free repair, a repair
+ * within an open order or a post-build repair the server verified. A test
+ * account and a campaign benefit cost 0 for their own reasons and are never
+ * blocked, so they are not counted. Keyed on the run (the request's usage
+ * claim key), so one run counts once. Never throws: a failed write is logged
+ * as an error and the cap misses that order (fail-open).
+ */
+export function createUnbilledOrderRecorder(
+  creditCheck: Pick<CreditCheck, "user" | "isTest" | "campaignBenefit">,
+  input: { counts: boolean; chatId: string; projectId: string | null; buildRequestId?: string | null },
+): ((reason: string) => Promise<void>) | undefined {
+  if (!input.counts || creditCheck.isTest || creditCheck.campaignBenefit) return undefined;
+  const userId = creditCheck.user.id;
+  const fallbackRunKey = `run:${crypto.randomUUID()}`;
+  return async (reason: string) => {
+    try {
+      const { dbConfigured } = await import("@/lib/db/client");
+      if (!dbConfigured) return;
+      const { getLlmUsageContext } = await import("@/lib/observability/llm-usage");
+      const { recordUnbilledOrder } = await import("@/lib/db/services/unbilled-order-block");
+      await recordUnbilledOrder({
+        userId,
+        projectId: input.projectId,
+        chatId: input.chatId,
+        runKey: getLlmUsageContext().claimKey ?? fallbackRunKey,
+        reason,
+        buildRequestId: input.buildRequestId ?? null,
+      });
+    } catch (error) {
+      console.error("[generation-billing] Could not count the unbilled order (F07 step 5); the cap misses it:", error);
+    }
+  };
+}
 
 /**
  * Wraps a credit check's commit function so it can only fire once.
@@ -98,8 +156,9 @@ export function createCommitCreditsOnce(
     if (target) {
       const { attachVersionToPendingUsageAsync, getLlmUsageContext } =
         await import("@/lib/observability/llm-usage");
+      const billingService = await import("@/lib/db/services/generation-billing");
       const { establishGenerationBilling, reattributeGenerationBillingUsage, settleGenerationBilling } =
-        await import("@/lib/db/services/generation-billing");
+        billingService;
       const claimKey = getLlmUsageContext().claimKey;
       const briefClaimKey = options.briefUsageClaimKey?.trim();
 
@@ -129,6 +188,9 @@ export function createCommitCreditsOnce(
               ? { freeGenerationEligible: false }
               : {}),
             ...(target.interruptedByOurFault ? { interruptedByOurFault: true } : {}),
+            ...(target.recoveredAfterStreamAbort && !target.interruptedByOurFault
+              ? { recoveredAfterStreamAbort: true }
+              : {}),
           });
           // A retry whose earlier attempt wrote the row but lost the answer
           // meets that row and reads false: such a version goes uncounted.
@@ -142,6 +204,31 @@ export function createCommitCreditsOnce(
       if (markerError) {
         console.error("[generation-billing] Kunde inte spara completion-markören:", markerError);
         throw markerError;
+      }
+      // F07: never throws; a refused or failed record leaves the marker as it is.
+      // Read from the module only here, on the one path that records a verdict.
+      // F07 step 2 (R2): a paid autofix in place (a paid booking on a waived
+      // version, or an ordinary one the stream noted on the marker) is its
+      // own order; when the version's order can no longer be stopped, the
+      // verdict stops this request instead.
+      if (target.qualityGateVerdict && !target.interruptedByOurFault) {
+        await billingService.recordQualityGateStopWithRetries({
+          chatId: target.chatId,
+          versionId: target.versionId,
+          verdict: target.qualityGateVerdict,
+          ...(claimKey && { repairRequest: { claimKey } }),
+        });
+      }
+      // SM-180 (F07 step 2): an ordinary autofix in place that our fault cut
+      // short found the version's marker, so no waiver was written. The
+      // request the stream noted is our cost on its own, and the rest of the
+      // version is charged as before. Never throws.
+      if (target.interruptedByOurFault && !waiverWritten && claimKey) {
+        await billingService.recordOurFaultRepairInterruption({
+          chatId: target.chatId,
+          versionId: target.versionId,
+          claimKey,
+        });
       }
       if (target.interruptedByOurFault && hooks.onStreamInterruptionWaiver) {
         try {

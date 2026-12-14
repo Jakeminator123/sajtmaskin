@@ -47,6 +47,7 @@ import { handleSseStream } from "./stream-handlers";
 import { engineChatBaseUrl } from "@/lib/api/engine-chats-path";
 import {
   clearPendingBuilderDraft,
+  pendingInitDraftChoices,
   savePendingBuilderDraft,
   serializeAttachmentUrls,
 } from "@/lib/builder/pending-builder-draft";
@@ -153,6 +154,8 @@ export function useSendMessage(
         savePendingBuilderDraft({
           text: messageText,
           attachmentUrls: serializeAttachmentUrls(options.attachments),
+          // SM-182: before the first version the order keeps its Byggval.
+          ...(!activeVersionId && pendingInitDraftChoices()),
         });
         onAuthRequired?.(chatId ? "refine" : "generation");
         return { status: "rejected", reason: "auth_required", turnRecorded: false };
@@ -849,10 +852,15 @@ export function useSendMessage(
             settleRejectedTurn(message);
             return { status: "rejected", reason: "hero_correction_unavailable", turnRecorded: false };
           }
+          // SM-182: before the first version (plan mode) the gated turn is the
+          // first build, so its draft keeps the customer's Byggval too. The
+          // chat's level is kept per chat (`chat-generation-settings`).
+          const gatedFirstBuildChoices = isFirstBuildAfterGate ? pendingInitDraftChoices() : {};
           if (isSajtmaskinAuthRequired(errorData)) {
             savePendingBuilderDraft({
               text: messageText,
               attachmentUrls: serializeAttachmentUrls(options.attachments),
+              ...gatedFirstBuildChoices,
             });
             onAuthRequired?.("refine");
             setMessages((prev) =>
@@ -872,6 +880,7 @@ export function useSendMessage(
             savePendingBuilderDraft({
               text: messageText,
               attachmentUrls: serializeAttachmentUrls(options.attachments),
+              ...gatedFirstBuildChoices,
             });
             toast.error(message);
             settleRejectedTurn(message);

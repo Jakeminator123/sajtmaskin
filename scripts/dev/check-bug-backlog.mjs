@@ -228,6 +228,38 @@ const RETIRED_ID_LEDGER = Object.freeze([
   // Samma dag: en version som kvalitetsgrinden slutligt stoppar kostar 0 och
   // tar ingen gratisversion (D04 med Jakobs preciseringar A-D, #2210).
   "SM-177",
+  // Samma dag: en autofix pa plats som vart fel brot debiteras inte langre
+  // (F07 steg 2, #2231).
+  "SM-180",
+  // 2026-12-13: reparationer av en version som falls till kostnad 0 har ett
+  // internt tak per version (F07 steg 3, samordnarens beslut under policy B).
+  "SM-200",
+  // Samma dag: varje rad i fas openclaw och shadow bar egenkostnadens
+  // markning fran fasen sjalv (buildLlmUsageRecord).
+  "SM-184",
+  // Samma dag: misslyckade anrop med tokens ar var kostnad, och bara ett
+  // avklippt svar ar kundens (kostnadsjournalens rester, fas tva omrade 3).
+  "SM-170",
+  // Samma dag: en modell utan pris larmar, och avstamningen tar upp markoren
+  // igen forst vid ny usage eller ny pristabell.
+  "SM-175",
+  // Samma dag: fem slutliga order utan version till kostnad 0 per konto och
+  // dygn stoppar nya byggstarter (F07 steg 5, samordnarens gransvarde).
+  "SM-209",
+  // 2026-12-13, #2238: plan-laget behaller byggval i grindens utkast, och en
+  // kortad text vinner vid pagehide.
+  "SM-182",
+  "SM-183",
+  // 2026-12-13, #2239: ett befintligt bokningssystem ar ingen bestallning,
+  // rostsparet laser Alinas fraga i sista stycket, prompten sager inte
+  // "at gangen".
+  "SM-185",
+  "SM-186",
+  "SM-189",
+  // 2026-12-13, #2240: in-progress far 30 minuters tidsgrans for importerad
+  // grundversion, och "sida anvandbar" kraver passed.
+  "SM-187",
+  "SM-188",
 ]);
 
 /**

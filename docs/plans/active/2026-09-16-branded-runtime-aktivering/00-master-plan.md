@@ -1,13 +1,14 @@
 # Branded runtime-aktivering
 
-Status: **kod på preview; flaggor av tills respektive runtime-bevis är grönt.**
+Status: **kod på preview; flaggor av tills respektive runtime-bevis är grönt, utom
+`SAJTMASKIN_CUSTOMER_DOMAIN_WRITES` som är på i produktion sedan 2026-12-12.**
 Avläst mot `origin/preview` `dced4056aa39b6f63def5bd662d9c7254ad26fbd`
 (2026-09-17 rematch av #1435). Portalbygget är avklarat —
 [avklarat-indexet](../../avklarat/README.md). Parkerade abonnemangs- och
 PSL-krav ägs av [portalplanen](../2026-10-22-kundportal-och-domaner/00-master-plan.md);
 de aktiveras inte av denna adressplan.
-C2 runtime-bevis 2026-09-17 på preview; writes-flaggan är tillbaka till false
-efter retest. Production writes av tills separat rolloutbeslut.
+C2 runtime-bevis 2026-09-17 på preview; där är writes-flaggan tillbaka till false
+efter retest. I produktion är den på enligt [ägarbeslutet 2026-12-12](../../../decisions/README.md).
 
 Nästa fas är kod finns → runtime bevisad → kontrollerat aktiverad. Ingen ny
 portalbacklog. Stoppa och fråga vid extern testdomän eller prod-/provider-write.
@@ -17,7 +18,7 @@ portalbacklog. Stoppa och fråga vid extern testdomän eller prod-/provider-writ
 | Del | Nuläge |
 |---|---|
 | A1 DNS | **KLAR.** Live: `pilot-a.sites.sajtmaskin.se` och `pilot-b…` har skilda CNAME, HTTPS 200, titel A1 PILOT A / A1 PILOT B. `pilot-a1-test…` är fortfarande NXDOMAIN. PSL avvaktas. Inte `sajtmaskin.se` som testdomän. |
-| C2-skrivgrind | Kod på preview via #1427. `SAJTMASKIN_CUSTOMER_DOMAIN_WRITES` default av. |
+| C2-skrivgrind | Kod på preview via #1427. `SAJTMASKIN_CUSTOMER_DOMAIN_WRITES` är av i koden som standard och på i produktion sedan 2026-12-12. |
 | C1-kort | Kod på preview via #1429. Det är inte browserbevis. |
 | C2 runtime | **DONE** (2026-09-17, preview). Testdomän `c2-test.lansera.nu` (apex `lansera.nu` orörd). Full kedja bevisad. Writes-flaggan tillbaka till false efter retest. |
 
@@ -27,7 +28,7 @@ portalbacklog. Stoppa och fråga vid extern testdomän eller prod-/provider-writ
 |---|---|---|
 | A2 | Sista riktiga browser/cookie-provet mot parent-domain shadowing + gästsession-återställning. Testhosts finns. | Vercel SSO på `preview.sajtmaskin.se`. Ägarbeslut (session eller `vercel login`), inte ny backlogpunkt. |
 | C1 / B1 / C3e1 | Kort browser-smoke. C1-kort är kod, inte bevis. | Samma SSO-block. |
-| C2 | **DONE** (2026-09-17, preview). Testdomän: `c2-test.lansera.nu` (apex `lansera.nu` orörd). Blocker-fix: #1463 — `checkCustomerHttps` använde 2 KiB body-cap → `unknown` / «Kontrollerar HTTPS»; fix med `headersOnly` på `fetchWithPinnedDns` (SSRF-pinning kvar). Full kedja: link → DNS/TLS → HTTPS valid → Activate (Primär/Live) → rätt publicerad Blue Notes-sajt på custom domain → Unlink. `SAJTMASKIN_CUSTOMER_DOMAIN_WRITES` tillbaka till false på preview efter retest; Production writes av tills separat rolloutbeslut. Valfri städ: ta bort one.com-CNAME för `c2-test` (inte krav för PASS). | — |
+| C2 | **DONE** (2026-09-17, preview). Testdomän: `c2-test.lansera.nu` (apex `lansera.nu` orörd). Blocker-fix: #1463 — `checkCustomerHttps` använde 2 KiB body-cap → `unknown` / «Kontrollerar HTTPS»; fix med `headersOnly` på `fetchWithPinnedDns` (SSRF-pinning kvar). Full kedja: link → DNS/TLS → HTTPS valid → Activate (Primär/Live) → rätt publicerad Blue Notes-sajt på custom domain → Unlink. `SAJTMASKIN_CUSTOMER_DOMAIN_WRITES` tillbaka till false på preview efter retest; på i produktion sedan ägarbeslutet 2026-12-12, inte provad där. Valfri städ: ta bort one.com-CNAME för `c2-test` (inte krav för PASS). | — |
 | A3 | branded → egen domän → branded, rollback/no-loop. Offline-kod finns (#1408). | Samma testdomän/mandat som C2. |
 | A4 | Exakt en kontrollerad pilot: dry-run → apply → verifiera → rollback. Ingen `--apply` utan mandat. | Ägarmandat. Flaggor förblir av tills beviset är grönt. |
 
@@ -72,7 +73,7 @@ Driftprotokoll och daterade DNS-observationer ägs av
 |---|---|
 | `SAJTMASKIN_BRANDED_LIVE_URLS` | A4 apply + verify + rollback är grön |
 | `SAJTMASKIN_CANONICAL_ADDRESS_CONTRACT` | A3 rollback/no-loop är grön |
-| `SAJTMASKIN_CUSTOMER_DOMAIN_WRITES` | C2-kedjan är grön (2026-09-17, preview). Flaggan tillbaka till false efter retest. Production writes av tills separat rolloutbeslut. |
-| `SAJTMASKIN_DOMAIN_PURCHASE` / `FEATURES.useDomainPurchase` | Aldrig i detta spår |
+| `SAJTMASKIN_CUSTOMER_DOMAIN_WRITES` | Öppnad i produktion 2026-12-12 ([ägarbeslut](../../../decisions/README.md)) efter grön C2-kedja på preview 2026-09-17. Preview och development är `false`. |
+| `SAJTMASKIN_DOMAIN_PURCHASE` / `FEATURES.useDomainPurchase` | Aldrig i detta spår; ägs av [domänpiloten](../../../runbooks/domanpilot.md) |
 | `SITE_SUBSCRIPTION_CHECKOUT_ACTIVATED` | #1385, inte här |
 | `activation_not_ready` | branded-pilot tills A2/A4 sagt annat |

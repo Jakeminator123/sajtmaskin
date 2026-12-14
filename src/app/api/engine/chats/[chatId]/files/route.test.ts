@@ -130,7 +130,8 @@ describe("own-engine file route parity", () => {
     expect(updateVersionFiles).toHaveBeenCalledWith(
       "ver_1",
       JSON.stringify([{ path: "src/app/page.tsx", content: "new content", language: "tsx" }]),
-      { invalidateVerification: true },
+      // F07 (R1): the customer's own save closes an open build order.
+      { invalidateVerification: true, customerEdit: true },
     );
   });
 
@@ -158,7 +159,8 @@ describe("own-engine file route parity", () => {
     expect(updateVersionFiles).toHaveBeenCalledWith(
       "ver_1",
       JSON.stringify([{ path: "src/lib/util.ts", content: "util", language: "ts" }]),
-      { invalidateVerification: true },
+      // F07 (R1): the customer's own save closes an open build order.
+      { invalidateVerification: true, customerEdit: true },
     );
   });
 

@@ -70,11 +70,13 @@ vi.mock("./kostnadsfri-campaign", () => ({
 }));
 
 import { CREDIT_PACKAGE_SEK_PER_CREDIT_ORE } from "@/lib/billing/credit-packages";
+import { MODEL_PRICE_VERSION } from "@/lib/billing/model-cost";
 import {
   appendGenerationBillingClaimKey,
   establishGenerationBilling,
   getGenerationBillingSettings,
   normalizeGenerationBillingClaimKeys,
+  PRICE_TABLE_CONTENT_VERSION,
   reattributeGenerationBillingUsage,
   reconcilePendingGenerationBillings,
 } from "./generation-billing";
@@ -269,6 +271,46 @@ describe("generation billing recovery", () => {
     expect(historical).not.toHaveProperty("price_breakdown");
   });
 
+  // F07 (N2 on #2230): a stream stop that was not our fault closes the order
+  // at the source: the insert writes `recovered`, and a conflict closes an
+  // order that is still open and leaves every other breakdown as it is.
+  it("closes the order of a version recovered after a stop that was not our fault", async () => {
+    await establishGenerationBilling({
+      chatId: "chat-1", versionId: "version-stopped", userId: "user-1", recoveredAfterStreamAbort: true,
+    });
+
+    const [marker] = insertedValues.filter((values) => "version_id" in values);
+    expect(marker?.price_breakdown).toEqual({
+      qualityGateOrder: "recovered",
+      qualityGateRecoveredAt: expect.stringMatching(/^\d{4}-\d{2}-\d{2}T/),
+    });
+    expect(marker).toMatchObject({ free_generation_eligible: true });
+    const conflict = renderSql((conflictConfigs[0]?.set as Record<string, unknown>).price_breakdown);
+    expect(conflict.sql).toMatch(
+      // renderSql lowercases the statement.
+      /case\s+when "generation_billings"\."price_breakdown" ->> 'qualitygateorder' = 'open'\s+then "generation_billings"\."price_breakdown" \|\| jsonb_build_object\(\s*'qualitygateorder', 'recovered',\s*'qualitygaterecoveredat', \$\d+::text\s*\)\s+else "generation_billings"\."price_breakdown"\s+end/,
+    );
+    expect(conflict.params).toEqual([(marker?.price_breakdown as Record<string, unknown>).qualityGateRecoveredAt]);
+  });
+
+  it.each([
+    ["our fault (the waiver decides)", { interruptedByOurFault: true }, { streamInterruptionWaived: true }],
+    ["a campaign marker", { campaignEntitlementId: "campaign-1", campaignPhase: "initial" as const }, undefined],
+    ["markerless post-processing", { usageStartsAtNow: true, freeGenerationEligible: false }, undefined],
+  ])("never writes `recovered` for %s, and its conflict keeps the breakdown", async (_label, target, breakdown) => {
+    upsertAnswers.push([{ inserted: true }]);
+    await establishGenerationBilling({
+      chatId: "chat-1", versionId: "version-x", userId: "user-1", recoveredAfterStreamAbort: true, ...target,
+    });
+
+    const [marker] = insertedValues.filter((values) => "version_id" in values);
+    expect(marker?.price_breakdown).toEqual(breakdown);
+    const conflictSet = conflictConfigs[0]?.set as Record<string, unknown>;
+    if ("interruptedByOurFault" in target) expect(conflictSet).not.toHaveProperty("price_breakdown");
+    // A campaign or keyless marker has no open order, so the CASE leaves it as it is.
+    else expect(renderSql(conflictSet.price_breakdown).sql).toContain("= 'open'");
+  });
+
   // Granskarbeslut 2026-12-12 på Jakobs uttryckliga delegation: vårt fel ska
   // inte förbruka kundens kampanjförsök. A quick slot's marker gets no waiver,
   // so it carries the mark the campaign guard reads (only on insert, like the waiver).
@@ -376,5 +418,23 @@ describe("generation billing recovery", () => {
     expect(candidateQuery.sql).toContain("unattached.phase = 'brief'");
     expect(candidateQuery.sql).toContain("unattached.user_id = gb.user_id");
     expect(candidateQuery.sql).not.toMatch(/status in \([^)]*charged[^)]*\)/);
+  });
+
+  // SM-175: a marker that waits only for a model's price is retried on new
+  // usage or a changed model in the price table (finding F3 on #2235: the
+  // table's content, not `schemaVersion:verifiedAt`).
+  it("takes an unpriced marker up again only on new usage or a new price table", async () => {
+    await reconcilePendingGenerationBillings(25);
+    const candidateQuery = renderSql(execute.mock.calls[0]?.[0]);
+    const text = candidateQuery.sql.replace(/\s+/g, " ");
+    expect(text).toContain("gb.status in ( 'pending', 'no_usage', 'usage_incomplete', 'campaign_verification_pending' )");
+    expect(text).toMatch(
+      /gb\.status in \('unpriced', 'needs_reconciliation'\) and \(gb\.price_breakdown ->> 'unpricedatpriceversion'\) is distinct from \$\d+::text/,
+    );
+    expect(candidateQuery.params).toContain(PRICE_TABLE_CONTENT_VERSION);
+    expect(candidateQuery.params).not.toContain(MODEL_PRICE_VERSION);
+    // New usage still takes it up: the count and the unattached claim.
+    expect(text).toContain("or gb.llm_calls <>");
+    expect(text).toContain("or exists ( select 1 from llm_usage unattached");
   });
 });
