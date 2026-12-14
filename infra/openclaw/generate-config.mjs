@@ -145,6 +145,16 @@ const chatTools = {
   deny: ["gateway", "presence"],
 };
 
+// Code Mode cells (the model's `exec` and `wait`) ran in `node:vm`, which
+// OpenClaw documents as trusted host execution, not a security boundary.
+// Customer text reaches these agents, so cells run in the bundled QuickJS
+// WASM guest instead (plugin `code-mode-quickjs`, shipped in 2026.10.34).
+// `enabled: "auto"` keeps today's per-model activation: an authored object
+// without `enabled` turns Code Mode off. Agents inherit the global choice. If
+// the executor cannot load, a run fails with `runtime_unavailable`; OpenClaw
+// never falls back to Node.
+const codeMode = { enabled: "auto", executor: "quickjs" };
+
 // The 2 GiB Render gateway was OOM-killed right after memory-core's nightly
 // dreaming sweep (03:00 UTC) on 2026-12-01, 12-03 and 12-10; every sweep
 // logged candidates=0, applied=0. Customer memory lives in session
@@ -207,13 +217,18 @@ const config = {
       },
     },
   },
-  tools: chatTools,
+  tools: { ...chatTools, codeMode },
   agents: {
     ownership: "explicit",
     defaults: {
       workspace,
       skipBootstrap: true,
       skills: [],
+      // Before a compaction OpenClaw runs a silent turn that writes daily
+      // notes (memory/YYYY-MM-DD.md) into the workspace, and every account
+      // shares the agents' workspaces. Customer memory lives in the session
+      // transcripts, so nothing is written there.
+      compaction: { memoryFlush: { enabled: false } },
       heartbeat: { agentId: "sajtagenten", every: env("OPENCLAW_HEARTBEAT_EVERY", "0m") },
       systemAgent: { agentId: "sajtagenten" },
       model: strong,
@@ -281,5 +296,7 @@ process.stdout.write(
     `openaiServiceTier=${openAIServiceTier}, ` +
     `maxConcurrent=${config.agents.defaults.maxConcurrent}, ` +
     `dreaming=${config.plugins.entries["memory-core"].config.dreaming.enabled ? "on" : "off"}, ` +
+    `codeMode=${config.tools.codeMode.enabled}/${config.tools.codeMode.executor}, ` +
+    `memoryFlush=${config.agents.defaults.compaction.memoryFlush.enabled ? "on" : "off"}, ` +
     `pluginsOff=${UNUSED_PLUGINS.join(",")}\n`,
 );
