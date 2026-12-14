@@ -291,12 +291,15 @@ export async function resolveOrchestrationBase(
   // On `interpretation` the order block carries exactly what was decided:
   // free-text requests (no catalog id) and the selected or kept capabilities.
   const keptOrSelected = new Set([...interpretedIds, ...(interpretationDecision?.keep ?? [])]);
+  // L3 K: with confirmed choices the order carries no requests or references
+  // read from the text; subject, design decisions, preserve and exclusions stay.
   const customerIntent = parsedIntent && interpretationDecision ? {
     ...parsedIntent,
-    requested: parsedIntent.requested.filter(({ capability }) => {
+    requested: confirmedChoicesOnly ? [] : parsedIntent.requested.filter(({ capability }) => {
       const id = resolveCustomerCapabilityId(capability);
       return !id || (keptOrSelected.has(id) && !literalCustomerExclusions.includes(id));
     }),
+    ...(confirmedChoicesOnly && { references: [] }),
   } : parsedIntent ? {
     ...parsedIntent,
     requested: parsedIntent.requested.filter(({ capability, description, evidence }) => {
@@ -1001,7 +1004,8 @@ export async function resolveOrchestrationBase(
   // `capabilityDetection = interpretation` made; without a decision they keep
   // today's path. The prompt then serves only the stop-only safety net (D3),
   // so it is the customer's own order, not the claims' descriptions.
-  const contractsMode = getInterpretationMode("integrationContracts");
+  // L3 K: confirmed choices read the decision in every mode, never the brief's prose.
+  const contractsMode = confirmedChoicesOnly ? "interpretation" : getInterpretationMode("integrationContracts");
   const contractInterpretation = interpretationDecision && contractsMode !== "keyword"
     ? contractInterpretationFromDecision(interpretationDecision, (customerIntent?.references ?? []).map(({ name }) => name))
     : null;

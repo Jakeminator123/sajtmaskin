@@ -88,10 +88,15 @@ export interface OrchestrationInput {
   interpretationExempt?: boolean;
   /**
    * L3 K: only the customer's confirmed clicks count, in every matching mode
-   * and before `interpretationExempt`. Words in the text, the brief's or the
-   * intent's claims, Alina's catalog ids and provider words in the text add
-   * nothing; the turn runs the safe default (§5.6) without its fallback card.
-   * Exclusions (`init-exclusions.ts`) still apply.
+   * and before `interpretationExempt`. The turn runs the safe default (§5.6)
+   * without its fallback card: vocabulary hits, the brief's or the intent's
+   * claims, Alina's catalog ids and provider words add no dossier; the
+   * integration contracts read the decision (as `integrationContracts =
+   * interpretation`), never the brief's prose; the customer order keeps no
+   * requests or references. Exclusions (`init-exclusions.ts`) and the
+   * customer's own "no" still apply. A Byggblock marker
+   * (`byggblocket … (id: x)`) in the text still counts as a click: keeping it
+   * out of the prompt is the caller's job.
    */
   confirmedChoicesOnly?: true;
   /**
