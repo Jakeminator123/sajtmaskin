@@ -94,8 +94,9 @@ export function resolveKostnadsfriGenerationProjection(input: {
   /** When the initial version is imported: a customer turn reached the bound chat (an AI build was asked for). */
   generationRequested?: boolean;
   /**
-   * When the initial version is imported: the latest customer turn or generation
-   * log in the bound chat. `in-progress` needs it within
+   * When the initial version is imported, or the bound chat has no version yet
+   * (the classic path, SM-216): the latest customer turn or generation log in
+   * the bound chat. `in-progress` needs it within
    * {@link KOSTNADSFRI_GENERATION_IN_PROGRESS_WINDOW_MS} of `now`.
    */
   lastActivityAt?: Date | string | null;
@@ -113,11 +114,12 @@ export function resolveKostnadsfriGenerationProjection(input: {
   if (!input.initialChatId) {
     return { state: "not-started", completedAt: null, siteId: null };
   }
-  return {
-    state: input.latestGenerationSucceeded === false ? "failed" : "in-progress",
-    completedAt: null,
-    siteId: null,
-  };
+  if (input.latestGenerationSucceeded === false) return { state: "failed", completedAt: null, siteId: null };
+  // SM-216: the chat is bound before its first version; without a fresh turn
+  // or log the turn ended without a build, as on the imported path.
+  return isFreshActivity(input.lastActivityAt, input.now ?? new Date())
+    ? { state: "in-progress", completedAt: null, siteId: null }
+    : { state: "not-started", completedAt: null, siteId: null };
 }
 
 const quickCount = z.number().int().nonnegative();
