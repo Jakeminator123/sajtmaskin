@@ -41,7 +41,10 @@ describe("registerbibliotekets prompt", () => {
     expect(message).toContain("Visa aldrig källkod ur registren");
     // Pilot 2 F4: every question holds her to this project and has her ask instead of guessing.
     expect(message).toContain("Frågan gäller bara projektet under [Projekt]");
-    expect(message).toContain("andra projekt, företag eller tidigare samtal");
+    expect(message).toContain("andra projekt, företag eller andra samtal");
+    // Review of #2291, R3: what the customer said earlier in this conversation still counts.
+    expect(message).toContain("det kunden har sagt tidigare i det här samtalet gäller");
+    expect(message).not.toContain("tidigare samtal");
     expect(message).toContain("i stället för att gissa");
     expect(buildLibraryQuestionMessage({ question: "Vad passar?" })).not.toContain("andra projekt");
   });

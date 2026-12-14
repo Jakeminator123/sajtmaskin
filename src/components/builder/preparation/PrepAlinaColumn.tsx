@@ -32,12 +32,20 @@ import {
   type SketchPart,
 } from "@/lib/alina-library/sketch/model";
 import { MAX_PAGE_COUNT_CHOICE } from "@/lib/builder/init-build-choices";
-import type { PreparationAlinaProposal, PreparationController } from "@/lib/builder/preparation/use-preparation";
+import type {
+  PreparationAlinaProposal,
+  PreparationController,
+  PreparationSaveOutcome,
+} from "@/lib/builder/preparation/use-preparation";
 import type { PreparationBasisV1 } from "@/lib/builder/preparation/types";
 
 export const ALINA_UNAVAILABLE_TEXT = "Alina svarar inte just nu. Du kan bygga från det som är sparat.";
 const SIGNED_OUT_TEXT = "Logga in igen för att fråga Alina.";
 const NOT_HERE_TEXT = "Alina är inte tillgänglig här just nu. Du kan bygga från det som är sparat.";
+const STALE_STOPPED_TEXT =
+  "Frågan avbröts eftersom underlaget ändrades i en annan flik. Välj vilket underlag som ska gälla och fråga sedan igen.";
+/** The hook's own text for a save that failed (`use-preparation.ts`). */
+const SAVE_FAILED_TEXT = "Underlaget kunde inte sparas.";
 
 /** The schema's limits for Alina's suggestions (`schema.ts`). */
 const SUGGESTION_MAX_ITEMS = 30;
@@ -340,7 +348,7 @@ export function PrepAlinaColumn({
     const { locked, reason } = lockedRef.current;
     if (!locked) return "Frågan avbröts.";
     return reason === "stale"
-      ? "Frågan avbröts eftersom underlaget ändrades i en annan flik. Välj vilket underlag som ska gälla och fråga sedan igen."
+      ? STALE_STOPPED_TEXT
       : "Frågan avbröts när underlaget bekräftades. Fråga igen om du vill.";
   }, []);
 
@@ -356,8 +364,26 @@ export function PrepAlinaColumn({
     abortRef.current = controller;
     // The customer's waiting change is saved first, the composer's text with it:
     // Alina reads the project from the server.
+    // Not saved: she would read the old draft without it, so nothing is asked (and
+    // nothing counts against her caps). The panel shows the save's own error too.
     syncRef.current?.();
-    await controllerRef.current.saveNow().catch(() => undefined);
+    const saved = await controllerRef.current.saveNow()
+      .catch((): PreparationSaveOutcome => ({ status: "error", message: SAVE_FAILED_TEXT }));
+    if (saved.status !== "saved") {
+      if (abortRef.current === controller) abortRef.current = null;
+      setRunning(false);
+      patchTurn(turnId, saved.status === "stale"
+        ? { state: "stopped", notice: STALE_STOPPED_TEXT }
+        : { state: "failed", notice: saved.message });
+      return;
+    }
+    if (controller.signal.aborted) {
+      // Stopped or locked while the save ran: nothing is asked.
+      if (abortRef.current === controller) abortRef.current = null;
+      setRunning(false);
+      patchTurn(turnId, { state: "stopped", notice: stoppedText() });
+      return;
+    }
     let outcome: "done" | "failed" | null = null;
     let notice: string | null = null;
     try {

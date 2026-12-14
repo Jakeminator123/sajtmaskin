@@ -111,6 +111,12 @@ export type PreparationConfirmResult =
   /** #2256: the sketch's component sources could not be read; nothing was confirmed. Try again. */
   | { ok: false; reason: "sources_unreadable"; message: string; items: string[] };
 
+/** How `saveNow` went (pilot 2 F3: a question to Alina waits for it). */
+export type PreparationSaveOutcome =
+  | { status: "saved" }
+  | { status: "stale" }
+  | { status: "error"; message: string };
+
 export interface PreparationController {
   status: PreparationStatus;
   /** The basis as the customer sees it now (the store's choices included). */
@@ -128,8 +134,12 @@ export interface PreparationController {
   proposals: PreparationAlinaProposal[];
   /** A customer edit of the non-store fields; saved after the debounce. */
   update(patch: PreparationBasisPatch): void;
-  /** Sends a waiting change now instead of after the debounce. */
-  saveNow(): Promise<void>;
+  /**
+   * Sends a waiting change now instead of after the debounce, and says how it
+   * went: `stale` when another tab saved first, `error` when the waiting change
+   * is not on the server (its message is the panel's own error text).
+   */
+  saveNow(): Promise<PreparationSaveOutcome>;
   /** Reads the draft again (the store follows unless the customer's change waits). */
   refresh(): Promise<void>;
   /** `server`: load the server's basis. `mine`: save this tab's basis on top of it. */
@@ -697,7 +707,14 @@ export function usePreparation({
     markDirty();
   }, [markDirty, publish]);
 
-  const saveNow = useCallback(() => flushRef.current(), []);
+  const saveNow = useCallback(async (): Promise<PreparationSaveOutcome> => {
+    await flushRef.current();
+    const { status, dirty, error } = viewRef.current;
+    if (status === "stale") return { status: "stale" };
+    // Only a change that is still waiting counts: an older read error leaves the saved draft as it is.
+    if (status === "error" && dirty) return { status: "error", message: error ?? "Underlaget kunde inte sparas." };
+    return { status: "saved" };
+  }, []);
 
   const refresh = useCallback(() => load(), [load]);
 
