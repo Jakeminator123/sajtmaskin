@@ -63,7 +63,7 @@ type CanvasData = {
 const DATA: CanvasData = {
   "meta": {
     "repo": "Jakeminator123/sajtmaskin",
-    "commit": "e12154378",
+    "commit": "e5d0f3bd3",
     "commitDate": "2026-12-14",
     "sinceDays": 14
   },
@@ -72,7 +72,7 @@ const DATA: CanvasData = {
     "openP0": 0,
     "openP1": 0,
     "openP2": 4,
-    "openP3": 32,
+    "openP3": 31,
     "blocked": 0,
     "shaky": 7,
     "evalExactHitPct": null
@@ -142,7 +142,7 @@ const DATA: CanvasData = {
         "P3": 1,
         "other": 0
       },
-      "churn": 62,
+      "churn": 63,
       "summary": "Modellregister och LLM-kedja: byggprofiler, prompt assist, brief/defaults, phase-routing för planner/fixer/verifier, repair-passgränser, tokenbudgetar, route-timeouts och placehold",
       "note": "2 oppna backlog-rader (P0:0 P1:0 P2:1 P3:1)"
     },
@@ -185,17 +185,17 @@ const DATA: CanvasData = {
       "status": "shaky",
       "statusLabel": "Skakigt",
       "tone": "warning",
-      "openBugs": 31,
+      "openBugs": 30,
       "openByPrio": {
         "P0": 0,
         "P1": 0,
         "P2": 4,
-        "P3": 27,
+        "P3": 26,
         "other": 0
       },
-      "churn": 42,
+      "churn": 43,
       "summary": "Tier-2 VM-preview, F2/F3-livscykel (`engine_versions.lifecycle_stage`), repair/promotion, prompt-dumps och logg/telemetri för buildern. `done` kan bära `previewPending` och `previe",
-      "note": "31 oppna backlog-rader (P0:0 P1:0 P2:4 P3:27)"
+      "note": "30 oppna backlog-rader (P0:0 P1:0 P2:4 P3:26)"
     },
     {
       "name": "Eval",
@@ -220,7 +220,7 @@ const DATA: CanvasData = {
       "name": "Preview och versioner",
       "statusLabel": "Skakigt",
       "tone": "warning",
-      "reason": "31 oppna backlog-rader (P0:0 P1:0 P2:4 P3:27)"
+      "reason": "30 oppna backlog-rader (P0:0 P1:0 P2:4 P3:26)"
     },
     {
       "name": "LLM-faser & runtime-sanning",

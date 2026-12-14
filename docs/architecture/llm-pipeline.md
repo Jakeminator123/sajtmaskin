@@ -940,16 +940,18 @@ så samtidiga reparationer av samma version kan gå en bit över taket. Kan take
 inte läsas nekas reparationen med 503, som när bokningen inte kan skrivas.
 Taket läses bara på reparationens egen chatt; en annan chatts version ger
 inget tak. En återställning (restore eller rollback) nollar inte taket
-(`SM-202`): den återställda versionen får i samma transaktion ett kvitto på sin
+(`SM-202`), och inte heller en snabbändring (`quick_edit`, också effektbrytaren;
+`SM-232`): den nya versionen får i samma transaktion ett kvitto på sin
 källa (kategorin `restore:source` i `engine_version_error_logs`, som rensningen
 aldrig tar; [restore-lineage.ts](../../src/lib/db/services/restore-lineage.ts),
 ingen migrering), och taket räknas ihop över alla versioner i chatten som
-återställts från samma rot: källan, kedjor av återställningar och syskon
+återställts eller snabbändrats från samma rot: källan, kedjor av återställningar
+och snabbändringar, blandade, och syskon
 (`readVersionRepairCap` i
 [waived-version-repair.ts](../../src/lib/api/engine/chats/waived-version-repair.ts)),
-också på en återställd version som ännu saknar markör. En återställning gjord
-före kvittot räknas för sig, och en ny version som kunden bygger vidare på
-räknas för sig, som förut.
+också på en kopia som ännu saknar markör. En återställning eller snabbändring
+gjord före kvittot räknas för sig, och en ny version som kunden bygger vidare på
+(ett nytt bygge med egen markör) räknas för sig, som förut.
 
 **Autofix som vårt fel bröt (`SM-180`, F07 steg 2).** Bryter leverantören,
 vår databas eller vårt nätverk en autofix på plats av en version som redan har
@@ -1226,8 +1228,7 @@ Kända begränsningar:
   utan utslag stängs inte av sig själv (`SM-194`), två tomma anrop till
   reparationsrutten eller ett anrop till `/quality-gate` kan fortfarande göra en
   `repair_available`-version slutligt underkänd (`SM-195`) och återbetalningen
-  utan konto väntar på kontots nästa byggstart (`SM-197`). En snabbändring
-  nollar versionens reparationstak (`SM-232`).
+  utan konto väntar på kontots nästa byggstart (`SM-197`).
 - SM-178 (snabbstartens försök när grinden är avstängd) är en annan mekanism
   och ändras inte här.
 
