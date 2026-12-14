@@ -16,6 +16,12 @@ import {
   repeatedOrderBuildBlockMessage,
   type UnbilledOrderBuildBlock,
 } from "@/lib/db/services/unbilled-order-block";
+import {
+  admitOurCostBuildStart,
+  OUR_COST_GUARD_CODE,
+  ourCostGuardMessage,
+  type OurCostGuardRefusal,
+} from "@/lib/db/services/our-cost-guard";
 
 /**
  * The account's build block from either cap: the quality gate's rejected
@@ -79,6 +85,44 @@ export function accountBuildBlockResponse(
     );
   }
   return qualityGateBuildBlockResponse(block, options);
+}
+
+/**
+ * B1 on #2290 (the coordinator's choice (a)): the guard on our cost refuses a
+ * new build start after the account's stops on our install tooling. 409 with
+ * the guard's code (also as `reason`, so the builder closes the order for good:
+ * `isDefiniteBuildRejection`), `limitReached` and the text in `error`, so the
+ * builder shows the server's words with no new surface. Nothing has run and
+ * nothing is charged.
+ */
+export function ourCostBuildBlockResponse(refusal: OurCostGuardRefusal): Response {
+  return Response.json(
+    {
+      success: false,
+      error: ourCostGuardMessage(refusal),
+      code: OUR_COST_GUARD_CODE,
+      reason: OUR_COST_GUARD_CODE,
+      limitReached: true,
+      retryable: false,
+      reopensAt: refusal.reopensAt.toISOString(),
+    },
+    { status: 409 },
+  );
+}
+
+/**
+ * B1 on #2290: the guard's build-start refusal, as a response, or null. Asked
+ * only for a build start (never a paid repair, an edit or a quick edit); a
+ * test account and a campaign benefit are never refused, as for the caps.
+ */
+export async function readOurCostBuildBlock(input: {
+  userId: string;
+  chatId: string | null;
+  runKey: string;
+}): Promise<Response | null> {
+  if (!dbConfigured) return null;
+  const refusal = await admitOurCostBuildStart(input);
+  return refusal ? ourCostBuildBlockResponse(refusal) : null;
 }
 
 /**

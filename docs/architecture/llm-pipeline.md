@@ -586,38 +586,71 @@ misslyckandekvot; upprepningen begränsas av ett internt skydd. Gränserna är
 samordnarens: högst 3 körningar på vår bekostnad per version och 10 per konto
 under ett rullande dygn
 ([our-cost-guard.ts](../../src/lib/db/services/our-cost-guard.ts),
-`OUR_COST_GUARD_PER_VERSION`, `OUR_COST_GUARD_PER_ACCOUNT`). En körning räknas
-en gång, under sin egen nyckel, när den slutat på vår bekostnad:
-deployreparationens oavgjorda väg och fixerns leverantörsfel där, varje
-`our_fault`-stopp som avräkningen skriver (vår install, vår krasch, vakthunden,
-en reparation som vårt fel bröt) och reparationsruttens slut av vårt fel
-(fixerns leverantörsfel, vår install, tidsbudgeten, en krasch, en grind som
-inte nås). Vid gränsen körs ingen ny fixer på vår bekostnad: loopen frågar
-skyddet efter sin egen kontroll och före fixern (`beforeFixer` i
-[repair-loop.ts](../../src/lib/gen/verify/repair-loop.ts)), och bara när
-fixern skulle köras på vår bekostnad (kontrollen återskapade inget kodfel,
-eller grinden underkände bara på vårt verktyg). Versionen fälls då utan ny
-körning, ingenting debiteras, bokningen lämnas tillbaka (också en betald, och
-en betald begäran stoppas som `our_fault`), och avslaget skrivs i journalen.
-Deployreparationen och reparationsrutten svarar 409 med
+`OUR_COST_GUARD_PER_VERSION`, `OUR_COST_GUARD_PER_ACCOUNT`). Gränsen per
+version gäller versions-id: en snabbändring, en återställning eller kundens
+egen sparning ger ett nytt id, så det som håller över flera versioner är
+kontots tio. En körning räknas en gång, under sin egen nyckel, när den slutat
+på vår bekostnad: deployreparationens oavgjorda väg och fixerns
+leverantörsfel där, varje `our_fault`-stopp som avräkningen skriver (vår
+install, vår krasch, vakthunden, en reparation som vårt fel bröt) och
+reparationsruttens slut av vårt fel (fixerns leverantörsfel, vår install,
+tidsbudgeten, en krasch, en grind som inte nås).
+
+Skyddet nekar två saker. (1) Vid gränsen körs ingen ny fixer på vår
+bekostnad: loopen frågar skyddet efter sin egen kontroll och före fixern
+(`beforeFixer` i [repair-loop.ts](../../src/lib/gen/verify/repair-loop.ts)),
+och bara när fixern skulle köras på vår bekostnad (kontrollen återskapade
+inget kodfel, eller grinden underkände bara på vårt verktyg). Versionen fälls
+då utan ny körning, ingenting debiteras, bokningen lämnas tillbaka (också en
+betald, och en betald begäran stoppas som `our_fault`), och avslaget skrivs i
+journalen. Deployreparationen och reparationsrutten svarar 409 med
 `code: "our_cost_retry_limit"`, `retryable: false`, `reopensAt` och texten
-«Felet ligger hos oss och inget har debiterats. … så fler automatiska försök är
-stoppade till {tid}. Du kan fortfarande ändra själv, bygga en ny version eller
-kontakta oss.» Efterkontrollkedjan ger versionen `our_fault` som förut. Ett
-nytt bygge, kundens egen ändring och en reparation som följer de vanliga
-reglerna (ett kodfel som kontrollen återskapat) nekas aldrig av skyddet.
+«Felet ligger hos oss och inget har debiterats. Vi har redan stått för
+kostnaden för {3 körningar på den här versionen | 10 körningar på ditt konto}
+det senaste dygnet, så fler automatiska försök är stoppade till {tid}. Du kan
+fortfarande ändra själv eller kontakta oss.» Texten säger körningar, inte
+reparationer, eftersom alla slag av körningar på vår bekostnad räknas (R4 på
+granskningen av #2290). Efterkontrollkedjan ger versionen `our_fault` som
+förut. (2) En ny byggstart (första bygget och följdbyggen) nekas när kontot
+har 10 stopp på vårt installverktyg (`install_tooling`) under det rullande
+dygnet (samordnarens val (a) på fynd B1 i granskningen av #2290): kundens kod
+kan framkalla installfelet med `preinstall` eller `.npmrc`, och varje sådant
+bygge kostar 0, så utan gränsen gick det att bygga gratis hur många gånger som
+helst. Stoppen räknas fortfarande inte i kundens tak fem eller tio.
+`prepareGenerationCredits` frågar skyddet under kontots lease, efter kundens
+tak och före generering, bokning och debitering (`admitOurCostBuildStart`), och
+svarar 409 med samma kod, `reason`, `limitReached`, `retryable: false`,
+`reopensAt` och texten «Felet ligger hos oss och inget har debiterats. Dina
+byggen har stoppats i vårt installationssteg 10 gånger det senaste dygnet, så
+fler byggen är stoppade tills vidare. Du kan bygga igen från {tid}. Du kan
+fortfarande ändra filerna själv eller kontakta oss.» Byggaren visar texten och
+stänger beställningen (`isDefiniteBuildRejection`). Avslaget journalförs en
+gång under startens egen nyckel och räknas aldrig. Andra `our_fault`-stopp
+(en incident hos oss, en krasch, vakthunden) stänger aldrig byggstarten.
+Kundens egen filändring, en snabbändring, effektbrytaren, planläget, en betald
+reparation som kunden godkänt, en av de två gratis reparationerna och en
+autofix som servern verifierat nekas aldrig; en autofix som servern inte kunde
+verifiera är kundens byggstart, som för taken. Ett testkonto och en
+kampanjförmån nekas aldrig. Deep Brief före bygget frågar inte skyddet (rutten
+drar inga credits själv); byggstarten efter den nekas.
+
 Deployreparationen och reparationsrutten reserverar platsen före fixern under
 ett transaktionslås per konto, så samtidiga anrop inte går förbi gränsen; en
 reserverad körning som inte slutade på vår bekostnad (en sparad reparation, en
-vägran av koden) lämnar tillbaka platsen. Efterkontrollkedjan prövar bara,
-eftersom ett konto har ett bygge i taget, och dess stopp räknas av
-avräkningen. Ett fel i skyddet släpper igenom körningen och loggas. Raderna
-ligger i `prompt_handoffs` ([datalagret](../contracts/data-layer.md)), utan
-migrering. Kända gränser: ett slut av vårt fel efter ett återskapat kodfel
-(leverantörsfel, krasch, tidsbudgeten) räknas men nekas aldrig i förväg,
-eftersom körningen följer de vanliga reglerna tills felet kommer; och ett nytt
-bygge vars `preinstall` hänger kostar oss fortfarande genereringen, eftersom
-skyddet bara nekar fixern.
+vägran av koden) lämnar tillbaka platsen. Efterkontrollkedjan prövar bara och
+reserverar inte, och dess stopp räknas av avräkningen; samtidiga byggens
+efterkontroller kan därför tillsammans gå över gränsen med högst lika många som
+de samtidiga byggena (R3 på granskningen av #2290). Ett fel i skyddet släpper
+igenom körningen och loggas. Raderna ligger i `prompt_handoffs`
+([datalagret](../contracts/data-layer.md)), utan migrering, och adminöppningen
+av kundens spärrar återställer inte skyddet. Kända gränser: ett slut av vårt
+fel efter ett återskapat kodfel (leverantörsfel, krasch, tidsbudgeten) räknas
+men nekas aldrig i förväg, eftersom körningen följer de vanliga reglerna tills
+felet kommer; och skyddet prövas efter grinden, så ett anrop vid gränsen kör
+ändå grindens install (upp till cirka 10 minuter med ett `preinstall` som
+hänger) innan fixern nekas (R1 på granskningen av #2290): före grinden går det
+inte att veta om körningen blir på vår bekostnad, och en vanlig reparation av
+ett kodfel får aldrig nekas.
 
 Klienten skickar aldrig `acceptPaidRepair` till deployreparationen
 (`useBuilderDeployActions.ts`). Den tredje deployreparationen på en version med
@@ -683,7 +716,8 @@ två:
   (stycket «Skyddet mot omtag på vår bekostnad» ovan, ägarbeslutet 2026-12-14
   som ersatte F2 på #2254); installfelet,
   som kundens kod kan framkalla (livscykelskript, `.npmrc`), står där med sin
-  orsak (`QualityGateStopCause`). Samma läsning gäller när servergranskningens
+  orsak (`QualityGateStopCause`), och tio sådana stopp under ett rullande dygn
+  stänger kontots nästa byggstart i skyddet (B1 på #2290). Samma läsning gäller när servergranskningens
   reparationsslinga slutar med versionen fälld (`repair_settled` i
   `verifyVersionUnderLease`): föll grinden bara på vårt verktyg
   (`gateFailedOnlyOnOurTooling`) och återskapade slingan inget kodfel före

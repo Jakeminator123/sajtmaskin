@@ -385,12 +385,17 @@ beställning, annars en nyckel per körning), `prompt` är tom och `payload` är
 `{ chatId, versionId, reason }`. `our-cost-run` är en körning på vår bekostnad;
 skyddet räknar kontots rader med `created_at` inom det senaste dygnet och
 `consumed_at IS NULL`, per version (`payload.versionId`, högst 3) och per
-konto (högst 10), under `pg_advisory_xact_lock` per konto. `our-cost-refused`
-är journalen för en körning som skyddet nekade, med `scope` och `runs` i
-`payload`; den bär körningens eget id, så en senare skrivning av samma körning
-räknar den aldrig, och inget läser den som räknad. En reserverad körning som
-inte slutade på vår bekostnad får `consumed_at` och `payload.releasedAt`.
-Adminöppningen av kundens spärrar rör inte raderna.
+konto (högst 10), under `pg_advisory_xact_lock` per konto. Byggstarten
+(B1 på #2290, `admitOurCostBuildStart`) läser samma rader utan lås och räknar
+bara de med `payload.reason = 'install_tooling'`; vid 10 nekas starten.
+`our-cost-refused` är journalen för en körning eller byggstart som skyddet
+nekade, med `scope` (`version`, `account` eller `build`) och `runs` i
+`payload`; en nekad byggstart har `reason = 'build_start'` och
+`versionId = null`. Raden bär körningens eller startens eget id (startens
+claimKey), så en senare skrivning av samma körning räknar den aldrig, och
+inget läser den som räknad. En reserverad körning som inte slutade på vår
+bekostnad får `consumed_at` och `payload.releasedAt`. Adminöppningen av
+kundens spärrar rör inte raderna.
 
 `prompt_handoffs` med `source = 'build-preparation-draft'` och
 `'build-preparation'` är byggunderlaget

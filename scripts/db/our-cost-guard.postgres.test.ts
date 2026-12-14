@@ -2,8 +2,9 @@
 /**
  * Postgres-backed contract for the internal guard on runs at our cost (PR E,
  * the owner's decision 2026-12-14: three per version and ten per account in a
- * rolling 24 hours). Runs `admitOurCostRun`, `recordOurCostRun` and
- * `releaseOurCostRun` against a real database, so the advisory lock, the
+ * rolling 24 hours). Runs `admitOurCostRun`, `recordOurCostRun`,
+ * `releaseOurCostRun` and `admitOurCostBuildStart` (B1 on #2290) against a
+ * real database, so the advisory lock, the
  * primary key and the filters are real, also when calls arrive at once.
  *
  * Safety: the test WRITES fixture rows into `prompt_handoffs` and refuses
@@ -149,5 +150,29 @@ describe.skipIf(!target.url)("the guard on runs at our cost against real Postgre
     expect(await guard.recordOurCostRun({ userId, chatId: "chat_1", versionId: "v_1", runKey: "order-stop:v_1",
       reason: "install_tooling" })).toBe(true);
     expect(await count(userId, guard.OUR_COST_RUN_SOURCE)).toBe(1);
+  });
+
+  // B1 on #2290 (the coordinator's choice (a)): ten stops on our install
+  // tooling close the account's build start; no other `our_fault` does.
+  it("refuses the build start after ten install stops, never after other stops, and journals it once", async () => {
+    const userId = newUser("build");
+    const record = (index: number, reason: string) => guard.recordOurCostRun({ userId, chatId: "chat_1",
+      versionId: `v_${reason}_${index}`, runKey: `order-stop:v_${reason}_${index}`, reason });
+    const start = () => guard.admitOurCostBuildStart({ userId, chatId: "chat_1", runKey: "build_claim" });
+
+    for (let index = 0; index < 12; index += 1) await record(index, "our_fault");
+    for (let index = 0; index < 9; index += 1) await record(index, "install_tooling");
+    expect(await start()).toBeNull();
+    expect(await count(userId, guard.OUR_COST_REFUSED_SOURCE)).toBe(0);
+
+    await record(9, "install_tooling");
+    expect(await start()).toMatchObject({ scope: "build", runs: 10 });
+    expect(await start()).toMatchObject({ scope: "build", runs: 10 });
+    expect(await count(userId, guard.OUR_COST_REFUSED_SOURCE)).toBe(1);
+    expect(await count(userId, guard.OUR_COST_RUN_SOURCE)).toBe(22);
+
+    await pool.query("update prompt_handoffs set created_at = now() - interval '25 hours' where id = $1",
+      [guard.ourCostRunId(userId, "order-stop:v_install_tooling_0")]);
+    expect(await guard.admitOurCostBuildStart({ userId, chatId: "chat_1", runKey: "build_claim_2" })).toBeNull();
   });
 });

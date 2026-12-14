@@ -16,12 +16,17 @@ import { promptHandoffs } from "@/lib/db/schema";
  * Counted: every run at our cost that ended or is about to run its fixer: an
  * `our_fault` stop written by the settlement (`settleGenerationBilling`), a
  * repair-route run that ended in our fault (`settleOurFaultRun`), and a deploy
- * repair that ran at our cost (`triggerBuildErrorRepair`). Refused: only a new
+ * repair that ran at our cost (`triggerBuildErrorRepair`). Refused: a new
  * fixer run that is known to be at our cost before it starts (the deploy
  * repair's undecided path, a gate that refused only on our install tooling in
- * the repair route or the postchecks chain). Nothing else is ever refused: a
- * new build, the customer's own edit and a repair under the ordinary rules
- * run as before.
+ * the repair route or the postchecks chain), and, since the review of #2290
+ * (B1, the coordinator's choice (a)), a new build start once the account's
+ * stops on our install tooling reach the account limit
+ * ({@link admitOurCostBuildStart}): the customer's code can bring that fault
+ * about (`preinstall`, `.npmrc`), and every such build costs 0. Nothing else
+ * is ever refused: the customer's own edit, a quick edit and a repair under
+ * the ordinary rules run as before, and no other kind of `our_fault` stops a
+ * build start.
  *
  * Fail-open like the caps: a database error lets the run through and is logged.
  */
@@ -48,8 +53,18 @@ export const OUR_COST_REFUSED_SOURCE = "our-cost-refused";
 /** Id prefix of the rows. A public handoff id (nanoid) never contains `:` (`projects.ts`). */
 export const OUR_COST_PREFIX = "our-cost:";
 
+/**
+ * `payload.reason` of a stop on our install tooling (the settlement's
+ * `QualityGateStopCause`): the only runs a build start reads.
+ */
+export const OUR_COST_INSTALL_REASON = "install_tooling";
+
+/** `payload.reason` of a refused build start's journal row. */
+export const OUR_COST_BUILD_START_REASON = "build_start";
+
 export type OurCostGuardRefusal = {
-  scope: "version" | "account";
+  /** `build`: a build start refused after the account's stops on our install tooling. */
+  scope: "version" | "account" | "build";
   /** Counted runs in the window for that scope. */
   runs: number;
   /** When the oldest run that holds the limit leaves the window. */
@@ -71,16 +86,30 @@ export function ourCostRunId(userId: string, runKey: string): string {
   return OUR_COST_PREFIX + createHash("sha256").update(JSON.stringify([userId, runKey])).digest("hex");
 }
 
-/** The customer's text: the fault is ours, nothing was charged, further automatic attempts stop. */
+/**
+ * The customer's text: the fault is ours, nothing was charged, further
+ * attempts stop until a time. R4 on #2290: the counted runs are of every kind
+ * at our cost (a repair, a stop, an interrupted run), so the text names them
+ * as runs we paid for, never as repairs.
+ */
 export function ourCostGuardMessage(refusal: OurCostGuardRefusal): string {
+  const reopens = formatReopenTime(refusal.reopensAt);
+  if (refusal.scope === "build") {
+    return (
+      "Felet ligger hos oss och inget har debiterats. " +
+      `Dina byggen har stoppats i vårt installationssteg ${OUR_COST_GUARD_PER_ACCOUNT} gånger det senaste dygnet, ` +
+      `så fler byggen är stoppade tills vidare. Du kan bygga igen från ${reopens}. ` +
+      "Du kan fortfarande ändra filerna själv eller kontakta oss."
+    );
+  }
   const what =
     refusal.scope === "version"
-      ? `Den här versionen har redan reparerats på vår bekostnad ${OUR_COST_GUARD_PER_VERSION} gånger det senaste dygnet`
-      : `Vi har redan kört ${OUR_COST_GUARD_PER_ACCOUNT} reparationer på vår bekostnad på ditt konto det senaste dygnet`;
+      ? `Vi har redan stått för kostnaden för ${OUR_COST_GUARD_PER_VERSION} körningar på den här versionen det senaste dygnet`
+      : `Vi har redan stått för kostnaden för ${OUR_COST_GUARD_PER_ACCOUNT} körningar på ditt konto det senaste dygnet`;
   return (
     "Felet ligger hos oss och inget har debiterats. " +
-    `${what}, så fler automatiska försök är stoppade till ${formatReopenTime(refusal.reopensAt)}. ` +
-    "Du kan fortfarande ändra själv, bygga en ny version eller kontakta oss."
+    `${what}, så fler automatiska försök är stoppade till ${reopens}. ` +
+    "Du kan fortfarande ändra själv eller kontakta oss."
   );
 }
 
@@ -232,6 +261,75 @@ export async function admitOurCostRun(
     console.error("[our-cost-guard] Guard unavailable; the run goes ahead (fail-open):", {
       versionId: input.versionId,
       reason: input.reason,
+      error: error instanceof Error ? error.message : String(error),
+    });
+    return null;
+  }
+}
+
+/**
+ * B1 on #2290: the build start's limit over the account's counted runs in the
+ * window. Only stops on our install tooling count; any other `our_fault` (an
+ * incident of ours, a crash, the watchdog) never closes a build start.
+ */
+export function ourCostBuildStartLimit(
+  runs: ReadonlyArray<{ reason: unknown; createdAt: Date | string | null }>,
+): OurCostGuardRefusal | null {
+  const times = runs
+    .filter((run) => run.reason === OUR_COST_INSTALL_REASON)
+    .map((run) => new Date(run.createdAt ?? 0).getTime());
+  const limit = limitOf(times, OUR_COST_GUARD_PER_ACCOUNT);
+  return limit ? { scope: "build", ...limit } : null;
+}
+
+/**
+ * B1 on #2290 (the coordinator's choice (a), 2026-12-14): a new build start
+ * (first build or follow-up) is refused before generation, booking or charge
+ * once the account has {@link OUR_COST_GUARD_PER_ACCOUNT} stops on our install
+ * tooling in the window. The stops still cost 0 and never count in the
+ * customer's caps; this is the guard's limit. Read only: the start itself is
+ * never counted, and the account's generation lease already serializes
+ * starts. A refusal is journaled once under the start's own key (never
+ * counted). Fail-open: null on error.
+ */
+export async function admitOurCostBuildStart(
+  input: { userId: string; chatId: string | null; runKey: string },
+  now = new Date(),
+): Promise<OurCostGuardRefusal | null> {
+  try {
+    if (!dbConfigured) return null;
+    const since = new Date(now.getTime() - OUR_COST_GUARD_WINDOW_MS);
+    const rows = await db
+      .select({ createdAt: promptHandoffs.created_at, payload: promptHandoffs.payload })
+      .from(promptHandoffs)
+      .where(
+        and(
+          eq(promptHandoffs.user_id, input.userId),
+          like(promptHandoffs.id, `${OUR_COST_PREFIX}%`),
+          eq(promptHandoffs.source, OUR_COST_RUN_SOURCE),
+          gt(promptHandoffs.created_at, since),
+          isNull(promptHandoffs.consumed_at),
+        ),
+      );
+    const refusal = ourCostBuildStartLimit(
+      rows.map((row) => ({ reason: (row.payload as { reason?: unknown } | null)?.reason, createdAt: row.createdAt })),
+    );
+    if (!refusal) return null;
+    await db
+      .insert(promptHandoffs)
+      .values({
+        id: ourCostRunId(input.userId, input.runKey),
+        prompt: "",
+        source: OUR_COST_REFUSED_SOURCE,
+        user_id: input.userId,
+        project_id: null,
+        payload: { chatId: input.chatId, versionId: null, reason: OUR_COST_BUILD_START_REASON,
+          scope: refusal.scope, runs: refusal.runs },
+      })
+      .onConflictDoNothing({ target: promptHandoffs.id });
+    return refusal;
+  } catch (error) {
+    console.error("[our-cost-guard] Build-start guard unavailable; the build goes ahead (fail-open):", {
       error: error instanceof Error ? error.message : String(error),
     });
     return null;

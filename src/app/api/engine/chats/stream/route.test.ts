@@ -1765,7 +1765,7 @@ describe("POST /api/engine/chats/stream own-engine route (migrated from v0)", ()
       }),
     );
     // The plan dialog is never held back by the account's build block (K03, #2237).
-    expect(vi.mocked(prepareGenerationCredits).mock.calls.at(-1)?.[4]).toEqual({ qualityGateBuildBlock: false });
+    expect(vi.mocked(prepareGenerationCredits).mock.calls.at(-1)?.[4]).toEqual({ qualityGateBuildBlock: false, ourCostBuildBlock: false });
   });
 
   it("sends no refusal project to the gate for an ordinary build", async () => {
@@ -1792,7 +1792,7 @@ describe("POST /api/engine/chats/stream own-engine route (migrated from v0)", ()
     expect(options.campaignProjectId).toEqual(expect.any(String));
     expect(options.campaignRefusalProjectId ?? null).toBeNull();
     // A new build start waits out the account's build block.
-    expect(vi.mocked(prepareGenerationCredits).mock.calls.at(-1)?.[4]).toEqual({ qualityGateBuildBlock: true });
+    expect(vi.mocked(prepareGenerationCredits).mock.calls.at(-1)?.[4]).toEqual({ qualityGateBuildBlock: true, ourCostBuildBlock: true });
   });
 
   // Leverans 4 §4 (PR I): Alina's order over a cap is refused whole, never cut, also in a new chat.
