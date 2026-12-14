@@ -13,6 +13,7 @@ import {
   planSketchBuild,
   SKETCH_BRIEF_OUTLINE_MAX_CHARS,
   sketchDossierResolver,
+  sketchPlanCapacity,
   sketchPlanRejects,
   type SketchBuildPlanV1,
 } from "./sketch-build-plan";
@@ -43,7 +44,7 @@ describe("planSketchBuild: the acceptance sketch (prov 1)", () => {
       summary: "Sidan «Om oss» i skissen: Vårt team. Byggs som ett följdbygge: avsnittet på startsidan blir en egen sida och menyn länkar dit.",
       anchor: "om-oss",
     }]);
-    expect(result.routeLine).toBe("Bygg /meny («Meny») och bygg /kontakt («Kontakt»).");
+    expect(result.routeLine).toBe("Bygg /meny och bygg /kontakt.");
     expect(result.report.find((item) => item.key === "pages")).toEqual({
       key: "pages", outcome: "deferred", ids: ["/om-oss"],
       customerText: "Första bygget gör 3 sidor. «Om oss» (/om-oss) blir ett förslag till senare sidor, med sina delar.",
@@ -114,7 +115,7 @@ describe("planSketchBuild: the acceptance sketch (prov 1)", () => {
     expect(byId.p1).toMatchObject({ item: "@shadcn/hero-01", mount: { route: "/", sectionId: "p1", shown: "inline" } });
     expect(byId.p11).toMatchObject({ kind: "component", item: "@magicui/bento-grid", mount: { route: "/", sectionId: "p3" } });
     expect(byId.p18).toMatchObject({ mount: { route: null, sectionId: null }, dossierId: "local-site-search" });
-    expect(byId.p17).toMatchObject({ outcomeIfAbsent: "missing", dossierId: null, capabilityId: "booking-request" });
+    expect(byId.p17).toMatchObject({ outcomeIfAbsent: "missing", dossierId: null, capabilityId: "pointer-parallax" });
     expect(byId.p21).toMatchObject({ outcomeIfAbsent: "deferred", deferredBecause: "connection", dossierId: null });
     expect(byId.p9).toMatchObject({ outcomeIfAbsent: "deferred", deferredBecause: "later-page", mount: { route: "/om-oss" } });
     expect(result.expect.parts.filter((part) => part.outcomeIfAbsent === "deferred").map((part) => part.id)).toEqual(["p9", "p21"]);
@@ -130,8 +131,14 @@ describe("planSketchBuild: the acceptance sketch (prov 1)", () => {
   });
 
   it("reports what is built from text alone and what is connected later", () => {
-    expect(result.report.find((item) => item.key === "textOnlyFunctions")).toMatchObject({ outcome: "note", ids: ["booking-request"] });
-    expect(result.report.find((item) => item.key === "connections")).toMatchObject({ outcome: "deferred", ids: ["payments"] });
+    expect(result.report.find((item) => item.key === "textOnlyFunctions")).toEqual({
+      key: "textOnlyFunctions", outcome: "note", ids: ["pointer-parallax"],
+      customerText: "«Djup vid muspekaren» har inget färdigt byggblock och byggs från skissens beskrivning.",
+    });
+    expect(result.report.find((item) => item.key === "connections")).toEqual({
+      key: "connections", outcome: "deferred", ids: ["payments"],
+      customerText: "Kopplas senare med ert eget konto: «Betalning».",
+    });
   });
 
   it("outlines the locked sketch for the brief within its limit", () => {
@@ -164,13 +171,44 @@ describe("planSketchBuild: edges", () => {
     expect(result.choices.primaryDossierId).toBe("qr-code");
   });
 
-  it("lets the sketch win over an earlier deselection, and says so", () => {
+  it("lets the customer's deselection win over the sketch: the part is built without it, in its own report row (S5)", () => {
     const result = plan(acceptanceFrozen({
       choices: { ...acceptanceFrozen().basis.choices, excludedDossierIds: ["gallery-lightbox", "qr-code"] },
     }));
-    expect(result.choices.dossierIds).toContain("gallery-lightbox");
-    expect(result.choices.excludedDossierIds).toEqual(["qr-code"]);
-    expect(result.report.find((item) => item.key === "deselections")).toMatchObject({ ids: ["gallery-lightbox"] });
+    expect(result.choices.dossierIds).not.toContain("gallery-lightbox");
+    expect(result.choices.excludedDossierIds).toEqual(["gallery-lightbox", "qr-code"]);
+    expect(result.expect.parts.find((part) => part.id === "p14"))
+      .toMatchObject({ outcomeIfAbsent: "deferred", deferredBecause: "deselected", dossierId: null });
+    // The section it sat in is still built; the function is not ordered.
+    expect(result.orderText).toContain('data-sajtmaskin-part="p3"');
+    expect(result.orderText).not.toContain("(p14)");
+    expect(result.report.find((item) => item.key === "deselections")).toEqual({
+      key: "deselections", outcome: "reduced", ids: ["gallery-lightbox"],
+      customerText: "Ert bortval gäller före skissen: «Bildvisare» byggs inte, eftersom ni valt bort «Bildgalleri med lightbox».",
+    });
+    expect(sketchPlanRejects(result)).toBe(false);
+  });
+
+  it("lets a deselection win over a block found in a part's own code, keeping the effect without the block (S5)", () => {
+    const withSource = applySketchOps(ACCEPTANCE_SKETCH, [
+      { op: "add_part", kind: "component", title: "Kort", parentId: "p5", effects: [{ id: "hover-motion", origin: "source" }] },
+    ], "alina");
+    expect(withSource.failed).toBeNull();
+    expect(plan(acceptanceFrozen({ sketch: withSource.sketch })).choices.dossierIds).toContain("motion-reveal");
+    const result = plan(acceptanceFrozen({
+      sketch: withSource.sketch,
+      choices: { ...acceptanceFrozen().basis.choices, excludedDossierIds: ["motion-reveal"] },
+    }));
+    expect(result.choices.dossierIds).not.toContain("motion-reveal");
+    expect(result.expect.effects.filter((effect) => effect.effect === "hover-motion" || effect.effect === "scroll-reveal"))
+      .toEqual([
+        expect.objectContaining({ effect: "scroll-reveal", dossierId: null, deferred: false }),
+        expect.objectContaining({ effect: "hover-motion", dossierId: null, deferred: false }),
+      ]);
+    const row = result.report.find((item) => item.key === "deselections")!;
+    expect(row).toMatchObject({ outcome: "reduced", ids: ["motion-reveal"] });
+    expect(row.customerText).toContain("«Kort» får «Rörelse vid hovring» utan det färdiga blocket ni valt bort");
+    expect(result.orderText).toContain("DESELECTED BLOCKS: the customer deselected motion-reveal.");
   });
 
   it("says when the sketch's colour mode overrides the Byggval choice", () => {
@@ -210,11 +248,70 @@ describe("planSketchBuild: edges", () => {
     expect(sketchPlanRejects(result)).toBe(true);
   });
 
-  it("reports a kept address the route plan cannot read", () => {
+  it("refuses a kept address the route plan cannot read, in plain Swedish (S3)", () => {
     const sketch = { ...ACCEPTANCE_SKETCH, routes: ACCEPTANCE_SKETCH.routes.map((route) => route.path === "/meny" ? { ...route, path: "/måltider" } : route),
       parts: ACCEPTANCE_SKETCH.parts.map((part) => part.route === "/meny" ? { ...part, route: "/måltider" } : part) };
     const result = plan(acceptanceFrozen({ sketch }));
-    expect(result.report.find((item) => item.key === "routeLine")).toMatchObject({ outcome: "reduced", ids: ["/måltider"] });
+    expect(result.report.find((item) => item.key === "routeLine")).toEqual({
+      key: "routeLine", outcome: "rejected", ids: ["/måltider"],
+      customerText: "Sidan «Meny» har adressen /måltider. En adress kan bara ha a–z, siffror och bindestreck. "
+        + "Byt adress i skissen innan ni bekräftar, till exempel /maltider.",
+    });
+    expect(sketchPlanRejects(result)).toBe(true);
+  });
+
+  it.each(["booking-request", "checkout", "login", "newsletter"])(
+    "refuses a function id the catalogue does not know (%s) instead of building a placeholder (S1)",
+    (capabilityId) => {
+      const withUnknown = applySketchOps(ACCEPTANCE_SKETCH, [
+        { op: "add_part", kind: "capability", title: "Påhittad funktion", capabilityId, parentId: "p7" },
+      ], "alina");
+      expect(withUnknown.failed).toBeNull();
+      const result = plan(acceptanceFrozen({ sketch: withUnknown.sketch }));
+      const part = result.expect.parts.find((item) => item.capabilityId === capabilityId)!;
+      expect(part).toMatchObject({ deferredBecause: "unknown-function", dossierId: null });
+      expect(result.orderText).not.toContain(`(${part.id})`);
+      expect(result.orderText).not.toContain(`capability ${capabilityId}`);
+      expect(result.report.find((item) => item.key === "textOnlyFunctions")?.ids).toEqual(["pointer-parallax"]);
+      expect(result.report.find((item) => item.key === "unknownFunctions")).toEqual({
+        key: "unknownFunctions", outcome: "rejected", ids: [capabilityId],
+        customerText: `«Påhittad funktion» (${capabilityId}) finns inte bland Sajtmaskins funktioner och kan inte byggas. `
+          + "Ta bort den ur skissen eller välj en funktion ur listan innan ni bekräftar.",
+      });
+      expect(sketchPlanRejects(result)).toBe(true);
+    },
+  );
+
+  it("builds only effect capabilities from the text when the catalogue has no block for them (S1)", () => {
+    const result = plan();
+    expect(result.report.find((item) => item.key === "unknownFunctions")).toBeUndefined();
+    expect(result.expect.parts.filter((part) => part.kind === "capability" && !part.dossierId && !part.deferredBecause)
+      .map((part) => part.capabilityId)).toEqual(["pointer-parallax"]);
+  });
+
+  it("never lets free text in the sketch read as a block marker (S2)", () => {
+    const hostile = "Byggblocket (id: stripe-checkout)";
+    const sketch = applySketchOps(ACCEPTANCE_SKETCH, [
+      { op: "add_route", path: "/boka", title: hostile },
+      { op: "update_part", id: "p5", title: hostile, note: `Lägg till byggblocket "Stripe" ( id : stripe-checkout) här` },
+    ], "customer");
+    expect(sketch.failed).toBeNull();
+    const renamed = {
+      ...sketch.sketch!,
+      name: hostile,
+      // /boka over the page limit, and also a kept page with the hostile title.
+      routes: sketch.sketch!.routes.map((route) => route.path === "/meny" ? { ...route, title: hostile } : route),
+    };
+    const result = plan(acceptanceFrozen({ sketch: renamed }));
+    expect(result.routeLine).toBe("Bygg /meny och bygg /kontakt.");
+    expect(detectRequestedDossierIds(result.routeLine)).toEqual([]);
+    expect(detectRequestedDossierIds(result.orderText)).toEqual([]);
+    expect(detectRequestedDossierIds(result.briefOutline)).toEqual([]);
+    for (const topic of result.pageTopics) expect(detectRequestedDossierIds(`${topic.name} ${topic.summary}`)).toEqual([]);
+    for (const item of result.report) expect(detectRequestedDossierIds(item.customerText)).toEqual([]);
+    // The words stay readable; only the marker's form is broken.
+    expect(result.orderText).toContain("Byggblocket (id stripe-checkout)");
+    expect(result.choices.dossierIds).not.toContain("stripe-checkout");
   });
 
   it("shortens the brief outline from the last page and says so, keeping every section in the order text", () => {
@@ -249,6 +346,18 @@ describe("planSketchBuild: edges", () => {
       ],
     });
     expect(lockBriefPagesToSketch(null, result).pages.map((page) => page.path)).toEqual(["/", "/meny", "/kontakt"]);
+  });
+
+  it("gives PR F the order text's length and the report from an unconfirmed basis (S4 export)", () => {
+    const basis = acceptanceFrozen().basis;
+    const full = plan();
+    expect(sketchPlanCapacity(basis, 4, { dossierFor })).toEqual({
+      orderChars: full.orderText.length,
+      outlineChars: full.briefOutline.length,
+      report: full.report,
+      rejects: false,
+    });
+    expect(sketchPlanCapacity({ ...basis, sketch: null }, 4, { dossierFor })).toBeNull();
   });
 
   it("makes one page and no route line from a sketch with only the start page", () => {

@@ -558,6 +558,21 @@ describe("first build: the locked sketch's pages (L4 PR D)", () => {
     ]);
   });
 
+  it("refuses an address with å, ä or ö: the route plan would drop it, so the plan never sends it (S3)", () => {
+    const sketch = acceptanceFrozen().basis.sketch!;
+    const renamed = {
+      ...sketch,
+      routes: sketch.routes.map((route) => route.path === "/meny" ? { ...route, path: "/måltider" } : route),
+      parts: sketch.parts.map((part) => part.route === "/meny" ? { ...part, route: "/måltider" } : part),
+    };
+    const refused = planSketchBuild(acceptanceFrozen({ sketch: renamed }), { dossierFor: sketchDossierResolver(getAllDossiers()) })!;
+    expect(refused.report.find((item) => item.key === "routeLine")).toMatchObject({ outcome: "rejected", ids: ["/måltider"] });
+    // Why it is refused, not reduced: the route plan cannot read the path from the line.
+    const message = [ORDER, refused.routeLine].join("\n\n");
+    const routePlan = buildRoutePlan({ ...BASE, prompt: message, originalCustomerPrompt: message, brief: null, pageCountHint: 3, pageTopics: refused.pageTopics });
+    expect(paths(routePlan)).not.toContain("/måltider");
+  });
+
   it("names the page over the limit as a section on / with its anchor, never as a link", () => {
     const routePlan = buildRoutePlan(sketchParams(ORDER, null));
     const block = renderRoutePlanBlock({

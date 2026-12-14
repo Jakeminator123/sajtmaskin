@@ -38,11 +38,11 @@ export const ACCEPTANCE_SKETCH = buildSketch([
   { op: "set_effect", partId: "p2", effect: "scroll-reveal", enabled: true },
   { op: "set_effect", partId: "p4", effect: "count-up", enabled: false },
   { op: "add_part", kind: "effect", title: "Parallax", parentId: "p1", effects: [{ id: "scroll-parallax", level: 0.4 }] }, // p13
-  // 7 soft functions
+  // 7 soft functions: 6 with a catalogue dossier, 1 an effect capability built from the text (no invented ids)
   { op: "add_part", kind: "capability", title: "Bildvisare", capabilityId: "gallery-lightbox", parentId: "p3" }, // p14
   { op: "add_part", kind: "capability", title: "Karusell", capabilityId: "carousel", parentId: "p4" }, // p15
   { op: "add_part", kind: "capability", title: "Karta på sidan", capabilityId: "map-display", parentId: "p8" }, // p16
-  { op: "add_part", kind: "capability", title: "Bokningsförfrågan", capabilityId: "booking-request", parentId: "p7" }, // p17
+  { op: "add_part", kind: "capability", title: "Djup vid muspekaren", capabilityId: "pointer-parallax", parentId: "p7" }, // p17
   { op: "add_part", kind: "capability", title: "Sök", capabilityId: "site-search" }, // p18
   { op: "add_part", kind: "capability", title: "Kakor", capabilityId: "cookie-consent" }, // p19
   { op: "add_part", kind: "capability", title: "Ljust och mörkt", capabilityId: "theme-toggle" }, // p20

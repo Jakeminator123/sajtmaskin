@@ -276,6 +276,16 @@ function AlinaDirectiveBox({
           {locked && !done ? " Vänta tills Alina har svarat." : ""}
         </span>
       </div>
+      {!done && mapped.labels.length ? (
+        <div className="space-y-1.5">
+          <h4 className="text-xs font-medium">Det här ändras i skissen</h4>
+          <ul className="text-muted-foreground list-disc space-y-1 pl-5 text-xs leading-5">
+            {mapped.labels.map((label, index) => (
+              <li key={`${index}-${label}`}>{label}</li>
+            ))}
+          </ul>
+        </div>
+      ) : null}
       {error ? (
         <p role="alert" className="text-brand-warm flex items-start gap-2 text-xs">
           <CircleAlert className="mt-0.5 size-3.5 shrink-0" aria-hidden="true" />
