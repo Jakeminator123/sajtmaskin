@@ -59,6 +59,8 @@ type StudioItem = {
   protocolTool?: "get_registry_item" | "assess_compatibility" | "resolve_dependencies";
   /** Studio's own no that names the item, instead of a 404. */
   missingText?: string;
+  /** The text of the assessment's failure when `failTool` is `assess_compatibility`. */
+  failText?: string;
 };
 
 /** Library answers per item name, as Studio 4.1 gives them (`library-facts.server.ts` header). */
@@ -92,7 +94,7 @@ function libraryAnswers() {
     if (entry.brokenTool === tool) return toolError("Internt fel.");
     if (entry.failTool === tool) {
       return tool === "assess_compatibility"
-        ? ok({ items: [], failures: [{ item: `${ref.registry}/${ref.name}`, error: "Posten kan inte bedömas." }], complete: false })
+        ? ok({ items: [], failures: [{ item: `${ref.registry}/${ref.name}`, error: entry.failText ?? "Posten kan inte bedömas." }], complete: false })
         : toolError("Beroendet @acme/x finns inte.");
     }
     const id = `${ref.registry}/${ref.name}`;
@@ -364,6 +366,19 @@ describe("freezing at confirmation", () => {
       .toEqual({ ok: false, reason: "sources_unreadable", items: ["@magicui/marquee"] });
     studio.marquee!.missingText = "Posten @magicui/marquee finns inte i registret.";
     expect((await resolved()).items[1]).toMatchObject({ item: "@magicui/marquee", use: "none", chars: 0, fileDigests: {} });
+    // S1 on #2271: a catalogue reference is Studio's lasting no even when the text also says the source is not available.
+    studio.marquee!.missingText = "@magicui/marquee finns endast som katalogreferens och källan är inte tillgänglig.";
+    expect((await resolved()).items[1]).toMatchObject({ item: "@magicui/marquee", use: "none", chars: 0, fileDigests: {} });
+  });
+
+  // S3 on #2271: an assessment failure that may pass is our retry, never a frozen `unknown`.
+  it("refuses when the assessment's failure may pass, and freezes once Studio answers", async () => {
+    studio.marquee!.failTool = "assess_compatibility";
+    studio.marquee!.failText = "Registret svarade inte i tid, försök igen.";
+    expect(await resolveSketchSources(sketchWith(), signal, { env: "preview" }))
+      .toEqual({ ok: false, reason: "sources_unreadable", items: ["@magicui/marquee"] });
+    studio.marquee!.failText = undefined;
+    expect((await resolved()).items[1]).toMatchObject({ item: "@magicui/marquee", compatibility: "unknown", use: "reference" });
   });
 
   // N2 on #2256: Studio's own no is its answer, frozen with the reason; it never gives a 503 on every attempt.

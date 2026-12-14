@@ -302,6 +302,11 @@ function joinedText(content: unknown): string {
 const PROTOCOL_ERROR_TEXT =
   /\bMCP error -32\d{3}\b|\bJSON-RPC error\b|\bunknown (?:tool|method)\b|\btool\s+["'`]?[\w.-]+["'`]?\s+(?:not found|does not exist|is not registered)\b|\bmethod not found\b|\binvalid (?:params|arguments|request)\b|\binput validation error\b|\bparse error\b/iu;
 
+/** True when an error text has the shape of a protocol failure (`PROTOCOL_ERROR_TEXT`), also inside a tool's answer. */
+export function isProtocolErrorText(text: string): boolean {
+  return PROTOCOL_ERROR_TEXT.test(text);
+}
+
 /**
  * Call one library tool. A tool-level failure (`isError`, invalid arguments,
  * unknown tool) comes back as `ok: false` with the library's own text, so the
@@ -334,7 +339,7 @@ export async function callLibraryTool(
     }
   }
   const ok = result.isError !== true;
-  return { ok, value, text, bytes: answer.bytes, ...(!ok && PROTOCOL_ERROR_TEXT.test(text) && { protocolError: true }) };
+  return { ok, value, text, bytes: answer.bytes, ...(!ok && isProtocolErrorText(text) && { protocolError: true }) };
 }
 
 export async function readLibraryServerInfo(signal?: AbortSignal): Promise<LibraryServerInfo> {

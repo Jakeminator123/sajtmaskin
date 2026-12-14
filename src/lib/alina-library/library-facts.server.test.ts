@@ -198,6 +198,18 @@ describe("readLibraryItemFacts", () => {
     }
   });
 
+  // S1 and S2 on #2271: a catalogue reference or a 404 is the lasting no, also beside a word that may pass or before a full stop.
+  it.each([
+    ["@reui", "hero-1", "@reui/hero-1 finns endast som katalogreferens och källan är inte tillgänglig."],
+    ["@shadcn", "nope", "Registret svarade 404."],
+  ])("minns bibliotekets nej för %s/%s: «%s»", async (registry, name, text) => {
+    libraryAnswers({ get_registry_item: async () => toolError(text) });
+    const missing = await readLibraryItemSourceWithStatus({ registry, name }, signal);
+    expect(missing).toMatchObject({ definitive: true, source: { facts: { exists: false, compatibilityReasons: [text] } } });
+    await readLibraryItemFacts({ registry, name }, signal);
+    expect(mocks.call).toHaveBeenCalledTimes(3);
+  });
+
   it("minns bibliotekets nej när det namnger posten", async () => {
     libraryAnswers({ get_registry_item: async () => toolError('Registry item "nope" not found in @shadcn.') });
     expect((await readLibraryItemFacts({ registry: "@shadcn", name: "nope" }, signal)).exists).toBe(false);
@@ -303,6 +315,29 @@ describe("readLibraryItemSourceWithStatus", () => {
     const refused = await readLibraryItemSourceWithStatus({ registry: "@shadcn", name: "accordion" }, signal);
     expect(refused.checks).toEqual({ compatibility: "refused", dependencies: "answered" });
     expect(refused.source.facts).toMatchObject({ compatibility: "unknown", compatibilityReasons: ["Kan inte bedömas."] });
+  });
+
+  // S3 on #2271: an assessment failure that may pass is unread and never cached; one that says the item is missing is refused.
+  it("prövar bedömningens failures: en tillfällig är oläst och cachas inte, en som säger att posten saknas är bibliotekets nej", async () => {
+    const failure = (error: string) => async () =>
+      ok({ items: [], failures: [{ item: "@shadcn/accordion", error }], complete: false });
+    for (const error of ["Registret svarade inte i tid, försök igen.", "MCP error -32603: Internal error"]) {
+      resetLibraryFactsCacheForTests();
+      mocks.call.mockClear();
+      libraryAnswers({ assess_compatibility: failure(error) });
+      const read = await readLibraryItemSourceWithStatus({ registry: "@shadcn", name: "accordion" }, signal);
+      expect(read.checks.compatibility).toBe("unread");
+      await readLibraryItemFacts({ registry: "@shadcn", name: "accordion" }, signal);
+      expect(mocks.call).toHaveBeenCalledTimes(5);
+    }
+
+    resetLibraryFactsCacheForTests();
+    mocks.call.mockClear();
+    libraryAnswers({ assess_compatibility: failure("Posten @shadcn/accordion finns inte.") });
+    const refused = await readLibraryItemSourceWithStatus({ registry: "@shadcn", name: "accordion" }, signal);
+    expect(refused.checks.compatibility).toBe("refused");
+    await readLibraryItemFacts({ registry: "@shadcn", name: "accordion" }, signal);
+    expect(mocks.call).toHaveBeenCalledTimes(3);
   });
 
   it("varnar när beroendena inte gick att lösa men visar ändå källan", async () => {
