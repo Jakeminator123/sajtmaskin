@@ -206,8 +206,11 @@ export async function resolveOrchestrationBase(
   // purpose keeps today's path (`interpretationExempt`, F1 on #2068). A site
   // analysis is exempt unless `auditCapabilities` is `interpretation` too
   // (create-chat-stream-post.ts).
-  const interpreting = !input.interpretationExempt &&
-    getInterpretationMode("capabilityDetection") === "interpretation";
+  // L3 K: confirmed choices only runs the safe default in every mode, so the
+  // clicks decide and words, claims and Alina's ids add nothing.
+  const confirmedChoicesOnly = input.confirmedChoicesOnly === true;
+  const interpreting = confirmedChoicesOnly || (!input.interpretationExempt &&
+    getInterpretationMode("capabilityDetection") === "interpretation");
   const parsedIntent = interpreting
     ? readCustomerIntentPerClaim(input.customerIntent, intentSourcePrompt)
     : readCustomerIntentForPrompt(input.customerIntent, intentSourcePrompt);
@@ -238,8 +241,8 @@ export async function resolveOrchestrationBase(
   // default (§5.6) adds nothing and removes nothing. Words never add.
   const interpretationDecision = interpreting
     ? validateInterpretation({
-        candidate: input.interpretationCandidate?.value ?? parsedIntent,
-        source: input.interpretationCandidate?.source ??
+        candidate: confirmedChoicesOnly ? null : input.interpretationCandidate?.value ?? parsedIntent,
+        source: confirmedChoicesOnly ? "fallback" : input.interpretationCandidate?.source ??
           (parsedIntent ? (inputBrief?.customerIntent ? "brief" : "intent") : "fallback"),
         originalCustomerPrompt: intentSourcePrompt,
         presentCapabilities: resolvedMode === "followUp"
@@ -252,8 +255,9 @@ export async function resolveOrchestrationBase(
   // D2: the safe default reaches the customer (a card in the turn summary) and
   // the build keeps why. The call's own failure wins; otherwise an unreadable
   // candidate, and no answer at all without a reported reason is an error.
+  // Confirmed choices are not a failed interpretation: no card.
   const interpretationFallback: OrchestrationBase["interpretationFallback"] =
-    interpretationDecision?.source === "fallback"
+    !confirmedChoicesOnly && interpretationDecision?.source === "fallback"
       ? {
           reason: input.interpretationCandidate?.failure ??
             (interpretationDecision.dropped.includes("*:unparsed") ? "unparsed" : "error"),
@@ -287,12 +291,15 @@ export async function resolveOrchestrationBase(
   // On `interpretation` the order block carries exactly what was decided:
   // free-text requests (no catalog id) and the selected or kept capabilities.
   const keptOrSelected = new Set([...interpretedIds, ...(interpretationDecision?.keep ?? [])]);
+  // L3 K: with confirmed choices the order carries no requests or references
+  // read from the text; subject, design decisions, preserve and exclusions stay.
   const customerIntent = parsedIntent && interpretationDecision ? {
     ...parsedIntent,
-    requested: parsedIntent.requested.filter(({ capability }) => {
+    requested: confirmedChoicesOnly ? [] : parsedIntent.requested.filter(({ capability }) => {
       const id = resolveCustomerCapabilityId(capability);
       return !id || (keptOrSelected.has(id) && !literalCustomerExclusions.includes(id));
     }),
+    ...(confirmedChoicesOnly && { references: [] }),
   } : parsedIntent ? {
     ...parsedIntent,
     requested: parsedIntent.requested.filter(({ capability, description, evidence }) => {
@@ -342,6 +349,7 @@ export async function resolveOrchestrationBase(
     intent: interpretationDecision
       ? interpretationDecision.source === "fallback" ? "safe-default" : "interpretation"
       : semantic ? "llm" : "fallback",
+    ...(confirmedChoicesOnly && { confirmedChoicesOnly }),
     ...(interpretationFallback && { fallbackReason: interpretationFallback.reason }),
     keywordAdded: semantic?.keywordAddedIds.size ?? 0,
     capabilitySources: interpretationDecision ? { interpretation: [...(semantic?.requestedIds ?? [])] } : semantic ? {
@@ -996,7 +1004,8 @@ export async function resolveOrchestrationBase(
   // `capabilityDetection = interpretation` made; without a decision they keep
   // today's path. The prompt then serves only the stop-only safety net (D3),
   // so it is the customer's own order, not the claims' descriptions.
-  const contractsMode = getInterpretationMode("integrationContracts");
+  // L3 K: confirmed choices read the decision in every mode, never the brief's prose.
+  const contractsMode = confirmedChoicesOnly ? "interpretation" : getInterpretationMode("integrationContracts");
   const contractInterpretation = interpretationDecision && contractsMode !== "keyword"
     ? contractInterpretationFromDecision(interpretationDecision, (customerIntent?.references ?? []).map(({ name }) => name))
     : null;
