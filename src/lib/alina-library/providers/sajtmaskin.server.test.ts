@@ -142,6 +142,9 @@ describe("register med overifierad licens (ägarbeslut 2026-12-14)", () => {
     // Marked, not verified: held out.
     expect(catalogueLicenceUnverified("@klarhimmel")).toBe(true);
     expect(catalogueLicenceUnverified("@weinc")).toBe(true);
+    // The library read and the confirmation compare the name in lower case, so the rule does too.
+    expect(catalogueLicenceUnverified("@KlarHimmel")).toBe(true);
+    expect(catalogueLicenceUnverified(" @WEINC ")).toBe(true);
     // No licence field, our own, the official one and an unknown namespace: kept.
     expect(catalogueLicenceUnverified("@shadcnblocks")).toBe(false);
     expect(catalogueLicenceUnverified("@tailark-oss")).toBe(false);
