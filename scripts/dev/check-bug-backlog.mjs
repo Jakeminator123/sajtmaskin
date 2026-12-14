@@ -280,6 +280,15 @@ const RETIRED_ID_LEDGER = Object.freeze([
   // fingeravtryck sa att ett losenordsbyte stanger aldre inloggningar.
   "SM-149",
   "SM-166",
+  // 2026-12-14: en reparation pa plats som kunden avbryter stanger bara sin
+  // egen begaran, aldrig versionens oppna bestallning; var egen kostnad som
+  // vantar pa ett pris tas upp av avstamningen en gang per ny pristabell, och
+  // larmet loggar samma innehallsversion som markoren; Postgres-fall for
+  // ruttens oppna reparation och stoppet for vart fel (betaljournalen).
+  "SM-196",
+  "SM-208",
+  "SM-211",
+  "SM-221",
 ]);
 
 /**

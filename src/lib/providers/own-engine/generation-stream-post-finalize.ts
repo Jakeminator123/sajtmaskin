@@ -186,8 +186,9 @@ export async function runOwnEngineStreamPostFinalize(params: {
   // parse, merge; `runner.ts`). The postchecks then stop on the failed row
   // before any settlement, so the commit records the order's verdict itself.
   // A recovered version is failed by the stream, not judged: Avbryt, a client
-  // that left, a cut answer or an unknown error is charged as before, and its
-  // order is closed as `recovered` so no later verdict gives it back (N2).
+  // that left, a cut answer or an unknown error is charged as before, and a
+  // new order is closed as `recovered` so no later verdict gives it back (N2).
+  // A repair in place closes only its own request (SM-196).
   const preflightRejected = !interruptedByOurFault && !recoveredAfterStreamAbort &&
     finalized.version.verification_state === "failed";
   await commitCredits({ chatId, versionId: finalized.version.id,
