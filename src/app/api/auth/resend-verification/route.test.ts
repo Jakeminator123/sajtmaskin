@@ -85,6 +85,29 @@ describe("POST /api/auth/resend-verification", () => {
     expect(getUserByEmail).not.toHaveBeenCalled();
   });
 
+  // F-20: ett felande utskick får inte svara annorlunda än en okänd adress.
+  it.each([
+    ["provider_missing", () => sendVerificationEmail.mockResolvedValue({ success: false, deliveryMode: "provider_missing" })],
+    ["recipient_restricted", () => sendVerificationEmail.mockResolvedValue({ success: false, deliveryMode: "recipient_restricted" })],
+    ["sender_not_verified", () => sendVerificationEmail.mockResolvedValue({ success: false, deliveryMode: "sender_not_verified" })],
+    ["failed", () => sendVerificationEmail.mockResolvedValue({ success: false, deliveryMode: "failed" })],
+    ["thrown send", () => sendVerificationEmail.mockRejectedValue(new Error("resend down"))],
+    ["thrown token write", () => createVerificationToken.mockRejectedValue(new Error("db down"))],
+  ])("answers an unverified account whose email fails (%s) like an unknown address", async (_mode, arrange) => {
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    getUserByEmail.mockResolvedValueOnce(null);
+    const unknown = await POST(request("/"));
+    const unknownBody = await unknown.json();
+
+    arrange();
+    const failing = await POST(request("/"));
+
+    expect(failing.status).toBe(unknown.status);
+    expect(await failing.json()).toEqual(unknownBody);
+    expect(error).toHaveBeenCalled();
+    error.mockRestore();
+  });
+
   it("drops an oversized return target before URL parsing", async () => {
     const response = await POST(
       requestBody({ email: "customer@example.test", returnTo: `/${"x".repeat(2_048)}` }),

@@ -22,6 +22,13 @@ const MAX_EMAIL_LENGTH = 254;
 const MAX_RETURN_TO_LENGTH = 2_048;
 const MAX_RESEND_BODY_BYTES = 4_096;
 
+function genericResponse(): NextResponse {
+  return NextResponse.json({
+    success: true,
+    message: "Om kontot finns har ett verifieringsmail skickats.",
+  });
+}
+
 export async function POST(req: NextRequest) {
   return withRateLimit(req, "auth:resend-verification", async () => {
     try {
@@ -48,52 +55,29 @@ export async function POST(req: NextRequest) {
 
       const user = await getUserByEmail(email);
 
-      // Return generic success for unknown/already verified users to avoid account enumeration.
-      if (!user || user.email_verified) {
-        return NextResponse.json({
-          success: true,
-          message: "Om kontot finns har ett verifieringsmail skickats.",
+      // Svaret är detsamma för okänd, redan verifierad och overifierad adress,
+      // också när utskicket faller: en avvikande status eller orsakskod skulle
+      // avslöja att kontot finns. Orsaken står bara i serverloggen.
+      if (!user || user.email_verified) return genericResponse();
+
+      try {
+        const token = await createVerificationToken(user.id);
+        const result = await sendVerificationEmail(user.email, token, {
+          name: user.name,
+          baseUrl: URLS.baseUrl,
+          returnTo: safeReturnTo,
+          validHours: VERIFICATION_TOKEN_EXPIRY_HOURS,
         });
+        if (!result.success) {
+          console.error(
+            "[API/auth/resend-verification] Verification email not sent:",
+            result.deliveryMode ?? "failed",
+          );
+        }
+      } catch (error) {
+        console.error("[API/auth/resend-verification] Verification email failed:", error);
       }
-
-      const token = await createVerificationToken(user.id);
-      const result = await sendVerificationEmail(user.email, token, {
-        name: user.name,
-        baseUrl: URLS.baseUrl,
-        returnTo: safeReturnTo,
-        validHours: VERIFICATION_TOKEN_EXPIRY_HOURS,
-      });
-
-      if (!result.success) {
-        const isProviderMissing = result.deliveryMode === "provider_missing";
-        const isRecipientRestricted = result.deliveryMode === "recipient_restricted";
-        const isSenderNotVerified = result.deliveryMode === "sender_not_verified";
-        return NextResponse.json(
-          {
-            success: false,
-            error: isProviderMissing
-              ? "E-posttjänsten är inte tillgänglig just nu. Försök igen senare."
-              : isRecipientRestricted
-                ? "E-posttjänsten kör i testläge. Verifiera domänen i Resend för att kunna skicka till andra mottagare."
-                : isSenderNotVerified
-                  ? "Avsändaradressen är inte verifierad i Resend."
-                  : "Kunde inte skicka verifieringsmail",
-            reason: isProviderMissing
-              ? "provider_missing"
-              : isRecipientRestricted
-                ? "recipient_restricted"
-                : isSenderNotVerified
-                  ? "sender_not_verified"
-                  : "send_failed",
-          },
-          { status: isProviderMissing || isRecipientRestricted || isSenderNotVerified ? 503 : 500 },
-        );
-      }
-
-      return NextResponse.json({
-        success: true,
-        message: "Om kontot finns har ett verifieringsmail skickats.",
-      });
+      return genericResponse();
     } catch (error) {
       console.error("[API/auth/resend-verification] Error:", error);
       return NextResponse.json({ success: false, error: "Något gick fel" }, { status: 500 });
