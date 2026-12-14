@@ -139,17 +139,9 @@ describe("summarizeVersionLogsForAutoFix", () => {
   });
 });
 
-// The per-chat cap is read from NEXT_PUBLIC_AUTOFIX_MAX_PER_CHAT at module
-// import time (default 3). The cap-dependent assertions below assume that
-// default; skip them when an env override is active (e.g. the documented
-// rollback NEXT_PUBLIC_AUTOFIX_MAX_PER_CHAT=1) so a configured runtime doesn't
-// produce false failures.
-const capOverridden =
-  process.env.NEXT_PUBLIC_AUTOFIX_MAX_PER_CHAT != null &&
-  process.env.NEXT_PUBLIC_AUTOFIX_MAX_PER_CHAT !== "3";
-const reasonCapOverridden =
-  process.env.NEXT_PUBLIC_AUTOFIX_MAX_PER_REASON != null &&
-  process.env.NEXT_PUBLIC_AUTOFIX_MAX_PER_REASON !== "1";
+// Taken läses ur NEXT_PUBLIC_AUTOFIX_MAX_PER_CHAT/_REASON när modulen laddas
+// (förval 3 och 1). `vitest.setup.ts` tömmer dem, så testerna nedan prövar
+// alltid förvalet i stället för att hoppas över när skalet har en override.
 
 // Mutable `/readiness` response info read by the shared fetch mock below, so a
 // test can drive `isVersionUnderServerRepair` through the real nested response
@@ -365,7 +357,7 @@ describe("useAutoFix", () => {
     expect(sendMessage).toHaveBeenCalledTimes(1);
   });
 
-  it.skipIf(reasonCapOverridden)(
+  it(
     "dedupes a mixed install+typecheck autofix against a later typecheck-only event",
     async () => {
       const sendMessage = vi.fn(async () => STARTED);
@@ -405,7 +397,7 @@ describe("useAutoFix", () => {
     },
   );
 
-  it.skipIf(reasonCapOverridden)("keeps install-only autofix dedupe stable", async () => {
+  it("keeps install-only autofix dedupe stable", async () => {
     const sendMessage = vi.fn(async () => STARTED);
     const { result } = renderHook(() => useAutoFix(sendMessage));
 
@@ -594,7 +586,7 @@ describe("useAutoFix", () => {
     expect(sendMessage).toHaveBeenCalledTimes(1);
   });
 
-  it.skipIf(capOverridden)("does not start a second autofix while one is still in flight (no overlap)", async () => {
+  it("does not start a second autofix while one is still in flight (no overlap)", async () => {
     let releaseFirst: (() => void) | null = null;
     const sendMessage = vi.fn(
       () =>
@@ -648,7 +640,7 @@ describe("useAutoFix", () => {
     expect(sendMessage).toHaveBeenCalledTimes(2);
   });
 
-  it.skipIf(capOverridden)("does not let a rapid duplicate event burn a chat-cap slot", async () => {
+  it("does not let a rapid duplicate event burn a chat-cap slot", async () => {
     let releaseFirst: (() => void) | null = null;
     const sendMessage = vi.fn(
       () =>
@@ -701,7 +693,7 @@ describe("useAutoFix", () => {
     expect(sendMessage).toHaveBeenCalledTimes(3);
   });
 
-  it.skipIf(capOverridden)("manual autofix bypasses the per-chat and per-reason caps but still sends", async () => {
+  it("manual autofix bypasses the per-chat and per-reason caps but still sends", async () => {
     const sendMessage = vi.fn(async () => STARTED);
     const { result } = renderHook(() => useAutoFix(sendMessage));
 
@@ -743,7 +735,7 @@ describe("useAutoFix", () => {
     expect(sendMessage).toHaveBeenCalledTimes(4);
   });
 
-  it.skipIf(capOverridden)("manual sends do not consume the automatic per-chat budget", async () => {
+  it("manual sends do not consume the automatic per-chat budget", async () => {
     const sendMessage = vi.fn(async () => STARTED);
     const { result } = renderHook(() => useAutoFix(sendMessage));
 
