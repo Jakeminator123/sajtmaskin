@@ -251,8 +251,48 @@ describe("planSketchBuild: edges", () => {
       });
 
       it("never places by a word that only sits inside another word or names something else", () => {
-        const result = withTitles([{ title: "Välkommen" }, { title: "Tidigare arbeten" }, { title: "Galleristens val" }], ["gallery-lightbox"]);
-        expect(placedIn(result, "gallery-lightbox")).toBe("p4");
+        const result = withTitles([{ title: "Välkommen" }, { title: "Referenser" }, { title: "Galleristens val" }, { title: "Arbetet" }], ["gallery-lightbox"]);
+        expect(placedIn(result, "gallery-lightbox")).toBe("p5");
+      });
+
+      // Omtag of pilot 2 (2026-12-14): «Tidigare arbeten» stood empty beside a gallery part of its own.
+      describe("a heading or note that says what the gallery shows", () => {
+        const omtag = (parts: Array<{ title: string; note?: string }>, dossierIds = ["gallery-lightbox"]) => planSketchBuild(acceptanceFrozen({
+          sketch: buildSketch(parts.map(({ title, note }) => ({ op: "add_part" as const, kind: "section" as const, title, ...(note && { note }) })), "Fotostudio Testljus"),
+          choices: { ...acceptanceFrozen().basis.choices, dossierIds },
+        }), { dossierFor, dossierById })!;
+
+        it("places the gallery in the omtag's «Tidigare arbeten», not in a part of its own", () => {
+          const result = omtag([
+            { title: "Välkommen till Fotostudio Testljus", note: "Kort om fotostudion i Vallentuna, en stor egen bild och länken Se tidigare arbeten." },
+            { title: "Tidigare arbeten", note: "Luftigt rutnät med studions egna fotografier." },
+            { title: "Kontakt", note: "Kort inbjudan att höra av sig. Visa bara kontaktuppgifter som studion lämnar." },
+          ]);
+          expect(result.expect.parts.map((part) => [part.id, part.dossierId])).toEqual([["p1", null], ["p2", "gallery-lightbox"], ["p3", null]]);
+          expect(result.orderText).toContain("Bildgalleri med lightbox (gallery-lightbox) in p2 «Tidigare arbeten»");
+          expect(result.orderText).not.toContain("CONFIRMED FUNCTIONS OUTSIDE THE SKETCH");
+        });
+
+        it.each(["Tidigare arbeten", "Våra arbeten", "Utvalda projekt", "Bilder", "Fotografier", "Foton", "Arbetsprover", "Referensbilder", "Bildvisning"])(
+          "reads the heading «%s» as the gallery's place", (title) => {
+            expect(placedIn(omtag([{ title: "Välkommen" }, { title }, { title: "Kontakt" }]), "gallery-lightbox")).toBe("p2");
+          });
+
+        it("reads a note only for the gallery's own words, and a heading before a note", () => {
+          // «Galleri» in a note places it; a heading elsewhere wins over it.
+          expect(placedIn(omtag([{ title: "Välkommen" }, { title: "Studion", note: "Ett galleri med våra bilder." }, { title: "Kontakt" }]), "gallery-lightbox")).toBe("p2");
+          expect(placedIn(omtag([{ title: "Välkommen" }, { title: "Studion", note: "Ett galleri med våra bilder." }, { title: "Bilder" }]), "gallery-lightbox")).toBe("p3");
+          // Pictures of the team, or a hero linking to earlier work, are no gallery: a part of its own instead.
+          const own = omtag([{ title: "Välkommen", note: "En stor bild och länken Se tidigare arbeten." }, { title: "Om oss", note: "Bilder på teamet och fotografier från studion." }]);
+          expect(placedIn(own, "gallery-lightbox")).toBe("p3");
+          expect(own.orderText).toContain("as part p3");
+        });
+
+        it("never adds the gallery from a heading or note without the click", () => {
+          const result = omtag([{ title: "Välkommen" }, { title: "Tidigare arbeten", note: "Galleri med fotografier." }], []);
+          expect(result.expect.parts.every((part) => part.dossierId === null)).toBe(true);
+          expect(result.orderText).not.toContain("CONFIRMED FUNCTIONS");
+        });
       });
 
       // R2 on #2289: a hero carrying «Fotogalleri» in the company name is not the gallery.

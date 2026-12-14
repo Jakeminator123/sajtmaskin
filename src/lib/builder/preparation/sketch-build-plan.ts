@@ -54,6 +54,7 @@ import {
   type InitBuildChoices,
 } from "@/lib/builder/init-build-choices";
 import { CAPABILITY_VOCABULARY } from "@/lib/builder/follow-up-capability-vocabulary";
+import { uWordRegex } from "@/lib/utils/unicode-word-boundary";
 import type { DossierEntry } from "@/lib/gen/dossiers/types";
 import type { SuggestedPage } from "@/lib/gen/route-plan/route-plan-types";
 import type { FrozenPreparation, PreparationBasisV1 } from "./types";
@@ -123,28 +124,40 @@ export const PAGE_BLOCK_DOSSIERS: ReadonlySet<string> = new Set([
   "xyflow-spatial-canvas",
 ]);
 
+/** The gallery's own words in any field: galleri in every form, portfolio, work samples, reference pictures, lightbox. */
+const GALLERY_WORDS = String.raw`(?:(?:bild|foto)[-\s]?)?(?:galleri(?:et|er|erna)?|gallery|galleries)|portfolio[nt]?|arbetsprover(?:na)?|referensbilder(?:na)?|lightbox`;
+
 /**
  * Placement words for a clicked function, wider than the detection vocabulary
- * (R1 on #2289): a click is already there, so a title can only choose its
- * place, never add it. The usual gallery headings («Galleri», «Galleriet»,
- * «Bildgalleriet», «Gallery», «Portfolio») are the pilot's double mount.
+ * (R1 on #2289): a click is already there, so a part's words can only choose
+ * its place, never add it. A heading may also say what the gallery shows
+ * («Tidigare arbeten», «Bilder», «Fotografier»: the omtag of pilot 2 left
+ * «Tidigare arbeten» empty beside a gallery of its own). A note is read only
+ * for the gallery's own words: a hero's note «länken Se tidigare arbeten» or
+ * «en stor bild» is no gallery. Narrow on purpose: a part of its own beats a
+ * wrong guess.
  */
-const PLACEMENT_PATTERNS: Readonly<Record<string, RegExp>> = {
-  "gallery-lightbox":
-    /(?<![\p{L}\p{N}_])(?:(?:bild|foto)[-\s]?)?(?:galleri(?:et|er|erna)?|gallery|galleries|portfolio[nt]?|lightbox)(?![\p{L}\p{N}_])/iu,
+const PLACEMENT_PATTERNS: Readonly<Record<string, { title: RegExp; note: RegExp }>> = {
+  "gallery-lightbox": {
+    title: uWordRegex(String.raw`${GALLERY_WORDS}|(?:tidigare|våra|mina|utvalda)\s+(?:arbeten|uppdrag|projekt)|bilder(?:na)?|foton(?:a)?|fotografier(?:na)?|bildvisning(?:en)?`),
+    note: uWordRegex(GALLERY_WORDS),
+  },
 };
 
 /**
- * A part's title names this capability: its placement words, else the
- * catalogue's own detection words (`CAPABILITY_VOCABULARY`, vetoes included).
+ * How well a part names this capability: 2 for its heading, 1 for its note
+ * alone, 0 for neither. The placement words come first, then the catalogue's
+ * own detection words on the heading (`CAPABILITY_VOCABULARY`, vetoes included).
  * Used only to place a function the customer already clicked; a part's words
  * never add a function.
  */
-function titleNamesCapability(title: string, capability: string): boolean {
-  if (PLACEMENT_PATTERNS[capability]?.test(title)) return true;
+function partNamesCapability(part: Pick<SketchPart, "title" | "note">, capability: string): 0 | 1 | 2 {
+  const own = PLACEMENT_PATTERNS[capability];
+  if (own?.title.test(part.title)) return 2;
   const entry = CAPABILITY_VOCABULARY.find((candidate) => candidate.capability === capability);
-  if (!entry || entry.requiresOrderEvidence) return false;
-  return entry.patterns.some((pattern) => pattern.test(title)) && !(entry.vetoes ?? []).some((veto) => veto.test(title));
+  if (entry && !entry.requiresOrderEvidence && entry.patterns.some((pattern) => pattern.test(part.title))
+    && !(entry.vetoes ?? []).some((veto) => veto.test(part.title))) return 2;
+  return own && part.note && own.note.test(part.note) ? 1 : 0;
 }
 
 /**
@@ -488,17 +501,21 @@ export function planSketchBuild(frozen: SketchPlanInput, deps: SketchPlanDeps): 
   // Only a block on the page has such a place (B1 on #2289), and never a part built from a
   // library item of its own (R3: the order would ask for both). The opening part of a page
   // (its first section, or the mail sketch's `start`) is taken last: a hero that carries
-  // «Fotogalleri» in the company name is not the gallery (R2).
+  // «Fotogalleri» in the company name is not the gallery (R2). A heading beats a note
+  // (omtag of pilot 2: «Tidigare arbeten» is the gallery's place).
   const opening = new Set(keptRoutes.flatMap(({ path }) => sectionsOn(sketch, path).slice(0, 1).map((part) => part.id)));
   const isOpening = (part: SketchPart) => opening.has(part.id) || part.slot === "start";
   const functionPartOf = new Map<string, SketchPart>();
   for (const dossier of unplaced) {
     if (!PAGE_BLOCK_DOSSIERS.has(dossier.id) || !dossier.capability) continue;
-    const matches = sketch.parts.filter((candidate) =>
-      (candidate.kind === "section" || candidate.kind === "component") && !deferred(candidate) && !candidate.source
-      && ![...functionPartOf.values()].includes(candidate)
-      && titleNamesCapability(candidate.title, dossier.capability!));
-    const part = matches.find((candidate) => !isOpening(candidate)) ?? matches[0];
+    const scored = sketch.parts.flatMap((candidate) => {
+      if ((candidate.kind !== "section" && candidate.kind !== "component") || deferred(candidate) || candidate.source
+        || [...functionPartOf.values()].includes(candidate)) return [];
+      const score = partNamesCapability(candidate, dossier.capability!);
+      return score ? [{ candidate, rank: (isOpening(candidate) ? 0 : 2) + score }] : [];
+    });
+    // Highest rank first, sketch order among equals: a later part by heading, by note, then an opening part.
+    const part = scored.reduce<(typeof scored)[number] | undefined>((best, next) => (!best || next.rank > best.rank ? next : best), undefined)?.candidate;
     if (part) functionPartOf.set(dossier.id, part);
   }
   // K1 on #2284: a block with no place in the sketch gets its own expected part on the
