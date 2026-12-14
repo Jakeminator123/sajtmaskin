@@ -89,6 +89,12 @@ export type BuildRequestAdmission = {
   /** The customer's order text, for «Försök igen» after a build that failed while nobody watched. */
   message?: string;
   newSite?: boolean;
+  /**
+   * L2 PR C: the confirmed build basis the order builds. Its `id` is what
+   * `claimPreparationStart` reads as `payload->'preparation'->>'id'`, so this
+   * receipt locks that confirmation against every other order key.
+   */
+  preparation?: { id: string; revision: number; digest: string };
 };
 
 function lockOf(value: unknown): BuildRequestLock | null {
@@ -277,9 +283,12 @@ export async function acceptBuildRequest(order: BuildRequest | null, chatId?: st
   const { db } = await import("@/lib/db/client");
   const userLock = lockField(admission.userLock);
   const chatLock = lockField(admission.chatLock);
+  const { preparation } = admission;
+  // The same payload is the first INSERT and the re-arm below, so a restarted receipt keeps its confirmation.
   const payload = { digest: order.digest, pending: true, ...(chatId && { chatId }),
     ...(order.key && { requestKey: order.key }), ...(userLock && { userLock }), ...(chatLock && { chatLock }),
-    ...(admission.newSite && { newSite: true }) };
+    ...(admission.newSite && { newSite: true }),
+    ...(preparation && { preparation: { id: preparation.id, revision: preparation.revision, digest: preparation.digest } }) };
   const inserted = await db.insert(promptHandoffs).values({ id: order.id, prompt: admission.message ?? "", source: SOURCE,
     user_id: order.userId, project_id: order.projectId, payload,
   }).onConflictDoNothing({ target: promptHandoffs.id }).returning({ id: promptHandoffs.id });

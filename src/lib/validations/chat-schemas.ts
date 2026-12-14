@@ -101,6 +101,12 @@ const promptMetaSchema = z
     complexityHint: z.enum(["simple", "medium", "complex"]).optional(),
     /** Alina's one-time start this turn carries: the build route admits one turn per start (`admitQuickStartTurn`). */
     quickStartId: z.string().regex(QUICK_START_ID_PATTERN).optional(),
+    /**
+     * L2 PR C: build the project's latest confirmed revision of the build
+     * basis. Only the revision comes from the request; the server builds the
+     * frozen basis (`claimPreparationStart`, `preparedCreateRequest`).
+     */
+    preparation: z.strictObject({ revision: z.number().int().min(1) }).optional(),
   })
   .partial()
   .passthrough()
