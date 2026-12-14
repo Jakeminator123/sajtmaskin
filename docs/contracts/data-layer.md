@@ -329,7 +329,8 @@ till requestens claim-nyckel.
 och kostat 0 enligt F07, för kontots tak på fem. `source =
 'f07-repeated-order'` är samma rad för ett slut som kunden själv kan upprepa,
 för taket på tio (`SM-214`), och `source = 'f07-unbilled-journal'` för ett
-slut efter vårt kastade fel, som bara journalförs och som inget tak läser.
+slut efter vårt kastade fel och för varje slut i en systemstartad autofix som
+servern verifierat, som bara journalförs och som inget tak läser.
 Raden kräver ingen migrering: `id` är `f07-unbilled:` plus sha256 av
 `[user_id, körningens claimKey]` för alla tre källorna, så primärnyckeln
 skriver en körning en gång och under en källa. `prompt` är tom, och `payload`
@@ -352,6 +353,18 @@ den publika handoff-API:n (`getPromptHandoffByIdForOwner`,
 kontosammanslagning (`kostnadsfri-account.ts`) flyttar raderna med kontot.
 Skrivningen är fail-open: ett fel loggas och strömmen slutar som förut, och
 taket missar då den ordern.
+
+`engine_version_error_logs` med `id = 'customer-files-edit:' || version_id`
+(`category = 'customer-edit:files'`, `SM-201`,
+[customer-files-edit.ts](../../src/lib/db/services/customer-files-edit.ts)) är
+serverns post om att kunden sparat en egen ändring av versionens kod genom
+`/files`. Den skrivs i sparningens transaktion efter versionsraden
+(`updateVersionFiles` med `customerEdit`), en gång per version (`ON CONFLICT
+(id) DO NOTHING`), och bara när sparningen ändrar en fils sökväg eller innehåll.
+Id:t avgör, aldrig kategorin: en diagnostik genom `/error-log` får ett nanoid
+utan `:`. Repair-passens städning undantar kategorin. En systemstartad autofix
+verifieras bara på en version utan posten, och för en gaffling bara när
+föräldern inte heller har den. Ingen migrering.
 
 ### Säkerhets-strikthet (constraints i DB:n)
 

@@ -128,10 +128,13 @@ const createCommitCreditsOnce = vi.hoisted(() => vi.fn(() => vi.fn(async () => u
 // recorder is proven in credits-handler.test.ts.
 const unbilledRecorder = vi.hoisted(() => vi.fn(async (_reason: string) => {}));
 const createUnbilledOrderRecorder = vi.hoisted(() =>
-  vi.fn((_creditCheck: unknown, input: { counts: boolean }) => (input.counts ? unbilledRecorder : undefined)));
+  vi.fn((_creditCheck: unknown, input: { counts: boolean; journalOnly?: boolean }) =>
+    (input.counts || input.journalOnly ? unbilledRecorder : undefined)));
 const getVersionsByChat = vi.hoisted(() =>
   vi.fn(async (): Promise<Array<{ id: string; edit_kind?: string | null }>> => []),
 );
+// SM-201: the server's record of the customer's own file save (`customer-files-edit.ts`).
+const hasCustomerFilesEdit = vi.hoisted(() => vi.fn(async (_versionIds: readonly string[]) => false));
 const updateChatScaffoldId = vi.hoisted(() => vi.fn());
 const readyF3GateResult = {
   ok: true,
@@ -529,6 +532,11 @@ vi.mock("@/lib/gen/stream/finalize-version", () => ({
 vi.mock("@/lib/api/engine/chats/credits-handler", () => ({
   createCommitCreditsOnce,
   createUnbilledOrderRecorder,
+}));
+
+vi.mock("@/lib/db/services/customer-files-edit", async (importOriginal) => ({
+  ...await importOriginal<typeof import("@/lib/db/services/customer-files-edit")>(),
+  hasCustomerFilesEdit,
 }));
 
 // Ägarbeslut 2026-12-12: the autofix's booking on a waived version. Every
@@ -2353,17 +2361,22 @@ describe("POST /api/engine/chats/[chatId]/stream own-engine follow-up route (mig
       getVersionsByChat.mockResolvedValue([]);
       getRepairChat.mockReset();
       bookWaivedVersionRepair.mockImplementation(async () => ({ kind: "none" }));
+      hasCustomerFilesEdit.mockImplementation(async () => false);
     });
 
     async function post({
       systemAutofix = true, openOrder = false, files = [page, brokenCss], baseVersionId = "v3",
-      latestRevision = revision, acceptPaidRepair = false, booking,
+      latestRevision = revision, acceptPaidRepair = false, booking, editKind = null, parentVersionId = null,
     }: {
       systemAutofix?: boolean; openOrder?: boolean; files?: typeof page[]; baseVersionId?: string;
       latestRevision?: string; acceptPaidRepair?: boolean; booking?: Record<string, unknown>;
+      editKind?: string | null; parentVersionId?: string | null;
     } = {}) {
       bookWaivedVersionRepair.mockImplementation(async () => booking ?? { kind: "none", openOrder });
-      const latest = { id: "v3", files_revision: latestRevision, edit_kind: null, message_id: "build-result" };
+      const latest = {
+        id: "v3", files_revision: latestRevision, edit_kind: editKind, parent_version_id: parentVersionId,
+        message_id: "build-result",
+      };
       getVersionsByChat.mockResolvedValue([latest]);
       resolveFollowUpPreviousBase.mockResolvedValue({
         versionId: baseVersionId, filesRevision: revision, selectedDossierEnvKeys: [], files,
@@ -2398,9 +2411,14 @@ describe("POST /api/engine/chats/[chatId]/stream own-engine follow-up route (mig
       expect(response.status).toBe(200);
       await readSseEvents(response);
       expect(exemptFromBlock()).toEqual({ qualityGateBuildBlock: false });
-      expect(recorderInput()).toMatchObject({ counts: false });
+      // The second correction round on #2244: no cap, but its ending without
+      // a version goes to the journal.
+      expect(recorderInput()).toMatchObject({ counts: false, journalOnly: true });
+      expect(hasCustomerFilesEdit).toHaveBeenCalledWith(["v3"]);
       const { prompt } = createGenerationPipeline.mock.calls[0][0];
-      expect(prompt).toContain("[css] app/globals.css:2:2 empty-value (--brand)");
+      expect(prompt).toContain("[css] app/globals.css:2:2 empty-value");
+      // Only what the server derives itself: never the files' text.
+      expect(prompt).not.toContain("empty-value (--brand)");
       expect(prompt).not.toContain(forged);
       expect(customInstructions()).toBeUndefined();
       expect(addMessage).toHaveBeenCalledWith(
@@ -2414,8 +2432,41 @@ describe("POST /api/engine/chats/[chatId]/stream own-engine follow-up route (mig
     it("counts a verified autofix of a closed order toward no cap, and still asks the block", async () => {
       await readSseEvents(await post());
       expect(exemptFromBlock()).toEqual({ qualityGateBuildBlock: true });
-      expect(recorderInput()).toMatchObject({ counts: false });
+      expect(recorderInput()).toMatchObject({ counts: false, journalOnly: true });
       expect(createGenerationPipeline.mock.calls[0][0].prompt).not.toContain(forged);
+    });
+
+    // The second correction round on #2244 (fynd, påverkan 3): the newest
+    // revision must come from our own generation or repair. A customer who
+    // made it herself (a quick edit, a save through /files) gets nothing run.
+    it.each([
+      ["a quick edit", { editKind: "quick_edit" }, false],
+      ["a restored version", { editKind: "restore" }, false],
+      ["the customer's own save through /files", {}, true],
+    ])("answers 409 without running when the newest revision is %s", async (_label, changes, customerEdited) => {
+      hasCustomerFilesEdit.mockImplementation(async () => customerEdited);
+      const response = await post({ openOrder: true, ...changes });
+      expect(response.status).toBe(409);
+      expect(await response.json()).toMatchObject({ reason: "system_autofix_unverified" });
+      expect(createGenerationPipeline).not.toHaveBeenCalled();
+      expect(prepareGenerationCredits).not.toHaveBeenCalled();
+      expect(addMessage).not.toHaveBeenCalled();
+    });
+
+    it("answers 409 without running when the forked-from version carries the customer's save", async () => {
+      hasCustomerFilesEdit.mockImplementation(async (ids) => ids.includes("v2"));
+      const response = await post({ openOrder: true, parentVersionId: "v2" });
+      expect(response.status).toBe(409);
+      expect(hasCustomerFilesEdit).toHaveBeenCalledWith(["v3", "v2"]);
+      expect(createGenerationPipeline).not.toHaveBeenCalled();
+    });
+
+    it("never verifies when the record of the customer's saves cannot be read: 409, nothing runs", async () => {
+      hasCustomerFilesEdit.mockRejectedValue(new Error("db blink"));
+      const response = await post({ openOrder: true });
+      expect(response.status).toBe(409);
+      expect(createGenerationPipeline).not.toHaveBeenCalled();
+      expect(addMessage).not.toHaveBeenCalled();
     });
 
     // SM-201: the forgery case. An own client labels its free text as an
@@ -2423,7 +2474,7 @@ describe("POST /api/engine/chats/[chatId]/stream own-engine follow-up route (mig
     it("treats an own client's autofix of an open order without the flag as the customer's build start", async () => {
       await readSseEvents(await post({ openOrder: true, systemAutofix: false }));
       expect(exemptFromBlock()).toEqual({ qualityGateBuildBlock: true });
-      expect(recorderInput()).toMatchObject({ counts: true });
+      expect(recorderInput()).toMatchObject({ counts: true, journalOnly: false });
       expect(createGenerationPipeline.mock.calls[0][0].prompt).toContain(forged);
       expect(customInstructions()).toBe(customSystem);
       expect(messages.flatMap((message) => message.ui_parts)).not.toContainEqual(receipt);
@@ -2461,7 +2512,7 @@ describe("POST /api/engine/chats/[chatId]/stream own-engine follow-up route (mig
 
     it("verifies one system autofix per version and revision; a replay runs nothing", async () => {
       await readSseEvents(await post({ openOrder: true }));
-      expect(recorderInput()).toMatchObject({ counts: false });
+      expect(recorderInput()).toMatchObject({ counts: false, journalOnly: true });
       resetChatGenerationLocksForTests();
       const replay = await post({ openOrder: true });
       expect(replay.status).toBe(409);
@@ -2483,13 +2534,14 @@ describe("POST /api/engine/chats/[chatId]/stream own-engine follow-up route (mig
       expect(response.status).toBe(200);
       await readSseEvents(response);
       expect(exemptFromBlock()).toEqual({ qualityGateBuildBlock: true });
-      expect(recorderInput()).toMatchObject({ counts: true });
+      expect(recorderInput()).toMatchObject({ counts: true, journalOnly: false });
       expect(createGenerationPipeline.mock.calls[0][0].prompt).toContain(forged);
       expect(messages.flatMap((message) => message.ui_parts)).not.toContainEqual(receipt);
     });
 
     // Fynd 4 on #2244: one of the two free repairs after our fault never
-    // counted toward a cap, with or without the system's flag.
+    // counted toward a cap, with or without the system's flag. With the flag
+    // verified, its ending without a version is still journaled.
     it.each([
       ["with the system's flag", true],
       ["without it", false],
@@ -2498,7 +2550,7 @@ describe("POST /api/engine/chats/[chatId]/stream own-engine follow-up route (mig
       expect(response.status).toBe(200);
       await readSseEvents(response);
       expect(exemptFromBlock()).toEqual({ qualityGateBuildBlock: false });
-      expect(recorderInput()).toMatchObject({ counts: false });
+      expect(recorderInput()).toMatchObject({ counts: false, journalOnly: systemAutofix });
     });
   });
 

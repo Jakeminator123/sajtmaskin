@@ -108,28 +108,32 @@ export type CommitCreditsOnceOptions = {
  * refuses (a new build start, or a paid repair the customer explicitly
  * accepted) and the customer started it, the same starts and exceptions as
  * the quality-gate block: never the plan dialog, a free repair, or a
- * post-build repair the server verified. Never a system autofix the server
- * verified (`system-autofix.ts`, `SM-215`): the customer did not start it, and
- * the server already bounds it to one per version and revision, so it writes
- * no row (the coordinator's decision 2026-12-14). A test account and a
- * campaign benefit cost 0 for their own reasons and are never blocked, so
- * they are not counted. Keyed on the run (the request's usage claim key), so
- * one run counts once. Never throws: a failed write is logged as an error and
- * the cap misses that order (fail-open).
+ * post-build repair the server verified. `journalOnly`: a system autofix the
+ * server verified (`system-autofix.ts`, `SM-215`). The customer did not start
+ * it, so it counts in no cap, but every ending without a version is written
+ * to the journal whatever the stream's kind, so the count can be read (the
+ * coordinator's decision 2026-12-14). A test account and a campaign benefit
+ * cost 0 for their own reasons and are never blocked, so they are not
+ * counted. Keyed on the run (the request's usage claim key), so one run
+ * counts once. Never throws: a failed write is logged as an error and the cap
+ * misses that order (fail-open).
  */
 export function createUnbilledOrderRecorder(
   creditCheck: Pick<CreditCheck, "user" | "isTest" | "campaignBenefit">,
   input: {
     counts: boolean;
+    journalOnly?: boolean;
     chatId: string;
     projectId: string | null;
     buildRequestId?: string | null;
   },
 ): ((reason: string, kind: UnbilledOrderKind) => Promise<void>) | undefined {
-  if (!input.counts || creditCheck.isTest || creditCheck.campaignBenefit) return undefined;
+  const journalOnly = input.journalOnly === true;
+  if ((!input.counts && !journalOnly) || creditCheck.isTest || creditCheck.campaignBenefit) return undefined;
   const userId = creditCheck.user.id;
   const fallbackRunKey = `run:${crypto.randomUUID()}`;
-  return async (reason: string, kind: UnbilledOrderKind) => {
+  return async (reason: string, streamKind: UnbilledOrderKind) => {
+    const kind: UnbilledOrderKind = journalOnly ? "journal" : streamKind;
     try {
       const { dbConfigured } = await import("@/lib/db/client");
       if (!dbConfigured) return;

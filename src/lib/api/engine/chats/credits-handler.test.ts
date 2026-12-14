@@ -630,13 +630,23 @@ describe("createUnbilledOrderRecorder", () => {
   });
 
   it.each([
-    ["a start the build block never refuses or the customer did not start (plan, free repair, a verified system autofix)",
-      check(), { ...order, counts: false }],
+    ["a start the build block never refuses (plan, free repair)", check(), { ...order, counts: false }],
     ["a test account", check({ isTest: true }), order],
     ["a campaign benefit", check({ campaignBenefit: { entitlementId: "e1", phase: "initial" } }), order],
+    ["a test account's verified system autofix", check({ isTest: true }), { ...order, counts: false, journalOnly: true }],
   ])("never counts %s", (_label, credit, input) => {
     expect(createUnbilledOrderRecorder(credit, input)).toBeUndefined();
   });
+
+  // The second correction round on #2244: a verified system autofix counts in
+  // no cap, but every ending without a version goes to the journal.
+  it.each(["counted", "repeated", "journal"] as const)(
+    "writes a verified system autofix's %s ending to the journal only",
+    async (streamKind) => {
+      await createUnbilledOrderRecorder(check(), { ...order, counts: false, journalOnly: true })!("x", streamKind);
+      expect(recordUnbilledOrder).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ reason: "x", kind: "journal" }));
+    },
+  );
 
   it("writes nothing without a database", async () => {
     dbState.configured = false;

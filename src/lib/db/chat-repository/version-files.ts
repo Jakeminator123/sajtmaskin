@@ -13,6 +13,7 @@ import {
 } from "./internal";
 import { leaseTableExists } from "./leases";
 import { markQualityGateOrderEdited } from "../services/quality-gate-order";
+import { recordCustomerFilesEdit } from "../services/customer-files-edit";
 import type { CodeFile } from "@/lib/gen/parser";
 import { parseStoredCodeFilesJson } from "@/lib/gen/stored-code-files";
 
@@ -117,7 +118,9 @@ export async function updateVersionFiles(
      * ({@link markQualityGateOrderEdited}). A row that had failed before the
      * save keeps its order open: that order failed before the change. So does
      * a save that changes no file's path or content (N3 on #2230). Not on the
-     * lock-timeout heal path.
+     * lock-timeout heal path. Every save that changes the code also leaves the
+     * server's record of the customer's edit in the same transaction, failed
+     * row or not (`SM-201`, {@link recordCustomerFilesEdit}).
      */
     customerEdit?: boolean;
   },
@@ -284,12 +287,14 @@ export async function updateVersionFiles(
       ));
       const written = await tx.update(engineVersions).set(setValues).where(where);
       // N3 on #2230: a save that changes no code leaves the order open.
-      if (
-        (written.rowCount ?? 0) > 0 &&
-        locked.verificationState !== "failed" &&
-        changesFileContents(locked.filesJson, filesJson)
-      ) {
-        await markQualityGateOrderEdited(tx, versionId, new Date());
+      if ((written.rowCount ?? 0) > 0 && changesFileContents(locked.filesJson, filesJson)) {
+        const editedAt = new Date();
+        // SM-201: the version is the customer's from now on, whatever its
+        // verdict; no system autofix is verified on it (`system-autofix.ts`).
+        await recordCustomerFilesEdit(tx, versionId, editedAt);
+        if (locked.verificationState !== "failed") {
+          await markQualityGateOrderEdited(tx, versionId, editedAt);
+        }
       }
       return written;
     });

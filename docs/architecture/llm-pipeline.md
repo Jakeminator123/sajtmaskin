@@ -508,7 +508,7 @@ samordnaren 2026-12-12. Det som stycket «Slutligt stoppad» kallar agentens val
 | Tredje underkännandet (`rejected`) för samma konto inom ett rullande dygn | Varje stoppad version kostar ändå 0; nya byggstarter nekas sedan med 403 `quality_gate_build_block` före modellanrop, tills fönstret glidit eller en admin öppnat | Som förut | Oförändrat | De två gratis reparationerna per version går som vanligt; en betald reparation är en ny beställning och nekas med samma 403 före modellanrop, på alla vägar (samordnarens tolkning av B och C, F07 steg 2) |
 | Femte slutliga ordern utan version till kostnad 0 (raden om order utan version ovan, där modellen svarade; aldrig efter ett kastat eller oklassat fel, en fråga som systemet ställt eller en systemstartad autofix, se «Tak för order utan version») för samma konto inom ett rullande dygn | Varje sådan order kostar ändå 0; nya byggstarter och uttryckligen betalda nya reparationer nekas sedan med 403 `unbilled_order_build_block` före modellanrop, tills fönstret glidit eller en admin öppnat (samordnarens gränsvärde, F07 steg 5) | Som förut | Oförändrat | Som spärren på tre underkända; de två taken summeras aldrig |
 | Tionde slutliga ordern utan version till kostnad 0 som kunden själv kan upprepa (`change_not_applied`, en begäran som leverantören nekar som för lång eller för stor) för samma konto inom ett rullande dygn | Varje sådan order kostar ändå 0; nya byggstarter och uttryckligen betalda nya reparationer nekas sedan med 403 `repeated_order_build_block` före modellanrop, tills fönstret glidit eller en admin öppnat (samordnarens beslut 2026-12-14, `SM-214`) | Som förut | Oförändrat | Som taket på fem; taket summeras aldrig med de fem, och håller båda svarar de fem |
-| Order utan version till kostnad 0 efter ett annat kastat fel eller ett pipelinefel som inte är modellens utfall | Inga; ordern skrivs i journalen (`f07-unbilled-journal`) men räknas i inget tak och spärrar aldrig kunden (samordnarens beslut 2026-12-14) | Ingen | Ja, som förut | Ingen version |
+| Order utan version till kostnad 0 efter ett annat kastat fel eller ett pipelinefel som inte är modellens utfall, och i en systemstartad autofix som servern verifierat även varje slut som annars räknas mot de fem eller tio | Inga; ordern skrivs i journalen (`f07-unbilled-journal`) men räknas i inget tak och spärrar aldrig kunden (samordnarens beslut 2026-12-14) | Ingen | Ja, som förut | Ingen version |
 | Autofix på plats som vårt fel bröt (leverantör, vår databas eller vårt nätverk) på en version som redan har en vanlig markör (`SM-180`) | Begärans egen usage 0: den stoppas som `our_fault` på sin nyckel; resten av versionen som förut | Som förut | Oförändrat | Versionens vanliga regel |
 | Samma delversion när kunden trycker Avbryt eller lämnar ett bygge som inte körs klart | Versionens usage som förut | Som en vanlig version | Ja, om inget fel från oss kom före avbrottet | Versionens vanliga regel |
 | Avklippt svar (längdtak, `output_truncated`) | Versionens usage utan det avklippta anropet, som förut; anropet är vår kostnad (`SM-170`); utan version inga (F07) | Som en vanlig version | Ja | Versionens vanliga regel |
@@ -931,31 +931,43 @@ och summeras aldrig; håller båda svarar de fem. Samma adminöppning lyfter bå
 inte är modellens utfall spärrar aldrig kunden, eftersom felet oftare är vårt
 och kan bestå tills vi rättat det. Raden skrivs ändå, med källan
 `f07-unbilled-journal` och samma id per körning, så att antalet går att läsa
-och larma på; inget tak läser den och adminöppningen rör den inte.
-Leverantörsfel, vårt infrastrukturfel, kundens stopp och en fråga till kunden
-skriver ingen rad alls (samordnarens beslut 2026-12-14).
+och larma på; inget tak läser den och adminöppningen rör den inte. En
+systemstartad autofix som servern verifierat skriver här även de slut som
+annars räknas mot de fem eller tio (stycket nedan). Leverantörsfel, vårt infrastrukturfel, kundens stopp och en
+fråga till kunden skriver ingen rad alls (samordnarens beslut 2026-12-14).
 
 **Systemstartad autofix (`SM-201`, `SM-215`).** Byggarens automatiska
 CSS-autofix efter ett färdigt bygge ber om ett kvitto med `meta.systemAutofix`;
 märket ger ingenting i sig. Servern verifierar själv under chattens lås
 ([system-autofix.ts](../../src/lib/api/engine/chats/system-autofix.ts)):
-basen är chattens nyaste version vid den revision servern läste, serverns egen
-CSS-kontroll (`validateFiles`) hittar fel, och ingen tidigare tur bär ett
-kvitto för samma version och revision. Då skriver servern reparationsprompten
-ur sina egna fynd (`buildAutoFixPrompt`), släpper klientens text och
-systemprompt, och skriver kvittot (`sajtmaskin-system-autofix`) på kundturen.
-En tur formad som den automatiska autofixen som servern inte kan verifiera (en
-historik som inte kan läsas, en nyare version eller revision, ett andra
-försök, inget CSS-fel) körs inte: servern svarar 409
+basen är chattens nyaste version vid den revision servern läste; revisionen kom
+från vår egen generering eller reparation (versionens `edit_kind` är tom, alltså
+ingen snabbändring `quick_edit`, återställning, import eller kampanjutkast, och
+kunden har inte sparat egna ändringar genom `/files` i versionen eller i den
+version den gafflades från); serverns egen CSS-kontroll (`validateFiles`)
+hittar fel; och ingen tidigare tur bär ett kvitto för samma version och
+revision. Kundens sparning genom `/files` lämnar en serverägd rad med id
+`customer-files-edit:<version>` i `engine_version_error_logs`, i sparningens
+transaktion och bara när koden ändras
+([customer-files-edit.ts](../../src/lib/db/services/customer-files-edit.ts));
+repair-passens städning rör den inte. Då skriver servern reparationsprompten
+ur sina egna fynd (`buildAutoFixPrompt`), med bara regel, fil och rad, aldrig
+text ur filerna, släpper klientens text och systemprompt, och skriver kvittot
+(`sajtmaskin-system-autofix`) på kundturen. En tur formad som den automatiska
+autofixen som servern inte kan verifiera (en historik eller en rad om kundens
+sparning som inte kan läsas, en nyare version eller revision, en revision som
+inte är vår, ett andra försök, inget CSS-fel) körs inte: servern svarar 409
 `system_autofix_unverified` före allt arbete och debiterar inget, och byggaren
 avslutar turen tyst. En tur som inte är formad som den automatiska autofixen
 (en annan källa, planläge, projektbyte, `buildOrder`, `promptSource`, fält för
 efterbyggesreparation eller hero, bilagor, eller en betald reparation som
 kunden godkänt) är kundens och märket ignoreras. En verifierad autofix av en
 öppen order är undantagen från spärren; en av en stängd order nekas av spärren
-som förut. Ingen av dem räknas i något tak (samordnarens beslut 2026-12-14):
-servern begränsar dem redan till en per version och revision, och versionens
-tak gäller. Varje annan autofix (Fixa-knappen, Alinas `request_repair`, ett
+som förut. Ingen av dem räknas i något tak (samordnarens beslut 2026-12-14,
+skärpt i andra rättningsrundan på #2244): servern kör dem bara på sin egen
+revision, en gång per version och revision. Ett slut utan version skrivs i
+journalen (`journalOnly` till `createUnbilledOrderRecorder`, vilken sort
+strömmen än anger), så att antalet går att läsa. Varje annan autofix (Fixa-knappen, Alinas `request_repair`, ett
 eget klientprogram som sätter `promptSourceKind: "autofix"`) är kundens start
 och följer reglerna ovan: en av de två gratis reparationerna är fortfarande
 undantagen och räknas aldrig, men en öppen order ger inget undantag, och
@@ -974,9 +986,9 @@ och ge en andra rad; varje rad är ett riktigt modellanrop till kostnad 0
 (fynd 6 i #2237). Upprepad modellkostnad efter vårt eget kastade fel har inget
 tak; skyddet är journalraden och anropsgränserna, och det godtas för piloten på
 preview (samordnarens beslut 2026-12-14). Kvittot för en systemstartad autofix
-bygger bara på CSS-fel, den enda automatiska autofix klienten startar; en kund
-som själv ändrar filerna får en ny revision och därmed en ny verifierad
-autofix, som inte räknas i något tak.
+bygger bara på CSS-fel, den enda automatiska autofix klienten startar. En kund
+som själv ändrar filerna får ingen verifierad autofix på den versionen; en ny
+betald generering ger en ny version, och den får en.
 
 **Utanför stoppet.** Bara ett vanligt kontos markör med en öppen beställning
 får ett utslag. Kampanjens markörer (snabbstarten och den klassiska

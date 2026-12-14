@@ -95,10 +95,12 @@ import { sendMessageSchema } from "@/lib/validations/chat-schemas";
 import { createCommitCreditsOnce, createUnbilledOrderRecorder } from "../credits-handler";
 import {
   SYSTEM_AUTOFIX_UNVERIFIED,
+  systemAutofixEditCheckVersionIds,
   systemAutofixPart,
   verifySystemAutofix,
   type VerifiedSystemAutofix,
 } from "../system-autofix";
+import { hasCustomerFilesEdit } from "@/lib/db/services/customer-files-edit";
 import {
   bookWaivedVersionRepair,
   withStreamInterruptionRepairCapNotice,
@@ -561,23 +563,29 @@ export async function handleMessageStreamRequest(
         // the customer's: the label is ignored, and the turn is counted and
         // refused by the account's block like any build start. A turn shaped
         // as the automatic fix that the server cannot verify (an unreadable
-        // history, a newer version or revision, a second attempt, no CSS
-        // error) runs nothing: 409, so it never becomes the customer's turn
-        // with the client's text.
+        // history, a newer version or revision, a revision that is not from our
+        // own generation or repair, a second attempt, no CSS error) runs
+        // nothing: 409, so it never becomes the customer's turn with the
+        // client's text.
         let systemAutofix: VerifiedSystemAutofix | null = null;
         if (meta?.systemAutofix === true && metaPromptSourceKind === "autofix" && !metaPlanMode &&
             !requestedProjectChange && !meta?.buildOrder && !promptSource && meta?.acceptPaidRepair !== true &&
             !postBuildRepairRevision && !repairExecution && !heroCorrectionRevision && !meta?.heroCorrectionSource &&
             requestAttachments.length === 0) {
-          const systemChat = versionsQuerySucceeded
-            ? await chatRepo.getChat(engineChat.id).catch(() => null)
-            : null;
+          const latestVersion = versionsQuerySucceeded ? existingVersionsForChat[0] : undefined;
+          const [systemChat, customerEdited] = latestVersion
+            ? await Promise.all([
+                chatRepo.getChat(engineChat.id).catch(() => null),
+                hasCustomerFilesEdit(systemAutofixEditCheckVersionIds(latestVersion)).catch(() => null),
+              ])
+            : [null, null];
           systemAutofix = verifySystemAutofix({
             chatId,
             baseVersionId: metaEngineBaseVersionId,
-            latest: versionsQuerySucceeded ? existingVersionsForChat[0] : undefined,
+            latest: latestVersion,
             base: previousBase,
             messages: systemChat?.messages ?? null,
+            customerEdited,
           });
           if (!systemAutofix) {
             return attachSessionCookie(NextResponse.json(SYSTEM_AUTOFIX_UNVERIFIED, { status: 409 }));
@@ -1333,10 +1341,12 @@ export async function handleMessageStreamRequest(
           onGenerationStarted: () => { generationStarted = true; },
           ...(waivedRepair && { onOurFault: waivedRepair.noteOurFault }),
           // F07 step 5: only an order the build block would refuse counts toward its cap.
-          // A verified system autofix counts toward no cap and writes no row (SM-215,
-          // the coordinator's decision 2026-12-14); a free repair never did.
+          // A verified system autofix counts toward no cap; its ending without a version
+          // goes to the journal (SM-201, SM-215, the coordinator's decision 2026-12-14).
+          // A free repair writes no row.
           onUnbilledWithoutVersion: createUnbilledOrderRecorder(creditCheck, {
             counts: !buildBlockExempt && systemAutofix === null,
+            journalOnly: systemAutofix !== null,
             chatId,
             projectId: engineChat.project_id ?? null,
             buildRequestId: acceptedBuildRequest?.id,
