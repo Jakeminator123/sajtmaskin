@@ -7,7 +7,8 @@ import { F3_CONTINUATION_DESIGN_ROUND_NOTICE } from "@/lib/gen/stream/f3-continu
 
 /** Private durable orders share the existing handoff store, never its public consume API. */
 export const BUILD_REQUEST_PREFIX = "build_request:";
-const SOURCE = "engine-build-request";
+export const BUILD_REQUEST_SOURCE = "engine-build-request";
+const SOURCE = BUILD_REQUEST_SOURCE;
 
 /**
  * A receipt is written inside the create/follow-up request, and nothing in
