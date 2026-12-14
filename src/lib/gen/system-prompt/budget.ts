@@ -83,6 +83,10 @@ const CONTEXT_BLOCK_PRIORITY_RULES: Array<{
   { match: /^app router module contract$/i, priority: 84, required: true },
   { match: /^your toolkit$/i, priority: 85, required: true },
   { match: /^available dossiers$/i, priority: 87 },
+  // Leverans 4: where each function the customer chose is rendered. Explicit
+  // customer intent like Must Have; at the default (60, prunable) a tight
+  // budget would drop it first and the clicked function stays an unused file.
+  { match: /^confirmed functions to mount$/i, priority: 88, required: true },
   { match: /^selected dossier instructions$/i, priority: 84 },
   // AI-SDK v4-drift guardrail (Task 5a): only rendered when an AI dossier
   // (`ai-chat` / openai-chat) is selected, and then it MUST survive budget

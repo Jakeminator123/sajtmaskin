@@ -904,3 +904,55 @@ describe("renderDossierBlocks — H13 installed server/shared files", () => {
     expect(block).toMatchObject({ required: true, priority: 92 });
   });
 });
+
+/**
+ * Leverans 4: a function the customer chose is delivered only when a page
+ * renders it. Only the customer's own choices get the mount line.
+ */
+describe("renderDossierBlocks — confirmed functions to mount", () => {
+  const entry = (id: string) => getAllDossiers().find((candidate) => candidate.id === id)!;
+  const selection = (...ids: string[]): DossierSelectionResult => ({
+    poolSize: ids.length,
+    byCapability: {},
+    selected: ids.map((id) => ({ entry: entry(id), reason: "capability-match", configured: false })),
+  });
+  const HEADING = "## Confirmed Functions To Mount";
+
+  it("tells the model to render a clicked function's own component, on the start page when the order names no place", () => {
+    const text = renderDossierBlocks(selection("gallery-lightbox"), {
+      generationMode: "init", confirmedDossierIds: ["gallery-lightbox"],
+    }).join("\n");
+    expect(text).toContain(HEADING);
+    expect(text).toContain("- **Bildgalleri med lightbox** (`gallery-lightbox`): import and render `GalleryLightbox` from `@/components/gallery-lightbox`.");
+    expect(text).toContain("When the order names no place for it, render it on the start page (`app/page.tsx`)");
+    expect(text).toContain("Do not write your own version of the function instead");
+  });
+
+  it("gives a brief or model pick no line, only the customer's own choice", () => {
+    const text = renderDossierBlocks(selection("gallery-lightbox", "motion-reveal"), {
+      generationMode: "init", confirmedDossierIds: ["gallery-lightbox"],
+    }).join("\n");
+    expect(text).toContain("(`gallery-lightbox`): import and render");
+    expect(text).not.toContain("(`motion-reveal`): import and render");
+    // Without confirmed choices (a follow-up, an import, a brief-only build) there is no block at all.
+    for (const confirmedDossierIds of [undefined, null, []]) {
+      expect(renderDossierBlocks(selection("gallery-lightbox"), { confirmedDossierIds }).join("\n")).not.toContain(HEADING);
+    }
+  });
+
+  it("leaves a hard function and one without a component to their own rules", () => {
+    const text = renderDossierBlocks(selection("calcom-booking", "native-video-embed"), {
+      generationMode: "init", confirmedDossierIds: ["calcom-booking", "native-video-embed"],
+    }).join("\n");
+    expect(text).not.toContain(HEADING);
+  });
+
+  it("names every component of a function with several, and keeps the block through a tight budget", () => {
+    const text = renderDossierBlocks(selection("motion-reveal"), {
+      generationMode: "init", confirmedDossierIds: ["motion-reveal"],
+    }).join("\n");
+    expect(text).toContain("import and render at least one of `Reveal`, `Stagger`, `StaggerItem`, `HoverLift` from `@/components/motion-primitives`.");
+    const block = splitContextIntoBudgetBlocks(text).find((candidate) => candidate.title === "Confirmed Functions To Mount");
+    expect(block).toMatchObject({ required: true, priority: 88 });
+  });
+});
