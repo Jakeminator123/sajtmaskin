@@ -77,15 +77,17 @@ Aktuella checklistor per lane ägs av
    (`src/lib/gen/verify/tier3-readiness.ts` — saknad env → 412
    `tier3_env_not_ready`; saknad F2-parent / L2-dom
    `blocked`/`pending`/`indeterminate`/`superseded` → 409; L6 `running`-claim
-   är `pending`) innan VM-ReleaseGate. En version i `repair_available` (en
-   sparad reparation väntar på att accepteras) svarar 409
-   `repair_awaiting_acceptance` före leasen, utan utslag (ägarbeslut
-   2026-12-14, `SM-195`).
+   är `pending`) innan VM-ReleaseGate.
    Samma funktion körs i `triggerServerVerification` och
    `triggerBuildErrorRepair` under lease mot exakt `filesRevision`:
    före första F3-gaten, efter varje reparation och omedelbart före
    varje F3-promotion. Klientens skip av `/quality-gate` för
    integrationsversioner hoppar inte över grinden.
+   Bara HTTP-rutten `/quality-gate` (inte kedjan, som anropar
+   grindfunktionen direkt) nekar en version i `repair_available`, där en
+   sparad reparation väntar på att accepteras: 409
+   `repair_awaiting_acceptance` före leasen och igen under leasen, utan utslag (ägarbeslut
+   2026-12-14, `SM-195`).
 3. **Efter repair** — både `server-verify` och `/repair` re-kör samma gate.
 4. **Server-resume** använder samma core för berättigade F2-drafts och
    **importerade basversioner** (template/ZIP/GitHub). Kandidaturvalet ägs av
