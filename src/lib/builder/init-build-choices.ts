@@ -104,7 +104,9 @@ export type HeroVersionRef = { versionId: string; filesRevision: string };
 export type ConfirmedHeroOrder = { source: HeroVersionRef; base: HeroVersionRef; choice: InitHeroChoice };
 
 export const initRegistryIdSchema = z.string().max(100).regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/);
-export const initDossierIdsSchema = z.array(initRegistryIdSchema).max(64);
+/** Most dossier ids one set of build choices carries (the init start's function limit). */
+export const MAX_INIT_DOSSIER_IDS = 64;
+export const initDossierIdsSchema = z.array(initRegistryIdSchema).max(MAX_INIT_DOSSIER_IDS);
 
 /** Exact current selections take precedence when a stale order also excludes one. */
 export function normalizeInitDossierExclusions<T extends { dossierIds?: string[]; excludedDossierIds?: string[] }>(

@@ -565,7 +565,7 @@ function parseOpenClawSearchCodeAction(value: unknown): OpenClawSearchCodeAction
   };
 }
 
-const START_BUILD_PROMPT_MAX_CHARS = 6_000;
+export const START_BUILD_PROMPT_MAX_CHARS = 6_000;
 
 function parseOpenClawStartBuildAction(value: unknown): OpenClawStartBuildAction | null {
   if (!value || typeof value !== "object") return null;

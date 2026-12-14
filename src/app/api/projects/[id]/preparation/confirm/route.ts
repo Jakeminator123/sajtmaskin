@@ -1,0 +1,47 @@
+/**
+ * Confirms the build basis draft's current revision (byggunderlag, L2 PR A):
+ * freezes it with the project's facts and the capacity report as an
+ * immutable row. Creates no chat, message or build.
+ */
+import { NextRequest, NextResponse } from "next/server";
+import { withRateLimit } from "@/lib/rate-limit";
+import { preparationConfirmBodySchema } from "@/lib/builder/preparation/schema";
+import { confirmPreparation } from "@/lib/db/services/build-preparation";
+import { preparationError, readStrictBody, resolvePreparationOwner } from "../_route/owner";
+
+interface RouteParams {
+  params: Promise<{ id: string }>;
+}
+
+export async function POST(request: NextRequest, { params }: RouteParams) {
+  return withRateLimit(request, "build-preparation:confirm", async () => {
+    try {
+      const resolved = await resolvePreparationOwner(request, (await params).id);
+      if ("response" in resolved) return resolved.response;
+      const read = await readStrictBody(request, preparationConfirmBodySchema);
+      if ("response" in read) return read.response;
+      const result = await confirmPreparation(resolved.owner, read.body);
+      if (result.ok) {
+        return NextResponse.json({
+          confirmed: { revision: result.revision, digest: result.digest, id: result.id },
+          capacity: result.capacity,
+        });
+      }
+      switch (result.reason) {
+        case "stale":
+          return preparationError(409, "preparation_stale", "Underlaget har ändrats sedan det lästes. Läs in det igen och bekräfta.", {
+            current: result.current && { revision: result.current.revision, digest: result.current.digest },
+          });
+        case "capacity":
+          return preparationError(422, "preparation_capacity", "Allt ryms inte i ett bygge. Se beskedet innan ni bekräftar.", {
+            capacity: result.capacity,
+          });
+        case "facts_unreadable":
+          return preparationError(503, "facts_unreadable", "Företagsuppgifterna kunde inte läsas just nu. Försök igen om en stund.");
+      }
+    } catch (error) {
+      console.error("[API/preparation] confirm failed:", error);
+      return preparationError(500, "preparation_failed", "Byggunderlaget kunde inte bekräftas.");
+    }
+  });
+}
