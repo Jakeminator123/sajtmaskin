@@ -366,6 +366,32 @@ describe("atomic trusted new finalize bootstrap", () => {
       buildVersionOrderOriginPart(version.id, { versionId: version.id, messageId: version.message_id! }),
     ]);
   });
+  // F5 on #2263: the autofix repair has no sketch input; the writer checks the
+  // replaced message's sketch receipt again against the repaired files.
+  it("gives the repaired version a fresh sketch receipt from the replaced message", async () => {
+    const { readSketchBuildReceipt, sketchReceiptPart } = await import("@/lib/gen/verify/sketch-receipt");
+    const receipt = {
+      v: 1 as const, preparation: { id: "prep_1", revision: 2, digest: "d1" }, checked: true,
+      parts: [{ id: "p14", kind: "section", title: "Galleri", route: "/", item: null, static: "marked" as const, use: "file_only" as const, deferredBecause: null }],
+      effects: [],
+      functions: [{ id: "gallery-lightbox", label: "Bildgalleri", use: "file_only" as const, paths: ["components/gallery-lightbox.tsx"] }],
+      pinned: [], sourcesDigest: null,
+    };
+    const { version } = await addAssistantMessageAndCreateDraftVersion("chat", "built", "[]", { uiParts: [sketchReceiptPart(receipt)] });
+    const repairedFiles = JSON.stringify([
+      { path: "app/page.tsx", content: 'import { GalleryLightbox } from "@/components/gallery-lightbox";\nexport default function Page(){return <GalleryLightbox />}' },
+      { path: "components/gallery-lightbox.tsx", content: 'export function GalleryLightbox(){return <div data-sajtmaskin-part="p14" />}' },
+    ]);
+    const repaired = await addAssistantMessageAndUpdateExistingVersion("chat", version.id, "repair", repairedFiles);
+    expect(readSketchBuildReceipt(repaired.message.ui_parts)).toMatchObject({
+      preparation: receipt.preparation, checked: true,
+      parts: [expect.objectContaining({ id: "p14", use: "on_page" })],
+      functions: [expect.objectContaining({ id: "gallery-lightbox", use: "used" })],
+    });
+    const plain = await addAssistantMessageAndCreateDraftVersion("chat", "no sketch", "[]");
+    const plainRepair = await addAssistantMessageAndUpdateExistingVersion("chat", plain.version.id, "repair", repairedFiles);
+    expect(readSketchBuildReceipt(plainRepair.message.ui_parts)).toBeNull();
+  });
   it("keeps the original customer order through repeated repairs of a design with no parent", async () => {
     const design = await addAssistantMessageAndCreateDraftVersion("chat", "initial design", "[]");
     const first = await addAssistantMessageAndUpdateExistingVersion("chat", design.version.id, "repair", "[]");

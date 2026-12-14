@@ -124,7 +124,17 @@ export type TurnSummaryInput = {
    * (`buildVerifierSystemPrompt`).
    */
   unresolvedFindings?: ReadonlyArray<{ id: string; detail: string }> | null;
+  /**
+   * L4 PR G: a follow-up rewrote the site's effect list (`lib/site-effects.ts`)
+   * and finalize put the base's back (`resolvePinnedFiles`). Without this the
+   * customer who asked for a new or changed effect was told nothing.
+   */
+  siteEffectsKept?: boolean;
 };
+
+/** L4 PR G: what a follow-up says when its change to the effect list was put back. */
+export const SITE_EFFECTS_KEPT_NOTE =
+  "Effektlistan ändrades inte. Den följer den bekräftade skissen och ändras inte i en vanlig ändring.";
 
 /** Lenient `files_json` reader: bad JSON or a non-array yields no files (→ no summary). */
 export function parseTurnSummaryFiles(filesJson: string): TurnSummaryFile[] {
@@ -453,6 +463,7 @@ export function buildTurnSummaryReceipt(input: TurnSummaryInput): {
     capabilitiesNotAdded = false,
     previewBlocked = false,
     unresolvedFindings,
+    siteEffectsKept = false,
   } = input;
 
   if (!files || files.length === 0) return { fallbackSummary: null, outcomeSummary: null };
@@ -566,6 +577,7 @@ export function buildTurnSummaryReceipt(input: TurnSummaryInput): {
       ? "En beställd borttagning, ersättning eller flytt återstår att rätta."
       : `${unfulfilledStructuralEdits} beställda borttagningar, ersättningar eller flyttar återstår att rätta.`);
   }
+  if (siteEffectsKept && !isRepair && !isInit) addOutcome(SITE_EFFECTS_KEPT_NOTE);
   if (focusedIllustration === "unchanged") {
     addOutcome("Den markerade illustrationen är kvar som den var.");
   } else if (focusedIllustration === "unverified") {

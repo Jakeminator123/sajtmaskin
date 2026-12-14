@@ -41,6 +41,8 @@ import { VersionFeedback } from "@/components/builder/chat/VersionFeedback";
 import { Streamdown } from "streamdown";
 import { STREAMDOWN_PLAIN_COMPONENTS } from "./message-markdown";
 import { GenerationSurface } from "./GenerationSurface";
+import { SketchReceiptCard } from "./SketchReceiptCard";
+import { readSketchBuildReceipt } from "@/lib/gen/verify/sketch-receipt";
 import { useFullBuildLog, useFullBuildLogGesture } from "@/lib/builder/full-build-log";
 import { isGenerationReviewPart, reconcileCanonicalPreviewParts, type CanonicalGenerationStatus, type GenerationTurnKind } from "./generation-surface-state";
 import { code as streamdownCode } from "@streamdown/code";
@@ -650,6 +652,27 @@ const MessageListComponent = ({
           const isSyntheticSystemPrompt =
             isAutoRepairPrompt || isF3KickPrompt || isAuditPrompt || isKostnadsfriPrompt || isAgentBuildOrder;
           const isRepairInProgress = Boolean(messages[messageIndex + 1]?.isStreaming);
+          // L4 PR G: only a version built from a confirmed sketch carries a receipt.
+          const sketchReceipt = message.role === "assistant" && !message.isStreaming
+            ? readSketchBuildReceipt(rawMessage?.uiParts)
+            : null;
+          // An automatic repair checks the same build again on its own message, before the customer's
+          // next turn (its own prompt row is an auto-repair row): this one is then the older files'.
+          // A new build after the customer's next turn is not a repair.
+          // Searched only for a message with a receipt (N8 on #2263).
+          let sketchReceiptSuperseded = false;
+          if (sketchReceipt) {
+            for (let laterIndex = messageIndex + 1; laterIndex < externalMessages.length; laterIndex++) {
+              const later = externalMessages[laterIndex];
+              if (later.role === "user" && !isAutoRepairPromptMessage(later)) break;
+              if (later.role !== "assistant") continue;
+              const next = readSketchBuildReceipt(later.uiParts);
+              if (next?.preparation.id === sketchReceipt.preparation.id && next.preparation.revision === sketchReceipt.preparation.revision) {
+                sketchReceiptSuperseded = true;
+                break;
+              }
+            }
+          }
 
           return (
             <ConversationItem
@@ -834,6 +857,8 @@ const MessageListComponent = ({
                 ) : (
                   <UserMessage content={textContent} showInternalDetails={showInternalDetails} />
                 )}
+
+                {sketchReceipt ? <SketchReceiptCard receipt={sketchReceipt} superseded={sketchReceiptSuperseded} /> : null}
 
                 {showStructuredParts && message.role === "assistant" && sources.length > 0 && (
                   <Sources>
