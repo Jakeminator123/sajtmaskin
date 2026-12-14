@@ -124,6 +124,15 @@ export interface ParsedChatRequestMeta {
   parentVersionId: string | null;
   /** Server-owned audit handoff; payload is never sent in the chat body. */
   promptHandoffId: string | null;
+  /** L2 PR C: a start from this confirmed revision of the project's build basis. */
+  preparation?: { revision: number };
+}
+
+function readPreparationRequest(meta: unknown): { revision: number } | undefined {
+  const value = (meta as { preparation?: unknown } | null | undefined)?.preparation;
+  if (!value || typeof value !== "object") return undefined;
+  const { revision } = value as { revision?: unknown };
+  return typeof revision === "number" && Number.isInteger(revision) && revision >= 1 ? { revision } : undefined;
 }
 
 /**
@@ -144,9 +153,11 @@ export function parseChatRequestMeta(meta: unknown): ParsedChatRequestMeta {
   const planMode = metaBool(meta, "planMode");
   // An older Sajtagent client identifies a submitted build with its order.
   const isBuild = !planMode && (metaString(meta, "engineOperation") === "build" || Boolean(buildOrder));
+  const preparation = readPreparationRequest(meta);
 
   const parsed: ParsedChatRequestMeta = {
     ...(isBuild && { engineOperation: "build" }),
+    ...(preparation && { preparation }),
     ...(buildOrder && { buildOrder, originalCustomerPrompt: buildOrder.originalCustomerPrompt }),
     modelTier: metaString(meta, "modelTier"),
     buildMethod,

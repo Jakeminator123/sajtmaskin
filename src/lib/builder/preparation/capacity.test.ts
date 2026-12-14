@@ -17,6 +17,7 @@ import { MAX_CHAT_MESSAGE_CHARS } from "@/lib/builder/prompt-limits";
 import { MAX_AGENT_CAPABILITIES, MAX_AGENT_COMPONENTS } from "@/lib/openclaw/agent-build-order";
 import { START_BUILD_PROMPT_MAX_CHARS } from "@/lib/openclaw/text-field-actions";
 import { capacityNeedsAcknowledgement, capacityRejects, evaluatePreparationCapacity } from "./capacity";
+import { preparedOrderText } from "./order-text";
 import type { CapacityItemKey, CapacityReport, PreparationBasisV1 } from "./types";
 
 function basis(overrides: Partial<PreparationBasisV1> = {}): PreparationBasisV1 {
@@ -116,6 +117,28 @@ describe("the capacity policy", () => {
     expect(item(report, "orderText")).toMatchObject({ outcome: "rejected", requested: START_BUILD_PROMPT_MAX_CHARS + 1 });
     expect(item(evaluatePreparationCapacity(basis({ prompt: "x".repeat(START_BUILD_PROMPT_MAX_CHARS + 1) }), "init-choices"), "orderText"))
       .toMatchObject({ outcome: "fits" });
+  });
+
+  // Review of #2251, F1: the start sends the requirements in its order text, so they count at confirmation.
+  it("counts the customer's requirements in the start's order text, and only for that transport", () => {
+    const requirements = { goals: ["Fler bokningar"], tone: "Varm", include: ["Prislista"], exclude: ["Blogg"] };
+    const prompt = "x".repeat(MAX_CHAT_MESSAGE_CHARS - 20);
+    const withRequirements = basis({ prompt, requirements });
+    const init = item(evaluatePreparationCapacity(withRequirements, "init-choices"), "orderText");
+    expect(init).toMatchObject({ outcome: "rejected", requested: preparedOrderText(withRequirements).length });
+    expect(init.customerText).toContain("med era krav");
+    expect(capacityRejects(evaluatePreparationCapacity(withRequirements, "init-choices"))).toBe(true);
+    expect(item(evaluatePreparationCapacity(basis({ prompt }), "init-choices"), "orderText"))
+      .toMatchObject({ outcome: "fits", requested: prompt.length });
+    expect(item(evaluatePreparationCapacity(basis({ prompt: "Kort", requirements }), "agent-order"), "orderText"))
+      .toMatchObject({ outcome: "fits", requested: 4 });
+  });
+
+  it("keeps the order text item, and so the digest, of a basis without requirements", () => {
+    expect(item(evaluatePreparationCapacity(basis(), "init-choices"), "orderText")).toEqual({
+      key: "orderText", limit: MAX_CHAT_MESSAGE_CHARS, requested: basis().prompt.length, outcome: "fits", ids: [],
+      customerText: "Beställningstexten ryms.",
+    });
   });
 
   it("gives the same digest for the same report and another for a changed one", () => {
