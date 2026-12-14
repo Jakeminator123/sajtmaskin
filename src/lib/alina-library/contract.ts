@@ -173,7 +173,12 @@ export type LibraryChatEvent =
   | { type: "session"; session: string | null }
   | { type: "round"; round: number }
   | { type: "trace"; event: LibraryTraceEvent }
-  | { type: "proposals"; proposals: LibraryProposal[] }
+  | {
+      type: "proposals";
+      proposals: LibraryProposal[];
+      /** The customer's preparation (L5c PR N): the draft revision the question was asked from. Absent in the lab. */
+      baseRevision?: number | null;
+    }
   | { type: "directive"; directive: LibraryBuildDirective }
   | (LibrarySketchChange & { baseRevision: number | null })
   | { type: "answer"; text: string }

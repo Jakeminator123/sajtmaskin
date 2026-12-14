@@ -127,7 +127,7 @@ import {
 import { resetInitBuildChoices, restoreSubmittedInitBuildChoices } from "@/lib/builder/init-build-choices";
 import { INIT_BRIEF_STATUS_EVENT, type InitBriefStatusDetail } from "@/lib/hooks/useInitBrief";
 import { publishWelcomeComposer, type WelcomeStartOptions } from "@/lib/builder/welcome-composer-bridge";
-import { resumePreparationSession } from "@/lib/builder/preparation/preparation-session";
+import { resumePreparationSession, usePreparationAlinaShown } from "@/lib/builder/preparation/preparation-session";
 import { filterBuildOrderSourceImages } from "@/lib/openclaw/agent-build-order";
 import {
   FILL_CHAT_INPUT_EVENT,
@@ -1630,10 +1630,17 @@ export function ChatInterface({
     });
   }, [chatId, input, welcomeCanStart, welcomeCanStartPrepared, startFromWelcome]);
   useEffect(() => () => publishWelcomeComposer(null), []);
+  // L5c PR N: while the preparation shows Alina's column, her dialogue lives there (one interview, not two).
+  const preparationAlinaShown = usePreparationAlinaShown();
 
   return (
     <div className="border-border bg-background border-t px-3 pt-3 pb-2.5">
       {agentAvailable && !avatarElsewhere ? <SajtagentAvatar key={chatId} /> : null}
+      {!chatId && preparationAlinaShown ? (
+        <p role="note" data-testid="prep-alina-hint" className="text-muted-foreground mb-2 px-1 text-xs">
+          Alina hjälper dig i förberedelsen till höger
+        </p>
+      ) : null}
       {clarification && clarification.chatId === chatId && clarification.text === input.trim() && (
         <p role="status" className="px-4 py-2 text-sm">{clarification.question}</p>
       )}

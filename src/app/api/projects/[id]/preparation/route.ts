@@ -14,6 +14,7 @@ import {
   readPreparationFacts,
   savePreparationDraft,
 } from "@/lib/db/services/build-preparation";
+import { preparationAlinaAvailable } from "./_route/alina-access";
 import { preparationError, readStrictBody, resolvePreparationOwner } from "./_route/owner";
 
 interface RouteParams {
@@ -42,6 +43,8 @@ export async function GET(request: NextRequest, { params }: RouteParams) {
           confirmed: draft.confirmed,
         },
         facts,
+        // L5c PR N: whether this account can ask Alina here. Configuration only, no call to her.
+        alina: { available: preparationAlinaAvailable(resolved.user) },
       });
     } catch (error) {
       console.error("[API/preparation] GET failed:", error);

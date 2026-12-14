@@ -14,6 +14,7 @@ const mocks = vi.hoisted(() => ({
   getProjectByIdForOwner: vi.fn(),
   readBusinessFactsForProject: vi.fn(),
   resolveSketchSources: vi.fn(),
+  alinaAvailable: vi.fn(),
 }));
 vi.mock("@/lib/rate-limit", () => ({
   withRateLimit: (_req: Request, _bucket: string, handler: () => Promise<Response>) => handler(),
@@ -26,6 +27,8 @@ vi.mock("@/lib/projects/business-facts-loader", () => ({
 }));
 // The sketch's sources (L4 PR E): the reader is stubbed, no library call.
 vi.mock("@/lib/builder/preparation/sources.server", () => ({ resolveSketchSources: mocks.resolveSketchSources }));
+// L5c PR N: whether Alina's column shows (audience and configuration; no call to her).
+vi.mock("./_route/alina-access", () => ({ preparationAlinaAvailable: mocks.alinaAvailable }));
 
 import { buildSketch } from "@/lib/alina-library/sketch/test-helpers";
 import { DEFAULT_INIT_BUILD_CHOICES } from "@/lib/builder/init-build-choices";
@@ -69,6 +72,7 @@ beforeEach(() => {
   mocks.getCurrentUser.mockResolvedValue({ id: USER });
   mocks.getProjectByIdForOwner.mockResolvedValue({ id: PROJECT, user_id: USER });
   mocks.readBusinessFactsForProject.mockResolvedValue(null);
+  mocks.alinaAvailable.mockReturnValue(false);
 });
 
 // §5 prov 4.
@@ -112,13 +116,21 @@ describe("a reload", () => {
       draft: { revision: 1, digest: saved.digest, basis: basis(), updatedBy: "customer",
         confirmed: { revision: 1, digest: saved.digest, id: confirmation.confirmed.id, startedBy: null } },
       facts: { business: null, lastSetAt: null },
+      alina: { available: false },
     });
   });
 
   it("answers an empty project with no draft", async () => {
     const response = await call("GET");
     expect(response.status).toBe(200);
-    expect(await response.json()).toEqual({ draft: null, facts: { business: null, lastSetAt: null } });
+    expect(await response.json()).toEqual({ draft: null, facts: { business: null, lastSetAt: null }, alina: { available: false } });
+  });
+
+  it("says whether this account can ask Alina, from the signed-in account (L5c PR N)", async () => {
+    mocks.getCurrentUser.mockResolvedValue({ id: USER, name: "Eva", email: "eva@example.se" });
+    mocks.alinaAvailable.mockReturnValue(true);
+    expect((await (await call("GET")).json()).alina).toEqual({ available: true });
+    expect(mocks.alinaAvailable).toHaveBeenCalledWith({ id: USER, name: "Eva", email: "eva@example.se" });
   });
 });
 

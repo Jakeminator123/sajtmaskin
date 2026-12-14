@@ -42,3 +42,31 @@ export interface LibraryToolProvider {
     context: LibraryToolContext,
   ): Promise<LibraryToolResult>;
 }
+
+/**
+ * The provider with only the tools `allowed` admits: they alone are offered,
+ * and a call to any other name is refused without reaching the provider (the
+ * model may still name a tool it saw in an earlier conversation). The
+ * customer's preparation uses this to offer a narrower set than the admin lab.
+ */
+export function restrictToolProvider(
+  provider: LibraryToolProvider,
+  allowed: (name: string) => boolean,
+): LibraryToolProvider {
+  return {
+    id: provider.id,
+    async tools() {
+      return (await provider.tools()).filter((tool) => allowed(tool.function.name));
+    },
+    run(name, args, context) {
+      if (!allowed(name)) {
+        return Promise.resolve({
+          ok: false,
+          value: { error: `Okänt verktyg: ${name}. Använd bara verktygen du har fått.` },
+          summary: `Okänt verktyg ${name}`,
+        });
+      }
+      return provider.run(name, args, context);
+    },
+  };
+}

@@ -554,6 +554,38 @@ describe("usePreparation: the guest's return (prov 5)", () => {
 describe("usePreparation: Alina proposes (prov 6)", () => {
   const suggestion = { id: "s1", text: "Lägg till öppettider", by: "alina" as const };
 
+  it("keeps a sketch change as a proposal even from the current revision, and saves it only on the customer's click (L5c PR N)", async () => {
+    startServer({ revision: 2, basis: basisWith({ style: "warm" }) });
+    const { result } = open();
+    await settle();
+
+    act(() => result.current.proposeAlinaChange({ baseRevision: 2, patch: { sketch: null } }));
+    await settle(PREPARATION_SAVE_DEBOUNCE_MS);
+    expect(server.puts()).toHaveLength(0);
+    expect(result.current.proposals).toEqual([expect.objectContaining({ baseRevision: 2, patch: { sketch: null } })]);
+
+    act(() => result.current.dismissProposal(result.current.proposals[0].id));
+    expect(result.current.proposals).toEqual([]);
+    expect(server.puts()).toHaveLength(0);
+  });
+
+  it("reads from the GET whether this account can ask Alina, without asking her (L5c PR N)", async () => {
+    startServer();
+    const { result } = open();
+    await settle();
+    expect(result.current.alinaAvailable).toBe(false);
+
+    const getBody = server.fetchMock.getMockImplementation()!;
+    server.fetchMock.mockImplementationOnce(async (input, init) => {
+      const response = await getBody(input, init);
+      return respond(200, { ...(await response.json()), alina: { available: true } });
+    });
+    await act(async () => {
+      await result.current.refresh();
+    });
+    expect(result.current.alinaAvailable).toBe(true);
+  });
+
   it("turns a late change from an older revision into a proposal, without a request", async () => {
     startServer({ revision: 2, basis: basisWith({ style: "warm" }) });
     const { result } = open();
@@ -633,6 +665,64 @@ describe("usePreparation: confirm", () => {
     expect(server.calls[2].body).toEqual({ revision: 2, digest: digestOf(2) });
     expect(confirmed).toMatchObject({ ok: true, confirmed: { revision: 2 } });
     expect(result.current.confirmed).toMatchObject({ revision: 2, startedBy: null });
+  });
+
+  it("saves no late Alina change during the confirmation, and confirms the revision the customer saw (PR #2259 F2)", async () => {
+    startServer({ revision: 2, basis: basisWith({ style: "warm" }) });
+    const { result } = open();
+    await settle();
+    const suggestion = { id: "s1", text: "Lägg till öppettider", by: "alina" as const };
+
+    // The click: from here Alina's change is a proposal, never a save.
+    act(() => result.current.holdAlinaChanges(true));
+    let outcome: string | undefined;
+    let confirmed: Awaited<ReturnType<typeof result.current.confirm>> | undefined;
+    await act(async () => {
+      const late = result.current.submitAlinaChange({ baseRevision: 2, patch: { suggestions: [suggestion] } });
+      confirmed = await result.current.confirm();
+      outcome = await late;
+    });
+    act(() => result.current.holdAlinaChanges(false));
+
+    expect(outcome).toBe("proposal");
+    expect(server.puts()).toHaveLength(0);
+    expect(server.calls.at(-1)).toMatchObject({ method: "POST", body: { revision: 2, digest: digestOf(2) } });
+    expect(confirmed).toMatchObject({ ok: true, confirmed: { revision: 2 } });
+    expect(result.current.revision).toBe(2);
+    // Nothing is cut silently: her change waits for the customer.
+    expect(result.current.proposals).toEqual([expect.objectContaining({ patch: { suggestions: [suggestion] } })]);
+  });
+
+  it("does not confirm a revision Alina saved after the click (PR #2259 F2)", async () => {
+    startServer({ revision: 2, basis: basisWith({ style: "warm" }) });
+    const { result } = open();
+    await settle();
+    server.state.holdPut = true;
+    const suggestion = { id: "s1", text: "Lägg till öppettider", by: "alina" as const };
+    let alina: Promise<"applied" | "proposal"> | undefined;
+    act(() => {
+      alina = result.current.submitAlinaChange({ baseRevision: 2, patch: { suggestions: [suggestion] } });
+    });
+
+    // Her save was on its way when the customer clicked.
+    act(() => result.current.holdAlinaChanges(true));
+    let confirmed: Awaited<ReturnType<typeof result.current.confirm>> | undefined;
+    await act(async () => {
+      const confirming = result.current.confirm();
+      server.releasePuts();
+      confirmed = await confirming;
+    });
+    await expect(alina).resolves.toBe("applied");
+    expect(confirmed).toMatchObject({ ok: false, reason: "stale" });
+    expect(server.calls.filter((call) => call.method === "POST")).toHaveLength(0);
+
+    // The customer sees the new revision and confirms again.
+    act(() => result.current.holdAlinaChanges(false));
+    act(() => result.current.holdAlinaChanges(true));
+    await act(async () => {
+      confirmed = await result.current.confirm();
+    });
+    expect(confirmed).toMatchObject({ ok: true, confirmed: { revision: 3 } });
   });
 });
 

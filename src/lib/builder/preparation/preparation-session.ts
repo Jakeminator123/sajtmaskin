@@ -124,3 +124,34 @@ function getServerSnapshot(): PreparationSession {
 export function usePreparationSession(): PreparationSession {
   return useSyncExternalStore(subscribe, getPreparationSession, getServerSnapshot);
 }
+
+/**
+ * Alina's column is on screen in the open panel (L5c PR N): the composer then
+ * points there instead of starting a second conversation (contract §4, «en
+ * intervju, inte två»). Set by the panel while it shows the column.
+ */
+let alinaShown = false;
+const alinaListeners = new Set<() => void>();
+
+export function setPreparationAlinaShown(shown: boolean): void {
+  if (alinaShown === shown) return;
+  alinaShown = shown;
+  for (const listener of alinaListeners) listener();
+}
+
+export function getPreparationAlinaShown(): boolean {
+  return alinaShown;
+}
+
+export function usePreparationAlinaShown(): boolean {
+  return useSyncExternalStore(
+    (listener) => {
+      alinaListeners.add(listener);
+      return () => {
+        alinaListeners.delete(listener);
+      };
+    },
+    getPreparationAlinaShown,
+    () => false,
+  );
+}
