@@ -89,7 +89,13 @@ describe.skipIf(!target.url)("generationsdebitering mot riktig Postgres", () => 
   const waivedRepairUsageId = `usage_gbtest_r2_waived_${runTag}`;
   const autofixRepairUsageId = `usage_gbtest_r2_autofix_${runTag}`;
   const secondWaivedRepairUsageId = `usage_gbtest_r2_waived_2_${runTag}`;
-  const repairUsageIds = [ordinaryRepairUsageId, waivedRepairUsageId, autofixRepairUsageId, secondWaivedRepairUsageId];
+  // SM-221: a noted autofix and a paid route repair our fault ended.
+  const sm221AutofixUsageId = `usage_gbtest_sm221_autofix_${runTag}`;
+  const sm221RouteUsageId = `usage_gbtest_sm221_route_${runTag}`;
+  const repairUsageIds = [
+    ordinaryRepairUsageId, waivedRepairUsageId, autofixRepairUsageId, secondWaivedRepairUsageId,
+    sm221AutofixUsageId, sm221RouteUsageId,
+  ];
   const historicalUserId = `usr_gbtest_historical_${runTag}`;
   const historicalProjectId = `prj_gbtest_historical_${runTag}`;
   const historicalChatId = `chat_gbtest_historical_${runTag}`;
@@ -1167,7 +1173,7 @@ describe.skipIf(!target.url)("generationsdebitering mot riktig Postgres", () => 
       ).resolves.toEqual({ blocked: false });
       await expect(
         billing.reopenQualityGateBuildBlock({ userId, actorId: `admin_gbtest_${runTag}` }),
-      ).resolves.toEqual({ released: 4 });
+      ).resolves.toEqual({ released: 4, versionRepairCapsReleased: 0 });
       await expect(billing.getQualityGateBuildBlock(userId)).resolves.toEqual({ blocked: false });
 
       const { rows: markerRows } = await pool.query<{
@@ -1383,10 +1389,12 @@ describe.skipIf(!target.url)("generationsdebitering mot riktig Postgres", () => 
   }, 60_000);
 
   // N2 on #2230: a version the stream saved and failed after a stop that was
-  // not our fault is charged as before. Its marker closes the order at the
-  // source, on insert and on a conflict with an open order, so neither the
-  // repair route nor the quality-gate route gives it back.
-  it("F07: en version som strömmen fällt efter kundens eget avbrott stängs vid källan och ger ingen återbetalning i riktig Postgres", async () => {
+  // not our fault is charged as before. A new marker closes the order at the
+  // source (the insert), so neither the repair route nor the quality-gate
+  // route gives it back. SM-196: a repair in place the customer stopped
+  // closes only its own request; the version's open order keeps its right to
+  // a verdict, so a later rejection gives the original build back once.
+  it("F07: en version som strömmen fällt efter kundens eget avbrott stängs vid källan, och en reparation på plats lämnar beställningen öppen, i riktig Postgres", async () => {
     const settings = await billing.getGenerationBillingSettings();
     const expectedCharge = calculateCustomerCharge({
       providerCostMicroUsd: frozenCostMicroUsd,
@@ -1448,15 +1456,22 @@ describe.skipIf(!target.url)("generationsdebitering mot riktig Postgres", () => 
         [all],
       );
       const byVersion = Object.fromEntries(rows.map((row) => [row.version_id, row]));
-      for (const versionId of [inserted, reopened]) {
-        expect(byVersion[versionId]).toMatchObject({
-          status: "charged",
-          credits_charged: expectedCharge.credits,
-          order_state: "recovered",
-          recovered_at: expect.any(String),
-          stop: null,
-        });
-      }
+      expect(byVersion[inserted]).toMatchObject({
+        status: "charged",
+        credits_charged: expectedCharge.credits,
+        order_state: "recovered",
+        recovered_at: expect.any(String),
+        stop: null,
+      });
+      // SM-196: the in-place stop left the open order open, so the rejection
+      // stopped it: the original build costs 0, once.
+      expect(byVersion[reopened]).toMatchObject({
+        status: billing.QUALITY_GATE_REJECTED_UNBILLED_STATUS,
+        credits_charged: 0,
+        order_state: "stopped",
+        recovered_at: null,
+        stop: "rejected",
+      });
       expect(byVersion[approved]).toMatchObject({
         status: "charged",
         credits_charged: expectedCharge.credits,
@@ -1464,11 +1479,14 @@ describe.skipIf(!target.url)("generationsdebitering mot riktig Postgres", () => 
         recovered_at: null,
         stop: null,
       });
-      const { rows: refundRows } = await pool.query(
+      const { rows: refundRows } = await pool.query<{ amount: number }>(
         "select amount from transactions where user_id = $1 and type = 'generation_usage_refund'",
         [userId],
       );
-      expect(refundRows).toEqual([]);
+      expect(refundRows).toEqual([{ amount: expectedCharge.credits }]);
+      const { rows: userRows } = await pool.query<{ diamonds: number }>("select diamonds from users where id = $1", [userId]);
+      expect(userRows[0]?.diamonds).toBe(initialBalance - 2 * expectedCharge.credits);
+      // One rejection: the block counts it, and three are needed.
       await expect(billing.getQualityGateBuildBlock(userId)).resolves.toEqual({ blocked: false });
     } finally {
       await pool.query(
@@ -1734,7 +1752,7 @@ describe.skipIf(!target.url)("generationsdebitering mot riktig Postgres", () => 
       await expect(billing.getQualityGateVersionRepairCap({ versionId: waivedVersion, chatId })).resolves.toEqual({ capped: false });
       await expect(
         billing.reopenQualityGateBuildBlock({ userId, actorId: `admin_gbtest_r2_${runTag}` }),
-      ).resolves.toEqual({ released: 3 });
+      ).resolves.toEqual({ released: 3, versionRepairCapsReleased: 0 });
       await expect(billing.getQualityGateBuildBlock(userId)).resolves.toEqual({ blocked: false });
       const { rows: releasedRows } = await pool.query<{ version_id: string; released_at: string | null }>(
         `select version_id, price_breakdown ->> 'qualityGateRepairStopsReleasedAt' as released_at
@@ -1867,18 +1885,167 @@ describe.skipIf(!target.url)("generationsdebitering mot riktig Postgres", () => 
       await db.transaction((tx) => markQualityGateOrderEdited(tx, editedVersion, new Date()));
       await expect(openRepair(editedVersion)).resolves.toEqual({ open: null, order_state: "approved" });
 
-      // A stream stop that was not our fault (N2) closes the open order and the open repair together.
+      // A stream stop that was not our fault (N2) on a repair in place closes
+      // the open repair only (SM-196): the version's open order stays open.
       await billing.establishGenerationBilling({ chatId, versionId: recoveredVersion, userId, claimKey: `claim-sm198-a-${runTag}` });
       await expect(openRepair(recoveredVersion)).resolves.toEqual({ open: { claimKey: `claim-sm198-a-${runTag}` }, order_state: "open" });
       await billing.establishGenerationBilling({
         chatId, versionId: recoveredVersion, userId, claimKey: `claim-sm198-b-${runTag}`, recoveredAfterStreamAbort: true,
       });
-      await expect(openRepair(recoveredVersion)).resolves.toEqual({ open: null, order_state: "recovered" });
+      await expect(openRepair(recoveredVersion)).resolves.toEqual({ open: null, order_state: "open" });
     } finally {
       await pool.query("delete from llm_usage where id = $1", [autofixRepairUsageId]);
       await pool.query(
         "update engine_versions set verification_state = 'pending', release_state = 'draft' where id = any($1::text[])",
         [all],
+      );
+    }
+  }, 60_000);
+
+  // SM-221 (N2 in the delta review of #2246): the repair route marks its own
+  // paid repair open over a noted autofix in place, and gives the place back
+  // when it wrote nothing (`restoreQualityGateOpenRepair`); a verdict that
+  // names no request then stops the autofix. A paid route repair our fault
+  // ended is stopped on its own and settled at once
+  // (`settleRepairInterruptedByOurFault`). Locks, the jsonb writes and the
+  // refunds in real Postgres, also when two callers race.
+  it("SM-221: ruttens öppna reparation lämnas tillbaka, ett utslag utan nyckel fäller autofixen, och vårt fel stoppar en betald begäran med avräkning i riktig Postgres", async () => {
+    const settings = await billing.getGenerationBillingSettings();
+    const charge = (providerCostMicroUsd: number) => calculateCustomerCharge({
+      providerCostMicroUsd,
+      usdToSekOre: settings.usdToSekOre,
+      markupBasisPoints: settings.markupBasisPoints,
+      sekPerCreditOre: settings.sekPerCreditOre,
+    }).credits;
+    const versionCharge = charge(frozenCostMicroUsd);
+    const withRepairCharge = charge(2 * frozenCostMicroUsd);
+    const versionId = thirdVersionId;
+    const autofixKey = `claim-sm221-autofix-${runTag}`;
+    const routeKey = `claim-sm221-route-${runTag}`;
+    const paidRouteKey = `claim-sm221-route-paid-${runTag}`;
+    const insertRepairUsage = (usageId: string, claimKey: string) => pool.query(
+      `insert into llm_usage (
+         id, chat_id, version_id, user_id, phase, provider, model,
+         input_tokens, cached_input_tokens, cache_write_tokens, output_tokens,
+         reasoning_tokens, cost_microusd, pricing_version, cost_breakdown, meta, ok
+       ) values ($1, $2, $3, $4, 'repair', 'openai', $5, $6, 0, 0, $7, 0, $8, 'gbtest-v1', $9, $10, true)`,
+      [
+        usageId, chatId, versionId, userId, model, inputTokens, outputTokens, frozenCostMicroUsd,
+        JSON.stringify({
+          ...(calculateModelCost(model, {
+            inputTokens, cachedInputTokens: 0, cacheWriteTokens: 0, outputTokens, reasoningTokens: 0,
+          }) ?? {}),
+          priceVersion: "gbtest-v1",
+        }),
+        JSON.stringify({ claimKey }),
+      ],
+    );
+    const marker = async () => {
+      const { rows } = await pool.query<{
+        credits_charged: number;
+        order_state: string | null;
+        open: { claimKey: string; ordinaryPaid?: boolean } | null;
+        repair_stops: Array<{ claimKey: string; verdict: string; stoppedAt: string }> | null;
+      }>(
+        `select credits_charged,
+                price_breakdown ->> 'qualityGateOrder' as order_state,
+                price_breakdown -> 'qualityGateOpenRepair' as open,
+                price_breakdown -> 'qualityGateRepairStops' as repair_stops
+           from generation_billings where version_id = $1`,
+        [versionId],
+      );
+      return rows[0];
+    };
+    await pool.query("update users set free_generation_available = false where id = $1", [userId]);
+    try {
+      // A delivered order with a paid autofix in place: the stream noted it,
+      // and finalize's conflict made it the open repair.
+      await billing.establishGenerationBilling({ chatId, versionId, userId, claimKey: `claim-sm221-${versionId}` });
+      await pool.query(
+        `update generation_billings
+            set price_breakdown = price_breakdown || '{"qualityGateOrder":"approved"}'::jsonb
+          where version_id = $1`,
+        [versionId],
+      );
+      await expect(billing.noteOrdinaryRepairRequest({ versionId, chatId, claimKey: autofixKey })).resolves.toBe(true);
+      await billing.establishGenerationBilling({ chatId, versionId, userId, claimKey: autofixKey });
+      await insertRepairUsage(sm221AutofixUsageId, autofixKey);
+      await expect(billing.settleGenerationBilling({ chatId, versionId, userId })).resolves.toMatchObject({
+        creditsCharged: withRepairCharge,
+      });
+      expect((await marker())?.open).toEqual({ claimKey: autofixKey });
+
+      // The repair route marks its paid repair open under the lease, over the autofix.
+      const marked = await billing.markQualityGateOpenRepair({
+        chatId, versionId, repairRequest: { claimKey: routeKey, ordinaryPaid: true },
+      });
+      expect(marked).toEqual({ previous: { claimKey: autofixKey } });
+      expect((await marker())?.open).toEqual({ claimKey: routeKey, ordinaryPaid: true });
+      // It wrote nothing to the version: the place goes back to the autofix,
+      // exactly once, also when two callers give it back at the same moment.
+      const restored = await Promise.all([0, 1].map(() => billing.restoreQualityGateOpenRepair({
+        chatId, versionId, claimKey: routeKey, previous: marked!.previous,
+      })));
+      expect([...restored].sort()).toEqual([false, true]);
+      expect((await marker())?.open).toEqual({ claimKey: autofixKey });
+
+      // The watchdog fails the version and names no request: the autofix is
+      // stopped and given back once; the delivered order keeps its charge.
+      await pool.query(
+        "update engine_versions set verification_state = 'failed', release_state = 'draft' where id = $1",
+        [versionId],
+      );
+      await Promise.all([0, 1].map(() => billing.settleFailedOrder({
+        chatId, versionId, verdict: "rejected", source: "watchdog",
+      })));
+      await expect(marker()).resolves.toMatchObject({
+        credits_charged: versionCharge,
+        order_state: "approved",
+        open: null,
+        repair_stops: [{ claimKey: autofixKey, verdict: "rejected", stoppedAt: expect.any(String) }],
+      });
+
+      // A paid route repair, marked open and charged, that our fault ended: it
+      // is stopped on its own as `our_fault` and settled at once, exactly once.
+      await billing.appendGenerationBillingClaimKey({ versionId, claimKey: paidRouteKey });
+      await expect(billing.markQualityGateOpenRepair({
+        chatId, versionId, repairRequest: { claimKey: paidRouteKey, ordinaryPaid: true },
+      })).resolves.toEqual({ previous: null });
+      await insertRepairUsage(sm221RouteUsageId, paidRouteKey);
+      await expect(billing.settleGenerationBilling({ chatId, versionId, userId })).resolves.toMatchObject({
+        creditsCharged: withRepairCharge,
+      });
+      const interrupted = await Promise.all([0, 1].map(() => billing.settleRepairInterruptedByOurFault({
+        chatId, versionId, repairRequest: { claimKey: paidRouteKey, ordinaryPaid: true }, source: "sm221-test",
+      })));
+      expect([...interrupted].sort()).toEqual([false, true]);
+      await expect(marker()).resolves.toMatchObject({
+        credits_charged: versionCharge,
+        order_state: "approved",
+        open: null,
+        repair_stops: [
+          { claimKey: autofixKey, verdict: "rejected", stoppedAt: expect.any(String) },
+          { claimKey: paidRouteKey, verdict: "our_fault", stoppedAt: expect.any(String) },
+        ],
+      });
+
+      const { rows: refundRows } = await pool.query<{ amount: number }>(
+        "select amount from transactions where user_id = $1 and type = 'generation_usage_refund'",
+        [userId],
+      );
+      expect(refundRows).toEqual([
+        { amount: withRepairCharge - versionCharge },
+        { amount: withRepairCharge - versionCharge },
+      ]);
+      const { rows: userRows } = await pool.query<{ diamonds: number }>("select diamonds from users where id = $1", [userId]);
+      expect(userRows[0]?.diamonds).toBe(initialBalance - versionCharge);
+      // Neither stop had the customer's explicit yes, and `our_fault` never counts.
+      await expect(billing.getQualityGateBuildBlock(userId)).resolves.toEqual({ blocked: false });
+    } finally {
+      await pool.query("delete from llm_usage where id = any($1::text[])", [[sm221AutofixUsageId, sm221RouteUsageId]]);
+      await pool.query(
+        "update engine_versions set verification_state = 'pending', release_state = 'draft' where id = $1",
+        [versionId],
       );
     }
   }, 60_000);

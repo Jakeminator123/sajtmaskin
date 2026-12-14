@@ -25,8 +25,11 @@ export function reconcileCanonicalPreviewParts(parts: ToolPart[], context: {
   previewVisible?: boolean;
 }): ToolPart[] {
   const { canonical } = context;
+  // `idle` is what a status poll answered by another serverless instance
+  // reads while the check still runs (empty bus, database not yet passed):
+  // the same unfinished check as `verifying` (fynd 9, preview 2026-12-14).
   const verifyingWithVisiblePreview =
-    canonical?.status === "verifying" && context.previewVisible === true;
+    (canonical?.status === "verifying" || canonical?.status === "idle") && context.previewVisible === true;
   if (
     !canonical || !canonical.isLatest || context.isStreaming || !context.isCurrentTurn ||
     canonical.chatId !== context.chatId || canonical.versionId !== context.versionId ||
@@ -54,14 +57,14 @@ export function reconcileCanonicalPreviewParts(parts: ToolPart[], context: {
     const label = canonical.status === "failed" ? "Versionsstatus: misslyckad."
       : canonical.status === "blocked" ? "Versionsstatus: blockerad."
       : canonical.status === "degraded" ? "Versionsstatus: klar med kvarvarande varningar."
-      : canonical.status === "verifying" ? "Förhandsvisningen är klar. Kontrollen fortsätter i bakgrunden."
+      : verifyingWithVisiblePreview ? "Förhandsvisningen är klar. Kontrollen fortsätter i bakgrunden."
       : "Versionsstatus: klar.";
     const steps = Array.isArray(output.steps) ? output.steps.filter((step): step is string => typeof step === "string") : [];
     changed = true;
     return { ...part, tool: {
       ...tool,
       state: failed ? "output-error" : "output-available",
-      output: { ...output, canonicalStatus: canonical.status, steps: [...steps, label] },
+      output: { ...output, canonicalStatus: verifyingWithVisiblePreview ? "verifying" : canonical.status, steps: [...steps, label] },
     } } as ToolPart;
   });
   return changed ? reconciled : parts;
