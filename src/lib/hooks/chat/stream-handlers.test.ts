@@ -225,6 +225,38 @@ describe("handleSseStream", () => {
     expect(toast.message).toHaveBeenCalledWith("Serverreparation tillgänglig", expect.anything());
   });
 
+  // L4 PR G (F6): the receipt reaches the tab that built, through the real done handling.
+  it("puts the sketch receipt from done on the assistant message, once, and ignores a malformed one", async () => {
+    const { readSketchBuildReceipt, sketchReceiptPart, SKETCH_RECEIPT_PART_TYPE } = await import("@/lib/gen/verify/sketch-receipt");
+    const receipt = {
+      v: 1 as const,
+      preparation: { id: "prep_1", revision: 2, digest: "d1" },
+      checked: true,
+      parts: [{ id: "p14", kind: "section", title: "Galleri", route: "/", item: "@sajtmaskin/gallery-lightbox", static: "marked" as const, use: "file_only" as const, deferredBecause: null }],
+      effects: [],
+      functions: [{ id: "gallery-lightbox", label: "Bildgalleri", use: "file_only" as const, paths: ["components/gallery-lightbox.tsx"] }],
+      pinned: [],
+      sourcesDigest: null,
+    };
+    const run = async (sketchReceipt: unknown) => {
+      consumeSseResponse.mockImplementation(async (_response, onEvent) => {
+        onEvent("chatId", { id: "chat_1" }, "");
+        onEvent("done", { chatId: "chat_1", versionId: "ver_1", messageId: "msg_1", sketchReceipt }, "");
+      });
+      const store = createMessageStore();
+      const { ctx } = createContext(store.setMessages);
+      await handleSseStream(new Response(null), ctx, new AbortController().signal);
+      return store.getMessages()[0]?.uiParts ?? [];
+    };
+
+    const uiParts = await run(sketchReceiptPart(receipt));
+    expect(uiParts.filter((part) => part.type === SKETCH_RECEIPT_PART_TYPE)).toHaveLength(1);
+    expect(readSketchBuildReceipt(uiParts)).toEqual(receipt);
+
+    expect((await run({ type: SKETCH_RECEIPT_PART_TYPE, v: 1 })).some((part) => part.type === SKETCH_RECEIPT_PART_TYPE)).toBe(false);
+    expect((await run(undefined)).some((part) => part.type === SKETCH_RECEIPT_PART_TYPE)).toBe(false);
+  });
+
   it.each(["create", "send"] as const)("marks error→done as a confirmed terminal failure for %s", async (streamType) => {
     consumeSseResponse.mockImplementation(
       async (
