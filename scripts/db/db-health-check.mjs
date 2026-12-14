@@ -78,6 +78,7 @@ const EXPECTED_TABLES = [
   "kostnadsfri_mailbox_checks",
   "kostnadsfri_campaign_entitlements",
   "kostnadsfri_funnel_events",
+  "kostnadsfri_mail_suppressions",
   // Engine (own-engine codegen)
   "engine_chats",
   "engine_messages",

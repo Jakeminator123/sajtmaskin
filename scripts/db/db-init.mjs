@@ -395,6 +395,11 @@ const setupQueries = [
     env TEXT NOT NULL CHECK (env IN ('production', 'preview', 'development')),
     created_at TIMESTAMPTZ DEFAULT NOW() NOT NULL
   )`,
+  `CREATE TABLE IF NOT EXISTS kostnadsfri_mail_suppressions (
+    email TEXT PRIMARY KEY CHECK (email = btrim(email) AND email <> '' AND char_length(email) <= 320),
+    suppressed_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    source TEXT NOT NULL CHECK (source IN ('one-click', 'reply', 'manual', 'page'))
+  )`,
   `CREATE TABLE IF NOT EXISTS kostnadsfri_mail_feedback (
     message_id TEXT NOT NULL REFERENCES kostnadsfri_mail_events(message_id) ON DELETE CASCADE,
     kind TEXT NOT NULL CHECK (kind IN ('reply','automatic','delivered','bounced','delayed')),
@@ -976,6 +981,7 @@ const ALL_TABLES = [
   "kostnadsfri_mailbox_checks",
   "kostnadsfri_campaign_entitlements",
   "kostnadsfri_funnel_events",
+  "kostnadsfri_mail_suppressions",
   "domain_orders",
   "engine_chats",
   "engine_messages",

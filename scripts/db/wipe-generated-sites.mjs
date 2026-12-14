@@ -153,6 +153,7 @@ const REPORT_TABLES = {
     "kostnadsfri_pages",
     "kostnadsfri_mail_events",
     "kostnadsfri_campaign_entitlements",
+    "kostnadsfri_mail_suppressions",
     "user_integrations",
     "media_library",
     "prompt_logs",

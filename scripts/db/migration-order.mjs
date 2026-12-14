@@ -181,6 +181,10 @@ export const MIGRATION_ORDER = [
   // Video utan startbild (2026-12-10): source_media_id/source_url blir
   // nullbara och ordern sparar vald Runway-modell. Kräver tabellen ovan.
   "alter-video-generation-jobs-text-to-video.sql",
+  // Spärrlista per mejladress för kostnadsfri-utskicken (2026-12-14): ny tabell
+  // och en engångsläsning av redan avregistrerade rader i kostnadsfri_pages,
+  // som skapas tidigare (db:init) och aldrig ändras här.
+  "add-kostnadsfri-mail-suppressions.sql",
 ];
 
 /**
