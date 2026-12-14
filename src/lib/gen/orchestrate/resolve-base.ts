@@ -206,8 +206,11 @@ export async function resolveOrchestrationBase(
   // purpose keeps today's path (`interpretationExempt`, F1 on #2068). A site
   // analysis is exempt unless `auditCapabilities` is `interpretation` too
   // (create-chat-stream-post.ts).
-  const interpreting = !input.interpretationExempt &&
-    getInterpretationMode("capabilityDetection") === "interpretation";
+  // L3 K: confirmed choices only runs the safe default in every mode, so the
+  // clicks decide and words, claims and Alina's ids add nothing.
+  const confirmedChoicesOnly = input.confirmedChoicesOnly === true;
+  const interpreting = confirmedChoicesOnly || (!input.interpretationExempt &&
+    getInterpretationMode("capabilityDetection") === "interpretation");
   const parsedIntent = interpreting
     ? readCustomerIntentPerClaim(input.customerIntent, intentSourcePrompt)
     : readCustomerIntentForPrompt(input.customerIntent, intentSourcePrompt);
@@ -238,8 +241,8 @@ export async function resolveOrchestrationBase(
   // default (§5.6) adds nothing and removes nothing. Words never add.
   const interpretationDecision = interpreting
     ? validateInterpretation({
-        candidate: input.interpretationCandidate?.value ?? parsedIntent,
-        source: input.interpretationCandidate?.source ??
+        candidate: confirmedChoicesOnly ? null : input.interpretationCandidate?.value ?? parsedIntent,
+        source: confirmedChoicesOnly ? "fallback" : input.interpretationCandidate?.source ??
           (parsedIntent ? (inputBrief?.customerIntent ? "brief" : "intent") : "fallback"),
         originalCustomerPrompt: intentSourcePrompt,
         presentCapabilities: resolvedMode === "followUp"
@@ -252,8 +255,9 @@ export async function resolveOrchestrationBase(
   // D2: the safe default reaches the customer (a card in the turn summary) and
   // the build keeps why. The call's own failure wins; otherwise an unreadable
   // candidate, and no answer at all without a reported reason is an error.
+  // Confirmed choices are not a failed interpretation: no card.
   const interpretationFallback: OrchestrationBase["interpretationFallback"] =
-    interpretationDecision?.source === "fallback"
+    !confirmedChoicesOnly && interpretationDecision?.source === "fallback"
       ? {
           reason: input.interpretationCandidate?.failure ??
             (interpretationDecision.dropped.includes("*:unparsed") ? "unparsed" : "error"),
@@ -342,6 +346,7 @@ export async function resolveOrchestrationBase(
     intent: interpretationDecision
       ? interpretationDecision.source === "fallback" ? "safe-default" : "interpretation"
       : semantic ? "llm" : "fallback",
+    ...(confirmedChoicesOnly && { confirmedChoicesOnly }),
     ...(interpretationFallback && { fallbackReason: interpretationFallback.reason }),
     keywordAdded: semantic?.keywordAddedIds.size ?? 0,
     capabilitySources: interpretationDecision ? { interpretation: [...(semantic?.requestedIds ?? [])] } : semantic ? {

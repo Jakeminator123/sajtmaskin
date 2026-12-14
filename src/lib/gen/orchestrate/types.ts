@@ -87,6 +87,14 @@ export interface OrchestrationInput {
    */
   interpretationExempt?: boolean;
   /**
+   * L3 K: only the customer's confirmed clicks count, in every matching mode
+   * and before `interpretationExempt`. Words in the text, the brief's or the
+   * intent's claims, Alina's catalog ids and provider words in the text add
+   * nothing; the turn runs the safe default (§5.6) without its fallback card.
+   * Exclusions (`init-exclusions.ts`) still apply.
+   */
+  confirmedChoicesOnly?: true;
+  /**
    * Capabilities a site analysis found (`auditCapabilities = interpretation`).
    * The decision turns them into suggestions only, never a selection (D6).
    */
