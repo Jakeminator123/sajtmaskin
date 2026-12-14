@@ -26,12 +26,12 @@ import {
 import { resolveDossierGroup } from "@/lib/builder/dossier-groups";
 import { cn } from "@/lib/utils";
 import type { usePreviewPanelDossiersController } from "./usePreviewPanelDossiersController";
+import { DossierCatalogList } from "@/components/builder/preparation/DossierCatalogList";
 import { DossierCatalogStagingView } from "./DossierCatalogStagingView";
 import {
   describeActiveVersionLabel,
   describeDossierNextAction,
   GROUP_HEADING_TITLE,
-  RequiresF3Badge,
   TONE_BADGE_CLASS,
   type PanelTab,
 } from "./dossiers-shared";
@@ -572,133 +572,27 @@ export function DossiersPanelView({
                 onCancel={handleCancelStagedDossier}
               />
             ) : (
-              <div className="p-4">
-                {catalogData && catalogData.groups.length > 0 ? (
-                  <div
-                    role="group"
-                    aria-label="Filtrera katalogen"
-                    className="mb-3 flex flex-wrap items-center gap-1.5"
-                  >
-                    <Button
-                      type="button"
-                      size="xs"
-                      variant={catalogClassFilter === "all" ? "secondary" : "ghost"}
-                      className="h-7 px-2.5 text-xs"
-                      aria-pressed={catalogClassFilter === "all"}
-                      onClick={() => setCatalogClassFilter("all")}
-                    >
-                      Alla ({catalogCounts.total})
-                    </Button>
-                    <Button
-                      type="button"
-                      size="xs"
-                      variant={catalogClassFilter === "hard" ? "secondary" : "ghost"}
-                      className="h-7 px-2.5 text-xs"
-                      aria-pressed={catalogClassFilter === "hard"}
-                      onClick={() => setCatalogClassFilter("hard")}
-                    >
-                      {describeDossierClass("hard").label} ({catalogCounts.hard})
-                    </Button>
-                    <Button
-                      type="button"
-                      size="xs"
-                      variant={catalogClassFilter === "soft" ? "secondary" : "ghost"}
-                      className="h-7 px-2.5 text-xs"
-                      aria-pressed={catalogClassFilter === "soft"}
-                      onClick={() => setCatalogClassFilter("soft")}
-                    >
-                      {describeDossierClass("soft").label} ({catalogCounts.soft})
-                    </Button>
-                  </div>
-                ) : null}
-                {catalogLoading && !catalogData ? (
-                  <div className="flex items-center gap-2 py-4 text-xs text-gray-400">
-                    <Loader2 className="h-4 w-4 animate-spin" />
-                    Läser katalogen…
-                  </div>
-                ) : catalogError ? (
-                  <div className="space-y-2 py-4">
-                    <p className="text-xs text-rose-300">{catalogError}</p>
-                    <Button
-                      size="sm"
-                      variant="secondary"
-                      className="h-8 px-3 text-xs"
-                      onClick={() => void loadCatalog()}
-                    >
-                      Försök igen
-                    </Button>
-                  </div>
-                ) : catalogData && catalogData.groups.length === 0 ? (
-                  <p className="py-4 text-xs text-gray-400">Katalogen är tom.</p>
-                ) : catalogData && filteredCatalogGroups.length === 0 ? (
-                  <p className="py-4 text-xs text-gray-400">
-                    Inga {catalogClassFilter === "hard" ? "kopplade" : "fristående"} byggblock i
-                    katalogen.
-                  </p>
-                ) : (
-                  <div className="space-y-5">
-                    {filteredCatalogGroups.map((group) => (
-                      <div key={group.id} className="space-y-2">
-                        <p
-                          className="px-0.5 text-xs font-medium tracking-wide text-gray-500 uppercase"
-                          title={GROUP_HEADING_TITLE}
-                        >
-                          {group.label}
-                        </p>
-                        <ul className="space-y-2">
-                          {group.dossiers.map((entry) => {
-                            const pickBlocked =
-                              !onRequestDossier || catalogPickDisabled || pickedEntry !== null;
-                            return (
-                              <li key={entry.id}>
-                                <button
-                                  type="button"
-                                  onClick={() => handleSelectCatalogDossier(entry)}
-                                  disabled={pickBlocked}
-                                  title={
-                                    !onRequestDossier
-                                      ? undefined
-                                      : catalogPickDisabled
-                                        ? "Vänta tills pågående generering är klar"
-                                        : pickedEntry !== null
-                                          ? "Ett byggblock är redan valt — avbryt för att välja ett annat"
-                                          : `Välj byggblocket ${entry.label}`
-                                  }
-                                  className="flex w-full items-start gap-3 rounded-lg border border-gray-800 bg-black/20 px-3 py-3 text-left hover:bg-gray-800/40 disabled:cursor-not-allowed disabled:opacity-60"
-                                >
-                                  <span className="min-w-0 flex-1">
-                                    <span className="flex flex-wrap items-center gap-1.5">
-                                      <span className="truncate text-sm font-medium text-gray-100">
-                                        {entry.label}
-                                      </span>
-                                      <Badge
-                                        variant="outline"
-                                        className={cn(
-                                          "shrink-0 text-[10px]",
-                                          entry.class === "hard"
-                                            ? "border-amber-500/40 bg-amber-500/10 text-amber-200"
-                                            : "border-gray-600/50 bg-gray-500/10 text-gray-300",
-                                        )}
-                                        title={describeDossierClass(entry.class).hint}
-                                      >
-                                        {describeDossierClass(entry.class).label}
-                                      </Badge>
-                                      {entry.requiresF3 ? <RequiresF3Badge /> : null}
-                                    </span>
-                                    <span className="mt-1 block text-xs leading-relaxed text-gray-500">
-                                      {entry.summarySv ?? entry.summary}
-                                    </span>
-                                  </span>
-                                </button>
-                              </li>
-                            );
-                          })}
-                        </ul>
-                      </div>
-                    ))}
-                  </div>
-                )}
-              </div>
+              <DossierCatalogList
+                catalog={catalogData}
+                loading={catalogLoading}
+                error={catalogError}
+                onRetry={() => void loadCatalog()}
+                classFilter={catalogClassFilter}
+                onClassFilterChange={setCatalogClassFilter}
+                counts={catalogCounts}
+                groups={filteredCatalogGroups}
+                onPick={handleSelectCatalogDossier}
+                pickDisabled={!onRequestDossier || catalogPickDisabled || pickedEntry !== null}
+                pickTitle={(entry) =>
+                  !onRequestDossier
+                    ? undefined
+                    : catalogPickDisabled
+                      ? "Vänta tills pågående generering är klar"
+                      : pickedEntry !== null
+                        ? "Ett byggblock är redan valt — avbryt för att välja ett annat"
+                        : `Välj byggblocket ${entry.label}`
+                }
+              />
             )}
           </TabsContent>
         </Tabs>

@@ -45,10 +45,13 @@ import {
 } from "@/lib/kostnadsfri/quick-builder-campaign";
 import { settleQuickBuilderCampaignSlot, shouldWriteQuickBuilderCampaignMarker } from "./kostnadsfri-campaign";
 import {
+  QUALITY_GATE_OPEN_REPAIR_FIELD,
   QUALITY_GATE_ORDER_FIELD,
   QUALITY_GATE_ORDER_FIELDS,
   QUALITY_GATE_RECOVERED_AT_FIELD,
+  readQualityGateOpenRepair,
   readQualityGateOrder,
+  type QualityGateOpenRepair,
 } from "./quality-gate-order";
 import { reopenUnbilledOrderBuildBlock } from "./unbilled-order-block";
 import { isTestUser } from "./users";
@@ -496,8 +499,9 @@ export function readQualityGateRepairStops(priceBreakdown: unknown): QualityGate
 
 /**
  * The order's quality-gate keys (quality-gate-order.ts), the recorded
- * stop's keys, the noted autofix requests and the stopped repair requests,
- * carried through every settlement's rewrite of `price_breakdown`.
+ * stop's keys, the noted autofix requests, the stopped repair requests and
+ * the open repair (SM-198), carried through every settlement's rewrite of
+ * `price_breakdown`.
  */
 function carryQualityGateFields(priceBreakdown: unknown): Record<string, unknown> {
   const record = readPriceBreakdownRecord(priceBreakdown);
@@ -507,6 +511,7 @@ function carryQualityGateFields(priceBreakdown: unknown): Record<string, unknown
     ...(readQualityGateStop(record) ? QUALITY_GATE_STOP_FIELDS : []),
     ...(readQualityGateRepairRequests(record).length > 0 ? [QUALITY_GATE_REPAIR_REQUESTS_FIELD] : []),
     ...(readQualityGateRepairStops(record).length > 0 ? QUALITY_GATE_REPAIR_STOP_FIELDS : []),
+    ...(readQualityGateOpenRepair(record) ? [QUALITY_GATE_OPEN_REPAIR_FIELD] : []),
   ];
   return Object.fromEntries(fields.filter((field) => record[field] !== undefined).map((field) => [field, record[field]]));
 }
@@ -595,6 +600,33 @@ export async function establishGenerationBilling(
   const recoveredByCustomerStop = input.recoveredAfterStreamAbort === true && input.interruptedByOurFault !== true;
   const now = new Date();
   const recoveredAt = now.toISOString();
+  const breakdown = generationBillings.price_breakdown;
+  const openRepairField = sql.raw(`'${QUALITY_GATE_OPEN_REPAIR_FIELD}'`);
+  const openRepairClaimKey = input.claimKey?.trim() || null;
+  // A conflict is a repair in place (or a retry of the same commit): the
+  // stream's result is now on the version. SM-198: its request becomes the
+  // open repair a verdict without a paid request of its own stops; a free or
+  // unpaid request there stops nothing, and it replaces the request whose
+  // result it overwrote. Markerless post-processing (the repair route) marks
+  // its own under the lease, so it never opens one here.
+  const conflictBreakdown: SQL | null = recoveredByCustomerStop
+    // N2: only an order still open is closed; any other marker (approved,
+    // stopped, edited, campaign, waived, keyless) keeps its order. A stop
+    // that was not our fault is charged as before, so no verdict gives the
+    // request back either: its open repair is closed.
+    ? sql`(CASE
+        WHEN ${breakdown} ->> ${sql.raw(`'${QUALITY_GATE_ORDER_FIELD}'`)} = 'open'
+        THEN ${breakdown} || jsonb_build_object(
+          ${sql.raw(`'${QUALITY_GATE_ORDER_FIELD}'`)}, 'recovered',
+          ${sql.raw(`'${QUALITY_GATE_RECOVERED_AT_FIELD}'`)}, ${recoveredAt}::text
+        )
+        ELSE ${breakdown}
+      END) - ${openRepairField}`
+    : openRepairClaimKey && !input.usageStartsAtNow
+      ? sql`COALESCE(${breakdown}, '{}'::jsonb) || jsonb_build_object(
+          ${openRepairField}, jsonb_build_object('claimKey', ${openRepairClaimKey}::text)
+        )`
+      : null;
 
   const writeMarker = (writer: Pick<typeof db, "insert">) => writer
     .insert(generationBillings)
@@ -629,18 +661,7 @@ export async function establishGenerationBilling(
     .onConflictDoUpdate({
       target: generationBillings.version_id,
       set: {
-        // N2: only an order still open is closed; any other marker (approved,
-        // stopped, edited, campaign, waived, keyless) keeps its breakdown.
-        ...(recoveredByCustomerStop && {
-          price_breakdown: sql`CASE
-            WHEN ${generationBillings.price_breakdown} ->> ${sql.raw(`'${QUALITY_GATE_ORDER_FIELD}'`)} = 'open'
-            THEN ${generationBillings.price_breakdown} || jsonb_build_object(
-              ${sql.raw(`'${QUALITY_GATE_ORDER_FIELD}'`)}, 'recovered',
-              ${sql.raw(`'${QUALITY_GATE_RECOVERED_AT_FIELD}'`)}, ${recoveredAt}::text
-            )
-            ELSE ${generationBillings.price_breakdown}
-          END`,
-        }),
+        ...(conflictBreakdown && { price_breakdown: conflictBreakdown }),
         chat_id: input.chatId,
         user_id: sql`COALESCE(${generationBillings.user_id}, ${input.userId ?? null})`,
         status: "pending",
@@ -947,12 +968,16 @@ export async function recordQualityGateStop(input: {
     if ((await readVersionGateState(tx, input)) !== "failed") return false;
     if (await isVersionPublished(tx, input.versionId)) return false;
     const now = new Date();
+    // SM-198: the stopped order waives the version, its repairs included, so
+    // no repair stays open on it.
+    const { [QUALITY_GATE_OPEN_REPAIR_FIELD]: _closedRepair, ...priceBreakdown } =
+      readPriceBreakdownRecord(marker.priceBreakdown) ?? {};
     await tx
       .update(generationBillings)
       .set({
         status: "pending",
         price_breakdown: {
-          ...readPriceBreakdownRecord(marker.priceBreakdown),
+          ...priceBreakdown,
           [QUALITY_GATE_ORDER_FIELD]: "stopped",
           [QUALITY_GATE_STOP_FIELD]: input.verdict,
           [QUALITY_GATE_STOPPED_AT_FIELD]: now.toISOString(),
@@ -1004,9 +1029,11 @@ export async function recordOurFaultRepairInterruption(input: {
   chatId: string;
   versionId: string;
   claimKey: string;
+  /** As for {@link recordQualityGateRepairStop}: a route vouches the request ran as an ordinary paid repair. */
+  ordinaryPaid?: true;
 }): Promise<boolean> {
   const stop = { chatId: input.chatId, versionId: input.versionId, verdict: "our_fault" as const,
-    repairRequest: { claimKey: input.claimKey } };
+    repairRequest: { claimKey: input.claimKey, ...(input.ordinaryPaid && { ordinaryPaid: true as const }) } };
   try {
     return await withQualityGateStopRetries(() => writeQualityGateRepairStop(stop, { requireFailedVersion: false }));
   } catch (error) {
@@ -1018,17 +1045,66 @@ export async function recordOurFaultRepairInterruption(input: {
   }
 }
 
+/**
+ * A repair a route ran (the repair route, a deploy repair) that our fault
+ * ended is our cost (SM-180's rule for a route's own request): its time
+ * budget ran out or it lost its lease and the row went back to `pending`, the
+ * fixer's provider failed, or the deploy repair could not show a code error
+ * before its fixer ran (samordnarens beslut 2026-12-14). A paid request is
+ * stopped as `our_fault` on its own, whatever the version row says, and the
+ * version is settled now, so its usage leaves the customer's charge at once;
+ * a free one has nothing to give back. Never throws.
+ */
+export async function settleRepairInterruptedByOurFault(input: {
+  chatId: string;
+  versionId: string;
+  repairRequest: QualityGateRepairRequest;
+  /** Which path ended the repair, for the log line. */
+  source: string;
+}): Promise<boolean> {
+  const stopped = await recordOurFaultRepairInterruption({
+    chatId: input.chatId,
+    versionId: input.versionId,
+    claimKey: input.repairRequest.claimKey,
+    ...(input.repairRequest.ordinaryPaid && { ordinaryPaid: true as const }),
+  });
+  if (!stopped) return false;
+  try {
+    await settleExistingGenerationBillingIfPresent({ chatId: input.chatId, versionId: input.versionId });
+  } catch (error) {
+    // The stop is on the marker (`pending`): the next settlement or the
+    // catch-up at the account's next build start gives the refund.
+    console.error("[generation-billing] Interrupted repair could not be settled:", {
+      versionId: input.versionId,
+      source: input.source,
+      error: error instanceof Error ? error.message : String(error),
+    });
+  }
+  return true;
+}
+
+/** SM-198: stop the marker's open repair (read under its lock) instead of a named request. */
+const OPEN_REPAIR = "open_repair" as const;
+
 async function writeQualityGateRepairStop(
-  input: { chatId: string; versionId: string; verdict: QualityGateStopVerdict; repairRequest: QualityGateRepairRequest },
+  input: {
+    chatId: string;
+    versionId: string;
+    verdict: QualityGateStopVerdict;
+    repairRequest: QualityGateRepairRequest | typeof OPEN_REPAIR;
+  },
   options: { requireFailedVersion: boolean },
 ): Promise<boolean> {
   assertDbConfigured();
-  const claimKey = input.repairRequest.claimKey.trim();
-  if (!claimKey) return false;
+  if (input.repairRequest !== OPEN_REPAIR && !input.repairRequest.claimKey.trim()) return false;
   return db.transaction(async (tx) => {
     const marker = (await lockMarkerForRepairBooking(tx, input.versionId))[0];
     if (!marker || marker.chatId !== input.chatId) return false;
     if (marker.campaignEntitlementId || marker.campaignPhase || readQuickBuilderBillingEntitlementId(marker)) return false;
+    const openRepair = readQualityGateOpenRepair(marker.priceBreakdown);
+    const repairRequest = input.repairRequest === OPEN_REPAIR ? openRepair : input.repairRequest;
+    const claimKey = repairRequest?.claimKey.trim();
+    if (!repairRequest || !claimKey) return false;
     const stops = readQualityGateRepairStops(marker.priceBreakdown);
     if (stops.some((stop) => stop.claimKey === claimKey)) return false;
     // A paid booking on a waived version exists only after the customer's
@@ -1038,18 +1114,21 @@ async function writeQualityGateRepairStop(
       ? readStreamInterruptionRepairs(marker.priceBreakdown).paid.includes(claimKey)
       : !marker.freeGenerationApplied &&
         !marker.campaignFreeApplied &&
-        ((input.repairRequest.ordinaryPaid === true &&
+        ((repairRequest.ordinaryPaid === true &&
           normalizeGenerationBillingClaimKeys(marker.claimKeys).includes(claimKey)) ||
           readQualityGateRepairRequests(marker.priceBreakdown).includes(claimKey));
     if (!paid) return false;
     if (options.requireFailedVersion && (await readVersionGateState(tx, input)) !== "failed") return false;
     const now = new Date();
+    // SM-198: the stopped request is no longer open.
+    const { [QUALITY_GATE_OPEN_REPAIR_FIELD]: _openRepair, ...withoutOpenRepair } =
+      readPriceBreakdownRecord(marker.priceBreakdown) ?? {};
     await tx
       .update(generationBillings)
       .set({
         status: "pending",
         price_breakdown: {
-          ...readPriceBreakdownRecord(marker.priceBreakdown),
+          ...(openRepair?.claimKey === claimKey ? withoutOpenRepair : readPriceBreakdownRecord(marker.priceBreakdown)),
           [QUALITY_GATE_REPAIR_STOPS_FIELD]: [
             ...stops,
             { claimKey, verdict: input.verdict, stoppedAt: now.toISOString(), ...(acceptedPaid && { acceptedPaid: true }) },
@@ -1064,7 +1143,12 @@ async function writeQualityGateRepairStop(
 
 /**
  * The verdict on the order, or, when the order can no longer take one, on the
- * paid repair request the verdict is about. True when either was stopped now.
+ * paid repair request the verdict is about: the one the caller names, else
+ * the version's open repair (SM-198). A verdict from outside the request
+ * (the watchdog, `/quality-gate`, a chain resumed under a new key, a deploy
+ * repair that aborts a hung row) names none, or names a key that was never a
+ * paid repair of the version, so the request whose result is on the version
+ * is stopped instead, with the same checks. True when one was stopped now.
  */
 async function recordOrderOrRepairStop(input: {
   chatId: string;
@@ -1074,7 +1158,90 @@ async function recordOrderOrRepairStop(input: {
 }): Promise<boolean> {
   const { repairRequest, ...order } = input;
   if (await recordQualityGateStop(order)) return true;
-  return repairRequest ? recordQualityGateRepairStop({ ...order, repairRequest }) : false;
+  if (repairRequest && (await recordQualityGateRepairStop({ ...order, repairRequest }))) return true;
+  return writeQualityGateRepairStop({ ...order, repairRequest: OPEN_REPAIR }, { requireFailedVersion: true });
+}
+
+/**
+ * SM-198: marks the repair the repair route or a deploy repair now runs
+ * under the version's lease as the version's open repair, replacing the
+ * request whose result it is about to overwrite. `ordinaryPaid` only when the
+ * route's credit gate let it in as an ordinary paid repair (as for
+ * {@link recordQualityGateRepairStop}); a free repair is marked without it,
+ * so a verdict on its result stops nothing. Never creates a marker; a marker
+ * of another chat, a campaign or quick-builder slot is left alone. Returns the
+ * open repair it replaced (`previous`, for {@link restoreQualityGateOpenRepair}
+ * when the repair wrote nothing), or null when the marker does not carry it.
+ */
+export async function markQualityGateOpenRepair(input: {
+  chatId: string;
+  versionId: string;
+  repairRequest: QualityGateRepairRequest;
+}): Promise<{ previous: QualityGateOpenRepair | null } | null> {
+  assertDbConfigured();
+  const claimKey = input.repairRequest.claimKey.trim();
+  if (!claimKey) return null;
+  return db.transaction(async (tx) => {
+    const marker = (await lockMarkerForRepairBooking(tx, input.versionId))[0];
+    if (!marker || marker.chatId !== input.chatId) return null;
+    if (marker.campaignEntitlementId || marker.campaignPhase || readQuickBuilderBillingEntitlementId(marker)) return null;
+    const current = readQualityGateOpenRepair(marker.priceBreakdown);
+    await tx
+      .update(generationBillings)
+      .set({
+        price_breakdown: {
+          ...readPriceBreakdownRecord(marker.priceBreakdown),
+          [QUALITY_GATE_OPEN_REPAIR_FIELD]: {
+            claimKey,
+            ...(input.repairRequest.ordinaryPaid === true && { ordinaryPaid: true }),
+          },
+        },
+        updated_at: new Date(),
+      })
+      .where(eq(generationBillings.id, marker.id));
+    return { previous: current && current.claimKey !== claimKey ? current : null };
+  });
+}
+
+/**
+ * SM-198: a repair the repair route or a deploy repair marked open
+ * ({@link markQualityGateOpenRepair}) that wrote nothing to the version gives
+ * the place back to the repair it replaced, whose result is still the
+ * version's (a paid autofix in place, say), so a later verdict that names no
+ * request stops that one again. Under the marker's lock, and only while the
+ * place is still this request's: it is the open repair now, or its own stop
+ * just closed it. An approval, the customer's edit or a newer repair that
+ * took the place since is left alone, and a previous request that was
+ * stopped already is not restored. True when the marker was changed.
+ */
+export async function restoreQualityGateOpenRepair(input: {
+  chatId: string;
+  versionId: string;
+  claimKey: string;
+  previous: QualityGateOpenRepair | null;
+}): Promise<boolean> {
+  assertDbConfigured();
+  const claimKey = input.claimKey.trim();
+  if (!claimKey) return false;
+  return db.transaction(async (tx) => {
+    const marker = (await lockMarkerForRepairBooking(tx, input.versionId))[0];
+    if (!marker || marker.chatId !== input.chatId) return false;
+    const current = readQualityGateOpenRepair(marker.priceBreakdown);
+    const stoppedKeys = readQualityGateRepairStops(marker.priceBreakdown).map((stop) => stop.claimKey);
+    const stillOurs = current ? current.claimKey === claimKey : stoppedKeys.includes(claimKey);
+    if (!stillOurs) return false;
+    const previous = input.previous && !stoppedKeys.includes(input.previous.claimKey) ? input.previous : null;
+    if (!current && !previous) return false;
+    const { [QUALITY_GATE_OPEN_REPAIR_FIELD]: _ours, ...rest } = readPriceBreakdownRecord(marker.priceBreakdown) ?? {};
+    await tx
+      .update(generationBillings)
+      .set({
+        price_breakdown: previous ? { ...rest, [QUALITY_GATE_OPEN_REPAIR_FIELD]: previous } : rest,
+        updated_at: new Date(),
+      })
+      .where(eq(generationBillings.id, marker.id));
+    return true;
+  });
 }
 
 const priceBreakdownText = (field: string) =>

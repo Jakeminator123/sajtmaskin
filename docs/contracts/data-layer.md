@@ -388,11 +388,14 @@ gravsten låser inte, och ett anspråk som aldrig blev en order tas över.
 serverns post om att kunden sparat en egen ändring av versionens kod genom
 `/files`. Den skrivs i sparningens transaktion efter versionsraden
 (`updateVersionFiles` med `customerEdit`), en gång per version (`ON CONFLICT
-(id) DO NOTHING`), och bara när sparningen ändrar en fils sökväg eller innehåll.
-Id:t avgör, aldrig kategorin: en diagnostik genom `/error-log` får ett nanoid
-utan `:`. Repair-passens städning undantar kategorin. En systemstartad autofix
-verifieras bara på en version utan posten, och för en gaffling bara när
-föräldern inte heller har den. Ingen migrering.
+(id) DO NOTHING`), när sparningen ändrar `files_json` (och därmed
+`files_revision`). En ny version vars bas (`sourceVersionId` eller
+`parentVersionId`) har posten får en egen i samma transaktion som
+versionsraden (`carryCustomerFilesEdit` i `insertDraftVersionRow`), så posten
+följer kedjan i varje led. Id:t avgör, aldrig kategorin: en diagnostik genom
+`/error-log` får ett nanoid utan `:`. Repair-passens städning undantar
+kategorin. En systemstartad autofix verifieras bara på en version utan posten,
+och för en gaffling bara när föräldern inte heller har den. Ingen migrering.
 
 ### Säkerhets-strikthet (constraints i DB:n)
 

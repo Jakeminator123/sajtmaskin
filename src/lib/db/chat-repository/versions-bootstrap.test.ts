@@ -22,6 +22,8 @@ const state = vi.hoisted(() => ({
   conflictReceipt: false,
   versionConflicts: 0,
   versionError: null as Error | null,
+  carries: [] as unknown[][],
+  failCarry: false,
 }));
 const eligible = vi.hoisted(() => vi.fn(() => true));
 vi.mock("@/lib/gen/verify/server-verify", () => ({ isServerVerifyEligible: eligible }));
@@ -71,6 +73,12 @@ vi.mock("../client", () => ({
       } }) }),
       execute: async (statement: SQL) => {
         const query = new PgDialect().sqlToQuery(statement);
+        if (query.sql.includes("INSERT INTO engine_version_error_logs")) {
+          state.order.push("carry");
+          if (state.failCarry) throw new Error("carry unavailable");
+          state.carries.push(query.params);
+          return { rows: [], rowCount: 0 };
+        }
         expect(query.sql).toContain("INSERT INTO engine_versions");
         // Revision must come from DB readback, never INSERT or caller metadata.
         expect(query.sql).not.toContain("files_revision");
@@ -160,6 +168,7 @@ beforeEach(() => {
   state.revision = "db-generated-revision"; state.repairRevision = undefined; state.wrongChat = false; state.wrongId = false;
   state.storedEditKind = null; state.failReceipt = false; state.conflictReceipt = false;
   state.versionConflicts = 0; state.versionError = null;
+  state.carries = []; state.failCarry = false;
   eligible.mockClear().mockReturnValue(true);
 });
 
@@ -469,6 +478,33 @@ describe("atomic trusted new finalize bootstrap", () => {
       serverVerify: { run: false, reason: "design_preview_skip_verify" },
       postChecks: { willRunQualityGate: true, qualityGatePlanned: true },
       preview: { canStartPreview: true, hasBuildBreakingFindings: false } });
+  });
+
+  // SM-201, the rests (b) and (c) on #2244: a customer's save on a base stays
+  // with the version built on it, in the transaction that inserts it.
+  it("carries a customer save from the source and the fork parent in the version's transaction", async () => {
+    const root = await addAssistantMessageAndCreateDraftVersion("chat", "initial", "[]");
+    expect(state.carries).toEqual([]);
+    state.order = [];
+    const child = await addAssistantMessageAndCreateDraftVersion("chat", "follow-up", "[]", {
+      lifecycleStage: "integrations", parentVersionId: "parent-f2", sourceVersionId: root.version.id,
+    });
+    expect(state.order).toEqual(["message", "version", "carry", "commit"]);
+    expect(state.carries).toHaveLength(1);
+    expect(state.carries[0]).toEqual(expect.arrayContaining([
+      `customer-files-edit:${child.version.id}`, "chat", child.version.id,
+      `customer-files-edit:${root.version.id}`, "customer-files-edit:parent-f2",
+    ]));
+  });
+
+  it("rolls the new version back when the carry cannot be written", async () => {
+    const root = await addAssistantMessageAndCreateDraftVersion("chat", "initial", "[]");
+    state.failCarry = true;
+    await expect(addAssistantMessageAndCreateDraftVersion("chat", "follow-up", "[]", { sourceVersionId: root.version.id }))
+      .rejects.toThrow("carry unavailable");
+    expect(state.versions).toHaveLength(1);
+    expect(state.messages).toHaveLength(1);
+    expect(state.order.at(-1)).toBe("rollback");
   });
 
   it.each(["f3", "fast", "blocked", "diagnostic", "not_eligible"])("reuses existing policy for %s with actual version id", async (mode) => {

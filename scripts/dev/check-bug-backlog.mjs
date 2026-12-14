@@ -267,6 +267,11 @@ const RETIRED_ID_LEDGER = Object.freeze([
   "SM-201",
   "SM-214",
   "SM-215",
+  // 2026-12-14: ett utslag utan begarans nyckel faller versionens oppna
+  // reparation, och deployreparationen gar genom reparationsruttens
+  // kostnadskontroll.
+  "SM-198",
+  "SM-199",
 ]);
 
 /**

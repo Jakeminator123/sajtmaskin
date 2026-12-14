@@ -10,29 +10,19 @@ import {
 import { getEngineVersionForChatByIdForRequest, getRequestUserId } from "@/lib/tenant";
 import { createEngineVersionErrorLogs } from "@/lib/db/services/version-errors";
 import {
-  appendGenerationBillingClaimKey,
-  bookStreamInterruptionRepair,
-  establishGenerationBilling,
-  getGenerationBillingMarkerPolicy,
-  getQualityGateVersionRepairCap,
-  isGenerationBillingMarkerFreeForRepair,
-  isRepairBookedOnWaivedVersion,
-  type QualityGateVersionRepairCap,
-  releaseStreamInterruptionRepair,
+  markQualityGateOpenRepair,
+  restoreQualityGateOpenRepair,
   settleFailedOrder,
+  settleRepairInterruptedByOurFault,
   type QualityGateStopVerdict,
-  STREAM_INTERRUPTION_REPAIR_CAP_SV,
 } from "@/lib/db/services/generation-billing";
+import type { QualityGateOpenRepair } from "@/lib/db/services/quality-gate-order";
 import {
-  streamInterruptionRepairCapResponse,
-  withStreamInterruptionRepairCapNotice,
-} from "@/lib/api/engine/chats/waived-version-repair";
+  prepareRepairBilling,
+  releaseRepairBooking,
+  type RepairBooking,
+} from "@/lib/api/engine/chats/repair-billing-preflight";
 import { dbConfigured } from "@/lib/db/client";
-import {
-  paidRepairBuildBlockRefusal,
-  qualityGateVersionRepairCapResponse,
-} from "@/lib/credits/quality-gate-build-block";
-import { prepareCredits } from "@/lib/credits/server";
 import { FREE_GENERATION_ACCOUNT_PROMISE } from "@/lib/credits/pricing";
 import { getVersionFilesSnapshot } from "@/lib/gen/version-manager";
 import {
@@ -58,6 +48,7 @@ import {
   shouldPromoteAfterRepair,
 } from "@/lib/gen/verify/preview-quality-gate";
 import { resolveSameSignalGateChecks } from "@/lib/gen/verify/quality-gate-checks";
+import { qualityGateRefusedCode, toolingInstallFailureKind } from "@/lib/gen/verify/gate-code-refusal";
 import { RepairLedger } from "@/lib/gen/autofix/llm-repair-gate";
 import { parseCodeProject } from "@/lib/gen/parser";
 import type { CodeFile } from "@/lib/gen/parser";
@@ -228,8 +219,10 @@ async function handlePOST(req: Request, ctx: { params: Promise<{ chatId: string 
   // not be read, the version has no files), there was nothing to repair
   // (no context), or it ended in our own failure (verify lane unreachable,
   // crash). A paid booking goes back only when the credit gate refused it;
-  // otherwise it is charged like any ordinary repair.
-  let bookedRepair: { claimKey: string; paid: boolean } | null = null;
+  // otherwise it is charged like any ordinary repair, unless the fixer's
+  // provider failed or the gate refused only on our install tooling (our
+  // fault: it goes back too).
+  let bookedRepair: RepairBooking | null = null;
   let repairCapNotice: string | null = null;
   const repairResult = (body: Record<string, unknown>) =>
     NextResponse.json(repairCapNotice ? { ...body, notice: repairCapNotice } : body);
@@ -237,13 +230,7 @@ async function handlePOST(req: Request, ctx: { params: Promise<{ chatId: string 
     const booked = bookedRepair;
     if (!booked || !internalVersionId || (booked.paid && !options.includePaid)) return;
     bookedRepair = null;
-    await releaseStreamInterruptionRepair({
-      versionId: internalVersionId,
-      claimKey: booked.claimKey,
-      ...(booked.paid && { includePaid: true }),
-    }).catch((err) => {
-      console.warn("[repair] Could not give back the repair booking:", err);
-    });
+    await releaseRepairBooking(internalVersionId, booked, options);
   };
   // Fail a version after an unsuccessful repair, recovering from lease loss.
   // The lease-conditioned write no-ops if this run lost ownership (expired lease
@@ -266,6 +253,9 @@ async function handlePOST(req: Request, ctx: { params: Promise<{ chatId: string 
   // The account is the chat's (settlement resolves it from the chat's project),
   // never the caller's id: the refund goes to the account that paid.
   let routeGateRefused = false;
+  // M1 on #2246: the gate refused only because the install failed on our own
+  // tooling (`toolingInstallFailureKind`), never on the code.
+  let routeGateOurTooling = false;
   const routeVerdict = (syntaxErrorsRemain = false): QualityGateStopVerdict | null =>
     routeGateRefused || missingProtectedGate.block || syntaxErrorsRemain ? "rejected" : null;
   // F07 step 2 (R2): this request's key when it runs as a paid repair (the
@@ -273,6 +263,12 @@ async function handlePOST(req: Request, ctx: { params: Promise<{ chatId: string 
   // the verdict can no longer stop the version's order, it stops this
   // request, which then costs 0 (point A). A free repair has nothing to give back.
   let paidRepairClaimKey: string | null = null;
+  // SM-198: this request marked itself the version's open repair, replacing
+  // `previous`. When it saved nothing, the place goes back below (the finally),
+  // so the repair whose code is still on the version stays the one a later
+  // verdict stops.
+  let openRepairMark: { claimKey: string; previous: QualityGateOpenRepair | null } | null = null;
+  let repairSaved = false;
   const settleFailedVersion = async (versionId: string, verdict: QualityGateStopVerdict | null) => {
     if (!resolvedChatId || !verdict) return;
     await settleFailedOrder({
@@ -283,6 +279,23 @@ async function handlePOST(req: Request, ctx: { params: Promise<{ chatId: string 
       ...(paidRepairClaimKey && { repairRequest: { claimKey: paidRepairClaimKey, ordinaryPaid: true } }),
     });
   };
+  // Point 4 and M1 of the review of #2246: a run that ended in our fault (the
+  // fixer's provider, or a gate that refused only on our install tooling). A
+  // booking goes back, also a paid one; a paid request is stopped as
+  // `our_fault` (SM-180's rule), and the version gets no `rejected` verdict.
+  const settleOurFaultRun = async (versionId: string, source: string) => {
+    await releaseBookedRepair({ includePaid: true });
+    if (resolvedChatId && paidRepairClaimKey && dbConfigured) {
+      await settleRepairInterruptedByOurFault({
+        chatId: resolvedChatId,
+        versionId,
+        repairRequest: { claimKey: paidRepairClaimKey, ordinaryPaid: true },
+        source,
+      });
+    }
+  };
+  const ourToolingRefusal = (syntaxErrorsRemain = false) =>
+    routeGateOurTooling && routeVerdict(syntaxErrorsRemain) === null;
   const failAfterRepair = async (
     versionId: string,
     summary: string,
@@ -359,122 +372,24 @@ async function handlePOST(req: Request, ctx: { params: Promise<{ chatId: string 
 
     // A current generation gets its completion marker from successful
     // finalize. Historical/imported rows predate that contract and can be
-    // markerless, but a manual RepairGate may still spend LLM tokens. Create an
-    // explicitly non-free post-processing marker before taking the lease or
-    // calling the fixer, and use the existing fixed refine price only as an
-    // eligibility preflight. Dynamic usage settlement remains the only debit.
-    try {
-      const billingMarker = await getGenerationBillingMarkerPolicy(internalVersionId);
-      const markerIsFree = billingMarker
-        ? isGenerationBillingMarkerFreeForRepair(billingMarker)
-        : false;
-      const repairableState = ["failed", "repair_available"].includes(
-        scopedVersion.version.verification_state,
-      );
-      if ((!billingMarker || markerIsFree) && !repairableState) {
-        return NextResponse.json(
-          {
-            error: "Versionen är inte redo för en separat reparation ännu.",
-            code: "generation_not_finalized",
-            retryable: true,
-          },
-          { status: 409 },
-        );
-      }
-      const claimKey = getLlmUsageContext().claimKey;
-      // SM-200 (the coordinator's decision 2026-12-13 under policy B): past
-      // three repairs of this version stopped at cost 0 in the last 24 hours,
-      // a repair that is not one of its free ones is refused before any model
-      // call. Read before the booking, so a capped version is never booked
-      // as a paid repair. A markerless version has no stops.
-      const versionCap: QualityGateVersionRepairCap = billingMarker
-        ? await getQualityGateVersionRepairCap({ versionId: internalVersionId, chatId })
-        : { capped: false };
-      // Ägarbeslut 2026-12-12 («ja 2»): a version waived after our fault
-      // gets two free repairs, counted with the autofix stream's repairs of
-      // the same version. One booking under the marker's lock answers free
-      // or paid, and that answer is used. Any other free marker stays free.
-      // D04: a version the quality gate finally stopped is booked the same way.
-      const booked =
-        billingMarker && isRepairBookedOnWaivedVersion(billingMarker)
-          ? await bookStreamInterruptionRepair({
-              versionId: internalVersionId,
-              chatId,
-              claimKey,
-              acceptPaid: acceptPaidRepair === true && !versionCap.capped,
-            })
-          : null;
-      // Past the free ones without the caller's yes: refused before any
-      // work, with the cap's answer when no paid repair could run either.
-      if (booked === "cap_reached") {
-        return versionCap.capped
-          ? qualityGateVersionRepairCapResponse(versionCap)
-          : streamInterruptionRepairCapResponse();
-      }
-      const repairBooking = booked === "free" || booked === "paid" ? booked : null;
-      // A booking that found no waiver under the marker's lock (the marker
-      // changed after the policy read) leaves the repair an ordinary paid one.
-      const freeRepair = repairBooking === null ? markerIsFree && booked !== "not_waived" : repairBooking === "free";
-      if (versionCap.capped && !freeRepair) return qualityGateVersionRepairCapResponse(versionCap);
-      if (repairBooking && claimKey) bookedRepair = { claimKey, paid: repairBooking === "paid" };
-      if (repairBooking === "paid") repairCapNotice = STREAM_INTERRUPTION_REPAIR_CAP_SV;
-      if (!billingMarker || !freeRepair) {
-        const creditCheck = await prepareCredits(
-          req,
-          "prompt.refine",
-          // Startkravet följer modellen fixern kör (`repair-tier.ts`).
-          { modelId: resolveRepairTierPlan(scopedVersion.chat).preflightTier },
-          { allowFreeGeneration: false },
-        );
-        if (!creditCheck.ok) {
-          // The paid repair never runs: its booking goes back.
-          await releaseBookedRepair({ includePaid: true });
-          return repairCapNotice
-            ? await withStreamInterruptionRepairCapNotice(creditCheck.response)
-            : creditCheck.response;
-        }
-        // F07 step 2: a paid repair the customer explicitly accepted is a new
-        // order, refused while the account's build block holds, before any
-        // model call. An ordinary repair of the version (its order open or
-        // not) is the original order's repair and runs (the coordinator's
-        // decision on fynd F5, #2231); a free repair never comes here.
-        const blockRefusal = repairBooking === "paid" ? await paidRepairBuildBlockRefusal(creditCheck) : null;
-        if (blockRefusal) {
-          await releaseBookedRepair({ includePaid: true });
-          return blockRefusal;
-        }
-        if (!billingMarker) {
-          await establishGenerationBilling({
-            chatId,
-            versionId: internalVersionId,
-            userId: creditCheck.user.id,
-            isTest: creditCheck.isTest,
-            claimKey,
-            freeGenerationEligible: false,
-            usageStartsAtNow: true,
-          });
-        } else if (repairBooking !== "paid") {
-          // A paid booking already carries the request key.
-          await appendGenerationBillingClaimKey({ versionId: internalVersionId, claimKey });
-        }
-        paidRepairClaimKey = claimKey ?? null;
-      } else if (repairBooking === null) {
-        // The original generation remains free even when a failed version is
-        // repaired, but persist its request key so late usage is recoverable.
-        await appendGenerationBillingClaimKey({ versionId: internalVersionId, claimKey });
-      }
-    } catch (error) {
-      await releaseBookedRepair({ includePaid: true });
-      console.error("[repair] Billing preflight unavailable; refusing untracked LLM work:", error);
-      return NextResponse.json(
-        {
-          error: "Kostnadskontrollen kunde inte slutföras. Försök igen om en stund.",
-          code: "billing_preflight_unavailable",
-          retryable: true,
-        },
-        { status: 503 },
-      );
-    }
+    // markerless, but a manual RepairGate may still spend LLM tokens. The
+    // shared preflight (also the deploy repair's, SM-199) creates an explicitly
+    // non-free post-processing marker before taking the lease or calling the
+    // fixer, and uses the existing fixed refine price only as an eligibility
+    // preflight. Dynamic usage settlement remains the only debit.
+    const requestClaimKey = getLlmUsageContext().claimKey;
+    const preflight = await prepareRepairBilling(req, {
+      chatId,
+      versionId: internalVersionId,
+      chat: scopedVersion.chat,
+      claimKey: requestClaimKey,
+      acceptPaidRepair: acceptPaidRepair === true,
+      verificationState: scopedVersion.version.verification_state,
+    });
+    if (!preflight.ok) return preflight.response;
+    bookedRepair = preflight.booking;
+    repairCapNotice = preflight.notice;
+    paidRepairClaimKey = preflight.paidClaimKey;
 
     if (dbConfigured) {
       // Distributed lease (Plan C / P1 + Codex P2): acquire the per-version
@@ -536,6 +451,20 @@ async function handlePOST(req: Request, ctx: { params: Promise<{ chatId: string 
       await markVersionRepairing(internalVersionId, undefined, leaseRunId).catch((err) => {
         console.warn("[repair] Failed to mark version repairing:", err);
       });
+      // SM-198: from here this request's result replaces the version's, so a
+      // verdict that names no request (the watchdog after a hard kill, a later
+      // deploy repair aborting this hung row) stops it when it was paid.
+      if (requestClaimKey) {
+        const marked = await markQualityGateOpenRepair({
+          chatId,
+          versionId: internalVersionId,
+          repairRequest: { claimKey: requestClaimKey, ...(paidRepairClaimKey && { ordinaryPaid: true }) },
+        }).catch((err) => {
+          console.warn("[repair] Failed to mark the open repair:", err);
+          return null;
+        });
+        if (marked) openRepairMark = { claimKey: requestClaimKey, previous: marked.previous };
+      }
     }
 
     // Imported repos (v0-templates / ZIP imports) are repaired/gated verbatim
@@ -690,8 +619,13 @@ async function handlePOST(req: Request, ctx: { params: Promise<{ chatId: string 
       // configuration failure (`repairable: false`, which the chain and
       // `/quality-gate` count as our fault) and an advisory finding give no
       // verdict here, so they never count toward the customer's build block.
-      if (!decision.promote && decision.results?.some((result) =>
-        !result.passed && result.advisory !== true && result.repairable !== false)) routeGateRefused = true;
+      // Neither does an install that failed on our timeout, network, memory,
+      // a kill or no output (N1 on #2246); M1 on #2246: such a refusal is
+      // our fault, settled below like the fixer's provider fault.
+      if (!decision.promote && qualityGateRefusedCode(decision.results)) routeGateRefused = true;
+      else if (!decision.promote && decision.results?.some((result) => toolingInstallFailureKind(result) !== null)) {
+        routeGateOurTooling = true;
+      }
       const visualQA = maybeAnalyzeVisualQAForPassedExportable({
         exportable,
         results: decision.results,
@@ -720,6 +654,7 @@ async function handlePOST(req: Request, ctx: { params: Promise<{ chatId: string 
         });
         if (saveResult.status === "saved") {
           promoted = true;
+          repairSaved = true;
           newVersionId = saveResult.version.id;
         } else if (saveResult.status === "stale_base") {
           // #260 Codex P2: a concurrent user edit advanced files_json past the
@@ -888,7 +823,12 @@ async function handlePOST(req: Request, ctx: { params: Promise<{ chatId: string 
         // F07 (N1 on #2230): the caller chose the context, so this is never
         // our fault. `rejected` when the route's gate failed the code, else no
         // verdict (the gate could not run, or it passed and the save failed).
-        if (failedNoContext) await settleFailedVersion(currentVersionId, routeVerdict());
+        // M1 on #2246: a gate that refused only on our install tooling is ours.
+        if (failedNoContext && ourToolingRefusal()) {
+          await settleOurFaultRun(currentVersionId, "repair_route_our_tooling");
+        } else if (failedNoContext) {
+          await settleFailedVersion(currentVersionId, routeVerdict());
+        }
         // NB: `loopResult` is in TDZ here — this callback fires from inside
         // the awaited `runRepairLoop(...)` call below, so the outer
         // `const loopResult = ...` binding is not yet assigned. Use the
@@ -992,6 +932,20 @@ async function handlePOST(req: Request, ctx: { params: Promise<{ chatId: string 
       }
     }
 
+    // Point 4 of the review of #2246: the fixer's provider failed, so the run
+    // ended in our fault, not the caller's. A booking goes back, also a paid
+    // one; a paid request is stopped as `our_fault` (SM-180's rule) and the
+    // version gets no `rejected` verdict from this run.
+    // M1 on #2246: so did a gate that refused only on our own install tooling,
+    // when no check of this run refused the code.
+    const syntaxRefused = loopResult.remainingErrors > 0 || loopResult.improvedSyntax;
+    const providerFault = loopResult.fixerProviderFault === true && !loopResult.promoted;
+    const ourFault = providerFault || (!loopResult.promoted && ourToolingRefusal(syntaxRefused));
+    if (ourFault) {
+      await settleOurFaultRun(currentVersionId,
+        providerFault ? "repair_route_provider_fault" : "repair_route_our_tooling");
+    }
+
     if (!loopResult.promoted && dbConfigured && !staleBaseNoOp) {
       const stopSuffix = loopResult.earlyStopReason ? ` (${loopResult.earlyStopReason})` : "";
       // Keep this stored summary consistent with the JSON `reason` below: when
@@ -1012,7 +966,7 @@ async function handlePOST(req: Request, ctx: { params: Promise<{ chatId: string 
       // context from the caller makes every pass slower; without such a
       // refusal there is no verdict.
       ownershipLost = !(await failAfterRepair(currentVersionId, failSummary,
-        routeVerdict(loopResult.remainingErrors > 0 || loopResult.improvedSyntax)));
+        ourFault ? null : routeVerdict(syntaxRefused)));
     } else if (staleBaseNoOp) {
       // #260 Codex P2: skip failing the version — a concurrent user edit
       // advanced files_json past the repaired-from snapshot, so finalizing it
@@ -1132,6 +1086,21 @@ async function handlePOST(req: Request, ctx: { params: Promise<{ chatId: string 
     }
     return NextResponse.json({ error: "Repair failed" }, { status: 500 });
   } finally {
+    // Point 5 of the review of #2246: a run that saved nothing (no context, a
+    // stale base, a failed gate, a crash) gives the open repair back to the
+    // request whose code is still on the version, under the marker's lock and
+    // only while the place is still this request's.
+    const mark = openRepairMark;
+    if (mark && !repairSaved && resolvedChatId && internalVersionId) {
+      await restoreQualityGateOpenRepair({
+        chatId: resolvedChatId,
+        versionId: internalVersionId,
+        claimKey: mark.claimKey,
+        previous: mark.previous,
+      }).catch((err) => {
+        console.warn("[repair] Failed to restore the open repair:", err);
+      });
+    }
     if (leaseRunId && internalVersionId) {
       await releaseVersionLease(internalVersionId, leaseRunId).catch(() => {});
     }
