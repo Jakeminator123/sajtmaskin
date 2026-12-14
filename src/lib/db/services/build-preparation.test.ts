@@ -10,15 +10,14 @@ vi.mock("@/lib/db/client", async () => {
 });
 const facts = vi.hoisted(() => ({ read: vi.fn() }));
 vi.mock("@/lib/projects/business-facts-loader", () => ({ readBusinessFactsForProject: facts.read }));
-const sketch = vi.hoisted(() => ({
-  input: { routes: [] as string[], soft: [] as string[], hard: [] as string[],
-    effects: [] as { id: string; capabilityId?: string | null }[], components: [] as string[] },
-}));
-vi.mock("@/lib/builder/preparation/sketch-basis", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("@/lib/builder/preparation/sketch-basis")>()),
-  sketchCapacityInput: () => sketch.input,
+// A small chat message cap, so a rejected order text is reachable at confirmation (the real one is 800 000).
+const CHAT_CAP = vi.hoisted(() => 5_000);
+vi.mock("@/lib/builder/prompt-limits", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/builder/prompt-limits")>()),
+  MAX_CHAT_MESSAGE_CHARS: CHAT_CAP,
 }));
 
+import { createEmptySketch } from "@/lib/alina-library/sketch/operations";
 import { DEFAULT_INIT_BUILD_CHOICES } from "@/lib/builder/init-build-choices";
 import type { PreparationBasisV1 } from "@/lib/builder/preparation/types";
 import type { BusinessFactsPersisted } from "@/lib/projects/business-facts-schema";
@@ -93,7 +92,6 @@ beforeEach(() => {
   fake.projectOwners.set(owner.projectId, owner.userId);
   facts.read.mockReset();
   facts.read.mockResolvedValue(null);
-  sketch.input = { routes: [], soft: [], hard: [], effects: [], components: [] };
 });
 
 describe("saving the draft", () => {
@@ -255,14 +253,15 @@ describe("confirming a revision", () => {
   });
 
   it("needs the customer's acknowledgement of a deferred class, and refuses a rejected one", async () => {
-    sketch.input = { ...sketch.input, hard: ["stripe-checkout"] };
-    const saved = await savePreparationDraft(owner, { baseRevision: null, saveId: SAVE_A, by: "customer", basis: basis() });
+    // The init start does not carry a sketch: a basis with one gets a deferred item the customer must see.
+    const withSketch = basis({ sketch: createEmptySketch("Kafé Linnea") });
+    const saved = await savePreparationDraft(owner, { baseRevision: null, saveId: SAVE_A, by: "customer", basis: withSketch });
     if (!saved.ok) throw new Error("save failed");
 
     const unacknowledged = await confirmPreparation(owner, { revision: 1, digest: saved.digest });
     expect(unacknowledged).toMatchObject({ ok: false, reason: "capacity" });
     const report = !unacknowledged.ok && unacknowledged.reason === "capacity" ? unacknowledged.capacity : null;
-    expect(report?.items.find((item) => item.key === "hardConnections")).toMatchObject({ outcome: "deferred", ids: ["stripe-checkout"] });
+    expect(report?.items.find((item) => item.key === "sketch")).toMatchObject({ outcome: "deferred" });
     expect(confirmedRows()).toHaveLength(0);
 
     expect(await confirmPreparation(owner, { revision: 1, digest: saved.digest, acknowledgedCapacity: "0".repeat(64) }))
@@ -271,8 +270,9 @@ describe("confirming a revision", () => {
     expect(acknowledged).toMatchObject({ ok: true, capacity: report });
     expect(confirmedRows()[0]?.payload?.capacity).toEqual(report);
 
-    sketch.input = { ...sketch.input, soft: Array.from({ length: 65 }, (_, i) => `function-${i}`) };
-    await savePreparationDraft(owner, { baseRevision: 1, saveId: SAVE_B, by: "customer", basis: basis({ prompt: "Ny" }) });
+    await savePreparationDraft(owner, {
+      baseRevision: 1, saveId: SAVE_B, by: "customer", basis: basis({ prompt: "x".repeat(CHAT_CAP + 1) }),
+    });
     const draft = await readPreparationDraft(owner);
     const rejected = await confirmPreparation(owner, { revision: 2, digest: draft!.digest, acknowledgedCapacity: report!.digest });
     expect(rejected).toMatchObject({ ok: false, reason: "capacity" });
