@@ -41,6 +41,8 @@ import { VersionFeedback } from "@/components/builder/chat/VersionFeedback";
 import { Streamdown } from "streamdown";
 import { STREAMDOWN_PLAIN_COMPONENTS } from "./message-markdown";
 import { GenerationSurface } from "./GenerationSurface";
+import { SketchReceiptCard } from "./SketchReceiptCard";
+import { readSketchBuildReceipt } from "@/lib/gen/verify/sketch-receipt";
 import { useFullBuildLog, useFullBuildLogGesture } from "@/lib/builder/full-build-log";
 import { isGenerationReviewPart, reconcileCanonicalPreviewParts, type CanonicalGenerationStatus, type GenerationTurnKind } from "./generation-surface-state";
 import { code as streamdownCode } from "@streamdown/code";
@@ -650,6 +652,10 @@ const MessageListComponent = ({
           const isSyntheticSystemPrompt =
             isAutoRepairPrompt || isF3KickPrompt || isAuditPrompt || isKostnadsfriPrompt || isAgentBuildOrder;
           const isRepairInProgress = Boolean(messages[messageIndex + 1]?.isStreaming);
+          // L4 PR G: only a version built from a confirmed sketch carries a receipt.
+          const sketchReceipt = message.role === "assistant" && !message.isStreaming
+            ? readSketchBuildReceipt(rawMessage?.uiParts)
+            : null;
 
           return (
             <ConversationItem
@@ -834,6 +840,8 @@ const MessageListComponent = ({
                 ) : (
                   <UserMessage content={textContent} showInternalDetails={showInternalDetails} />
                 )}
+
+                {sketchReceipt ? <SketchReceiptCard receipt={sketchReceipt} /> : null}
 
                 {showStructuredParts && message.role === "assistant" && sources.length > 0 && (
                   <Sources>

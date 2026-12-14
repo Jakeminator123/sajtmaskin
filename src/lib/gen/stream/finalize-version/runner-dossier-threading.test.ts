@@ -30,7 +30,11 @@ const {
 } = await import("./runner");
 const { mergeGeneratedProjectFiles } = await import("../finalize-merge");
 const { buildOwnEngineGenerationStreamMeta } = await import("@/lib/own-engine/session/own-engine-build-session");
-const { CAPABILITIES_NOT_ADDED_NOTE, hasCapabilitiesNotAddedNote } = await import("../turn-summary");
+const { CAPABILITIES_NOT_ADDED_NOTE, hasCapabilitiesNotAddedNote, SITE_EFFECTS_KEPT_NOTE } = await import("../turn-summary");
+const { readSketchBuildReceipt } = await import("@/lib/gen/verify/sketch-receipt");
+const { planSketchBuild, sketchDossierResolver } = await import("@/lib/builder/preparation/sketch-build-plan");
+const { acceptanceFrozen } = await import("@/lib/builder/preparation/__fixtures__/sketch-acceptance");
+const { getAllDossiers } = await import("@/lib/gen/dossiers/registry");
 
 function decidedInput(overrides: Partial<GenerationFinalizeInput> = {}): GenerationFinalizeInput {
   const routePlan: RoutePlan = {
@@ -186,6 +190,71 @@ describe("the sketch build's pinned file → finalize", () => {
       await fastPathArgs(decidedInput({ sketchBuild }), { targetVersionId: "existing-version", repairPassIndex: 1 }),
       await fastPathArgs(decidedInput()),
     ]) expect(args).not.toHaveProperty("pinnedFiles");
+  });
+});
+
+// L4 PR G: the sketch receipt is saved on the version's message, beside the other receipts.
+describe("the sketch receipt → the saved version", () => {
+  const sketchPlan = planSketchBuild(acceptanceFrozen(), { dossierFor: sketchDossierResolver(getAllDossiers()) })!;
+  const sketchBuild = { preparation: sketchPlan.preparation, pinnedFiles: sketchPlan.pinnedFiles,
+    expect: sketchPlan.expect, sourcesDigest: null };
+  const page = { path: "app/page.tsx", content: 'export default function Page(){return <section data-sajtmaskin-part="p1" />}', language: "tsx" };
+  const lightbox = { path: "components/gallery-lightbox.tsx", content: "export function GalleryLightbox(){return null}", language: "tsx" };
+  const effects = { path: "lib/site-effects.ts", content: sketchPlan.pinnedFiles[0].content, language: "ts" };
+  const pinnedOutcome = { path: "lib/site-effects.ts", digest: "c".repeat(64), restored: true };
+
+  async function saved(input: GenerationFinalizeInput, extra: Record<string, unknown> = {}) {
+    const files = [page, lightbox, effects];
+    const stop = new Error("mocked version writer boundary");
+    const prepare = vi.spyOn(fastPath, "runFinalizeFastPath").mockResolvedValue({
+      contentForVersion: "```tsx file=app/page.tsx\nexport default function Page(){return null}\n```",
+      filesJson: JSON.stringify(files), preflightResult: { postMergeFixes: [], previewStart: { canStartPreview: true } },
+      preflightIssues: [], preflightFileCount: files.length, previewBlockingReason: null, finalizedFilesForPreview: files,
+      scaffoldRetry: null, verifierBlockingFindings: [], rejectedShrinks: [], rejectedStructural: [],
+      selectedDossierEnvKeys: [], crossFileStubs: [], stepTelemetry: {}, repairLedger: { exportInvocations: () => [] },
+      pinnedFiles: [pinnedOutcome],
+    } as never);
+    const create = vi.spyOn(chatRepo, "addAssistantMessageAndCreateDraftVersion").mockRejectedValue(stop);
+    const update = vi.spyOn(chatRepo, "addAssistantMessageAndUpdateExistingVersion").mockRejectedValue(stop);
+    try {
+      await expect(finalizeAndSaveVersion({ accumulatedContent: "Generated explanation", chatId: "sketch-receipt", model: "gpt-5.4",
+        resolvedScaffold: null, urlMap: {}, startedAt: Date.now(), runAutofix: false, generationInput: input, ...extra,
+      })).rejects.toBe(stop);
+      const [call] = [...create.mock.calls.map((args) => ({ content: String(args[1]), options: args[3] })),
+        ...update.mock.calls.map((args) => ({ content: String(args[2]), options: args[4] }))];
+      return call!;
+    } finally { prepare.mockRestore(); create.mockRestore(); update.mockRestore(); }
+  }
+
+  it("saves the receipt on the first version: a clicked function's file no page imports is file_only", async () => {
+    const lightboxEntry = getDossierById("gallery-lightbox")!;
+    const { options } = await saved(decidedInput({ sketchBuild,
+      dossierSelection: { selected: [{ entry: lightboxEntry, reason: "capability-match", configured: true }], poolSize: 1, byCapability: {} } as never }));
+    const receipt = readSketchBuildReceipt(options?.uiParts);
+    expect(receipt).toMatchObject({ checked: true, preparation: sketchPlan.preparation, pinned: [pinnedOutcome] });
+    expect(receipt!.functions).toContainEqual({ id: "gallery-lightbox", label: lightboxEntry.label, use: "file_only" });
+    expect(receipt!.parts.find((part) => part.id === "p1")).toMatchObject({ use: "on_page" });
+    expect(receipt!.parts.find((part) => part.id === "p14")).toMatchObject({ use: "missing" });
+  });
+
+  it("saves it on an in-place repair too, and never on a build without a sketch", async () => {
+    const repaired = await saved(decidedInput({ sketchBuild }), { targetVersionId: "existing-version", repairPassIndex: 1 });
+    expect(readSketchBuildReceipt(repaired.options?.uiParts)?.checked).toBe(true);
+    expect((await saved(decidedInput())).options).not.toHaveProperty("uiParts");
+  });
+
+  it("a broken expectation gives an unverified receipt, never a stopped save", async () => {
+    const broken = { ...sketchBuild, expect: {} } as unknown as NonNullable<GenerationFinalizeInput["sketchBuild"]>;
+    const { options } = await saved(decidedInput({ sketchBuild: broken }));
+    expect(readSketchBuildReceipt(options?.uiParts)).toMatchObject({ checked: false, parts: [] });
+  });
+
+  it("a follow-up whose change to the effect list was put back says so", async () => {
+    const previousFiles = [page, lightbox, effects];
+    const followUp = decidedInput({ buildSpec: { ...decidedInput().buildSpec, generationMode: "followUp" } as never });
+    const { content } = await saved(followUp, { previousFiles, previousVersionId: "base-version" });
+    expect(content).toContain(SITE_EFFECTS_KEPT_NOTE);
+    expect((await saved(decidedInput({ sketchBuild }))).content).not.toContain(SITE_EFFECTS_KEPT_NOTE);
   });
 });
 

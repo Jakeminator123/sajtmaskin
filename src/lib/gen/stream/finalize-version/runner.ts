@@ -56,6 +56,8 @@ import { parseStoredCodeFilesJson } from "@/lib/gen/stored-code-files";
 import { findUnclosedCodeProjectFile, parseCodeProject, serializeCodeProject } from "@/lib/gen/parser";
 import { collectBuiltTier3SdkModules } from "@/lib/integrations/tier3-sdk-deny";
 import { verifyAcceptedRegistrySource } from "@/lib/gen/orchestrate/source-receipt";
+import { buildSketchBuildReceipt, dossierComponentPaths } from "@/lib/gen/verify/sketch-parts";
+import { sketchReceiptPart } from "@/lib/gen/verify/sketch-receipt";
 import { withOpeningImageSelection } from "@/lib/gen/build-spec/design-plan";
 import { materializedOpeningImage } from "@/lib/gen/post-process/stock-photo-sources";
 import {
@@ -738,6 +740,8 @@ export async function finalizeAndSaveVersion(
       // D2: the turn's functions fell to the safe default (build-session meta).
       capabilitiesNotAdded: Boolean(orchestrationStreamMeta?.interpretationFallback),
       previewBlocked: Boolean(previewBlockingReason),
+      // L4 PR G: a follow-up's change to the effect list was put back (the base's file is pinned): say so.
+      siteEffectsKept: Boolean(previousFiles?.length) && Boolean(pinnedFileOutcomes?.some((outcome) => outcome.restored)),
       // "The review could not run" is not something it found: leave that
       // marker out, or a provider hiccup reads as a defect in the site.
       unresolvedFindings: [
@@ -778,6 +782,22 @@ export async function finalizeAndSaveVersion(
       baseVersionId: previousVersionId ?? null,
     });
   }
+  // L4 PR G: the sketch receipt on the version's message: each promised part,
+  // effect and clicked function against the saved files. Static, no model,
+  // never throws (`buildSketchBuildReceipt`); it decides nothing about the build.
+  const sketchBuild = generationInput?.sketchBuild;
+  const sketchReceiptParts = sketchBuild ? [sketchReceiptPart(buildSketchBuildReceipt({
+    files: turnSummaryFiles,
+    build: sketchBuild,
+    pinned: pinnedFileOutcomes,
+    functions: () => [...new Set([
+      ...selectedDossiers.map((entry) => entry.id),
+      ...sketchBuild.expect.parts.flatMap((part) => (part.dossierId ? [part.dossierId] : [])),
+    ])].flatMap((id) => {
+      const entry = selectedDossiers.find((selected) => selected.id === id) ?? getDossierById(id);
+      return entry ? [{ id, label: entry.label, componentPaths: dossierComponentPaths(entry) }] : [];
+    }),
+  }))] : null;
   const { message: assistantMsg, version: initialVersion } = targetVersionId
     ? await chatRepo.addAssistantMessageAndUpdateExistingVersion(
         chatId,
@@ -785,6 +805,7 @@ export async function finalizeAndSaveVersion(
         contentForMessage,
         filesJson,
         {
+          ...(sketchReceiptParts && { uiParts: sketchReceiptParts }),
           thinking: thinkingForPersist,
           // COALESCE-backfill: a repair never rewrites an existing selection,
           // but a legacy NULL row gets this run's keys so later restarts keep
@@ -810,6 +831,7 @@ export async function finalizeAndSaveVersion(
         thinking: thinkingForPersist,
         confirmedHeroOrder: generationInput?.confirmedHeroOrder,
         ...(acceptedRegistrySource && { acceptedRegistrySource }),
+        ...(sketchReceiptParts && { uiParts: sketchReceiptParts }),
         ...(designPlan && { designPlan }),
         // Null when empty — the column means "no dossier declared env keys".
         selectedDossierEnvKeys: selectedDossierEnvKeys.length > 0 ? selectedDossierEnvKeys : null,
