@@ -369,7 +369,13 @@ bekräftelsen och bär `startedBy`, byggorderns nyckel. En bekräftelse är en
 oföränderlig rad: `id` är `prep:` plus sha256 av
 `[project_id, revision, confirmationDigest]`, där `confirmationDigest` täcker
 underlaget och faktasnapshoten ur `project_data.meta.business`, och `payload`
-bär också kapacitetsbeskedet. Båda läses och skrivs på primärnyckeln med
+bär också kapacitetsbeskedet. Har skissen delar ur biblioteket bär `payload`
+också `sources` (L4 PR E, `sources.server.ts`): per post digests per fil,
+`contentDigest`, licens, användning (`reference`, `structure`, `none`) och
+skäl, aldrig källkod. Då täcker `confirmationDigest` även källornas digest, så
+ändrade källor ger en ny bekräftelse; utan källor är formeln oförändrad och
+nyckeln saknas, som i äldre rader. En källa som inte går att läsa nekar
+bekräftelsen innan något skrivs. Båda läses och skrivs på primärnyckeln med
 konto, projekt och källa, och projektet måste fortfarande vara kontots. En ny
 rad skrivs med `INSERT … SELECT` ur projektets rad `FOR SHARE`, så en
 kontoflytt antingen hinner först (ingen rad skrivs) eller väntar och flyttar

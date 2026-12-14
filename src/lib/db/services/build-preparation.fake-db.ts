@@ -6,6 +6,8 @@
  * being ignored, so a change to the SQL has to come with a change here.
  * `scripts/db/build-preparation.postgres.test.ts` runs the same statements
  * against Postgres (the Postgres lane), which is what proves this fake right.
+ * The frozen sources (L4 PR E) travel inside the confirmation's `payload`
+ * through the same INSERT, so they add no statement shape here.
  */
 import { drizzle } from "drizzle-orm/pg-proxy";
 

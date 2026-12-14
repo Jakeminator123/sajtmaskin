@@ -20,6 +20,7 @@ import type {
   CapacityTransport,
   ConfirmedPreparationPayload,
   FrozenPreparation,
+  FrozenSourcesV1,
   PreparationAuthor,
   PreparationBasisV1,
   PreparationConfirmation,
@@ -280,14 +281,41 @@ export type ConfirmPreparationResult =
   | { ok: true; id: string; revision: number; digest: string; capacity: CapacityReport }
   | { ok: false; reason: "stale"; current: PreparationDraftPayload | null }
   | { ok: false; reason: "capacity"; capacity: CapacityReport }
-  | { ok: false; reason: "facts_unreadable" };
+  | { ok: false; reason: "facts_unreadable" }
+  | { ok: false; reason: "sources_unreadable"; items: string[] };
+
+/** How long the confirmation waits for the sketch's sources before it refuses (our failure, nothing frozen). */
+export const PREPARATION_SOURCES_TIMEOUT_MS = 25_000;
+
+/**
+ * The sketch's sources (L4 PR E), read before anything is written. `null`
+ * without a sketch with library parts: then nothing is read and nothing
+ * stored, so the confirmation is exactly what it was before. Loaded on use,
+ * like the claim in the create route: the library modules read the server
+ * env, and a basis without a sketch never needs them.
+ */
+async function readConfirmationSources(basis: PreparationBasisV1): Promise<
+  { ok: true; sources: FrozenSourcesV1 | null } | { ok: false; items: string[] }
+> {
+  if (!basis.sketch?.parts.some((part) => part.source)) return { ok: true, sources: null };
+  const { resolveSketchSources } = await import("@/lib/builder/preparation/sources.server");
+  try {
+    const result = await resolveSketchSources(basis.sketch, AbortSignal.timeout(PREPARATION_SOURCES_TIMEOUT_MS));
+    return result.ok ? result : { ok: false, items: result.items };
+  } catch (error) {
+    console.warn("[build-preparation] Sources unreadable at confirmation", error);
+    return { ok: false, items: [] };
+  }
+}
 
 /**
  * Freezes the draft's current revision as an immutable row with the
- * project's facts and the capacity report. Only the revision and digest the
- * customer saw can be confirmed. A rejected class stops it; a deferred or
- * reduced class needs `acknowledgedCapacity` equal to the report's digest.
- * Confirming the same revision with the same facts again writes nothing.
+ * project's facts, the capacity report and the sketch's sources. Only the
+ * revision and digest the customer saw can be confirmed. A rejected class
+ * stops it; a deferred or reduced class needs `acknowledgedCapacity` equal to
+ * the report's digest. Sources or facts that cannot be read refuse it before
+ * anything is written. Confirming the same revision with the same facts and
+ * sources again writes nothing.
  */
 export async function confirmPreparation(
   owner: PreparationOwner,
@@ -298,7 +326,10 @@ export async function confirmPreparation(
   if (!draft || draft.revision !== input.revision || draft.digest !== input.digest) {
     return { ok: false, reason: "stale", current: draft };
   }
-  const capacity = evaluatePreparationCapacity(draft.basis, PREPARATION_START_TRANSPORT);
+  const read = await readConfirmationSources(draft.basis);
+  if (!read.ok) return { ok: false, reason: "sources_unreadable", items: read.items };
+  const sources = read.sources;
+  const capacity = evaluatePreparationCapacity(draft.basis, PREPARATION_START_TRANSPORT, sources);
   if (capacityRejects(capacity) ||
     (capacityNeedsAcknowledgement(capacity) && input.acknowledgedCapacity !== capacity.digest)) {
     return { ok: false, reason: "capacity", capacity };
@@ -310,13 +341,17 @@ export async function confirmPreparation(
     console.warn("[build-preparation] Facts unreadable at confirmation", owner.projectId, error);
     return { ok: false, reason: "facts_unreadable" };
   }
-  const confirmationDigest = preparationDigest({ basis: draft.basis, facts });
+  // Without sources the formula is the one every earlier confirmation was written with (pinned in the tests).
+  const confirmationDigest = preparationDigest(sources
+    ? { basis: draft.basis, facts, sources: sources.digest }
+    : { basis: draft.basis, facts });
   const id = preparationConfirmationId(owner.projectId, draft.revision, confirmationDigest);
   const done = { ok: true as const, id, revision: draft.revision, digest: draft.digest, capacity };
   if (draft.confirmed?.id === id) return done;
 
   const frozen: ConfirmedPreparationPayload = {
     v: 1, revision: draft.revision, digest: draft.digest, confirmationDigest, basis: draft.basis, facts, capacity,
+    ...(sources && { sources }),
     confirmedAt: new Date().toISOString(), confirmedBy: "customer",
   };
   // The id carries project, revision, basis and facts: a conflict is the same confirmation, kept as first written.
@@ -343,6 +378,7 @@ export async function confirmPreparation(
 }
 
 export type ClaimPreparationStartResult =
+  /** `frozen.sources` is always set here: the row's frozen sources, `null` when it has none (also every row before L4 PR E). */
   | { ok: true; frozen: FrozenPreparation }
   | { ok: false; reason: "not_found" | "not_latest" | "unconfirmed_changes" | "facts_changed" | "already_started";
       startedBy?: string };
@@ -397,7 +433,7 @@ export async function claimPreparationStart(
   if (claimed.length) {
     return { ok: true, frozen: { id: confirmed.id, revision: row.revision, digest: row.digest,
       confirmationDigest: row.confirmationDigest, basis: row.basis, facts: row.facts, capacity: row.capacity,
-      confirmedAt: row.confirmedAt } };
+      sources: row.sources ?? null, confirmedAt: row.confirmedAt } };
   }
   // Lost the arbiter: say why from the state now, without writing.
   const latest = await readPreparationDraft(owner);

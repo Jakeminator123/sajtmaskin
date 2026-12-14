@@ -21,6 +21,10 @@
  * carries it. The `"init-choices"` start does not read `basis.sketch` (L4 does),
  * so there the sketch adds one deferred item that says so, and nothing else:
  * a basis without a sketch gets the same report as before.
+ *
+ * The sketch's sources (L4 PR E) are read at confirmation, not here: the
+ * confirmation passes them in, and they add one `sources` item only when the
+ * sketch has library parts.
  */
 import { MAX_INIT_DOSSIER_IDS, MAX_PAGE_COUNT_CHOICE } from "@/lib/builder/init-build-choices";
 import { MAX_CHAT_MESSAGE_CHARS } from "@/lib/builder/prompt-limits";
@@ -29,7 +33,7 @@ import { START_BUILD_PROMPT_MAX_CHARS } from "@/lib/openclaw/text-field-actions"
 import { preparationDigest } from "./digest";
 import { preparedOrderText } from "./order-text";
 import { sketchCapacityInput, type SketchCapacityInput } from "./sketch-basis";
-import type { CapacityItem, CapacityReport, CapacityTransport, PreparationBasisV1 } from "./types";
+import type { CapacityItem, CapacityReport, CapacityTransport, FrozenSourcesV1, PreparationBasisV1 } from "./types";
 
 type TransportLimits = { pages: number; softFunctions: number; components: number; orderText: number };
 
@@ -144,18 +148,52 @@ function sketchNotCarriedItem(parts: number): CapacityItem {
   };
 }
 
+/**
+ * The sketch's frozen sources (L4 PR E): told before confirming which parts
+ * travel only as structure or description, and why. Nothing is cut in a file:
+ * an item over the source budget, a licence outside the allowlist or an item
+ * the library does not have becomes `structure` or `none` here, and the
+ * customer acknowledges exactly this report.
+ */
+function sourcesItem(sources: FrozenSourcesV1): CapacityItem {
+  const reference = sources.items.filter((source) => source.use === "reference");
+  const structure = sources.items.filter((source) => source.use === "structure");
+  const none = sources.items.filter((source) => source.use === "none");
+  const requested = sources.items.reduce((sum, source) => sum + (source.use === "none" ? 0 : source.chars), 0);
+  if (!structure.length && !none.length) {
+    return {
+      key: "sources", limit: sources.budgetChars, requested, outcome: "fits", ids: [],
+      customerText: `${reference.length} ${reference.length === 1 ? "del följer" : "delar följer"} med med sin källkod som förlaga.`,
+    };
+  }
+  const lines = [
+    ...(reference.length ? [`${reference.length} ${reference.length === 1 ? "del följer" : "delar följer"} med med sin källkod som förlaga.`] : []),
+    ...structure.map((source) => `${source.item} följer med som uppbyggnad utan kod: ${source.reason}`),
+    ...none.map((source) => `${source.item} byggs från delens namn och anteckning: ${source.reason}`),
+  ];
+  return {
+    key: "sources", limit: sources.budgetChars, requested, outcome: "reduced",
+    ids: [...structure, ...none].map((source) => source.item),
+    customerText: lines.join(" "),
+  };
+}
+
 const NO_SKETCH: SketchCapacityInput = {
   routes: [], parts: [], soft: [], hard: [], effects: [], components: [], orderChars: null,
 };
 
 /**
- * The capacity report for one basis and transport. Pure: the same basis and
- * transport always give the same report and digest. Nothing is cut here; the
- * outcome tells the confirmation what the customer must see or change.
+ * The capacity report for one basis and transport. Pure: the same basis,
+ * transport and sources always give the same report and digest. Nothing is
+ * cut here; the outcome tells the confirmation what the customer must see or
+ * change. `sources` are the sketch's sources as read at confirmation
+ * (`sources.server.ts`); without them (no sketch, or a sketch without library
+ * parts) the report is exactly what it was before L4 PR E.
  */
 export function evaluatePreparationCapacity(
   basis: PreparationBasisV1,
   transport: CapacityTransport,
+  sources: FrozenSourcesV1 | null = null,
 ): CapacityReport {
   const limits = limitsFor(transport);
   // Only the agent order carries the sketch; the init start does not read it (see the header).
@@ -178,6 +216,7 @@ export function evaluatePreparationCapacity(
     hardConnectionsItem(hard),
     componentsItem(unique(sketch.components), limits.components),
     orderTextOf(basis, transport, limits.orderText, sketch.orderChars ?? null),
+    ...(sources?.items.length ? [sourcesItem(sources)] : []),
     ...(transport === "init-choices" && basis.sketch ? [sketchNotCarriedItem(basis.sketch.parts.length)] : []),
   ];
   return { transport, items, digest: preparationDigest({ transport, items }) };

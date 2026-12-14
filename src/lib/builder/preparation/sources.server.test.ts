@@ -1,0 +1,268 @@
+// @vitest-environment node
+import { beforeEach, describe, expect, it, vi } from "vitest";
+
+// Kontraktet §7 prov 4 (L4 PR E). Biblioteket (`callLibraryTool`, mönster
+// `library-facts.server.test.ts`) och katalogens läsning är stubbade: inga
+// nätanrop mot Studio eller registren, inga modellanrop.
+const mocks = vi.hoisted(() => ({ call: vi.fn(), catalogue: vi.fn() }));
+vi.mock("@/lib/env", () => ({ getServerEnv: () => ({}) }));
+vi.mock("@/lib/alina-library/library-client.server", async (original) => ({
+  ...(await original<typeof import("@/lib/alina-library/library-client.server")>()),
+  callLibraryTool: mocks.call,
+}));
+vi.mock("@/lib/openclaw/component-source.server", async (original) => ({
+  ...(await original<typeof import("@/lib/openclaw/component-source.server")>()),
+  readComponentSeedSource: mocks.catalogue,
+}));
+
+import type { LibraryItemFacts } from "@/lib/alina-library/contract";
+import { LibraryClientError, type LibraryCallResult } from "@/lib/alina-library/library-client.server";
+import type { LibrarySketch } from "@/lib/alina-library/sketch/model";
+import { buildSketch } from "@/lib/alina-library/sketch/test-helpers";
+import { DEFAULT_INIT_BUILD_CHOICES } from "@/lib/builder/init-build-choices";
+import { capacityNeedsAcknowledgement, capacityRejects, evaluatePreparationCapacity } from "./capacity";
+import { frozenSourcesSchema } from "./schema";
+import {
+  readSourceSeeds,
+  resolveSketchSources,
+  SKETCH_SOURCE_BUDGET_CHARS,
+  sketchSourceRefs,
+  sourceUse,
+  type FrozenSourcesV1,
+} from "./sources.server";
+import type { PreparationBasisV1 } from "./types";
+
+const signal = new AbortController().signal;
+const ok = (value: unknown): LibraryCallResult => ({ ok: true, value, text: JSON.stringify(value), bytes: 1 });
+const toolError = (text: string): LibraryCallResult => ({ ok: false, value: text, text, bytes: text.length });
+
+type StudioItem = {
+  license: { spdx: string; status?: string } | null;
+  compatibility?: string;
+  files: { path: string; content: string }[];
+  registryDependencies?: string[];
+  missing?: boolean;
+  down?: boolean;
+};
+
+/** Library answers per item name, as Studio 4.1 gives them (`library-facts.server.ts` header). */
+let studio: Record<string, StudioItem> = {};
+let catalogue: Record<string, { title: string; files: { path: string; content: string }[] } | null> = {};
+
+function libraryAnswers() {
+  mocks.call.mockImplementation(async (tool: string, args: Record<string, unknown>) => {
+    const ref = (tool === "get_registry_item" ? args : (args.items as Record<string, unknown>[])[0]) as { registry: string; name: string };
+    const entry = studio[ref.name];
+    if (!entry || entry.down) throw new LibraryClientError("timeout", "Library call timed out");
+    if (entry.missing) return toolError(`HTTP 404 från ${ref.registry}`);
+    const id = `${ref.registry}/${ref.name}`;
+    const item = { id, registry: ref.registry, name: ref.name, type: "registry:block", dependencies: ["motion"],
+      registryDependencies: entry.registryDependencies ?? [], files: entry.files, license: entry.license };
+    if (tool === "get_registry_item") return ok(item);
+    if (tool === "assess_compatibility") return ok({ items: [{ id, status: entry.compatibility ?? "candidate", issues: [] }], failures: [], complete: true });
+    return ok({
+      // A dependency given as a URL comes back without files, as an unresolved one would.
+      items: [item, ...(entry.registryDependencies ?? []).filter((dep) => !dep.includes("://")).map((dep) =>
+        ({ id: `@shadcn/${dep}`, files: [{ path: `components/ui/${dep}.tsx`, content: `export function ${dep}() {}` }] }))],
+      dependencies: ["motion"], warnings: [], complete: true,
+    });
+  });
+  mocks.catalogue.mockImplementation(async (itemId: string) => {
+    const entry = catalogue[itemId.split("/")[1]!];
+    return entry ? { ...entry, dependencies: ["lucide-react"], registryDependencies: ["button"] } : null;
+  });
+}
+
+const code = (name: string, chars = 0) =>
+  `export function ${name}() {\n  return <section />;\n}\n${"// x\n".repeat(Math.ceil(chars / 5))}`;
+
+/** Startsidan: hero ur katalogen (p1) med marquee ur Studio (p2), sedan /om med en sektion ur Studio (p3). */
+function sketchWith(): LibrarySketch {
+  return buildSketch([
+    { op: "add_part", kind: "section", title: "Hero", source: { registry: "@tailark-oss", name: "hero-1" } },
+    { op: "add_part", kind: "component", title: "Logotyper", parentId: "p1", source: { registry: "@magicui", name: "marquee" } },
+    { op: "add_route", path: "/om", title: "Om oss" },
+    { op: "add_part", kind: "section", title: "Team", route: "/om", source: { registry: "@reui", name: "team-1" } },
+    { op: "add_part", kind: "section", title: "Fri text", route: "/om" },
+  ], "Kafé Linnea");
+}
+
+function basis(sketch: LibrarySketch | null): PreparationBasisV1 {
+  return {
+    version: 1, entry: "lab", prompt: "En sajt för ett kafé.", choices: { ...DEFAULT_INIT_BUILD_CHOICES },
+    theme: { designThemePreset: null, themeColors: null },
+    requirements: { goals: [], tone: null, include: [], exclude: [] },
+    suggestions: [], factSuggestions: { registerAddress: null }, sketch,
+  };
+}
+
+async function resolved(sketch = sketchWith(), options: Parameters<typeof resolveSketchSources>[2] = { env: "preview" }): Promise<FrozenSourcesV1> {
+  const result = await resolveSketchSources(sketch, signal, options);
+  if (!result.ok || !result.sources) throw new Error(`resolve failed: ${JSON.stringify(result)}`);
+  return result.sources;
+}
+
+beforeEach(() => {
+  mocks.call.mockReset();
+  mocks.catalogue.mockReset();
+  studio = {
+    marquee: { license: { spdx: "MIT", status: "allowed" }, files: [{ path: "components/marquee.tsx", content: code("Marquee") }] },
+    "team-1": { license: { spdx: "GPL-3.0" }, files: [{ path: "components/team.tsx", content: code("Team") }] },
+  };
+  catalogue = { "hero-1": { title: "Hero 1", files: [{ path: "components/hero-1.tsx", content: code("Hero1") }] } };
+  libraryAnswers();
+});
+
+describe("which source a customer site may use (Q1)", () => {
+  const facts = (over: Partial<LibraryItemFacts>): LibraryItemFacts => ({
+    exists: true, type: "registry:block", description: null, fileCount: 1, files: [], dependencies: [], registryDependencies: [],
+    license: "MIT (allowed)", sourceUrl: null, compatibility: "candidate", compatibilityReasons: [], ...over,
+  });
+
+  it.each([
+    ["MIT (allowed)", "candidate", "reference"],
+    ["Apache-2.0", "needs-adaptation", "reference"],
+    ["ISC (allowed)", "unknown", "reference"],
+    ["BSD-3-Clause (allowed)", "candidate", "reference"],
+    ["MIT (review)", "candidate", "structure"],
+    ["GPL-3.0 (allowed)", "candidate", "structure"],
+    ["okänd licens (allowed)", "candidate", "structure"],
+    [null, "candidate", "structure"],
+    ["MIT (allowed)", "incompatible", "none"],
+  ] as const)("Studio: licens %s, %s → %s", (license, compatibility, use) => {
+    expect(sourceUse(facts({ license, compatibility }), "@magicui/x", "production").use).toBe(use);
+  });
+
+  it("a missing Studio item is none; a catalogue block is reference, except a preview-only registry in production", () => {
+    expect(sourceUse(facts({ exists: false }), "@magicui/x", "preview").use).toBe("none");
+    expect(sourceUse(facts({ license: null }), "@tailark-oss/hero-1", "production").use).toBe("reference");
+    expect(sourceUse(facts({}), "@klarhimmel/hero", "preview").use).toBe("reference");
+    expect(sourceUse(facts({}), "@klarhimmel/hero", "production"))
+      .toEqual({ use: "none", reason: "Registret finns bara i förhandsmiljön, inte i produktion." });
+  });
+});
+
+describe("freezing at confirmation", () => {
+  it("reads each item once, in page order, and stores digests and facts but never code", async () => {
+    const sources = await resolved();
+    expect(sources.items.map((source) => [source.item, source.provider, source.use])).toEqual([
+      ["@tailark-oss/hero-1", "catalogue", "reference"],
+      ["@magicui/marquee", "studio", "reference"],
+      ["@reui/team-1", "studio", "structure"],
+    ]);
+    expect(sources.budgetChars).toBe(SKETCH_SOURCE_BUDGET_CHARS);
+    expect(SKETCH_SOURCE_BUDGET_CHARS).toBe(42_000);
+    expect(frozenSourcesSchema.parse(sources)).toEqual(sources);
+    expect(JSON.stringify(sources)).not.toContain("return <section />");
+    expect(sources.items[0]!.fileDigests).toEqual({ "components/hero-1.tsx": expect.stringMatching(/^[0-9a-f]{64}$/) });
+    expect(sources.items[2]).toMatchObject({ license: "GPL-3.0", reason: expect.stringContaining("GPL-3.0") });
+  });
+
+  it("gives the same content digest whatever order the library lists files in, and another for changed code", async () => {
+    studio.marquee!.files = [
+      { path: "b.tsx", content: code("B") }, { path: "a.tsx", content: code("A") },
+    ];
+    const first = (await resolved()).items[1]!;
+    studio.marquee!.files = [...studio.marquee!.files].reverse();
+    const reordered = (await resolved()).items[1]!;
+    expect(reordered.contentDigest).toBe(first.contentDigest);
+    expect(Object.keys(reordered.fileDigests)).not.toEqual(Object.keys(first.fileDigests));
+    studio.marquee!.files = [{ path: "a.tsx", content: code("A") }, { path: "b.tsx", content: code("B2") }];
+    expect((await resolved()).items[1]!.contentDigest).not.toBe(first.contentDigest);
+  });
+
+  it("counts registry dependency files in the digest and marks missing ones incomplete", async () => {
+    studio.marquee!.registryDependencies = ["button"];
+    const complete = (await resolved()).items[1]!;
+    expect(complete).toMatchObject({ complete: true, fileDigests: { "@shadcn/button#components/ui/button.tsx": expect.any(String) } });
+    studio.marquee!.registryDependencies = ["button", "https://example.test/r/dialog.json"];
+    expect((await resolved()).items[1]!.complete).toBe(false);
+  });
+
+  it("spends the budget in page order and turns what does not fit into structure, told in the capacity report", async () => {
+    catalogue["hero-1"]!.files = [{ path: "components/hero-1.tsx", content: code("Hero1", 900) }];
+    studio.marquee!.files = [{ path: "components/marquee.tsx", content: code("Marquee", 900) }];
+    const heroChars = code("Hero1", 900).length;
+    const sources = await resolved(sketchWith(), { env: "preview", budgetChars: heroChars + 10 });
+    expect(sources.items.map((source) => source.use)).toEqual(["reference", "structure", "structure"]);
+    expect(sources.items[1]!.reason).toMatch(/ryms inte i bygget/);
+
+    const report = evaluatePreparationCapacity(basis(sketchWith()), "init-choices", sources);
+    const row = report.items.find((item) => item.key === "sources")!;
+    expect(row).toMatchObject({ outcome: "reduced", limit: heroChars + 10, ids: ["@magicui/marquee", "@reui/team-1"] });
+    expect(row.customerText).toMatch(/^1 del följer med med sin källkod som förlaga\. @magicui\/marquee följer med som uppbyggnad utan kod: /);
+    expect(capacityNeedsAcknowledgement(report)).toBe(true);
+    expect(capacityRejects(report)).toBe(false);
+    // Without sources, the report is exactly the one before L4 PR E.
+    expect(evaluatePreparationCapacity(basis(sketchWith()), "init-choices", null))
+      .toEqual(evaluatePreparationCapacity(basis(sketchWith()), "init-choices"));
+  });
+
+  it("refuses with the item named when a read fails on our side, and reads nothing for a sketch without sources", async () => {
+    studio.marquee!.down = true;
+    expect(await resolveSketchSources(sketchWith(), signal, { env: "preview" }))
+      .toEqual({ ok: false, reason: "sources_unreadable", items: ["@magicui/marquee"] });
+    studio.marquee!.down = false;
+    catalogue["hero-1"] = null;
+    expect(await resolveSketchSources(sketchWith(), signal, { env: "preview" }))
+      .toEqual({ ok: false, reason: "sources_unreadable", items: ["@tailark-oss/hero-1"] });
+
+    mocks.call.mockClear();
+    mocks.catalogue.mockClear();
+    const plain = buildSketch([{ op: "add_part", kind: "section", title: "Fri text" }]);
+    expect(await resolveSketchSources(plain, signal)).toEqual({ ok: true, sources: null });
+    expect(mocks.call).not.toHaveBeenCalled();
+    expect(mocks.catalogue).not.toHaveBeenCalled();
+  });
+
+  it("freezes an item the library does not have as none, without refusing", async () => {
+    studio.marquee!.missing = true;
+    expect((await resolved()).items[1]).toMatchObject({ use: "none", chars: 0, fileDigests: {} });
+  });
+
+  it("lists each item once even when several parts use it", () => {
+    const twice = buildSketch([
+      { op: "add_part", kind: "section", title: "A", source: { registry: "@magicui", name: "marquee" } },
+      { op: "add_part", kind: "section", title: "B", source: { registry: "@magicui", name: "marquee" } },
+    ]);
+    expect(sketchSourceRefs(twice)).toEqual([{ registry: "@magicui", name: "marquee" }]);
+  });
+});
+
+describe("reading the seeds at the start", () => {
+  it("gives reference code whole and structure without code", async () => {
+    const sources = await resolved();
+    const read = await readSourceSeeds(sources, signal, { env: "preview" });
+    expect(read.ok).toBe(true);
+    const seeds = (read as { seeds: string }).seeds;
+    expect(seeds).toMatch(/^REGISTRY SEED \(frozen with the customer's confirmed sketch\)/);
+    expect(seeds).toContain(`Registerblock @tailark-oss/hero-1 («Hero 1»), paket: lucide-react:\n\`\`\`tsx components/hero-1.tsx\n${code("Hero1")}\n\`\`\``);
+    expect(seeds).toContain(code("Marquee"));
+    expect(seeds).toContain("REGISTRY STRUCTURE");
+    expect(seeds).toContain("- components/team.tsx (exporterar Team)");
+    expect(seeds).not.toContain(code("Team"));
+    expect(seeds).not.toContain("klippt");
+  });
+
+  it("refuses with sources_changed when an item changed after the confirmation", async () => {
+    const sources = await resolved();
+    studio.marquee!.files = [{ path: "components/marquee.tsx", content: code("MarqueeV2") }];
+    expect(await readSourceSeeds(sources, signal, { env: "preview" }))
+      .toEqual({ ok: false, reason: "sources_changed", items: ["@magicui/marquee"] });
+  });
+
+  it("refuses with sources_unreadable when the library is down at the start", async () => {
+    const sources = await resolved();
+    studio["team-1"]!.down = true;
+    expect(await readSourceSeeds(sources, signal, { env: "preview" }))
+      .toEqual({ ok: false, reason: "sources_unreadable", items: ["@reui/team-1"] });
+  });
+
+  it("names incomplete registry dependencies in the seed", async () => {
+    studio.marquee!.registryDependencies = ["dialog"];
+    const sources = await resolved();
+    sources.items[1]!.complete = false;
+    const read = await readSourceSeeds(sources, signal, { env: "preview" });
+    expect((read as { seeds: string }).seeds).toContain("; registerberoendena kom inte med i sin helhet");
+  });
+});
