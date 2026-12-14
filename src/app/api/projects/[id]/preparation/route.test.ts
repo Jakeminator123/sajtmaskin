@@ -15,7 +15,10 @@ const mocks = vi.hoisted(() => ({
   readBusinessFactsForProject: vi.fn(),
   resolveSketchSources: vi.fn(),
   alinaAvailable: vi.fn(),
+  readQuickStartPrefill: vi.fn(),
 }));
+// Leverans 5 PR O: the campaign's read of the mail start (its own test); the prefill's save is the real service.
+vi.mock("@/lib/db/services/kostnadsfri-preparation-prefill", () => ({ readQuickStartPrefill: mocks.readQuickStartPrefill }));
 vi.mock("@/lib/rate-limit", () => ({
   withRateLimit: (_req: Request, _bucket: string, handler: () => Promise<Response>) => handler(),
 }));
@@ -34,7 +37,11 @@ import { buildSketch } from "@/lib/alina-library/sketch/test-helpers";
 import { DEFAULT_INIT_BUILD_CHOICES } from "@/lib/builder/init-build-choices";
 import { preparationFakeDb as fake } from "@/lib/db/services/build-preparation.fake-db";
 import { preparationDraftId } from "@/lib/db/services/build-preparation";
+import { prefillPreparationFromQuickStart } from "@/lib/db/services/build-preparation-prefill";
 import { BUILD_REQUEST_SOURCE } from "@/lib/db/services/build-request";
+import { basisFromQuickStart, type QuickStartPrefillInput } from "@/lib/builder/preparation/prefill-quick-start";
+import { buildAlinaQuestions } from "@/lib/kostnadsfri/alina-questions";
+import { prepareQuickSite } from "@/lib/kostnadsfri/quick-site";
 import { POST as CONFIRM } from "./confirm/route";
 import { GET, PUT } from "./route";
 
@@ -73,6 +80,7 @@ beforeEach(() => {
   mocks.getProjectByIdForOwner.mockResolvedValue({ id: PROJECT, user_id: USER });
   mocks.readBusinessFactsForProject.mockResolvedValue(null);
   mocks.alinaAvailable.mockReturnValue(false);
+  mocks.readQuickStartPrefill.mockResolvedValue(null);
 });
 
 // §5 prov 4.
@@ -287,5 +295,125 @@ describe("conflicts and refusals", () => {
     });
     fake.onStatement(() => undefined);
     expect((await (await call("GET")).json()).draft.confirmed).toMatchObject({ id: first.confirmed.id });
+  });
+});
+
+// Leverans 5 PR O: the mail customer's prefill. The campaign's read is stubbed
+// (`kostnadsfri-preparation-prefill.test.ts` holds it); the draft is written by
+// the real service over the in-memory `prompt_handoffs`.
+describe("the mail customer's prefill", () => {
+  const owner = { userId: USER, projectId: PROJECT };
+  const site = prepareQuickSite({ companyName: "Provekafé AB", industry: "Restaurang/Café", businessDescription: "Kafé med kaffe och bakverk." })!;
+  const [focus] = buildAlinaQuestions(site);
+  const mailStart = (): QuickStartPrefillInput => ({
+    record: {
+      version: 1, id: "0b1c2d3e-4f50-4617-8899-aabbccddeeff", projectId: PROJECT, chatId: "chat_1",
+      initialVersionId: "version_1", createdAt: 1, consumedAt: null,
+      answers: [
+        { questionId: "focus", position: 1, kind: "choice", choiceId: focus.choices[0].id, label: focus.choices[0].label },
+        { questionId: "edge", position: 3, kind: "text", text: "Vi bakar allt själva" },
+      ],
+      style: "warm",
+    },
+    site,
+    company: { companyName: "Provekafé AB", industryLabel: "Kafé", place: "Göteborg" },
+    registerAddress: { street: "Kafégatan 1", postalCode: "411 01", city: "Göteborg" },
+  });
+  const draftRows = () => [...fake.rows.values()].filter((row) => row.id === preparationDraftId(PROJECT));
+  const inserts = () => handoffStatements().filter((s) => s.text.startsWith("insert into"));
+
+  beforeEach(() => {
+    mocks.readQuickStartPrefill.mockResolvedValue(mailStart());
+  });
+
+  it("writes the start's answers as revision 1 by «prefill» the first time, and only reads it back after", async () => {
+    const first = await call("GET");
+    expect(first.status).toBe(200);
+    const body = await first.json();
+    expect(body.draft).toEqual({
+      revision: 1, digest: expect.stringMatching(/^[0-9a-f]{64}$/), basis: basisFromQuickStart(mailStart()),
+      updatedBy: "prefill", confirmed: null,
+    });
+    expect(body.draft.basis).toMatchObject({ entry: "mail-quickstart", choices: { style: "warm" },
+      factSuggestions: { registerAddress: { status: "unconfirmed" } } });
+    expect(mocks.readQuickStartPrefill).toHaveBeenCalledWith(owner);
+
+    const reload = await (await call("GET")).json();
+    expect(reload).toEqual(body);
+    // The reload finds the draft and never asks the campaign again.
+    expect(mocks.readQuickStartPrefill).toHaveBeenCalledTimes(1);
+    expect(draftRows()).toHaveLength(1);
+    expect(inserts()).toHaveLength(1);
+  });
+
+  it("gives two tabs opening at once one draft and the same revision", async () => {
+    const [a, b] = await Promise.all([call("GET"), call("GET")]);
+    const [first, second] = [await a.json(), await b.json()];
+    expect(first.draft).toMatchObject({ revision: 1, updatedBy: "prefill" });
+    expect(second.draft).toEqual(first.draft);
+    expect(draftRows()).toHaveLength(1);
+  });
+
+  it("keeps the customer's change over a reload, and the customer can confirm the prefilled basis", async () => {
+    const prefilled = (await (await call("GET")).json()).draft;
+    const changed = { ...prefilled.basis, choices: { ...prefilled.basis.choices, style: "minimal" } };
+    const saved = await call("PUT", { baseRevision: 1, saveId: SAVE_X, by: "customer", basis: changed });
+    expect(saved.status).toBe(200);
+    expect(await saved.json()).toMatchObject({ revision: 2 });
+
+    const reload = (await (await call("GET")).json()).draft;
+    expect(reload).toMatchObject({ revision: 2, updatedBy: "customer", basis: { choices: { style: "minimal" } } });
+    expect(mocks.readQuickStartPrefill).toHaveBeenCalledTimes(1);
+
+    const confirmed = await call("POST", { revision: 2, digest: reload.digest });
+    expect(confirmed.status).toBe(200);
+    expect(await confirmed.json()).toMatchObject({ confirmed: { revision: 2, digest: reload.digest } });
+  });
+
+  it("never writes over a draft the customer saved first, nor over a customer's change after it", async () => {
+    const own = await (await save()).json();
+    const opened = (await (await call("GET")).json()).draft;
+    expect(opened).toMatchObject({ revision: 1, digest: own.digest, updatedBy: "customer", basis: basis() });
+    expect(mocks.readQuickStartPrefill).not.toHaveBeenCalled();
+
+    // The prefill itself, run against a draft that exists, inserts nothing and changes nothing.
+    await call("PUT", { baseRevision: 1, saveId: "22222222-2222-4222-8222-222222222222", by: "customer",
+      basis: basis("En sajt för ett kafé i Göteborg.") });
+    const before = structuredClone(draftRows()[0]);
+    const after = await prefillPreparationFromQuickStart(owner);
+    expect(after).toMatchObject({ revision: 2, updatedBy: "customer", basis: { prompt: "En sajt för ett kafé i Göteborg." } });
+    expect(draftRows()).toEqual([before]);
+  });
+
+  it("answers a customer's first save that races the prefill with 409 and the prefill, never an overwrite", async () => {
+    const prefilled = (await (await call("GET")).json()).draft;
+    const late = await save();
+    expect(late.status).toBe(409);
+    expect(await late.json()).toMatchObject({ error: "preparation_stale",
+      current: { revision: 1, digest: prefilled.digest, basis: prefilled.basis } });
+  });
+
+  it("never touches a confirmed revision", async () => {
+    const prefilled = (await (await call("GET")).json()).draft;
+    const confirmed = await call("POST", { revision: 1, digest: prefilled.digest });
+    expect(confirmed.status).toBe(200);
+    const { confirmed: pointer } = await confirmed.json();
+    const before = structuredClone(draftRows()[0]);
+
+    expect(await prefillPreparationFromQuickStart(owner)).toMatchObject({ revision: 1, confirmed: { id: pointer.id } });
+    expect(draftRows()).toEqual([before]);
+    expect((await (await call("GET")).json()).draft).toMatchObject({ revision: 1, updatedBy: "prefill",
+      confirmed: { revision: 1, id: pointer.id, startedBy: null } });
+  });
+
+  it("opens empty, as before, when the campaign cannot be read or has nothing to prefill", async () => {
+    mocks.readQuickStartPrefill.mockRejectedValueOnce(new Error("db down"));
+    const failed = await call("GET");
+    expect(failed.status).toBe(200);
+    expect((await failed.json()).draft).toBeNull();
+
+    mocks.readQuickStartPrefill.mockResolvedValueOnce({ ...mailStart(), record: { ...mailStart().record, answers: [], style: undefined } });
+    expect((await (await call("GET")).json()).draft).toBeNull();
+    expect(inserts()).toHaveLength(0);
   });
 });
