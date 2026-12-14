@@ -200,7 +200,7 @@ export async function resolveOrchestrationBase(
   // prompt carries previous file content on follow-ups and would otherwise
   // pin needsAuth/needsEcommerce to whatever the previous version imported.
   const intentSourcePrompt = input.originalCustomerPrompt ?? input.capabilitiesPrompt ?? input.rawPrompt ?? prompt;
-  const literalCustomerExclusions = detectLiteralCustomerExclusions(intentSourcePrompt);
+  const textExclusions = detectLiteralCustomerExclusions(intentSourcePrompt);
   const globalVideoExclusion = readGlobalVideoExclusion(intentSourcePrompt);
   // PR-4: on `interpretation` a turn that skips the customer interpretation on
   // purpose keeps today's path (`interpretationExempt`, F1 on #2068). A site
@@ -234,6 +234,11 @@ export async function resolveOrchestrationBase(
   const explicitDossierIds = detectRequestedDossierIds(intentSourcePrompt);
   const clickedDossierIds = [...explicitDossierIds, ...(initBuildChoices?.dossierIds ?? [])];
   const catalogChoices = clickedDossierIds.flatMap((id) => getDossierById(id)?.capability ?? []);
+  // L2 PR C: with confirmed choices a click beats a "no" in the free text (the
+  // confirmed requirements included). Only the basis' own deselections
+  // (`init-exclusions.ts`) remove a clicked block. Without the flag unchanged.
+  const keptByClick = new Set(confirmedChoicesOnly ? catalogChoices.map(normalizeCapabilityId) : []);
+  const literalCustomerExclusions = textExclusions.filter((id) => !keptByClick.has(id));
   const explicit3DChoice = catalogChoices.some(isThreeDCapability);
   // PR-4 (plan 2026-12-08 §5.1, D1): on `interpretation` the validated
   // interpretation is the only source of capability ids. Clicks win, every
@@ -409,7 +414,7 @@ export async function resolveOrchestrationBase(
     ...literalExclusions,
     ...(literalExclusions.includes("ecommerce") && !readdedCapabilities.includes("payments") && !inferredCapabilities.needsPayments ? ["payments"] : []),
     ...(semantic?.excludedIds ?? []),
-  ].filter((capability) => !readdedCapabilities.includes(capability) &&
+  ].filter((capability) => !readdedCapabilities.includes(capability) && !keptByClick.has(capability) &&
     (!scopedStructuralCapabilities.has(capability) || (capability === "video-embed" && globalVideoExclusion)));
   const removedCapabilities = [...new Set([
     ...customerRemovedCapabilities,

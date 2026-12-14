@@ -98,6 +98,22 @@ describe("the dead receipt rule as SQL", () => {
     }
   });
 
+  // L2 PR C: `payload->'preparation'->>'id'` is what locks the confirmation, also after a re-arm replaced the payload.
+  it("writes the confirmation into the receipt at the first insert and again when a dead receipt is re-armed", async () => {
+    const preparation = { id: "prep:" + "b".repeat(64), revision: 2, digest: "a".repeat(64) };
+    await acceptBuildRequest(order, undefined, { message: "Bygg", newSite: true, preparation });
+    const insert = sent.queries.find((text) => text.startsWith("insert"))!;
+    const rearm = sent.queries.find((text) => text.startsWith("update"))!;
+    expect(JSON.parse(sent.params.get(insert)!.at(-1) as string)).toMatchObject({ pending: true, requestKey: key, preparation });
+    expect(rearm).toMatch(/^update "prompt_handoffs" set "prompt" = \$1, "payload" = \$2, /);
+    expect(JSON.parse(sent.params.get(rearm)![1] as string)).toMatchObject({ pending: true, requestKey: key, preparation });
+
+    sent.queries.length = 0;
+    await acceptBuildRequest(order, undefined, { message: "Bygg", newSite: true });
+    const plain = sent.queries.find((text) => text.startsWith("insert"))!;
+    expect(JSON.parse(sent.params.get(plain)!.at(-1) as string)).not.toHaveProperty("preparation");
+  });
+
   it("re-arms only a pending receipt of the same order that nothing was saved or charged for", async () => {
     const { rearm } = await receiptQueries();
     expect(rearm).toMatch(/^update "prompt_handoffs" set "payload" = \$1, "created_at" = now\(\) where /);
