@@ -35,6 +35,7 @@ inte hela katalogen. Arkitektur och kontrakt finns via [docs-routern](../README.
 | Aktivering och verifiering av användardomäner | [Branded URL:er](branded-user-urls.md) |
 | GitHub-organisation och App för kundsajters kodbackup och överlämning | [GitHub sites-org](github-sites-org.md) |
 | Publika exempel och deras livebevis | [Showcase](showcase-exempel.md) |
+| Adminlabbet där Alina slår upp i komponentregister, ändrar en skiss och skriver byggdirektiv | [Alinas registerbibliotek](alina-registerbibliotek.md) |
 | Avgränsat Search Ads-test | [Google Ads](google-ads-search-test.md) |
 
 En runbook ger inte i sig mandat att pusha, promota, ändra databaser eller
