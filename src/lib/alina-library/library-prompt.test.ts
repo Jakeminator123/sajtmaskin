@@ -26,6 +26,21 @@ describe("registerbibliotekets prompt", () => {
     expect(prompt).not.toMatch(/gateway|openclaw|\bmcp\b/i);
   });
 
+  it("i förberedelsen nämner prompten bara kundens verktyg och förbjuder källkod i svaret", () => {
+    const prompt = buildLibrarySystemPrompt({ userName: "Eva", preparation: true });
+    for (const tool of ["write_build_directive", "library_create_design_preset", "sketch_compile_directive", "library_get_install"]) {
+      expect(prompt).not.toContain(tool);
+    }
+    for (const phrase of ["library_list_design_options", "present_proposals", "sketch_apply", "Visa aldrig källkod"]) {
+      expect(prompt).toContain(phrase);
+    }
+    // The lab keeps its tools.
+    expect(buildLibrarySystemPrompt()).toContain("library_create_design_preset");
+    const message = buildLibraryQuestionMessage({ question: "Vad passar?", preparation: true });
+    expect(message).toContain("[Förberedelse]");
+    expect(message).toContain("Visa aldrig källkod ur registren");
+  });
+
   it("lägger projektet som citerad data före frågan och nämner skissen bara när den finns", () => {
     const message = buildLibraryQuestionMessage({
       question: "  Vilken FAQ?\r\n  ",

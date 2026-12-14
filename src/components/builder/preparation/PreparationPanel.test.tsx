@@ -17,6 +17,7 @@ import {
 import {
   claimPreparationSession,
   closePreparationSession,
+  getPreparationAlinaShown,
   getPreparationSession,
   openPreparationSession,
   reportPreparationStartRefusal,
@@ -72,7 +73,13 @@ function respond(status: number, body: unknown): Response {
   return Response.json(body, { status });
 }
 
-type ServerOptions = { capacityFirst?: boolean; holdConfirm?: Promise<void>; confirmAnswer?: { status: number; body: unknown } };
+type ServerOptions = {
+  capacityFirst?: boolean;
+  holdConfirm?: Promise<void>;
+  confirmAnswer?: { status: number; body: unknown };
+  /** L5c PR N: the GET says this account can ask Alina. */
+  alina?: boolean;
+};
 
 function fakeServer(options: ServerOptions = {}) {
   const state = { revision: 0, basis: null as PreparationBasisV1 | null, confirmations: 0 };
@@ -87,6 +94,7 @@ function fakeServer(options: ServerOptions = {}) {
       return respond(200, {
         draft: state.basis && { revision: state.revision, digest, basis: state.basis, updatedBy: "customer", confirmed: null },
         facts: { business: null, lastSetAt: null },
+        alina: { available: options.alina === true },
       });
     }
     if (url === ROUTE && method === "PUT" && body) {
@@ -488,5 +496,35 @@ describe("PreparationPanel: keyboard", () => {
     expect(screen.queryByRole("region", { name: "Förbered bygget" })).toBeNull();
     // Focus goes back to the button that opened the panel.
     expect(document.activeElement).toBe(screen.getByRole("button", { name: /^Förbered/ }));
+  });
+});
+
+describe("PreparationPanel: Alina's column (L5c PR N)", () => {
+  it("shows the column only when the server says this account can ask her, without a request to her on open", async () => {
+    startServer({ alina: true });
+    renderWelcome();
+    fireEvent.click(screen.getByRole("button", { name: /^Förbered/ }));
+    await settle();
+
+    expect(screen.getByRole("region", { name: "Förbered bygget" })).toBeTruthy();
+    expect(screen.getByRole("heading", { name: "Fråga Alina" })).toBeTruthy();
+    // The composer points to the column instead of a second conversation.
+    expect(getPreparationAlinaShown()).toBe(true);
+    // Opening asked nothing of her (the afterEach checks every call against the forbidden routes).
+    expect(server.calls.some((call) => call.url.includes("/preparation/alina"))).toBe(false);
+
+    fireEvent.keyDown(screen.getByRole("region", { name: "Förbered bygget" }), { key: "Escape" });
+    await settle();
+    expect(getPreparationAlinaShown()).toBe(false);
+  });
+
+  it("hides the column outside her audience; the rest of the preparation works as before", async () => {
+    startServer();
+    renderWelcome();
+    fireEvent.click(screen.getByRole("button", { name: /^Förbered/ }));
+    await settle();
+    expect(screen.queryByRole("heading", { name: "Fråga Alina" })).toBeNull();
+    expect(getPreparationAlinaShown()).toBe(false);
+    expect(screen.getByRole("button", { name: /Bekräfta och bygg/ })).toBeTruthy();
   });
 });

@@ -4,7 +4,8 @@
  * Del 2 av förberedelsen (L5b PR M): företagets uppgifter och kraven.
  * Uppgifterna sparas där de alltid sparas (`project_data.meta.business`);
  * kraven är en del av byggunderlaget och speglas av `usePreparation`.
- * Alinas kolumn hör till en senare PR (N).
+ * Alinas kolumn (L5c PR N) står under flikarna i `PreparationPanel`, så att
+ * ett flikbyte aldrig avbryter hennes svar; hennes kort hamnar här som förslag.
  */
 import { BusinessFactsSection } from "@/components/projects/BusinessFactsSection";
 import type { PreparationController } from "@/lib/builder/preparation/use-preparation";

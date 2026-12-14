@@ -21,12 +21,14 @@ import {
   getPreparationSession,
   markPreparationStarting,
   reportPreparationStartRefusal,
+  setPreparationAlinaShown,
   usePreparationSession,
 } from "@/lib/builder/preparation/preparation-session";
 import { readProjectChatId } from "@/lib/builder/preparation/project-chat";
 import { usePreparation, type PreparationController } from "@/lib/builder/preparation/use-preparation";
 import { normalizeDesignTheme, type DesignTheme } from "@/lib/builder/theme-presets";
 import { getWelcomeComposerSnapshot, useWelcomeComposer } from "@/lib/builder/welcome-composer-bridge";
+import { PrepAlinaColumn } from "./PrepAlinaColumn";
 import { PrepCompanyPart } from "./PrepCompanyPart";
 import { PrepConfirmBar } from "./PrepConfirmBar";
 import { PrepFunctionsPart } from "./PrepFunctionsPart";
@@ -189,8 +191,22 @@ export function PreparationPanel({ projectId, designTheme, onDesignThemeChange, 
     });
   };
 
+  // PR #2259 F2: from the click, in the same tick, Alina's changes are
+  // proposals only; the column stops her answer when the lock reaches it.
+  const { holdAlinaChanges } = controller;
+  const onConfirmBusy = useCallback((busy: boolean) => {
+    holdAlinaChanges(busy);
+    setConfirming(busy);
+  }, [holdAlinaChanges]);
+
   const stale = controller.status === "stale";
   const locked = session.starting || stale || confirming;
+  // L5c PR N: Alina's column, only for an account the server says can ask her (no request to her on open).
+  const alinaShown = Boolean(projectId) && controller.alinaAvailable;
+  useEffect(() => {
+    setPreparationAlinaShown(alinaShown);
+    return () => setPreparationAlinaShown(false);
+  }, [alinaShown]);
 
   return (
     <div
@@ -259,10 +275,16 @@ export function PreparationPanel({ projectId, designTheme, onDesignThemeChange, 
               </fieldset>
             </TabsContent>
           </Tabs>
+          {alinaShown ? (
+            // Below both tabs, so a tab switch never cuts her answer or the conversation.
+            <fieldset disabled={locked} className="border-border/60 m-0 mt-4 min-w-0 border-0 border-t p-0 pt-4">
+              <PrepAlinaColumn key={projectId} projectId={projectId} controller={controller} disabled={locked} />
+            </fieldset>
+          ) : null}
           <PrepConfirmBar
             controller={controller}
             canStart={Boolean(welcome.startPrepared)}
-            onBusyChange={setConfirming}
+            onBusyChange={onConfirmBusy}
             onAlreadyStarted={alreadyStarted}
             syncBeforeConfirm={syncBeforeConfirm}
             onStart={start}

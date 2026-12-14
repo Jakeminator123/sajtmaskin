@@ -24,7 +24,12 @@ import {
   type LibraryToolCall,
 } from "./library-gateway.server";
 import { buildLibraryQuestionMessage, buildLibrarySystemPrompt } from "./library-prompt";
-import { libraryRoundTokens, recordLibraryUsageRound } from "./library-usage.server";
+import {
+  LIBRARY_USAGE_WORKLOAD,
+  PREPARATION_USAGE_WORKLOAD,
+  libraryRoundTokens,
+  recordLibraryUsageRound,
+} from "./library-usage.server";
 import type { LibraryFunctionTool, LibraryToolProvider, LibraryToolResult } from "./tool-provider";
 
 const TOOL_CONCURRENCY = 4;
@@ -54,7 +59,18 @@ export interface RunLibraryTurnInput {
   userId?: string | null;
   /** True when the sketch tools are offered this question. */
   sketchTools?: boolean;
+  /**
+   * Where the question comes from. Default: the admin lab. `preparation`: a
+   * customer's own project before the first build (L5c PR N): its own cost
+   * workload with the project in the row, and a reminder that Alina only
+   * proposes there.
+   */
+  surface?: LibraryTurnSurface;
 }
+
+export type LibraryTurnSurface =
+  | { kind: "lab" }
+  | { kind: "preparation"; projectId: string; preparationRevision: number | null };
 
 export type LibraryTurnOutcome = { ok: true; usage: LibraryUsage } | { ok: false; message: string };
 
@@ -262,9 +278,17 @@ export async function runLibraryTurn(input: RunLibraryTurnInput): Promise<Librar
       return text;
     };
 
+    const preparation = input.surface?.kind === "preparation" ? input.surface : null;
+    const roundUsage = preparation
+      ? {
+          workload: PREPARATION_USAGE_WORKLOAD,
+          projectId: preparation.projectId,
+          preparationRevision: preparation.preparationRevision,
+        }
+      : { workload: LIBRARY_USAGE_WORKLOAD };
     let messages: LibraryGatewayMessage[] = [
       ...(input.isNewSession
-        ? [{ role: "system" as const, content: buildLibrarySystemPrompt({ userName: input.userName }) }]
+        ? [{ role: "system" as const, content: buildLibrarySystemPrompt({ userName: input.userName, preparation: Boolean(preparation) }) }]
         : []),
       {
         role: "user",
@@ -272,6 +296,7 @@ export async function runLibraryTurn(input: RunLibraryTurnInput): Promise<Librar
           question: input.question,
           project: input.project,
           sketchTools: input.sketchTools,
+          preparation: Boolean(preparation),
         }),
       },
     ];
@@ -299,6 +324,7 @@ export async function runLibraryTurn(input: RunLibraryTurnInput): Promise<Librar
         conversationId: input.sessionUser,
         round,
         toolCalls: result.ok ? result.toolCalls.length : 0,
+        ...roundUsage,
       });
       if (!result.ok) return fail(result.message);
       const tokens = libraryRoundTokens(result.usage);

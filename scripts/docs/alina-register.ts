@@ -23,6 +23,7 @@ import {
   AGENT_MISSION_RESULT_TTL_MS,
 } from "../../src/lib/openclaw/agent-action-consent";
 import { resolveOpenClawChatModelRoute } from "../../src/lib/openclaw/chat-model-route";
+import { PREPARATION_ALINA_ACCOUNT_DAY_CAP } from "../../src/lib/openclaw/chat-quota";
 import {
   COMPONENT_PROPOSAL_MAX_ITEMS,
 } from "../../src/lib/openclaw/component-proposal";
@@ -408,6 +409,16 @@ const SURFACES: SurfaceEntry[] = [
       "src/app/admin/alina-bibliotek/page.tsx",
       "src/app/api/admin/alina-library/chat/route.ts",
       "src/lib/alina-library/library-loop.server.ts",
+    ],
+    decisions: [],
+  },
+  {
+    surface: "Förberedelsen före första bygget (byggaren, «Förbered med Alina»)",
+    who: "Inloggad ägare av projektet, inom `ALINA_AVATAR_AUDIENCE` (admin alltid, alla konton med `accounts`)",
+    what: "Samma uppslag som registerlabbet, med en smalare verktygsuppsättning och utan byggdirektiv. Hennes kort blir förslag under kraven och skissändringar blir förslag som kunden själv tillämpar. Kontexten byggs på servern ur kundens eget underlag. Bara krav och val följer med till bygget, inte samtalet.",
+    sources: [
+      "src/app/api/projects/[id]/preparation/alina/route.ts",
+      "src/components/builder/preparation/PrepAlinaColumn.tsx",
     ],
     decisions: [],
   },
@@ -879,6 +890,8 @@ function renderLimits(limits: Limits): string[] {
     ["Chattens turer per inloggat konto", `${formatNumber(accountDay.maxRequests)} per dygn`, "src/lib/rate-limit.ts"],
     ["Chattens turer per utloggad besökare (IP)", `${formatNumber(guestDay.maxRequests)} per dygn`, "src/lib/rate-limit.ts"],
     ["Chattens turer per minut", perWindow("openclaw:chat"), "src/lib/rate-limit.ts"],
+    ["Frågor i förberedelsen per projekt (utöver kontots dygnstak; stängt vid lagringsfel)", `${formatNumber(rateLimit("alina:preparation:project-day").maxRequests)} per dygn`, "src/lib/rate-limit.ts"],
+    ["Frågor i förberedelsen per konto (utöver kontots dygnstak; stängt vid lagringsfel)", `${formatNumber(PREPARATION_ALINA_ACCOUNT_DAY_CAP)} per dygn`, "src/lib/openclaw/chat-quota.ts"],
     ["Meddelanden i historiken som skickas med", `inloggad ${formatNumber(OPENCLAW_CHAT_MAX_MESSAGES)}, utloggad ${formatNumber(OPENCLAW_GUEST_MAX_MESSAGES)}`, "src/lib/openclaw/message-validation.ts"],
     ["Tecken per meddelande", `inloggad ${formatNumber(OPENCLAW_CHAT_MAX_CONTENT_CHARS)}, utloggad ${formatNumber(OPENCLAW_GUEST_MAX_CONTENT_CHARS)}`, "src/lib/openclaw/message-validation.ts"],
   ];
