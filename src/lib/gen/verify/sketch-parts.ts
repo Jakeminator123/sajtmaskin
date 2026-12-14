@@ -2,18 +2,26 @@
  * The sketch receipt's static check (L4 PR G, Leverans 4 §5 A): for a version
  * built from a confirmed sketch, whether each part the sketch promised is in
  * the built files AND used where the sketch put it, whether each effect can
- * be switched, and whether each clicked function's component is used.
+ * be switched, and whether each clicked function's components are used.
  *
  * "Used" follows the import chain: a part counts on a page when a file with
  * its marker (`data-sajtmaskin-part="p3"`, or only the library item's
  * `data-sajtmaskin-item`) is the page's own file, one of its layouts, or
- * reached from them through imports. A component that exists as a file but
- * that no page imports is `file_only` (the night's paid build, 2026-12-14:
- * `components/gallery-lightbox.tsx` was written and never imported).
+ * reached from them through runtime imports. A component that exists as a
+ * file but that no page imports is `file_only` (the night's paid build,
+ * 2026-12-14: `components/gallery-lightbox.tsx` was written and never imported).
+ *
+ * When the chain cannot be read with certainty the answer is `unverified`,
+ * never a false "used": a type-only import (`import type`, `import { type X }`)
+ * is no use; a re-export (a barrel file) is followed only for the names the
+ * importer takes from it, and `export *` or a namespace import through a
+ * barrel is uncertain; an import inside a `//` comment is no import.
  *
  * No model call, no I/O, and it NEVER throws: a failure gives a receipt whose
  * rows say `unverified` (`checked: false`), never a stopped build (SM-214).
- * It reports; it decides nothing about the verifier or the build.
+ * Every pattern is linear in the file's length (a pathological file must not
+ * hold finalize); the project is read once per receipt. It reports; it
+ * decides nothing about the verifier or the build.
  *
  * Limits (antaganden): reaching a file through imports is not proof that it
  * renders; a component inside its section is not checked across files; a
@@ -24,16 +32,19 @@
  */
 import { detectSourceEffects } from "@/lib/alina-library/sketch/effects";
 import { ITEM_ATTRIBUTE, PART_ATTRIBUTE, SITE_EFFECTS_PATH } from "@/lib/alina-library/sketch/markers";
+import type { SketchPartKind } from "@/lib/alina-library/sketch/model";
 import type { SketchBuildInput } from "@/lib/builder/preparation/to-create-request";
-import type {
-  SketchBuildReceiptV1,
-  SketchEffectStatus,
-  SketchPartStatic,
-  SketchPartUse,
-  SketchReceiptEffect,
-  SketchReceiptFunction,
-  SketchReceiptPart,
-  SketchFunctionUse,
+import {
+  readSketchBuildReceipt,
+  sketchReceiptPart,
+  type SketchBuildReceiptV1,
+  type SketchEffectStatus,
+  type SketchFunctionUse,
+  type SketchPartStatic,
+  type SketchPartUse,
+  type SketchReceiptEffect,
+  type SketchReceiptFunction,
+  type SketchReceiptPart,
 } from "./sketch-receipt";
 
 type ProjectFile = { path: string; content: string };
@@ -48,14 +59,27 @@ const NOT_SWITCHABLE: ReadonlySet<string> = new Set(["page-transition", "smooth-
 const CODE_EXTENSIONS = [".tsx", ".ts", ".jsx", ".js", ".mjs", ".mdx"];
 const PAGE_FILE = /^(?:src\/)?app\/(?:(.*)\/)?page\.(?:tsx|ts|jsx|js|mdx)$/;
 const LAYOUT_FILE = /^(?:src\/)?app\/(?:(.*)\/)?(?:layout|template)\.(?:tsx|ts|jsx|js)$/;
-const IMPORT_SPEC = /(?:\bimport\s+(?:type\s+)?[^"'`;]*?\bfrom\s*|\bexport\s+[^"'`;]*?\bfrom\s*|\bimport\s*\(\s*|\bimport\s+|\brequire\s*\(\s*)["']([^"'\n]+)["']/g;
+/**
+ * A static `import … from "x"` / `export … from "x"` statement at the start of
+ * a line (so never inside a trailing `//` comment); the clause is bounded, so
+ * a run of unterminated `import` words stays linear.
+ */
+const STATIC_IMPORT = /^[ \t]*(import|export)\b([^"'`;]{0,1500}?)\bfrom[ \t]*["']([^"'\n]{1,300})["']/gm;
+/** A side-effect import (`import "./x"`) at the start of a line: the module runs, nothing is named. */
+const SIDE_EFFECT_IMPORT = /^[ \t]*import[ \t]*["']([^"'\n]{1,300})["']/gm;
+/** `import("x")` or `require("x")`: used, whatever it names. Skipped when the line has a `//` before it. */
+const DYNAMIC_IMPORT = /\b(?:import|require)[ \t]*\([ \t]*["']([^"'\n]{1,300})["'][ \t]*\)/g;
 const REDUCED_MOTION = /\buseReducedMotion\b|prefers-reduced-motion|\bmatchMedia\s*\(/;
 /** `effectEnabled(` whose first or second argument is not a string literal. */
-const DYNAMIC_GATE = /\beffectEnabled\s*\(\s*(?:[^"'`\s)]|["'`][^"'`\n]*["'`]\s*,\s*[^"'`\s)])/;
+const DYNAMIC_GATE = /\beffectEnabled\s*\(\s*(?:[^"'`\s)]|["'`][^"'`\n]{0,200}["'`]\s*,\s*[^"'`\s)])/;
 const DYNAMIC_PART_MARKER = new RegExp(`${PART_ATTRIBUTE}\\s*=\\s*\\{(?!\\s*["'\`])`);
+/** Any literal part marker, with its id (group 2). */
+const ANY_PART_MARKER = new RegExp(`${PART_ATTRIBUTE}\\s*=\\s*(?:\\{\\s*)?(["'\`])([^"'\`\\n]{1,80})\\1`, "g");
 /** Bounded work: the check reads at most this many files and characters per file. */
 const MAX_FILES = 4_000;
 const MAX_FILE_CHARS = 400_000;
+/** At most this many (file, names) visits per walk: a guard, never reached by a real project. */
+const MAX_VISITS = 50_000;
 
 const escapeRegExp = (value: string) => value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 /** A string literal of exactly `value` in any quote, as capture group `group` (for the closing quote). */
@@ -91,20 +115,84 @@ function joinPath(base: string, relative: string): string {
   return out.join("/");
 }
 
-/** Block comments and whole-line comments out, so a commented import or marker never counts. */
+/** Block comments out in one pass (an unclosed `/*` keeps the rest), then whole-line `//` comments. Linear. */
 function stripComments(code: string): string {
-  return code.replace(/\/\*[\s\S]*?\*\//g, " ").replace(/^\s*\/\/.*$/gm, "");
+  let out = "";
+  let at = 0;
+  for (;;) {
+    const open = code.indexOf("/*", at);
+    const close = open < 0 ? -1 : code.indexOf("*/", open + 2);
+    if (close < 0) {
+      out += code.slice(at);
+      break;
+    }
+    out += `${code.slice(at, open)} `;
+    at = close + 2;
+  }
+  // `[ \t]*`, not `\s*`: with `\s*` a long run of blank lines made this quadratic (F1 on #2263).
+  return out.replace(/^[ \t]*\/\/.*$/gm, "");
 }
 
-/** The built project as an import graph: pages, layouts and what each file reaches. */
+/** The names an import or export clause takes: `*` for a namespace or `export *`, empty for types only. */
+type Names = "*" | ReadonlySet<string>;
+
+/** `{ A, type B, C as D }` → the source names, without type-only ones. Null when not a brace list. */
+function braceNames(clause: string, side: "source" | "local"): Set<string> | null {
+  const match = /\{([^}]*)\}/.exec(clause);
+  if (!match) return null;
+  const names = new Set<string>();
+  for (const raw of match[1].split(",")) {
+    const entry = raw.trim();
+    if (!entry || /^type\s/.test(entry)) continue;
+    const [source, local] = entry.split(/\s+as\s+/);
+    names.add((side === "source" ? source : local ?? source).trim());
+  }
+  return names;
+}
+
+type Edge = { target: string; kind: "import" | "reexport"; names: Names; exported?: ReadonlyMap<string, string> | "*" };
+
+function importEdge(clause: string): Names | null {
+  const body = clause.trim();
+  if (/^type\b/.test(body)) return null; // `import type …`
+  if (/^\*\s+as\b/.test(body) || /,\s*\*\s+as\b/.test(body)) return "*";
+  const names = new Set<string>();
+  const braces = braceNames(body, "source");
+  if (braces) for (const name of braces) names.add(name);
+  const head = body.replace(/\{[^}]*\}/, "").replace(/,/g, " ").trim();
+  if (head) names.add("default");
+  // `import { type A } from` names nothing at run time.
+  return names.size ? names : null;
+}
+
+function reexportEdge(clause: string): { names: Names; exported: ReadonlyMap<string, string> | "*" } | null {
+  const body = clause.trim();
+  if (/^type\b/.test(body)) return null; // `export type { … } from`
+  if (/^\*/.test(body)) {
+    const alias = /^\*\s+as\s+([\w$]+)/.exec(body);
+    return alias ? { names: "*", exported: new Map([[alias[1], "*"]]) } : { names: "*", exported: "*" };
+  }
+  const sources = braceNames(body, "source");
+  const locals = braceNames(body, "local");
+  if (!sources || !locals || !sources.size) return null;
+  const exported = new Map<string, string>();
+  const sourceList = [...sources];
+  [...locals].forEach((local, index) => exported.set(local, sourceList[index] ?? local));
+  return { names: new Set(sources), exported };
+}
+
+/** The built project as an import graph: pages, layouts and what each page uses, certainly or not. */
 class ProjectGraph {
   readonly files = new Map<string, string>();
-  private readonly imports = new Map<string, string[]>();
-  private readonly closures = new Map<string, Set<string>>();
-  /** Route → the files that page uses (its page file, its layouts, and their imports). */
+  private readonly edges = new Map<string, Edge[]>();
+  private readonly walks = new Map<string, { certain: Set<string>; uncertain: Set<string> }>();
+  private readonly detected = new Map<string, Set<string>>();
+  /** Route → the files that page uses for certain (its page file, layouts and their runtime imports). */
   readonly routes = new Map<string, Set<string>>();
-  /** Every file any page uses. */
+  /** Route → files reached only through an uncertain step (a barrel taken whole). */
+  readonly routesUncertain = new Map<string, Set<string>>();
   readonly site = new Set<string>();
+  readonly siteUncertain = new Set<string>();
 
   constructor(files: readonly ProjectFile[]) {
     for (const file of files.slice(0, MAX_FILES)) {
@@ -120,13 +208,21 @@ class ProjectGraph {
       if (!match) continue;
       const dir = match[1] ?? "";
       const entries = [path, ...layouts.filter((layout) => layout.dir === "" || dir === layout.dir || dir.startsWith(`${layout.dir}/`)).map((layout) => layout.path)];
-      const reach = new Set<string>();
-      for (const entry of entries) for (const file of this.closure(entry)) reach.add(file);
       const route = routeOfDir(dir);
-      const earlier = this.routes.get(route);
-      this.routes.set(route, earlier ? new Set([...earlier, ...reach]) : reach);
-      for (const file of reach) this.site.add(file);
+      const certain = this.routes.get(route) ?? new Set<string>();
+      const uncertain = this.routesUncertain.get(route) ?? new Set<string>();
+      for (const entry of entries) {
+        const walk = this.walk(entry);
+        for (const file of walk.certain) certain.add(file);
+        for (const file of walk.uncertain) uncertain.add(file);
+      }
+      for (const file of certain) uncertain.delete(file);
+      this.routes.set(route, certain);
+      this.routesUncertain.set(route, uncertain);
+      for (const file of certain) this.site.add(file);
+      for (const file of uncertain) this.siteUncertain.add(file);
     }
+    for (const file of this.site) this.siteUncertain.delete(file);
   }
 
   /** The project file an import names, or null for a package or a file not in the project. */
@@ -143,35 +239,82 @@ class ProjectGraph {
     return null;
   }
 
-  importsOf(path: string): string[] {
-    const cached = this.imports.get(path);
+  edgesOf(path: string): Edge[] {
+    const cached = this.edges.get(path);
     if (cached) return cached;
     const content = this.files.get(path) ?? "";
-    const found = new Set<string>();
-    for (const match of content.matchAll(IMPORT_SPEC)) {
-      const target = this.resolve(path, match[1]);
-      if (target && target !== path) found.add(target);
+    const list: Edge[] = [];
+    const add = (spec: string, edge: Omit<Edge, "target">) => {
+      const target = this.resolve(path, spec);
+      if (target && target !== path) list.push({ target, ...edge });
+    };
+    for (const match of content.matchAll(STATIC_IMPORT)) {
+      if (match[1] === "import") {
+        const names = importEdge(match[2]);
+        if (names) add(match[3], { kind: "import", names });
+      } else {
+        const reexport = reexportEdge(match[2]);
+        if (reexport) add(match[3], { kind: "reexport", ...reexport });
+      }
     }
-    const list = [...found];
-    this.imports.set(path, list);
+    for (const match of content.matchAll(SIDE_EFFECT_IMPORT)) add(match[1], { kind: "import", names: new Set() });
+    for (const match of content.matchAll(DYNAMIC_IMPORT)) {
+      const lineStart = content.lastIndexOf("\n", match.index ?? 0) + 1;
+      if (content.slice(lineStart, match.index).includes("//")) continue;
+      add(match[1], { kind: "import", names: "*" });
+    }
+    this.edges.set(path, list);
     return list;
   }
 
-  /** The file and everything it reaches through imports. */
-  closure(start: string): Set<string> {
-    const cached = this.closures.get(start);
+  /**
+   * What a file uses through runtime imports: `certain` follows imports and,
+   * through a barrel, only the re-exports whose names were asked for;
+   * `uncertain` is what a namespace import or `export *` may reach.
+   */
+  walk(start: string): { certain: Set<string>; uncertain: Set<string> } {
+    const cached = this.walks.get(start);
     if (cached) return cached;
-    const seen = new Set<string>([start]);
-    const queue = [start];
-    while (queue.length) {
-      for (const next of this.importsOf(queue.shift()!)) {
-        if (seen.has(next)) continue;
-        seen.add(next);
-        queue.push(next);
+    const certain = new Set<string>();
+    const uncertain = new Set<string>();
+    const seen = new Set<string>();
+    const queue: { file: string; names: Names; sure: boolean }[] = [{ file: start, names: "*", sure: true }];
+    let visits = 0;
+    while (queue.length && visits++ < MAX_VISITS) {
+      const { file, names, sure } = queue.shift()!;
+      const key = `${sure ? 1 : 0}|${file}|${names === "*" ? "*" : [...names].sort().join(",")}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      (sure ? certain : uncertain).add(file);
+      for (const edge of this.edgesOf(file)) {
+        if (edge.kind === "import") {
+          queue.push({ file: edge.target, names: edge.names, sure });
+          continue;
+        }
+        // A re-export: only the names asked for go on; `*` either side is uncertain.
+        if (file === start || names === "*" || edge.exported === "*" || !edge.exported) {
+          queue.push({ file: edge.target, names: "*", sure: false });
+          continue;
+        }
+        const wanted = new Set<string>();
+        for (const name of names) {
+          const source = edge.exported.get(name);
+          if (source) wanted.add(source);
+        }
+        if (!wanted.size) continue;
+        queue.push({ file: edge.target, names: wanted.has("*") ? "*" : wanted, sure: sure && !wanted.has("*") });
       }
     }
-    this.closures.set(start, seen);
-    return seen;
+    for (const file of certain) uncertain.delete(file);
+    const result = { certain, uncertain };
+    this.walks.set(start, result);
+    return result;
+  }
+
+  /** The file and everything it may reach (certain or not): the scope an effect's code is looked for in. */
+  closure(start: string): Set<string> {
+    const { certain, uncertain } = this.walk(start);
+    return new Set([...certain, ...uncertain]);
   }
 
   filesMatching(pattern: RegExp, extra?: (content: string) => boolean): string[] {
@@ -182,14 +325,30 @@ class ProjectGraph {
     }
     return out;
   }
+
+  /** Effect ids found in these files' code, once per set of files. */
+  effectsIn(paths: readonly string[]): Set<string> {
+    const key = [...paths].sort().join("\n");
+    const cached = this.detected.get(key);
+    if (cached) return cached;
+    const files = paths
+      .filter((path) => path !== SITE_EFFECTS_PATH && path !== `src/${SITE_EFFECTS_PATH}`)
+      .map((path) => ({ path, content: this.files.get(path) ?? "", type: null }));
+    const found = new Set(detectSourceEffects({ files, dependencyFiles: [], npm: [] }).map((effect) => effect.id as string));
+    this.detected.set(key, found);
+    return found;
+  }
 }
 
 function partUseOn(graph: ProjectGraph, evidence: readonly string[], route: string | null): SketchPartUse {
   if (!evidence.length) return "missing";
-  if (route === null) return evidence.some((file) => graph.site.has(file)) ? "on_page" : "file_only";
-  const page = graph.routes.get(normalizeRoute(route));
-  if (page && evidence.some((file) => page.has(file))) return "on_page";
-  return evidence.some((file) => graph.site.has(file)) ? "other_page" : "file_only";
+  const has = (set: ReadonlySet<string> | undefined) => Boolean(set && evidence.some((file) => set.has(file)));
+  if (route === null) return has(graph.site) ? "on_page" : has(graph.siteUncertain) ? "unverified" : "file_only";
+  const key = normalizeRoute(route);
+  if (has(graph.routes.get(key))) return "on_page";
+  if (has(graph.routesUncertain.get(key))) return "unverified";
+  if (has(graph.site)) return "other_page";
+  return has(graph.siteUncertain) ? "unverified" : "file_only";
 }
 
 function markerFiles(graph: ProjectGraph, partId: string): string[] {
@@ -198,14 +357,25 @@ function markerFiles(graph: ProjectGraph, partId: string): string[] {
   return graph.filesMatching(exact, (content) => DYNAMIC_PART_MARKER.test(content) && idLiteral.test(content));
 }
 
-function itemFiles(graph: ProjectGraph, item: string | null): string[] {
+/**
+ * Files with the library item's marker that belong to no other part: a file
+ * carrying another part's marker (or a dynamic one) is that part's, so two
+ * parts built from the same item never answer for each other (F3 on #2263).
+ */
+function itemFiles(graph: ProjectGraph, partId: string, item: string | null): string[] {
   if (!item) return [];
-  return graph.filesMatching(new RegExp(`${ITEM_ATTRIBUTE}\\s*=\\s*(?:\\{\\s*)?${literal(item)}`));
+  const own = new RegExp(`${ITEM_ATTRIBUTE}\\s*=\\s*(?:\\{\\s*)?${literal(item)}`);
+  return graph.filesMatching(own).filter((path) => {
+    const content = graph.files.get(path) ?? "";
+    if (DYNAMIC_PART_MARKER.test(content)) return false;
+    for (const match of content.matchAll(ANY_PART_MARKER)) if (match[2] !== partId) return false;
+    return true;
+  });
 }
 
 function checkPart(graph: ProjectGraph, part: Expect["parts"][number]): SketchReceiptPart & { evidence: string[] } {
   const marked = markerFiles(graph, part.id);
-  const items = marked.length ? [] : itemFiles(graph, part.item);
+  const items = marked.length ? [] : itemFiles(graph, part.id, part.item);
   const statik: SketchPartStatic = marked.length ? "marked" : items.length ? "item_only" : "unmarked";
   const evidence = marked.length ? marked : items;
   const route = part.mount ? part.mount.route : part.route === "*" ? null : part.route;
@@ -223,7 +393,7 @@ function checkPart(graph: ProjectGraph, part: Expect["parts"][number]): SketchRe
 }
 
 function importsSiteEffects(graph: ProjectGraph, file: string): boolean {
-  return graph.importsOf(file).some((target) => target === SITE_EFFECTS_PATH || target === `src/${SITE_EFFECTS_PATH}`);
+  return graph.edgesOf(file).some((edge) => edge.target === SITE_EFFECTS_PATH || edge.target === `src/${SITE_EFFECTS_PATH}`);
 }
 
 function checkEffect(
@@ -253,28 +423,34 @@ function checkEffect(
   const evidence = partEvidence.get(effect.part) ?? [];
   const scope = new Set<string>();
   for (const file of evidence) for (const reached of graph.closure(file)) scope.add(reached);
-  const files = [...(scope.size ? scope : graph.site)]
-    .filter((path) => path !== SITE_EFFECTS_PATH && path !== `src/${SITE_EFFECTS_PATH}`)
-    .map((path) => ({ path, content: graph.files.get(path) ?? "", type: null }));
-  const detected = detectSourceEffects({ files, dependencyFiles: [], npm: [] }).some((found) => found.id === effect.effect);
-  if (!detected) return row("missing");
+  const files = [...(scope.size ? scope : new Set([...graph.site, ...graph.siteUncertain]))];
+  if (!graph.effectsIn(files).has(effect.effect)) return row("missing");
   return row(fixed ? "not_switchable" : "ungated");
 }
 
+/**
+ * Every client component of the function must be used for `used` (a provider
+ * in the layout alone is not the function, F4 on #2263); some used is `partial`.
+ */
 function checkFunction(graph: ProjectGraph, fn: SketchFunctionCheck): SketchReceiptFunction {
-  const present = fn.componentPaths.flatMap((path) => {
+  const found = fn.componentPaths.map((path) => {
     const normalized = normalizePath(path);
     const stem = normalized.replace(/\.(?:tsx|ts|jsx|js)$/, "");
     return [normalized, `src/${normalized}`, ...CODE_EXTENSIONS.map((ext) => `${stem}${ext}`), ...CODE_EXTENSIONS.map((ext) => `src/${stem}${ext}`)]
-      .filter((candidate, index, all) => all.indexOf(candidate) === index && graph.files.has(candidate));
+      .find((candidate) => graph.files.has(candidate)) ?? null;
   });
-  const use: SketchFunctionUse = !present.length ? "missing" : present.some((file) => graph.site.has(file)) ? "used" : "file_only";
-  return { id: fn.id, label: fn.label, use };
+  const present = found.filter((path): path is string => path !== null);
+  const used = present.filter((file) => graph.site.has(file));
+  const unsure = present.filter((file) => !graph.site.has(file) && graph.siteUncertain.has(file));
+  const use: SketchFunctionUse = !present.length ? "missing"
+    : used.length === found.length ? "used"
+    : unsure.length ? "unverified"
+    : used.length ? "partial"
+    : "file_only";
+  return { id: fn.id, label: fn.label, use, paths: [...fn.componentPaths] };
 }
 
-/** Parts and effects against the built files. Pure; may throw on malformed input (the receipt catches). */
-export function checkSketchParts(files: readonly ProjectFile[], expect: Expect): Pick<SketchBuildReceiptV1, "parts" | "effects"> {
-  const graph = new ProjectGraph(files);
+function partsOnGraph(graph: ProjectGraph, expect: Expect): Pick<SketchBuildReceiptV1, "parts" | "effects"> {
   const checked = expect.parts.map((part) => checkPart(graph, part));
   const evidence = new Map(checked.map((part) => [part.id, part.evidence]));
   return {
@@ -283,10 +459,18 @@ export function checkSketchParts(files: readonly ProjectFile[], expect: Expect):
   };
 }
 
+function functionsOnGraph(graph: ProjectGraph, functions: readonly SketchFunctionCheck[]): SketchReceiptFunction[] {
+  return functions.filter((fn) => fn.componentPaths.length > 0).map((fn) => checkFunction(graph, fn));
+}
+
+/** Parts and effects against the built files. Pure; may throw on malformed input (the receipt catches). */
+export function checkSketchParts(files: readonly ProjectFile[], expect: Expect): Pick<SketchBuildReceiptV1, "parts" | "effects"> {
+  return partsOnGraph(new ProjectGraph(files), expect);
+}
+
 /** The clicked functions' components against the built files. Pure. */
 export function checkSketchFunctions(files: readonly ProjectFile[], functions: readonly SketchFunctionCheck[]): SketchReceiptFunction[] {
-  const graph = new ProjectGraph(files);
-  return functions.filter((fn) => fn.componentPaths.length > 0).map((fn) => checkFunction(graph, fn));
+  return functionsOnGraph(new ProjectGraph(files), functions);
 }
 
 /**
@@ -333,29 +517,34 @@ function unverifiedReceipt(input: SketchReceiptInput, functions: readonly Sketch
       status: effect?.deferred ? "deferred" : "unverified", reducedMotion: false,
     })),
     functions: functions.filter((fn) => fn?.componentPaths?.length)
-      .map((fn) => ({ id: String(fn.id), label: String(fn.label), use: "unverified" })),
+      .map((fn) => ({ id: String(fn.id), label: String(fn.label), use: "unverified", paths: [...fn.componentPaths] })),
     pinned: [...(input?.pinned ?? [])],
     sourcesDigest: input?.build?.sourcesDigest ?? null,
   };
 }
 
+const EMPTY_RECEIPT: SketchBuildReceiptV1 = {
+  v: 1, preparation: { id: "", revision: 0, digest: "" }, checked: false, parts: [], effects: [], functions: [], pinned: [], sourcesDigest: null,
+};
+
 /**
  * The receipt for a version built from a sketch. Never throws: a failing
  * check gives every row `unverified` and `checked: false`; a failure while
- * building even that gives an empty receipt.
+ * building even that gives an empty receipt. The project is read once.
  */
 export function buildSketchBuildReceipt(input: SketchReceiptInput): SketchBuildReceiptV1 {
   let functions: readonly SketchFunctionCheck[] = [];
   try {
     functions = functionsOf(input);
-    const { parts, effects } = checkSketchParts(input.files, input.build.expect);
+    const graph = new ProjectGraph(input.files);
+    const { parts, effects } = partsOnGraph(graph, input.build.expect);
     return {
       v: 1,
       preparation: { ...input.build.preparation },
       checked: true,
       parts,
       effects,
-      functions: checkSketchFunctions(input.files, functions),
+      functions: functionsOnGraph(graph, functions),
       pinned: (input.pinned ?? []).map(({ path, digest, restored }) => ({ path, digest, restored })),
       sourcesDigest: input.build.sourcesDigest ?? null,
     };
@@ -363,7 +552,66 @@ export function buildSketchBuildReceipt(input: SketchReceiptInput): SketchBuildR
     try {
       return unverifiedReceipt(input, Array.isArray(functions) ? functions : []);
     } catch {
-      return { v: 1, preparation: { id: "", revision: 0, digest: "" }, checked: false, parts: [], effects: [], functions: [], pinned: [], sourcesDigest: null };
+      return { ...EMPTY_RECEIPT };
     }
+  }
+}
+
+/** The expectations a stored receipt was checked against: exactly what the check reads of the plan. */
+function expectOf(receipt: SketchBuildReceiptV1): Expect {
+  return {
+    parts: receipt.parts.map((part) => ({
+      id: part.id,
+      kind: part.kind as SketchPartKind,
+      title: part.title,
+      route: part.route,
+      item: part.item,
+      outcomeIfAbsent: part.deferredBecause ? "deferred" : "missing",
+      deferredBecause: part.deferredBecause,
+      mount: { route: part.route === "*" ? null : part.route, sectionId: null, shown: "inline" },
+      capabilityId: null,
+      dossierId: null,
+    })),
+    effects: receipt.effects.map((effect) => ({
+      part: effect.part,
+      effect: effect.effect as Expect["effects"][number]["effect"],
+      enabled: effect.enabled,
+      dossierId: null,
+      deferred: effect.status === "deferred",
+    })),
+  };
+}
+
+/**
+ * F5 on #2263: an in-place repair replaces a version's files and its message.
+ * The receipt on the replaced message is read back and checked again against
+ * the repaired files, so the version's message always describes its own
+ * files. Null when the replaced message has no receipt. Never throws.
+ */
+export function refreshSketchReceiptPart(replacedUiParts: unknown, filesJson: string): Record<string, unknown> | null {
+  try {
+    const prior = readSketchBuildReceipt(replacedUiParts);
+    if (!prior) return null;
+    let files: ProjectFile[] | null = null;
+    try {
+      const parsed: unknown = JSON.parse(filesJson);
+      if (Array.isArray(parsed)) {
+        files = parsed.flatMap((entry) => entry && typeof entry === "object"
+          && typeof (entry as ProjectFile).path === "string" && typeof (entry as ProjectFile).content === "string"
+          ? [{ path: (entry as ProjectFile).path, content: (entry as ProjectFile).content }] : []);
+      }
+    } catch {
+      files = null;
+    }
+    const input: SketchReceiptInput = {
+      files: files ?? [],
+      build: { preparation: prior.preparation, pinnedFiles: [], expect: expectOf(prior), sourcesDigest: prior.sourcesDigest },
+      functions: prior.functions.flatMap((fn) => (fn.paths?.length ? [{ id: fn.id, label: fn.label, componentPaths: fn.paths }] : [])),
+      pinned: prior.pinned,
+    };
+    // Unreadable repaired files: say it could not be checked, never "missing".
+    return sketchReceiptPart(files ? buildSketchBuildReceipt(input) : unverifiedReceipt(input, functionsOf(input)));
+  } catch {
+    return null;
   }
 }

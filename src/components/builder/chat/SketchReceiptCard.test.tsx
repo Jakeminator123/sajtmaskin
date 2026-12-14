@@ -4,7 +4,7 @@
  * visar det som kommer senare med skäl, och syns bara för en version som
  * byggts från en skiss.
  */
-import { fireEvent, render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, within } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { describe, expect, it, vi } from "vitest";
 import type { ChatMessage } from "@/lib/builder/types";
@@ -55,11 +55,25 @@ describe("SketchReceiptCard", () => {
 
   it("skiljer «används på sidan» från «finns bara som fil», för delar och för valda funktioner", () => {
     render(<SketchReceiptCard receipt={RECEIPT} defaultOpen />);
-    expect(screen.getByText("Finns på sidan")).toBeTruthy();
+    expect(screen.getByText("Finns i sidans kod")).toBeTruthy();
     expect(screen.getAllByText("Finns i koden men används inte på någon sida")).toHaveLength(2);
     expect(screen.getByText("Bildgalleri med lightbox")).toBeTruthy();
     expect(screen.getByText("Finns, men på en annan sida än i skissen")).toBeTruthy();
     expect(screen.getAllByText("Kom inte med i bygget").length).toBeGreaterThan(0);
+  });
+
+  it("säger när bara en del av en vald funktion används (F4)", () => {
+    const receipt = { ...RECEIPT, functions: [{ id: "booking", label: "Bokning", use: "partial" as const }] };
+    render(<SketchReceiptCard receipt={receipt} defaultOpen />);
+    expect(screen.getByText("Bokning")).toBeTruthy();
+    expect(screen.getByText("Bara en del av funktionen används i sajtens kod")).toBeTruthy();
+  });
+
+  it("säger att ett ersatt kvitto gäller versionen före rättningen, utan brytare (F5)", () => {
+    const control = vi.fn(() => <button type="button">Brytare</button>);
+    render(<SketchReceiptCard receipt={RECEIPT} defaultOpen superseded renderEffectControl={control} />);
+    expect(screen.getByText(/Gäller versionen före den automatiska rättningen/)).toBeTruthy();
+    expect(control).not.toHaveBeenCalled();
   });
 
   it("visar det som kommer senare med svensk förklaring", () => {
@@ -116,6 +130,32 @@ describe("MessageList: skisskvittot", () => {
     ];
     render(<MessageList chatId="chat_1" versionId="v2" messages={messages} />);
     expect(screen.getAllByTestId("sketch-receipt-card")).toHaveLength(1);
+  });
+
+  it("markerar kvittot före en automatisk rättning, men inte före kundens nästa bygge", () => {
+    const repaired = { ...RECEIPT, parts: RECEIPT.parts.map((part) => (part.id === "p14" ? { ...part, use: "on_page" as const } : part)) };
+    const autofixPrompt: ChatMessage = { id: "fix", role: "user", content: "Rätta felen",
+      uiParts: [{ type: "prompt-source", sourceKind: "autofix" }] as never };
+    const note = /Gäller versionen före den automatiska rättningen/;
+    const { unmount } = render(<MessageList chatId="chat_1" versionId="v1" messages={[
+      { id: "u1", role: "user", content: "Bygg från skissen" },
+      { id: "a1", role: "assistant", content: built, uiParts: [sketchReceiptPart(RECEIPT)] as never },
+      autofixPrompt,
+      { id: "a2", role: "assistant", content: built, uiParts: [sketchReceiptPart(repaired)] as never },
+    ]} />);
+    expect(screen.getAllByTestId("sketch-receipt-card")).toHaveLength(2);
+    for (const card of screen.getAllByTestId("sketch-receipt-card")) fireEvent.click(within(card).getByRole("button", { name: /Skisskvitto/ }));
+    expect(screen.getAllByText(note)).toHaveLength(1);
+    unmount();
+
+    render(<MessageList chatId="chat_1" versionId="v2" messages={[
+      { id: "u1", role: "user", content: "Bygg från skissen" },
+      { id: "a1", role: "assistant", content: built, uiParts: [sketchReceiptPart(RECEIPT)] as never },
+      { id: "u2", role: "user", content: "Bygg om från skissen" },
+      { id: "a2", role: "assistant", content: built, uiParts: [sketchReceiptPart(repaired)] as never },
+    ]} />);
+    for (const card of screen.getAllByTestId("sketch-receipt-card")) fireEvent.click(within(card).getByRole("button", { name: /Skisskvitto/ }));
+    expect(screen.queryByText(note)).toBeNull();
   });
 
   it("visas inte för ett kvitto på en användarrad", () => {

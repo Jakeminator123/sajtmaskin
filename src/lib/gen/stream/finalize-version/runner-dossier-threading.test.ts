@@ -232,14 +232,20 @@ describe("the sketch receipt → the saved version", () => {
       dossierSelection: { selected: [{ entry: lightboxEntry, reason: "capability-match", configured: true }], poolSize: 1, byCapability: {} } as never }));
     const receipt = readSketchBuildReceipt(options?.uiParts);
     expect(receipt).toMatchObject({ checked: true, preparation: sketchPlan.preparation, pinned: [pinnedOutcome] });
-    expect(receipt!.functions).toContainEqual({ id: "gallery-lightbox", label: lightboxEntry.label, use: "file_only" });
+    expect(receipt!.functions).toContainEqual({ id: "gallery-lightbox", label: lightboxEntry.label, use: "file_only",
+      paths: ["components/gallery-lightbox.tsx"] });
     expect(receipt!.parts.find((part) => part.id === "p1")).toMatchObject({ use: "on_page" });
     expect(receipt!.parts.find((part) => part.id === "p14")).toMatchObject({ use: "missing" });
   });
 
-  it("saves it on an in-place repair too, and never on a build without a sketch", async () => {
-    const repaired = await saved(decidedInput({ sketchBuild }), { targetVersionId: "existing-version", repairPassIndex: 1 });
-    expect(readSketchBuildReceipt(repaired.options?.uiParts)?.checked).toBe(true);
+  // F5 on #2263: the autofix repair runs on the follow-up's input, without
+  // `sketchBuild`. The runner leaves the repair's receipt to the version
+  // writer (`refreshSketchReceiptPart` in versions.ts), which checks the
+  // replaced message's receipt again against the repaired files.
+  it("never writes a receipt on an in-place repair or on a build without a sketch", async () => {
+    const repair = { targetVersionId: "existing-version", repairPassIndex: 1 };
+    expect((await saved(decidedInput(), repair)).options).not.toHaveProperty("uiParts");
+    expect((await saved(decidedInput({ sketchBuild }), repair)).options).not.toHaveProperty("uiParts");
     expect((await saved(decidedInput())).options).not.toHaveProperty("uiParts");
   });
 

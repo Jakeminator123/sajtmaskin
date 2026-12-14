@@ -32,8 +32,11 @@ export type SketchPartUse = "on_page" | "other_page" | "file_only" | "missing" |
  */
 export type SketchEffectStatus = "switchable" | "ungated" | "not_switchable" | "unverified" | "missing" | "deferred";
 
-/** A clicked function's component: used on a page, a file no page reaches, absent, or not checked. */
-export type SketchFunctionUse = "used" | "file_only" | "missing" | "unverified";
+/**
+ * A clicked function's components: all used on a page, only some (`partial`),
+ * files no page reaches, absent, or not certain (`unverified`).
+ */
+export type SketchFunctionUse = "used" | "partial" | "file_only" | "missing" | "unverified";
 
 export type SketchPartDeferralReason = "connection" | "later-page" | "deselected" | "unknown-function";
 
@@ -66,6 +69,8 @@ export type SketchReceiptFunction = {
   /** The dossier's Swedish label. */
   label: string;
   use: SketchFunctionUse;
+  /** The component files checked, so a repair can check them again (`refreshSketchReceiptPart`). Never shown. */
+  paths?: string[];
 };
 
 export interface SketchBuildReceiptV1 {
@@ -85,7 +90,7 @@ export type SketchReceiptPartEntry = SketchBuildReceiptV1 & { type: typeof SKETC
 const PART_USES: readonly SketchPartUse[] = ["on_page", "other_page", "file_only", "missing", "deferred", "unverified"];
 const PART_STATICS: readonly SketchPartStatic[] = ["marked", "item_only", "unmarked"];
 const EFFECT_STATUSES: readonly SketchEffectStatus[] = ["switchable", "ungated", "not_switchable", "unverified", "missing", "deferred"];
-const FUNCTION_USES: readonly SketchFunctionUse[] = ["used", "file_only", "missing", "unverified"];
+const FUNCTION_USES: readonly SketchFunctionUse[] = ["used", "partial", "file_only", "missing", "unverified"];
 const DEFERRALS: readonly SketchPartDeferralReason[] = ["connection", "later-page", "deselected", "unknown-function"];
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -128,7 +133,8 @@ function readFunction(value: unknown): SketchReceiptFunction | null {
   const id = text(value.id);
   const use = oneOf(value.use, FUNCTION_USES);
   if (!id || !use) return null;
-  return { id, label: text(value.label) ?? id, use };
+  const paths = Array.isArray(value.paths) ? value.paths.filter((path): path is string => typeof path === "string") : [];
+  return { id, label: text(value.label) ?? id, use, ...(paths.length && { paths }) };
 }
 
 function list<T>(value: unknown, read: (item: unknown) => T | null): T[] {

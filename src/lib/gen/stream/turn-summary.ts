@@ -134,7 +134,7 @@ export type TurnSummaryInput = {
 
 /** L4 PR G: what a follow-up says when its change to the effect list was put back. */
 export const SITE_EFFECTS_KEPT_NOTE =
-  "Effekterna ändrades inte. Sajtens effekter följer den bekräftade skissen och ändras inte i en vanlig ändring.";
+  "Effektlistan ändrades inte. Den följer den bekräftade skissen och ändras inte i en vanlig ändring.";
 
 /** Lenient `files_json` reader: bad JSON or a non-array yields no files (→ no summary). */
 export function parseTurnSummaryFiles(filesJson: string): TurnSummaryFile[] {

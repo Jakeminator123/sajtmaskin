@@ -656,6 +656,16 @@ const MessageListComponent = ({
           const sketchReceipt = message.role === "assistant" && !message.isStreaming
             ? readSketchBuildReceipt(rawMessage?.uiParts)
             : null;
+          // An automatic repair checks the same build again on its own message, before the customer's
+          // next turn (its own prompt row is an auto-repair row): this one is then the older files'.
+          // A new build after the customer's next turn is not a repair.
+          const laterInTurn = externalMessages.slice(messageIndex + 1);
+          const nextUserIndex = laterInTurn.findIndex((later) => later.role === "user" && !isAutoRepairPromptMessage(later));
+          const sketchReceiptSuperseded = Boolean(sketchReceipt && (nextUserIndex < 0 ? laterInTurn : laterInTurn.slice(0, nextUserIndex)).some((later) => {
+            if (later.role !== "assistant") return false;
+            const next = readSketchBuildReceipt(later.uiParts);
+            return next?.preparation.id === sketchReceipt.preparation.id && next.preparation.revision === sketchReceipt.preparation.revision;
+          }));
 
           return (
             <ConversationItem
@@ -841,7 +851,7 @@ const MessageListComponent = ({
                   <UserMessage content={textContent} showInternalDetails={showInternalDetails} />
                 )}
 
-                {sketchReceipt ? <SketchReceiptCard receipt={sketchReceipt} /> : null}
+                {sketchReceipt ? <SketchReceiptCard receipt={sketchReceipt} superseded={sketchReceiptSuperseded} /> : null}
 
                 {showStructuredParts && message.role === "assistant" && sources.length > 0 && (
                   <Sources>

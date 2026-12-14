@@ -16,6 +16,7 @@ import {
   checkSketchFunctions,
   checkSketchParts,
   dossierComponentPaths,
+  refreshSketchReceiptPart,
 } from "./sketch-parts";
 import { readSketchBuildReceipt, sketchReceiptPart } from "./sketch-receipt";
 
@@ -172,10 +173,24 @@ describe("checkSketchFunctions: clicked functions", () => {
       { id: "hook-only", label: "Bara en krok", componentPaths: [] },
     ]);
     expect(rows).toEqual([
-      { id: "gallery-lightbox", label: lightbox.label, use: "file_only" },
-      { id: "logos", label: "Logotyper", use: "used" },
-      { id: "absent", label: "Saknas", use: "missing" },
+      { id: "gallery-lightbox", label: lightbox.label, use: "file_only", paths: ["components/gallery-lightbox.tsx"] },
+      { id: "logos", label: "Logotyper", use: "used", paths: ["components/logo-row.tsx"] },
+      { id: "absent", label: "Saknas", use: "missing", paths: ["components/absent.tsx"] },
     ]);
+  });
+
+  it("every component must be used: a provider in the layout alone is partial (F4)", () => {
+    const files = [
+      file("app/layout.tsx", 'import { CartProvider } from "@/components/cart-provider";\nexport default function L({ children }: { children: React.ReactNode }) { return <CartProvider>{children}</CartProvider>; }'),
+      file("app/page.tsx", "export default function P() { return <main />; }"),
+      file("components/cart-provider.tsx", "export function CartProvider({ children }: { children: React.ReactNode }) { return <>{children}</>; }"),
+      file("components/cart-drawer.tsx", "export function CartDrawer() { return null; }"),
+    ];
+    const fn = { id: "cart", label: "Varukorg", componentPaths: ["components/cart-provider.tsx", "components/cart-drawer.tsx"] };
+    expect(checkSketchFunctions(files, [fn])[0].use).toBe("partial");
+    const all = [...files.filter((row) => row.path !== "app/page.tsx"),
+      file("app/page.tsx", 'import { CartDrawer } from "@/components/cart-drawer";\nexport default function P() { return <CartDrawer />; }')];
+    expect(checkSketchFunctions(all, [fn])[0].use).toBe("used");
   });
 
   it("finds a component under src/ and with another extension", () => {
@@ -187,6 +202,102 @@ describe("checkSketchFunctions: clicked functions", () => {
   });
 });
 
+describe("no false «used» (F2, F3 on #2263)", () => {
+  const p14Only: SketchBuildInput["expect"] = { parts: [build.expect.parts.find((part) => part.id === "p14")!], effects: [] };
+  const lightboxFile = file("components/gallery-lightbox.tsx", 'export function GalleryLightbox() { return <div data-sajtmaskin-part="p14" />; }');
+  const p14UseIn = (files: { path: string; content: string }[]) => checkSketchParts(files, p14Only).parts[0].use;
+
+  it("a type-only import is no use", () => {
+    for (const page of [
+      'import type { GalleryLightbox } from "@/components/gallery-lightbox";\nexport default function P() { return <main />; }',
+      'import { type GalleryLightbox } from "@/components/gallery-lightbox";\nexport default function P() { return <main />; }',
+    ]) expect(p14UseIn([file("app/page.tsx", page), lightboxFile])).toBe("file_only");
+  });
+
+  it("an import inside a trailing // comment is no import", () => {
+    const page = 'export default function P() { return <main />; } // import { GalleryLightbox } from "@/components/gallery-lightbox";\n'
+      + 'const later = 1; // see import("@/components/gallery-lightbox")';
+    expect(p14UseIn([file("app/page.tsx", page), lightboxFile])).toBe("file_only");
+  });
+
+  it("through a barrel, only the names the page takes are used; `export *` is uncertain, never used", () => {
+    const hero = file("components/hero.tsx", "export function Hero() { return <section />; }");
+    const page = file("app/page.tsx", 'import { Hero } from "@/components";\nexport default function P() { return <Hero />; }');
+    const named = file("components/index.ts", 'export { Hero } from "./hero";\nexport { GalleryLightbox } from "./gallery-lightbox";\nexport type { Props } from "./gallery-lightbox";');
+    expect(p14UseIn([page, named, hero, lightboxFile])).toBe("file_only");
+    const takesLightbox = file("app/page.tsx", 'import { Hero, GalleryLightbox as Box } from "@/components";\nexport default function P() { return <><Hero /><Box /></>; }');
+    expect(p14UseIn([takesLightbox, named, hero, lightboxFile])).toBe("on_page");
+    const star = file("components/index.ts", 'export * from "./hero";\nexport * from "./gallery-lightbox";');
+    expect(p14UseIn([page, star, hero, lightboxFile])).toBe("unverified");
+  });
+
+  it("two parts from the same library item: the built one's file never answers for the other", () => {
+    const twoMarquees: SketchBuildInput["expect"] = {
+      parts: [
+        { ...build.expect.parts.find((part) => part.id === "p10")! },
+        { ...build.expect.parts.find((part) => part.id === "p10")!, id: "p22", title: "Omdömen i rad" },
+      ],
+      effects: [],
+    };
+    const files = [
+      file("app/page.tsx", 'import { LogoRow } from "@/components/logo-row";\nexport default function P() { return <LogoRow />; }'),
+      file("components/logo-row.tsx", 'export function LogoRow() { return <div data-sajtmaskin-part="p10" data-sajtmaskin-item="@magicui/marquee" />; }'),
+    ];
+    const [built, other] = checkSketchParts(files, twoMarquees).parts;
+    expect(built).toMatchObject({ id: "p10", static: "marked", use: "on_page" });
+    expect(other).toMatchObject({ id: "p22", static: "unmarked", use: "missing" });
+  });
+});
+
+describe("bounded time on a pathological file (F1 on #2263)", () => {
+  it("80 000 blank lines, unterminated comments and bare import words stay fast", () => {
+    const blank = "\n".repeat(80_000);
+    const files = [
+      file("app/page.tsx", `export default function P() { return <main />; }${blank}// tail`),
+      file("components/a.tsx", `${"/* ".repeat(40_000)}export const a = 1;`),
+      file("components/b.tsx", `${"import import import\n".repeat(20_000)}`),
+      file("components/c.tsx", `${"export ".repeat(60_000)}`),
+      file("components/d.tsx", `${" \n".repeat(80_000)}// x`),
+    ];
+    const started = performance.now();
+    const receipt = buildSketchBuildReceipt({ files, build });
+    const elapsed = performance.now() - started;
+    expect(receipt.checked).toBe(true);
+    // Before the fix the first file alone took 23 s; a loaded CI runner gets a wide margin.
+    expect(elapsed).toBeLessThan(3_000);
+  });
+});
+
+describe("refreshSketchReceiptPart: an in-place repair (F5 on #2263)", () => {
+  it("checks the replaced message's receipt again against the repaired files", () => {
+    const before = buildSketchBuildReceipt({ files: BUILT, build,
+      functions: [{ id: "gallery-lightbox", label: "Bildgalleri", componentPaths: ["components/gallery-lightbox.tsx"] }] });
+    const repaired = BUILT.map((row) => row.path === "app/page.tsx"
+      ? file(row.path, row.content.replace('import { Stats } from "@/components/stats";', 'import { Stats } from "@/components/stats";\nimport { GalleryLightbox } from "@/components/gallery-lightbox";'))
+      : row);
+    const part = refreshSketchReceiptPart([{ type: "text" }, sketchReceiptPart(before)], JSON.stringify(repaired));
+    const after = readSketchBuildReceipt([part]);
+    expect(byId(before.parts).p14.use).toBe("file_only");
+    expect(byId(after!.parts).p14.use).toBe("on_page");
+    expect(after!.functions[0]).toMatchObject({ id: "gallery-lightbox", use: "used" });
+    // The rest is the same check on the same files.
+    const unchanged = (receipt: typeof before) => receipt.parts.filter((row) => row.id !== "p14");
+    expect(unchanged(after!)).toEqual(unchanged(before));
+    expect(after!.effects).toEqual(before.effects);
+    expect(after).toMatchObject({ preparation: before.preparation, checked: true });
+  });
+
+  it("nothing without a receipt, and never throws on broken files", () => {
+    expect(refreshSketchReceiptPart([{ type: "plan" }], "[]")).toBeNull();
+    expect(refreshSketchReceiptPart(null, "not json")).toBeNull();
+    const before = buildSketchBuildReceipt({ files: BUILT, build });
+    // Unreadable repaired files: unverified, never "missing" for every part.
+    const unreadable = readSketchBuildReceipt([refreshSketchReceiptPart([sketchReceiptPart(before)], "not json")]);
+    expect(unreadable).toMatchObject({ checked: false, preparation: before.preparation });
+    expect(unreadable!.parts.every((row) => row.use === "unverified" || row.use === "deferred")).toBe(true);
+  });
+});
+
 describe("buildSketchBuildReceipt", () => {
   const pinned = [{ path: SITE_EFFECTS_PATH, digest: "e".repeat(64), restored: true }];
 
@@ -194,7 +305,7 @@ describe("buildSketchBuildReceipt", () => {
     const receipt = buildSketchBuildReceipt({ files: BUILT, build, pinned,
       functions: [{ id: "gallery-lightbox", label: "Bildgalleri", componentPaths: ["components/gallery-lightbox.tsx"] }] });
     expect(receipt).toMatchObject({ v: 1, checked: true, preparation: plan.preparation, pinned, sourcesDigest: "d".repeat(64) });
-    expect(receipt.functions).toEqual([{ id: "gallery-lightbox", label: "Bildgalleri", use: "file_only" }]);
+    expect(receipt.functions).toEqual([{ id: "gallery-lightbox", label: "Bildgalleri", use: "file_only", paths: ["components/gallery-lightbox.tsx"] }]);
     const stored = JSON.parse(JSON.stringify([{ type: "text" }, sketchReceiptPart(receipt)]));
     expect(readSketchBuildReceipt(stored)).toEqual(receipt);
   });
@@ -207,7 +318,7 @@ describe("buildSketchBuildReceipt", () => {
     expect(part.p1.use).toBe("unverified");
     expect(part.p9.use).toBe("deferred");
     expect(receipt.effects.every((row) => row.status === "unverified" || row.status === "deferred")).toBe(true);
-    expect(receipt.functions).toEqual([{ id: "gallery-lightbox", label: "Bildgalleri", use: "unverified" }]);
+    expect(receipt.functions).toEqual([{ id: "gallery-lightbox", label: "Bildgalleri", use: "unverified", paths: ["components/gallery-lightbox.tsx"] }]);
     const failingCatalogue = buildSketchBuildReceipt({ files: BUILT, build, functions: () => { throw new Error("catalogue"); } });
     expect(failingCatalogue).toMatchObject({ checked: false, functions: [] });
     expect(byId(failingCatalogue.parts).p1.use).toBe("unverified");

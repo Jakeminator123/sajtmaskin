@@ -57,7 +57,7 @@ import { findUnclosedCodeProjectFile, parseCodeProject, serializeCodeProject } f
 import { collectBuiltTier3SdkModules } from "@/lib/integrations/tier3-sdk-deny";
 import { verifyAcceptedRegistrySource } from "@/lib/gen/orchestrate/source-receipt";
 import { buildSketchBuildReceipt, dossierComponentPaths } from "@/lib/gen/verify/sketch-parts";
-import { sketchReceiptPart } from "@/lib/gen/verify/sketch-receipt";
+import { readSketchBuildReceipt, sketchReceiptPart } from "@/lib/gen/verify/sketch-receipt";
 import { withOpeningImageSelection } from "@/lib/gen/build-spec/design-plan";
 import { materializedOpeningImage } from "@/lib/gen/post-process/stock-photo-sources";
 import {
@@ -785,7 +785,9 @@ export async function finalizeAndSaveVersion(
   // L4 PR G: the sketch receipt on the version's message: each promised part,
   // effect and clicked function against the saved files. Static, no model,
   // never throws (`buildSketchBuildReceipt`); it decides nothing about the build.
-  const sketchBuild = generationInput?.sketchBuild;
+  // Only a new version: an in-place repair runs without `sketchBuild` and gets
+  // the replaced message's receipt checked again by the writer (`versions.ts`).
+  const sketchBuild = targetVersionId ? undefined : generationInput?.sketchBuild;
   const sketchReceiptParts = sketchBuild ? [sketchReceiptPart(buildSketchBuildReceipt({
     files: turnSummaryFiles,
     build: sketchBuild,
@@ -805,7 +807,6 @@ export async function finalizeAndSaveVersion(
         contentForMessage,
         filesJson,
         {
-          ...(sketchReceiptParts && { uiParts: sketchReceiptParts }),
           thinking: thinkingForPersist,
           // COALESCE-backfill: a repair never rewrites an existing selection,
           // but a legacy NULL row gets this run's keys so later restarts keep
@@ -854,6 +855,7 @@ export async function finalizeAndSaveVersion(
         } : undefined,
       });
   let version = initialVersion;
+  const savedSketchReceipt = readSketchBuildReceipt(assistantMsg.ui_parts);
   const finalizeRunId = repairPassIndex > 0 ? `repair-${repairPassIndex}` : undefined;
   // Nu finns versionen — knyt resten av körningens LLM-anrop (verifier,
   // RepairGate) till den, och efterstämpla de som redan hunnit köra utan
@@ -1210,6 +1212,8 @@ export async function finalizeAndSaveVersion(
     filesJson,
     contentForVersion,
     turnSummary,
+    // The receipt as saved: from this finalize, or checked again by the repair's writer.
+    ...(savedSketchReceipt && { sketchReceipt: sketchReceiptPart(savedSketchReceipt) }),
     preflight: {
       verificationBlocked: hasVerificationBlockingErrors,
       previewBlocked: hasPreviewBlockingPreflightErrors,

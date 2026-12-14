@@ -30,7 +30,8 @@ import { cn } from "@/lib/utils";
 type Tone = "ok" | "warn" | "muted";
 
 const PART_USE_TEXT: Record<Exclude<SketchPartUse, "deferred">, { text: string; tone: Tone }> = {
-  on_page: { text: "Finns på sidan", tone: "ok" },
+  // «i sidans kod»: the check reads the code; whether it shows is the rendered check's (§5 B).
+  on_page: { text: "Finns i sidans kod", tone: "ok" },
   other_page: { text: "Finns, men på en annan sida än i skissen", tone: "warn" },
   file_only: { text: "Finns i koden men används inte på någon sida", tone: "warn" },
   missing: { text: "Kom inte med i bygget", tone: "warn" },
@@ -54,7 +55,8 @@ const EFFECT_TEXT: Record<SketchEffectStatus, { text: string; tone: Tone }> = {
 };
 
 const FUNCTION_TEXT: Record<SketchFunctionUse, { text: string; tone: Tone }> = {
-  used: { text: "Används på sajten", tone: "ok" },
+  used: { text: "Används i sajtens kod", tone: "ok" },
+  partial: { text: "Bara en del av funktionen används i sajtens kod", tone: "warn" },
   file_only: { text: "Finns i koden men används inte på någon sida", tone: "warn" },
   missing: { text: "Kom inte med i bygget", tone: "warn" },
   unverified: { text: "Kunde inte kontrolleras just nu", tone: "muted" },
@@ -116,16 +118,21 @@ type Props = {
   /** PR H2: the switch for one effect. Rendered only for an effect that can be switched. */
   renderEffectControl?: (effect: SketchReceiptEffect) => ReactNode;
   defaultOpen?: boolean;
+  /**
+   * A later message carries this build's receipt (an automatic repair replaced
+   * the files): this card describes the files before that repair.
+   */
+  superseded?: boolean;
 };
 
-export function SketchReceiptCard({ receipt, renderEffectControl, defaultOpen = false }: Props) {
+export function SketchReceiptCard({ receipt, renderEffectControl, defaultOpen = false, superseded = false }: Props) {
   const [open, setOpen] = useState(defaultOpen);
   const titleOf = new Map(receipt.parts.map((part) => [part.id, part.title]));
   const built = receipt.parts.filter((part) => part.use !== "deferred");
   const later = receipt.parts.filter((part) => part.use === "deferred");
   const inPlace = built.filter((part) => part.use === "on_page").length;
   const effects = receipt.effects.filter((effect) => effect.status !== "deferred");
-  const unusedFunctions = receipt.functions.filter((fn) => fn.use === "file_only" || fn.use === "missing").length;
+  const unusedFunctions = receipt.functions.filter((fn) => fn.use === "file_only" || fn.use === "missing" || fn.use === "partial").length;
   const attention = built.length - inPlace + unusedFunctions;
 
   return (
@@ -152,6 +159,12 @@ export function SketchReceiptCard({ receipt, renderEffectControl, defaultOpen = 
           {open ? <ChevronUp className="h-3.5 w-3.5" /> : <ChevronDown className="h-3.5 w-3.5" />}
         </span>
       </button>
+
+      {superseded ? (
+        <p className="text-muted-foreground mt-1 text-[11px]">
+          Gäller versionen före den automatiska rättningen. Kvittot längre ner gäller den rättade versionen.
+        </p>
+      ) : null}
 
       {open ? (
         <div className="mt-2 space-y-3">
@@ -180,8 +193,8 @@ export function SketchReceiptCard({ receipt, renderEffectControl, defaultOpen = 
                   title={effectLabel(effect.effect)}
                   detail={`${titleOf.get(effect.part) ?? "Delen"}${effect.enabled ? "" : " · avstängd i skissen"}`}
                   status={EFFECT_TEXT[effect.status].text} tone={EFFECT_TEXT[effect.status].tone}>
-                  {/* PR H2: effektbrytaren sätts in här. */}
-                  {effect.status === "switchable" && renderEffectControl ? renderEffectControl(effect) : null}
+                  {/* PR H2: effektbrytaren sätts in här (inte på ett ersatt kvitto). */}
+                  {effect.status === "switchable" && renderEffectControl && !superseded ? renderEffectControl(effect) : null}
                 </Row>
               ))}
             </Group>

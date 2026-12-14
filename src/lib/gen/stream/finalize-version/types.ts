@@ -156,6 +156,11 @@ export interface FinalizeResult {
    * assistant message. Post-finalize emits the same text as `turn-summary`.
    */
   turnSummary?: string | null;
+  /**
+   * L4 PR G: the sketch receipt saved on this version's message (a `uiParts`
+   * entry), for `done`, so the tab that built sees the card without a reload.
+   */
+  sketchReceipt?: Record<string, unknown> | null;
   preflight: PreviewPreflightSummary;
   /** Files whose new content was rejected (< 50% of prior size). Surfaced to user via SSE. */
   rejectedShrinks: Array<{ file: string; previousSize: number; newSize: number }>;
