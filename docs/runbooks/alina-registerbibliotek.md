@@ -46,9 +46,12 @@ i webbläsaren, som förut. Övriga fält i underlaget lämnas som de är.
 - Alinas fråga bär revisionen när frågan ställdes, och hennes ändringar
   sparas från den. Har underlaget ändrats sedan dess blir hennes skiss ett
   förslag som du själv väljer att använda, aldrig tillämpad av sig själv.
-- Skissen når inte bygget ännu. Bekräftelsens kapacitetsbesked räknar redan
-  skissens sidor, funktioner, effekter, kopplingar och byggblock
-  (`src/lib/builder/preparation/sketch-basis.ts`).
+- Den bekräftade skissen når bygget (L4 PR F): starten bygger skissbyggets
+  plan (`src/lib/builder/preparation/sketch-build-plan.ts`) med sidor,
+  funktioner, färgläge, ordertext och källornas förlagor, och versionen bär
+  `lib/site-effects.ts` exakt som skissen skrev den. Bekräftelsens
+  kapacitetsbesked räknar samma plan och nekar en plan som inte går att bygga
+  (`src/lib/builder/preparation/capacity.ts`).
 
 ## Gränser per fråga
 

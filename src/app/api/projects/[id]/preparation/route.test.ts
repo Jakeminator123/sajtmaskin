@@ -27,7 +27,6 @@ vi.mock("@/lib/projects/business-facts-loader", () => ({
 // The sketch's sources (L4 PR E): the reader is stubbed, no library call.
 vi.mock("@/lib/builder/preparation/sources.server", () => ({ resolveSketchSources: mocks.resolveSketchSources }));
 
-import { createEmptySketch } from "@/lib/alina-library/sketch/operations";
 import { buildSketch } from "@/lib/alina-library/sketch/test-helpers";
 import { DEFAULT_INIT_BUILD_CHOICES } from "@/lib/builder/init-build-choices";
 import { preparationFakeDb as fake } from "@/lib/db/services/build-preparation.fake-db";
@@ -176,13 +175,19 @@ describe("conflicts and refusals", () => {
   });
 
   it("answers 422 with the capacity report until the customer acknowledges it", async () => {
-    // The init start does not carry the sketch, so a basis with one has a deferred item to acknowledge.
-    const saved = await (await save({ basis: { ...basis(), sketch: createEmptySketch("Kafé Linnea") } })).json();
+    // A sketch with four pages: the first build makes three, so the fourth is a deferred item to acknowledge.
+    const sketch = buildSketch([
+      { op: "add_route", path: "/om", title: "Om oss" },
+      { op: "add_route", path: "/meny", title: "Meny" },
+      { op: "add_route", path: "/kontakt", title: "Kontakt" },
+    ], "Kafé Linnea");
+    const saved = await (await save({ basis: { ...basis(), sketch } })).json();
 
     const refused = await call("POST", { revision: 1, digest: saved.digest });
     expect(refused.status).toBe(422);
     const body = await refused.json();
     expect(body).toMatchObject({ error: "preparation_capacity", capacity: { transport: "init-choices" } });
+    expect(body.capacity.items).toContainEqual(expect.objectContaining({ key: "pages", outcome: "deferred", ids: ["/kontakt"] }));
 
     const accepted = await call("POST", { revision: 1, digest: saved.digest, acknowledgedCapacity: body.capacity.digest });
     expect(accepted.status).toBe(200);

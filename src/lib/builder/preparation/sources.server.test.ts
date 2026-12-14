@@ -24,8 +24,10 @@ import { LibraryClientError, type LibraryCallResult } from "@/lib/alina-library/
 import type { LibrarySketch } from "@/lib/alina-library/sketch/model";
 import { buildSketch } from "@/lib/alina-library/sketch/test-helpers";
 import { DEFAULT_INIT_BUILD_CHOICES } from "@/lib/builder/init-build-choices";
+import { getAllDossiers } from "@/lib/gen/dossiers/registry";
 import { capacityNeedsAcknowledgement, capacityRejects, evaluatePreparationCapacity } from "./capacity";
 import { frozenSourcesSchema } from "./schema";
+import { sketchDossierResolver, sketchPlanCapacity } from "./sketch-build-plan";
 import {
   readSourceSeeds,
   resolveSketchSources,
@@ -114,6 +116,12 @@ function basis(sketch: LibrarySketch | null): PreparationBasisV1 {
     requirements: { goals: [], tone: null, include: [], exclude: [] },
     suggestions: [], factSuggestions: { registerAddress: null }, sketch,
   };
+}
+
+const dossierFor = sketchDossierResolver(getAllDossiers());
+/** The init start's report as the confirmation computes it (L4 PR F): with the sketch build's plan. */
+function initReport(value: PreparationBasisV1, sources: FrozenSourcesV1 | null) {
+  return evaluatePreparationCapacity(value, "init-choices", sources, sketchPlanCapacity(value, 1, { dossierFor }));
 }
 
 async function resolved(sketch = sketchWith(), options: Parameters<typeof resolveSketchSources>[2] = { env: "preview" }): Promise<FrozenSourcesV1> {
@@ -208,15 +216,18 @@ describe("freezing at confirmation", () => {
     expect(sources.items.map((source) => source.use)).toEqual(["reference", "structure", "structure"]);
     expect(sources.items[1]!.reason).toMatch(/ryms inte i bygget/);
 
-    const report = evaluatePreparationCapacity(basis(sketchWith()), "init-choices", sources);
+    const report = initReport(basis(sketchWith()), sources);
     const row = report.items.find((item) => item.key === "sources")!;
     expect(row).toMatchObject({ outcome: "reduced", limit: heroChars + 10, ids: ["@magicui/marquee", "@reui/team-1"] });
-    expect(row.customerText).toMatch(/^1 del fryses inför skissbygget med sin källkod som förlaga\. @magicui\/marquee fryses inför skissbygget som uppbyggnad utan kod: /);
+    expect(row.customerText).toMatch(/^1 del följer med i bygget med sin källkod som förlaga\. @magicui\/marquee följer med som uppbyggnad utan kod: /);
+    expect(report.items.map((item) => item.customerText).join(" ")).not.toMatch(/följer inte med|fryses inför skissbygget/);
     expect(capacityNeedsAcknowledgement(report)).toBe(true);
     expect(capacityRejects(report)).toBe(false);
-    // Without sources, the report is exactly the one before L4 PR E.
-    expect(evaluatePreparationCapacity(basis(sketchWith()), "init-choices", null))
-      .toEqual(evaluatePreparationCapacity(basis(sketchWith()), "init-choices"));
+    // Without sources there is no sources item, and the order text reserves nothing for seeds.
+    const plain = initReport(basis(sketchWith()), null);
+    expect(plain.items.some((item) => item.key === "sources")).toBe(false);
+    const orderText = (value: typeof report) => value.items.find((item) => item.key === "orderText")!.requested;
+    expect(orderText(report)).toBeGreaterThan(orderText(plain));
   });
 
   it("refuses with the item named when a read fails on our side, and reads nothing for a sketch without sources", async () => {
@@ -267,7 +278,7 @@ describe("freezing at confirmation", () => {
       { item: "@klarhimmel/gallery-1", use: "none", reason: "Registret finns bara i förhandsmiljön, inte i produktion." },
     ]);
     expect(mocks.registry).not.toHaveBeenCalled();
-    const report = evaluatePreparationCapacity(basis(sketch), "init-choices", sources);
+    const report = initReport(basis(sketch), sources);
     expect(report.items.find((item) => item.key === "sources")).toMatchObject({ outcome: "reduced", ids: ["@shadcnblocks/pricing3", "@klarhimmel/gallery-1"] });
     vi.unstubAllEnvs();
   });

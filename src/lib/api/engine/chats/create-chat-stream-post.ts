@@ -100,7 +100,9 @@ import { resolveOwnEngineMaxSteps } from "@/lib/own-engine/resolve-max-steps";
 import * as chatRepo from "@/lib/db/chat-repository-pg";
 import { createGuidedOrderChat, GuidedChatStartError, readGuidedChatStart } from "@/lib/db/services/guided-chat-start";
 import type { PreparationOwner } from "@/lib/db/services/build-preparation";
-import { preparedCreateRequest, type PreparedCreateRequest } from "@/lib/builder/preparation/to-create-request";
+import { preparedCreateRequest, type PreparedCreateRequest, type PreparedSketchDeps } from "@/lib/builder/preparation/to-create-request";
+import { lockBriefPagesToSketch } from "@/lib/builder/preparation/sketch-build-plan";
+import type { FrozenPreparation } from "@/lib/builder/preparation/types";
 import { bindKostnadsfriCampaignInitialChat } from "@/lib/db/services/kostnadsfri-campaign";
 import { resolveBuildIntentForMethod } from "@/lib/builder/build-intent";
 import { buildOwnEngineGenerationStreamMeta } from "@/lib/own-engine/session/own-engine-build-session";
@@ -218,6 +220,9 @@ const PREPARATION_REFUSALS = {
   already_started: "Ett bygge från den här bekräftelsen pågår redan eller är klart.",
   empty_prompt: "Byggunderlaget saknar beställningstext. Skriv vad som ska byggas och bekräfta igen.",
   capacity: "Beställningen med era krav är för lång för ett bygge. Korta texten eller kraven och bekräfta igen.",
+  sketch_rejected: "Skissen kan inte byggas som den är. Ändra det som står nedan och bekräfta igen.",
+  sources_changed: "Ett eller flera block i skissen har ändrats sedan bekräftelsen. Bekräfta byggunderlaget igen, så byggs de nya versionerna.",
+  sources_unreadable: "Vi kunde inte läsa skissens block just nu. Försök igen om en stund. Inget har dragits och bekräftelsen gäller fortfarande.",
 } as const;
 
 const preparationRefusal = (status: number, reason: string, message: string, extra: Record<string, unknown> = {}) =>
@@ -229,6 +234,10 @@ const preparationRefusal = (status: number, reason: string, message: string, ext
  * again. The claim names the order key; the request is then replaced by the
  * frozen basis (`preparedCreateRequest`). A refusal writes no receipt, so it
  * never locks the revision.
+ *
+ * With a sketch (L4 PR F) the frozen sources are read again before the
+ * credits and the receipt (`readPreparedSketchDeps`), and a plan that refuses
+ * is 409 `preparation_sketch_rejected` with the plan's texts.
  */
 async function claimPreparedStart(input: {
   ownerUserId: string | null;
@@ -246,8 +255,8 @@ async function claimPreparedStart(input: {
   }
   const owner: PreparationOwner = { userId: input.ownerUserId, projectId: input.projectId };
   // Loaded on use: the module binds the database client at import, and an ordinary start never needs it.
-  const { claimPreparationStart } = await import("@/lib/db/services/build-preparation");
-  const claimed = await claimPreparationStart(owner, { revision: input.revision, buildRequestKey: key });
+  const service = await import("@/lib/db/services/build-preparation");
+  const claimed = await service.claimPreparationStart(owner, { revision: input.revision, buildRequestKey: key });
   if (!claimed.ok) {
     if (claimed.reason === "not_found") {
       return { response: preparationRefusal(404, "preparation_not_found", "Det bekräftade byggunderlaget hittades inte.") };
@@ -255,11 +264,49 @@ async function claimPreparedStart(input: {
     return { response: preparationRefusal(409, `preparation_${claimed.reason}`, PREPARATION_REFUSALS[claimed.reason],
       claimed.startedBy ? { startedBy: claimed.startedBy } : {}) };
   }
-  const mapped = preparedCreateRequest(claimed.frozen, input.client, input.projectId);
+  const sketch = await readPreparedSketchDeps(claimed.frozen, service);
+  if ("response" in sketch) return sketch;
+  const mapped = preparedCreateRequest(claimed.frozen, input.client, input.projectId, sketch.deps);
   if (!mapped.ok) {
-    return { response: preparationRefusal(409, `preparation_${mapped.reason}`, PREPARATION_REFUSALS[mapped.reason]) };
+    return { response: preparationRefusal(409, `preparation_${mapped.reason}`, PREPARATION_REFUSALS[mapped.reason],
+      mapped.reason === "sketch_rejected" ? { items: mapped.items } : {}) };
   }
   return { start: { ...mapped.request, owner, key } };
+}
+
+/**
+ * A sketch's start (L4 PR F): the dossier catalogue, and the frozen sources
+ * read again, before the credits and the receipt. A changed block is 409
+ * `preparation_sources_changed` (the customer confirms again, no model call);
+ * a read that fails is our failure, 503 `preparation_sources_unreadable`, with
+ * nothing charged and nothing locked: the claim without a receipt is taken
+ * over by the next start (G1, G2, G8). Without a sketch nothing is loaded.
+ */
+async function readPreparedSketchDeps(
+  frozen: FrozenPreparation,
+  service: Pick<typeof import("@/lib/db/services/build-preparation"), "sketchDossierCatalogue" | "PREPARATION_SOURCES_TIMEOUT_MS">,
+): Promise<{ response: Response } | { deps: PreparedSketchDeps | undefined }> {
+  if (!frozen.basis.sketch) return { deps: undefined };
+  let sourceSeeds: string | null = null;
+  if (frozen.sources) {
+    let read: import("@/lib/builder/preparation/sources.server").ReadSourceSeedsResult;
+    try {
+      const { readSourceSeeds } = await import("@/lib/builder/preparation/sources.server");
+      read = await readSourceSeeds(frozen.sources, AbortSignal.timeout(service.PREPARATION_SOURCES_TIMEOUT_MS));
+    } catch (error) {
+      console.warn("[preparation] Sources unreadable at start", error);
+      read = { ok: false, reason: "sources_unreadable", items: [] };
+    }
+    if (!read.ok) {
+      return { response: read.reason === "sources_changed"
+        ? preparationRefusal(409, "preparation_sources_changed", PREPARATION_REFUSALS.sources_changed,
+            { items: read.items, revision: frozen.revision })
+        : preparationRefusal(503, "preparation_sources_unreadable", PREPARATION_REFUSALS.sources_unreadable,
+            { items: read.items }) };
+    }
+    sourceSeeds = read.seeds;
+  }
+  return { deps: { ...(await service.sketchDossierCatalogue()), sourceSeeds } };
 }
 
 /** Shared create handler (SSE). Used by `POST` and by sync `POST /chats` JSON adapter. */
@@ -466,7 +513,9 @@ export async function handleCreateChatStreamPost(req: Request): Promise<Response
         });
         const strategyMeta = promptOrchestration.strategyMeta;
         // Content approved in the sketch reaches the model without becoming input to feature and route detection.
-        let optimizedMessage = [promptOrchestration.finalMessage, studioOrder?.pageCopy].filter(Boolean).join("\n\n");
+        // So do a locked sketch's order text and its sources' seeds (L4 PR F): never read for dossiers or routes.
+        let optimizedMessage = [promptOrchestration.finalMessage, studioOrder?.pageCopy,
+          prepared?.sketch?.orderText, prepared?.sketch?.sourceSeeds].filter(Boolean).join("\n\n");
         const trimmedSystemPrompt = [system?.trim(), studioOrder && STUDIO_PAGE_COPY_GUIDANCE].filter(Boolean).join("\n\n");
         const hasSystemPrompt = Boolean(trimmedSystemPrompt);
         const resolvedThinking =
@@ -533,12 +582,19 @@ export async function handleCreateChatStreamPost(req: Request): Promise<Response
         acceptedBuildRequest = buildRequest;
         // The claim and the receipt are two statements: a start whose confirmation got another live order
         // meanwhile fails its own receipt (the tail below would too) and builds nothing.
-        const otherOrder = prepared && await (await import("@/lib/db/services/build-preparation"))
-          .findOtherLivePreparationOrder(prepared.owner, prepared.receipt.id, prepared.key);
-        if (otherOrder) {
-          await failBuildRequest(buildRequest);
-          return attachSessionCookie(preparationRefusal(409, "preparation_already_started", PREPARATION_REFUSALS.already_started,
-            otherOrder.requestKey ? { startedBy: otherOrder.requestKey } : {}));
+        if (prepared) {
+          const service = await import("@/lib/db/services/build-preparation");
+          const otherOrder = await service.findOtherLivePreparationOrder(prepared.owner, prepared.receipt.id, prepared.key);
+          if (otherOrder) {
+            await failBuildRequest(buildRequest);
+            return attachSessionCookie(preparationRefusal(409, "preparation_already_started", PREPARATION_REFUSALS.already_started,
+              otherOrder.requestKey ? { startedBy: otherOrder.requestKey } : {}));
+          }
+          // R1 (G7): a confirmation under a new id may have moved the draft's pointer before this receipt existed.
+          if (!await service.holdPreparationAfterAdmission(prepared.owner, prepared.receipt.id, prepared.key)) {
+            await failBuildRequest(buildRequest);
+            return attachSessionCookie(preparationRefusal(409, "preparation_not_latest", PREPARATION_REFUSALS.not_latest));
+          }
         }
         // H24: the build runs on when the customer leaves; Avbryt reaches it through the receipt.
         if (buildRequest) watchGenerationStop(buildRequest.id, () => readBuildStopRequested(buildRequest));
@@ -610,6 +666,8 @@ export async function handleCreateChatStreamPost(req: Request): Promise<Response
         const variantHints = buildVariantHintsForBrief(preMatchScaffold, pinned, designRequest);
         const buildChoicesText = formatBriefBuildChoicesForPrompt(briefBuildChoices, variantHints);
         const variantHintsText = [
+          // L4 PR F: the brief plans from the locked sketch's pages and sections, in the same call.
+          prepared?.sketch?.briefOutline,
           buildChoicesText,
           formatDesignVariantChoices(designCandidates),
         ].filter(Boolean).join("\n\n") || undefined;
@@ -732,6 +790,8 @@ export async function handleCreateChatStreamPost(req: Request): Promise<Response
             auditHints.requestedCapabilities,
           );
         }
+        // L4 PR F: the brief's pages are the sketch's, before the route plan reads them. Without a brief, nothing to lock.
+        if (effectiveBrief && prepared?.sketch) effectiveBrief = lockBriefPagesToSketch(effectiveBrief, prepared.sketch);
         const briefQuality: "full" | "server-auto" | "none" = (() => {
           const clientQuality = clientBriefFromMeta?.briefQuality;
           if (clientQuality === "full" || clientQuality === "server-auto") return clientQuality;
@@ -1164,6 +1224,8 @@ export async function handleCreateChatStreamPost(req: Request): Promise<Response
             // Samordnarbeslut 2026-12-10: en sajtanalys planerar sidor som före
             // första byggets standard på en sida, för kundens sajt har redan sidor.
             ...(auditPayload && { firstBuildPageCount: null }),
+            // L4 PR F: the locked sketch's pages over the limit, as page suggestions for the route plan.
+            ...(prepared?.sketch?.pageTopics.length && { pageTopics: prepared.sketch.pageTopics }),
             styleKeywordsHint: parsedMeta.styleKeywordsHint.length
               ? parsedMeta.styleKeywordsHint
               : undefined,
@@ -1244,6 +1306,8 @@ export async function handleCreateChatStreamPost(req: Request): Promise<Response
             finalized,
           );
           writeOrchestrationDynamicDump(generationInputPackage);
+          // L4 PR F: what finalize pins and the receipt checks. Post-processing input, not prompt/hash input.
+          if (prepared?.sketch) generationInputPackage.sketchBuild = prepared.sketch.build;
           dumpOwnEngineCodegenFromFullSystem(engineSystemPrompt, {
             route: "POST /api/engine/chats/stream",
             planMode: false,

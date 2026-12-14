@@ -10,6 +10,7 @@ import {
   evaluatePreparationCapacity,
 } from "@/lib/builder/preparation/capacity";
 import { preparationDigest } from "@/lib/builder/preparation/digest";
+import type { SketchDossierResolver } from "@/lib/builder/preparation/sketch-build-plan";
 import {
   confirmedPreparationPayloadSchema,
   preparationBasisSchema,
@@ -188,6 +189,38 @@ export async function findOtherLivePreparationOrder(
   return { requestKey: typeof requestKey === "string" ? requestKey : null };
 }
 
+/**
+ * The second check after admission (R1, G7): the draft still points at the
+ * confirmation the start took. Between the claim and the receipt no order is
+ * live, so a confirmation of the same revision under a new id (changed facts
+ * or sources) may move the pointer; the new confirmation would then carry no
+ * lock and could be built a second time. Once the receipt is written, this
+ * conditional UPDATE holds the pointer: it writes the start's key on the
+ * claim only while `confirmed.id` is the one taken. On the draft row it is
+ * ordered with the confirmation's pointer UPDATE: a move committed first makes
+ * it match nothing, and the start fails its own receipt (no charge, no build).
+ * A confirmation that started before the receipt was committed and reaches
+ * the row after this statement can still move it [antag: one statement's
+ * window; its `noOtherLiveOrder` reads the older snapshot]. True while held.
+ */
+export async function holdPreparationAfterAdmission(
+  owner: PreparationOwner,
+  confirmationId: string,
+  buildRequestKey: string,
+): Promise<boolean> {
+  assertDbConfigured();
+  const held = await db
+    .update(promptHandoffs)
+    .set({ payload: sql`jsonb_set(${promptHandoffs.payload}, '{confirmed,startedBy}', to_jsonb(${buildRequestKey}::text))` })
+    .where(and(
+      rowCondition(owner, preparationDraftId(owner.projectId), PREPARATION_DRAFT_SOURCE),
+      projectStillOwned(owner),
+      sql`${promptHandoffs.payload}->'confirmed'->>'id' = ${confirmationId}`,
+    ))
+    .returning({ id: promptHandoffs.id });
+  return held.length > 0;
+}
+
 /** Whether any order (any key) builds, or built, from this confirmation: the lock `otherLiveOrder` describes. */
 async function liveOrderOn(owner: PreparationOwner, confirmationId: string): Promise<boolean> {
   const { receipt, where } = otherLiveOrder(owner, confirmationId, null);
@@ -319,6 +352,32 @@ async function readConfirmationSources(basis: PreparationBasisV1): Promise<
 }
 
 /**
+ * The sketch build's plan for the capacity check (L4 PR F, S4), with the same
+ * revision and dossier catalogue the start uses (`sketchDossierCatalogue`), so the
+ * customer sees before confirming what the start will do and a plan that
+ * refuses is refused here. `null` without a sketch: nothing is loaded and the
+ * report is exactly what it was.
+ */
+async function confirmationSketchPlan(basis: PreparationBasisV1, revision: number) {
+  if (!basis.sketch) return null;
+  const { sketchPlanCapacity } = await import("@/lib/builder/preparation/sketch-build-plan");
+  return sketchPlanCapacity(basis, revision, await sketchDossierCatalogue());
+}
+
+/**
+ * The dossier catalogue for the sketch's functions, loaded on use like the
+ * sources: a basis without a sketch never needs it. The start and the
+ * confirmation read it from here, so both plan from the same catalogue.
+ */
+export async function sketchDossierCatalogue(): Promise<{ dossierFor: SketchDossierResolver }> {
+  const [{ getAllDossiers }, { sketchDossierResolver }] = await Promise.all([
+    import("@/lib/gen/dossiers/registry"),
+    import("@/lib/builder/preparation/sketch-build-plan"),
+  ]);
+  return { dossierFor: sketchDossierResolver(getAllDossiers()) };
+}
+
+/**
  * Freezes the draft's current revision as an immutable row with the
  * project's facts, the capacity report and the sketch's sources. Only the
  * revision and digest the customer saw can be confirmed. A rejected class
@@ -341,7 +400,8 @@ export async function confirmPreparation(
   const read = await readConfirmationSources(draft.basis);
   if (!read.ok) return { ok: false, reason: "sources_unreadable", items: read.items };
   const sources = read.sources;
-  const capacity = evaluatePreparationCapacity(draft.basis, PREPARATION_START_TRANSPORT, sources);
+  const sketchPlan = await confirmationSketchPlan(draft.basis, draft.revision);
+  const capacity = evaluatePreparationCapacity(draft.basis, PREPARATION_START_TRANSPORT, sources, sketchPlan);
   if (capacityRejects(capacity) ||
     (capacityNeedsAcknowledgement(capacity) && input.acknowledgedCapacity !== capacity.digest)) {
     return { ok: false, reason: "capacity", capacity };

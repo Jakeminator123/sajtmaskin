@@ -26,7 +26,14 @@ import { parseCodeProject, serializeCodeProject, type CodeFile } from "@/lib/gen
 import { isEnvArtifactPath } from "@/lib/integrations/stub-env-filter";
 import { collectBuiltTier3SdkModules } from "@/lib/integrations/tier3-sdk-deny";
 import { mergeVersionFilesWithWarnings } from "@/lib/gen/version-file-merge";
-import { nonTextFilePaths, serializeProjectCandidateForVerifier, updateEmittedFilesAfterRepair } from "../finalize-merge";
+import {
+  mergePinnedOutcomes,
+  nonTextFilePaths,
+  serializeProjectCandidateForVerifier,
+  updateEmittedFilesAfterRepair,
+  type PinnedFile,
+  type PinnedFileOutcome,
+} from "../finalize-merge";
 import type { CanonicalModelId } from "@/lib/models/catalog";
 import type { RoutePlan } from "@/lib/gen/route-plan";
 import type { DossierEntry } from "@/lib/gen/dossiers/types";
@@ -198,7 +205,15 @@ export async function runFinalizeFastPath(params: {
    * stored draft. The version carries them; models see their paths only.
    */
   campaignDraftPhotos?: CodeFile[];
-}): Promise<FinalizeFastPathResult> {
+  /**
+   * L4 PR F: the sketch build's pinned files (`lib/site-effects.ts`), first
+   * build only (`runner.ts`); a follow-up pins its base's own (`resolvePinnedFiles`).
+   */
+  pinnedFiles?: PinnedFile[];
+}): Promise<FinalizeFastPathResult & {
+  /** L4 PR F: what the version carries of the pinned files, for the receipt (PR G). Absent without any. */
+  pinnedFiles?: PinnedFileOutcome[];
+}> {
   const {
     chatId,
     model,
@@ -231,9 +246,11 @@ export async function runFinalizeFastPath(params: {
     importedRepoModeHint,
     businessFacts,
     campaignDraftPhotos,
+    pinnedFiles,
   } = params;
   // A first build only: with a base, the photos are already the base's files.
   const draftPhotos = previousFiles?.length ? [] : campaignDraftPhotos ?? [];
+  const firstBuildPins = previousFiles?.length ? [] : pinnedFiles ?? [];
   let contentForVersion = params.contentForVersion;
   const stepTelemetry: FinalizeStepTelemetryMap = {};
   const repairLedger = new RepairLedger();
@@ -454,6 +471,7 @@ export async function runFinalizeFastPath(params: {
     selectedDossiers, preservedDossiers, removedDossiers, repairLedger, repairScopeId,
     ...(importedRepoModeHint !== undefined ? { importedRepoModeHint } : {}),
     ...(draftPhotos.length > 0 && { campaignDraftPhotos: draftPhotos }),
+    ...(firstBuildPins.length > 0 && { pinnedFiles: firstBuildPins }),
   };
   let preflightOutcome = await runPreflightPhase({ ...preflightParams, contentForVersion });
   let generationContentForVersion = preflightOutcome.contentForVersion;
@@ -551,10 +569,13 @@ export async function runFinalizeFastPath(params: {
             );
             return [...unchanged, ...next];
           }
+          // L4 PR F: a pinned file the first pass put back stays reported as restored.
+          const pinned = mergePinnedOutcomes(preflightOutcome.pinnedFiles, prepared.pinnedFiles);
           preflightOutcome = {
             ...prepared,
             rejectedShrinks: retained(preflightOutcome.rejectedShrinks, prepared.rejectedShrinks),
             rejectedStructural: retained(preflightOutcome.rejectedStructural, prepared.rejectedStructural),
+            ...(pinned.length && { pinnedFiles: pinned }),
           };
           generationContentForVersion = serializeProjectCandidateForVerifier(prepared.emittedFiles);
           return content;
@@ -588,5 +609,6 @@ export async function runFinalizeFastPath(params: {
       ...stepTelemetry,
       parse_merge_preflight: preflightOutcome.stepTelemetry,
     },
+    ...(preflightOutcome.pinnedFiles?.length && { pinnedFiles: preflightOutcome.pinnedFiles }),
   };
 }
