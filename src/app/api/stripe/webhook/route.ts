@@ -9,6 +9,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { createTransaction, getTransactionByStripeSession } from "@/lib/db/services/transactions";
 import { getUserById } from "@/lib/db/services/users";
+import { hasPostgresErrorCode } from "@/lib/db/postgres-errors";
 import { SECRETS } from "@/lib/config";
 import { domainPaymentMatches } from "@/lib/domains/checkout-state";
 import { fulfilDomainOrder, refundDomainOrder, reconcileRegistration } from "@/lib/domains/fulfilment";
@@ -228,13 +229,17 @@ export async function POST(req: NextRequest) {
         // Race-condition idempotency guard: when two concurrent webhook
         // deliveries race past the SELECT-by-session-id check above, the
         // unique index on transactions.stripe_session_id will reject the
-        // second insert. Treat that as success so Stripe doesn't retry.
-        const message = error instanceof Error ? error.message : String(error);
+        // second insert and roll back its balance update. Treat that as
+        // success so Stripe doesn't retry.
+        //
+        // The query builder wraps the Postgres error (`DrizzleQueryError`,
+        // SQLSTATE on `cause`), so the code is read through the whole cause
+        // chain; reading only the outer error made the duplicate a 500. The
+        // session's own ledger row must exist before we acknowledge, so a
+        // unique violation that did not credit this session is never acked.
         if (
-          message.includes("transactions_stripe_session_idx") ||
-          message.includes("duplicate key value") ||
-          (typeof (error as { code?: string }).code === "string" &&
-            (error as { code?: string }).code === "23505")
+          hasPostgresErrorCode(error, "23505") &&
+          (await getTransactionByStripeSession(session.id).catch(() => null))
         ) {
           console.info("[Stripe/webhook] Duplicate session insert ignored:", session.id);
           return NextResponse.json({ received: true });

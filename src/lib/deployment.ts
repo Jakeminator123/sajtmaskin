@@ -37,14 +37,16 @@ export type UpdateDeploymentStatusResult = {
 /** Statuses a non-error status may replace. `ready`, `error` and `cancelled` are final. */
 const OPEN_DEPLOYMENT_STATUSES = ["pending", "building"] as const;
 
+/** Publiceringsruttens `maxDuration` (literalen i `src/app/api/v0/deployments/route.ts`). */
+export const DEPLOY_PUBLISH_MAX_DURATION_SECONDS = 300;
+
 /**
- * Hur länge en publicering som aldrig skrev ett slut räknas som pågående.
- * Längre än någon funktion i projektet kan leva (högsta `maxDuration` är 950 s,
- * publiceringsrutten sätter ingen egen), så en levande publicering räknas
- * alltid. En rad vars funktion dödades mitt i spärrar versionen högst så här
- * länge.
+ * Hur länge en publicering som aldrig skrev ett slut räknas som pågående:
+ * publiceringsruttens tak plus en minuts marginal. En levande publicering
+ * räknas alltid, och en rad vars funktion dödades mitt i spärrar versionen
+ * högst så här länge (granskningen av #2273, F1).
  */
-export const DEPLOYMENT_CLAIM_STALE_AFTER_SECONDS = 1_000;
+export const DEPLOYMENT_CLAIM_STALE_AFTER_SECONDS = DEPLOY_PUBLISH_MAX_DURATION_SECONDS + 60;
 
 /**
  * Skapar publiceringens rad, en publicering i taget per version (SM-228, G10).
