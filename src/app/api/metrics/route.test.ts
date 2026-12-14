@@ -119,15 +119,19 @@ describe("GET /api/metrics", () => {
     expect(getPrometheusMetrics).toHaveBeenCalledTimes(1);
   });
 
-  it("returns 200 with Prometheus body when ?token= query matches", async () => {
+  // 13A-11: token i URL:en hamnar i loggar och Referer; bara headern gäller.
+  it("refuses a matching ?token= query", async () => {
     process.env.SAJTMASKIN_METRICS_TOKEN = "secret-abc";
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
 
-    const res = await GET(makeReq("http://localhost/api/metrics?token=secret-abc"));
+    try {
+      const res = await GET(makeReq("http://localhost/api/metrics?token=secret-abc"));
 
-    expect(res.status).toBe(200);
-    expect(res.headers.get("content-type")).toBe("text/plain; version=0.0.4; charset=utf-8");
-    expect(await res.text()).toBe("# HELP test\n# TYPE test counter\ntest 1\n");
-    expect(getPrometheusMetrics).toHaveBeenCalledTimes(1);
+      expect(res.status).toBe(401);
+      expect(getPrometheusMetrics).not.toHaveBeenCalled();
+    } finally {
+      warn.mockRestore();
+    }
   });
 
   it("trims whitespace around the bearer token", async () => {
