@@ -351,8 +351,9 @@ export type ClaimPreparationStartResult =
  * fail, and was not stopped before it saved a version (`otherLiveOrder`),
  * whichever key holds the claim. A holder whose start never became a live
  * order (it failed before or after `acceptBuildRequest`, was stopped without a
- * version, or never got that far) is taken over. The conditional UPDATE is the arbiter between parallel claims. A
- * facts read that fails throws: the start must not read it as «no facts».
+ * version, or never got that far) is taken over. The conditional UPDATE is the
+ * arbiter between parallel claims. A facts read that fails throws: the start
+ * must not read it as «no facts».
  */
 export async function claimPreparationStart(
   owner: PreparationOwner,

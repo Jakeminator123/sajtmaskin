@@ -15,7 +15,7 @@ function frozen(overrides: Partial<PreparationBasisV1> = {}): FrozenPreparation 
     choices: {
       ...DEFAULT_INIT_BUILD_CHOICES, buildTarget: "website", siteType: "landing", pageCount: 2,
       style: "warm", colorMode: "dark", tone: "warm", complexity: "simple",
-      variantId: "landing-warm", inspirationTemplateId: "XOMN4texeRO",
+      variantId: "warm-editorial", inspirationTemplateId: "XOMN4texeRO",
       dossierIds: ["contact-form"], primaryDossierId: "contact-form",
     },
     theme: { designThemePreset: "ocean", themeColors: { primary: "#112233", secondary: "#445566", accent: "#778899" } },
@@ -69,7 +69,7 @@ describe("the create request of a start from a confirmed revision", () => {
     const meta = request.options.meta!;
     expect(meta).toMatchObject({
       engineOperation: "build", appProjectId: "project-1", preparation: { revision: 3 },
-      dossierIds: ["contact-form"], primaryDossierId: "contact-form", variantId: "landing-warm",
+      dossierIds: ["contact-form"], primaryDossierId: "contact-form", variantId: "warm-editorial",
       inspirationTemplateId: "XOMN4texeRO",
       buildIntent: "website", buildIntentExplicit: true, scaffoldMode: "manual", scaffoldId: "landing-page",
       designTheme: "ocean", themeColors: { primary: "#112233", secondary: "#445566", accent: "#778899" },
@@ -92,7 +92,7 @@ describe("the create request of a start from a confirmed revision", () => {
     expect(parsed.scaffoldId).toBe("landing-page");
     expect(parsed.designThemePreset).toBe("ocean");
     expect(parsed.initBuildChoices).toMatchObject({
-      dossierIds: ["contact-form"], variantId: "landing-warm", inspirationTemplateId: "XOMN4texeRO",
+      dossierIds: ["contact-form"], variantId: "warm-editorial", inspirationTemplateId: "XOMN4texeRO",
     });
     expect(parsed.promptHandoffId).toBeNull();
     // What the route validates first still accepts it.
@@ -110,11 +110,36 @@ describe("the create request of a start from a confirmed revision", () => {
     expect(parsed.buildIntentExplicit).toBe(false);
   });
 
-  it("binds the receipt and the brief to the confirmation, and carries the orchestration flags", () => {
+  it("binds the receipt and the brief to the confirmation, and counts only the confirmed clicks", () => {
     const request = mapped();
     expect(request.receipt).toEqual({ id: "prep:" + "b".repeat(64), revision: 3, digest: DIGEST });
     expect(request.briefHashFields).toEqual({ preparationDigest: DIGEST });
     expect(request.orchestration).toBe(PREPARED_ORCHESTRATION_FLAGS);
+    expect(request.orchestration).toEqual({ confirmedChoicesOnly: true });
+  });
+
+  it("builds the confirmed variant's scaffold whatever the order text says (review of #2248)", () => {
+    const prompt = "Bygg en webbshop med varukorg och kassa för sneakers, och en portfolio.";
+    const { options } = mapped({
+      prompt,
+      choices: { ...DEFAULT_INIT_BUILD_CHOICES, buildTarget: "website", siteType: "auto", variantId: "warm-editorial" },
+    });
+    expect(options.meta).toMatchObject({ scaffoldMode: "manual", scaffoldId: "landing-page", variantId: "warm-editorial" });
+    const parsed = parseChatRequestMeta(options.meta);
+    expect(parsed.scaffoldMode).toBe("manual");
+    expect(parsed.scaffoldId).toBe("landing-page");
+    // The variant is the more specific click: it decides over a site type that disagrees.
+    expect(mapped({
+      prompt,
+      choices: { ...DEFAULT_INIT_BUILD_CHOICES, buildTarget: "website", siteType: "portfolio", variantId: "warm-editorial" },
+    }).options.meta).toMatchObject({ scaffoldMode: "manual", scaffoldId: "landing-page" });
+  });
+
+  it("keeps Auto for a variant the registry does not know", () => {
+    const parsed = parseChatRequestMeta(mapped({
+      choices: { ...DEFAULT_INIT_BUILD_CHOICES, buildTarget: "website", siteType: "auto", variantId: "no-such-variant" },
+    }).options.meta);
+    expect(parsed.scaffoldMode).toBe("auto");
   });
 
   it("refuses an empty confirmed order text instead of building the client's", () => {

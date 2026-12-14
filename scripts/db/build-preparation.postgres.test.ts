@@ -1,15 +1,15 @@
 // @vitest-environment node
 /**
- * Postgres-backed contract for the build basis (delivery 2, PR A):
- * `savePreparationDraft`, `confirmPreparation` and `claimPreparationStart`
- * against a real database, so the conditional UPDATEs, the JSON merges, the
- * owner-conditional INSERT and the claim's lookup of real build receipts are
- * real, also when the writes arrive at the same time. The unit tests run the
- * same statements over `build-preparation.fake-db.ts`; this file is what
- * proves that fake right.
+ * Postgres-backed contract for the build basis (delivery 2, PR A and PR C):
+ * `savePreparationDraft`, `confirmPreparation`, `claimPreparationStart` and
+ * `findOtherLivePreparationOrder` against a real database, so the conditional
+ * UPDATEs, the JSON merges, the owner-conditional INSERT and the lookups of
+ * real build receipts are real, also when the writes arrive at the same time.
+ * The unit tests run the same statements over `build-preparation.fake-db.ts`;
+ * this file is what proves that fake right.
  *
- * Until PR C, `acceptBuildRequest` does not write `payload.preparation`; the
- * test adds it to the real receipt the way PR C will at admission.
+ * The receipts are real: `acceptBuildRequest` writes `payload.preparation` at
+ * admission (PR C), on the first INSERT and on the re-arm of a dead receipt.
  *
  * Safety: the test WRITES fixture rows into `app_projects` and
  * `prompt_handoffs` and refuses everything but a dev target via
@@ -77,7 +77,7 @@ if (!target.url) {
 
 type Owner = { userId: string; projectId: string };
 
-describe.skipIf(!target.url)("the build basis against real Postgres (delivery 2, PR A)", () => {
+describe.skipIf(!target.url)("the build basis against real Postgres (delivery 2, PR A and PR C)", () => {
   const run = randomUUID().replace(/-/gu, "").slice(0, 12);
   const projectIds: string[] = [];
   let pool: Pool;
@@ -128,16 +128,20 @@ describe.skipIf(!target.url)("the build basis against real Postgres (delivery 2,
     )!;
   }
 
-  /** A real receipt from `acceptBuildRequest`, with the confirmation PR C writes into it at admission. */
+  /** The receipt's copy of the confirmation; only its id is read back by SQL. */
+  const receiptPreparation = (id: string) => ({ id, revision: 1, digest: "f".repeat(64) });
+
+  /** A real receipt from `acceptBuildRequest`, which writes the confirmation into it at admission (PR C). */
   async function admit(owner: Owner, key: string, confirmationId: string) {
     const request = order(owner, key);
-    expect(await receipts.acceptBuildRequest(request)).toBeNull();
-    await pool.query(
-      "update prompt_handoffs set payload = payload || jsonb_build_object('preparation', jsonb_build_object('id', $2::text)) where id = $1",
-      [request.id, confirmationId],
-    );
+    expect(await receipts.acceptBuildRequest(request, undefined, {
+      message: "Bygg", preparation: receiptPreparation(confirmationId),
+    })).toBeNull();
     return request;
   }
+
+  const otherLive = (owner: Owner, confirmationId: string, key: string) =>
+    service.findOtherLivePreparationOrder(owner, confirmationId, key);
 
   beforeAll(async () => {
     pool = new Pool({ connectionString: target.url!, ssl: resolveSslConfig(target.url!), max: 8 });
@@ -266,6 +270,86 @@ describe.skipIf(!target.url)("the build basis against real Postgres (delivery 2,
     expect(await claim(owner, 1, k3)).toEqual({ ok: false, reason: "already_started", startedBy: k2 });
     expect(await claim(owner, 1, k2)).toMatchObject({ ok: false, reason: "already_started" });
     expect(await claim(owner, 1, k1)).toMatchObject({ ok: true });
+  });
+
+  it("writes the confirmation into the receipt, and a stopped receipt that got its version locks (PR C)", async () => {
+    const owner = await newProject("stopped_version");
+    const saved = await save(owner, null);
+    const { id } = await confirm(owner, 1, saved.digest);
+    const [k1, k2] = [randomUUID(), randomUUID()];
+    expect(await claim(owner, 1, k1)).toMatchObject({ ok: true });
+    const first = await admit(owner, k1, id);
+    expect((await rawPayload(first.id))?.preparation).toEqual(receiptPreparation(id));
+
+    // Avbryt while the build runs: no version yet, so the stop releases the confirmation.
+    expect(await receipts.stopBuildRequest(owner.userId, owner.projectId, k1, null)).toMatchObject({ stopped: true });
+    expect(await otherLive(owner, id, k2)).toBeNull();
+    // The build saved its version anyway: the revision was built and charged, so it locks.
+    await receipts.completeBuildRequest(first, randomUUID());
+    expect(await rawPayload(first.id)).toMatchObject({ stopRequested: true, pending: false });
+    expect(await otherLive(owner, id, k2)).toEqual({ requestKey: k1 });
+    expect(await claim(owner, 1, k2)).toEqual({ ok: false, reason: "already_started", startedBy: k1 });
+  });
+
+  it("restarts a dead, unmarked receipt under its own key with the confirmation, and keeps every other key out (PR C)", async () => {
+    const owner = await newProject("dead_receipt");
+    const saved = await save(owner, null);
+    const { id } = await confirm(owner, 1, saved.digest);
+    const [k1, k2] = [randomUUID(), randomUUID()];
+    expect(await claim(owner, 1, k1)).toMatchObject({ ok: true });
+    const first = await admit(owner, k1, id);
+    // The invocation died without marking the receipt, and its chat got nothing.
+    await pool.query("update prompt_handoffs set created_at = now() - interval '2 days' where id = $1", [first.id]);
+
+    expect(await claim(owner, 1, k2)).toEqual({ ok: false, reason: "already_started", startedBy: k1 });
+    expect(await receipts.replayBuildRequest(first)).toBeNull();
+    expect(await claim(owner, 1, k1)).toMatchObject({ ok: true });
+    await admit(owner, k1, id);
+    const rearmed = await pool.query(
+      "select payload, created_at > now() - interval '1 minute' as fresh from prompt_handoffs where id = $1", [first.id]);
+    expect(rearmed.rows).toEqual([{ fresh: true, payload: expect.objectContaining({
+      pending: true, requestKey: k1, preparation: receiptPreparation(id) }) }]);
+    expect(await otherLive(owner, id, k1)).toBeNull();
+    expect(await claim(owner, 1, k2)).toEqual({ ok: false, reason: "already_started", startedBy: k1 });
+  });
+
+  it("lets the later of two admitted keys find the earlier and fail its own receipt (PR C)", async () => {
+    const owner = await newProject("two_admitted");
+    const saved = await save(owner, null);
+    const { id } = await confirm(owner, 1, saved.digest);
+    const [k1, k2] = [randomUUID(), randomUUID()];
+    // Both pass the claim before either receipt exists.
+    expect(await claim(owner, 1, k1)).toMatchObject({ ok: true });
+    expect(await claim(owner, 1, k2)).toMatchObject({ ok: true });
+
+    await admit(owner, k1, id);
+    expect(await otherLive(owner, id, k1)).toBeNull();
+    const second = await admit(owner, k2, id);
+    expect(await otherLive(owner, id, k2)).toEqual({ requestKey: k1 });
+    await receipts.failBuildRequest(second);
+    expect(await otherLive(owner, id, k1)).toBeNull();
+  });
+
+  it("never lets two of several simultaneous admitted keys build (PR C)", async () => {
+    const owner = await newProject("admit_race");
+    const saved = await save(owner, null);
+    const { id } = await confirm(owner, 1, saved.digest);
+    const keys = Array.from({ length: 4 }, () => randomUUID());
+    for (const key of keys) expect(await claim(owner, 1, key)).toMatchObject({ ok: true });
+
+    // The route's order after the claim: admit, look for another live order, fail its own on a find.
+    const builds = await Promise.all(keys.map(async (key) => {
+      const request = await admit(owner, key, id);
+      if (!(await otherLive(owner, id, key))) return key;
+      await receipts.failBuildRequest(request);
+      return null;
+    }));
+    const winners = builds.filter((key) => key !== null);
+    expect(winners.length).toBeLessThanOrEqual(1);
+    const live = await pool.query(
+      "select payload->>'requestKey' as key from prompt_handoffs where project_id = $1 and payload->'preparation'->>'id' = $2 and coalesce(payload->>'failed', '') <> 'true'",
+      [owner.projectId, id]);
+    expect(live.rows.map(({ key }) => key)).toEqual(winners);
   });
 
   it("changes nothing, and writes nothing new, once the project is no longer the account's own", async () => {

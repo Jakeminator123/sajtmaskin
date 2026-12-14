@@ -101,6 +101,17 @@ describe.each(MODES)("confirmedChoicesOnly on %s", (mode) => {
     expect(chosen(base)).toEqual(onlyGallery);
   });
 
+  // L2 PR C: the create route still detects keywords in the order text
+  // (`detectFollowUpCapabilities`) and passes them; a confirmed start ignores them.
+  it("does not add the route's keyword capabilities", async () => {
+    const base = await resolve({
+      confirmedChoicesOnly: true, initBuildChoices: { dossierIds: ["gallery-lightbox"] },
+      requestedDossierCapabilities: ["dashboard-charts", "booking"],
+      requestedCapabilityTiers: { "dashboard-charts": "specific", booking: "specific" },
+    });
+    expect(chosen(base)).toEqual(onlyGallery);
+  });
+
   it("does not let provider words in the text pick dossiers", async () => {
     const base = await resolve({
       prompt: providerPrompt, originalCustomerPrompt: providerPrompt,

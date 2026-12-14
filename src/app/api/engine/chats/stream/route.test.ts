@@ -59,6 +59,11 @@ vi.mock("@/lib/db/services/build-preparation", () => ({
   claimPreparationStart: preparationService.claim,
   findOtherLivePreparationOrder: preparationService.otherLive,
 }));
+const loadBusinessFactsForProject = vi.hoisted(() => vi.fn(async (_projectId: string | null | undefined) => null as unknown));
+vi.mock("@/lib/projects/business-facts-loader", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/projects/business-facts-loader")>()),
+  loadBusinessFactsForProject,
+}));
 
 vi.mock("@/lib/observability/llm-usage", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/observability/llm-usage")>()),
@@ -1100,9 +1105,11 @@ describe("POST /api/engine/chats/stream own-engine route (migrated from v0)", ()
       const input = resolveOrchestrationBase.mock.calls[0]![0] as Record<string, unknown>;
       expect(input.rawPrompt).toMatch(/^En sajt för en frisör i Malmö\./);
       expect(input.rawPrompt).not.toMatch(/webbshop|\(id: dashboard-charts\)/);
-      // Only the confirmed block, never the client's id or a marker in the text.
+      // Only the confirmed block, never the client's id or a marker in the text; the
+      // orchestration counts only clicks (L3 K), so words like "Diagram" add nothing.
       expect(input.initBuildChoices).toMatchObject({ dossierIds: ["contact-form"] });
-      expect(JSON.stringify(input)).not.toMatch(/stripe-checkout|dashboard-charts/);
+      expect(input.confirmedChoicesOnly).toBe(true);
+      expect(JSON.stringify(input)).not.toMatch(/stripe-checkout/);
       expect(input.customInstructions).toBe(buildInitBuildChoicesInstructions(choices));
       expect(input.brief ?? null).toBeNull();
       expect(input.requestAttachments).toEqual([]);
@@ -1113,6 +1120,26 @@ describe("POST /api/engine/chats/stream own-engine route (migrated from v0)", ()
       }));
       await vi.waitFor(() => expect(buildOrders.complete).toHaveBeenCalledWith(order, "ver_prepared"));
       expect(buildOrders.fail).not.toHaveBeenCalled();
+    });
+
+    // Review of #2248: with only the clicks counting, the order carries no contact quotes from the
+    // intent. The confirmed facts' phone and e-mail still reach the build, from the project the claim checked.
+    it("carries the confirmed business facts' phone and e-mail to the build", async () => {
+      const facts = {
+        hours: { mode: "unspecified", week: null },
+        contact: { phone: "040-12 34 56", email: "hej@frisor.test", orgNumber: null, address: null },
+        lastSetAt: "2026-12-13T09:00:00.000Z",
+      };
+      loadBusinessFactsForProject.mockResolvedValueOnce(facts);
+      buildFinishes();
+      const response = await preparedRequest();
+      expect(response.status).toBe(200);
+      await response.text();
+      expect(preparationService.claim).toHaveBeenCalledWith(owner, expect.anything());
+      expect(loadBusinessFactsForProject).toHaveBeenCalledWith(owner.projectId);
+      const input = resolveOrchestrationBase.mock.calls[0]![0] as Record<string, unknown>;
+      expect(input.confirmedChoicesOnly).toBe(true);
+      expect(input.businessFacts).toEqual(facts);
     });
 
     it("lets one of two keys build: the start that finds another live order fails its own receipt and gets 409", async () => {
@@ -1181,7 +1208,8 @@ describe("POST /api/engine/chats/stream own-engine route (migrated from v0)", ()
       expect(response.status).toBe(403);
       expect(preparationService.claim).toHaveBeenCalledOnce();
       expect(buildOrders.accept).not.toHaveBeenCalled();
-      expect(buildOrders.fail).not.toHaveBeenCalled();
+      // The tail's `failBuildRequest(null)` is a no-op: no receipt was written.
+      expect(buildOrders.fail).not.toHaveBeenCalledWith(expect.anything());
       expect(createChat).not.toHaveBeenCalled();
     });
 
@@ -1219,6 +1247,7 @@ describe("POST /api/engine/chats/stream own-engine route (migrated from v0)", ()
       expect(preparationService.otherLive).not.toHaveBeenCalled();
       expect(buildOrders.accept.mock.calls[0]![2]).not.toHaveProperty("preparation");
       expect(readGuidedChatStart).toHaveBeenCalled();
+      expect(resolveOrchestrationBase.mock.calls[0]![0]).not.toHaveProperty("confirmedChoicesOnly");
     });
   });
 

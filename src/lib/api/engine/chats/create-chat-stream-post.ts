@@ -99,7 +99,7 @@ import { appendHydratedTextAttachmentExcerpts } from "@/lib/gen/attachment-text-
 import { resolveOwnEngineMaxSteps } from "@/lib/own-engine/resolve-max-steps";
 import * as chatRepo from "@/lib/db/chat-repository-pg";
 import { createGuidedOrderChat, GuidedChatStartError, readGuidedChatStart } from "@/lib/db/services/guided-chat-start";
-import { claimPreparationStart, findOtherLivePreparationOrder, type PreparationOwner } from "@/lib/db/services/build-preparation";
+import type { PreparationOwner } from "@/lib/db/services/build-preparation";
 import { preparedCreateRequest, type PreparedCreateRequest } from "@/lib/builder/preparation/to-create-request";
 import { bindKostnadsfriCampaignInitialChat } from "@/lib/db/services/kostnadsfri-campaign";
 import { resolveBuildIntentForMethod } from "@/lib/builder/build-intent";
@@ -244,6 +244,8 @@ async function claimPreparedStart(input: {
     return { response: preparationRefusal(400, "preparation_requires_build_request_id", "Bygget saknar beställnings-id.") };
   }
   const owner: PreparationOwner = { userId: input.ownerUserId, projectId: input.projectId };
+  // Loaded on use: the module binds the database client at import, and an ordinary start never needs it.
+  const { claimPreparationStart } = await import("@/lib/db/services/build-preparation");
   const claimed = await claimPreparationStart(owner, { revision: input.revision, buildRequestKey: key });
   if (!claimed.ok) {
     if (claimed.reason === "not_found") {
@@ -530,7 +532,8 @@ export async function handleCreateChatStreamPost(req: Request): Promise<Response
         acceptedBuildRequest = buildRequest;
         // The claim and the receipt are two statements: a start whose confirmation got another live order
         // meanwhile fails its own receipt (the tail below would too) and builds nothing.
-        const otherOrder = prepared && await findOtherLivePreparationOrder(prepared.owner, prepared.receipt.id, prepared.key);
+        const otherOrder = prepared && await (await import("@/lib/db/services/build-preparation"))
+          .findOtherLivePreparationOrder(prepared.owner, prepared.receipt.id, prepared.key);
         if (otherOrder) {
           await failBuildRequest(buildRequest);
           return attachSessionCookie(preparationRefusal(409, "preparation_already_started", PREPARATION_REFUSALS.already_started,

@@ -5,15 +5,23 @@
  * confirmation; the request may only say how to run it (model, thinking,
  * images, privacy). The client's `meta.brief`, `system`, attachments, handoff
  * id and every other meta field are dropped, so nothing can be slipped past
- * what the customer confirmed. Pure: no database, no model.
+ * what the customer confirmed. No database, no model; the scaffold of a chosen
+ * variant is read from the static variant registry.
  */
 import type { z } from "zod";
 import { detectRequestedDossierIds } from "@/lib/builder/dossier-id-request";
 import {
   buildInitBuildChoicesInstructions,
   buildInitBuildChoicesMeta,
+  isSiteTypeAllowedForTarget,
   readInitCompositionChoices,
+  SITE_TYPE_SCAFFOLD_IDS,
+  type InitBuildChoices,
+  type SiteTypeChoice,
 } from "@/lib/builder/init-build-choices";
+import { getVariantById } from "@/lib/gen/scaffold-variants/registry";
+import type { ScaffoldId } from "@/lib/gen/scaffolds/types";
+import type { OrchestrationInput } from "@/lib/gen/orchestrate/types";
 import type { createChatSchema } from "@/lib/validations/chat-schemas";
 import type { FrozenPreparation } from "./types";
 
@@ -21,13 +29,31 @@ type CreateChatOptions = Omit<z.infer<typeof createChatSchema>, "message">;
 type CreateChatMeta = NonNullable<CreateChatOptions["meta"]>;
 
 /**
- * The orchestration flags a start from a confirmed revision sets: the
- * confirmed choices are the only source of functions. The flag
- * (`confirmedChoicesOnly: true` in `OrchestrationInput`) comes with PR #2248;
- * until that is on preview this is empty and the start keeps today's
- * interpretation path. The one place to set it.
+ * The orchestration flags a start from a confirmed revision sets (L3 K,
+ * #2248): only the confirmed clicks add functions. Words in the order text,
+ * the brief's claims and Alina's catalog ids add nothing; the block markers
+ * that remain are the chosen ones (`keepChosenDossierMarkers`).
  */
-export const PREPARED_ORCHESTRATION_FLAGS = {} as const;
+export const PREPARED_ORCHESTRATION_FLAGS = {
+  confirmedChoicesOnly: true,
+} as const satisfies Pick<OrchestrationInput, "confirmedChoicesOnly">;
+
+/**
+ * The scaffold the confirmed variant belongs to, among the site types the
+ * customer may pick for the build target. The variant is the most specific
+ * click, so it decides over the site type; without a known variant the site
+ * type's scaffold (or Auto) stays. Never read from the order text.
+ */
+function scaffoldForConfirmedVariant(choices: InitBuildChoices, variantId: string | undefined): ScaffoldId | null {
+  if (!variantId) return null;
+  // The table's ids resolve in the scaffold registry (`init-build-choices.ts`).
+  for (const [siteType, scaffoldId] of Object.entries(SITE_TYPE_SCAFFOLD_IDS) as [SiteTypeChoice, ScaffoldId][]) {
+    if (isSiteTypeAllowedForTarget(siteType, choices.buildTarget) && getVariantById(scaffoldId, variantId)) {
+      return scaffoldId;
+    }
+  }
+  return null;
+}
 
 export type PreparedCreateRequest = {
   message: string;
@@ -74,6 +100,7 @@ export function preparedCreateRequest(
   if (!message) return { ok: false, reason: "empty_prompt" };
 
   const { designThemePreset, themeColors } = basis.theme;
+  const scaffoldId = scaffoldForConfirmedVariant(basis.choices, choicesMeta.variantId) ?? choicesMeta.scaffoldId;
   const meta: CreateChatMeta = {
     // The exact atlas picks (hero, variant, inspiration card, blocks), as the builder sends them.
     ...readInitCompositionChoices(choicesMeta),
@@ -83,8 +110,8 @@ export function preparedCreateRequest(
     ...(typeof client.meta?.modelTier === "string" && { modelTier: client.meta.modelTier }),
     ...(client.meta?.promptAssistModel && { promptAssistModel: client.meta.promptAssistModel }),
     ...(choicesMeta.buildIntent && { buildIntent: choicesMeta.buildIntent, buildIntentExplicit: true }),
-    // A chosen site type is a manual scaffold, as `useCreateChat` makes it; otherwise Auto.
-    ...(choicesMeta.scaffoldId && { scaffoldMode: "manual", scaffoldId: choicesMeta.scaffoldId }),
+    // A confirmed variant or site type is a manual scaffold, never a match on the text; otherwise Auto.
+    ...(scaffoldId && { scaffoldMode: "manual", scaffoldId }),
     ...(designThemePreset && designThemePreset !== "off" && { designTheme: designThemePreset }),
     ...(themeColors && { themeColors }),
     ...(choicesMeta.pageCountHint && { pageCountHint: choicesMeta.pageCountHint }),
