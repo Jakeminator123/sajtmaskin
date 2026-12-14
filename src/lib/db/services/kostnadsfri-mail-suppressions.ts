@@ -1,6 +1,6 @@
 import { asc, desc, eq, inArray } from "drizzle-orm";
 import { db } from "@/lib/db/client";
-import { kostnadsfriMailSuppressions as suppressions } from "@/lib/db/schema";
+import { kostnadsfriMailEvents, kostnadsfriMailSuppressions as suppressions } from "@/lib/db/schema";
 import type {
   KostnadsfriSuppression,
   KostnadsfriSuppressionSource,
@@ -51,6 +51,25 @@ export async function suppressKostnadsfriEmail(
   const existing = await executor.select().from(suppressions).where(eq(suppressions.email, email)).limit(1);
   // The insert was a no-op, so the row exists unless the owner removed it in between.
   return existing[0] ? { ...toSuppression(existing[0]), created: false } : null;
+}
+
+/**
+ * Adressen som ett registrerat mejl skickades till, eller null när mejl-id:t
+ * inte finns. Ett «nej tack» kan komma från en annan adress än den vi
+ * skickade till (en info@-adress som vidarebefordras), och då ska också
+ * mottagaradressen spärras.
+ */
+export async function findKostnadsfriMailRecipient(
+  messageId: string,
+  executor: Pick<typeof db, "select"> = db,
+): Promise<string | null> {
+  assertDbConfigured();
+  const rows = await executor
+    .select({ recipient: kostnadsfriMailEvents.recipient })
+    .from(kostnadsfriMailEvents)
+    .where(eq(kostnadsfriMailEvents.message_id, messageId))
+    .limit(1);
+  return rows[0]?.recipient ?? null;
 }
 
 /** Spärrarna för just de här adresserna, med den normaliserade adressen som nyckel. */

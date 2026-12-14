@@ -1,9 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const suppressKostnadsfriEmail = vi.hoisted(() => vi.fn());
+const findKostnadsfriMailRecipient = vi.hoisted(() => vi.fn());
 
 vi.mock("@/lib/db/services/kostnadsfri-mail-suppressions", () => ({
   suppressKostnadsfriEmail,
+  findKostnadsfriMailRecipient,
 }));
 
 import { POST } from "./route";
@@ -26,6 +28,7 @@ beforeEach(() => {
     source,
     created: true,
   }));
+  findKostnadsfriMailRecipient.mockResolvedValue(null);
 });
 
 afterEach(() => {
@@ -86,10 +89,58 @@ describe("POST /api/kostnadsfri/suppressions", () => {
       { email: "ada@acme.se", source: "one-click" },
       { email: "ada@acme.se", suppressedAt: "2026-12-13 07:30" },
       { email: "ada@acme.se", slug: "acme-ab" },
+      { email: "ada@acme.se", messageId: "inte-ett-mejl-id" },
+      { email: "två@snabel@acme.se" },
+      { email: 7 },
     ]) {
       expect((await POST(post(body))).status, JSON.stringify(body)).toBe(400);
     }
     expect(suppressKostnadsfriEmail).not.toHaveBeenCalled();
+  });
+
+  it("accepts every address the one-click path accepts, also outside ASCII", async () => {
+    for (const email of ["info@åkeri.se", "Anna.Öberg@firma.se"]) {
+      const res = await POST(post({ email, source: "reply" }));
+      expect(res.status, email).toBe(200);
+      expect((await res.json()).suppression.email).toBe(email.toLowerCase());
+    }
+  });
+
+  it("also blocks the address the answered mail went to when the reply came from another one", async () => {
+    const messageId = "a".repeat(32);
+    findKostnadsfriMailRecipient.mockResolvedValueOnce(" Info@Acme.se ");
+    const res = await POST(post({ email: "anna@privat.se", source: "reply", messageId, suppressedAt: "2026-12-13T06:30:00Z" }));
+    expect(res.status).toBe(200);
+    expect(findKostnadsfriMailRecipient).toHaveBeenCalledWith(messageId);
+    const at = new Date("2026-12-13T06:30:00.000Z");
+    expect(suppressKostnadsfriEmail.mock.calls.map(([input]) => input)).toEqual([
+      { email: "anna@privat.se", source: "reply", at },
+      { email: "info@acme.se", source: "reply", at },
+    ]);
+    expect((await res.json()).mailRecipient).toEqual({
+      email: "info@acme.se", suppressedAt: "2026-12-14T08:00:00.000Z", source: "reply", created: true,
+    });
+  });
+
+  it("writes one row when the reply came from the mailed address or the mail id is unknown", async () => {
+    const messageId = "b".repeat(32);
+    findKostnadsfriMailRecipient.mockResolvedValueOnce("ADA@acme.se");
+    const same = await POST(post({ email: "ada@acme.se", source: "reply", messageId }));
+    expect(await same.json()).not.toHaveProperty("mailRecipient");
+    const unknown = await POST(post({ email: "ada@acme.se", source: "reply", messageId }));
+    expect(unknown.status).toBe(200);
+    expect(suppressKostnadsfriEmail).toHaveBeenCalledTimes(2);
+    // Without a mail id the mail register is never read.
+    await POST(post({ email: "ada@acme.se", source: "reply" }));
+    expect(findKostnadsfriMailRecipient).toHaveBeenCalledTimes(2);
+  });
+
+  it("answers 503 when the answered mail cannot be looked up, so the caller tries again", async () => {
+    const logged = vi.spyOn(console, "error").mockImplementation(() => {});
+    findKostnadsfriMailRecipient.mockRejectedValueOnce(new Error("db down"));
+    const res = await POST(post({ email: "ada@acme.se", source: "reply", messageId: "c".repeat(32) }));
+    expect(res.status).toBe(503);
+    expect(logged).toHaveBeenCalledTimes(1);
   });
 
   it("answers 503 without the address in the log when the list cannot be written", async () => {

@@ -105,6 +105,11 @@ describe.skipIf(!url).each(["host-compatible", "isolated-backend"] as const)("ko
         ('ingen-extra-ab', 'ingen@exempel.se', NULL),
         ('lista-extra-ab', 'lista@exempel.se', '["unsubscribedAt"]');
     `);
+    // Only what the «nej tack» lookup reads: which address a registered mail went to.
+    await client.query(`
+      CREATE TABLE ${namespace}.kostnadsfri_mail_events (message_id TEXT PRIMARY KEY, recipient TEXT NOT NULL);
+      INSERT INTO ${namespace}.kostnadsfri_mail_events VALUES ('${"a".repeat(32)}', 'info@vidare.se');
+    `);
     const pagesBefore = await client.query(`SELECT md5(string_agg(t::text, '|' ORDER BY id)) AS sum FROM ${namespace}.kostnadsfri_pages t`);
     const source = await readFile(join(process.cwd(), "src/lib/db/migrations/add-kostnadsfri-mail-suppressions.sql"), "utf8");
     const migration = source.replaceAll("public.", `${namespace}.`).replaceAll("service_role", backendRole);
@@ -170,6 +175,11 @@ describe.skipIf(!url).each(["host-compatible", "isolated-backend"] as const)("ko
     });
     const found = await service.findKostnadsfriSuppressions([address, "aktiv@exempel.se", null, "inte en adress"], executor);
     expect([...found.keys()]).toEqual([address]);
+  });
+
+  it("finds the address a registered mail went to, so a forwarded «nej tack» can block it too", async () => {
+    expect(await service.findKostnadsfriMailRecipient("a".repeat(32), executor)).toBe("info@vidare.se");
+    expect(await service.findKostnadsfriMailRecipient("b".repeat(32), executor)).toBeNull();
   });
 
   it("keeps the first suppression when the same address says no again", async () => {

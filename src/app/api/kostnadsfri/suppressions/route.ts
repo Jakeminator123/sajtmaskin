@@ -1,44 +1,66 @@
 import { NextResponse } from "next/server";
 import { z } from "zod/v4";
-import { suppressKostnadsfriEmail } from "@/lib/db/services/kostnadsfri-mail-suppressions";
+import {
+  findKostnadsfriMailRecipient,
+  suppressKostnadsfriEmail,
+} from "@/lib/db/services/kostnadsfri-mail-suppressions";
 import { hasKostnadsfriApiKey } from "@/lib/kostnadsfri/api-key";
+import { kostnadsfriSuppressionKey } from "@/lib/kostnadsfri/unsubscribe";
 
 /**
  * Lägger en mejladress på spärrlistan för kostnadsfri-utskicken. Kräver
  * registrets `x-api-key`. Det här är «nej tack»-vägen: JakobScrapes
- * inkorgsläsare anropar rutten när ett mejl med ämnet «nej tack» kommer in
+ * inkorgsläsare anropar rutten när ett «nej tack» kommer in
  * (`source: "reply"`), och en adress kan läggas för hand (`source: "manual"`).
  * Ingen företagsrad behövs: adressen är nyckeln.
+ *
+ * Med `messageId` (id:t för mejlet som besvarades) spärras också adressen som
+ * det mejlet skickades till. Svaret kan komma från en annan adress än den vi
+ * mejlade, till exempel när info@ vidarebefordras till en person.
  *
  * Anropet är idempotent. Finns adressen redan ändras inget, och svaret bär den
  * första spärren med `created: false`.
  */
 const bodySchema = z
   .object({
-    email: z.string().trim().toLowerCase().pipe(z.email().max(320)),
+    // Samma prövning som one-click-vägen (`kostnadsfriSuppressionKey`), inte en
+    // striktare e-postregel: en adress vi har mejlat ska alltid gå att spärra.
+    email: z.string().max(400),
     source: z.enum(["reply", "manual"]).default("manual"),
     /** När mottagaren sa nej, t.ex. mejlets mottagningstid. Utelämnad eller i framtiden: nu. */
     suppressedAt: z.string().datetime({ offset: true }).optional(),
+    messageId: z.string().regex(/^[a-f0-9]{32}$/).optional(),
   })
   .strict();
+
+const INVALID = { success: false, error: "Validation failed" };
 
 export async function POST(request: Request) {
   if (!hasKostnadsfriApiKey(request)) {
     return NextResponse.json({ success: false, error: "Unauthorized" }, { status: 401 });
   }
   const body = bodySchema.safeParse(await request.json().catch(() => null));
-  if (!body.success) {
-    return NextResponse.json({ success: false, error: "Validation failed" }, { status: 400 });
-  }
+  const email = body.success ? kostnadsfriSuppressionKey(body.data.email) : null;
+  if (!body.success || !email) return NextResponse.json(INVALID, { status: 400 });
+  const { source, suppressedAt, messageId } = body.data;
+  const at = suppressedAt ? { at: new Date(suppressedAt) } : {};
   try {
-    const saved = await suppressKostnadsfriEmail({
-      email: body.data.email,
-      source: body.data.source,
-      ...(body.data.suppressedAt && { at: new Date(body.data.suppressedAt) }),
-    });
-    if (!saved) return NextResponse.json({ success: false, error: "Validation failed" }, { status: 400 });
+    const saved = await suppressKostnadsfriEmail({ email, source, ...at });
+    if (!saved) return NextResponse.json(INVALID, { status: 400 });
     const { created, ...suppression } = saved;
-    return NextResponse.json({ success: true, created, suppression });
+
+    // The address the answered mail went to, when it is another one than the sender's.
+    const mailed = messageId ? kostnadsfriSuppressionKey(await findKostnadsfriMailRecipient(messageId)) : null;
+    const recipient = mailed && mailed !== email ? await suppressKostnadsfriEmail({ email: mailed, source, ...at }) : null;
+
+    return NextResponse.json({
+      success: true,
+      created,
+      suppression,
+      ...(recipient && {
+        mailRecipient: { email: recipient.email, suppressedAt: recipient.suppressedAt, source: recipient.source, created: recipient.created },
+      }),
+    });
   } catch (error) {
     // Aldrig adressen eller felets text i loggen; ett Drizzle-fel bär frågans parametrar.
     const kind = error instanceof Error ? error.name : typeof error;

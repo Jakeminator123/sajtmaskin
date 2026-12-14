@@ -1064,12 +1064,19 @@ Svaret är 200 när minst en av skrivningarna sparades och 500 när ingen gjorde
 det. Loggen bär slug och felets typ, aldrig adressen.
 
 **«Nej tack»** (`POST /api/kostnadsfri/suppressions`, `x-api-key`): kroppen är
-`{ "email", "source": "reply" | "manual", "suppressedAt"? }`. `source` är
-`manual` när den utelämnas, och `suppressedAt` (ISO med tidszon, t.ex. mejlets
-mottagningstid) blir nu när den utelämnas eller ligger i framtiden. Ingen
-företagsrad behövs. Svaret är `{ success, created, suppression }`; finns
-adressen redan är `created` `false` och den första spärren lämnas tillbaka.
-401 utan nyckel, 400 för en ogiltig kropp, 503 när spärren inte kunde sparas.
+`{ "email", "source": "reply" | "manual", "suppressedAt"?, "messageId"? }`.
+`source` är `manual` när den utelämnas, och `suppressedAt` (ISO med tidszon,
+t.ex. mejlets mottagningstid) blir nu när den utelämnas eller ligger i
+framtiden. Ingen företagsrad behövs. Adressen prövas som one-click-vägens
+(en snabel-a med text på båda sidor, inga blanksteg, högst 320 tecken), så
+varje adress vi har mejlat går att spärra. Med `messageId` (id:t för mejlet
+som besvarades, 32 hex) spärras också adressen som det mejlet skickades till,
+när svaret kom från en annan adress, till exempel en info@-adress som
+vidarebefordras. Svaret är `{ success, created, suppression }`, plus
+`mailRecipient` när en sådan andra adress spärrades; finns adressen redan är
+`created` `false` och den första spärren lämnas tillbaka. 401 utan nyckel,
+400 för en ogiltig kropp, 503 när spärren eller uppslaget inte gick att
+genomföra (anropet är idempotent och görs om).
 
 **Läsningen** (`GET /api/kostnadsfri`) visar spärren på två sätt:
 
@@ -1097,8 +1104,9 @@ ingenting; företagsradens egen avregistrering gäller som förut. En vanlig
 
 Avsändaren kontrollerar listan före SMTP. JakobScrape läser `suppressions`
 och radernas `unsubscribedAt` innan ett mejl förbereds eller skickas och
-stoppar utskicken medan `available` är `false`; `send.py` hoppar över en
-spärrad adress oavsett slug. Kontrollen i `POST` är ett andra skydd, inte det
+stoppar utskicken medan `available` eller `complete` är `false`; `send.py`
+hoppar över en spärrad adress oavsett slug. Närmar sig listan taket ska
+läsningen sidas eller taket höjas innan utskicken stannar. Kontrollen i `POST` är ett andra skydd, inte det
 första: för ett accepterat mejl kommer den efter SMTP.
 
 Driftordning: applicera `add-kostnadsfri-mail-suppressions.sql` enligt
