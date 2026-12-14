@@ -1,6 +1,6 @@
 import { db } from "@/lib/db/client";
 import { appProjects, deployments, engineChats } from "@/lib/db/schema";
-import { and, desc, eq, isNotNull, sql } from "drizzle-orm";
+import { and, desc, eq, inArray, isNotNull, isNull, or, sql } from "drizzle-orm";
 import { nanoid } from "nanoid";
 import { getChatByIdForRequest, getEngineChatByIdForRequest } from "@/lib/tenant";
 import {
@@ -23,7 +23,18 @@ export type UpdateDeploymentStatusResult = {
    * `engine_version_error_logs` rows + RAG/bus signals (BB#deploy2).
    */
   transitionedToError: boolean;
+  /**
+   * `true` when this call wrote `status` to the row. A non-error status is
+   * only written over `pending`/`building` (or a new Vercel deployment for
+   * the row), so an event that arrives late never moves a finished row back
+   * (bugglistan F-10). Callers that fan the status out (Redis) skip it when
+   * nothing changed.
+   */
+  statusApplied: boolean;
 };
+
+/** Statuses a non-error status may replace. `ready`, `error` and `cancelled` are final. */
+const OPEN_DEPLOYMENT_STATUSES = ["pending", "building"] as const;
 
 export async function createDeploymentRecord(params: {
   chatId: string;
@@ -99,21 +110,48 @@ export async function updateDeploymentStatus(
       )
       .returning({ id: deployments.id });
     if (claimed.length > 0) {
-      return { transitionedToError: true };
+      return { transitionedToError: true, statusApplied: true };
     }
     // Row already in `error` (or gone): merge late metadata but never re-signal
     // the transition, so the duplicate never produces a second error log.
     if (hasExtraMetadata) {
       await db.update(deployments).set(metadataValues).where(eq(deployments.id, deploymentId));
     }
-    return { transitionedToError: false };
+    return { transitionedToError: false, statusApplied: false };
   }
 
-  await db
+  // F-10: Vercel levererar händelser i valfri ordning och flera skrivare
+  // (webhook, SSE-poll, GET-refresh) tävlar. En status som inte är fel skrivs
+  // därför bara över en öppen rad: `deployment.created` efter
+  // `deployment.succeeded` fick tidigare en publicerad sajt att visas som
+  // «bygger» igen. En ny Vercel-deploy för samma rad (annat
+  // `vercelDeploymentId`) börjar om och får skriva.
+  const newVercelDeploymentId = updates?.vercelDeploymentId ?? null;
+  const applied = await db
     .update(deployments)
     .set({ ...metadataValues, status })
-    .where(eq(deployments.id, deploymentId));
-  return { transitionedToError: false };
+    .where(
+      and(
+        eq(deployments.id, deploymentId),
+        or(
+          isNull(deployments.status),
+          inArray(deployments.status, [...OPEN_DEPLOYMENT_STATUSES]),
+          newVercelDeploymentId
+            ? sql`${deployments.vercelDeploymentId} is distinct from ${newVercelDeploymentId}`
+            : undefined,
+        ),
+      ),
+    )
+    .returning({ id: deployments.id });
+  if (applied.length > 0) {
+    return { transitionedToError: false, statusApplied: true };
+  }
+  // Finished row: keep its status, but still merge late metadata (url,
+  // inspectorUrl) exactly like the duplicate-error path above.
+  if (hasExtraMetadata) {
+    await db.update(deployments).set(metadataValues).where(eq(deployments.id, deploymentId));
+  }
+  return { transitionedToError: false, statusApplied: false };
 }
 
 /**
