@@ -2,7 +2,7 @@
 import { describe, expect, it } from "vitest";
 import { sketchOrderText } from "@/lib/alina-library/build-order";
 import { renderSiteEffectsModule } from "@/lib/alina-library/sketch/markers";
-import { deepFreeze } from "@/lib/alina-library/sketch/test-helpers";
+import { buildSketch, deepFreeze } from "@/lib/alina-library/sketch/test-helpers";
 import { applySketchOps } from "@/lib/alina-library/sketch/operations";
 import { detectRequestedDossierIds } from "@/lib/builder/dossier-id-request";
 import { initDossierIdsSchema, MAX_INIT_DOSSIER_IDS } from "@/lib/builder/init-build-choices";
@@ -185,10 +185,132 @@ describe("planSketchBuild: edges", () => {
       expect(result.orderText).toContain(`${BAN}, except the CONFIRMED FUNCTIONS OUTSIDE THE SKETCH below, and leave none of its parts out.`);
       expect(result.orderText).toContain("CONFIRMED FUNCTIONS OUTSIDE THE SKETCH: the customer chose these before the sketch");
       expect(result.orderText).toContain("Build each one on the start page (/) as its own section after the sketch's sections");
-      expect(result.orderText).toMatch(/Confirmed Functions To Mount\): QR-kod[^\n]* \(qr-code\)\.$/m);
+      expect(result.orderText).toMatch(/Confirmed Functions To Mount\), once, and put data-sajtmaskin-part="<part>" on that section's root element: QR-kod[^\n]* \(qr-code\) as part p22\.$/m);
       // The block marker form never appears: the plan does not add a click.
       expect(detectRequestedDossierIds(result.orderText)).toEqual([]);
       expect(sketchPlanRejects(result)).toBe(false);
+    });
+
+    // K1 on #2284: the function's own section is an expected part, so the rendered check can see it.
+    it("gives a function without a sketch part its own expected part on the start page", () => {
+      const result = planSketchBuild(clicked(["qr-code"]), { dossierFor, dossierById })!;
+      const own = result.expect.parts.find((part) => part.dossierId === "qr-code")!;
+      expect(own).toMatchObject({ id: "p22", kind: "section", route: "/", outcomeIfAbsent: "missing", deferredBecause: null, mount: { route: "/", sectionId: "p22", shown: "inline" } });
+      // A new id: never one the sketch used.
+      expect(ACCEPTANCE_SKETCH.parts.map((part) => part.id)).not.toContain(own.id);
+    });
+
+    // Pilot 2 (2026-12-14): a clicked gallery plus a sketch section «Bildgalleri» gave two mounts, both empty.
+    describe("a sketch section that names the clicked function", () => {
+      const pilot = buildSketch([
+        { op: "add_part", kind: "section", title: "Välkomst", note: "Kort välkomsttext och en länk till galleriet." }, // p1
+        { op: "add_part", kind: "section", title: "Bildgalleri – tidigare arbeten", note: "Visa egna bilder av tidigare arbeten." }, // p2
+        { op: "add_part", kind: "section", title: "Kontakt" }, // p3
+      ], "Fotostudio Testljus");
+      const pilotPlan = (dossierIds: string[]) => planSketchBuild(acceptanceFrozen({
+        sketch: pilot,
+        choices: { ...acceptanceFrozen().basis.choices, dossierIds },
+      }), { dossierFor, dossierById })!;
+
+      it("places the function in that section, once, and makes the section its evidence", () => {
+        const result = pilotPlan(["gallery-lightbox"]);
+        expect(result.orderText).toContain("CONFIRMED FUNCTIONS IN A SKETCH PART");
+        expect(result.orderText).toContain("inside that part, once, and nowhere else; add no separate section for it: Bildgalleri med lightbox (gallery-lightbox) in p2 «Bildgalleri – tidigare arbeten».");
+        expect(result.orderText).not.toContain("CONFIRMED FUNCTIONS OUTSIDE THE SKETCH");
+        expect(result.expect.parts.map((part) => [part.id, part.dossierId])).toEqual([["p1", null], ["p2", "gallery-lightbox"], ["p3", null]]);
+        expect(detectRequestedDossierIds(result.orderText)).toEqual([]);
+      });
+
+      it("never adds a function from a title: without the click the section is a plain section", () => {
+        const result = pilotPlan([]);
+        expect(result.orderText).not.toContain("CONFIRMED FUNCTIONS");
+        expect(result.choices.dossierIds ?? []).toEqual([]);
+        expect(result.expect.parts.every((part) => part.dossierId === null)).toBe(true);
+      });
+
+      it("keeps a function whose words no title names outside the sketch, with its own part", () => {
+        const result = pilotPlan(["gallery-lightbox", "qr-code"]);
+        expect(result.expect.parts.map((part) => [part.id, part.dossierId])).toEqual([["p1", null], ["p2", "gallery-lightbox"], ["p3", null], ["p4", "qr-code"]]);
+      });
+
+      const withTitles = (titles: Array<{ title: string; route?: string; slot?: string }>, dossierIds: string[], routes: string[] = []) =>
+        planSketchBuild(acceptanceFrozen({
+          sketch: buildSketch([
+            ...routes.map((path) => ({ op: "add_route" as const, path, title: path.slice(1) })),
+            ...titles.map(({ title, route, slot }) => ({ op: "add_part" as const, kind: "section" as const, title, ...(route && { route }), ...(slot && { slot }) })),
+          ], "Fotogalleri Ljus"),
+          choices: { ...acceptanceFrozen().basis.choices, dossierIds },
+        }), { dossierFor, dossierById })!;
+      const placedIn = (result: SketchBuildPlanV1, id: string) => result.expect.parts.find((part) => part.dossierId === id)?.id;
+
+      // R1 on #2289: the usual headings missed the detection words, and the pilot's double gallery came back.
+      it.each(["Galleri", "Galleriet", "Bildgalleriet", "Gallery", "Portfolio", "Fotogalleri"])("places the clicked gallery in a section titled «%s»", (title) => {
+        const result = withTitles([{ title: "Välkommen" }, { title }, { title: "Kontakt" }], ["gallery-lightbox"]);
+        expect(placedIn(result, "gallery-lightbox")).toBe("p2");
+        expect(result.orderText).not.toContain("CONFIRMED FUNCTIONS OUTSIDE THE SKETCH");
+      });
+
+      it("never places by a word that only sits inside another word or names something else", () => {
+        const result = withTitles([{ title: "Välkommen" }, { title: "Tidigare arbeten" }, { title: "Galleristens val" }], ["gallery-lightbox"]);
+        expect(placedIn(result, "gallery-lightbox")).toBe("p4");
+      });
+
+      // R2 on #2289: a hero carrying «Fotogalleri» in the company name is not the gallery.
+      it("takes a page's opening part last, but still when it is the only match", () => {
+        expect(placedIn(withTitles([{ title: "Fotogalleri Ljus – välkommen" }, { title: "Om oss" }, { title: "Galleri" }], ["gallery-lightbox"]), "gallery-lightbox")).toBe("p3");
+        expect(placedIn(withTitles([{ title: "Om oss" }, { title: "Galleri", slot: "start" }, { title: "Bildgalleri" }], ["gallery-lightbox"]), "gallery-lightbox")).toBe("p3");
+        expect(placedIn(withTitles([{ title: "Fotogalleri Ljus – välkommen" }, { title: "Om oss" }], ["gallery-lightbox"]), "gallery-lightbox")).toBe("p1");
+      });
+
+      it("places several clicked functions in their own parts, never two in one", () => {
+        const result = withTitles([{ title: "Välkommen" }, { title: "Galleri" }, { title: "Karusell med bilder" }, { title: "Karta" }],
+          ["gallery-lightbox", "embla-carousel", "maplibre-map"]);
+        const placed = result.expect.parts.flatMap((part) => (part.dossierId ? [[part.id, part.dossierId]] : []));
+        expect(new Set(placed.map(([id]) => id)).size).toBe(placed.length);
+        expect(placedIn(result, "gallery-lightbox")).toBe("p2");
+      });
+
+      it("places on a later page that is built, and never on one over the page limit", () => {
+        const built = withTitles([{ title: "Välkommen" }, { title: "Bilder från studion", route: "/galleri" }, { title: "Galleri", route: "/galleri" }],
+          ["gallery-lightbox"], ["/galleri"]);
+        expect(built.expect.parts.find((part) => part.dossierId === "gallery-lightbox")).toMatchObject({ id: "p3", route: "/galleri" });
+        const extra = ["/a", "/b", "/c"];
+        const later = withTitles([{ title: "Välkommen" }, ...extra.map((route) => ({ title: "Text", route })), { title: "Galleri", route: "/c" }],
+          ["gallery-lightbox"], extra);
+        const own = later.expect.parts.find((part) => part.dossierId === "gallery-lightbox")!;
+        expect(own.route).toBe("/");
+        expect(later.expect.parts.find((part) => part.title === "Galleri")?.deferredBecause).toBe("later-page");
+      });
+
+      // R3 on #2289: a part built from its own library item is that item, not the dossier's component.
+      it("never places a function in a part built from a library item", () => {
+        const result = planSketchBuild(acceptanceFrozen({
+          sketch: buildSketch([
+            { op: "add_part", kind: "section", title: "Välkommen" },
+            { op: "add_part", kind: "section", title: "Galleri", source: { registry: "@magicui", name: "bento-grid" } },
+          ], "Studio"),
+          choices: { ...acceptanceFrozen().basis.choices, dossierIds: ["gallery-lightbox"] },
+        }), { dossierFor, dossierById })!;
+        expect(placedIn(result, "gallery-lightbox")).toBe("p3");
+      });
+    });
+
+    // B1 on #2289: a banner, header control or site-wide behaviour is not a block on the page.
+    it("gives a function that is no block on the page no expected part of its own, as before", () => {
+      for (const id of ["cookie-consent", "theme-toggle"]) {
+        const pilot = buildSketch([
+          { op: "add_part", kind: "section", title: "Välkommen" },
+          { op: "add_part", kind: "section", title: "Kakor och tema" },
+        ], "Studio");
+        const result = planSketchBuild(acceptanceFrozen({ sketch: pilot, choices: { ...acceptanceFrozen().basis.choices, dossierIds: [id] } }),
+          { dossierFor, dossierById })!;
+        expect(result.expect.parts.map((part) => [part.id, part.dossierId])).toEqual([["p1", null], ["p2", null]]);
+        expect(result.orderText).toMatch(new RegExp(`Confirmed Functions To Mount\\): [^\\n]*\\(${id}\\)\\.$`, "m"));
+        expect(result.orderText).not.toContain("data-sajtmaskin-part=\"<part>\"");
+      }
+      const both = planSketchBuild(clicked(["qr-code", "reading-progress"]), { dossierFor, dossierById })!;
+      expect(both.expect.parts.filter((part) => !ACCEPTANCE_SKETCH.parts.some(({ id }) => id === part.id)).map((part) => part.dossierId)).toEqual(["qr-code"]);
+      expect(both.orderText).toMatch(/as part p22; without a part marker: [^\n]*\(reading-progress\)\.$/m);
     });
 
     it("leaves a sketch part's function, a hard function and a deselected one out of the exception", () => {

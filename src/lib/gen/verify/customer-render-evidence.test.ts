@@ -522,7 +522,8 @@ describe("sketch parts in the rendered page", () => {
       parts: [
         { id: "p1", route: "/", item: null },
         { id: "p2", route: "/meny", item: "@sajtmaskin/menu" },
-        { id: "p3", route: "/galleri", item: null },
+        // The clicked gallery is not delivered by its frame alone (pilot 2).
+        { id: "p3", route: "/galleri", item: null, content: "images" },
         { id: "p4", route: "/", item: null },
       ],
       routes: ["/", "/meny", "/galleri"],
@@ -623,6 +624,61 @@ describe("sketch parts in the rendered page", () => {
     ]);
   });
 
+  // Pilot 2 (2026-12-14): the gallery section showed «Inga bilder har publicerats ännu» and the card said «Finns på sidan».
+  it("never calls a clicked gallery without images present: the part and its function are present_empty", () => {
+    const plan = createSketchRenderPlan(RECEIPT)!;
+    const observe = (empty: string[]) => assessSketchRender({ plan, observations: [
+      seen("/", "desktop", { p1: "shown", p4: "shown" }, { links: ["/galleri", "/meny"] }),
+      seen("/", "mobile", { p1: "shown", p4: "shown" }),
+      seen("/galleri", "desktop", { p3: "shown" }, { empty }),
+      seen("/galleri", "mobile", { p3: "shown" }, { empty }),
+    ] });
+    const emptyParts = observe(["p3"]);
+    expect(emptyParts.find(({ id }) => id === "p3")).toEqual(
+      { id: "p3", render: "present_empty", desktop: "present_empty", mobile: "present_empty", reachable: true });
+    const receipt = buildSketchRenderReceipt({ versionId: "v1", filesRevision: "rev1", receipt: RECEIPT, parts: emptyParts, needsSetup: () => false });
+    expect(receipt.functions.find(({ id }) => id === "gallery-lightbox")?.render).toBe("present_empty");
+    // Empty on one viewport only is still not delivered.
+    const oneEmpty = assessSketchRender({ plan, observations: [
+      seen("/", "desktop", {}, { links: ["/galleri"] }),
+      seen("/galleri", "desktop", { p3: "shown" }), seen("/galleri", "mobile", { p3: "shown" }, { empty: ["p3"] }),
+    ] });
+    expect(oneEmpty.find(({ id }) => id === "p3")?.render).toBe("present_empty");
+    // With images it is present; a part without a content need is never empty.
+    expect(observe([]).find(({ id }) => id === "p3")?.render).toBe("present");
+    const p1 = assessSketchRender({ plan, observations: [seen("/", "desktop", { p1: "shown" }, { empty: ["p1"] }), seen("/", "mobile", { p1: "shown" }, { empty: ["p1"] })] });
+    expect(p1.find(({ id }) => id === "p1")?.render).toBe("present");
+  });
+
+  it("reads a gallery part as empty when no image sits in a laid-out button or link", async () => {
+    document.body.innerHTML = `
+      <section data-sajtmaskin-part="p2"><h2>Tidigare arbeten</h2><p>Inga bilder har publicerats ännu.</p></section>
+      <section data-sajtmaskin-part="p3"><img src="/a.jpg" alt="Bara en bild"></section>
+      <section data-sajtmaskin-part="p4"><ul><li><button type="button"><img src="/placeholder.svg?text=studio" alt="Studio"></button></li></ul></section>
+      <section data-sajtmaskin-part="p5"><p>Ingen bild, inget behov</p></section>`;
+    const rects = Element.prototype.getClientRects;
+    Element.prototype.getClientRects = function () {
+      return [{ width: 10, height: 10 }] as unknown as DOMRectList;
+    };
+    try {
+      const page = { url: () => "https://fly.example/site-id", evaluate: async (fn: (arg?: unknown) => unknown, arg?: unknown) => fn(arg) };
+      const observation = await collectSketchRenderObservation({
+        page: page as never, previewUrl: "https://fly.example/site-id", expectedRoute: "/", viewport: "desktop",
+        hasErrorOverlay: () => false,
+        plan: { routes: ["/"], parts: [
+          { id: "p2", route: "/", item: null, content: "images" }, { id: "p3", route: "/", item: null, content: "images" },
+          { id: "p4", route: "/", item: null, content: "images" }, { id: "p5", route: "/", item: null },
+        ] },
+      });
+      expect(observation?.parts).toEqual({ p2: "shown", p3: "shown", p4: "shown", p5: "shown" });
+      // A text-only frame and an image nobody can open are empty; a thumbnail button is the gallery.
+      expect(observation?.empty).toEqual(["p2", "p3"]);
+    } finally {
+      Element.prototype.getClientRects = rects;
+      document.body.innerHTML = "";
+    }
+  });
+
   it("says the check did not run when the browser did not read the site, and still never delivers a file-only function", () => {
     const receipt = buildSketchRenderReceipt({
       versionId: "v1", filesRevision: "rev1", receipt: RECEIPT, parts: null, reason: "playwright_unavailable",
@@ -667,6 +723,7 @@ describe("sketch parts in the rendered page", () => {
         parts: { p1: "shown", p4: "hidden", p6: "shown" },
         items: { "@sajtmaskin/menu": "shown" },
         links: ["/meny", "/"],
+        empty: [],
       });
       // Another page, or the error overlay, is never read as this route.
       expect(await collectSketchRenderObservation({ page: page as never, previewUrl: "https://fly.example/site-id",
