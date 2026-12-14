@@ -8,6 +8,7 @@ import {
   buildInitBuildChoicesInstructions,
   buildInitBuildChoicesMeta,
   describeInitHero,
+  editInitBuildChoices,
   getCurrentInitBuildChoices,
   isSiteTypeAllowedForTarget,
   resetInitBuildChoices,
@@ -89,6 +90,27 @@ describe("inspirationTemplateId (PR J)", () => {
     const key = (extra: object) => buildCreateChatKey("Bygg en sajt", {}, "model", false, "", { ...job, ...extra });
     expect(key({})).toBe(key({ inspirationTemplateId: undefined }));
     expect(key({ inspirationTemplateId: "XOMN4texeRO" })).not.toBe(key({}));
+  });
+});
+
+describe("editInitBuildChoices: the card follows its variant (krav från #2247)", () => {
+  const picked = withChoices({ siteType: "landing", style: "warm", variantId: "landing-warm", inspirationTemplateId: "XOMN4texeRO" });
+
+  it.each([
+    ["site type", { siteType: "portfolio" as const }],
+    ["style", { style: "bold" as const }],
+    ["another variant", { variantId: "landing-bold" }],
+    ["a cleared variant", { variantId: undefined }],
+  ])("drops the card with %s", (_label, partial) => {
+    const next = editInitBuildChoices(picked, partial);
+    expect(next).not.toHaveProperty("inspirationTemplateId");
+  });
+
+  it("keeps the card for an edit that leaves the variant alone, and a new card picked with a new variant", () => {
+    expect(editInitBuildChoices(picked, { tone: "warm" })).toMatchObject({ variantId: "landing-warm", inspirationTemplateId: "XOMN4texeRO" });
+    expect(editInitBuildChoices(picked, { variantId: "landing-bold", inspirationTemplateId: "Abc123" }))
+      .toMatchObject({ variantId: "landing-bold", inspirationTemplateId: "Abc123" });
+    expect(editInitBuildChoices(picked, { inspirationTemplateId: undefined })).not.toHaveProperty("inspirationTemplateId");
   });
 });
 
