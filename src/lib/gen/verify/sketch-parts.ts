@@ -506,6 +506,7 @@ function checkPart(graph: ProjectGraph, part: Expect["parts"][number]): SketchRe
     static: statik,
     use: part.deferredBecause ? "deferred" : partUseOn(graph, evidence, route),
     deferredBecause: part.deferredBecause,
+    ...(part.dossierId && { dossierId: part.dossierId }),
     evidence,
   };
 }
@@ -688,7 +689,7 @@ function expectOf(receipt: SketchBuildReceiptV1): Expect {
       deferredBecause: part.deferredBecause,
       mount: { route: part.route === "*" ? null : part.route, sectionId: null, shown: "inline" },
       capabilityId: null,
-      dossierId: null,
+      dossierId: part.dossierId ?? null,
     })),
     effects: receipt.effects.map((effect) => ({
       part: effect.part,

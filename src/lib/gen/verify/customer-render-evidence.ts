@@ -15,6 +15,10 @@ import { uWordRegex } from "@/lib/utils/unicode-word-boundary";
 import type { MarketDataSource } from "./market-data-order";
 import { assessCustomerMotion, createCustomerMotionPlan, mentionsCustomerMotionTarget, type CustomerMotionEvidence, type CustomerMotionPlan } from "./customer-motion-contract";
 import { readRequestedMotionLibrary, type CustomerMotionLibraryEvidence } from "./customer-motion-library";
+import type { SketchBuildReceiptV1 } from "./sketch-receipt";
+import type {
+  SketchRenderFunctionResult, SketchRenderOutcome, SketchRenderPartResult, SketchRenderReceiptV1,
+} from "./sketch-render-receipt";
 
 export type CustomerRenderCheck = {
   /** Named by the order. The browser also verifies affected routes from earlier evidence. */
@@ -1044,4 +1048,162 @@ export function customerContactRegressed(
       (beforeLinks.has(phone) && !afterLinks.has(phone)),
     );
   });
+}
+
+// ── Sketch parts in the rendered page (Leverans 4 §5 B) ─────────────────────
+//
+// Kept apart from the customer-order checks above on purpose: a missing sketch
+// part is reported in the sketch receipt and never turns `CustomerRenderReceipt`
+// into a mismatch, so it neither blocks the version nor asks for a repair.
+
+/** At most this many parts are looked for in one run; the rest stay unverified. */
+export const MAX_SKETCH_RENDER_PARTS = 40;
+
+export type SketchRenderTarget = {
+  /** The part id: `data-sajtmaskin-part` in the built site. */
+  id: string;
+  /** The page the sketch put the part on; a site-wide part (`*`) is looked for on the start page. */
+  route: string;
+  /** The library item, looked for only when the code does not carry the part's own marker. */
+  item: string | null;
+};
+
+export type SketchRenderPlan = { parts: SketchRenderTarget[]; routes: string[] };
+
+/** `shown`: an element takes up room on the page; `hidden`: it is in the page but not laid out. */
+export type SketchRenderSeen = "shown" | "hidden";
+
+export type SketchRenderObservation = {
+  route: string;
+  viewport: "desktop" | "mobile";
+  /** Part id → what the page has of it. An absent id is not in the page. */
+  parts: Record<string, SketchRenderSeen>;
+  /** Library item → the same, for a part whose own marker is not in the code. */
+  items: Record<string, SketchRenderSeen>;
+  /** Site routes the page links to. Read for reachability from the start page. */
+  links: string[];
+};
+
+function sketchRoute(route: string): string {
+  if (route === "*") return "/";
+  return route.replace(/\/+$/, "") || "/";
+}
+
+/**
+ * What the browser looks for: every confirmed part that is built in this
+ * build (a deferred part is the receipt's own story), on the page the sketch
+ * put it on. Undefined when there is nothing to look for.
+ */
+export function createSketchRenderPlan(receipt: SketchBuildReceiptV1 | null | undefined): SketchRenderPlan | undefined {
+  if (!receipt) return undefined;
+  const parts = receipt.parts
+    .filter((part) => part.use !== "deferred" && /^p\d{1,4}$/.test(part.id))
+    .slice(0, MAX_SKETCH_RENDER_PARTS)
+    .map((part) => ({
+      id: part.id,
+      route: sketchRoute(part.route),
+      // A marked part answers only for itself; the item stands in when the marker was lost (contract risk 2).
+      item: part.static === "marked" ? null : part.item,
+    }));
+  if (!parts.length) return undefined;
+  return { parts, routes: Array.from(new Set(parts.map(({ route }) => route))) };
+}
+
+function seenIn(target: SketchRenderTarget, observation: SketchRenderObservation | undefined): SketchRenderOutcome {
+  if (!observation) return "unverified";
+  const seen = observation.parts[target.id] ?? (target.item ? observation.items[target.item] : undefined);
+  return seen === "shown" ? "present" : seen === "hidden" ? "present_hidden" : "missing";
+}
+
+function bothViewports(desktop: SketchRenderOutcome, mobile: SketchRenderOutcome): SketchRenderOutcome {
+  const read = [desktop, mobile].filter((outcome) => outcome !== "unverified");
+  if (!read.length) return "unverified";
+  if (read.every((outcome) => outcome === "present")) return "present";
+  if (read.every((outcome) => outcome === "missing")) return "missing";
+  return "present_hidden";
+}
+
+/**
+ * Each part on desktop and mobile, and whether its page is linked from the
+ * start page. A part laid out on every viewport read is `present`; one that is
+ * in the page but not laid out, laid out on one viewport only, or on a page the
+ * start page does not link to is `present_hidden`; absent wherever read is
+ * `missing`; a page that was not read leaves it `unverified`. Pure.
+ */
+export function assessSketchRender(input: {
+  plan: SketchRenderPlan;
+  observations: readonly SketchRenderObservation[];
+}): SketchRenderPartResult[] {
+  const at = (route: string, viewport: SketchRenderObservation["viewport"]) =>
+    input.observations.find((observation) => observation.route === route && observation.viewport === viewport);
+  const start = input.observations.filter(({ route }) => route === "/");
+  const linked = start.length ? new Set(start.flatMap(({ links }) => links.map(sketchRoute))) : null;
+  return input.plan.parts.map((target) => {
+    const desktop = seenIn(target, at(target.route, "desktop"));
+    const mobile = seenIn(target, at(target.route, "mobile"));
+    const reachable = target.route === "/" ? true : linked ? linked.has(target.route) : null;
+    const seen = bothViewports(desktop, mobile);
+    return {
+      id: target.id,
+      render: seen === "present" && reachable === false ? "present_hidden" : seen,
+      desktop,
+      mobile,
+      reachable,
+    };
+  });
+}
+
+/**
+ * A clicked function in the rendered site. No page reaches its component
+ * (`file_only`, `missing` in the static receipt): no rendered page can show
+ * it, so it is `missing` whether or not the file exists. Otherwise the
+ * function's own sketch part is its evidence (`dossierId` on the receipt
+ * part); without one the browser has nothing of the function to look for and
+ * it stays `unverified`, never delivered. `needsSetup` comes from the caller.
+ */
+function sketchRenderFunction(
+  fn: SketchBuildReceiptV1["functions"][number],
+  receipt: SketchBuildReceiptV1,
+  parts: ReadonlyMap<string, SketchRenderPartResult> | null,
+  needsSetup: boolean,
+): SketchRenderFunctionResult {
+  if (fn.use === "file_only" || fn.use === "missing") return { id: fn.id, render: "missing", needsSetup };
+  const own = parts
+    ? receipt.parts.flatMap((part) => (part.dossierId === fn.id && parts.get(part.id) ? [parts.get(part.id)!] : []))
+    : [];
+  const render: SketchRenderOutcome = own.some(({ render }) => render === "present") ? "present"
+    : own.some(({ render }) => render === "present_hidden") ? "present_hidden"
+    : "unverified";
+  return { id: fn.id, render, needsSetup };
+}
+
+/**
+ * The rendered receipt for one version and files revision. `parts` null means
+ * the browser did not read the site (our own failure or a skipped run): every
+ * row is then unverified, except a function no page uses, which is missing
+ * on any rendered page. Pure.
+ */
+export function buildSketchRenderReceipt(input: {
+  versionId: string;
+  filesRevision: string;
+  receipt: SketchBuildReceiptV1;
+  parts: readonly SketchRenderPartResult[] | null;
+  reason?: string | null;
+  needsSetup: (functionId: string) => boolean;
+}): SketchRenderReceiptV1 {
+  const checked = input.parts !== null;
+  const plan = createSketchRenderPlan(input.receipt);
+  const byId = checked ? new Map(input.parts!.map((part) => [part.id, part])) : null;
+  const parts: SketchRenderPartResult[] = (plan?.parts ?? []).map(({ id }) => byId?.get(id) ??
+    { id, render: "unverified", desktop: "unverified", mobile: "unverified", reachable: null });
+  return {
+    v: 1,
+    versionId: input.versionId,
+    filesRevision: input.filesRevision,
+    checked,
+    reason: checked ? null : input.reason ?? "not_run",
+    parts,
+    functions: input.receipt.functions.map((fn) =>
+      sketchRenderFunction(fn, input.receipt, byId, input.needsSetup(fn.id))),
+  };
 }

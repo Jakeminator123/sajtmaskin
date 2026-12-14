@@ -10,6 +10,11 @@
  *
  * PR H2 lägger effektbrytaren i `renderEffectControl`: kortet visar den bara
  * för en effekt som kan slås av och på (`switchable`).
+ *
+ * Leverans 4 §5 B: en del eller funktion står som levererad («Finns på
+ * sidan») bara när den renderade kontrollen såg den (`rendered`). Utan den
+ * säger kortet «inte kontrollerad på sidan», aldrig grönt. Funktioner som
+ * kräver kundens eget konto står i en egen grupp, varken saknade eller levererade.
  */
 
 import { useState, type ReactNode } from "react";
@@ -23,8 +28,10 @@ import type {
   SketchPartDeferralReason,
   SketchPartUse,
   SketchReceiptEffect,
+  SketchReceiptFunction,
   SketchReceiptPart,
 } from "@/lib/gen/verify/sketch-receipt";
+import type { SketchRenderOutcome, SketchRenderPartResult, SketchRenderReceiptV1 } from "@/lib/gen/verify/sketch-render-receipt";
 import { cn } from "@/lib/utils";
 
 type Tone = "ok" | "warn" | "muted";
@@ -61,6 +68,84 @@ const FUNCTION_TEXT: Record<SketchFunctionUse, { text: string; tone: Tone }> = {
   missing: { text: "Kom inte med i bygget", tone: "warn" },
   unverified: { text: "Kunde inte kontrolleras just nu", tone: "muted" },
 };
+
+/** What the rendered check saw (§5 B). Only `present` is delivered. */
+const RENDER_TEXT: Record<Exclude<SketchRenderOutcome, "unverified">, { text: string; tone: Tone }> = {
+  present: { text: "Finns på sidan", tone: "ok" },
+  present_hidden: { text: "Finns i koden men syntes inte på sidan", tone: "warn" },
+  missing: { text: "Saknas på sidan", tone: "warn" },
+};
+const NOT_CHECKED_ON_PAGE = "inte kontrollerad på sidan";
+const SETUP_TEXT = "Kopplas in senare med ert eget konto";
+
+type Delivery = { text: string; tone: Tone };
+
+type SeenPart = SketchRenderPartResult & { render: Exclude<SketchRenderOutcome, "unverified"> };
+
+function renderedPart(part: Pick<SketchReceiptPart, "id">, rendered: SketchRenderReceiptV1 | null | undefined): SeenPart | null {
+  const row = rendered?.checked ? rendered.parts.find((candidate) => candidate.id === part.id) : undefined;
+  return row && row.render !== "unverified" ? { ...row, render: row.render } : null;
+}
+
+/**
+ * A built part's status. Delivered («Finns på sidan») only when the rendered
+ * check saw it laid out on its page; without that check the code's answer is
+ * given with «inte kontrollerad på sidan», never green.
+ */
+export function sketchPartDelivery(
+  part: Pick<SketchReceiptPart, "id" | "use" | "deferredBecause">,
+  rendered?: SketchRenderReceiptV1 | null,
+): Delivery {
+  if (part.use === "deferred") return { text: sketchPartStatusText(part), tone: "muted" };
+  const row = renderedPart(part, rendered);
+  if (row) {
+    if (row.render !== "missing" && row.reachable === false) {
+      return { text: "Finns, men sidan går inte att nå från startsidan", tone: "warn" };
+    }
+    if (row.render === "present_hidden" && row.desktop === "present" && row.mobile !== "present") {
+      return { text: "Syntes på datorn men inte i mobilen", tone: "warn" };
+    }
+    if (row.render === "present_hidden" && row.mobile === "present" && row.desktop !== "present") {
+      return { text: "Syntes i mobilen men inte på datorn", tone: "warn" };
+    }
+    return RENDER_TEXT[row.render];
+  }
+  if (part.use === "on_page") return { text: `Finns i sidans kod, ${NOT_CHECKED_ON_PAGE}`, tone: "muted" };
+  return PART_USE_TEXT[part.use];
+}
+
+/**
+ * A clicked function's status. A function no page uses is never delivered,
+ * whether or not its file exists. Delivered only when the rendered check saw
+ * its own part on the page; otherwise the code's answer with «inte
+ * kontrollerad på sidan».
+ */
+export function sketchFunctionDelivery(
+  fn: Pick<SketchReceiptFunction, "id" | "use">,
+  rendered?: SketchRenderReceiptV1 | null,
+): Delivery {
+  if (fn.use === "file_only" || fn.use === "missing") return FUNCTION_TEXT[fn.use];
+  const row = rendered?.checked ? rendered.functions.find((candidate) => candidate.id === fn.id) : undefined;
+  if (row && row.render !== "unverified") {
+    if (row.render === "present" && fn.use === "partial") {
+      return { text: "Finns på sidan, men bara en del av funktionen används", tone: "warn" };
+    }
+    return RENDER_TEXT[row.render];
+  }
+  if (fn.use === "used") return { text: `Används i sajtens kod, ${NOT_CHECKED_ON_PAGE}`, tone: "muted" };
+  return FUNCTION_TEXT[fn.use];
+}
+
+/** The function needs the customer's own account (the rendered receipt reads the dossier catalogue). */
+function needsSetup(fn: Pick<SketchReceiptFunction, "id">, rendered: SketchRenderReceiptV1 | null | undefined): boolean {
+  return rendered?.functions.some((candidate) => candidate.id === fn.id && candidate.needsSetup) === true;
+}
+
+/** A setup function waits for the customer's account; one no page uses still says so. */
+function setupFunctionDelivery(fn: Pick<SketchReceiptFunction, "use">): Delivery {
+  if (fn.use === "file_only" || fn.use === "missing") return FUNCTION_TEXT[fn.use];
+  return { text: SETUP_TEXT, tone: "muted" };
+}
 
 const TONE_CLASS: Record<Tone, string> = {
   ok: "text-emerald-300",
@@ -123,17 +208,25 @@ type Props = {
    * the files): this card describes the files before that repair.
    */
   superseded?: boolean;
+  /** §5 B: what the browser saw on the built site, from the same message. Null until it has run. */
+  rendered?: SketchRenderReceiptV1 | null;
 };
 
-export function SketchReceiptCard({ receipt, renderEffectControl, defaultOpen = false, superseded = false }: Props) {
+export function SketchReceiptCard({ receipt, renderEffectControl, defaultOpen = false, superseded = false, rendered = null }: Props) {
   const [open, setOpen] = useState(defaultOpen);
   const titleOf = new Map(receipt.parts.map((part) => [part.id, part.title]));
   const built = receipt.parts.filter((part) => part.use !== "deferred");
-  const later = receipt.parts.filter((part) => part.use === "deferred");
+  const setupParts = receipt.parts.filter((part) => part.use === "deferred" && part.deferredBecause === "connection");
+  const later = receipt.parts.filter((part) => part.use === "deferred" && part.deferredBecause !== "connection");
+  const setupFunctions = receipt.functions.filter((fn) => needsSetup(fn, rendered));
+  const functions = receipt.functions.filter((fn) => !needsSetup(fn, rendered));
+  const checkedOnPage = rendered?.checked === true;
   const inPlace = built.filter((part) => part.use === "on_page").length;
+  const onPage = built.filter((part) => sketchPartDelivery(part, rendered).tone === "ok").length;
   const effects = receipt.effects.filter((effect) => effect.status !== "deferred");
-  const unusedFunctions = receipt.functions.filter((fn) => fn.use === "file_only" || fn.use === "missing" || fn.use === "partial").length;
-  const attention = built.length - inPlace + unusedFunctions;
+  const attention = built.length - (checkedOnPage ? onPage : inPlace) +
+    functions.filter((fn) => sketchFunctionDelivery(fn, rendered).tone === "warn").length +
+    setupFunctions.filter((fn) => setupFunctionDelivery(fn).tone === "warn").length;
 
   return (
     <div className="border-border/60 bg-muted/10 mt-2 rounded-md border px-3 py-2 text-xs" data-testid="sketch-receipt-card">
@@ -146,9 +239,14 @@ export function SketchReceiptCard({ receipt, renderEffectControl, defaultOpen = 
         <span className="flex items-center gap-2">
           <ClipboardCheck className="text-muted-foreground h-4 w-4" aria-hidden="true" />
           <span className="text-foreground font-medium">Skisskvitto</span>
-          {receipt.checked ? (
+          {receipt.checked && checkedOnPage ? (
             <Badge variant="outline" className={cn("text-[10px]", attention > 0 ? "text-amber-300" : "text-emerald-300")}>
-              {inPlace} av {built.length} delar på plats
+              {onPage} av {built.length} delar syns på sidan
+            </Badge>
+          ) : receipt.checked ? (
+            // Not yet seen on the page: the code's count, never green.
+            <Badge variant="outline" className={cn("text-[10px]", attention > 0 ? "text-amber-300" : "text-muted-foreground")}>
+              {inPlace} av {built.length} delar i koden
             </Badge>
           ) : (
             <Badge variant="outline" className="text-muted-foreground text-[10px]">Kunde inte kontrolleras</Badge>
@@ -174,13 +272,21 @@ export function SketchReceiptCard({ receipt, renderEffectControl, defaultOpen = 
             </p>
           ) : null}
 
+          {receipt.checked && !checkedOnPage && (built.length || functions.length) ? (
+            <p className="text-muted-foreground text-[11px]">
+              {rendered
+                ? "Sidan kunde inte kontrolleras den här gången. Bygget påverkas inte och ingenting räknas mot er."
+                : "Delarna är inte kontrollerade på sidan ännu."}
+            </p>
+          ) : null}
+
           {built.length ? (
             <Group heading="Delar i skissen">
               {built.map((part) => {
-                const status = part.use === "deferred" ? null : PART_USE_TEXT[part.use];
+                const status = sketchPartDelivery(part, rendered);
                 return (
                   <Row key={part.id} title={part.title} detail={`${kindLabel(part.kind)} · ${sketchPageLabel(part.route)}`}
-                    status={sketchPartStatusText(part)} tone={status?.tone ?? "muted"} />
+                    status={status.text} tone={status.tone} />
                 );
               })}
             </Group>
@@ -200,10 +306,24 @@ export function SketchReceiptCard({ receipt, renderEffectControl, defaultOpen = 
             </Group>
           ) : null}
 
-          {receipt.functions.length ? (
+          {functions.length ? (
             <Group heading="Funktioner ni valde">
-              {receipt.functions.map((fn) => (
-                <Row key={fn.id} title={fn.label} status={FUNCTION_TEXT[fn.use].text} tone={FUNCTION_TEXT[fn.use].tone} />
+              {functions.map((fn) => {
+                const status = sketchFunctionDelivery(fn, rendered);
+                return <Row key={fn.id} title={fn.label} status={status.text} tone={status.tone} />;
+              })}
+            </Group>
+          ) : null}
+
+          {setupParts.length || setupFunctions.length ? (
+            <Group heading="Kräver inställning av dig">
+              {setupFunctions.map((fn) => {
+                const status = setupFunctionDelivery(fn);
+                return <Row key={`fn:${fn.id}`} title={fn.label} status={status.text} tone={status.tone} />;
+              })}
+              {setupParts.map((part) => (
+                <Row key={part.id} title={part.title} detail={`${kindLabel(part.kind)} · ${sketchPageLabel(part.route)}`}
+                  status={SETUP_TEXT} tone="muted" />
               ))}
             </Group>
           ) : null}

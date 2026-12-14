@@ -9,6 +9,7 @@ import type { ReactNode } from "react";
 import { describe, expect, it, vi } from "vitest";
 import type { ChatMessage } from "@/lib/builder/types";
 import { sketchReceiptPart, type SketchBuildReceiptV1 } from "@/lib/gen/verify/sketch-receipt";
+import { sketchRenderReceiptPart, type SketchRenderReceiptV1 } from "@/lib/gen/verify/sketch-render-receipt";
 
 vi.mock("streamdown", () => ({
   Streamdown: ({ children }: { children?: ReactNode }) => <div>{children}</div>,
@@ -41,10 +42,11 @@ const RECEIPT: SketchBuildReceiptV1 = {
 };
 
 describe("SketchReceiptCard", () => {
-  it("sammanfattar delarna på plats och fäller ut detaljerna", () => {
+  it("sammanfattar delarna i koden och fäller ut detaljerna", () => {
     render(<SketchReceiptCard receipt={RECEIPT} />);
     expect(screen.getByText("Skisskvitto")).toBeTruthy();
-    expect(screen.getByText("1 av 4 delar på plats")).toBeTruthy();
+    // Not yet seen on the page: the code's count (§5 B).
+    expect(screen.getByText("1 av 4 delar i koden")).toBeTruthy();
     expect(screen.queryByText("Delar i skissen")).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: /Skisskvitto/ }));
     expect(screen.getByText("Delar i skissen")).toBeTruthy();
@@ -55,7 +57,7 @@ describe("SketchReceiptCard", () => {
 
   it("skiljer «används på sidan» från «finns bara som fil», för delar och för valda funktioner", () => {
     render(<SketchReceiptCard receipt={RECEIPT} defaultOpen />);
-    expect(screen.getByText("Finns i sidans kod")).toBeTruthy();
+    expect(screen.getByText("Finns i sidans kod, inte kontrollerad på sidan")).toBeTruthy();
     expect(screen.getAllByText("Finns i koden men används inte på någon sida")).toHaveLength(2);
     expect(screen.getByText("Bildgalleri med lightbox")).toBeTruthy();
     expect(screen.getByText("Finns, men på en annan sida än i skissen")).toBeTruthy();
@@ -115,6 +117,119 @@ describe("SketchReceiptCard", () => {
     expect(sketchPageLabel("/meny")).toBe("/meny");
     expect(sketchPartStatusText({ use: "deferred", deferredBecause: "deselected" })).toBe("Byggs inte, eftersom ni valt bort funktionen");
     expect(sketchPartStatusText({ use: "unverified", deferredBecause: null })).toBe("Kunde inte kontrolleras just nu");
+  });
+});
+
+/**
+ * Leverans 4 §5 B: levererad bara när den renderade kontrollen såg delen på
+ * sidan. «Finns i koden men syntes inte», «Saknas», «inte kontrollerad på
+ * sidan» och «Kräver inställning av dig» är skilda utfall.
+ */
+describe("SketchReceiptCard: den renderade kontrollen", () => {
+  const BUILT: SketchBuildReceiptV1 = {
+    ...RECEIPT,
+    parts: [
+      { id: "p1", kind: "section", title: "Hero", route: "/", item: null, static: "marked", use: "on_page", deferredBecause: null },
+      { id: "p2", kind: "section", title: "Meny", route: "/meny", item: null, static: "marked", use: "on_page", deferredBecause: null },
+      { id: "p3", kind: "section", title: "Omdömen", route: "/", item: null, static: "marked", use: "on_page", deferredBecause: null },
+      { id: "p4", kind: "component", title: "Karta", route: "/kontakt", item: null, static: "marked", use: "on_page", deferredBecause: null },
+      { id: "p5", kind: "section", title: "Erbjudande", route: "/", item: null, static: "marked", use: "on_page", deferredBecause: null },
+      { id: "p21", kind: "capability", title: "Betalning", route: "*", item: null, static: "unmarked", use: "deferred", deferredBecause: "connection" },
+    ],
+    effects: [],
+    functions: [
+      { id: "gallery-lightbox", label: "Bildgalleri med lightbox", use: "file_only" },
+      { id: "faq-accordion", label: "Vanliga frågor", use: "used" },
+      { id: "calcom-booking", label: "Bokning", use: "used" },
+    ],
+  };
+  const RENDERED: SketchRenderReceiptV1 = {
+    v: 1, versionId: "v1", filesRevision: "rev1", checked: true, reason: null,
+    parts: [
+      { id: "p1", render: "present", desktop: "present", mobile: "present", reachable: true },
+      { id: "p2", render: "present_hidden", desktop: "present", mobile: "present", reachable: false },
+      { id: "p3", render: "present_hidden", desktop: "present_hidden", mobile: "present_hidden", reachable: true },
+      { id: "p4", render: "missing", desktop: "missing", mobile: "missing", reachable: true },
+      { id: "p5", render: "present_hidden", desktop: "present", mobile: "missing", reachable: true },
+    ],
+    functions: [
+      { id: "gallery-lightbox", render: "missing", needsSetup: false },
+      { id: "faq-accordion", render: "unverified", needsSetup: false },
+      { id: "calcom-booking", render: "unverified", needsSetup: true },
+    ],
+  };
+  const rowOf = (title: string) => screen.getAllByText(title).map((node) => node.closest("li")!).find(Boolean)!;
+
+  it("säger «Finns på sidan» bara för det kontrollen såg, och skiljer de andra utfallen", () => {
+    render(<SketchReceiptCard receipt={BUILT} rendered={RENDERED} defaultOpen />);
+    expect(screen.getByText("1 av 5 delar syns på sidan")).toBeTruthy();
+    expect(within(rowOf("Hero")).getByText("Finns på sidan").className).toContain("emerald");
+    expect(within(rowOf("Meny")).getByText("Finns, men sidan går inte att nå från startsidan")).toBeTruthy();
+    expect(within(rowOf("Omdömen")).getByText("Finns i koden men syntes inte på sidan")).toBeTruthy();
+    expect(within(rowOf("Karta")).getByText("Saknas på sidan")).toBeTruthy();
+    expect(within(rowOf("Erbjudande")).getByText("Syntes på datorn men inte i mobilen")).toBeTruthy();
+    expect(screen.getAllByText("Finns på sidan")).toHaveLength(1);
+  });
+
+  it("visar aldrig en vald funktion som bara finns som fil som levererad", () => {
+    render(<SketchReceiptCard receipt={BUILT} rendered={RENDERED} defaultOpen />);
+    const gallery = rowOf("Bildgalleri med lightbox");
+    expect(within(gallery).getByText("Finns i koden men används inte på någon sida").className).toContain("amber");
+    expect(within(gallery).queryByText("Finns på sidan")).toBeNull();
+    // Used in the code, but nothing of it to see on the page: not delivered either.
+    expect(within(rowOf("Vanliga frågor")).getByText("Används i sajtens kod, inte kontrollerad på sidan").className)
+      .not.toContain("emerald");
+  });
+
+  it("lägger funktioner som kräver kundens eget konto i en egen grupp, varken saknade eller levererade", () => {
+    render(<SketchReceiptCard receipt={BUILT} rendered={RENDERED} defaultOpen />);
+    const group = screen.getByText("Kräver inställning av dig").parentElement!;
+    expect(within(group).getByText("Bokning")).toBeTruthy();
+    expect(within(group).getByText("Betalning")).toBeTruthy();
+    expect(within(group).getAllByText("Kopplas in senare med ert eget konto")).toHaveLength(2);
+    const chosen = screen.getByText("Funktioner ni valde").parentElement!;
+    expect(within(chosen).queryByText("Bokning")).toBeNull();
+    expect(screen.queryByText("Kommer senare eller byggs inte")).toBeNull();
+  });
+
+  it("en funktion som kräver inställning men bara finns som fil säger det i sin egen grupp", () => {
+    const fileOnly: SketchBuildReceiptV1 = { ...BUILT,
+      functions: BUILT.functions.map((fn) => (fn.id === "calcom-booking" ? { ...fn, use: "file_only" as const } : fn)) };
+    render(<SketchReceiptCard receipt={fileOnly} rendered={RENDERED} defaultOpen />);
+    const group = screen.getByText("Kräver inställning av dig").parentElement!;
+    const booking = within(group).getByText("Bokning").closest("li")!;
+    expect(within(booking).getByText("Finns i koden men används inte på någon sida").className).toContain("amber");
+    expect(within(booking).queryByText("Kopplas in senare med ert eget konto")).toBeNull();
+  });
+
+  it("säger «inte kontrollerad på sidan» när kontrollen inte kunde köras, utan grönt och utan att något räknas mot kunden", () => {
+    const failed: SketchRenderReceiptV1 = { ...RENDERED, checked: false, reason: "playwright_unavailable",
+      parts: RENDERED.parts.map((part) => ({ ...part, render: "unverified", desktop: "unverified", mobile: "unverified" })) };
+    const { container } = render(<SketchReceiptCard receipt={BUILT} rendered={failed} defaultOpen />);
+    expect(screen.getByText("5 av 5 delar i koden").className).not.toContain("emerald");
+    expect(screen.getByText(/Sidan kunde inte kontrolleras den här gången\. Bygget påverkas inte och ingenting räknas mot er\./)).toBeTruthy();
+    expect(screen.getAllByText("Finns i sidans kod, inte kontrollerad på sidan")).toHaveLength(5);
+    expect(screen.queryByText("Finns på sidan")).toBeNull();
+    expect(container.querySelector(".text-emerald-300")).toBeNull();
+    expect(container.textContent).not.toContain("playwright");
+  });
+
+  it("säger att delarna inte är kontrollerade på sidan ännu innan kontrollen har kommit", () => {
+    const { container } = render(<SketchReceiptCard receipt={BUILT} defaultOpen />);
+    expect(screen.getByText("Delarna är inte kontrollerade på sidan ännu.")).toBeTruthy();
+    expect(container.querySelector(".text-emerald-300")).toBeNull();
+  });
+
+  it("MessageList ger kortet den renderade kontrollen från samma meddelande", () => {
+    const built = '```tsx file="app/page.tsx"\nexport default function Page() { return null; }\n```\n\nKlart.';
+    render(<MessageList chatId="chat_1" versionId="v1" messages={[
+      { id: "u1", role: "user", content: "Bygg från skissen" },
+      { id: "a1", role: "assistant", content: built,
+        uiParts: [sketchReceiptPart(BUILT), sketchRenderReceiptPart(RENDERED)] as never },
+    ]} />);
+    fireEvent.click(screen.getByRole("button", { name: /Skisskvitto/ }));
+    expect(screen.getByText("Finns på sidan")).toBeTruthy();
+    expect(screen.getByText("Kräver inställning av dig")).toBeTruthy();
   });
 });
 

@@ -43,6 +43,7 @@ import { STREAMDOWN_PLAIN_COMPONENTS } from "./message-markdown";
 import { GenerationSurface } from "./GenerationSurface";
 import { SketchReceiptCard } from "./SketchReceiptCard";
 import { readSketchBuildReceipt } from "@/lib/gen/verify/sketch-receipt";
+import { readSketchRenderReceipt } from "@/lib/gen/verify/sketch-render-receipt";
 import { useFullBuildLog, useFullBuildLogGesture } from "@/lib/builder/full-build-log";
 import { isGenerationReviewPart, reconcileCanonicalPreviewParts, type CanonicalGenerationStatus, type GenerationTurnKind } from "./generation-surface-state";
 import { code as streamdownCode } from "@streamdown/code";
@@ -858,7 +859,10 @@ const MessageListComponent = ({
                   <UserMessage content={textContent} showInternalDetails={showInternalDetails} />
                 )}
 
-                {sketchReceipt ? <SketchReceiptCard receipt={sketchReceipt} superseded={sketchReceiptSuperseded} /> : null}
+                {sketchReceipt ? (
+                  <SketchReceiptCard receipt={sketchReceipt} superseded={sketchReceiptSuperseded}
+                    rendered={readSketchRenderReceipt(rawMessage?.uiParts)} />
+                ) : null}
 
                 {showStructuredParts && message.role === "assistant" && sources.length > 0 && (
                   <Sources>

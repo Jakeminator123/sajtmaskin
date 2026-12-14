@@ -6,6 +6,7 @@ import { explicitBuilderUi } from "@/lib/builder/studio-ui";
 import { useChat } from "@/lib/hooks/useChat";
 import { useCssValidation } from "@/lib/hooks/useCssValidation";
 import { usePersistedChatMessages } from "@/lib/hooks/usePersistedChatMessages";
+import { useSketchRenderRefresh } from "@/lib/hooks/useSketchRenderRefresh";
 import { useInitBrief } from "@/lib/hooks/useInitBrief";
 import { useChatMessaging } from "@/lib/hooks/chat/useChatMessaging";
 import { useVersions } from "@/lib/hooks/useVersions";
@@ -723,6 +724,13 @@ export function useBuilderPageController(workspaceRouter?: ReturnType<typeof use
     setMessages: state.setMessages,
     serverMessages: restoreMessages,
     serverMessagesChatId: restoreMessagesChatId,
+  });
+  // Leverans 4 §5 B: the rendered sketch check lands on the server's message after the turn.
+  useSketchRenderRefresh({
+    messages: state.messages,
+    versions,
+    isStreaming: derived.isAnyStreaming,
+    refresh: mutateChat,
   });
 
   // ── Template init effects ────────────────────────────────────────────
