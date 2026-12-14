@@ -664,13 +664,20 @@ const MessageListComponent = ({
           // An automatic repair checks the same build again on its own message, before the customer's
           // next turn (its own prompt row is an auto-repair row): this one is then the older files'.
           // A new build after the customer's next turn is not a repair.
-          const laterInTurn = externalMessages.slice(messageIndex + 1);
-          const nextUserIndex = laterInTurn.findIndex((later) => later.role === "user" && !isAutoRepairPromptMessage(later));
-          const sketchReceiptSuperseded = Boolean(sketchReceipt && (nextUserIndex < 0 ? laterInTurn : laterInTurn.slice(0, nextUserIndex)).some((later) => {
-            if (later.role !== "assistant") return false;
-            const next = readSketchBuildReceipt(later.uiParts);
-            return next?.preparation.id === sketchReceipt.preparation.id && next.preparation.revision === sketchReceipt.preparation.revision;
-          }));
+          // Searched only for a message with a receipt (N8 on #2263).
+          let sketchReceiptSuperseded = false;
+          if (sketchReceipt) {
+            for (let laterIndex = messageIndex + 1; laterIndex < externalMessages.length; laterIndex++) {
+              const later = externalMessages[laterIndex];
+              if (later.role === "user" && !isAutoRepairPromptMessage(later)) break;
+              if (later.role !== "assistant") continue;
+              const next = readSketchBuildReceipt(later.uiParts);
+              if (next?.preparation.id === sketchReceipt.preparation.id && next.preparation.revision === sketchReceipt.preparation.revision) {
+                sketchReceiptSuperseded = true;
+                break;
+              }
+            }
+          }
 
           return (
             <ConversationItem

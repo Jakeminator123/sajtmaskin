@@ -61,14 +61,17 @@ const PAGE_FILE = /^(?:src\/)?app\/(?:(.*)\/)?page\.(?:tsx|ts|jsx|js|mdx)$/;
 const LAYOUT_FILE = /^(?:src\/)?app\/(?:(.*)\/)?(?:layout|template)\.(?:tsx|ts|jsx|js)$/;
 /**
  * A static `import … from "x"` / `export … from "x"` statement at the start of
- * a line (so never inside a trailing `//` comment); the clause is bounded, so
- * a run of unterminated `import` words stays linear.
+ * a line or after a `;` (`"use client"; import …`), so never inside a trailing
+ * `//` comment; the clause is bounded, so a run of unterminated `import` words
+ * stays linear.
  */
-const STATIC_IMPORT = /^[ \t]*(import|export)\b([^"'`;]{0,1500}?)\bfrom[ \t]*["']([^"'\n]{1,300})["']/gm;
-/** A side-effect import (`import "./x"`) at the start of a line: the module runs, nothing is named. */
-const SIDE_EFFECT_IMPORT = /^[ \t]*import[ \t]*["']([^"'\n]{1,300})["']/gm;
-/** `import("x")` or `require("x")`: used, whatever it names. Skipped when the line has a `//` before it. */
+const STATIC_IMPORT = /(?:^|;)[ \t]*(import|export)\b([^"'`;]{0,1500}?)\bfrom[ \t]*["']([^"'\n]{1,300})["']/gm;
+/** A side-effect import (`import "./x"`) at the start of a line or after a `;`: the module runs, nothing is named. */
+const SIDE_EFFECT_IMPORT = /(?:^|;)[ \t]*import[ \t]*["']([^"'\n]{1,300})["']/gm;
+/** `import("x")` or `require("x")`: used, whatever it names. Skipped when a `//` comment starts before it on its line. */
 const DYNAMIC_IMPORT = /\b(?:import|require)[ \t]*\([ \t]*["']([^"'\n]{1,300})["'][ \t]*\)/g;
+/** A local export list, `export { A, B as C }` with no `from` (N2 on #2263). */
+const LOCAL_EXPORT_LIST = /(?:^|;)[ \t]*export[ \t]*\{([^}]{0,2000})\}(?![ \t]*from\b)/gm;
 const REDUCED_MOTION = /\buseReducedMotion\b|prefers-reduced-motion|\bmatchMedia\s*\(/;
 /** `effectEnabled(` whose first or second argument is not a string literal. */
 const DYNAMIC_GATE = /\beffectEnabled\s*\(\s*(?:[^"'`\s)]|["'`][^"'`\n]{0,200}["'`]\s*,\s*[^"'`\s)])/;
@@ -165,7 +168,60 @@ function importEdge(clause: string): Names | null {
   return names.size ? names : null;
 }
 
-function reexportEdge(clause: string): { names: Names; exported: ReadonlyMap<string, string> | "*" } | null {
+/** An import clause's local bindings → the names they take (`"*"` for a namespace). Empty for types only. */
+function importBindings(clause: string): Map<string, string> {
+  const body = clause.trim();
+  const bindings = new Map<string, string>();
+  if (/^type\b/.test(body)) return bindings;
+  const namespace = /\*\s+as\s+([\w$]+)/.exec(body);
+  if (namespace) bindings.set(namespace[1], "*");
+  const match = /\{([^}]*)\}/.exec(body);
+  if (match) {
+    for (const raw of match[1].split(",")) {
+      const entry = raw.trim();
+      if (!entry || /^type\s/.test(entry)) continue;
+      const [source, local] = entry.split(/\s+as\s+/);
+      bindings.set((local ?? source).trim(), source.trim());
+    }
+  }
+  const head = /^([\w$]+)/.exec(body.replace(/\*\s+as\s+[\w$]+/, "").replace(/\{[^}]*\}/, "").replace(/,/g, " ").trim());
+  if (head) bindings.set(head[1], "default");
+  return bindings;
+}
+
+/**
+ * Where a `//` comment starts on each line, outside string literals (N5 on
+ * #2263: a URL in a string is no comment). One pass over the file.
+ */
+function commentStarts(code: string): Map<number, number> {
+  const starts = new Map<number, number>();
+  let lineStart = 0;
+  let quote: string | null = null;
+  let inComment = false;
+  for (let at = 0; at < code.length; at++) {
+    const char = code[at];
+    if (char === "\n") {
+      lineStart = at + 1;
+      if (quote !== "`") quote = null;
+      inComment = false;
+      continue;
+    }
+    if (inComment) continue;
+    if (quote) {
+      if (char === "\\") at++;
+      else if (char === quote) quote = null;
+      continue;
+    }
+    if (char === '"' || char === "'" || char === "`") quote = char;
+    else if (char === "/" && code[at + 1] === "/") {
+      starts.set(lineStart, at);
+      inComment = true;
+    }
+  }
+  return starts;
+}
+
+function reexportEdge(clause: string):{ names: Names; exported: ReadonlyMap<string, string> | "*" } | null {
   const body = clause.trim();
   if (/^type\b/.test(body)) return null; // `export type { … } from`
   if (/^\*/.test(body)) {
@@ -248,19 +304,57 @@ class ProjectGraph {
       const target = this.resolve(path, spec);
       if (target && target !== path) list.push({ target, ...edge });
     };
-    for (const match of content.matchAll(STATIC_IMPORT)) {
+    const statics = [...content.matchAll(STATIC_IMPORT)];
+    // N2 on #2263: `import { A } from "./a"; export { A };` re-exports A. A binding the
+    // file only re-exports is followed like `export { A } from "./a"`, so a page taking
+    // another name from this file does not use it.
+    const localExports = new Map<string, string[]>();
+    for (const match of content.matchAll(LOCAL_EXPORT_LIST)) {
+      for (const raw of match[1].split(",")) {
+        const entry = raw.trim();
+        if (!entry || /^type\s/.test(entry)) continue;
+        const [local, exported] = entry.split(/\s+as\s+/);
+        const name = local.trim();
+        localExports.set(name, [...(localExports.get(name) ?? []), (exported ?? local).trim()]);
+      }
+    }
+    let rest: string | null = null;
+    const onlyReexported = (local: string) => {
+      if (!localExports.has(local)) return false;
+      rest ??= content.replace(STATIC_IMPORT, ";").replace(LOCAL_EXPORT_LIST, ";");
+      return !new RegExp(`(?<![\\w$])${escapeRegExp(local)}(?![\\w$])`).test(rest);
+    };
+    for (const match of statics) {
       if (match[1] === "import") {
         const names = importEdge(match[2]);
-        if (names) add(match[3], { kind: "import", names });
+        if (!names) continue;
+        const bindings = localExports.size ? importBindings(match[2]) : new Map<string, string>();
+        if (bindings.size && [...bindings.keys()].every(onlyReexported)) {
+          const exported = new Map<string, string>();
+          for (const [local, source] of bindings) for (const name of localExports.get(local) ?? []) exported.set(name, source);
+          add(match[3], { kind: "reexport", names, exported });
+        } else {
+          add(match[3], { kind: "import", names });
+        }
       } else {
         const reexport = reexportEdge(match[2]);
         if (reexport) add(match[3], { kind: "reexport", ...reexport });
       }
     }
     for (const match of content.matchAll(SIDE_EFFECT_IMPORT)) add(match[1], { kind: "import", names: new Set() });
+    let comments: Map<number, number> | null = null;
+    // Matches come in order: the line start moves forward only, so finding it stays linear.
+    let lineStart = 0;
+    let nextNewline = content.indexOf("\n");
     for (const match of content.matchAll(DYNAMIC_IMPORT)) {
-      const lineStart = content.lastIndexOf("\n", match.index ?? 0) + 1;
-      if (content.slice(lineStart, match.index).includes("//")) continue;
+      const at = match.index ?? 0;
+      while (nextNewline !== -1 && nextNewline < at) {
+        lineStart = nextNewline + 1;
+        nextNewline = content.indexOf("\n", lineStart);
+      }
+      comments ??= commentStarts(content);
+      const comment = comments.get(lineStart);
+      if (comment !== undefined && comment < at) continue;
       add(match[1], { kind: "import", names: "*" });
     }
     this.edges.set(path, list);
@@ -357,19 +451,43 @@ function markerFiles(graph: ProjectGraph, partId: string): string[] {
   return graph.filesMatching(exact, (content) => DYNAMIC_PART_MARKER.test(content) && idLiteral.test(content));
 }
 
+/** How far around an item marker its tag is looked for: bounded, so many markers stay linear. */
+const TAG_WINDOW = 2_000;
+
+/** The opening tag around `at`: from the `<` before it to the first `>` after it that ends no `=>`. */
+function tagAround(content: string, at: number): string {
+  const from = Math.max(0, at - TAG_WINDOW);
+  const lt = content.slice(from, at).lastIndexOf("<");
+  const start = lt < 0 ? from : from + lt;
+  const limit = Math.min(content.length, at + TAG_WINDOW);
+  let end = at;
+  for (;;) {
+    end = content.indexOf(">", end);
+    if (end < 0 || end >= limit) return content.slice(start, limit);
+    if (content[end - 1] !== "=") return content.slice(start, end + 1);
+    end += 1;
+  }
+}
+
 /**
- * Files with the library item's marker that belong to no other part: a file
- * carrying another part's marker (or a dynamic one) is that part's, so two
- * parts built from the same item never answer for each other (F3 on #2263).
+ * Files where the library item's marker sits on a tag that belongs to no other
+ * part: a tag carrying another part's marker (or a dynamic one) is that part's,
+ * so two parts built from the same item never answer for each other (F3 on
+ * #2263). Checked per tag, not per file, so the item beside another part's
+ * section in the same page file still counts (N3 on #2263).
  */
 function itemFiles(graph: ProjectGraph, partId: string, item: string | null): string[] {
   if (!item) return [];
-  const own = new RegExp(`${ITEM_ATTRIBUTE}\\s*=\\s*(?:\\{\\s*)?${literal(item)}`);
-  return graph.filesMatching(own).filter((path) => {
+  const own = new RegExp(`${ITEM_ATTRIBUTE}\\s*=\\s*(?:\\{\\s*)?${literal(item)}`, "g");
+  return graph.filesMatching(new RegExp(own.source)).filter((path) => {
     const content = graph.files.get(path) ?? "";
-    if (DYNAMIC_PART_MARKER.test(content)) return false;
-    for (const match of content.matchAll(ANY_PART_MARKER)) if (match[2] !== partId) return false;
-    return true;
+    for (const match of content.matchAll(own)) {
+      const tag = tagAround(content, match.index ?? 0);
+      if (DYNAMIC_PART_MARKER.test(tag)) continue;
+      if ([...tag.matchAll(ANY_PART_MARKER)].some((marker) => marker[2] !== partId)) continue;
+      return true;
+    }
+    return false;
   });
 }
 

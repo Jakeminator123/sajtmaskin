@@ -231,6 +231,46 @@ describe("no false «used» (F2, F3 on #2263)", () => {
     expect(p14UseIn([page, star, hero, lightboxFile])).toBe("unverified");
   });
 
+  it("a collecting file that imports and then exports: only the names the page takes are used (N2)", () => {
+    const hero = file("components/hero.tsx", "export function Hero() { return <section />; }");
+    const page = file("app/page.tsx", 'import { Hero } from "@/components";\nexport default function P() { return <Hero />; }');
+    const collect = file("components/index.ts", [
+      'import { Hero } from "./hero";',
+      'import { GalleryLightbox } from "./gallery-lightbox";',
+      "export { Hero, GalleryLightbox };",
+    ].join("\n"));
+    expect(p14UseIn([page, collect, hero, lightboxFile])).toBe("file_only");
+    const renamed = file("components/index.ts", collect.content.replace("export { Hero, GalleryLightbox };", "export { Hero, GalleryLightbox as Box };"));
+    const takesBox = file("app/page.tsx", 'import { Hero, Box } from "@/components";\nexport default function P() { return <><Hero /><Box /></>; }');
+    expect(p14UseIn([takesBox, renamed, hero, lightboxFile])).toBe("on_page");
+    // The collecting file uses the lightbox itself: used whatever the page takes.
+    const usesIt = file("components/index.ts", `${collect.content}\nexport function Both() { return <GalleryLightbox />; }`);
+    expect(p14UseIn([page, usesIt, hero, lightboxFile])).toBe("on_page");
+  });
+
+  it("a URL string before a dynamic import, and `\"use client\"; import` on one line, are imports (N5)", () => {
+    const url = file("app/page.tsx", 'const site = "https://example.se"; const Box = lazy(() => import("@/components/gallery-lightbox"));\nexport default function P() { return <Box />; }');
+    expect(p14UseIn([url, lightboxFile])).toBe("on_page");
+    const oneLine = file("app/page.tsx", '"use client"; import { GalleryLightbox } from "@/components/gallery-lightbox";\nexport default function P() { return <GalleryLightbox />; }');
+    expect(p14UseIn([oneLine, lightboxFile])).toBe("on_page");
+    // A real comment before it still hides it.
+    const commented = file("app/page.tsx", 'const site = "https://example.se"; // import("@/components/gallery-lightbox")\nexport default function P() { return <main />; }');
+    expect(p14UseIn([commented, lightboxFile])).toBe("file_only");
+  });
+
+  it("the item's marker inline in a page beside another part's section counts for its own part (N3)", () => {
+    const p10Only: SketchBuildInput["expect"] = { parts: [build.expect.parts.find((part) => part.id === "p10")!], effects: [] };
+    const page = file("app/page.tsx", [
+      "export default function P() {",
+      '  return <main><section data-sajtmaskin-part="p1">Hero</section><div className="flex" data-sajtmaskin-item="@magicui/marquee" onClick={() => go()} /></main>;',
+      "}",
+    ].join("\n"));
+    expect(checkSketchParts([page], p10Only).parts[0]).toMatchObject({ static: "item_only", use: "on_page" });
+    // On another part's own tag it is that part's.
+    const onOther = file("app/page.tsx", 'export default function P() { return <div data-sajtmaskin-part="p1" onClick={() => go()} data-sajtmaskin-item="@magicui/marquee" />; }');
+    expect(checkSketchParts([onOther], p10Only).parts[0]).toMatchObject({ static: "unmarked", use: "missing" });
+  });
+
   it("two parts from the same library item: the built one's file never answers for the other", () => {
     const twoMarquees: SketchBuildInput["expect"] = {
       parts: [
@@ -258,6 +298,10 @@ describe("bounded time on a pathological file (F1 on #2263)", () => {
       file("components/b.tsx", `${"import import import\n".repeat(20_000)}`),
       file("components/c.tsx", `${"export ".repeat(60_000)}`),
       file("components/d.tsx", `${" \n".repeat(80_000)}// x`),
+      // N2, N3, N5: one long line of dynamic imports after a URL, many item markers, a long export list.
+      file("components/e.tsx", `const u = "https://x";${' import("./a");'.repeat(25_000)}`),
+      file("components/f.tsx", `${'<i data-sajtmaskin-item="@magicui/marquee" '.repeat(9_000)}`),
+      file("components/g.tsx", `${'import { A } from "./a";\n'.repeat(2_000)}export { ${"A, ".repeat(2_000)} };`),
     ];
     const started = performance.now();
     const receipt = buildSketchBuildReceipt({ files, build });
