@@ -545,6 +545,10 @@ export async function finalizeAndSaveVersion(
   // in-place repair: the draft's opening leads and its photo files go along.
   const campaignFirstBuild = generationInput?.campaignFirstBuild === true && !previousFiles?.length && !targetVersionId;
   const campaignDraftPhotos = campaignFirstBuild ? generationInput?.campaignDraftPhotos ?? [] : [];
+  // L4 PR F: the sketch build's first version carries `lib/site-effects.ts` as frozen; a follow-up keeps its base's.
+  const sketchPinnedFiles = !previousFiles?.length && !targetVersionId
+    ? (generationInput?.sketchBuild?.pinnedFiles ?? []).map(({ path, content }) => ({ path, content }))
+    : [];
 
   // 3–4. Fast path: validate syntax → materialize images → verifier →
   // parse/merge/preflight (with scaffold-retry + partial-file repair).
@@ -565,6 +569,7 @@ export async function finalizeAndSaveVersion(
     crossFileStubs,
     repairLedger,
     stepTelemetry: fastPathStepTelemetry,
+    pinnedFiles: pinnedFileOutcomes,
   } = await runFinalizeFastPath({
     chatId,
     imageGenerations: generationInput?.imageGenerations === true,
@@ -607,8 +612,14 @@ export async function finalizeAndSaveVersion(
     ...(generationInput?.businessFacts && { businessFacts: generationInput.businessFacts }),
     ...(campaignFirstBuild && { campaignFirstBuild }),
     ...(campaignDraftPhotos.length > 0 && { campaignDraftPhotos }),
+    ...(sketchPinnedFiles.length > 0 && { pinnedFiles: sketchPinnedFiles }),
   });
   contentForVersion = fastPathContent;
+  // L4 PR F: what the version carries of the pinned files; the receipt (PR G) reads `pinnedFileOutcomes`.
+  if (pinnedFileOutcomes?.length) {
+    devLogAppend("in-progress", { type: "sketch.pinned", chatId, pinned: pinnedFileOutcomes,
+      ...(generationInput?.sketchBuild && { preparation: generationInput.sketchBuild.preparation }) });
+  }
   // Post-merge lane (`repairGeneratedFiles` in finalize-preflight) previously
   // only reached the ephemeral devLog — invisible in prod telemetry, so a
   // post-merge fixer that mutated persisted files could not be traced

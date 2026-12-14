@@ -1,3 +1,5 @@
+import { createHash } from "node:crypto";
+import { parseSiteEffectsModule, SITE_EFFECTS_PATH } from "@/lib/alina-library/sketch/markers";
 import { extractHrefsFromFiles } from "@/lib/gen/verify/href-route-cross-check";
 import { scopeOnePageDelivery } from "@/lib/gen/route-plan/one-page-delivery";
 import { isExplicitOnePagePlan } from "@/lib/gen/route-plan/route-plan-types";
@@ -130,10 +132,94 @@ export interface MergeGeneratedProjectFilesParams {
    * files and win over a file the model wrote at the same path.
    */
   campaignDraftPhotos?: readonly CodeFile[];
+  /**
+   * L4 PR F: files the version must carry exactly as given (the sketch's
+   * `lib/site-effects.ts`). Init only; with `previousFiles` the pins are the
+   * base's own (`resolvePinnedFiles`). See `enforcePinnedFiles`.
+   */
+  pinnedFiles?: readonly PinnedFile[];
 }
+
+/** A file the version carries as given, whatever a model or a later writer did to it. */
+export type PinnedFile = { path: string; content: string };
+
+/** What happened to a pinned file: its sha256, and whether a model or a writer changed it and it was put back. */
+export type PinnedFileOutcome = { path: string; digest: string; restored: boolean };
+
+const pinPath = (path: string) => path.replace(/\\/g, "/").replace(/^\.\//, "");
+
+/**
+ * The files this finalize pins. A first build pins what it was given (the
+ * sketch build's `pinnedFiles`). A follow-up pins the base's own
+ * `lib/site-effects.ts` when it is in the shape Sajtmaskin writes
+ * (`parseSiteEffectsModule`), like the base's binary files: a model that
+ * rewrites it gives way to the base's bytes. Only the effects switch (PR H)
+ * changes it, through its own version.
+ */
+export function resolvePinnedFiles(params: { previousFiles?: readonly CodeFile[]; pinnedFiles?: readonly PinnedFile[] }): PinnedFile[] {
+  if (params.previousFiles?.length) {
+    const base = params.previousFiles.find((file) => pinPath(file.path) === SITE_EFFECTS_PATH);
+    return base && parseSiteEffectsModule(base.content) ? [{ path: SITE_EFFECTS_PATH, content: base.content }] : [];
+  }
+  return (params.pinnedFiles ?? []).map((file) => ({ path: pinPath(file.path), content: file.content }));
+}
+
+/**
+ * Puts every pinned file back as given: in place where the files have it,
+ * appended where they do not. `restored` is true for a pin whose bytes were
+ * missing or different. Pure.
+ */
+export function enforcePinnedFiles(files: readonly CodeFile[], pins: readonly PinnedFile[]): {
+  files: CodeFile[];
+  outcomes: PinnedFileOutcome[];
+} {
+  if (!pins.length) return { files: [...files], outcomes: [] };
+  const byPath = new Map(pins.map((pin) => [pin.path, pin]));
+  const seen = new Set<string>();
+  const restored = new Set<string>();
+  const kept: CodeFile[] = [];
+  for (const file of files) {
+    const pin = byPath.get(pinPath(file.path));
+    if (!pin) {
+      kept.push(file);
+      continue;
+    }
+    // One file per pinned path: a second copy (another spelling of the path) is dropped.
+    if (seen.has(pin.path)) {
+      restored.add(pin.path);
+      continue;
+    }
+    seen.add(pin.path);
+    if (file.content !== pin.content || file.path !== pin.path) restored.add(pin.path);
+    kept.push({ path: pin.path, content: pin.content, language: file.language || "ts" });
+  }
+  for (const pin of pins) {
+    if (seen.has(pin.path)) continue;
+    restored.add(pin.path);
+    kept.push({ path: pin.path, content: pin.content, language: "ts" });
+  }
+  return {
+    files: kept,
+    outcomes: pins.map((pin) => ({ path: pin.path, digest: sha256Hex(pin.content), restored: restored.has(pin.path) })),
+  };
+}
+
+/** One outcome per path; `restored` once any pass restored it. */
+export function mergePinnedOutcomes(...lists: readonly (readonly PinnedFileOutcome[] | undefined)[]): PinnedFileOutcome[] {
+  const merged = new Map<string, PinnedFileOutcome>();
+  for (const outcome of lists.flatMap((list) => list ?? [])) {
+    const earlier = merged.get(outcome.path);
+    merged.set(outcome.path, earlier ? { ...outcome, restored: earlier.restored || outcome.restored } : outcome);
+  }
+  return [...merged.values()];
+}
+
+const sha256Hex = (content: string) => createHash("sha256").update(content).digest("hex");
 
 export interface MergeGeneratedProjectFilesResult {
   filesJson: string;
+  /** L4 PR F: the pinned files (`resolvePinnedFiles`), absent when there are none. */
+  pinnedFiles?: PinnedFileOutcome[];
   /** A tentative candidate with these findings must be repaired before it can be saved. */
   incompleteFiles?: MergeResult["incompleteFiles"];
   /** Retained for the finalized generation output contract. */
@@ -374,8 +460,31 @@ function applyNavPlanSync(
  * follow-up merges on its base, which keeps its binary files (the draft's
  * photos, an imported repo's images and fonts); a file a model wrote on one of
  * their paths gives way to the base's own bytes.
+ *
+ * L4 PR F: pinned files (`resolvePinnedFiles`) join a first build's generated
+ * files before the merge, in place of the model's own version, so the import
+ * checks see them and stub nothing; after every merge branch they are put back
+ * as given (`enforcePinnedFiles`). Nothing throws on a pinned file.
  */
 export function mergeGeneratedProjectFiles(params: MergeGeneratedProjectFilesParams): MergeGeneratedProjectFilesResult {
+  const pins = resolvePinnedFiles(params);
+  if (!pins.length) return mergeWithFixedFiles(params);
+  const firstBuild = !params.previousFiles?.length;
+  // The model's own version, or its absence, before the pin takes its place.
+  const emitted = enforcePinnedFiles(params.generatedFiles, pins);
+  const result = mergeWithFixedFiles(firstBuild ? { ...params, generatedFiles: emitted.files } : params);
+  const enforced = enforcePinnedFiles(JSON.parse(result.filesJson) as CodeFile[], pins);
+  const outcomes = firstBuild ? mergePinnedOutcomes(emitted.outcomes, enforced.outcomes) : enforced.outcomes;
+  const restored = outcomes.filter((outcome) => outcome.restored).map(({ path }) => path);
+  if (restored.length) devLogAppend("in-progress", { type: "pinned-file-restored", chatId: params.chatId, paths: restored });
+  return {
+    ...result,
+    filesJson: enforced.outcomes.some((outcome) => outcome.restored) ? JSON.stringify(enforced.files) : result.filesJson,
+    pinnedFiles: outcomes,
+  };
+}
+
+function mergeWithFixedFiles(params: MergeGeneratedProjectFilesParams): MergeGeneratedProjectFilesResult {
   const result = mergeProjectFiles(params);
   if (params.previousFiles?.length) {
     const originals = new Map(params.previousFiles.filter(isNonTextContentFile).map((file) => [file.path, file]));

@@ -1,5 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import ts from "typescript";
+import { renderSiteEffectsModule, SITE_EFFECTS_PATH } from "@/lib/alina-library/sketch/markers";
+import { COMPILE_SKETCH } from "@/lib/alina-library/sketch/test-helpers";
 import { parseCodeProject, serializeCodeProject, type CodeFile } from "@/lib/gen/parser";
 import type { ScaffoldManifest } from "@/lib/gen/scaffolds";
 import { getDossierById, getDossierFileContent } from "@/lib/gen/dossiers/registry";
@@ -1714,5 +1716,43 @@ describe("complete candidate before semantic verification", () => {
     expect((JSON.parse(outcome.filesJson) as CodeFile[]).some((item) => item.path === retired.path)).toBe(false);
     expect(String(runVerifierPass.mock.calls[1]?.[0])).not.toContain(retired.path);
     expect(outcome.verifierBlockingFindings).toEqual([]);
+  });
+});
+
+// L4 PR F: the sketch build's `lib/site-effects.ts` through the whole finalize, its repairs included.
+describe("the sketch build's pinned effect manifest", () => {
+  const frozen = renderSiteEffectsModule(COMPILE_SKETCH);
+  const pinnedFiles = [{ path: SITE_EFFECTS_PATH, content: frozen }];
+  const effectsIn = (outcome: Awaited<ReturnType<typeof runFinalizeFastPath>>) =>
+    (JSON.parse(outcome.filesJson) as CodeFile[]).filter((item) => item.path === SITE_EFFECTS_PATH).map((item) => item.content);
+
+  it("persists the frozen bytes when the model omitted the file, and reports it restored", async () => {
+    const outcome = await runFinalizeFastPath({ ...params("init"), pinnedFiles });
+    expect(effectsIn(outcome)).toEqual([frozen]);
+    expect(outcome.pinnedFiles).toEqual([expect.objectContaining({ path: SITE_EFFECTS_PATH, restored: true })]);
+  });
+
+  it("puts the frozen bytes back after a verifier repair rewrote them", async () => {
+    runVerifierPass.mockResolvedValueOnce({
+      blocking: [{ id: "semantic-fixture", detail: "lib/base.ts should say Repaired candidate." }], quality: [], llmAvailability: "completed",
+    });
+    runLlmRepairGate.mockImplementationOnce(async ({ content }) => ({
+      result: { success: true, partial: false, fixedContent: content.replace("A complete candidate", "Repaired candidate")
+        .replace('motion: "moderate"', 'motion: "off"') }, fixerModel: "offline",
+    }));
+    const outcome = await runFinalizeFastPath({ ...params("init"),
+      contentForVersion: serializeCodeProject([page, file(SITE_EFFECTS_PATH, frozen, "ts")]), pinnedFiles });
+    expect(runLlmRepairGate).toHaveBeenCalledTimes(1);
+    // The repair saw the pinned file and rewrote it; the version still carries the frozen bytes.
+    expect(String(runLlmRepairGate.mock.calls[0]![0].content)).toContain('motion: "moderate"');
+    expect((JSON.parse(outcome.filesJson) as CodeFile[]).find((item) => item.path === "lib/base.ts")?.content).toContain("Repaired candidate");
+    expect(effectsIn(outcome)).toEqual([frozen]);
+    expect(outcome.pinnedFiles).toEqual([expect.objectContaining({ path: SITE_EFFECTS_PATH, restored: true })]);
+  });
+
+  it("pins nothing outside a sketch build", async () => {
+    const outcome = await runFinalizeFastPath(params("init"));
+    expect(effectsIn(outcome)).toEqual([]);
+    expect(outcome.pinnedFiles).toBeUndefined();
   });
 });

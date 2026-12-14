@@ -17,10 +17,12 @@
  * functions; an effect tied to a capability counts once among the functions.
  * A hard connection is always deferred and never counted or built (F2 mute).
  *
- * The sketch (PR B) is counted only for `"agent-order"`, the transport that
- * carries it. The `"init-choices"` start does not read `basis.sketch` (L4 does),
- * so there the sketch adds one deferred item that says so, and nothing else:
- * a basis without a sketch gets the same report as before.
+ * The sketch (PR B) is counted for `"agent-order"` from the sketch itself, and
+ * for `"init-choices"` (L4 PR F) from the sketch build's plan
+ * (`sketchPlanCapacity`), which the confirmation computes with the same
+ * revision and dossier catalogue as the start: pages, functions, connections
+ * and the order text as the start sends them, and one `sketch` item with what
+ * the plan reports. A basis without a sketch gets the same report as before.
  *
  * The sketch's sources (L4 PR E) are read at confirmation, not here: the
  * confirmation passes them in, and they add one `sources` item only when the
@@ -33,7 +35,42 @@ import { START_BUILD_PROMPT_MAX_CHARS } from "@/lib/openclaw/text-field-actions"
 import { preparationDigest } from "./digest";
 import { preparedOrderText } from "./order-text";
 import { sketchCapacityInput, type SketchCapacityInput } from "./sketch-basis";
+import type { SketchPlanCapacity, SketchPlanReportItem } from "./sketch-build-plan";
 import type { CapacityItem, CapacityReport, CapacityTransport, FrozenSourcesV1, PreparationBasisV1 } from "./types";
+
+/**
+ * What a start with a sketch sends the model, in characters (L4 PR F): the
+ * customer's text with the requirements and the route line (the chat message),
+ * then the sketch's order text and the sources' seeds (after the
+ * orchestration). Counted the same way at confirmation and at the start, and
+ * held to `MAX_CHAT_MESSAGE_CHARS`, the init start's ceiling for its order.
+ * The two-character joins are counted too.
+ */
+export function sketchStartChars(parts: { customer: number; routeLine: number; order: number; seeds: number }): number {
+  const pieces = [parts.customer, parts.routeLine, parts.order, parts.seeds].filter((chars) => chars > 0);
+  return pieces.reduce((sum, chars) => sum + chars, 0) + 2 * Math.max(0, pieces.length - 1);
+}
+
+/** Per used source item: its heading, packages and notes [antag: rymmer rubrik, paket och noter]. */
+const SOURCE_SEED_ITEM_RESERVE_CHARS = 1_000;
+/** Per frozen file: its fence and path. */
+const SOURCE_SEED_FILE_RESERVE_CHARS = 200;
+/** The seeds' two introductions. */
+const SOURCE_SEED_INTRO_RESERVE_CHARS = 1_000;
+
+/**
+ * What the seeds may take at the start, reserved at confirmation, where only
+ * the frozen facts are known: each used item's code and a reserve for its
+ * heading and files. A `structure` item sends names only, so its code is an
+ * overcount. The start counts the seeds it read (`sketchStartChars`) and
+ * refuses before admission if they still do not fit.
+ */
+export function sourceSeedReserveChars(sources: FrozenSourcesV1 | null): number {
+  const used = sources?.items.filter((source) => source.use !== "none") ?? [];
+  if (!used.length) return 0;
+  return used.reduce((sum, source) => sum + source.chars + SOURCE_SEED_ITEM_RESERVE_CHARS
+    + SOURCE_SEED_FILE_RESERVE_CHARS * Object.keys(source.fileDigests).length, SOURCE_SEED_INTRO_RESERVE_CHARS);
+}
 
 type TransportLimits = { pages: number; softFunctions: number; components: number; orderText: number };
 
@@ -140,11 +177,36 @@ function orderTextOf(basis: PreparationBasisV1, transport: CapacityTransport, li
   return orderTextItem(sketchLonger ? sketchOrderChars : basis.prompt.length, limit, sketchLonger ? "sketch" : "prompt");
 }
 
-/** `init-choices` with a sketch: the start does not carry it, and the customer is told so before confirming. */
-function sketchNotCarriedItem(parts: number): CapacityItem {
+/** The plan's report items that have their own capacity item (`pages`, `softFunctions`, `hardConnections`). */
+const PLAN_KEYS_WITH_OWN_ITEM: ReadonlySet<SketchPlanReportItem["key"]> = new Set(["pages", "functions", "connections"]);
+
+/**
+ * `init-choices` with a sketch (L4 PR F): what the sketch build's plan says
+ * besides pages, functions and connections, so the customer sees exactly what
+ * the start will do before confirming. The worst outcome decides; a `note`
+ * loses nothing and fits.
+ */
+function sketchPlanItem(parts: number, plan: SketchPlanCapacity): CapacityItem {
+  const rest = plan.report.filter((item) => !PLAN_KEYS_WITH_OWN_ITEM.has(item.key));
+  const outcome: CapacityItem["outcome"] = rest.some((item) => item.outcome === "rejected") ? "rejected"
+    : rest.some((item) => item.outcome === "reduced") ? "reduced"
+    : rest.some((item) => item.outcome === "deferred") ? "deferred"
+    : "fits";
+  const lead = "Skissen följer med i bygget: sidorna, sektionerna och delarna i skissens ordning, och effekterna som ni ställt dem.";
   return {
-    key: "sketch", limit: null, requested: parts, outcome: "deferred", ids: [],
-    customerText: "Skissen följer inte med i detta bygge. Dess sidor, delar, funktioner och effekter byggs i ett senare steg.",
+    key: "sketch", limit: null, requested: parts, outcome,
+    ids: unique(rest.filter((item) => item.outcome !== "note").flatMap((item) => item.ids)),
+    customerText: [lead, ...rest.map((item) => item.customerText)].join(" "),
+  };
+}
+
+/** `init-choices` with a sketch: the library parts travel in the order text, their code as the sources item says. */
+function sketchComponentsItem(components: string[]): CapacityItem {
+  return {
+    key: "components", limit: null, requested: components.length, outcome: "fits", ids: [],
+    customerText: components.length === 0
+      ? "Inga komponenter valda."
+      : `${components.length} ${components.length === 1 ? "komponent följer" : "komponenter följer"} med i byggordern.`,
   };
 }
 
@@ -160,15 +222,15 @@ function sourcesItem(sources: FrozenSourcesV1): CapacityItem {
   const structure = sources.items.filter((source) => source.use === "structure");
   const none = sources.items.filter((source) => source.use === "none");
   const requested = sources.items.reduce((sum, source) => sum + (source.use === "none" ? 0 : source.chars), 0);
-  // «Fryses inför skissbygget», not «följer med»: the start reads the sources only from L4 PR F on.
-  const referenceLine = `${reference.length} ${reference.length === 1 ? "del fryses" : "delar fryses"} inför skissbygget med sin källkod som förlaga.`;
+  // The start reads the frozen sources again and gives the build exactly these (L4 PR F).
+  const referenceLine = `${reference.length} ${reference.length === 1 ? "del följer" : "delar följer"} med i bygget med sin källkod som förlaga.`;
   if (!structure.length && !none.length) {
     return { key: "sources", limit: sources.budgetChars, requested, outcome: "fits", ids: [], customerText: referenceLine };
   }
   const lines = [
     ...(reference.length ? [referenceLine] : []),
-    ...structure.map((source) => `${source.item} fryses inför skissbygget som uppbyggnad utan kod: ${source.reason}`),
-    ...none.map((source) => `${source.item} fryses inför skissbygget utan källa och byggs från delens namn och anteckning: ${source.reason}`),
+    ...structure.map((source) => `${source.item} följer med som uppbyggnad utan kod: ${source.reason}`),
+    ...none.map((source) => `${source.item} följer med utan källa och byggs från delens namn och anteckning: ${source.reason}`),
   ];
   return {
     key: "sources", limit: sources.budgetChars, requested, outcome: "reduced",
@@ -187,15 +249,22 @@ const NO_SKETCH: SketchCapacityInput = {
  * cut here; the outcome tells the confirmation what the customer must see or
  * change. `sources` are the sketch's sources as read at confirmation
  * (`sources.server.ts`); without them (no sketch, or a sketch without library
- * parts) the report is exactly what it was before L4 PR E.
+ * parts) the report is exactly what it was before L4 PR E. `sketchPlan` is the
+ * sketch build's plan for `init-choices` (`sketchPlanCapacity`), required
+ * there when the basis has a sketch.
  */
 export function evaluatePreparationCapacity(
   basis: PreparationBasisV1,
   transport: CapacityTransport,
   sources: FrozenSourcesV1 | null = null,
+  sketchPlan: SketchPlanCapacity | null = null,
 ): CapacityReport {
+  if (transport === "init-choices" && basis.sketch) {
+    if (!sketchPlan) throw new Error("The init start of a sketch needs the sketch build's plan.");
+    return sketchStartCapacity(basis, basis.sketch.parts.length, sources, sketchPlan);
+  }
   const limits = limitsFor(transport);
-  // Only the agent order carries the sketch; the init start does not read it (see the header).
+  // Here `init-choices` has no sketch (the case above), so only the agent order counts one.
   const sketch = transport === "agent-order" ? sketchCapacityInput(basis.sketch) : NO_SKETCH;
   const hard = unique(sketch.hard);
   const hardSet = new Set(hard);
@@ -216,7 +285,47 @@ export function evaluatePreparationCapacity(
     componentsItem(unique(sketch.components), limits.components),
     orderTextOf(basis, transport, limits.orderText, sketch.orderChars ?? null),
     ...(sources?.items.length ? [sourcesItem(sources)] : []),
-    ...(transport === "init-choices" && basis.sketch ? [sketchNotCarriedItem(basis.sketch.parts.length)] : []),
+  ];
+  return { transport, items, digest: preparationDigest({ transport, items }) };
+}
+
+/**
+ * `init-choices` with a sketch (L4 PR F): the report of what the start does
+ * with it, from the plan the start runs. Functions are the confirmed clicks
+ * with the sketch's (`choices.dossierIds`); connections and the plan's other
+ * findings as the plan reports them; the order text as `sketchStartChars`
+ * counts it, with the sources' seeds reserved (`sourceSeedReserveChars`).
+ */
+function sketchStartCapacity(
+  basis: PreparationBasisV1,
+  parts: number,
+  sources: FrozenSourcesV1 | null,
+  plan: SketchPlanCapacity,
+): CapacityReport {
+  const transport: CapacityTransport = "init-choices";
+  const limits = limitsFor(transport);
+  const sketch = sketchCapacityInput(basis.sketch);
+  const routes = unique(sketch.routes);
+  const hard = unique(plan.report.find((item) => item.key === "connections")?.ids ?? []);
+  const orderChars = sketchStartChars({
+    customer: preparedOrderText(basis).length,
+    routeLine: plan.routeLineChars,
+    order: plan.orderChars,
+    seeds: sourceSeedReserveChars(sources),
+  });
+  const items: CapacityItem[] = [
+    // The sketch's routes decide the pages (the plan replaces `choices.pageCount`).
+    pagesItem(routes.length, routes, limits.pages),
+    softFunctionsItem(unique(plan.dossierIds), limits.softFunctions),
+    {
+      key: "effects", limit: null, requested: sketch.effects.length, outcome: "fits", ids: [],
+      customerText: sketch.effects.length === 0 ? "Inga effekter valda." : `${sketch.effects.length} effekter följer med.`,
+    },
+    hardConnectionsItem(hard),
+    sketchComponentsItem(unique(sketch.components)),
+    orderTextItem(orderChars, limits.orderText, "sketch"),
+    ...(sources?.items.length ? [sourcesItem(sources)] : []),
+    sketchPlanItem(parts, plan),
   ];
   return { transport, items, digest: preparationDigest({ transport, items }) };
 }

@@ -353,7 +353,9 @@ describe("planSketchBuild: edges", () => {
     const full = plan();
     expect(sketchPlanCapacity(basis, 4, { dossierFor })).toEqual({
       orderChars: full.orderText.length,
+      routeLineChars: full.routeLine.length,
       outlineChars: full.briefOutline.length,
+      dossierIds: full.choices.dossierIds,
       report: full.report,
       rejects: false,
     });

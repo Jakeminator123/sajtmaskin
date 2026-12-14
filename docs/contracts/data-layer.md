@@ -401,6 +401,14 @@ starten efter en annan levande order på bekräftelsen
 (`findOtherLivePreparationOrder`); hittar den en markeras det egna kvittot
 `failed` och svaret är 409. Ett dött, omarkerat kvitto låser andra nycklar
 tills samma nyckel startar om eller kunden sparar och bekräftar på nytt.
+Mellan anspråk och kvitto lever ingen order, så en ny bekräftelse av samma
+revision (ändrade fakta eller källor) kan flytta pekaren. Därför håller
+starten bekräftelsen efter antagningen (`holdPreparationAfterAdmission`, L4
+PR F): en villkorlig `UPDATE` på utkastet som skriver nyckeln i `startedBy`
+bara medan `confirmed.id` är den som starten tog. Flyttades pekaren markeras det
+egna kvittot `failed` och svaret är 409 `preparation_not_latest`. En
+bekräftelse vars sats började före kvittot och når raden efter hållet kan
+fortfarande flytta pekaren (en sats fönster, skattning).
 
 `engine_version_error_logs` med `id = 'customer-files-edit:' || version_id`
 (`category = 'customer-edit:files'`, `SM-201`,

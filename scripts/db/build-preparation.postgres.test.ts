@@ -1,8 +1,9 @@
 // @vitest-environment node
 /**
  * Postgres-backed contract for the build basis (delivery 2, PR A and PR C):
- * `savePreparationDraft`, `confirmPreparation`, `claimPreparationStart` and
- * `findOtherLivePreparationOrder` against a real database, so the conditional
+ * `savePreparationDraft`, `confirmPreparation`, `claimPreparationStart`,
+ * `findOtherLivePreparationOrder` and (L4 PR F, R1)
+ * `holdPreparationAfterAdmission` against a real database, so the conditional
  * UPDATEs, the JSON merges, the owner-conditional INSERT and the lookups of
  * real build receipts are real, also when the writes arrive at the same time.
  * The unit tests run the same statements over `build-preparation.fake-db.ts`;
@@ -455,6 +456,43 @@ describe.skipIf(!target.url)("the build basis against real Postgres (delivery 2,
       "select payload->>'requestKey' as key from prompt_handoffs where project_id = $1 and payload->'preparation'->>'id' = $2 and coalesce(payload->>'failed', '') <> 'true'",
       [owner.projectId, id]);
     expect(live.rows.map(({ key }) => key)).toEqual(winners);
+  });
+
+  // L4 PR F, R1 (G7): the customer confirms again between a start's claim and its receipt.
+  it("holds the confirmation after admission only while the draft still points at it (R1)", async () => {
+    const owner = await newProject("r1_hold");
+    const draftId = service.preparationDraftId(owner.projectId);
+    const saved = await save(owner, null);
+    const first = await confirm(owner, 1, saved.digest);
+    const [k1, k2] = [randomUUID(), randomUUID()];
+    expect(await claim(owner, 1, k1)).toMatchObject({ ok: true, frozen: { id: first.id } });
+
+    const facts = (lastSetAt: string) => ({ hours: { mode: "unspecified", week: null },
+      contact: { phone: "040-12 34 56", email: null, orgNumber: null, address: null }, lastSetAt });
+    factsState.next = facts("2026-12-14T07:00:00.000Z");
+    try {
+      // No receipt yet: the confirmation of the same revision moves the pointer to a new id (G8).
+      const again = await confirm(owner, 1, saved.digest);
+      expect(again.id).not.toBe(first.id);
+      const late = await admit(owner, k1, first.id);
+      expect(await otherLive(owner, first.id, k1)).toBeNull();
+      expect(await service.holdPreparationAfterAdmission(owner, first.id, k1)).toBe(false);
+      await receipts.failBuildRequest(late);
+      expect((await rawPayload(draftId))?.confirmed).toEqual({ revision: 1, digest: saved.digest, id: again.id, startedBy: null });
+
+      // The new confirmation starts, holds, and is then never confirmed again under another id.
+      expect(await claim(owner, 1, k2)).toMatchObject({ ok: true, frozen: { id: again.id } });
+      await admit(owner, k2, again.id);
+      expect(await otherLive(owner, again.id, k2)).toBeNull();
+      expect(await service.holdPreparationAfterAdmission(owner, again.id, k2)).toBe(true);
+      expect((await rawPayload(draftId))?.confirmed).toEqual({ revision: 1, digest: saved.digest, id: again.id, startedBy: k2 });
+      expect(prep.preparationDraftPayloadSchema.safeParse(await rawPayload(draftId)).success).toBe(true);
+      factsState.next = facts("2026-12-14T08:00:00.000Z");
+      expect(await service.confirmPreparation(owner, { revision: 1, digest: saved.digest }))
+        .toEqual({ ok: false, reason: "already_started", id: again.id, startedBy: k2 });
+    } finally {
+      factsState.next = null;
+    }
   });
 
   it("changes nothing, and writes nothing new, once the project is no longer the account's own", async () => {
