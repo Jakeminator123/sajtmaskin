@@ -344,6 +344,11 @@ export async function collectSketchRenderObservation(input: {
             return /^(?:mailto:[^?\s@]+@[^?\s@]+|tel:\+?\d|https?:\/\/(?:wa\.me|calendly\.com|cal\.com)\/[^/?#])/i.test(href);
           });
         }
+        // A JSX photo slot can become a decorative panel instead of an img.
+        const panel = '[data-stock-photo-fallback="graphic"]';
+        if (element.matches(panel) || Array.from(element.querySelectorAll(panel)).slice(0, 200).some((node) => laidOut(node))) {
+          placeholders.add(id);
+        }
         const photos = Array.from(element.querySelectorAll<HTMLImageElement>("img[src],img[srcset]")).slice(0, 200)
           .filter((image) => laidOut(image) && (image.getAttribute("src") || image.getAttribute("srcset"))?.trim());
         const thumbnails = content === "gallery" ? photos : photos.filter((image) => {
@@ -351,7 +356,7 @@ export async function collectSketchRenderObservation(input: {
           return opener && element.contains(opener) && !opener.matches(':disabled,[aria-disabled="true"]') && laidOut(opener);
         });
         // An intentional SVG is a picture. Only the engine's two exact fallback URLs need replacing.
-        if (thumbnails.some((image) => fallbacks.includes(image.currentSrc || image.getAttribute("src") || ""))) {
+        if (photos.some((image) => fallbacks.includes(image.currentSrc || image.getAttribute("src") || ""))) {
           placeholders.add(id);
         }
         return thumbnails.length >= (content === "gallery" ? 2 : 1);
@@ -359,20 +364,27 @@ export async function collectSketchRenderObservation(input: {
       const parts: Record<string, "shown" | "hidden"> = {};
       const items: Record<string, "shown" | "hidden"> = {};
       const empty: string[] = [];
+      const inspect = (nodes: Element[], content: string, id: string) => {
+        // Do not stop at the first valid block. Another visible block with
+        // the same marker may still contain a placeholder.
+        let found = false;
+        for (const node of nodes) {
+          if (laidOut(node) && hasContent(node, content, id)) found = true;
+        }
+        if (!found && !placeholders.has(id)) empty.push(id);
+      };
       for (const target of targets) {
         const marked = Array.from(document.querySelectorAll(`[${partAttribute}=${quoted(target.id)}]`)).slice(0, 20);
         const own = read(marked);
         if (own) parts[target.id] = own;
         const content = target.content;
-        if (content && own === "shown" &&
-            !marked.some((element) => laidOut(element) && hasContent(element, content, target.id))) empty.push(target.id);
+        if (content && own === "shown") inspect(marked, content, target.id);
         if (!target.item || own || items[target.item]) continue;
         // A tag with the part's own marker was read above; one with another part's marker is that part's.
         const fallback = Array.from(document.querySelectorAll(`[${itemAttribute}=${quoted(target.item)}]`))
           .filter((element) => !element.hasAttribute(partAttribute)).slice(0, 20);
         const stand = read(fallback);
-        if (content && stand === "shown" &&
-            !fallback.some((element) => laidOut(element) && hasContent(element, content, target.id))) empty.push(target.id);
+        if (content && stand === "shown") inspect(fallback, content, target.id);
         if (stand) items[target.item] = stand;
       }
       const links = readLinks

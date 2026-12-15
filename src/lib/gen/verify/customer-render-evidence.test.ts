@@ -692,8 +692,14 @@ describe("sketch parts in the rendered page", () => {
     const page = { url: () => "https://fly.example/site-id", evaluate: async (fn: (arg?: unknown) => unknown, arg?: unknown) => fn(arg) };
     try {
       document.body.innerHTML = `
-        <section data-sajtmaskin-part="p1"><img src="data:image/svg+xml,%3Csvg%2F%3E"><img src="/a.jpg"></section>
+        <section data-sajtmaskin-part="p1"><img src="data:image/svg+xml,%3Csvg%2F%3E"><img src="/a.jpg">
+          <div style="display:none" data-stock-photo-fallback="graphic"></div></section>
+        <section data-sajtmaskin-item="@sajtmaskin/menu"><img src="/a.jpg"><img src="/b.jpg"></section>
         <section data-sajtmaskin-item="@sajtmaskin/menu"><img src="${graphic}"><img src="${graphic}"></section>
+        <section data-sajtmaskin-part="p3"><button><img src="/b.jpg"></button></section>
+        <section data-sajtmaskin-part="p4"><img src="/a.jpg"><img src="/b.jpg">
+          <div aria-hidden="true" data-stock-photo-fallback="graphic"></div></section>
+        <div data-sajtmaskin-part="p5" aria-hidden="true" data-stock-photo-fallback="graphic"></div>
         <section data-sajtmaskin-part="p3"><button><img src="/a.jpg"></button><button><img src="${graphic}"></button></section>`;
       const observation = await collectSketchRenderObservation({
         page: page as never, previewUrl: "https://fly.example/site-id", expectedRoute: "/", viewport: "desktop",
@@ -702,9 +708,12 @@ describe("sketch parts in the rendered page", () => {
           { id: "p1", route: "/", item: null, content: "gallery" },
           { id: "p2", route: "/", item: "@sajtmaskin/menu", content: "gallery" },
           { id: "p3", route: "/", item: null, content: "images" },
+          { id: "p4", route: "/", item: null, content: "gallery" },
+          { id: "p5", route: "/", item: null, content: "images" },
         ] },
       });
-      expect(observation?.placeholders).toEqual(["p2", "p3"]);
+      expect(observation?.placeholders).toEqual(["p2", "p3", "p4", "p5"]);
+      expect(observation?.empty).toEqual([]);
       const parts = assessSketchRender({ plan: createSketchRenderPlan(RECEIPT)!, observations: [
         seen("/", "desktop", {}, { links: ["/galleri"] }), seen("/galleri", "desktop", { p3: "shown" }),
         seen("/galleri", "mobile", { p3: "shown" }, { placeholders: observation?.placeholders }),
