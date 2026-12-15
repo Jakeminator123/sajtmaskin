@@ -54,7 +54,7 @@ export type SketchReceiptPart = {
   /** The clicked function this part builds, when it is one: the rendered check's evidence for that function (§5 B). */
   dossierId?: string;
   /** Reserved for the rendered check in product-postcheck (§5 B); not set by the static check. */
-  render?: "present" | "present_hidden" | "present_empty" | "missing" | "deferred" | "unverified";
+  render?: "present" | "present_hidden" | "present_empty" | "present_placeholder" | "missing" | "deferred" | "unverified";
 };
 
 export type SketchReceiptEffect = {

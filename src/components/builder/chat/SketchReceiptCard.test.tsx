@@ -199,6 +199,19 @@ describe("SketchReceiptCard: den renderade kontrollen", () => {
     expect(screen.getAllByText("Finns på sidan")).toHaveLength(1);
   });
 
+  it("varnar för reservgrafik i både galleri och vald funktion", () => {
+    const receipt: SketchBuildReceiptV1 = { ...BUILT,
+      parts: [{ id: "p1", kind: "section", route: "/", item: null, static: "marked", use: "on_page",
+        title: "Lokaler", deferredBecause: null, dossierId: "gallery-lightbox" }],
+      functions: [{ id: "gallery-lightbox", label: "Bildgalleri", use: "used" }] };
+    const rendered: SketchRenderReceiptV1 = { ...RENDERED,
+      parts: [{ id: "p1", render: "present_placeholder", desktop: "present", mobile: "present_placeholder", reachable: true }],
+      functions: [{ id: "gallery-lightbox", render: "present_placeholder", needsSetup: false }] };
+    render(<SketchReceiptCard freshness="current" receipt={receipt} rendered={rendered} defaultOpen />);
+    expect(screen.getByText("0 av 1 delar utan anmärkning i sidkontrollen").className).toContain("amber");
+    expect(screen.getAllByText(/visar reservgrafik/)).toHaveLength(2);
+  });
+
   it("visar aldrig en vald funktion som bara finns som fil som levererad", () => {
     render(<SketchReceiptCard freshness="current" receipt={BUILT} rendered={RENDERED} defaultOpen />);
     const gallery = rowOf("Bildgalleri med lightbox");

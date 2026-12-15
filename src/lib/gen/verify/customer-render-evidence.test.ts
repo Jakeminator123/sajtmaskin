@@ -4,6 +4,8 @@ import {
   customerContactRegressed, observeCustomerRender, type SketchRenderObservation,
 } from "./customer-render-evidence";
 import type { SketchBuildReceiptV1 } from "./sketch-receipt";
+import { readSketchRenderReceipt, sketchRenderReceiptPart } from "./sketch-render-receipt";
+import { LEGACY_STOCK_PHOTO_FALLBACK, STOCK_PHOTO_FALLBACK } from "../post-process/priority-stock-photo";
 import { resolveUserRequestForVersion } from "./version-customer-order";
 import {
   collectSketchRenderObservation, customerRouteUrl, customerSiteRoute, provesCustomerControl,
@@ -678,6 +680,39 @@ describe("sketch parts in the rendered page", () => {
         <section data-sajtmaskin-part="p1"><img src="/a"><img src="/b"></section>
         <section data-sajtmaskin-item="@sajtmaskin/menu"><a href="mailto:hej@example.org">Skriv</a></section>`;
       expect((await inspect())?.empty).toEqual([]);
+    } finally {
+      Element.prototype.getClientRects = rects;
+      document.body.innerHTML = "";
+    }
+  });
+
+  it.each([STOCK_PHOTO_FALLBACK, LEGACY_STOCK_PHOTO_FALLBACK])("flags mixed or all-placeholder galleries without flagging other SVGs", async (graphic) => {
+    const rects = Element.prototype.getClientRects;
+    Element.prototype.getClientRects = () => [{ width: 10, height: 10 }] as unknown as DOMRectList;
+    const page = { url: () => "https://fly.example/site-id", evaluate: async (fn: (arg?: unknown) => unknown, arg?: unknown) => fn(arg) };
+    try {
+      document.body.innerHTML = `
+        <section data-sajtmaskin-part="p1"><img src="data:image/svg+xml,%3Csvg%2F%3E"><img src="/a.jpg"></section>
+        <section data-sajtmaskin-item="@sajtmaskin/menu"><img src="${graphic}"><img src="${graphic}"></section>
+        <section data-sajtmaskin-part="p3"><button><img src="/a.jpg"></button><button><img src="${graphic}"></button></section>`;
+      const observation = await collectSketchRenderObservation({
+        page: page as never, previewUrl: "https://fly.example/site-id", expectedRoute: "/", viewport: "desktop",
+        hasErrorOverlay: () => false,
+        plan: { routes: ["/"], parts: [
+          { id: "p1", route: "/", item: null, content: "gallery" },
+          { id: "p2", route: "/", item: "@sajtmaskin/menu", content: "gallery" },
+          { id: "p3", route: "/", item: null, content: "images" },
+        ] },
+      });
+      expect(observation?.placeholders).toEqual(["p2", "p3"]);
+      const parts = assessSketchRender({ plan: createSketchRenderPlan(RECEIPT)!, observations: [
+        seen("/", "desktop", {}, { links: ["/galleri"] }), seen("/galleri", "desktop", { p3: "shown" }),
+        seen("/galleri", "mobile", { p3: "shown" }, { placeholders: observation?.placeholders }),
+      ] });
+      const receipt = buildSketchRenderReceipt({ versionId: "v1", filesRevision: "rev1", receipt: RECEIPT, parts, needsSetup: () => false });
+      const saved = readSketchRenderReceipt([sketchRenderReceiptPart(receipt)]);
+      expect(saved?.parts.find((p) => p.id === "p3")?.render).toBe("present_placeholder");
+      expect(saved?.functions.find((fn) => fn.id === "gallery-lightbox")?.render).toBe("present_placeholder");
     } finally {
       Element.prototype.getClientRects = rects;
       document.body.innerHTML = "";

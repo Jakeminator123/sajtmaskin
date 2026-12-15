@@ -75,6 +75,7 @@ const RENDER_TEXT: Record<Exclude<SketchRenderOutcome, "unverified">, { text: st
   present_hidden: { text: "Finns i koden men syntes inte på sidan", tone: "warn" },
   // Pilot 2: a gallery without images is a frame, not the function.
   present_empty: { text: "Finns på sidan men saknar innehåll: inga bilder att öppna", tone: "warn" },
+  present_placeholder: { text: "Galleriet visar reservgrafik. Byt ut den mot egna bilder.", tone: "warn" },
   missing: { text: "Saknas på sidan", tone: "warn" },
 };
 const NOT_CHECKED_ON_PAGE = "inte kontrollerad på sidan";
@@ -284,7 +285,8 @@ export function SketchReceiptCard({
             </Badge>
           ) : receipt.checked && checkedOnPage ? (
             <Badge variant="outline" className={cn("text-[10px]", attention > 0 ? "text-amber-300" : "text-emerald-300")}>
-              {onPage} av {built.length} delar syns på sidan
+              {onPage} av {built.length} delar {rendered?.parts.some((part) => part.render === "present_placeholder")
+                ? "utan anmärkning i sidkontrollen" : "syns på sidan"}
             </Badge>
           ) : receipt.checked ? (
             // Not yet seen on the page: the code's count, never green.

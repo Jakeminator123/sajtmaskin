@@ -225,7 +225,7 @@ describe("planSketchBuild: edges", () => {
         const sketch = buildSketch([
           { op: "add_part", kind: "section", title: "Start", note: "Länk till bildgalleriet" },
           { op: "add_part", kind: "section", title: "Lokaler", note: "Bildgalleri utan bildtexter" },
-          { op: "add_part", kind: "section", title: "Kontakta oss för en offert" },
+          { op: "add_part", kind: "section", title: "Kontakta Studion för en offert" },
           { op: "add_part", kind: "section", title: "Om oss", note: "Kort text utan galleri" },
         ]);
         const plan = (excludedDossierIds: string[]) => planSketchBuild(acceptanceFrozen({

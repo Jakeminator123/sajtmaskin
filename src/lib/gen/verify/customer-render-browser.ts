@@ -5,6 +5,7 @@ import { registryLinkContent } from "@/lib/sajtmaskin-registry/customer-section"
 import { applyCaptureRequestGate, buildCaptureHostGate } from "@/lib/capture/browser";
 import { isTrustedCaptureDnsHost } from "@/lib/capture/preview-allowlist";
 import { ITEM_ATTRIBUTE, PART_ATTRIBUTE } from "@/lib/alina-library/sketch/markers";
+import { LEGACY_STOCK_PHOTO_FALLBACK, STOCK_PHOTO_FALLBACK } from "../post-process/priority-stock-photo";
 import {
   observeCustomerRender, type CustomerControlResult, type CustomerRenderObservation, type CustomerRenderPlan,
   type SketchRenderObservation, type SketchRenderPlan,
@@ -308,7 +309,7 @@ export async function collectSketchRenderObservation(input: {
   try {
     if (customerSiteRoute(previewUrl, page.url()) !== expectedRoute ||
         await page.evaluate(input.hasErrorOverlay)) return null;
-    const seen = await page.evaluate(({ partAttribute, itemAttribute, targets, readLinks }) => {
+    const seen = await page.evaluate(({ partAttribute, itemAttribute, targets, readLinks, fallbacks }) => {
       const laidOut = (element: Element, depth = 0): boolean => {
         const style = getComputedStyle(element);
         if (style.display === "contents") {
@@ -325,7 +326,8 @@ export async function collectSketchRenderObservation(input: {
       // A quoted attribute value: only the quote and the backslash need escaping.
       const quoted = (value: string) => `"${value.replace(/["\\]/g, "\\$&")}"`;
       // `images`: an image inside a laid-out button or link, the thumbnail a visitor opens
-      const hasContent = (element: Element, content: string) => {
+      const placeholders = new Set<string>();
+      const hasContent = (element: Element, content: string, id: string) => {
         if (content === "contact") {
           // A link back to the old home page isn't a contact method. No clicks or submissions here.
           const candidates = [element, ...Array.from(element.querySelectorAll("a[href],form")).slice(0, 100)];
@@ -342,13 +344,17 @@ export async function collectSketchRenderObservation(input: {
             return /^(?:mailto:[^?\s@]+@[^?\s@]+|tel:\+?\d|https?:\/\/(?:wa\.me|calendly\.com|cal\.com)\/[^/?#])/i.test(href);
           });
         }
-        const photos = Array.from(element.querySelectorAll("img[src],img[srcset]")).slice(0, 200)
+        const photos = Array.from(element.querySelectorAll<HTMLImageElement>("img[src],img[srcset]")).slice(0, 200)
           .filter((image) => laidOut(image) && (image.getAttribute("src") || image.getAttribute("srcset"))?.trim());
-        if (content === "gallery") return photos.length >= 2;
-        return photos.some((image) => {
+        const thumbnails = content === "gallery" ? photos : photos.filter((image) => {
           const opener = image.closest("button,a[href],[role=button]");
           return opener && element.contains(opener) && !opener.matches(':disabled,[aria-disabled="true"]') && laidOut(opener);
         });
+        // An intentional SVG is a picture. Only the engine's two exact fallback URLs need replacing.
+        if (thumbnails.some((image) => fallbacks.includes(image.currentSrc || image.getAttribute("src") || ""))) {
+          placeholders.add(id);
+        }
+        return thumbnails.length >= (content === "gallery" ? 2 : 1);
       };
       const parts: Record<string, "shown" | "hidden"> = {};
       const items: Record<string, "shown" | "hidden"> = {};
@@ -359,21 +365,24 @@ export async function collectSketchRenderObservation(input: {
         if (own) parts[target.id] = own;
         const content = target.content;
         if (content && own === "shown" &&
-            !marked.some((element) => laidOut(element) && hasContent(element, content))) empty.push(target.id);
+            !marked.some((element) => laidOut(element) && hasContent(element, content, target.id))) empty.push(target.id);
         if (!target.item || own || items[target.item]) continue;
         // A tag with the part's own marker was read above; one with another part's marker is that part's.
         const fallback = Array.from(document.querySelectorAll(`[${itemAttribute}=${quoted(target.item)}]`))
           .filter((element) => !element.hasAttribute(partAttribute)).slice(0, 20);
         const stand = read(fallback);
         if (content && stand === "shown" &&
-            !fallback.some((element) => laidOut(element) && hasContent(element, content))) empty.push(target.id);
+            !fallback.some((element) => laidOut(element) && hasContent(element, content, target.id))) empty.push(target.id);
         if (stand) items[target.item] = stand;
       }
       const links = readLinks
         ? Array.from(document.querySelectorAll<HTMLAnchorElement>("a[href]")).slice(0, 400).map((anchor) => anchor.href)
         : [];
-      return { parts, items, links, empty };
-    }, { partAttribute: PART_ATTRIBUTE, itemAttribute: ITEM_ATTRIBUTE, targets, readLinks: expectedRoute === "/" });
+      return { parts, items, links, empty, placeholders: [...placeholders] };
+    }, {
+      partAttribute: PART_ATTRIBUTE, itemAttribute: ITEM_ATTRIBUTE, targets, readLinks: expectedRoute === "/",
+      fallbacks: [STOCK_PHOTO_FALLBACK, LEGACY_STOCK_PHOTO_FALLBACK],
+    });
     const links = Array.from(new Set(seen.links.flatMap((href) => {
       try {
         const route = customerSiteRoute(previewUrl, href);
@@ -382,7 +391,8 @@ export async function collectSketchRenderObservation(input: {
         return [];
       }
     })));
-    return { route: expectedRoute, viewport, parts: seen.parts, items: seen.items, links, empty: seen.empty };
+    return { route: expectedRoute, viewport, parts: seen.parts, items: seen.items, links, empty: seen.empty,
+      ...(seen.placeholders.length && { placeholders: seen.placeholders }) };
   } catch {
     return null;
   }

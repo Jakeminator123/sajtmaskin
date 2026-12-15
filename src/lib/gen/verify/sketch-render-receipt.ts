@@ -26,12 +26,13 @@ export const SKETCH_RENDER_PART_TYPE = "sketch-render-receipt";
  * - `present_empty`: it is laid out, but a part that must show content (a
  *   clicked gallery, `SketchRenderTarget.content`) has none: no image a
  *   visitor can open. Never delivered (pilot 2, 2026-12-14: an empty gallery read as present);
+ * - `present_placeholder`: gallery slots still show the engine's fallback graphic;
  * - `missing`: not in the rendered page at all;
  * - `unverified`: the page was not read, or what it showed is no evidence:
  *   a part the visitor opens and has not opened, or one whose own marker is
  *   absent and that the code check could not tie to anything of its own.
  */
-export type SketchRenderOutcome = "present" | "present_hidden" | "present_empty" | "missing" | "unverified";
+export type SketchRenderOutcome = "present" | "present_hidden" | "present_empty" | "present_placeholder" | "missing" | "unverified";
 
 export type SketchRenderPartResult = {
   id: string;
@@ -68,7 +69,7 @@ export interface SketchRenderReceiptV1 {
 
 export type SketchRenderPartEntry = SketchRenderReceiptV1 & { type: typeof SKETCH_RENDER_PART_TYPE };
 
-const OUTCOMES: readonly SketchRenderOutcome[] = ["present", "present_hidden", "present_empty", "missing", "unverified"];
+const OUTCOMES: readonly SketchRenderOutcome[] = ["present", "present_hidden", "present_empty", "present_placeholder", "missing", "unverified"];
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return Boolean(value) && typeof value === "object" && !Array.isArray(value);
