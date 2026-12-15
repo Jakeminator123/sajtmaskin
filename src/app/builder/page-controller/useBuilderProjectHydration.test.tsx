@@ -16,7 +16,7 @@ function ref<T>(current: T) {
   return { current };
 }
 
-function mountRememberedProject() {
+function mountRememberedProject(initialId: string | null = null) {
   localStorage.setItem("sajtmaskin:lastProjectId", "missing");
   const router = { replace: vi.fn() };
   const setAppProjectName = vi.fn();
@@ -35,15 +35,15 @@ function mountRememberedProject() {
   const lastProjectIdRef = ref<string | null>(null);
   const params = new URLSearchParams("gclid=keep");
   const hook = renderHook(({ projectParam }: { projectParam: string | null }) => {
-    const [appProjectId, setAppProjectId] = useState<string | null>(null);
+    const [appProjectId, setAppProjectId] = useState(initialId);
     useBuilderProjectHydration({
       ...setters, appProjectId, setAppProjectId, router, autoProjectInitRef, lastProjectIdRef,
       chatId: null, chatIdParam: null, entryKind: projectParam ? "project-restore" : "blank",
       forceNew: false, hasEntryParams: false, isAuthLoading: false, projectParam,
       searchParams: params as never,
     });
-    return appProjectId;
-  }, { initialProps: { projectParam: null } as { projectParam: string | null }, wrapper: StrictMode });
+    return { appProjectId, setAppProjectId };
+  }, { initialProps: { projectParam: initialId }, wrapper: StrictMode });
   return { ...hook, router, setAppProjectName };
 }
 
@@ -63,7 +63,7 @@ describe("useBuilderProjectHydration new entry", () => {
     const { result, router, setAppProjectName } = mountRememberedProject();
 
     await waitFor(() => expect(setAppProjectName).toHaveBeenCalledWith("Nytt"));
-    expect(result.current).toBe("project_new");
+    expect(result.current.appProjectId).toBe("project_new");
     expect(createProject).toHaveBeenCalledTimes(1);
     expect(router.replace.mock.calls).toEqual([["/builder?gclid=keep&project=project_new"]]);
     expect(localStorage.getItem("sajtmaskin:lastProjectId")).toBe("project_new");
@@ -73,7 +73,7 @@ describe("useBuilderProjectHydration new entry", () => {
     getProject.mockResolvedValue({ project: { id: "missing", name: "Befintligt" }, data: null });
     const { result, setAppProjectName } = mountRememberedProject();
     await waitFor(() => expect(setAppProjectName).toHaveBeenCalledWith("Befintligt"));
-    expect(result.current).toBe("missing");
+    expect(result.current.appProjectId).toBe("missing");
     expect(getProject).toHaveBeenCalledTimes(1);
     expect(createProject).not.toHaveBeenCalled();
   });
@@ -93,6 +93,21 @@ describe("useBuilderProjectHydration new entry", () => {
     await act(async () => { pending.reject(Object.assign(new Error("Not found"), { status: 404 })); });
     expect(createProject).not.toHaveBeenCalled();
     expect(router.replace).not.toHaveBeenCalled();
+  });
+
+  it("does not clear the selected project when an earlier explicit project returns a late 404", async () => {
+    const pending = Promise.withResolvers<never>();
+    getProject.mockImplementation((id: string) => id === "first"
+      ? pending.promise
+      : Promise.resolve({ project: { id, name: "Andra projektet" }, data: null }));
+    const { result, rerender, setAppProjectName } = mountRememberedProject("first");
+    rerender({ projectParam: "second" });
+    act(() => result.current.setAppProjectId("second"));
+    await waitFor(() => expect(setAppProjectName).toHaveBeenCalledWith("Andra projektet"));
+    await act(async () => { pending.reject(Object.assign(new Error("Project not found"), { status: 404 })); });
+    expect(result.current.appProjectId).toBe("second");
+    expect(localStorage.getItem("sajtmaskin:lastProjectId")).toBe("second");
+    expect(createProject).not.toHaveBeenCalled();
   });
 
   it("ignores the remembered project, creates a new one and consumes new=1", async () => {

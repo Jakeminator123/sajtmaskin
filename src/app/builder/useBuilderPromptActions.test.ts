@@ -51,7 +51,7 @@ function makeArgs(
     isPreparingPrompt: false,
     buildMethod: "freeform",
     designTheme: "off",
-    appProjectId: null,
+    appProjectId: "project_ready",
     pendingBriefRef: { current: null },
     pendingInstructionsRef: { current: null },
     pendingInstructionsOnceRef: { current: null },
@@ -314,6 +314,27 @@ describe("useBuilderPromptActions", () => {
     expect(createNewChat).toHaveBeenCalledWith("Bygg sajten utifrån bifogad fil", { attachments: [attachment] }, undefined);
   });
 
+  it("keeps the draft and starts no brief if Bygg direkt is pressed before the project is ready", async () => {
+    const args = makeArgs({ appProjectId: null, isAuthReady: true, isAuthenticated: true });
+    const { result, rerender } = renderHook((props) => useBuilderPromptActions(props), { initialProps: args });
+    await act(async () => {
+      expect(await result.current.requestCreateChat("Gör om min sajt")).toBe(false);
+    });
+    expect(args.generateDynamicInstructions).not.toHaveBeenCalled();
+    expect(args.createNewChat).not.toHaveBeenCalled();
+    expect(args.setMessages).not.toHaveBeenCalled();
+    rerender({ ...args, appProjectId: "new-project" });
+    await act(async () => { await result.current.requestCreateChat("Gör om min sajt"); });
+    expect(args.createNewChat).toHaveBeenCalledTimes(1);
+  });
+
+  it("allows an existing linked project to supply the server's fallback id", async () => {
+    const args = makeArgs({ appProjectId: null, linkedProjectId: "linked" });
+    const { result } = renderHook(() => useBuilderPromptActions(args));
+    await act(async () => { await result.current.requestCreateChat("Bygg sajten"); });
+    expect(args.createNewChat).toHaveBeenCalledTimes(1);
+  });
+
   it("still creates a chat for a non-template entry with no chat", async () => {
     const createNewChat = vi.fn(async () => true);
 
@@ -344,6 +365,7 @@ describe("useBuilderPromptActions", () => {
         makeArgs({
           isAuthReady: true,
           isAuthenticated: false,
+          appProjectId: null,
           onAuthRequired,
           generateDynamicInstructions,
           createNewChat,

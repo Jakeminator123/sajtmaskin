@@ -62,6 +62,7 @@ type Args = {
   buildMethod: BuildMethod | null;
   designTheme: DesignTheme;
   appProjectId: string | null;
+  linkedProjectId?: string | null;
   pendingBriefRef: MutableRefObject<Record<string, unknown> | null>;
   promptHandoffId?: string | null;
   auditHandoff?: AuditComposerToken | null;
@@ -116,6 +117,7 @@ export function useBuilderPromptActions({
   buildMethod,
   designTheme,
   appProjectId,
+  linkedProjectId,
   pendingBriefRef,
   promptHandoffId = null,
   auditHandoff = null,
@@ -289,6 +291,13 @@ export function useBuilderPromptActions({
         onAuthRequired?.("generation");
         return false;
       }
+      // The create callback captures the ids from this render. Waiting for the
+      // brief cannot fill them in. Keep the draft until the server can resolve
+      // either the app project or the linked project (resolveAppProjectIdForRequest).
+      if (isNewChat && !appProjectId && !linkedProjectId) {
+        toast.error("Projektet är inte redo än. Din text finns kvar. Försök igen om en stund.");
+        return false;
+      }
       if (
         isNewChat &&
         (createPreparationInFlightRef.current || isPreparingPrompt || isCreatingChat || isAnyStreaming)
@@ -405,6 +414,7 @@ export function useBuilderPromptActions({
       onAuthRequired,
       setEntryIntentActive,
       appProjectId,
+      linkedProjectId,
       selectedModelTier,
       customerModelTier,
       designTheme,

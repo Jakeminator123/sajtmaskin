@@ -248,6 +248,7 @@ export function useBuilderProjectHydration({
         setServerProjectPreviewOverrideVersionId(previewOverride.versionId);
       })
       .catch((error) => {
+        if (!isActive) return;
         debugLog("builder", "Failed to load project name", error);
         if (isMissingProject(error)) {
           forgetMissingProject(appProjectId);
