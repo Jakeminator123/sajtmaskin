@@ -40,8 +40,8 @@ describe("webbverktyg i förberedelsen", () => {
 
   it("kräver kundens val för nya adresser, sökvägar och parametrar även om modellen skickar approved", async () => {
     const t = turn("Läs dg97.se");
-    const url = "https://dg97.se/kontor";
-    for (const other of [url, "https://dg97.se/?x=1", "https://example.org/"]) {
+    const url = "https://dg97.se/kontor_(rum)";
+    for (const other of [url, "https://dg97.se/?x=1", "https://example.org/", "http://dg97.se/", "https://dg97.se:8443/"]) {
       expect((await t.read(other)).ok).toBe(false);
     }
     expect(t.emit).toHaveBeenCalledExactlyOnceWith({ type: "source_approval", url });
