@@ -172,6 +172,7 @@ export type LibraryTurnEvent = Exclude<LibraryChatEvent, { type: "sketch" }> | L
 export type LibraryChatEvent =
   | { type: "session"; session: string | null }
   | { type: "round"; round: number }
+  | { type: "source_approval"; url: string }
   | { type: "trace"; event: LibraryTraceEvent }
   | {
       type: "proposals";

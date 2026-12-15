@@ -46,6 +46,10 @@ describe("registerbibliotekets prompt", () => {
     expect(message).toContain("det kunden har sagt tidigare i det här samtalet gäller");
     expect(message).not.toContain("tidigare samtal");
     expect(message).toContain("i stället för att gissa");
+    for (const tool of ["read_source_page", "search_web", "sketch_read", "sketch_apply"]) {
+      expect(message).toContain(tool);
+    }
+    expect(buildLibraryQuestionMessage({ question: "Vad passar?" })).not.toContain("read_source_page");
     expect(buildLibraryQuestionMessage({ question: "Vad passar?" })).not.toContain("andra projekt");
   });
 

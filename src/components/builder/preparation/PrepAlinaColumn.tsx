@@ -224,6 +224,7 @@ type Turn = {
   id: string;
   question: string;
   answer: string | null;
+  approvalUrl?: string;
   cards: LibraryProposal[];
   /** `failed`: Alina did not answer; the text says what the customer can do. */
   state: "running" | "done" | "failed" | "stopped";
@@ -319,6 +320,9 @@ export function PrepAlinaColumn({
       case "answer":
         patchTurn(turnId, { answer: event.text });
         return null;
+      case "source_approval":
+        patchTurn(turnId, { approvalUrl: event.url });
+        return null;
       case "proposals": {
         if (event.proposals.length === 0) return null;
         patchTurn(turnId, (turn) => ({ cards: [...turn.cards, ...event.proposals] }));
@@ -352,12 +356,12 @@ export function PrepAlinaColumn({
       : "Frågan avbröts när underlaget bekräftades. Fråga igen om du vill.";
   }, []);
 
-  const ask = useCallback(async (raw: string) => {
+  const ask = useCallback(async (raw: string, keepDraft = false) => {
     const question = raw.trim().slice(0, LIBRARY_LIMITS.maxQuestionChars);
     if (!question || running || disabled) return;
     turnCounter += 1;
     const turnId = `t${turnCounter}`;
-    setText("");
+    if (!keepDraft) setText("");
     setRunning(true);
     setTurns((all) => [...all, { id: turnId, question, answer: null, cards: [], state: "running", notice: null }]);
     const controller = new AbortController();
@@ -492,6 +496,31 @@ export function PrepAlinaColumn({
                 </p>
               ) : null}
               {turn.answer ? <p className="text-foreground text-sm leading-relaxed break-words whitespace-pre-line">{turn.answer}</p> : null}
+              {turn.approvalUrl && turn.state === "done" && turn === turns.at(-1) ? (
+                <div className="space-y-2 rounded-md border p-3 text-sm">
+                  <p>Får Alina läsa den här sidan?</p>
+                  <p className="text-muted-foreground break-all" dir="ltr">{turn.approvalUrl}</p>
+                  <div className="flex flex-wrap gap-2">
+                    <Button
+                      type="button"
+                      size="sm"
+                      disabled={disabled || running}
+                      onClick={() => void ask(`Läs sidan ${turn.approvalUrl}\nFortsätt med min förra fråga.`, true)}
+                    >
+                      Läs sidan
+                    </Button>
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      disabled={disabled || running}
+                      onClick={() => patchTurn(turn.id, { approvalUrl: undefined })}
+                    >
+                      Hoppa över
+                    </Button>
+                  </div>
+                </div>
+              ) : null}
               {turn.cards.length > 0 ? (
                 <>
                   <ul className="space-y-1">
@@ -527,7 +556,7 @@ export function PrepAlinaColumn({
           value={text}
           rows={2}
           maxLength={LIBRARY_LIMITS.maxQuestionChars}
-          placeholder="Till exempel: vilka funktioner passar en frisör?"
+          placeholder="Läs exempel.se och föreslå en modernare skiss"
           disabled={disabled}
           onChange={(event) => setText(event.target.value)}
           onKeyDown={onKeyDown}

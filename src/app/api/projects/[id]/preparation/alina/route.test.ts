@@ -14,6 +14,7 @@ const mocks = vi.hoisted(() => ({
   readFacts: vi.fn(),
   configured: vi.fn(),
   consume: vi.fn(),
+  readPage: vi.fn(),
   admitDay: vi.fn(),
   minuteLimited: false,
   buckets: [] as { bucket: string; userId?: string }[],
@@ -46,7 +47,9 @@ vi.mock("../_route/alina-access", async () => ({
   ...(await vi.importActual<typeof import("../_route/alina-access")>("../_route/alina-access")),
   preparationAlinaConfigured: mocks.configured,
 }));
+vi.mock("@/lib/webscraper", () => ({ readPublicSourcePage: mocks.readPage }));
 vi.mock("@/lib/rate-limit", () => ({
+  getClientId: (_req: Request, identity: { userId: string }) => `user:${identity.userId}`,
   withRateLimit: (
     _request: Request,
     bucket: string,
@@ -460,9 +463,9 @@ describe("Alina i förberedelsen: turen", () => {
   it("erbjuder kunden bara de granskade verktygen och nekar ett annat namn", async () => {
     await lines(await POST(request(), context));
     const input = mocks.run.mock.calls[0][0] as RunLibraryTurnInput;
-    expect(input.providers.map((provider) => provider.id)).toEqual(["studio", "sajtmaskin", "presentation", "sketch"]);
+    expect(input.providers.map((provider) => provider.id)).toEqual(["studio", "sajtmaskin", "presentation", "sketch", "web"]);
     const offered = (await Promise.all(input.providers.map((provider) => provider.tools()))).flat().map((t) => t.function.name);
-    expect(offered).toEqual(["library_search_registries", "present_proposals", "sketch_read", "sketch_apply"]);
+    expect(offered).toEqual(["library_search_registries", "present_proposals", "sketch_read", "sketch_apply", "read_source_page", "search_web"]);
     const presentation = input.providers[2] as LibraryToolProvider;
     const refused = await presentation.run("write_build_directive", {}, { signal: new AbortController().signal, emit: vi.fn() });
     expect(refused.ok).toBe(false);
@@ -561,6 +564,36 @@ describe("Alina i förberedelsen: turen", () => {
     const other = await POST(request({ question: "Hej", session }), { params: Promise.resolve({ id: "project_2" }) });
     expect(other.status).toBe(409);
     expect(await other.json()).toMatchObject({ error: "Starta ett nytt samtal." });
+  });
+
+  it("läser kundens adress och låter Alina föreslå en skiss utan att spara sidan eller skissen", async () => {
+    mocks.run.mockImplementationOnce((input: RunLibraryTurnInput) => mocks.actualRun!(input));
+    mocks.readPage.mockResolvedValueOnce({ url: "https://dg97.se/", title: "DG97", passages: ["Kontorshotell i Vasastan"] });
+    const call = (name: string, args: unknown) => ({
+      role: "assistant", content: null,
+      tool_calls: [{ id: `call_${name}`, type: "function", function: { name, arguments: JSON.stringify(args) } }],
+    });
+    const replies = [
+      call("read_source_page", { url: "https://dg97.se" }),
+      call("sketch_read", {}),
+      call("sketch_apply", { ops: [{ op: "add_part", route: "/", kind: "section", title: "Boka visning" }] }),
+      { role: "assistant", content: "Mitt förslag utgår från dg97.se." },
+    ];
+    const requests: string[] = [];
+    vi.stubGlobal("fetch", vi.fn(async (_url: string, init: RequestInit) => {
+      requests.push(String(init.body));
+      const message = replies.shift();
+      return Response.json({ choices: [{ message, finish_reason: replies.length ? "tool_calls" : "stop" }] });
+    }));
+    const events = await lines(await POST(request({ question: "Kolla dg97.se och skissa en modernare startsida" }), context));
+    expect(mocks.readPage).toHaveBeenCalledWith("https://dg97.se/", expect.any(AbortSignal));
+    expect(requests[1]).toContain("Kontorshotell i Vasastan");
+    expect(events.find((event) => event.type === "sketch")).toMatchObject({
+      baseRevision: 4, sketch: { parts: [{ title: "Boka visning" }] },
+    });
+    expect(events.at(-1)?.type).toBe("done");
+    expect(JSON.stringify(events)).not.toContain("Kontorshotell i Vasastan");
+    expect(mocks.dbTouched).not.toHaveBeenCalled();
   });
 
   it("skriver en kostnadsrad per runda som egenkostnad med projektet, och rör ingen chatt eller historik", async () => {
