@@ -518,6 +518,7 @@ function checkPart(graph: ProjectGraph, part: Expect["parts"][number], sharedIte
       : partUseOn(graph, evidence, route),
     deferredBecause: part.deferredBecause,
     ...(part.dossierId && { dossierId: part.dossierId }),
+    ...(part.content && { content: part.content }),
     evidence,
   };
 }
@@ -703,6 +704,7 @@ function expectOf(receipt: SketchBuildReceiptV1): Expect {
       mount: { route: part.route === "*" ? null : part.route, sectionId: null, shown: "inline" },
       capabilityId: null,
       dossierId: part.dossierId ?? null,
+      ...(part.content && { content: part.content }),
     })),
     effects: receipt.effects.map((effect) => ({
       part: effect.part,

@@ -221,6 +221,20 @@ describe("planSketchBuild: edges", () => {
         expect(detectRequestedDossierIds(result.orderText)).toEqual([]);
       });
 
+      it("checks a gallery requested in a note even without ordering a lightbox", () => {
+        const sketch = buildSketch([
+          { op: "add_part", kind: "section", title: "Start", note: "Länk till bildgalleriet" },
+          { op: "add_part", kind: "section", title: "Lokaler", note: "Bildgalleri med foton" },
+          { op: "add_part", kind: "section", title: "Kontakta oss för en offert" },
+        ]);
+        const plan = (excludedDossierIds: string[]) => planSketchBuild(acceptanceFrozen({
+          sketch, choices: { ...acceptanceFrozen().basis.choices, dossierIds: [], excludedDossierIds },
+        }), { dossierFor, dossierById })!;
+        expect(plan([]).expect.parts.map((p) => p.content)).toEqual([undefined, "gallery", "contact"]);
+        expect(plan(["gallery-lightbox"]).expect.parts[1].content).toBeUndefined();
+        expect(plan([]).choices.dossierIds ?? []).toEqual([]);
+      });
+
       it("never adds a function from a title: without the click the section is a plain section", () => {
         const result = pilotPlan([]);
         expect(result.orderText).not.toContain("CONFIRMED FUNCTIONS");

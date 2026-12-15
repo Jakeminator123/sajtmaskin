@@ -29,7 +29,10 @@ import { getProjectBusinessFacts, saveProjectBusinessFacts } from "@/lib/project
 import type { BuilderUi } from "@/lib/builder/studio-ui";
 import { projectCardBuilderHref } from "@/lib/projects/project-card-mode";
 
+export type SourceContact = { host: string; email?: string; phone?: string };
+
 type BusinessFactsSectionProps = {
+  sourceContact?: SourceContact;
   projectId: string;
   builderUi?: BuilderUi;
   /** True once a version is live; drives the "publicera om" hint after save. */
@@ -257,6 +260,7 @@ export function DayRow({
  */
 export function BusinessFactsSection({
   projectId,
+  sourceContact,
   builderUi,
   hasLiveVersion,
   support,
@@ -401,6 +405,26 @@ export function BusinessFactsSection({
 
       <fieldset className="space-y-3">
         <legend className="text-sm font-medium text-gray-300">Kontakt</legend>
+        {preparing && sourceContact ? (
+          <div className="space-y-2 rounded-md border p-3 text-xs break-words">
+            <p>Förslag från {sourceContact.host} · {[sourceContact.email, sourceContact.phone].filter(Boolean).join(" · ")}</p>
+            <p>Kontrollera uppgifterna och välj Spara uppgifter för att använda dem i bygget.</p>
+            <Button
+              type="button" size="sm" variant="outline"
+              disabled={saving || !((sourceContact.email && !form.contact.email) || (sourceContact.phone && !form.contact.phone))}
+              onClick={() => update((current) => ({
+                ...current,
+                contact: {
+                  ...current.contact,
+                  email: current.contact.email || sourceContact.email || "",
+                  phone: current.contact.phone || sourceContact.phone || "",
+                },
+              }))}
+            >
+              Fyll i tomma kontaktfält
+            </Button>
+          </div>
+        ) : null}
         <div className="grid gap-3 sm:grid-cols-2">
           <div className="space-y-1">
             <Label htmlFor="business-phone">Telefon</Label>

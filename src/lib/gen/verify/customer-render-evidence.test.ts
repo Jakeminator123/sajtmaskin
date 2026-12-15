@@ -650,6 +650,35 @@ describe("sketch parts in the rendered page", () => {
     expect(p1.find(({ id }) => id === "p1")?.render).toBe("present");
   });
 
+  it("checks note-only galleries and contact methods on the marked part or its unique fallback", async () => {
+    const receipt = { ...RECEIPT, parts: [
+      { ...RECEIPT.parts[0], content: "gallery" as const },
+      { ...RECEIPT.parts[1], route: "/", content: "contact" as const },
+    ] };
+    const plan = createSketchRenderPlan(receipt)!;
+    expect(plan.parts.map((target) => target.content)).toEqual(["gallery", "contact"]);
+    const rects = Element.prototype.getClientRects;
+    Element.prototype.getClientRects = () => [{ width: 10, height: 10 }] as unknown as DOMRectList;
+    const page = { url: () => "https://fly.example/site-id", evaluate: async (fn: (arg?: unknown) => unknown, arg?: unknown) => fn(arg) };
+    const inspect = () => collectSketchRenderObservation({
+      page: page as never, previewUrl: "https://fly.example/site-id", expectedRoute: "/", viewport: "desktop",
+      hasErrorOverlay: () => false, plan,
+    });
+    try {
+      document.body.innerHTML = `
+        <section data-sajtmaskin-part="p1"><h2>Galleri</h2><img src="/x" style="display:none"></section>
+        <section data-sajtmaskin-item="@sajtmaskin/menu"><a href="https://example.org/">Hör av dig</a></section>`;
+      expect((await inspect())?.empty).toEqual(["p1", "p2"]);
+      document.body.innerHTML = `
+        <section data-sajtmaskin-part="p1"><img src="/a"><img src="/b"></section>
+        <section data-sajtmaskin-item="@sajtmaskin/menu"><a href="mailto:hej@example.org">Skriv</a></section>`;
+      expect((await inspect())?.empty).toEqual([]);
+    } finally {
+      Element.prototype.getClientRects = rects;
+      document.body.innerHTML = "";
+    }
+  });
+
   it("reads a gallery part as empty when no image sits in a laid-out button or link", async () => {
     document.body.innerHTML = `
       <section data-sajtmaskin-part="p2"><h2>Tidigare arbeten</h2><p>Inga bilder har publicerats ännu.</p></section>

@@ -28,6 +28,15 @@ beforeEach(() => {
 });
 
 describe("webbverktyg i förberedelsen", () => {
+  it("visar hämtad kontakt som ett förslag och som extern text före långa utdrag", async () => {
+    mocks.read.mockResolvedValueOnce({ url: "https://example.org/", contact: { email: "info@example.org" }, passages: ["x".repeat(9000)] });
+    const t = turn("Läs example.org");
+    const result = await t.read("https://example.org/");
+    expect(result.value).toContain("<<<EXTERN TEXT\nKontaktförslag");
+    expect(result.value).toContain("info@example.org");
+    expect(t.emit).toHaveBeenCalledExactlyOnceWith({ type: "source_contact", host: "example.org", email: "info@example.org" });
+  });
+
   it.each(["Kolla dg97.se och skissa", "www.dg97.se besök sidan"])("läser adressen i %s som extern text", async (question) => {
     const t = turn(question);
     const result = await t.read("https://dg97.se/#start");

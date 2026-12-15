@@ -41,6 +41,7 @@ export type SketchFunctionUse = "used" | "partial" | "file_only" | "missing" | "
 export type SketchPartDeferralReason = "connection" | "later-page" | "deselected" | "unknown-function";
 
 export type SketchReceiptPart = {
+  content?: "gallery" | "contact";
   id: string;
   kind: string;
   /** The sketch's own label for the part (the customer's or Alina's words). */
@@ -132,6 +133,7 @@ function readPart(value: unknown): SketchReceiptPart | null {
     use,
     deferredBecause: oneOf(value.deferredBecause, DEFERRALS),
     ...(dossierId && { dossierId }),
+    ...(value.content === "gallery" || value.content === "contact" ? { content: value.content } : {}),
   };
 }
 

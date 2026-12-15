@@ -168,6 +168,22 @@ describe("PrepAlinaColumn", () => {
     expect(screen.getByText(/Klicka «Lägg till» på dem du vill ha med/)).toBeTruthy();
   });
 
+  it("offers a separate gallery choice on a note and respects an exclusion", () => {
+    const sketch = { ...createEmptySketch(), parts: [
+      part({ id: "p1", kind: "section", title: "Hos oss", note: "Bildgalleri med foton från studion" }),
+    ] };
+    const ctrl = controller({ proposals: [{ id: "p", baseRevision: 1, patch: { sketch } }] });
+    const { rerender } = render(<PrepAlinaColumn projectId="p1" controller={ctrl} />);
+    expect(ctrl.applyProposal).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Tillämpa bara skissen" }));
+    expect(ctrl.applyProposal).toHaveBeenCalledWith("p");
+    fireEvent.click(screen.getByRole("button", { name: "Tillämpa med bildgalleri" }));
+    expect(ctrl.applyProposal).toHaveBeenCalledWith("p", true);
+    ctrl.basis.choices.excludedDossierIds = ["gallery-lightbox"];
+    rerender(<PrepAlinaColumn projectId="p1" controller={ctrl} />);
+    expect(screen.queryByText("Tillämpa med bildgalleri")).toBeNull();
+  });
+
   it("never applies a sketch change: it becomes a proposal, also for a function and a hard connection", async () => {
     const ctrl = controller();
     const sketch = createEmptySketch("Frisören");

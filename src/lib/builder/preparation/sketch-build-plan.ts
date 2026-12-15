@@ -58,6 +58,7 @@ import { uWordRegex } from "@/lib/utils/unicode-word-boundary";
 import type { DossierEntry } from "@/lib/gen/dossiers/types";
 import type { SuggestedPage } from "@/lib/gen/route-plan/route-plan-types";
 import type { FrozenPreparation, PreparationBasisV1 } from "./types";
+import { GALLERY_ID, sketchContent, type SketchContent } from "./sketch-content";
 
 /** Most characters of `briefOutline`; the order text carries everything in full. */
 export const SKETCH_BRIEF_OUTLINE_MAX_CHARS = 1_500;
@@ -172,6 +173,7 @@ const TEXT_BUILT_CAPABILITIES: ReadonlySet<string> = new Set(
 export type SketchPartDeferral = "connection" | "later-page" | "deselected" | "unknown-function";
 
 export type ExpectedSketchPart = {
+  content?: SketchContent;
   /** The sketch's part id (`p1` …), `data-sajtmaskin-part` in the built site. */
   id: string;
   kind: SketchPartKind;
@@ -647,10 +649,12 @@ export function planSketchBuild(frozen: SketchPlanInput, deps: SketchPlanDeps): 
       : laterPage(part) ? "later-page"
       : null;
     const dossier = status.get(part.id);
+    const content = sketchContent(part);
     return {
       id: part.id,
       kind: part.kind,
       title: part.title,
+      ...(content && (content !== "gallery" || (!excluded.has(GALLERY_ID) && !dossierIds.includes(GALLERY_ID))) && { content }),
       route: part.route,
       item: part.source ? libraryItemId(part.source) : null,
       outcomeIfAbsent: deferredBecause ? "deferred" : "missing",

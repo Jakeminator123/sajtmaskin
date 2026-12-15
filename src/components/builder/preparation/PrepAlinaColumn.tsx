@@ -38,6 +38,8 @@ import type {
   PreparationSaveOutcome,
 } from "@/lib/builder/preparation/use-preparation";
 import type { PreparationBasisV1 } from "@/lib/builder/preparation/types";
+import { offerGallery } from "@/lib/builder/preparation/sketch-content";
+import type { SourceContact } from "@/components/projects/BusinessFactsSection";
 
 export const ALINA_UNAVAILABLE_TEXT = "Alina svarar inte just nu. Du kan bygga från det som är sparat.";
 const SIGNED_OUT_TEXT = "Logga in igen för att fråga Alina.";
@@ -221,6 +223,7 @@ function proposalLines(proposal: PreparationAlinaProposal, basis: PreparationBas
 }
 
 type Turn = {
+  contact?: SourceContact;
   id: string;
   question: string;
   answer: string | null;
@@ -249,6 +252,7 @@ export type PrepAlinaController = Pick<
 >;
 
 export interface PrepAlinaColumnProps {
+  onReviewContact?: (value: SourceContact) => void;
   projectId: string;
   controller: PrepAlinaController;
   disabled?: boolean;
@@ -270,6 +274,7 @@ export interface PrepAlinaColumnProps {
 
 export function PrepAlinaColumn({
   projectId,
+  onReviewContact,
   controller,
   disabled = false,
   lockReason = null,
@@ -322,6 +327,9 @@ export function PrepAlinaColumn({
         return null;
       case "source_approval":
         patchTurn(turnId, { approvalUrl: event.url });
+        return null;
+      case "source_contact":
+        patchTurn(turnId, { contact: { host: event.host, email: event.email, phone: event.phone } });
         return null;
       case "proposals": {
         if (event.proposals.length === 0) return null;
@@ -462,16 +470,25 @@ export function PrepAlinaColumn({
         <ul aria-label="Alinas förslag att ta ställning till" className="space-y-2">
           {proposals.map((proposal) => {
             const { title, lines } = proposalLines(proposal, basis);
+            const gallery = offerGallery(proposal.patch.sketch, basis.choices);
             return (
               <li key={proposal.id} className="border-brand-blue/30 bg-brand-blue/5 space-y-1.5 rounded-md border px-3 py-2">
                 <p className="text-foreground text-xs font-medium">{title}</p>
                 <ul className="text-muted-foreground list-disc space-y-0.5 pl-4 text-xs">
                   {lines.map((line, index) => <li key={`${index}:${line}`} className="break-words">{line}</li>)}
                 </ul>
+                {gallery ? (
+                  <p className="text-xs">Skissen nämner ett galleri. Välj bildgalleri för att få öppningsbara bilder. Utan egna godkända bilder används märkta exempelbilder.</p>
+                ) : null}
                 <div className="flex flex-wrap gap-2 pt-1">
+                  {gallery ? (
+                    <Button type="button" size="xs" disabled={disabled} onClick={() => controller.applyProposal(proposal.id, true)}>
+                      Tillämpa med bildgalleri
+                    </Button>
+                  ) : null}
                   <Button type="button" size="xs" variant="outline" disabled={disabled} onClick={() => controller.applyProposal(proposal.id)}>
                     <Check className="size-3" aria-hidden="true" />
-                    Tillämpa
+                    {gallery ? "Tillämpa bara skissen" : "Tillämpa"}
                   </Button>
                   <Button type="button" size="xs" variant="ghost" disabled={disabled} onClick={() => controller.dismissProposal(proposal.id)}>
                     <X className="size-3" aria-hidden="true" />
@@ -496,6 +513,15 @@ export function PrepAlinaColumn({
                 </p>
               ) : null}
               {turn.answer ? <p className="text-foreground text-sm leading-relaxed break-words whitespace-pre-line">{turn.answer}</p> : null}
+              {turn.contact && onReviewContact && turn.state === "done" ? (
+                <div className="space-y-2 rounded-md border p-3 text-xs break-words">
+                  <p>Kontaktförslag från {turn.contact.host} · {[turn.contact.email, turn.contact.phone].filter(Boolean).join(" · ")}</p>
+                  <Button type="button" size="xs" variant="outline" disabled={disabled}
+                    onClick={() => turn.contact && onReviewContact(turn.contact)}>
+                    Granska under Om företaget
+                  </Button>
+                </div>
+              ) : null}
               {turn.approvalUrl && turn.state === "done" && turn === turns.at(-1) ? (
                 <div className="space-y-2 rounded-md border p-3 text-sm">
                   <p>Får Alina läsa den här sidan?</p>

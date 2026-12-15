@@ -77,7 +77,8 @@ export function createPreparationWebProvider(request: Request, userId: string, q
         if (lookup.type === "read_source_page") {
           const { readPublicSourcePage } = await import("@/lib/webscraper");
           const page = await readPublicSourcePage(lookup.url, signal);
-          if (!page.passages.length) return failure(buildWebLookupUnavailableTurn(lookup.type));
+          if (!page.passages.length && !page.contact) return failure(buildWebLookupUnavailableTurn(lookup.type));
+          if (page.contact) emit({ type: "source_contact", host: new URL(page.url).hostname, ...page.contact });
           return { ok: true, value: buildSourcePageTurn(page), summary: "Läste webbsidan" };
         }
         const { searchWebForAgent } = await import("@/lib/openclaw/agent-web-search.server");

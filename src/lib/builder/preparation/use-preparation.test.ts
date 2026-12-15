@@ -596,6 +596,23 @@ describe("usePreparation: Alina proposes (prov 6)", () => {
     expect(server.puts()).toHaveLength(0);
   });
 
+  it("saves the gallery and the sketch together only on the explicit combined click", async () => {
+    startServer({ revision: 2, basis: basisWith({ style: "warm" }) });
+    const { result } = open();
+    await settle();
+    const step = applySketchOp(createEmptySketch(), { op: "add_part", kind: "section", title: "Studion", note: "Bildgalleri" }, "alina");
+    if (!step.ok) throw new Error(step.reason);
+    act(() => result.current.proposeAlinaChange({ baseRevision: 2, patch: { sketch: step.sketch } }));
+    expect(result.current.basis.choices.dossierIds).toBeUndefined();
+    act(() => result.current.applyProposal(result.current.proposals[0].id, true));
+    await settle(PREPARATION_SAVE_DEBOUNCE_MS);
+    expect(server.puts()).toHaveLength(1);
+    expect(server.puts()[0].body).toMatchObject({
+      by: "customer", baseRevision: 2,
+      basis: { choices: { style: "warm", dossierIds: ["gallery-lightbox"] }, sketch: { parts: [{ title: "Studion" }] } },
+    });
+  });
+
   it("a first sketch on a draft without one is a proposal; the customer's click saves it with the sketch", async () => {
     startServer({ revision: 2, basis: basisWith({ style: "warm" }) });
     const { result } = open();

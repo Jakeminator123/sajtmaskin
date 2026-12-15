@@ -177,8 +177,13 @@ export function buildWebSearchTurn(input: { query: string; answer: string; sourc
   ].join("\n\n"));
 }
 
-export function buildSourcePageTurn(page: { url: string; title?: string; passages: readonly string[] }): string {
-  const body = page.passages.join("\n\n");
+export function buildSourcePageTurn(page: {
+  url: string; title?: string; passages: readonly string[]; contact?: { email?: string; phone?: string };
+}): string {
+  const body = [
+    ...(page.contact ? ["Kontaktförslag från sidan, ännu inte bekräftat av kunden: " + JSON.stringify(page.contact)] : []),
+    ...page.passages,
+  ].join("\n\n");
   return finish([
     `${SOURCE_PAGE_TURN_PREFIX} Innehåll från ${page.url}${page.title ? ` («${clip(page.title, 120)}»)` : ""}. ${EXTERNAL_RULE}`,
     body.trim() ? externalBlock(body) : "Sidan hade ingen läsbar text.",

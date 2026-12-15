@@ -44,6 +44,8 @@ export interface PublicSourcePage {
   url: string;
   title: string;
   passages: string[];
+  /** Public suggestions that still require confirmation by the customer. */
+  contact?: { email?: string; phone?: string };
   /** `kind: "logo"` marks the page's logo candidate (`readPublicSourcePage`). */
   images: Array<{ url: string; alt?: string; kind?: "logo" }>;
 }

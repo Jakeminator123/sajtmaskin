@@ -39,6 +39,20 @@ afterEach(() => {
 });
 
 describe("BusinessFactsSection", () => {
+  it("fills only empty fields on request and does not save a source suggestion", async () => {
+    globalThis.fetch = vi.fn(async () => json({ success: true, preferences: { business: {
+      ...SAVED, contact: { ...SAVED.contact, email: null },
+    } } })) as unknown as typeof fetch;
+    render(<BusinessFactsSection projectId="p1" hasLiveVersion={false} support="unknown" mode="preparation"
+      sourceContact={{ host: "example.org", phone: "+46987654", email: "hej@example.org" }} />);
+    const email = await screen.findByLabelText("E-post") as HTMLInputElement;
+    expect(email.value).toBe("");
+    fireEvent.click(screen.getByRole("button", { name: "Fyll i tomma kontaktfält" }));
+    expect(email.value).toBe("hej@example.org");
+    expect((screen.getByLabelText("Telefon") as HTMLInputElement).value).toBe("08-123 45 67");
+    expect(globalThis.fetch).toHaveBeenCalledTimes(1);
+  });
+
   it("loads the owner's facts and previews the hours as the site will show them", async () => {
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
       expect(input.toString()).toBe("/api/projects/proj_1/preferences");

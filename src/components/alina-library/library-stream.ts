@@ -34,6 +34,7 @@ const EVENT_TYPES: ReadonlySet<string> = new Set<LibraryChatEvent["type"]>([
   "directive",
   "sketch",
   "source_approval",
+  "source_contact",
   "answer",
   "done",
   "error",

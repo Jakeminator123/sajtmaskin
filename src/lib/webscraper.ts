@@ -867,6 +867,29 @@ async function parsePage(html: string, url: string, responseTime: number, logger
   };
 }
 
+/** Public contact candidates only. Keep the footer, skip query strings, link bodies and tracking data. */
+function sourceContact($: ReturnType<Awaited<ReturnType<typeof getCheerio>>["load"]>) {
+  const contact: { email?: string; phone?: string } = {};
+  const email = /^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}$/;
+  $("a[href]").each((_, el) => {
+    const href = ($(el).attr("href") ?? "").trim().split(/[?#]/, 1)[0];
+    if (/^mailto:/i.test(href) && !contact.email) {
+      const value = href.slice(7).trim();
+      if (value.length <= 254 && email.test(value)) contact.email = value;
+    }
+    if (/^tel:/i.test(href) && !contact.phone) {
+      const value = href.slice(4).replace(/[\s().-]/g, "");
+      if (/^\+?\d{6,15}$/.test(value)) contact.phone = value;
+    }
+    if (contact.email && contact.phone) return false;
+  });
+  if (!contact.email) {
+    const value = $("body").text().match(EMAIL_REGEX)?.find((item) => item.length <= 254);
+    if (value) contact.email = value;
+  }
+  return contact.email || contact.phone ? contact : undefined;
+}
+
 /** Read only the supplied document. The audit's link and CMS fallbacks stay out of this path. */
 export async function readPublicSourcePage(url: string, signal?: AbortSignal): Promise<import("@/lib/openclaw/source-page").PublicSourcePage> {
   const page = await fetchPage(url, 1_500_000, signal);
@@ -876,6 +899,7 @@ export async function readPublicSourcePage(url: string, signal?: AbortSignal): P
   // The logo usually sits in the header's <nav>: collect pictures before the
   // navigation and footer leave the text passages. A favicon is no logo.
   const images = extractSiteImages($, new URL(page.finalUrl), { allowExtensionless: true, faviconAsLogo: false });
+  const contact = sourceContact($);
   $("nav, footer").remove();
   const main = $("main, article, [role='main']").first();
   const body = main.length ? main : $("body");
@@ -894,6 +918,7 @@ export async function readPublicSourcePage(url: string, signal?: AbortSignal): P
     url: page.finalUrl,
     title: $("title").text().trim().slice(0, 150),
     passages: [...passages],
+    ...(contact && { contact }),
     images: images
       .filter((image) => image.url.length <= 2_048)
       .slice(0, 20)
