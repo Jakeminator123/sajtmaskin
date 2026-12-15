@@ -669,6 +669,11 @@ describe("sketch parts in the rendered page", () => {
         <section data-sajtmaskin-part="p1"><h2>Galleri</h2><img src="/x" style="display:none"></section>
         <section data-sajtmaskin-item="@sajtmaskin/menu"><a href="https://example.org/">Hör av dig</a></section>`;
       expect((await inspect())?.empty).toEqual(["p1", "p2"]);
+      document.querySelector("[data-sajtmaskin-item]")!.innerHTML =
+        '<form><input type="email"><button>Prenumerera</button></form>';
+      expect((await inspect())?.empty).toEqual(["p1", "p2"]);
+      document.querySelector("form")!.innerHTML = "<textarea></textarea><button>Skicka fråga</button>";
+      expect((await inspect())?.empty).toEqual(["p1"]);
       document.body.innerHTML = `
         <section data-sajtmaskin-part="p1"><img src="/a"><img src="/b"></section>
         <section data-sajtmaskin-item="@sajtmaskin/menu"><a href="mailto:hej@example.org">Skriv</a></section>`;

@@ -210,6 +210,13 @@ describe("readPublicSourcePage pictures (H10)", () => {
     expect(page.passages).toEqual(["Intro"]);
   });
 
+  it("does not splice labels and neighbouring text into the suggested address", async () => {
+    guardedFetch.mockResolvedValueOnce(htmlResponse(
+      "<main>Hej</main><footer><p>Kontakt</p><p>info@firma.se</p><p>Ring</p></footer>",
+    ));
+    expect((await readPublicSourcePage("https://example.com/")).contact).toEqual({ email: "info@firma.se" });
+  });
+
   it("offers a favicon without calling it the logo", async () => {
     guardedFetch.mockResolvedValueOnce(htmlResponse(`
       <html>

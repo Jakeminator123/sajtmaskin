@@ -650,18 +650,19 @@ export function planSketchBuild(frozen: SketchPlanInput, deps: SketchPlanDeps): 
       : null;
     const dossier = status.get(part.id);
     const content = sketchContent(part);
+    const dossierId = !deferredBecause && dossier?.kind === "dossier" ? dossier.id : functionIn.get(part.id) ?? null;
     return {
       id: part.id,
       kind: part.kind,
       title: part.title,
-      ...(content && (content !== "gallery" || (!excluded.has(GALLERY_ID) && !dossierIds.includes(GALLERY_ID))) && { content }),
+      ...(content && (content !== "gallery" || (!excluded.has(GALLERY_ID) && dossierId !== GALLERY_ID)) && { content }),
       route: part.route,
       item: part.source ? libraryItemId(part.source) : null,
       outcomeIfAbsent: deferredBecause ? "deferred" : "missing",
       deferredBecause,
       mount: mountOf(part),
       capabilityId: part.capabilityId,
-      dossierId: !deferredBecause && dossier?.kind === "dossier" ? dossier.id : functionIn.get(part.id) ?? null,
+      dossierId,
     };
   });
   const parts: ExpectedSketchPart[] = [

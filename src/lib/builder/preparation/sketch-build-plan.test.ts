@@ -224,13 +224,14 @@ describe("planSketchBuild: edges", () => {
       it("checks a gallery requested in a note even without ordering a lightbox", () => {
         const sketch = buildSketch([
           { op: "add_part", kind: "section", title: "Start", note: "Länk till bildgalleriet" },
-          { op: "add_part", kind: "section", title: "Lokaler", note: "Bildgalleri med foton" },
+          { op: "add_part", kind: "section", title: "Lokaler", note: "Bildgalleri utan bildtexter" },
           { op: "add_part", kind: "section", title: "Kontakta oss för en offert" },
+          { op: "add_part", kind: "section", title: "Om oss", note: "Kort text utan galleri" },
         ]);
         const plan = (excludedDossierIds: string[]) => planSketchBuild(acceptanceFrozen({
           sketch, choices: { ...acceptanceFrozen().basis.choices, dossierIds: [], excludedDossierIds },
         }), { dossierFor, dossierById })!;
-        expect(plan([]).expect.parts.map((p) => p.content)).toEqual([undefined, "gallery", "contact"]);
+        expect(plan([]).expect.parts.map((p) => p.content)).toEqual([undefined, "gallery", "contact", undefined]);
         expect(plan(["gallery-lightbox"]).expect.parts[1].content).toBeUndefined();
         expect(plan([]).choices.dossierIds ?? []).toEqual([]);
       });
@@ -256,6 +257,12 @@ describe("planSketchBuild: edges", () => {
           choices: { ...acceptanceFrozen().basis.choices, dossierIds },
         }), { dossierFor, dossierById })!;
       const placedIn = (result: SketchBuildPlanV1, id: string) => result.expect.parts.find((part) => part.dossierId === id)?.id;
+
+      it("still checks a second gallery when the lightbox is assigned elsewhere", () => {
+        const plan = withTitles([{ title: "Hej" }, { title: "Galleri" }, { title: "Bildgalleri på lagret" }], ["gallery-lightbox"]);
+        expect(plan.expect.parts[1].dossierId).toBe("gallery-lightbox");
+        expect(plan.expect.parts[2]).toMatchObject({ content: "gallery", dossierId: null });
+      });
 
       // R1 on #2289: the usual headings missed the detection words, and the pilot's double gallery came back.
       it.each(["Galleri", "Galleriet", "Bildgalleriet", "Gallery", "Portfolio", "Fotogalleri"])("places the clicked gallery in a section titled «%s»", (title) => {

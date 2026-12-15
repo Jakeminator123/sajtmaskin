@@ -332,8 +332,11 @@ export async function collectSketchRenderObservation(input: {
           return candidates.some((node) => {
             if (!laidOut(node)) return false;
             if (node.matches("form")) {
-              return Array.from(node.querySelectorAll("textarea:enabled,input[type=email]:enabled,input[type=tel]:enabled"))
+              // An email-only newsletter signup is not a way to ask a question.
+              const visible = (selector: string) => Array.from(node.querySelectorAll(selector))
                 .some((field) => laidOut(field));
+              return visible("textarea:enabled:not([readonly]),input[type=tel]:enabled:not([readonly])")
+                && visible("button:not([type]):enabled,button[type=submit]:enabled,input[type=submit]:enabled");
             }
             const href = node.getAttribute("href")?.trim() ?? "";
             return /^(?:mailto:[^?\s@]+@[^?\s@]+|tel:\+?\d|https?:\/\/(?:wa\.me|calendly\.com|cal\.com)\/[^/?#])/i.test(href);

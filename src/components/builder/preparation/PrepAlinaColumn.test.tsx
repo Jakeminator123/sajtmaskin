@@ -170,7 +170,7 @@ describe("PrepAlinaColumn", () => {
 
   it("offers a separate gallery choice on a note and respects an exclusion", () => {
     const sketch = { ...createEmptySketch(), parts: [
-      part({ id: "p1", kind: "section", title: "Hos oss", note: "Bildgalleri med foton från studion" }),
+      part({ id: "p1", kind: "section", title: "Hos oss", note: "Bildgalleri utan bildtexter" }),
     ] };
     const ctrl = controller({ proposals: [{ id: "p", baseRevision: 1, patch: { sketch } }] });
     const { rerender } = render(<PrepAlinaColumn projectId="p1" controller={ctrl} />);

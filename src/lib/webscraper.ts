@@ -884,8 +884,20 @@ function sourceContact($: ReturnType<Awaited<ReturnType<typeof getCheerio>>["loa
     if (contact.email && contact.phone) return false;
   });
   if (!contact.email) {
-    const value = $("body").text().match(EMAIL_REGEX)?.find((item) => item.length <= 254);
-    if (value) contact.email = value;
+    // Text from neighbouring elements must never become part of the address.
+    $("body, body *").each((_, element) => {
+      for (const node of element.children) {
+        if (node.type !== "text" || !node.data.includes("@")) continue;
+        const value = node.data.split(/[\s,;:<>()\[\]"“”]+/u)
+          .filter((word) => word.length <= 256)
+          .map((word) => word.replace(/[.!?]+$/, ""))
+          .find((word) => word.length <= 254 && email.test(word));
+        if (value) {
+          contact.email = value;
+          return false;
+        }
+      }
+    });
   }
   return contact.email || contact.phone ? contact : undefined;
 }

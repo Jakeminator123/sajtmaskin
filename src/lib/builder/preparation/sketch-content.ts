@@ -15,7 +15,12 @@ const contact = /^(?:kontakt(?:a (?:oss|mig)|uppgifter)?|contact(?: us| me)?|hö
 export function sketchContent(part: Pick<SketchPart, "kind" | "title" | "note">): SketchContent | undefined {
   if (part.kind !== "section" && part.kind !== "component") return;
   if (contact.test(part.title.trim())) return "contact";
-  if ([part.title, part.note].some((text) => text && gallery.test(text) && !reference.test(text))) return "gallery";
+  for (const text of [part.title, part.note]) {
+    if (!text) continue;
+    const match = gallery.exec(text);
+    // "Utan bildgalleri" rules it out. "Bildgalleri utan bildtexter" still asks for pictures.
+    if (match && !reference.test(text.slice(0, match.index))) return "gallery";
+  }
 }
 
 export function offerGallery(sketch: LibrarySketch | null | undefined, choices: InitBuildChoices): boolean {
