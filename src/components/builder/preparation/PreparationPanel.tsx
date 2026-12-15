@@ -11,6 +11,7 @@
  */
 import { useCallback, useEffect, useRef, useState, type KeyboardEvent } from "react";
 import { ArrowLeft, Check, Loader2 } from "lucide-react";
+import type { SourceContact } from "@/components/projects/BusinessFactsSection";
 import { Button } from "@/components/ui/button";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { fillChatInput } from "@/lib/builder/fill-chat-input";
@@ -78,6 +79,7 @@ export function PreparationPanel({ projectId, designTheme, onDesignThemeChange, 
     resumeSaveId: session.resumeSaveId,
   });
   const [tab, setTab] = useState("functions");
+  const [contact, setContact] = useState<{ projectId: string; value: SourceContact } | null>(null);
   // Review F-A: nothing in the panel changes while the confirmation runs, so
   // the confirmed revision is the basis the customer saw when clicking. N1:
   // the panel cannot be left then either; the confirmation is a short wait.
@@ -274,7 +276,8 @@ export function PreparationPanel({ projectId, designTheme, onDesignThemeChange, 
             </TabsContent>
             <TabsContent value="company" className="pt-3">
               <fieldset disabled={locked} className="m-0 min-w-0 border-0 p-0">
-                <PrepCompanyPart projectId={projectId} controller={controller} disabled={locked} />
+                <PrepCompanyPart key={projectId} projectId={projectId} controller={controller} disabled={locked}
+                  sourceContact={contact?.projectId === projectId ? contact.value : undefined} />
               </fieldset>
             </TabsContent>
           </Tabs>
@@ -288,6 +291,11 @@ export function PreparationPanel({ projectId, designTheme, onDesignThemeChange, 
                 disabled={locked}
                 lockReason={stale ? "stale" : locked ? "confirm" : null}
                 syncBeforeAsk={syncBeforeConfirm}
+                onReviewContact={(value) => {
+                  setContact({ projectId, value });
+                  setTab("company");
+                  requestAnimationFrame(() => rootRef.current?.querySelector("#prep-company-facts")?.scrollIntoView?.({ block: "start" }));
+                }}
               />
             </fieldset>
           ) : null}

@@ -173,6 +173,7 @@ export type LibraryChatEvent =
   | { type: "session"; session: string | null }
   | { type: "round"; round: number }
   | { type: "source_approval"; url: string }
+  | { type: "source_contact"; host: string; email?: string; phone?: string }
   | { type: "trace"; event: LibraryTraceEvent }
   | {
       type: "proposals";

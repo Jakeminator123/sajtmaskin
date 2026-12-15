@@ -7,17 +7,18 @@
  * Alinas kolumn (L5c PR N) står under flikarna i `PreparationPanel`, så att
  * ett flikbyte aldrig avbryter hennes svar; hennes kort hamnar här som förslag.
  */
-import { BusinessFactsSection } from "@/components/projects/BusinessFactsSection";
+import { BusinessFactsSection, type SourceContact } from "@/components/projects/BusinessFactsSection";
 import type { PreparationController } from "@/lib/builder/preparation/use-preparation";
 import { RequirementsEditor } from "./RequirementsEditor";
 
 export interface PrepCompanyPartProps {
+  sourceContact?: SourceContact;
   projectId: string;
   controller: Pick<PreparationController, "basis" | "update" | "refresh">;
   disabled?: boolean;
 }
 
-export function PrepCompanyPart({ projectId, controller, disabled = false }: PrepCompanyPartProps) {
+export function PrepCompanyPart({ projectId, controller, sourceContact, disabled = false }: PrepCompanyPartProps) {
   return (
     <div className="space-y-6">
       <section aria-labelledby="prep-company-facts">
@@ -32,6 +33,7 @@ export function PrepCompanyPart({ projectId, controller, disabled = false }: Pre
           hasLiveVersion={false}
           support="unknown"
           mode="preparation"
+          sourceContact={sourceContact}
           onSaved={() => void controller.refresh()}
         />
       </section>

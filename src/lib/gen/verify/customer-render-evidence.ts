@@ -1083,7 +1083,7 @@ export type SketchRenderTarget = {
   content?: SketchPartContent;
 };
 
-export type SketchPartContent = "images";
+export type SketchPartContent = "images" | "gallery" | "contact";
 
 /**
  * Clicked functions that are not delivered by their frame alone. Pilot 2
@@ -1133,7 +1133,7 @@ export function createSketchRenderPlan(receipt: SketchBuildReceiptV1 | null | un
     .map((part): SketchRenderTarget => {
       const unsure = part.static !== "marked" &&
         (part.use === "unverified" || (part.item !== null && (itemCounts.get(part.item) ?? 0) > 1));
-      const content = part.dossierId ? SKETCH_PART_CONTENT[part.dossierId] : undefined;
+      const content = (part.dossierId ? SKETCH_PART_CONTENT[part.dossierId] : undefined) ?? part.content;
       return {
         id: part.id,
         route: sketchRoute(part.route),

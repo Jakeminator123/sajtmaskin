@@ -199,6 +199,24 @@ describe("readPublicSourcePage pictures (H10)", () => {
     expect(page.passages).toEqual(["Vi bygger kök"]);
   });
 
+  it("keeps contact suggestions separate from the passage limit, ignoring hidden details and mail headers", async () => {
+    guardedFetch.mockResolvedValueOnce(htmlResponse(`
+      <body><main>${"<p>Intro</p>".repeat(35)}</main>
+      <footer><span hidden><a href="mailto:hidden@example.org">X</a></span>
+      <a href="mailto:hej@example.org?cc=test@example.org">Skriv</a>
+      <a href="tel:+46 70-1234567">Ring</a></footer></body>`));
+    const page = await readPublicSourcePage("https://example.com/");
+    expect(page.contact).toEqual({ email: "hej@example.org", phone: "+46701234567" });
+    expect(page.passages).toEqual(["Intro"]);
+  });
+
+  it("does not splice labels and neighbouring text into the suggested address", async () => {
+    guardedFetch.mockResolvedValueOnce(htmlResponse(
+      "<main>Hej</main><footer><p>Kontakt</p><p>info@firma.se</p><p>Ring</p></footer>",
+    ));
+    expect((await readPublicSourcePage("https://example.com/")).contact).toEqual({ email: "info@firma.se" });
+  });
+
   it("offers a favicon without calling it the logo", async () => {
     guardedFetch.mockResolvedValueOnce(htmlResponse(`
       <html>

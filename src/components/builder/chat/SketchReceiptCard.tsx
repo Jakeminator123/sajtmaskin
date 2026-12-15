@@ -95,7 +95,7 @@ function renderedPart(part: Pick<SketchReceiptPart, "id">, rendered: SketchRende
  * given with «inte kontrollerad på sidan», never green.
  */
 export function sketchPartDelivery(
-  part: Pick<SketchReceiptPart, "id" | "kind" | "use" | "deferredBecause">,
+  part: Pick<SketchReceiptPart, "id" | "kind" | "use" | "deferredBecause" | "content">,
   rendered?: SketchRenderReceiptV1 | null,
 ): Delivery {
   if (part.use === "deferred") return { text: sketchPartStatusText(part), tone: "muted" };
@@ -113,6 +113,12 @@ export function sketchPartDelivery(
     }
     if (row.render === "present_hidden" && row.mobile === "present" && row.desktop !== "present") {
       return { text: "Syntes i mobilen men inte på datorn", tone: "warn" };
+    }
+    if (row.render === "present_empty" && part.content === "contact") {
+      return { text: "Kontaktsektionen syns men vi hittade ingen direkt kontaktväg", tone: "warn" };
+    }
+    if (row.render === "present_empty" && part.content === "gallery") {
+      return { text: "Sektionen syns men vi hittade inget bildgalleri", tone: "warn" };
     }
     return RENDER_TEXT[row.render];
   }
@@ -307,6 +313,9 @@ export function SketchReceiptCard({
 
       {open ? (
         <div className={cn("mt-2 space-y-3", !current && "opacity-50")} data-freshness={freshness}>
+          {checkedOnPage ? (
+            <p className="text-muted-foreground text-[11px]">Kontrollen visar vilka delar som syns. Kontrollera själv att bilderna stämmer, att knapparna fungerar och att meddelanden kommer fram.</p>
+          ) : null}
           {!receipt.checked ? (
             <p className="text-muted-foreground text-[11px]">
               Kontrollen av skissens delar kunde inte göras för den här versionen. Bygget påverkas inte.

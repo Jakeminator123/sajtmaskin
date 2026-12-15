@@ -39,6 +39,8 @@ import {
   type InitBuildChoices,
 } from "@/lib/builder/init-build-choices";
 import { getPreparationSession } from "./preparation-session";
+import { GALLERY_ID, offerGallery } from "./sketch-content";
+import { toggleDossierPick } from "./dossier-picks";
 import { PREPARATION_PROMPT_MAX_CHARS, preparationBasisSchema } from "./schema";
 import type {
   CapacityReport,
@@ -160,7 +162,7 @@ export interface PreparationController {
   holdAlinaChanges(held: boolean): void;
   /** The server says this account can ask Alina here (the `GET`; configuration and audience, no call to her). */
   alinaAvailable: boolean;
-  applyProposal(id: string): void;
+  applyProposal(id: string, withGallery?: boolean): void;
   dismissProposal(id: string): void;
   /** Saves a waiting change, then confirms the saved revision. */
   confirm(acknowledgedCapacity?: string): Promise<PreparationConfirmResult>;
@@ -801,9 +803,14 @@ export function usePreparation({
     publish({ proposals: [...viewRef.current.proposals, { id: crypto.randomUUID(), baseRevision, patch }] });
   }, [publish]);
 
-  const applyProposal = useCallback((id: string) => {
+  const applyProposal = useCallback((id: string, withGallery = false) => {
     const proposal = viewRef.current.proposals.find((item) => item.id === id);
     if (!proposal) return;
+    if (withGallery) {
+      const current = getCurrentInitBuildChoices();
+      if (!offerGallery(proposal.patch.sketch, current)) return;
+      setCurrentInitBuildChoices(toggleDossierPick(current, GALLERY_ID));
+    }
     publish({ proposals: viewRef.current.proposals.filter((item) => item.id !== id) });
     update(proposal.patch);
   }, [publish, update]);
