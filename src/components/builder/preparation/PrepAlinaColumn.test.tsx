@@ -71,6 +71,33 @@ async function ask(question: string) {
 }
 
 describe("PrepAlinaColumn", () => {
+  it("asks for the displayed URL only on approval, keeping the customer's unsent text", async () => {
+    const url = "https://dg97.se/kontor";
+    const { transport, requests } = canned(
+      [{ type: "session", session: "t1" }, { type: "source_approval", url }, { type: "done", usage }],
+      [{ type: "answer", text: "Kontorsrum" }, { type: "done", usage }],
+    );
+    render(<PrepAlinaColumn projectId="p1" controller={controller()} transport={transport} />);
+    await ask("Hitta kontor och föreslå en skiss");
+    expect(screen.getByText(url)).toBeTruthy();
+    expect(requests).toHaveLength(1);
+    const input = screen.getByLabelText("Din fråga till Alina") as HTMLTextAreaElement;
+    fireEvent.change(input, { target: { value: "Ett utkast" } });
+    await act(async () => fireEvent.click(screen.getByRole("button", { name: "Läs sidan" })));
+    expect(requests[1]).toEqual({ question: `Läs sidan ${url}\nFortsätt med min förra fråga.`, session: "t1" });
+    expect(input.value).toBe("Ett utkast");
+    expect(screen.queryByRole("button", { name: "Läs sidan" })).toBeNull();
+  });
+
+  it("dismisses a page without sending another question when skipped", async () => {
+    const { transport, requests } = canned([{ type: "source_approval", url: "https://dg97.se/" }, { type: "done", usage }]);
+    render(<PrepAlinaColumn projectId="p1" controller={controller()} transport={transport} />);
+    await ask("Vilken sida?");
+    fireEvent.click(screen.getByRole("button", { name: "Hoppa över" }));
+    expect(requests).toHaveLength(1);
+    expect(screen.queryByRole("button", { name: "Läs sidan" })).toBeNull();
+  });
+
   it("asks nothing on mount and saves the waiting change before the question", async () => {
     const ctrl = controller();
     const { transport, requests } = canned([{ type: "session", session: "t1" }, { type: "answer", text: "Hej!" }, { type: "done", usage }]);

@@ -25,8 +25,8 @@
  *   question was asked from, so the panel can tell a late change from a fresh
  *   one, and a sketch change is always a proposal there: nothing is saved
  *   without the customer's click.
- * - Tools: a narrower set than the lab (`CUSTOMER_*` in `../_route/alina-turn.ts`): read-only
- *   lookups, the proposal cards, and reading and changing the sketch.
+ * - Tools: a subset of the lab (`CUSTOMER_*` in `../_route/alina-turn.ts`), plus the
+ *   project chat's public page reader and web search within a shared per-question cap.
  *   No build directive, no install plans, no project profile.
  * - Sources: a registry whose licence is marked but not verified is neither
  *   searched in Sajtmaskin's catalogue nor put on the sketch
@@ -44,6 +44,7 @@ import { z } from "zod";
 import { LIBRARY_LIMITS, type LibraryChatEvent, type LibraryLane, type LibraryTurnEvent } from "@/lib/alina-library/contract";
 import { readExistingLibraryItemSource } from "@/lib/alina-library/library-facts.server";
 import { runLibraryTurn } from "@/lib/alina-library/library-loop.server";
+import { createPreparationWebProvider } from "@/lib/alina-library/providers/preparation-web.server";
 import { createPresentationToolProvider } from "@/lib/alina-library/providers/presentation.server";
 import { catalogueLicenceUnverified, createSajtmaskinToolProvider } from "@/lib/alina-library/providers/sajtmaskin.server";
 import { createStudioToolProvider } from "@/lib/alina-library/providers/studio.server";
@@ -186,6 +187,7 @@ export async function POST(request: NextRequest, { params }: RouteParams) {
           (name) => CUSTOMER_PRESENTATION_TOOLS.has(name),
         ),
         ...(sketch ? [restrictToolProvider(sketch, (name) => CUSTOMER_SKETCH_TOOLS.has(name))] : []),
+        createPreparationWebProvider(request, user.id, parsed.data.question),
       ];
 
       const stop = new AbortController();

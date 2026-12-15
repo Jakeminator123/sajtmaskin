@@ -415,9 +415,10 @@ const SURFACES: SurfaceEntry[] = [
   {
     surface: "Förberedelsen före första bygget (byggaren, «Förbered med Alina»)",
     who: "Inloggad ägare av projektet, inom `ALINA_PREPARATION_AUDIENCE` (admin alltid, alla konton med `accounts`; skild från avatarens publik)",
-    what: "Samma uppslag som registerlabbet, med en smalare verktygsuppsättning och utan byggdirektiv. Hennes kort blir förslag under kraven och skissändringar blir förslag som kunden själv tillämpar; utan skiss i utkastet kan hon föreslå en första skiss från startsidan `/`. Register vars licens är märkt men inte verifierad (`license` i `config/community-registries.json`) söks inte och läggs inte på skissen här. Kontexten byggs på servern ur kundens eget underlag. Bara krav och val följer med till bygget, inte samtalet.",
+    what: "Ett urval av registerlabbets verktyg utan byggdirektiv samt projektchattens webbsökning och sidläsning. Högst två webbuppslag per fråga. En adress i kundens fråga kan läsas direkt, andra kräver kundens godkännande. Hennes kort blir förslag under kraven och skissändringar blir förslag som kunden själv tillämpar. Utan skiss i utkastet kan hon föreslå en första skiss från startsidan `/`. Register vars licens är märkt men inte verifierad (`license` i `config/community-registries.json`) söks inte och läggs inte på skissen här. Kontexten byggs på servern ur kundens eget underlag. Bara krav och val följer med till bygget, inte samtalet.",
     sources: [
       "src/app/api/projects/[id]/preparation/alina/route.ts",
+      "src/lib/alina-library/providers/preparation-web.server.ts",
       "src/components/builder/preparation/PrepAlinaColumn.tsx",
     ],
     decisions: [],
