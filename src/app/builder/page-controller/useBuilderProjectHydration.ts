@@ -6,7 +6,7 @@ import type { ReadonlyURLSearchParams } from "next/navigation";
 import { toast } from "sonner";
 import type { ChatMessage } from "@/lib/builder/types";
 import { DEFAULT_PROJECT_NAME } from "@/lib/builder/project-name-suggestion";
-import { getProject } from "@/lib/projects/project-client";
+import { createProject, getProject } from "@/lib/projects/project-client";
 import { debugLog } from "@/lib/utils/debug";
 import type { BuilderEntryKind } from "../builder-entry";
 import { asRecord, parsePreviewOverride } from "../builder-page-preview-helpers";
@@ -35,6 +35,28 @@ type Params = {
   setServerProjectPreviewOverrideUrl: Dispatch<SetStateAction<string | null>>;
   setServerProjectPreviewOverrideVersionId: Dispatch<SetStateAction<string | null>>;
 };
+
+const LAST_PROJECT_KEY = "sajtmaskin:lastProjectId";
+
+function isMissingProject(error: unknown): boolean {
+  return error instanceof Error && "status" in error && error.status === 404;
+}
+
+function rememberProject(id: string) {
+  try {
+    localStorage.setItem(LAST_PROJECT_KEY, id);
+  } catch {
+    // Storage may be disabled.
+  }
+}
+
+function forgetMissingProject(id: string) {
+  try {
+    if (localStorage.getItem(LAST_PROJECT_KEY) === id) localStorage.removeItem(LAST_PROJECT_KEY);
+  } catch {
+    // Storage may be disabled.
+  }
+}
 
 /**
  * Project hydration: remembers the last project, auto-creates one for a blank
@@ -65,85 +87,86 @@ export function useBuilderProjectHydration({
   setServerProjectPreviewOverrideUrl,
   setServerProjectPreviewOverrideVersionId,
 }: Params) {
-  /** Prevents duplicate `createProject` while the dynamic-import path is in flight. */
-  const autoProjectCreateInFlightRef = useRef(false);
+  const creation = useRef<ReturnType<typeof createProject> | null>(null);
+  const restore = useRef<{ id: string; request: ReturnType<typeof getProject> } | null>(null);
 
   // AppProjectId localStorage persist
   useEffect(() => {
     if (typeof window === "undefined") return;
     if (!appProjectId) return;
-    try {
-      localStorage.setItem("sajtmaskin:lastProjectId", appProjectId);
-    } catch {
-      /* ignore */
-    }
+    rememberProject(appProjectId);
   }, [appProjectId]);
 
   // Auto project init
   useEffect(() => {
-    if (typeof window === "undefined") return;
-    if (isAuthLoading) return;
-    if (autoProjectInitRef.current) return;
-    if (autoProjectCreateInFlightRef.current) return;
-    if (appProjectId || projectParam || chatIdParam || hasEntryParams) {
+    if (appProjectId || projectParam || chatId || chatIdParam || hasEntryParams) {
+      creation.current = null;
+      if (restore.current?.id !== appProjectId) restore.current = null;
       return;
     }
+    if (typeof window === "undefined" || isAuthLoading || autoProjectInitRef.current) return;
 
-    let restored: string | null = null;
-    if (!forceNew) {
-      try {
-        restored = localStorage.getItem("sajtmaskin:lastProjectId");
-      } catch {
-        restored = null;
+    let active = true;
+    const initialize = async () => {
+      let remembered: string | null = null;
+      if (!forceNew && !creation.current) {
+        try {
+          remembered = localStorage.getItem(LAST_PROJECT_KEY);
+        } catch {
+          // Storage may be disabled.
+        }
       }
-    }
 
-    if (restored) {
+      // Never bind the preparation or URL to an unverified localStorage id.
+      // Share the read across effect replays and with the hydration effect below.
+      if (remembered) {
+        if (restore.current?.id !== remembered) {
+          restore.current = { id: remembered, request: getProject(remembered) };
+        }
+        try {
+          await restore.current.request;
+        } catch (error) {
+          if (!active) return;
+          restore.current = null;
+          if (!isMissingProject(error)) throw error;
+          forgetMissingProject(remembered);
+          remembered = null;
+        }
+      }
+      if (!active) return;
+
+      let id = remembered;
+      if (!id) {
+        creation.current ??= createProject(DEFAULT_PROJECT_NAME);
+        const project = await creation.current;
+        if (!active) return;
+        id = project.id;
+        creation.current = null;
+        rememberProject(id);
+      }
+
       autoProjectInitRef.current = true;
-      setAppProjectId(restored);
+      setAppProjectId(id);
       const params = new URLSearchParams(searchParams.toString());
-      params.set("project", restored);
+      params.delete("new");
+      params.set("project", id);
       router.replace(`/builder?${params.toString()}`);
-      return;
-    }
+    };
 
-    autoProjectCreateInFlightRef.current = true;
-    import("@/lib/projects/project-client")
-      .then(({ createProject }) =>
-        createProject(DEFAULT_PROJECT_NAME)
-          .then((project) => {
-            autoProjectInitRef.current = true;
-            autoProjectCreateInFlightRef.current = false;
-            setAppProjectId(project.id);
-            try {
-              localStorage.setItem("sajtmaskin:lastProjectId", project.id);
-            } catch {
-              /* ignore */
-            }
-            const params = new URLSearchParams(searchParams.toString());
-            params.delete("new");
-            params.set("project", project.id);
-            router.replace(`/builder?${params.toString()}`);
-          })
-          .catch((error) => {
-            debugLog("builder", "Auto project create failed", error);
-            autoProjectCreateInFlightRef.current = false;
-            autoProjectInitRef.current = false;
-            const status = (error as { status?: number })?.status;
-            if (status === 401 || status === 403) {
-              setAuthModalReason("builder");
-            } else {
-              toast.error("Kunde inte skapa projekt automatiskt. Försök igen eller logga in.");
-            }
-          }),
-      )
-      .catch((err) => {
-        autoProjectCreateInFlightRef.current = false;
-        autoProjectInitRef.current = false;
-        debugLog("builder", "Failed to load project-client for auto init", err);
-      });
+    void initialize().catch((error) => {
+      if (!active) return;
+      creation.current = null;
+      debugLog("builder", "Auto project init failed", error);
+      if ((error as { status?: number })?.status === 401) {
+        setAuthModalReason("builder");
+      } else {
+        toast.error("Kunde inte öppna eller skapa projektet. Försök igen eller logga in.");
+      }
+    });
+    return () => { active = false; };
   }, [
     appProjectId,
+    chatId,
     projectParam,
     chatIdParam,
     hasEntryParams,
@@ -202,7 +225,9 @@ export function useBuilderProjectHydration({
       setClearedPreviewVersionId(null);
     }
     let isActive = true;
-    getProject(appProjectId)
+    const request = restore.current?.id === appProjectId ? restore.current.request : getProject(appProjectId);
+    restore.current = null;
+    request
       .then((result) => {
         if (!isActive) return;
         setAppProjectName(result.project?.name ?? null);
@@ -223,8 +248,10 @@ export function useBuilderProjectHydration({
         setServerProjectPreviewOverrideVersionId(previewOverride.versionId);
       })
       .catch((error) => {
+        if (!isActive) return;
         debugLog("builder", "Failed to load project name", error);
-        if (error instanceof Error && error.message.toLowerCase().includes("project not found")) {
+        if (isMissingProject(error)) {
+          forgetMissingProject(appProjectId);
           if (typeof window !== "undefined") {
             const params = new URLSearchParams(window.location.search);
             if (params.get("project") === appProjectId) {

@@ -665,6 +665,7 @@ export function useBuilderPageController(workspaceRouter?: ReturnType<typeof use
     buildMethod: state.buildMethod,
     designTheme: state.designTheme,
     appProjectId: state.appProjectId,
+    linkedProjectId: state.externalProjectId,
     pendingBriefRef: state.pendingBriefRef,
     promptHandoffId: state.promptHandoffId,
     auditHandoff: state.auditHandoff,
