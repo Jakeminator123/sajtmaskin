@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
-import { renderHook, waitFor } from "@testing-library/react";
+import { act, renderHook, waitFor } from "@testing-library/react";
+import { StrictMode, useState } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const createProject = vi.hoisted(() => vi.fn());
@@ -15,11 +16,83 @@ function ref<T>(current: T) {
   return { current };
 }
 
+function mountRememberedProject() {
+  localStorage.setItem("sajtmaskin:lastProjectId", "missing");
+  const router = { replace: vi.fn() };
+  const setAppProjectName = vi.fn();
+  const setters = {
+    setAppProjectName,
+    setAuthModalReason: vi.fn(),
+    setClearedPreviewVersionId: vi.fn(),
+    setEntryIntentActive: vi.fn(),
+    setServerProjectChatId: vi.fn(),
+    setServerProjectDemoUrl: vi.fn(),
+    setServerProjectMessages: vi.fn(),
+    setServerProjectPreviewOverrideUrl: vi.fn(),
+    setServerProjectPreviewOverrideVersionId: vi.fn(),
+  };
+  const autoProjectInitRef = ref(false);
+  const lastProjectIdRef = ref<string | null>(null);
+  const params = new URLSearchParams("gclid=keep");
+  const hook = renderHook(({ projectParam }: { projectParam: string | null }) => {
+    const [appProjectId, setAppProjectId] = useState<string | null>(null);
+    useBuilderProjectHydration({
+      ...setters, appProjectId, setAppProjectId, router, autoProjectInitRef, lastProjectIdRef,
+      chatId: null, chatIdParam: null, entryKind: projectParam ? "project-restore" : "blank",
+      forceNew: false, hasEntryParams: false, isAuthLoading: false, projectParam,
+      searchParams: params as never,
+    });
+    return appProjectId;
+  }, { initialProps: { projectParam: null } as { projectParam: string | null }, wrapper: StrictMode });
+  return { ...hook, router, setAppProjectName };
+}
+
 describe("useBuilderProjectHydration new entry", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     localStorage.clear();
+    getProject.mockReset();
     createProject.mockResolvedValue({ id: "project_new" });
+  });
+
+  it("replaces a stale remembered project once without opening it in the preparation", async () => {
+    getProject.mockImplementation(async (id: string) => {
+      if (id === "missing") throw Object.assign(new Error("Not found"), { status: 404 });
+      return { project: { id, name: "Nytt" }, data: null };
+    });
+    const { result, router, setAppProjectName } = mountRememberedProject();
+
+    await waitFor(() => expect(setAppProjectName).toHaveBeenCalledWith("Nytt"));
+    expect(result.current).toBe("project_new");
+    expect(createProject).toHaveBeenCalledTimes(1);
+    expect(router.replace.mock.calls).toEqual([["/builder?gclid=keep&project=project_new"]]);
+    expect(localStorage.getItem("sajtmaskin:lastProjectId")).toBe("project_new");
+  });
+
+  it("keeps a valid remembered project and reuses the project response", async () => {
+    getProject.mockResolvedValue({ project: { id: "missing", name: "Befintligt" }, data: null });
+    const { result, setAppProjectName } = mountRememberedProject();
+    await waitFor(() => expect(setAppProjectName).toHaveBeenCalledWith("Befintligt"));
+    expect(result.current).toBe("missing");
+    expect(getProject).toHaveBeenCalledTimes(1);
+    expect(createProject).not.toHaveBeenCalled();
+  });
+
+  it.each([401, 403, 500])("does not replace a project on HTTP %i", async (status) => {
+    getProject.mockRejectedValue(Object.assign(new Error("Project not found"), { status }));
+    await act(async () => { mountRememberedProject(); });
+    expect(createProject).not.toHaveBeenCalled();
+    expect(localStorage.getItem("sajtmaskin:lastProjectId")).toBe("missing");
+  });
+
+  it("ignores a late 404 after navigation to a different project", async () => {
+    const pending = Promise.withResolvers<never>();
+    getProject.mockReturnValue(pending.promise);
+    const { rerender, router } = mountRememberedProject();
+    rerender({ projectParam: "chosen" });
+    await act(async () => { pending.reject(Object.assign(new Error("Not found"), { status: 404 })); });
+    expect(createProject).not.toHaveBeenCalled();
+    expect(router.replace).not.toHaveBeenCalled();
   });
 
   it("ignores the remembered project, creates a new one and consumes new=1", async () => {
