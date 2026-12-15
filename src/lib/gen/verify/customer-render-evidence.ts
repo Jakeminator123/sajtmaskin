@@ -1110,6 +1110,8 @@ export type SketchRenderObservation = {
   links: string[];
   /** Parts with a `content` need whose laid-out marker element shows none of it. */
   empty?: string[];
+  /** Gallery parts with at least one visible engine placeholder. */
+  placeholders?: string[];
 };
 
 function sketchRoute(route: string): string {
@@ -1154,6 +1156,7 @@ function seenIn(target: SketchRenderTarget, observation: SketchRenderObservation
   const seen = observation.parts[target.id] ?? (target.item ? observation.items[target.item] : undefined);
   // A frame without the content its function needs is not the function (pilot 2: an empty gallery).
   if (seen === "shown" && target.content && observation.empty?.includes(target.id)) return "present_empty";
+  if (seen === "shown" && observation.placeholders?.includes(target.id)) return "present_placeholder";
   if (seen === "shown") return "present";
   // A closed dialog is how a working one looks before the visitor opens it.
   if (target.opens) return "unverified";
@@ -1167,6 +1170,7 @@ function bothViewports(desktop: SketchRenderOutcome, mobile: SketchRenderOutcome
   if (read.every((outcome) => outcome === "present")) return "present";
   if (read.every((outcome) => outcome === "missing")) return "missing";
   if (read.includes("present_empty")) return "present_empty";
+  if (read.includes("present_placeholder")) return "present_placeholder";
   return "present_hidden";
 }
 
@@ -1220,7 +1224,8 @@ function sketchRenderFunction(
   const own = parts
     ? receipt.parts.flatMap((part) => (part.dossierId === fn.id && parts.get(part.id) ? [parts.get(part.id)!] : []))
     : [];
-  const render: SketchRenderOutcome = own.some(({ render }) => render === "present") ? "present"
+  const render: SketchRenderOutcome = own.some(({ render }) => render === "present_placeholder") ? "present_placeholder"
+    : own.some(({ render }) => render === "present") ? "present"
     : own.some(({ render }) => render === "present_empty") ? "present_empty"
     : own.some(({ render }) => render === "present_hidden") ? "present_hidden"
     : "unverified";

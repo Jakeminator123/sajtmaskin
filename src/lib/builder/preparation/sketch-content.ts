@@ -9,7 +9,7 @@ export type SketchContent = "gallery" | "contact";
 // can be a list of projects. A link to a gallery is not the gallery either.
 const gallery = uWordRegex(String.raw`(?:(?:bild|foto)[-\s]?)?galleri(?:et|er|erna)?|gallery|galleries|lightbox|bildvisning(?:en)?`);
 const reference = uWordRegex(String.raw`utan|inget|ingen|inga|inte|ej|no|without|skip|länk(?:a|en|ar)?\s+(?:vidare\s+)?till|link to|knapp till|bortvalt`);
-const contact = /^(?:kontakt(?:a (?:oss|mig)|uppgifter)?|contact(?: us| me)?|hör av dig)(?:\s|$|[.,!?:–—-])/iu;
+const contact = /^(?:kontakt(?:a|uppgifter)?|contact|hör av dig)(?:\s|$|[.,!?:–—-])/iu;
 
 /** A check of the promised content, never authority to order a function. */
 export function sketchContent(part: Pick<SketchPart, "kind" | "title" | "note">): SketchContent | undefined {
