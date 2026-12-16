@@ -38,11 +38,20 @@ describe("wizard Företagsuppgifter (H15)", () => {
     });
   });
 
+  it("accepts a visiting street without inventing a postcode or city", () => {
+    const check = checkWizardBusinessFacts(form((draft) => {
+      draft.contact.street = "Verkstadsgatan 4";
+    }));
+    expect(check.errors).toEqual({});
+    expect(check.facts?.contact.address).toEqual({ street: "Verkstadsgatan 4", postalCode: "", city: "" });
+  });
+
   it("blocks an invalid or half-filled fact with a Swedish message per field instead of dropping it", () => {
     const check = checkWizardBusinessFacts(form((draft) => {
       draft.contact.phone = "ring mig";
       draft.contact.email = "info@";
       draft.contact.street = "Verkstadsgatan 4";
+      draft.contact.postalCode = "753";
     }));
     expect(check.facts).toBeNull();
     expect(hasWizardBusinessFactsErrors(check)).toBe(true);
