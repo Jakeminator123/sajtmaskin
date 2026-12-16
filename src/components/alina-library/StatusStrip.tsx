@@ -10,7 +10,7 @@ import { cn } from "@/lib/utils";
 import { LANE_HINT, LANE_LABEL, plural } from "./lab-text";
 import type { LibraryStatusState } from "./use-library-status";
 
-export type LabTab = "chat" | "sketch" | "proposals";
+export type LabTab = "chat" | "proposals";
 
 function LibraryHealth({ status }: { status: LibraryStatusState }) {
   let tone: "ok" | "warn" | "bad" | "wait" = "wait";
@@ -114,14 +114,13 @@ export function StatusStrip({
 }) {
   const tabs: [LabTab, string][] = [
     ["chat", "Samtal"],
-    ["sketch", "Skiss"],
     ["proposals", proposalCount ? `Förslag ${proposalCount}` : "Förslag"],
   ];
   return (
     <div className="flex flex-wrap items-center gap-x-4 gap-y-2 pb-3">
       <LibraryHealth status={status} />
       <div className="ml-auto flex flex-wrap items-center gap-x-4 gap-y-2">
-        <div role="group" aria-label="Visa" className="bg-foreground/[0.05] flex rounded-lg p-0.5 @6xl:hidden">
+        <div role="group" aria-label="Visa" className="bg-foreground/[0.05] flex rounded-lg p-0.5 @3xl:hidden">
           {tabs.map(([value, label]) => (
             <button
               key={value}

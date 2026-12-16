@@ -142,9 +142,9 @@ export function basisFromQuickStart(input: QuickStartPrefillInput): PreparationB
     ...(style && { style }),
     ...(record.onePage && { pageCount: 1 }),
   };
-  const answered = goals.length > 0 || include.length > 0 || Boolean(style) || Boolean(record.onePage);
+  const answered = goals.length > 0 || include.length > 0 || Boolean(style) || Boolean(record.onePage) || Boolean(record.edits);
   if (!answered) return null;
-  const floor = startPageFloor(site, record.answers, record.sections ?? []);
+  const floor = startPageFloor(site, record.answers, record.sections ?? [], record.edits);
   const sketch = projectMailSketch(site, floor, input.company?.companyName ?? "", record.look);
   const parsed = preparationBasisSchema.safeParse({
     version: 1,

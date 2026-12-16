@@ -92,6 +92,18 @@ function context(
 }
 
 describe("buildCampaignFirstBuildContext", () => {
+  it("uses edited headings on the final sections and honours the motion opt-out", () => {
+    const text = buildCampaignFirstBuildContext({
+      site, facts: alinaCompanyFacts(page, site), activity: "", answers: [], sections: [],
+      edits: { headings: [{ key: "hero-start-1", title: "Snickeri i Norrtälje" },
+        { key: "unknown", title: "Ogiltig sektion" }], motion: "off" },
+    });
+    expect(text).toContain("- Heading: «Snickeri i Norrtälje»");
+    expect(sectionList(text)).toContain("1. «Snickeri i Norrtälje»");
+    expect(sectionList(text)).toContain("No animations");
+    expect(text).not.toContain("Ogiltig sektion");
+  });
+
   it("carries the allowlisted company facts, the activity text and the founding year", () => {
     const text = context();
     expect(text).toContain("- Name: «Norrtälje Snickeri & Bygg AB»");

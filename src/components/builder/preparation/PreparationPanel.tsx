@@ -258,7 +258,7 @@ export function PreparationPanel({ projectId, designTheme, onDesignThemeChange, 
 
   const settings = projectId ? (
     <Tabs value={tab} onValueChange={setTab}>
-      <TabsList className="w-full">
+      <TabsList className="h-auto w-full flex-wrap">
         <TabsTrigger value="functions">Funktioner och utseende</TabsTrigger>
         <TabsTrigger value="company">Om företaget</TabsTrigger>
       </TabsList>
@@ -284,6 +284,44 @@ export function PreparationPanel({ projectId, designTheme, onDesignThemeChange, 
     </Tabs>
   ) : null;
 
+  const canvas = basis.sketch ? (
+    <div className="mb-4" hidden={pendingSketch}>
+      <PrepSketchEditor key={projectId} basis={basis} sketch={basis.sketch} business={controller.facts?.business} locked={locked || asking || pendingSketch}
+        onChange={(sketch) => update({ sketch })}
+        onAsk={alinaShown ? (part) => askPartRef.current?.(part) : undefined} />
+      <SketchStyle tokens={basis.sketch.tokens} />
+      <p className="text-xs">{sketchPageCountNote(basis.sketch, basis.choices.pageCount)}</p>
+    </div>
+  ) : loaded && !asking && !pendingSketch && !(alinaShown && session.sketchRequested) ? (
+    <div className="flex min-h-44 flex-col items-center justify-center gap-3 rounded-xl border border-dashed bg-muted/20 p-5 text-center">
+      <h3 className="font-medium">Här tar din skiss form</h3>
+      <p className="text-muted-foreground max-w-sm text-sm">
+        {alinaShown ? "Beskriv företaget för Alina, eller börja med en egen sektion." : "Börja med en sektion och lägg till det du behöver."}
+      </p>
+      <Button type="button" size="sm" variant="outline" disabled={locked}
+        onClick={() => {
+          const preset = presetOf(designTheme);
+          const theme = preset && preset !== savedPreset ? { designThemePreset: preset, themeColors: null } : basis.theme;
+          update({ theme, sketch: initialSketch({ theme, choices: basis.choices }) });
+        }}>Skissa själv</Button>
+    </div>
+  ) : null;
+  const workspace = (
+    <div className="min-w-0">
+      {canvas}
+      {asking && !basis.sketch && !pendingSketch && (
+        <div aria-hidden className="space-y-4 rounded-xl border border-border/70 bg-background/50 p-5 motion-safe:animate-pulse">
+          <div className="flex items-center justify-between"><div className="h-4 w-16 rounded bg-muted" />
+            <div className="h-2 w-32 rounded bg-muted" /></div>
+          <div className="flex min-h-40 flex-col justify-end gap-3 rounded-lg bg-linear-to-br from-brand-teal/10 to-brand-blue/15 p-5">
+            <div className="h-5 w-3/4 rounded bg-muted-foreground/30" /><div className="h-3 w-1/2 rounded bg-muted-foreground/20" />
+          </div>
+          <div className="grid grid-cols-3 gap-3">{[1, 2, 3].map((n) => <div key={n} className="h-16 rounded-lg bg-muted" />)}</div>
+        </div>
+      )}
+    </div>
+  );
+
   return (
     <div
       ref={rootRef}
@@ -291,7 +329,7 @@ export function PreparationPanel({ projectId, designTheme, onDesignThemeChange, 
       role="region"
       aria-labelledby="prep-panel-title"
       onKeyDown={onKeyDown}
-      className="w-full text-left outline-none"
+      className="min-w-0 w-full text-left outline-none"
     >
       <div className="mb-3 flex flex-wrap items-start justify-between gap-2">
         <div>
@@ -327,26 +365,9 @@ export function PreparationPanel({ projectId, designTheme, onDesignThemeChange, 
 
       {projectId ? (
         <>
-          {basis.sketch ? (
-            <div className="mb-4" hidden={pendingSketch}>
-              <PrepSketchEditor key={projectId} basis={basis} sketch={basis.sketch} business={controller.facts?.business} locked={locked || asking || pendingSketch}
-                onChange={(sketch) => update({ sketch })}
-                onAsk={alinaShown ? (part) => askPartRef.current?.(part) : undefined} />
-              <SketchStyle tokens={basis.sketch.tokens} />
-              <p className="text-xs">{sketchPageCountNote(basis.sketch, basis.choices.pageCount)}</p>
-            </div>
-          ) : loaded && !asking && !pendingSketch && !(alinaShown && session.sketchRequested) ? (
-            <Button type="button" className="mb-3" size="sm" variant="outline" disabled={locked}
-              onClick={() => {
-                const preset = presetOf(designTheme);
-                const theme = preset && preset !== savedPreset ? { designThemePreset: preset, themeColors: null } : basis.theme;
-                update({ theme, sketch: initialSketch({ theme, choices: basis.choices }) });
-              }}>Skissa själv</Button>
-          ) : null}
-          {!freeform && settings}
           {alinaShown ? (
             // Outside the tabs so switching between them never cuts off the conversation.
-            <fieldset disabled={locked} className="border-border/60 m-0 mt-4 min-w-0 border-0 border-t p-0 pt-4">
+            <fieldset disabled={locked} className="m-0 min-w-0 border-0 p-0">
               <PrepAlinaColumn
                 askPartRef={askPartRef}
                 autoRequest={freeform}
@@ -366,9 +387,11 @@ export function PreparationPanel({ projectId, designTheme, onDesignThemeChange, 
                   setContact({ projectId, value });
                   reviewCompany();
                 }}
-              />
+              >
+                {workspace}
+              </PrepAlinaColumn>
             </fieldset>
-          ) : null}
+          ) : workspace}
           <PrepSourcePhotos
             key={projectId}
             projectId={projectId}
@@ -403,7 +426,7 @@ export function PreparationPanel({ projectId, designTheme, onDesignThemeChange, 
               )}
             </div>
           )}
-          {freeform && <div className="mt-5">{settings}</div>}
+          <div className="mt-5 border-t border-border/60 pt-4">{settings}</div>
           <PrepConfirmBar
             sketchNotice={sketchNotice}
             pendingAddress={pendingAddress}

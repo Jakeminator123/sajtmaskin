@@ -156,6 +156,16 @@ describe("basisFromQuickStart", () => {
     expect(basis.requirements.goals.length).toBeGreaterThan(0);
   });
 
+  it("keeps the approved heading and motion on the editable project sketch", () => {
+    const edits = { headings: [{ key: "hero-start-1", title: "Bakverk varje dag" }], motion: "minimal" as const };
+    const basis = basisFromQuickStart(input({ record: { ...fullRecord(), edits } }))!;
+    expect(parseSketch(basis.sketch)).toEqual(basis.sketch);
+    expect(basis.sketch?.parts[0]).toMatchObject({
+      title: "Bakverk varje dag", effects: [{ id: "scroll-reveal", enabled: true }],
+    });
+    expect(basis.sketch?.tokens.motion).toBe("minimal");
+  });
+
   it("uses the ordered sections in the mail sketch, without reintroducing deselected sections", () => {
     const basis = basisFromQuickStart(input({ record: fullRecord() }))!;
     expect(parseSketch(basis.sketch)).toEqual(basis.sketch);

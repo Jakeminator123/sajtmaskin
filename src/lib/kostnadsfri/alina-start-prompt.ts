@@ -10,6 +10,7 @@ import { alinaPlanBuildHints, alinaPlanUntickedLabels, joinPlanLabels } from "./
 import { ALINA_STYLE_ID_PATTERN, readAlinaStyle, type AlinaStyleId } from "./alina-style";
 import { withoutContacts } from "./contact-details";
 import { alinaPlanSiteFor } from "./draft-floor";
+import { sketchEditsSchema } from "./sketch-edits";
 import { DRAFT_LOOK_COUNT } from "./draft-look";
 import type { QuickSite } from "./quick-site";
 
@@ -47,6 +48,7 @@ export const alinaStartInputSchema = z.object({
   sections: z.array(z.string().regex(/^[a-z-]{1,24}$/)).max(20).optional(),
   style: z.string().regex(ALINA_STYLE_ID_PATTERN).optional(),
   look: z.number().int().min(0).max(DRAFT_LOOK_COUNT - 1).optional(),
+  edits: sketchEditsSchema.optional(),
   onePage: z.literal(true).optional(),
 }).strict();
 

@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
+import { Download } from "lucide-react";
 import {
   hasAcceptedCookieConsent,
   subscribeCookieConsent,
@@ -10,6 +11,7 @@ import { cookieStripPending } from "@/components/layout/cookie-banner";
 import { APP_VIEWPORT_HEIGHT_CLASS } from "@/lib/app-viewport";
 import { forgetAlinaAvatarConfig, readAlinaAvatarEnabled } from "@/lib/avatar/use-alina-config";
 import type { AlinaQuestionId, AlinaStart } from "@/lib/kostnadsfri/alina-questions";
+import type { SketchEdits } from "@/lib/kostnadsfri/sketch-edits";
 import type { AlinaStyleId } from "@/lib/kostnadsfri/alina-style";
 import { withDraftLook, type DraftLookId, type DraftLooks } from "@/lib/kostnadsfri/draft-look";
 import type { KostnadsfriPageFunnelEvent } from "@/lib/kostnadsfri/funnel-events";
@@ -19,7 +21,6 @@ import {
   AlinaCube,
   DraftLookPicker,
   alinaAnswerPayload,
-  alinaChosenSections,
   type AlinaAnswerDraft,
   type AlinaAnswerPayload,
   type AlinaDraftLooks,
@@ -362,7 +363,8 @@ export function QuickDemoPage({
   const alinaReturning = Boolean(alina) && stateLoaded && canStart && inBuilder;
   /** On the way to the builder (återbesök): the page keeps its waiting look, no greeting. */
   const alinaOpening = Boolean(alina) && autoOpening;
-  const greyed = (alinaPending || alinaQuestions || alinaOpening) && !peek;
+  const editingSketch = alinaQuestions && remaining >= 1 && Boolean(alina?.planSections);
+  const greyed = !editingSketch && (alinaPending || alinaQuestions || alinaOpening) && !peek;
 
   // The cube reports the questions on screen (positions 1–3): every question at
   // once from 640 px, the side in view on a phone. Once per question and page load.
@@ -388,6 +390,10 @@ export function QuickDemoPage({
   // skickas med bygget är alltid det kunden ser.
   function pickLook(next: DraftLookId) {
     if (!draftLooks) return;
+    if (editingSketch) {
+      setLook(next === draftLooks.site.look ? undefined : next);
+      return;
+    }
     const pick = ++lookPick.current;
     setAlinaError("");
     if (next === draftLooks.site.look) {
@@ -414,7 +420,7 @@ export function QuickDemoPage({
   // `start` bär Alinas svar och skickas bara från hennes byggknapp. Den som är
   // inloggad med ett annat konto byts till inbjudans konto av servern, utan steg
   // (ägarbeslut 2026-12-08).
-  async function openBuilder(start?: { answers: AlinaAnswerPayload[]; sections?: string[]; style?: AlinaStyleId; look?: DraftLookId }) {
+  async function openBuilder(start?: { answers: AlinaAnswerPayload[]; sections?: string[]; style?: AlinaStyleId; look?: DraftLookId; edits?: SketchEdits }) {
     const fromAlina = alinaQuestions || alinaReturning;
     // Sent before the request: the page navigates away on success. Once per
     // page load: a retry after `bygg-fel` must not replace the time to the
@@ -499,12 +505,6 @@ export function QuickDemoPage({
     }
   }
 
-  // The plan as it stands, when a build will start. The cube shows it from the
-  // first view, so the build can start before every question has an answer.
-  const plannedIds =
-    alina && alinaQuestions && remaining >= 1
-      ? alinaChosenSections(alina, answers, planToggles).filter((section) => section.selected).map((section) => section.id)
-      : [];
   // The server takes the answers in the questions' own order.
   const orderedAnswers = alina
     ? alina.questions.flatMap((question) => answers.filter((item) => item.questionId === question.id))
@@ -522,7 +522,7 @@ export function QuickDemoPage({
     // so the strip never covers Alina's sheet or its buttons on a first visit.
     <main className={`flex ${APP_VIEWPORT_HEIGHT_CLASS} min-h-96 flex-col bg-zinc-950 text-zinc-100`}>
       <header className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 border-b border-zinc-800 px-4 py-2 sm:py-2.5">
-        <div className="min-w-0">
+        <div className="min-w-0 max-sm:flex-1">
           <p className="text-xs text-zinc-400 max-sm:sr-only">Privat skiss från Sajtmaskin</p>
           <strong className="block truncate">Utformat för {companyName}</strong>
         </div>
@@ -562,7 +562,10 @@ export function QuickDemoPage({
           )}
           {live && (
             <button className={secondary} type="button" onClick={download} disabled={Boolean(busy)}>
-              {inBuilder ? "Ladda ned skissen" : "Ladda ned"}
+              {editingSketch ? <>
+                <Download aria-hidden="true" className="size-4 sm:hidden" />
+                <span className="max-sm:sr-only">Ladda ned ursprungsförslaget</span>
+              </> : inBuilder ? "Ladda ned skissen" : "Ladda ned"}
             </button>
           )}
           {canBuild && !alinaQuestions && (
@@ -584,8 +587,6 @@ export function QuickDemoPage({
         {message}
       </div>
       <div ref={areaRef} className={`relative flex min-h-0 flex-1 justify-center bg-zinc-900${alina ? " overflow-hidden" : ""}`}>
-        {/* Alina comes before the base page in the source, so Tab reaches her
-            choices first; she is positioned on top, so the layout is the same. */}
         {alina && (alinaPending || alinaOpening) && (
           <AlinaWaiting text={alinaOpening ? "Öppnar byggaren …" : undefined} />
         )}
@@ -600,8 +601,10 @@ export function QuickDemoPage({
             onAnswer={answer}
             onReopen={reopen}
             onQuestionsShown={questionsShown}
-            onBuild={() =>
+            mobile={device === "mobile"}
+            onBuild={(plannedIds, edits) =>
               openBuilder({
+                ...(edits && { edits }),
                 answers: orderedAnswers.map(alinaAnswerPayload),
                 ...(plannedIds.length > 0 ? { sections: plannedIds } : {}),
                 ...(style && remaining >= 1 ? { style } : {}),
@@ -661,7 +664,7 @@ export function QuickDemoPage({
             }}
           />
         )}
-        <iframe
+        {!editingSketch && <iframe
           // While the page is greyed it is being "created": keep it out of the Tab order.
           tabIndex={greyed ? -1 : undefined}
           className={`${
@@ -679,7 +682,7 @@ export function QuickDemoPage({
           sandbox=""
           referrerPolicy="no-referrer"
           srcDoc={html}
-        />
+        />}
         {greyed && (
           // Byggarens rörelselager (globals.css): skannerlinje och kantljus, så
           // att sidan ser ut att skapas. Stillas av prefers-reduced-motion.

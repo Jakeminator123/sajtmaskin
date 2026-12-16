@@ -19,6 +19,7 @@
  * Gäller sektioner och ordning också när kunden valt en annan stil än «Som
  * skissen»; utseendet följer då stilvalet (`campaign-first-build.ts`).
  */
+import { applyMailEdits, type SketchEdits } from "./sketch-edits";
 import type { AlinaPlanAnswer, AlinaPlanPartId, AlinaPlanSite } from "./alina-plan";
 import { mailSketch, orderMailSections, type DraftSectionRef, type StartPageFloor, type Zone } from "./mail-sketch";
 import { draftLookOptions, type DraftLookId } from "./draft-look";
@@ -190,9 +191,10 @@ export function startPageFloor(
   site: QuickSite,
   answers: ReadonlyArray<AlinaPlanAnswer>,
   chosen: ReadonlyArray<string>,
+  edits?: SketchEdits,
 ): StartPageFloor {
   // The plan as the cube showed it: a part the draft has is preselected, so unticking it takes it out.
-  return orderMailSections(draftSectionRefs(site), alinaPlanSiteFor(site), answers, chosen);
+  return applyMailEdits(orderMailSections(draftSectionRefs(site), alinaPlanSiteFor(site), answers, chosen), edits);
 }
 
 export function projectMailSketch(site: QuickSite, floor: StartPageFloor, name: string, look?: DraftLookId) {

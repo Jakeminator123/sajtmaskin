@@ -14,10 +14,11 @@
  *
  * Det som följer med till bygget är kraven och valen, aldrig samtalet.
  */
-import { useCallback, useEffect, useId, useMemo, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
+import { useCallback, useEffect, useId, useMemo, useRef, useState, type FormEvent, type KeyboardEvent, type ReactNode } from "react";
 import { Check, Loader2, Send, Square, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
+import { AlinaFace } from "@/components/alina-library/lab-bits";
 import { SketchSite } from "@/components/alina-library/SketchSite";
 import { askAboutPartPrefix } from "@/components/alina-library/lab-text";
 import {
@@ -288,6 +289,7 @@ export type PrepAlinaController = Pick<
 > & Partial<Pick<PreparationController, "facts">>;
 
 export interface PrepAlinaColumnProps {
+  children?: ReactNode;
   askPartRef?: React.RefObject<((part: SketchPart) => void) | null>;
   autoRequest?: boolean;
   /** Present only in the free-text sketch flow. */
@@ -315,6 +317,7 @@ export interface PrepAlinaColumnProps {
 }
 
 export function PrepAlinaColumn({
+  children,
   askPartRef,
   autoRequest = true,
   projectId,
@@ -339,6 +342,12 @@ export function PrepAlinaColumn({
     return () => { askPartRef.current = null; };
   }, [askPartRef, inputId]);
   const [turns, setTurns] = useState<Turn[]>([]);
+  const latestState = turns.at(-1)?.state;
+  const conversation = useRef<HTMLOListElement>(null);
+  useEffect(() => {
+    const log = conversation.current;
+    if (log) log.scrollTop = log.scrollHeight;
+  }, [turns.length, latestState]);
   const [running, setRunning] = useState(false);
   const sessionRef = useRef<string | undefined>(undefined);
   const abortRef = useRef<AbortController | null>(null);
@@ -527,7 +536,7 @@ export function PrepAlinaColumn({
     // Do not spend the one click on Strict Mode's throwaway mount.
     let active = true;
     queueMicrotask(() => {
-      if (active && !abortRef.current && takeSketchRequest(projectId)) askForSketch();
+      if (active && !abortRef.current && takeSketchRequest(projectId) && !controllerRef.current.basis.sketch) askForSketch();
     });
     return () => { active = false; };
   }, [askForSketch, autoRequest, disabled, projectId, running, sketchText]);
@@ -548,160 +557,174 @@ export function PrepAlinaColumn({
   const { basis, proposals } = controller;
 
   return (
-    <section aria-labelledby="prep-alina-title" className="space-y-3" data-testid="prep-alina-column">
-      <div>
-        <h3 id="prep-alina-title" className="text-foreground text-sm font-semibold tracking-tight">
-          {autoRequest && sketchText !== undefined ? "Skissa med Alina" : "Fråga Alina"}
-        </h3>
-        <p className="text-muted-foreground text-xs leading-relaxed">
-          Alina föreslår, du väljer. Inget läggs till förrän du klickar, och samtalet följer inte med till bygget.
-        </p>
-      </div>
-
-      {proposals.length > 0 ? (
-        <ul aria-label="Alinas förslag att ta ställning till" className="space-y-2">
-          {proposals.map((proposal) => {
-            const { title, lines } = proposalLines(proposal, basis);
-            const gallery = offerGallery(proposal.patch.sketch, basis.choices);
-            return (
-              <li key={proposal.id} className="border-brand-blue/30 bg-brand-blue/5 space-y-1.5 rounded-md border px-3 py-2">
-                <p className="text-foreground text-xs font-medium">{title}</p>
-                {proposal.patch.sketch && <SketchSite sketch={proposal.patch.sketch} photos={basis.sourcePhotos} business={controller.facts?.business}
-                  galleryExcluded={basis.choices.excludedDossierIds?.includes(GALLERY_ID)} />}
-                <ul className="text-muted-foreground list-disc space-y-0.5 pl-4 text-xs">
-                  {lines.map((line, index) => <li key={`${index}:${line}`} className="break-words">{line}</li>)}
-                </ul>
-                {proposal.patch.sketch && <SketchStyle tokens={proposal.patch.sketch.tokens} />}
-                {gallery ? (
-                  <p className="text-xs">Skissen nämner ett galleri. Välj bildgalleri för att få öppningsbara bilder. Utan egna godkända bilder används märkta exempelbilder.</p>
-                ) : null}
-                <fieldset disabled={running} className="flex flex-wrap gap-2 pt-1">
+    <section aria-labelledby="prep-alina-title" className="grid min-w-0 items-start gap-4 @min-[54rem]:grid-cols-[minmax(0,1fr)_20rem]" data-testid="prep-alina-column">
+      <div className="min-w-0 space-y-3">
+        {proposals.length > 0 ? (
+          <ul aria-label="Alinas förslag att ta ställning till" className="space-y-2">
+            {proposals.map((proposal) => {
+              const { title, lines } = proposalLines(proposal, basis);
+              const gallery = offerGallery(proposal.patch.sketch, basis.choices);
+              return (
+                <li key={proposal.id} className="space-y-3 rounded-xl border border-brand-teal/30 bg-brand-teal/5 p-3">
+                  <p className="text-foreground text-xs font-medium">{title}</p>
+                  {proposal.patch.sketch && <SketchSite sketch={proposal.patch.sketch} photos={basis.sourcePhotos} business={controller.facts?.business}
+                    galleryExcluded={basis.choices.excludedDossierIds?.includes(GALLERY_ID)} />}
+                  <details open={!proposal.patch.sketch} className="text-muted-foreground text-xs">
+                    <summary className="cursor-pointer font-medium text-foreground">Visa förslagets detaljer</summary>
+                    <ul className="mt-2 list-disc space-y-1 pl-4">
+                    {lines.map((line, index) => <li key={`${index}:${line}`} className="break-words">{line}</li>)}
+                    </ul>
+                  </details>
+                  {proposal.patch.sketch && <SketchStyle tokens={proposal.patch.sketch.tokens} />}
                   {gallery ? (
-                    <Button type="button" size="xs" disabled={disabled} onClick={() => controller.applyProposal(proposal.id, true)}>
-                      Tillämpa med bildgalleri
-                    </Button>
+                    <p className="text-xs">Skissen nämner ett galleri. Välj bildgalleri för att få öppningsbara bilder. Utan egna godkända bilder används märkta exempelbilder.</p>
                   ) : null}
-                  <Button type="button" size="xs" variant="outline" disabled={disabled} onClick={() => controller.applyProposal(proposal.id)}>
-                    <Check className="size-3" aria-hidden="true" />
-                    {gallery ? "Tillämpa bara skissen" : "Tillämpa"}
-                  </Button>
-                  <Button type="button" size="xs" variant="ghost" disabled={disabled} onClick={() => controller.dismissProposal(proposal.id)}>
-                    <X className="size-3" aria-hidden="true" />
-                    Avfärda
-                  </Button>
-                </fieldset>
-              </li>
-            );
-          })}
-        </ul>
-      ) : null}
-
-      {turns.length > 0 ? (
-        <ol aria-live="polite" className="space-y-3">
-          {turns.map((turn) => (
-            <li key={turn.id} className="space-y-1.5">
-              <p className="bg-muted/50 text-foreground ml-6 rounded-md px-2.5 py-1.5 text-sm break-words">{turn.question}</p>
-              {turn.state === "running" && !turn.answer ? (
-                <p className="text-muted-foreground inline-flex items-center gap-1.5 text-xs">
-                  <Loader2 className="size-3 animate-spin" aria-hidden="true" />
-                  Alina tänker…
-                </p>
-              ) : null}
-              {turn.answer ? <p className="text-foreground text-sm leading-relaxed break-words whitespace-pre-line">{turn.answer}</p> : null}
-              {turn.contact && onReviewContact && turn.state === "done" ? (
-                <div className="space-y-2 rounded-md border p-3 text-xs break-words">
-                  <p>Kontaktförslag från {turn.contact.host} · {[turn.contact.email, turn.contact.phone].filter(Boolean).join(" · ")}</p>
-                  <Button type="button" size="xs" variant="outline" disabled={disabled}
-                    onClick={() => turn.contact && onReviewContact(turn.contact)}>
-                    Granska under Om företaget
-                  </Button>
-                </div>
-              ) : null}
-              {turn.approvalUrl && turn.state === "done" && turn === turns.at(-1) ? (
-                <div className="space-y-2 rounded-md border p-3 text-sm">
-                  <p>Får Alina läsa den här sidan?</p>
-                  <p className="text-muted-foreground break-all" dir="ltr">{turn.approvalUrl}</p>
-                  <div className="flex flex-wrap gap-2">
-                    <Button
-                      type="button"
-                      size="sm"
-                      disabled={disabled || running || pendingSketch}
-                      onClick={() => void ask(`Läs sidan ${turn.approvalUrl}\nFortsätt med min förra fråga.`, true)}
-                    >
-                      Läs sidan
+                  <fieldset disabled={running} className="flex flex-wrap gap-2 pt-1">
+                    {gallery ? (
+                      <Button type="button" size="xs" disabled={disabled} onClick={() => controller.applyProposal(proposal.id, true)}>
+                        Tillämpa med bildgalleri
+                      </Button>
+                    ) : null}
+                    <Button type="button" size="xs" variant="outline" disabled={disabled} onClick={() => controller.applyProposal(proposal.id)}>
+                      <Check className="size-3" aria-hidden="true" />
+                      {gallery ? "Tillämpa bara skissen" : "Tillämpa"}
                     </Button>
-                    <Button
-                      type="button"
-                      size="sm"
-                      variant="outline"
-                      disabled={disabled || running}
-                      onClick={() => patchTurn(turn.id, { approvalUrl: undefined })}
-                    >
-                      Hoppa över
+                    <Button type="button" size="xs" variant="ghost" disabled={disabled} onClick={() => controller.dismissProposal(proposal.id)}>
+                      <X className="size-3" aria-hidden="true" />
+                      Avfärda
+                    </Button>
+                  </fieldset>
+                </li>
+              );
+            })}
+          </ul>
+        ) : null}
+
+        {children}
+      </div>
+      <div className="min-w-0 space-y-3 rounded-xl border border-border/70 bg-background/60 p-4 @min-[54rem]:sticky @min-[54rem]:top-0">
+        <div className="flex items-center gap-3">
+          <AlinaFace size={38} />
+          <div>
+            <h3 id="prep-alina-title" className="text-foreground text-base font-semibold tracking-tight">
+              {autoRequest && sketchText !== undefined ? "Skissa med Alina" : "Fråga Alina"}
+            </h3>
+            <p className="text-muted-foreground text-xs">Du godkänner varje ändring.</p>
+          </div>
+        </div>
+        <p className="text-sm leading-relaxed text-foreground">
+          {pendingSketch ? "Granska mitt förslag. När du har tillämpat det kan vi finslipa varje sektion."
+            : basis.sketch ? "Klicka på Redigera i skissen eller berätta vad du vill ändra. Jag utgår från dina sparade val."
+            : running ? "Jag läser ditt underlag och förbereder ett förslag."
+            : "Vad ska dina besökare kunna göra på sidan? Berätta om verksamheten och vem du vill nå."}
+        </p>
+        {turns.length > 0 ? (
+          <ol ref={conversation} aria-live="polite" className="max-h-[36dvh] space-y-3 overflow-y-auto pr-1">
+            {turns.map((turn) => (
+              <li key={turn.id} className="space-y-1.5">
+                <p className="bg-muted/50 text-foreground ml-6 rounded-md px-2.5 py-1.5 text-sm break-words">{turn.question}</p>
+                {turn.state === "running" && !turn.answer ? (
+                  <p className="text-muted-foreground inline-flex items-center gap-1.5 text-xs">
+                    <Loader2 className="size-3 animate-spin" aria-hidden="true" />
+                    Alina tänker…
+                  </p>
+                ) : null}
+                {turn.answer ? <p className="text-foreground text-sm leading-relaxed break-words whitespace-pre-line">{turn.answer}</p> : null}
+                {turn.contact && onReviewContact && turn.state === "done" ? (
+                  <div className="space-y-2 rounded-md border p-3 text-xs break-words">
+                    <p>Kontaktförslag från {turn.contact.host} · {[turn.contact.email, turn.contact.phone].filter(Boolean).join(" · ")}</p>
+                    <Button type="button" size="xs" variant="outline" disabled={disabled}
+                      onClick={() => turn.contact && onReviewContact(turn.contact)}>
+                      Granska under Om företaget
                     </Button>
                   </div>
-                </div>
-              ) : null}
-              {turn.cards.length > 0 ? (
-                <>
-                  <ul className="space-y-1">
-                    {turn.cards.map((card) => (
-                      <li key={card.id} className="border-border/60 rounded-md border px-2.5 py-1.5 text-xs">
-                        <span className="text-foreground font-medium">{card.title}</span>
-                        {card.placement ? <span className="text-muted-foreground"> · {card.placement}</span> : null}
-                        <p className="text-muted-foreground mt-0.5 leading-relaxed">{card.why}</p>
-                      </li>
-                    ))}
-                  </ul>
-                  <p className="text-muted-foreground text-xs">
-                    Korten står som förslag under «Krav på sajten». Klicka «Lägg till» på dem du vill ha med.
+                ) : null}
+                {turn.approvalUrl && turn.state === "done" && turn === turns.at(-1) ? (
+                  <div className="space-y-2 rounded-md border p-3 text-sm">
+                    <p>Får Alina läsa den här sidan?</p>
+                    <p className="text-muted-foreground break-all" dir="ltr">{turn.approvalUrl}</p>
+                    <div className="flex flex-wrap gap-2">
+                      <Button
+                        type="button"
+                        size="sm"
+                        disabled={disabled || running || pendingSketch}
+                        onClick={() => void ask(`Läs sidan ${turn.approvalUrl}\nFortsätt med min förra fråga.`, true)}
+                      >
+                        Läs sidan
+                      </Button>
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        disabled={disabled || running}
+                        onClick={() => patchTurn(turn.id, { approvalUrl: undefined })}
+                      >
+                        Hoppa över
+                      </Button>
+                    </div>
+                  </div>
+                ) : null}
+                {turn.cards.length > 0 ? (
+                  <>
+                    <ul className="space-y-1">
+                      {turn.cards.map((card) => (
+                        <li key={card.id} className="border-border/60 rounded-md border px-2.5 py-1.5 text-xs">
+                          <span className="text-foreground font-medium">{card.title}</span>
+                          {card.placement ? <span className="text-muted-foreground"> · {card.placement}</span> : null}
+                          <p className="text-muted-foreground mt-0.5 leading-relaxed">{card.why}</p>
+                        </li>
+                      ))}
+                    </ul>
+                    <p className="text-muted-foreground text-xs">
+                      Korten står som förslag under «Krav på sajten». Klicka «Lägg till» på dem du vill ha med.
+                    </p>
+                  </>
+                ) : null}
+                {turn.notice ? (
+                  <p role={turn.state === "failed" ? "alert" : "status"} className={turn.state === "failed" ? "text-xs text-amber-200" : "text-muted-foreground text-xs"}>
+                    {turn.notice}
                   </p>
-                </>
-              ) : null}
-              {turn.notice ? (
-                <p role={turn.state === "failed" ? "alert" : "status"} className={turn.state === "failed" ? "text-xs text-amber-200" : "text-muted-foreground text-xs"}>
-                  {turn.notice}
-                </p>
-              ) : null}
-            </li>
-          ))}
-        </ol>
-      ) : null}
+                ) : null}
+              </li>
+            ))}
+          </ol>
+        ) : null}
 
-      {sketchText && !running && !basis.sketch && !proposals.some((proposal) => proposal.patch.sketch) && (
-        <Button type="button" size="sm" variant="outline" disabled={disabled} onClick={askForSketch}>
-          {turns.length ? "Be om en ny skiss" : "Gör en skiss med Alina"}
-        </Button>
-      )}
-      <form className="space-y-2" onSubmit={onSubmit}>
-        {pendingSketch && <p className="text-muted-foreground text-xs">Tillämpa eller avfärda förslaget innan du frågar igen.</p>}
-        <label htmlFor={inputId} className="sr-only">
-          Din fråga till Alina
-        </label>
-        <Textarea
-          id={inputId}
-          value={text}
-          rows={2}
-          maxLength={LIBRARY_LIMITS.maxQuestionChars}
-          placeholder="Läs exempel.se och föreslå en modernare skiss"
-          disabled={disabled}
-          onChange={(event) => setText(event.target.value)}
-          onKeyDown={onKeyDown}
-          className="min-h-16 text-sm"
-        />
-        <div className="flex justify-end gap-2">
-          {running ? (
-            <Button type="button" size="sm" variant="outline" onClick={stop}>
-              <Square className="size-3.5" aria-hidden="true" />
-              Avbryt
-            </Button>
-          ) : null}
-          <Button type="submit" size="sm" disabled={disabled || pendingSketch || running || !text.trim()}>
-            {running ? <Loader2 className="size-3.5 animate-spin" aria-hidden="true" /> : <Send className="size-3.5" aria-hidden="true" />}
-            Fråga Alina
+        {sketchText && !running && !basis.sketch && !proposals.some((proposal) => proposal.patch.sketch) && (
+          <Button type="button" size="sm" variant="outline" disabled={disabled} onClick={askForSketch}>
+            {turns.length ? "Be om en ny skiss" : "Gör en skiss med Alina"}
           </Button>
-        </div>
-      </form>
+        )}
+        <form className="space-y-2" onSubmit={onSubmit}>
+          {pendingSketch && <p className="text-muted-foreground text-xs">Tillämpa eller avfärda förslaget innan du frågar igen.</p>}
+          <label htmlFor={inputId} className="sr-only">
+            Din fråga till Alina
+          </label>
+          <Textarea
+            id={inputId}
+            value={text}
+            rows={2}
+            maxLength={LIBRARY_LIMITS.maxQuestionChars}
+            placeholder={basis.sketch ? "Gör startsidan luftigare och lyft fram kontakt…" : "Berätta om företaget eller klistra in en webbadress…"}
+            disabled={disabled}
+            onChange={(event) => setText(event.target.value)}
+            onKeyDown={onKeyDown}
+            className="min-h-16 text-sm"
+          />
+          <div className="flex justify-end gap-2">
+            {running ? (
+              <Button type="button" size="sm" variant="outline" onClick={stop}>
+                <Square className="size-3.5" aria-hidden="true" />
+                Avbryt
+              </Button>
+            ) : null}
+            <Button type="submit" size="sm" disabled={disabled || pendingSketch || running || !text.trim()}>
+              {running ? <Loader2 className="size-3.5 animate-spin" aria-hidden="true" /> : <Send className="size-3.5" aria-hidden="true" />}
+              Fråga Alina
+            </Button>
+          </div>
+        </form>
+      </div>
     </section>
   );
 }

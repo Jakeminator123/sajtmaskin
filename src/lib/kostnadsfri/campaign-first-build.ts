@@ -8,6 +8,8 @@ import {
   type NormalizedAlinaAnswer,
 } from "./alina-start-prompt";
 import { withoutContacts } from "./contact-details";
+import type { SketchEdits } from "./sketch-edits";
+import type { StartPageFloor } from "./mail-sketch";
 import { projectMailSketch, startPageFloor } from "./draft-floor";
 import { DRAFT_LAYOUTS, draftLookLayout, withDraftLook, type DraftLookId } from "./draft-look";
 import { quickSitePhotoNote, type QuickSite } from "./quick-site";
@@ -45,6 +47,7 @@ export type CampaignFirstBuildInput = {
    * the draft's own look. The reference then shows that look's colours and hero.
    */
   look?: DraftLookId;
+  edits?: SketchEdits;
   /**
    * One page, from an older client's tick: the plan no longer has the tick,
    * since one page is the first build's default (ägarbeslut 2026-12-10). The
@@ -159,12 +162,14 @@ function answerLines(input: CampaignFirstBuildInput): string[] {
   });
 }
 
-function draftLines(site: QuickSite, lookChosen: boolean): string[] {
-  const heading = site.heading.replace(/\n+/g, " ");
+function draftLines(site: QuickSite, lookChosen: boolean, approved?: StartPageFloor): string[] {
+  const hero = approved?.sections.find((section) => section.kind === "hero");
+  const heading = (hero?.heading ?? site.heading).replace(/\n+/g, " ");
   const lines = withoutContacts(cleanText(heading)) ? [`- Heading: ${quotedPublic(heading, 120)}`] : [];
   // The company may have edited the heading and the introduction on the draft.
   if (withoutContacts(cleanText(site.introduction))) lines.push(`- Introduction: ${quotedPublic(site.introduction, 300)}`);
-  const offer = site.offerings.slice(0, 6).filter((item) => withoutContacts(cleanText(item.title)));
+  const offer = approved && !approved.sections.some((section) => section.kind === "offer")
+    ? [] : site.offerings.slice(0, 6).filter((item) => withoutContacts(cleanText(item.title)));
   if (offer.length > 0) lines.push(`- Offer shown: ${offer.map((item) => quotedPublic(item.title, 80)).join(", ")}`);
   if (!isThemed(site)) {
     const look = PHOTO_LOOK[String(site.template)];
@@ -174,7 +179,8 @@ function draftLines(site: QuickSite, lookChosen: boolean): string[] {
       `- Colours: ${colours(look.palette)}`,
       `- Typefaces: headings ${look.headings}; body text ${BODY_TYPEFACE}`,
       `- Header and hero: a slim header with the name and a short menu; ${look.hero}`,
-      "- Section order: 1. hero (the heading above), 2. offer with a second photograph beside its list, then a footer with the company's name",
+      approved ? "- Section order: see the company's final section list below."
+        : "- Section order: 1. hero (the heading above), 2. offer with a second photograph beside its list, then a footer with the company's name",
       "- Imagery: two photographs, one large in the hero and one beside the offer",
     );
     return lines;
@@ -192,7 +198,8 @@ function draftLines(site: QuickSite, lookChosen: boolean): string[] {
     `- Primary button: ${draftPrimaryButton(palette, draftLookLayout(site.look as DraftLookId))}, in the hero and wherever the main call to action repeats`,
     `- Typefaces: headings ${typeface}${theme.upper ? ", uppercase" : ""}, weight ${theme.display.weight}; body text ${BODY_TYPEFACE}`,
     `- Header and hero: a header bar with a monogram, the name and a short menu; ${DRAFT_LAYOUTS[draftLookLayout(site.look as DraftLookId)].cue}`,
-    `- Section order: ${order.join(", ")}, then a footer with the company's name`,
+    approved ? "- Section order: see the company's final section list below."
+      : `- Section order: ${order.join(", ")}, then a footer with the company's name`,
     quickDraftHasDrawnHero(site)
       ? "- Imagery: no photographs; the hero's panel is a flat drawn illustration in the colours above, and the offer is text cards without pictures"
       : "- Imagery: no photographs; the hero's panel shows the monogram and the first offer titles, and the offer is text cards without pictures",
@@ -332,8 +339,7 @@ function draftPhotoLines(site: QuickSite, photos: readonly CampaignDraftPhotoRef
 }
 
 /** «1. «Det här gör vi.» (the draft's offer; the part «Tjänster», id "tjanster"): …» */
-function floorLines(input: CampaignFirstBuildInput, site: QuickSite): string[] {
-  const floor = startPageFloor(site, input.answers, input.sections);
+function floorLines(input: CampaignFirstBuildInput, site: QuickSite, floor: StartPageFloor): string[] {
   const { sections, unchosen } = floor;
   const sketch = projectMailSketch(site, floor, input.facts.companyName, input.look);
   const lines = sections.map((section, index) => {
@@ -352,6 +358,8 @@ function floorLines(input: CampaignFirstBuildInput, site: QuickSite): string[] {
   });
   return [
     "The draft's sections are the floor: keep their headings and order. Build every section below on the start page, including the company's additions.",
+    ...(floor.motion === "off" ? ["No animations or motion effects anywhere on the site."]
+      : floor.motion === "minimal" ? ["Use a gentle fade-in on each section. Respect reduced motion."] : []),
     ...lines,
     EXTRA_SECTION_RULE,
     // SKISSGOLV2 T3: an unticked part is never built, not as one of the new sections either.
@@ -385,6 +393,7 @@ export function buildCampaignFirstBuildContext(
   // The reference shows the look the company chose; a photo template has only its own.
   const lookChosen = input.look !== undefined && isThemed(input.site);
   const site = withDraftLook(input.site, input.look);
+  const floor = startPageFloor(site, input.answers, input.sections, input.edits);
   const founded = isThemed(site) ? site.founded : undefined;
   const activity = input.activity ? capText(withoutContacts(cleanText(input.activity)), ACTIVITY_MAX) : "";
   const company = [
@@ -397,6 +406,7 @@ export function buildCampaignFirstBuildContext(
   const answers = answerLines(input);
   // The labels and instructions are the server's own (`alina-plan.ts`), not customer text.
   const plan = alinaPlanBuildHints(site, input.answers, input.sections);
+  const approved = input.edits || plan.length > 0 ? floor : undefined;
   // The route plan cuts pages over its ceiling from the end, so without this the
   // last parts (contact among them) could vanish. The cube says the same (`alinaPlanLine`).
   const onePage = input.onePage === true;
@@ -433,7 +443,7 @@ export function buildCampaignFirstBuildContext(
     ["### Rules", ...rules].join("\n"),
     // Right after the rules: the company's and the customer's text below can
     // never push it out under the cap, and it is the server's own description.
-    ["### The draft the company saw (design reference, not code)", ...draftLines(site, lookChosen)].join("\n"),
+    ["### The draft the company saw (design reference, not code)", ...draftLines(site, lookChosen, approved)].join("\n"),
     // Right after the draft: the server's own text, which the cap never reaches.
     photos.length > 0 ? draftPhotoLines(site, photos).join("\n") : null,
     ["### Company (public register)", ...company].join("\n"),
@@ -442,7 +452,7 @@ export function buildCampaignFirstBuildContext(
       "### The start page's sections, in this order",
       ...(onePage ? ["Every section below is a section of the one page."] : []),
       ...(pageLimit ? [pageLimit] : []),
-      ...floorLines(input, site),
+      ...floorLines(input, site, floor),
     ].join("\n"),
   ].filter((block): block is string => Boolean(block)).join("\n\n");
   return context.length <= CONTEXT_MAX ? context : capText(context, CONTEXT_MAX);

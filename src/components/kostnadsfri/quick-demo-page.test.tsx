@@ -399,25 +399,34 @@ describe("QuickDemoPage med Alinas frågor (mejlets korta länk)", () => {
     await within(panel).findByRole("alert");
   });
 
-  it("förväljer på kuben de delar skissen har en sektion för, och skickar dem (SKISSGOLV2)", async () => {
+  it("visar mejlets skiss direkt och skickar ändringar, rörelse och valda delar ihop", async () => {
     const fetchMock = answerFlow({ remaining: 3, canStart: true, inBuilder: false }, async () => new Response(JSON.stringify({ error: "Försök igen." }), { status: 503 }));
     // Transport förväljer inte «Om oss», men skissen har en om-sektion: kuben visar den ikryssad.
     expect(draftPlanParts(site)).toContain("om-oss");
     render(<QuickDemoPage {...mailProps} alina={{ ...alina, planSections: draftSectionRefs(site) }} />);
     await screen.findByRole("heading", { name: alina.questions[0].prompt });
     const panel = screen.getByRole("complementary", { name: "Alina, Sajtmaskins sajtagent" });
-    fireEvent.click(within(panel).getByRole("button", { name: "Visa skissen med mina val" }));
-    const dialog = await screen.findByRole("dialog", { name: /Din skiss för/ });
-    const visual = within(dialog).getByRole("group", { name: "Visuell skiss" });
-    const toggle = within(dialog).getByRole("button", { name: "Om oss" });
+    const visual = await screen.findByRole("group", { name: "Visuell skiss" });
+    expect(screen.queryByTitle("Skiss för Jalles Taxi AB")).toBeNull();
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(within(visual).getAllByText("Taxi · Kiruna").length).toBeGreaterThan(0);
+    fireEvent.click(within(panel).getByRole("button", { name: "Flygtaxi" }));
+    expect(within(visual).getAllByText("Flygtaxi").length).toBeGreaterThan(1);
+    fireEvent.click(within(visual).getAllByRole("button", { name: /^Redigera / })[0]);
+    const dialog = within(await screen.findByRole("dialog", { name: "Ändra rubrik" }));
+    fireEvent.change(dialog.getByLabelText("Rubrik"), { target: { value: "Taxi från Kiruna" } });
+    fireEvent.click(dialog.getByRole("button", { name: "Spara rubrik" }));
+    expect(await within(visual).findByText("Taxi från Kiruna")).toBeTruthy();
+    fireEvent.change(screen.getByLabelText("Rörelse"), { target: { value: "minimal" } });
+    const toggle = within(panel).getByRole("button", { name: "Om oss" });
     const count = visual.querySelectorAll("section").length;
     fireEvent.click(toggle);
     expect(visual.querySelectorAll("section")).toHaveLength(count - 1);
     fireEvent.click(toggle);
-    fireEvent.keyDown(dialog, { key: "Escape" });
     fireEvent.click(within(panel).getByRole("button", { name: "Bygg vår sajt" }));
     await screen.findByTestId("alina-handoff");
     const builderCall = fetchMock.mock.calls.find((call) => bodyOf(call).kind === "builder");
+    expect(bodyOf(builderCall).start.edits).toEqual({ headings: [{ key: "hero-start-1", title: "Taxi från Kiruna" }], motion: "minimal" });
     expect(bodyOf(builderCall).start.sections).toEqual(["start", "tjanster", "bokning", "omrade", "om-oss", "kontakt"]);
     await within(panel).findByRole("alert");
   });

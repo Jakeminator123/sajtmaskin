@@ -49,6 +49,7 @@ export type StartPageSection = {
 };
 
 export type StartPageFloor = {
+  motion?: "off" | "minimal";
   /** The start page's sections, in order: the draft's floor with the chosen parts it lacks. */
   sections: StartPageSection[];
   /** The labels of the parts the company took out on the cube: preselected, then removed. */
@@ -114,10 +115,12 @@ export function orderMailSections(draft: readonly DraftSectionRef[], planSite: A
  * Recreate from the server's own plan on submission. No customer HTML or executable code. */
 export function mailSketch(floor: StartPageFloor, name: string, look?: DraftLookOption) {
   const sketch = createEmptySketch(withoutContacts(name));
+  if (floor.motion) sketch.tokens.motion = floor.motion;
   const colors = look?.colours;
   if (colors) sketch.tokens = { ...sketch.tokens, primary: colors.deep, accent: colors.accent, background: colors.paper };
   const result = applySketchOps(sketch, floor.sections.map((section) => ({
     op: "add_part", kind: "section", slot: section.part ?? null,
+    ...(floor.motion === "minimal" && { effects: [{ id: "scroll-reveal" as const, origin: "added" as const }] }),
     ...(section.kind === "hero" && look && draftLookLayout(look.look) === 1 && {
       tokens: { background: look.colours.deep, primary: look.colours.paper },
     }),
