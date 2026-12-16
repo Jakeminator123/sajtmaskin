@@ -76,7 +76,9 @@ export const preparationBasisSchema = z.strictObject({
     id: z.union([z.number(), z.string()]).refine((id) => parseMediaLibraryId(id) !== null),
     url: z.string().max(2048).refine((url) => hostedMediaUrl(url) === url),
     sourceKey: z.string().regex(/^[a-f0-9]{64}$/),
+    hero: z.literal(true).optional(),
   })).max(MAX_SOURCE_PHOTOS).refine((photos) =>
+    photos.filter((photo) => photo.hero).length <= 1 &&
     new Set(photos.map((p) => String(p.id))).size === photos.length &&
     new Set(photos.map((p) => p.sourceKey)).size === photos.length &&
     new Set(photos.map((p) => p.url)).size === photos.length).optional(),

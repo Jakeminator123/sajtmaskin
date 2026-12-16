@@ -213,6 +213,7 @@ async function createChatAfterAcquiringInitLock(input: {
 
 type PreparedStart = PreparedCreateRequest & {
   owner: PreparationOwner; key: string; sourcePhotos?: ReturnType<typeof normalizeRequestAttachments>;
+  heroPhotoUrl?: string;
 };
 
 const PREPARATION_REFUSALS = {
@@ -288,7 +289,8 @@ async function claimPreparedStart(input: {
       const sourcePhotos = await resolveSourcePhotos(photos, owner);
       if (!sourcePhotos) return { response: preparationRefusal(409, "preparation_photos_changed",
         "En vald bild är inte längre tillgänglig i projektet. Ta bort den eller välj om bilden. Inget har dragits.") };
-      return { start: { ...mapped.request, owner, key, sourcePhotos } };
+      const heroPhotoUrl = sourcePhotos[photos.findIndex((photo) => photo.hero)]?.url;
+      return { start: { ...mapped.request, owner, key, sourcePhotos, heroPhotoUrl } };
     } catch {
       return { response: preparationRefusal(503, "preparation_photos_unreadable",
         "Bilderna gick inte att kontrollera just nu. Försök igen. Inget har dragits.") };
@@ -549,7 +551,10 @@ export async function handleCreateChatStreamPost(req: Request): Promise<Response
         let optimizedMessage = [promptOrchestration.finalMessage, studioOrder?.pageCopy,
           prepared?.sketch?.orderText, prepared?.sketch?.sourceSeeds,
           prepared?.sourcePhotos?.length && [
-            "APPROVED CUSTOMER PHOTOS. Use every URL below verbatim as an image on the site, in order.",
+            "APPROVED CUSTOMER PHOTOS. Use the exact URLs in the numbered list, in gallery order.",
+            ...(prepared.heroPhotoUrl ? [
+              `CUSTOMER-SELECTED HERO: ${prepared.heroPhotoUrl} MUST be the main visible image at the top of the homepage on desktop and mobile. Keep its original place in the gallery too. This overrides any suggested hero image.`,
+            ] : []),
             "If there is a gallery, use exactly these photos as its items, even if fewer than six. No examples, stock, placeholders, duplicates or links to the old site. Never fetch any other source photo.",
             ...prepared.sourcePhotos.map(({ url }, index) => `Photo ${index + 1}: ${url}`),
           ].join("\n"),

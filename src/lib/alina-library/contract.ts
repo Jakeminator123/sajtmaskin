@@ -36,6 +36,8 @@ export interface LibraryItemFacts {
   /** Other registry items the item declares. */
   registryDependencies: string[];
   license: string | null;
+  /** Official item whose structured Studio metadata points at the upstream repository license. */
+  verifiedShadcnItem?: string;
   sourceUrl: string | null;
   compatibility: LibraryCompatibility;
   /** Why the static check landed where it did, in the library's own words. */
@@ -171,7 +173,10 @@ export type LibraryTurnEvent = Exclude<LibraryChatEvent, { type: "sketch" }> | L
  */
 export type SourcePhotoOffer = {
   pageUrl: string;
-  photos: { url: string; sourceKey: string; alt: string; recommended: boolean }[];
+  photos: {
+    url: string; sourceKey: string; alt: string; recommended: boolean;
+    larger?: { url: string; sourceKey: string }[];
+  }[];
 };
 
 export type LibraryChatEvent =

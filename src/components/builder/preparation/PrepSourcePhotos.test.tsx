@@ -23,6 +23,7 @@ function setup(id: number | string = "8") {
   expect(screen.queryByRole("img")).toBeNull();
   fireEvent.click(screen.getByText("Visa bilder (7)"));
   const boxes = screen.getAllByRole("checkbox") as HTMLInputElement[];
+  screen.getAllByRole("img").forEach((img) => fireEvent.load(img));
   return { request, props, boxes, ...view };
 }
 
@@ -48,6 +49,68 @@ it("kopierar enbart godkända bilder till det öppna projektet", async () => {
   fireEvent.click(screen.getByText("Ta bort från bygget"));
   expect(props.onChange).toHaveBeenLastCalledWith([]);
   expect(request).toHaveBeenCalledTimes(1);
+});
+
+it("visar större versioner först och kräver ett nytt val när storleken ändras", async () => {
+  const { props, rerender, request } = setup();
+  const larger = { url: "https://example.org/large.jpg", sourceKey: "b".repeat(64) };
+  const offers = [{ pageUrl, photos: [{ ...photos[1], larger: [larger] }] }];
+  rerender(<PrepSourcePhotos {...props} offers={offers} />);
+  const img = screen.getByRole("img");
+  expect(img.getAttribute("src")).toBe(larger.url);
+  fireEvent.load(img);
+  fireEvent.click(screen.getByRole("checkbox"));
+  fireEvent.click(screen.getByText("Byt storlek"));
+  expect(screen.getByText("Godkänn och använd (0)")).toBeTruthy();
+  expect(screen.getByRole("img").getAttribute("src")).toBe(photos[1].url);
+  expect(request).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByText("Byt storlek"));
+  fireEvent.error(screen.getByRole("img"));
+  expect(screen.getByRole("img").getAttribute("src")).toBe(photos[1].url);
+});
+
+it.each([[1200, 800], [400, 1000]])("jämför originalets verkliga %i px med alternativets %i px innan val", (original, alternative) => {
+  const { props, rerender, container } = setup();
+  const base = { ...photos[0], sourceKey: "c".repeat(64), url: "https://example.org/base.jpg" };
+  const other = { sourceKey: "d".repeat(64), url: "https://example.org/other.jpg" };
+  const offers = [{ pageUrl, photos: [{ ...base, larger: [other] }] }];
+  rerender(<PrepSourcePhotos {...props} offers={offers} />);
+  const measure = (url: string, width: number) => {
+    const img = container.querySelector(`img[src="${url}"]`)!;
+    Object.defineProperties(img, { naturalWidth: { value: width }, naturalHeight: { value: width / 2 } });
+    fireEvent.load(img);
+  };
+  measure(other.url, alternative);
+  expect((screen.getByRole("checkbox") as HTMLInputElement).disabled).toBe(true);
+  measure(base.url, original);
+  expect(screen.getByRole("img").getAttribute("src")).toBe(original > alternative ? base.url : other.url);
+  expect((screen.getByRole("checkbox") as HTMLInputElement).disabled).toBe(false);
+  fireEvent.click(screen.getByRole("checkbox"));
+  fireEvent.click(screen.getByText("Byt storlek"));
+  expect(screen.getByRole("img").getAttribute("src")).toBe(original > alternative ? other.url : base.url);
+  expect(screen.getByText("Godkänn och använd (0)")).toBeTruthy();
+});
+
+it("väljer, byter och avmarkerar huvudbild utan att ändra galleriordning eller skapa nya kopior", () => {
+  const { props, rerender, request } = setup();
+  const another = { id: "9", url: url + "2", sourceKey: photos[2].sourceKey };
+  const chosen = [selected, another];
+  const show = (items: typeof chosen) => rerender(<PrepSourcePhotos {...props} selected={items} />);
+  show(chosen);
+  fireEvent.click(screen.getByRole("radio", { name: "Huvudbild 2" }));
+  const updated = props.onChange.mock.calls[0][0];
+  expect(updated).toEqual([selected, { ...another, hero: true }]);
+  const basis = { ...emptyPreparationBasis(), sourcePhotos: updated };
+  expect(preparationBasisSchema.parse(basis).sourcePhotos).toEqual(updated);
+  expect(preparationBasisSchema.safeParse({ ...basis, sourcePhotos: chosen.map(p => ({ ...p, hero: true })) }).success).toBe(false);
+  show(updated);
+  fireEvent.click(screen.getByRole("radio", { name: "Huvudbild 1" }));
+  expect(props.onChange).toHaveBeenLastCalledWith([{ ...selected, hero: true }, another]);
+  fireEvent.click(screen.getByRole("radio", { name: "Låt byggaren välja" }));
+  expect(props.onChange).toHaveBeenLastCalledWith(chosen);
+  fireEvent.click(screen.getByRole("button", { name: "Ta bort bild 2 från bygget" }));
+  expect(props.onChange).toHaveBeenLastCalledWith([selected]);
+  expect(request).not.toHaveBeenCalled();
 });
 
 it("bevarar ett stort int8-id från importen i det sparade underlaget", async () => {

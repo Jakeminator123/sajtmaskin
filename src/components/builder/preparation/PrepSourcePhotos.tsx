@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import type { SourcePhotoOffer } from "@/lib/alina-library/contract";
 import { MAX_SOURCE_PHOTOS, type SourcePhoto } from "@/lib/builder/preparation/types";
@@ -40,6 +40,9 @@ type Props = {
 export function PrepSourcePhotos({ projectId, offers, selected, disabled, onChange, onBusyChange, onPendingChange }: Props) {
   const [page, setPage] = useState<string>();
   const [picks, setPicks] = useState<string[]>([]);
+  const heroGroup = useId();
+  const [sizes, setSizes] = useState<Record<string, string>>({});
+  const [dimensions, setDimensions] = useState<Record<string, { label: string; pixels: number } | null>>({});
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const active = useRef<AbortController | null>(null);
@@ -50,12 +53,37 @@ export function PrepSourcePhotos({ projectId, offers, selected, disabled, onChan
 
   const offer = offers.find((item) => item.pageUrl === page);
   const chosen = new Set(selected.map((item) => item.sourceKey));
-  const pending = picks.flatMap((key) => offer?.photos.find((item) => item.sourceKey === key && !chosen.has(key)) ?? []);
+  const candidates = offer?.photos.map((item) => {
+    const variants = [...(item.larger ?? []), { url: item.url, sourceKey: item.sourceKey }];
+    const available = variants.filter((v) => dimensions[v.sourceKey] !== null);
+    const measuring = available.some((v) => !dimensions[v.sourceKey]);
+    const manual = available.find((v) => v.sourceKey === sizes[item.sourceKey]);
+    // Never switch an explicit selection when another preview finishes loading.
+    const fixed = available.find((v) => chosen.has(v.sourceKey) || picks.includes(v.sourceKey)) ?? manual;
+    const best = measuring ? available[0] : available.slice().sort((a, b) =>
+      (dimensions[b.sourceKey]?.pixels ?? 0) - (dimensions[a.sourceKey]?.pixels ?? 0))[0];
+    const current = fixed ?? best ?? variants[0]!;
+    return { ...item, ...current, family: item.sourceKey, variants, available, comparing: measuring && !fixed };
+  }) ?? [];
+  const pending = picks.flatMap((key) => candidates.find((item) => item.sourceKey === key && !chosen.has(key)) ?? []);
   const full = selected.length + pending.length >= MAX_SOURCE_PHOTOS;
   useEffect(() => {
     onPendingChange(pending.length > 0);
     return () => onPendingChange(false);
   }, [onPendingChange, pending.length]);
+
+  function changeSize(item: typeof candidates[number]) {
+    const index = item.available.findIndex((v) => v.sourceKey === item.sourceKey);
+    const next = item.available[(index + 1) % item.available.length];
+    if (!next) return;
+    setPicks((list) => list.filter((key) => key !== item.sourceKey));
+    setSizes((prev) => ({ ...prev, [item.family]: next.sourceKey }));
+  }
+
+  function selectHero(key?: string) {
+    onChange(selected.map(({ id, url, sourceKey }) =>
+      sourceKey === key ? { id, url, sourceKey, hero: true } : { id, url, sourceKey }));
+  }
 
   async function approve() {
     if (!offer || disabled || active.current || !pending.length || pending.length + selected.length > MAX_SOURCE_PHOTOS) return;
@@ -90,17 +118,32 @@ export function PrepSourcePhotos({ projectId, offers, selected, disabled, onChan
       <legend className="px-1 text-sm font-medium">Bilder från webbplatsen</legend>
       <p aria-live="polite">{selected.length} av {MAX_SOURCE_PHOTOS} bilder valda till bygget</p>
       {selected.length > 0 && (
-        <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
-          {selected.map((item, index) => (
-            <div key={item.id}>
-              {/* eslint-disable-next-line @next/next/no-img-element -- Approved public media copy. */}
-              <img src={item.url} alt={`Vald bild ${index + 1}`} className="aspect-video w-full rounded-md object-cover" />
-              <Button type="button" size="xs" variant="ghost" aria-label={`Ta bort bild ${index + 1} från bygget`}
-                onClick={() => {
-                  onChange(selected.filter((p) => p.id !== item.id));
-                }}>Ta bort från bygget</Button>
-            </div>
-          ))}
+        <div className="space-y-2">
+          <p className="text-sm font-medium">Huvudbild på startsidan</p>
+          <label className="flex items-center gap-2">
+            <input type="radio" name={heroGroup} checked={!selected.some((p) => p.hero)} onChange={() => selectHero()} />
+            Låt byggaren välja
+          </label>
+          <p className="text-muted-foreground">Valet ändrar inte ordningen i bildgalleriet.</p>
+          <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
+            {selected.map((item, index) => (
+              <div key={item.id} className="min-w-0">
+                <label className={`block cursor-pointer rounded-lg border p-1.5 ${item.hero ? "border-brand-blue bg-brand-blue/10" : ""}`}>
+                  {/* eslint-disable-next-line @next/next/no-img-element -- Approved public media copy. */}
+                  <img src={item.url} alt={`Vald bild ${index + 1}`} className="aspect-video w-full rounded-md object-cover" />
+                  <span className="mt-1.5 flex items-center gap-2">
+                    <input type="radio" name={heroGroup} checked={Boolean(item.hero)}
+                      aria-label={`Huvudbild ${index + 1}`} onChange={() => selectHero(item.sourceKey)} />
+                    {item.hero ? "Vald huvudbild" : "Välj som huvudbild"}
+                  </span>
+                </label>
+                <Button type="button" size="xs" variant="ghost" className="h-auto max-w-full whitespace-normal" aria-label={`Ta bort bild ${index + 1} från bygget`}
+                  onClick={() => {
+                    onChange(selected.filter((p) => p.id !== item.id));
+                  }}>Ta bort från bygget</Button>
+              </div>
+            ))}
+          </div>
         </div>
       )}
       {offers.map(({ pageUrl, photos }) => (
@@ -120,19 +163,46 @@ export function PrepSourcePhotos({ projectId, offers, selected, disabled, onChan
         <>
           <p>Markera de bilder du vill använda. Alinas förslag utgår från bildbeskrivningarna.</p>
           <div className="grid max-h-96 grid-cols-2 gap-2 overflow-auto sm:grid-cols-3">
-            {offer.photos.map(({ sourceKey, recommended, url, alt }, index) => {
-              const used = chosen.has(sourceKey);
+            {candidates.map((item, index) => {
+              const { family, sourceKey, recommended, alt, larger } = item;
+              const used = chosen.has(family) || chosen.has(sourceKey) || larger?.some((p) => chosen.has(p.sourceKey));
               const checked = used || picks.includes(sourceKey);
               return (
-                <label key={sourceKey} className={`min-w-0 cursor-pointer rounded-md border p-1.5 ${checked ? "border-brand-blue bg-brand-blue/10" : ""}`}>
-                  {/* eslint-disable-next-line @next/next/no-img-element -- Only after the customer opens the source. Never optimize arbitrary URLs. */}
-                  <img src={url} alt={alt || `Källbild ${index + 1}`} loading="lazy" referrerPolicy="no-referrer"
-                    className="mb-1.5 aspect-video w-full rounded object-cover" />
-                  <input type="checkbox" checked={checked} className="mr-1.5" disabled={used || (full && !checked)}
-                    onChange={() => setPicks((list) => checked ? list.filter((key) => key !== sourceKey) : [...list, sourceKey])} />
-                  Bild {index + 1}{used ? " · Vald" : recommended ? " · Alinas förslag" : ""}
-                  {alt && <span className="text-muted-foreground mt-1 line-clamp-2 break-words">{alt}</span>}
-                </label>
+                <div key={family} className={`min-w-0 rounded-md border p-1.5 ${checked ? "border-brand-blue bg-brand-blue/10" : ""}`}>
+                  <label className="block cursor-pointer">
+                    <span className="relative mb-1.5 block aspect-video w-full">
+                      {item.variants.map((v) => (
+                        // eslint-disable-next-line @next/next/no-img-element -- Compare intrinsic sizes only after opening this offer.
+                        <img key={v.sourceKey} src={v.url} loading="lazy" referrerPolicy="no-referrer"
+                          alt={v.sourceKey === sourceKey ? alt || `Källbild ${index + 1}` : ""}
+                          aria-hidden={v.sourceKey !== sourceKey || undefined}
+                          onLoad={({ currentTarget: img }) => {
+                            const label = `${img.naturalWidth} × ${img.naturalHeight}`;
+                            const pixels = img.naturalWidth * img.naturalHeight;
+                            setDimensions((prev) => ({ ...prev, [v.sourceKey]: { label, pixels } }));
+                          }}
+                          onError={() => {
+                            setDimensions((prev) => ({ ...prev, [v.sourceKey]: null }));
+                            setPicks((list) => list.filter((key) => key !== v.sourceKey));
+                          }}
+                          className={`absolute inset-0 size-full rounded object-contain ${v.sourceKey === sourceKey ? "" : "opacity-0"}`} />
+                      ))}
+                    </span>
+                    <input type="checkbox" checked={checked} className="mr-1.5"
+                      disabled={used || (full && !checked) || item.comparing || !dimensions[sourceKey]}
+                      onChange={() => setPicks((list) => checked ? list.filter((key) => key !== sourceKey) : [...list, sourceKey])} />
+                    Bild {index + 1}{used ? " · Vald" : recommended ? " · Alinas förslag" : ""}
+                    {alt && <span className="text-muted-foreground mt-1 line-clamp-2 break-words">{alt}</span>}
+                  </label>
+                  <div className="text-muted-foreground mt-1 flex flex-wrap items-center justify-between gap-1">
+                    <span>{item.comparing ? "Jämför storlekar…" : dimensions[sourceKey]?.label ??
+                      (item.available.length ? "Laddar…" : "Kan inte visas")}</span>
+                    {item.available.length > 1 && !used ? (
+                      <button type="button" className="underline" onClick={() => changeSize(item)}
+                        aria-label={`Byt storlek för bild ${index + 1}`}>Byt storlek</button>
+                    ) : null}
+                  </div>
+                </div>
               );
             })}
           </div>
