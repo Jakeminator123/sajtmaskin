@@ -177,6 +177,20 @@ describe("readPublicSourcePage pictures (H10)", () => {
     guardedFetch.mockReset();
   });
 
+  it("merges picture variants into a duplicate OG photo and keeps the larger original ahead of layout-sized options", async () => {
+    guardedFetch.mockResolvedValueOnce(htmlResponse(`<html><head><meta property="og:image" content="/office.jpg"></head><body>
+      <picture><source srcset="/wide.webp 2100w, /tiny.webp 350w">
+        <img src="/office.jpg" width="400" alt="Kontor" srcset="/small.jpg 800w, /office.jpg 1200w, /big.jpg 1600w">
+      </picture>
+      <img width="400" src="/hall.jpg" srcset="/hall-small.jpg 800w, /hall.jpg 1200w">
+    </body></html>`));
+    const { images } = await readPublicSourcePage("https://example.com/");
+    expect(images).toHaveLength(2);
+    expect(images[0]).toMatchObject({ url: "https://example.com/office.jpg", alt: "Kontor",
+      larger: ["https://example.com/wide.webp", "https://example.com/big.jpg"] });
+    expect(images[1]?.larger).toBeUndefined();
+  });
+
   it("ranks larger public sizes, keeps the displayed fallback and avoids rewriting signed thumbnails", async () => {
     guardedFetch.mockResolvedValueOnce(htmlResponse(`<html><body>
       <img width="400" src="/wp-content/uploads/a-400x320.jpg" srcset="/a-small.jpg 300w, /a-large.jpg 1200w,/a-mid.jpg 800w">

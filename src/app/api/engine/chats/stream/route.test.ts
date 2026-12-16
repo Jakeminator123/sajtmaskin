@@ -1128,7 +1128,10 @@ describe("POST /api/engine/chats/stream own-engine route (migrated from v0)", ()
       const response = await preparedRequest();
       if (!response.ok) throw new Error(await response.text());
       await response.text();
-      expect(resolveOrchestrationBase.mock.calls[0]![0]).toMatchObject({ requestAttachments: files });
+      expect(resolveOrchestrationBase.mock.calls[0]![0]).toMatchObject({
+        requestAttachments: files,
+        initBuildChoices: { heroChoice: { kind: "image", placement: "after-title", url }, dossierIds: ["contact-form"] },
+      });
       expect(JSON.stringify(createGenerationPipeline.mock.calls[0])).toContain(url);
       expect(JSON.stringify(createGenerationPipeline.mock.calls[0])).toContain(`CUSTOMER-SELECTED HERO: ${url}`);
     });

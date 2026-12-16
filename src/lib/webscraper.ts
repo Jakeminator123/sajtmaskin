@@ -156,14 +156,23 @@ function largerImageSources(raw: string, base: URL, width: number, srcset?: stri
     add(src.href.replace(/-\d{2,5}x\d{2,5}(?=\.(?:jpe?g|png|webp)$)/i, ""));
   }
   const candidates: { url: string; size: number }[] = [];
+  let declaredSize = 0;
+  src.hash = "";
   for (const entry of (srcset ?? "").slice(0, 8192).split(/,\s+|(?<=[wx]),/, 32)) {
     const match = /^(\S+)\s+(\d{1,5}(?:\.\d{1,2})?)(w|x)$/.exec(entry.trim());
     if (!match) continue;
     const density = match[3] === "x";
     const size = Number(match[2]) * (density ? width || 1 : 1);
-    if (size > (width || (density ? 1 : 0))) candidates.push({ url: match[1]!, size });
+    const url = URL.parse(match[1]!, base);
+    if (!url) continue;
+    url.hash = "";
+    if (url.href === src.href) declaredSize = Math.max(declaredSize, size);
+    else if (!density || Number(match[2]) > 1) candidates.push({ url: url.href, size });
   }
-  for (const { url } of candidates.sort((a, b) => b.size - a.size)) add(url);
+  // HTML width is a layout hint. An explicit descriptor for src takes precedence.
+  for (const { url, size } of candidates.sort((a, b) => b.size - a.size)) {
+    if (size > (declaredSize || width)) add(url);
+  }
   return [...alternatives].slice(0, 3);
 }
 
@@ -172,7 +181,7 @@ function extractSiteImages(
   baseUrl: URL,
   options?: { allowExtensionless: boolean; faviconAsLogo?: boolean },
 ): PageImage[] {
-  const seen = new Set<string>();
+  const seen = new Map<string, PageImage>();
   const collected: PageImage[] = [];
 
   const push = (raw: string | undefined, alt: string | undefined, kind: ScrapedSiteImage["kind"], larger?: string[]) => {
@@ -187,14 +196,20 @@ function extractSiteImages(
     } else if (!IMAGE_EXTENSION_RE.test(abs)) {
       return;
     }
-    if (seen.has(candidate)) return;
-    seen.add(candidate);
-    collected.push({
+    const existing = seen.get(candidate);
+    if (existing) {
+      if (larger?.length) existing.larger = [...new Set([...(existing.larger ?? []), ...larger])].slice(0, 3);
+      if (options?.allowExtensionless && !existing.alt && alt?.trim()) existing.alt = alt.trim();
+      return;
+    }
+    const image: PageImage = {
       url: candidate,
       ...(larger?.length ? { larger } : {}),
       ...(alt?.trim() ? { alt: alt.trim() } : {}),
       kind,
-    });
+    };
+    seen.set(candidate, image);
+    collected.push(image);
   };
 
   push(
@@ -226,10 +241,15 @@ function extractSiteImages(
     if (looksLikeLogo([alt, src, node.attr("class"), node.attr("id")].filter(Boolean).join(" "))) {
       return;
     }
-    const larger = options?.allowExtensionless && collected.length < 20
-      ? largerImageSources(src, baseUrl, Number(node.attr("width")) || 0,
-          node.attr("data-srcset") || node.attr("srcset"), node.closest("a").attr("href"))
-      : undefined;
+    let larger: string[] | undefined;
+    if (options?.allowExtensionless && collected.length < 20) {
+      const sets = [node.attr("data-srcset") || node.attr("srcset")];
+      node.parent("picture").children("source").slice(0, 4).each((_, source) => {
+        sets.push($(source).attr("data-srcset") || $(source).attr("srcset"));
+      });
+      larger = largerImageSources(src, baseUrl, Number(node.attr("width")) || 0,
+        sets.filter(Boolean).join(", "), node.closest("a").attr("href"));
+    }
     push(src, alt, "content", larger);
   });
 

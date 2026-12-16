@@ -158,7 +158,7 @@ export function preparedCreateRequest(
     return { ok: false, reason: "sketch_rejected",
       items: plan.report.filter((item) => item.outcome === "rejected").map((item) => item.customerText) };
   }
-  const choices: InitBuildChoices = plan
+  const planned: InitBuildChoices = plan
     ? {
         ...basis.choices,
         pageCount: plan.choices.pageCount,
@@ -168,6 +168,12 @@ export function preparedCreateRequest(
         primaryDossierId: plan.choices.primaryDossierId,
       }
     : basis.choices;
+  // Use the same structured hero contract as a direct build, including the brief and image plan.
+  // The route verifies all frozen photo URLs against their project before using the request.
+  const photo = basis.sourcePhotos?.find((item) => item.hero);
+  const choices: InitBuildChoices = photo
+    ? { ...planned, hero: { kind: "image", placement: "after-title", url: photo.url } }
+    : planned;
   const choicesMeta = buildInitBuildChoicesMeta(choices);
   const chosenIds = choicesMeta.dossierIds ?? [];
   if (!keepChosenDossierMarkers(basis.prompt, chosenIds).trim()) return { ok: false, reason: "empty_prompt" };
