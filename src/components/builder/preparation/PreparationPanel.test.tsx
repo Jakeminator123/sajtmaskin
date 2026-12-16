@@ -651,6 +651,7 @@ describe("PreparationPanel: keyboard", () => {
 describe("Fri text → Alina", () => {
   const prompt = "Gör om https://exempel.se med en tydlig meny och uteservering.";
   const proposal = buildSketch([{ op: "add_part", kind: "section", title: "Lunchmeny" }], "Restaurang");
+  proposal.tokens = { ...proposal.tokens, accent: "#147a71", fontHeading: "Playfair Display", motion: "minimal" };
   const alinaAnswer = [
     { type: "sketch", baseRevision: 1, sketch: proposal },
     { type: "done", usage: { lane: "fast", rounds: 1, toolCalls: 1, promptTokens: 1, completionTokens: 1, ms: 1 } },
@@ -689,10 +690,14 @@ describe("Fri text → Alina", () => {
     expect(server.calls.indexOf(server.puts()[0])).toBeLessThan(server.calls.indexOf(questions()[0]));
     expect(server.state.basis?.prompt).toBe(latest);
     expect(server.state.basis?.sketch).toBeNull();
+    expect(screen.getByText("accentfärg #147a71")).toBeTruthy();
+    expect(screen.getByText(/Rubriker i Playfair Display/)).toBeTruthy();
+    expect(screen.getByText(/diskreta rörelser/)).toBeTruthy();
     expect(confirm().disabled).toBe(true);
     fireEvent.click(screen.getByRole("button", { name: "Tillämpa" }));
     await settle(PREPARATION_SAVE_DEBOUNCE_MS);
     expect(screen.getByText("Lunchmeny")).toBeTruthy();
+    expect(screen.getByText("accentfärg #147a71")).toBeTruthy();
     expect(server.state.basis?.sketch?.parts[0]?.title).toBe("Lunchmeny");
     expect(start).not.toHaveBeenCalled();
     expect(confirm().disabled).toBe(false);

@@ -99,6 +99,37 @@ const TOKEN_LABEL: Record<string, string> = {
   motion: "rörelse",
 };
 
+/** Show the design choices themselves before there is an older sketch to compare with. */
+function SketchStyle({ tokens }: { tokens: LibrarySketch["tokens"] }) {
+  const motion = { off: "utan rörelser", minimal: "diskreta rörelser", moderate: "måttliga rörelser", lively: "livliga rörelser" };
+  const density = { compact: "kompakt", regular: "normal", airy: "luftig" };
+  const corners = { none: "raka", sm: "lätt rundade", md: "rundade", lg: "väl rundade", xl: "mycket rundade" };
+  const style = [
+    tokens.mode === "dark" ? "Mörkt läge" : "Ljust läge",
+    tokens.density && `${density[tokens.density]} layout`,
+    tokens.radius && `${corners[tokens.radius]} hörn`,
+    motion[tokens.motion],
+  ].filter(Boolean);
+  return (
+    <div className="space-y-1.5 border-t pt-2 text-xs">
+      <p className="font-medium">Stilförslag</p>
+      <p>{style.join(" · ")}</p>
+      {(tokens.fontHeading || tokens.fontBody) && (
+        <p>{[tokens.fontHeading && `Rubriker i ${tokens.fontHeading}`, tokens.fontBody && `Brödtext i ${tokens.fontBody}`]
+          .filter(Boolean).join(" · ")}</p>
+      )}
+      <div className="flex flex-wrap gap-3">
+        {(["primary", "accent", "background"] as const).map((key) => tokens[key] && (
+          <span key={key} className="inline-flex min-w-0 items-center gap-1.5">
+            <span aria-hidden="true" className="size-4 shrink-0 rounded-full border" style={{ backgroundColor: tokens[key] }} />
+            <span className="break-all">{TOKEN_LABEL[key]} {tokens[key]}</span>
+          </span>
+        ))}
+      </div>
+    </div>
+  );
+}
+
 /** The token keys whose value differs, said as «huvudfärg #123456». */
 function tokenChanges(before: Record<string, unknown>, after: Record<string, unknown>): string[] {
   const keys = [...new Set([...Object.keys(before), ...Object.keys(after)])];
@@ -511,6 +542,7 @@ export function PrepAlinaColumn({
               </li>
             ))}
           </ol>
+          <SketchStyle tokens={basis.sketch.tokens} />
           <p className="text-muted-foreground text-xs">Be Alina ändra skissen, till exempel ”Flytta galleriet över kontakten”. Granska sedan ändringen.</p>
         </div>
       )}
@@ -525,6 +557,7 @@ export function PrepAlinaColumn({
                 <ul className="text-muted-foreground list-disc space-y-0.5 pl-4 text-xs">
                   {lines.map((line, index) => <li key={`${index}:${line}`} className="break-words">{line}</li>)}
                 </ul>
+                {!basis.sketch && proposal.patch.sketch && <SketchStyle tokens={proposal.patch.sketch.tokens} />}
                 {gallery ? (
                   <p className="text-xs">Skissen nämner ett galleri. Välj bildgalleri för att få öppningsbara bilder. Utan egna godkända bilder används märkta exempelbilder.</p>
                 ) : null}
