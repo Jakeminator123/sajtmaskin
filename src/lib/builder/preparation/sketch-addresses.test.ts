@@ -1,0 +1,26 @@
+import { expect, it } from "vitest";
+import { buildSketch } from "@/lib/alina-library/sketch/test-helpers";
+import { sketchAddresses } from "./sketch-addresses";
+
+const input = (...notes: string[]) => {
+  const sketch = buildSketch(notes.map((_, i) => ({ op: "add_part" as const, kind: "section" as const, title: "Lokal " + i })), "Butik");
+  sketch.parts.forEach((part, i) => { part.note = notes[i]; });
+  return sketch;
+};
+
+it("keeps a visiting street in a sentence and merges a repeated complete address", () => {
+  expect(sketchAddresses(input("Vi finns på Storgatan 14 i Malmö. Boka visning."))).toEqual([
+    { street: "Storgatan 14", postalCode: "", city: "" },
+  ]);
+  expect(sketchAddresses(input("Storgatan 14.", "Hitta hit på Storgatan 14, 21122 Malmö."))).toEqual([
+    { street: "Storgatan 14", postalCode: "211 22", city: "Malmö" },
+  ]);
+});
+
+it("keeps separate locations apart and does not infer a street from dates, phone numbers or links", () => {
+  expect(sketchAddresses(input("Östra Hamngatan 8B och Järnvägsgatan 13 A.")).map((a) => a.street))
+    .toEqual(["Östra Hamngatan 8B", "Järnvägsgatan 13 A"]);
+  expect(sketchAddresses(input("Rum 12. Ledigt från 1 februari. Telefon 08-123 45 67. https://test.se/storgatan 4"))).toEqual([]);
+  expect(sketchAddresses(null)).toEqual([]);
+  expect(sketchAddresses(input("Visa prisplan 2 och våningsplan 3."))).toEqual([]);
+});

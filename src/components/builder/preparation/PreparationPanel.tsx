@@ -31,6 +31,8 @@ import { normalizeDesignTheme, type DesignTheme } from "@/lib/builder/theme-pres
 import { getWelcomeComposerSnapshot, useWelcomeComposer } from "@/lib/builder/welcome-composer-bridge";
 import { PrepAlinaColumn } from "./PrepAlinaColumn";
 import { PrepSourcePhotos } from "./PrepSourcePhotos";
+import { sketchAddresses } from "@/lib/builder/preparation/sketch-addresses";
+import { formatAddressLine } from "@/lib/projects/business-facts-schema";
 import type { SourcePhotoOffer } from "@/lib/alina-library/contract";
 import { PrepCompanyPart } from "./PrepCompanyPart";
 import { PrepConfirmBar } from "./PrepConfirmBar";
@@ -82,6 +84,7 @@ export function PreparationPanel({ projectId, designTheme, onDesignThemeChange, 
   });
   const [tab, setTab] = useState("functions");
   const [contact, setContact] = useState<{ projectId: string; value: SourceContact } | null>(null);
+  const [omitted, setOmitted] = useState<string | null>(null);
   const [offers, setOffers] = useState<{ projectId: string; pages: SourcePhotoOffer[] } | null>(null);
   const [photoBusy, setPhotoBusy] = useState(false);
   const [pendingPhotos, setPendingPhotos] = useState(false);
@@ -211,6 +214,14 @@ export function PreparationPanel({ projectId, designTheme, onDesignThemeChange, 
 
   const stale = controller.status === "stale";
   const locked = session.starting || stale || confirming;
+  const addresses = sketchAddresses(basis.sketch);
+  const savedAddress = controller.facts?.business?.contact.address;
+  const addressKey = JSON.stringify([projectId, addresses, controller.facts?.lastSetAt]);
+  const pendingAddress = addresses.length > 0 && !savedAddress && omitted !== addressKey;
+  function reviewCompany() {
+    setTab("company");
+    requestAnimationFrame(() => rootRef.current?.querySelector("#prep-company-facts")?.scrollIntoView?.({ block: "start" }));
+  }
   // L5c PR N: Alina's column, only for an account the server says can ask her (no request to her on open).
   const alinaShown = Boolean(projectId) && controller.alinaAvailable;
   useEffect(() => {
@@ -302,8 +313,7 @@ export function PreparationPanel({ projectId, designTheme, onDesignThemeChange, 
                 }))}
                 onReviewContact={(value) => {
                   setContact({ projectId, value });
-                  setTab("company");
-                  requestAnimationFrame(() => rootRef.current?.querySelector("#prep-company-facts")?.scrollIntoView?.({ block: "start" }));
+                  reviewCompany();
                 }}
               />
             </fieldset>
@@ -318,7 +328,32 @@ export function PreparationPanel({ projectId, designTheme, onDesignThemeChange, 
             onBusyChange={setPhotoBusy}
             onPendingChange={setPendingPhotos}
           />
+          {addresses.length > 0 && (
+            <div className="mt-4 space-y-2 rounded-lg border p-3 text-xs">
+              {savedAddress ? (
+                <p>Adressen som används i bygget är {formatAddressLine(savedAddress)}. Du kan ändra den under Om företaget.</p>
+              ) : (
+                <>
+                  <p>{pendingAddress
+                    ? `Skissen nämner ${addresses.map(formatAddressLine).join(" och ")}. Kontrollera och spara besöksadressen under Om företaget eller välj bort den.`
+                    : "Du har valt att bygga utan adress från skissen."}</p>
+                  <div className="flex flex-wrap gap-2">
+                    <Button type="button" size="sm" variant="outline" disabled={locked}
+                      onClick={() => { setOmitted(null); reviewCompany(); }}>
+                      Granska adress
+                    </Button>
+                    {pendingAddress && (
+                      <Button type="button" size="sm" variant="ghost" disabled={locked} onClick={() => setOmitted(addressKey)}>
+                        Fortsätt utan adress
+                      </Button>
+                    )}
+                  </div>
+                </>
+              )}
+            </div>
+          )}
           <PrepConfirmBar
+            pendingAddress={pendingAddress}
             pendingPhotos={pendingPhotos || photoBusy}
             controller={controller}
             canStart={Boolean(welcome.startPrepared)}

@@ -39,16 +39,34 @@ afterEach(() => {
 });
 
 describe("BusinessFactsSection", () => {
+  it("offers a sketch street together with a website e-mail without changing any saved fields", async () => {
+    globalThis.fetch = vi.fn(async () => json({ success: true, preferences: { business: {
+      ...SAVED, contact: { ...SAVED.contact, address: null, email: null },
+    } } })) as unknown as typeof fetch;
+    render(<BusinessFactsSection projectId="p1" hasLiveVersion={false} support="unknown" mode="preparation"
+      sourceContact={{ host: "example.org", email: "hej@example.org" }}
+      sketchAddresses={[{ street: "Åvägen 14", postalCode: "", city: "" }]} />);
+    const street = await screen.findByLabelText("Gatuadress") as HTMLInputElement;
+    expect(street.value).toBe("");
+    fireEvent.click(screen.getByRole("button", { name: "Fyll i tomma kontaktfält" }));
+    expect(street.value).toBe("Åvägen 14");
+    expect((screen.getByLabelText("E-post") as HTMLInputElement).value).toBe("hej@example.org");
+    expect((screen.getByLabelText("Postnummer") as HTMLInputElement).value).toBe("");
+    expect(globalThis.fetch).toHaveBeenCalledTimes(1);
+  });
+
   it("fills only empty fields on request and does not save a source suggestion", async () => {
     globalThis.fetch = vi.fn(async () => json({ success: true, preferences: { business: {
       ...SAVED, contact: { ...SAVED.contact, email: null },
     } } })) as unknown as typeof fetch;
     render(<BusinessFactsSection projectId="p1" hasLiveVersion={false} support="unknown" mode="preparation"
-      sourceContact={{ host: "example.org", phone: "+46987654", email: "hej@example.org" }} />);
+      sourceContact={{ host: "example.org", phone: "+46987654", email: "hej@example.org" }}
+      sketchAddresses={[{ street: "Åvägen 14", postalCode: "", city: "" }]} />);
     const email = await screen.findByLabelText("E-post") as HTMLInputElement;
     expect(email.value).toBe("");
     fireEvent.click(screen.getByRole("button", { name: "Fyll i tomma kontaktfält" }));
     expect(email.value).toBe("hej@example.org");
+    expect((screen.getByLabelText("Gatuadress") as HTMLInputElement).value).toBe("Storgatan 1");
     expect((screen.getByLabelText("Telefon") as HTMLInputElement).value).toBe("08-123 45 67");
     expect(globalThis.fetch).toHaveBeenCalledTimes(1);
   });
@@ -188,7 +206,7 @@ describe("BusinessFactsSection", () => {
     expect((screen.getByLabelText("Måndag stänger") as HTMLSelectElement).value).toBe("17:45");
   });
 
-  it("maps a partially filled address through so the server can name the missing field", () => {
+  it("keeps a visiting street without adding postal details", () => {
     const input = toInput({
       mode: "unspecified",
       week: SAVED.hours.week as never,

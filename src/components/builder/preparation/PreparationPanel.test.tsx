@@ -24,7 +24,8 @@ import {
 } from "@/lib/builder/preparation/preparation-session";
 import type { CustomerInitCatalogResponse } from "@/lib/builder/preparation/customer-init-catalog";
 import { resetPreparationCatalogsForTests } from "@/lib/builder/preparation/use-preparation-catalogs";
-import { PREPARATION_SAVE_DEBOUNCE_MS } from "@/lib/builder/preparation/use-preparation";
+import { emptyPreparationBasis, PREPARATION_SAVE_DEBOUNCE_MS } from "@/lib/builder/preparation/use-preparation";
+import { buildSketch } from "@/lib/alina-library/sketch/test-helpers";
 import type { PreparationBasisV1 } from "@/lib/builder/preparation/types";
 import type { DesignTheme } from "@/lib/builder/theme-presets";
 import { publishWelcomeComposer, type WelcomeStartOptions } from "@/lib/builder/welcome-composer-bridge";
@@ -84,6 +85,7 @@ type ServerOptions = {
 };
 
 function fakeServer(options: ServerOptions = {}) {
+  let business: Record<string, unknown> | null = null;
   const state = { revision: 0, basis: null as PreparationBasisV1 | null, confirmations: 0 };
   const calls: Call[] = [];
   const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -95,7 +97,7 @@ function fakeServer(options: ServerOptions = {}) {
     if (url === ROUTE && method === "GET") {
       return respond(200, {
         draft: state.basis && { revision: state.revision, digest, basis: state.basis, updatedBy: "customer", confirmed: null },
-        facts: { business: null, lastSetAt: null },
+        facts: { business, lastSetAt: business?.lastSetAt ?? null },
         alina: { available: options.alina === true },
       });
     }
@@ -122,7 +124,12 @@ function fakeServer(options: ServerOptions = {}) {
     }
     if (url === "/api/dossiers/catalog") return respond(200, catalogResponse());
     if (url.startsWith("/api/builder/init-catalog")) return respond(200, INIT_CATALOG);
-    if (url === `/api/projects/${PROJECT}/preferences`) return respond(200, { success: true, business: null, lastSetAt: null });
+    if (url === `/api/projects/${PROJECT}/preferences`) {
+      if (method === "PATCH" && body?.business) {
+        business = { ...body.business, lastSetAt: "2026-12-01T10:00:00Z" };
+      }
+      return respond(200, { success: true, preferences: { business } });
+    }
     if (url === `/api/projects/${PROJECT}/chat`) return respond(200, { chatId: "chat_started" });
     return respond(404, { error: "not_found" });
   });
@@ -495,6 +502,45 @@ describe("PreparationPanel: follow-up after the browser check", () => {
     fireEvent.click(screen.getByRole("button", { name: /^Förbered/ }));
     await settle();
   }
+
+  it("releases the build only when the reviewed street has been saved and read back", async () => {
+    startServer();
+    server.state.revision = 1;
+    server.state.basis = { ...emptyPreparationBasis(), prompt: "Ett kafé i Malmö", sketch: buildSketch([
+      { op: "add_part", kind: "section", title: "Vi finns på Storgatan 7" },
+    ], "Kafé") };
+    await openPanel();
+    fireEvent.click(screen.getByRole("button", { name: "Granska adress" }));
+    await settle();
+    fireEvent.click(screen.getByRole("button", { name: "Fyll i tomma kontaktfält" }));
+    expect((screen.getByLabelText("Gatuadress") as HTMLInputElement).value).toBe("Storgatan 7");
+    const build = () => screen.getByRole("button", { name: /Bekräfta och bygg/ }) as HTMLButtonElement;
+    expect(build().disabled).toBe(true);
+    fireEvent.click(screen.getByRole("button", { name: "Spara uppgifter" }));
+    await settle();
+    expect(server.calls.find((c) => c.method === "PATCH")?.body).toMatchObject({
+      business: { contact: { address: { street: "Storgatan 7", postalCode: "", city: "" } } },
+    });
+    expect(screen.getByText(/Adressen som används i bygget är Storgatan 7/)).toBeTruthy();
+    expect(build().disabled).toBe(false);
+  });
+
+  it("offers a decision before a sketch street can silently disappear from the build", async () => {
+    startServer();
+    server.state.revision = 1;
+    server.state.basis = { ...emptyPreparationBasis(), prompt: "Ett kafé i Malmö", sketch: buildSketch([
+      { op: "add_part", kind: "section", title: "Vi finns på Åvägen 14" },
+    ], "Kafé") };
+    await openPanel();
+    const confirm = screen.getByRole("button", { name: /Bekräfta och bygg/ }) as HTMLButtonElement;
+    expect(confirm.disabled).toBe(true);
+    fireEvent.click(screen.getByRole("button", { name: "Granska adress" }));
+    await settle();
+    expect(screen.getByText("Från skissen · Åvägen 14")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Fortsätt utan adress" }));
+    expect(confirm.disabled).toBe(false);
+    expect(server.state.confirmations).toBe(0);
+  });
 
   it("says the level the build runs on, as the composer names it, and no price", async () => {
     startServer();

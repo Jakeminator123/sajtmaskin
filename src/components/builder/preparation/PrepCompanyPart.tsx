@@ -10,6 +10,7 @@
 import { BusinessFactsSection, type SourceContact } from "@/components/projects/BusinessFactsSection";
 import type { PreparationController } from "@/lib/builder/preparation/use-preparation";
 import { RequirementsEditor } from "./RequirementsEditor";
+import { sketchAddresses } from "@/lib/builder/preparation/sketch-addresses";
 
 export interface PrepCompanyPartProps {
   sourceContact?: SourceContact;
@@ -34,6 +35,7 @@ export function PrepCompanyPart({ projectId, controller, sourceContact, disabled
           support="unknown"
           mode="preparation"
           sourceContact={sourceContact}
+          sketchAddresses={sketchAddresses(controller.basis.sketch)}
           onSaved={() => void controller.refresh()}
         />
       </section>

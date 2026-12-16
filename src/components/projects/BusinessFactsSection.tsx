@@ -17,6 +17,8 @@ import {
   OPENING_HOURS_MODE_LABELS_SV,
   WEEKDAY_LABELS_SV,
   formatOpeningHoursLines,
+  formatAddressLine,
+  type BusinessAddress,
   type BusinessFactsInput,
   type BusinessFactsPersisted,
   type BusinessFactsSupportState,
@@ -32,6 +34,7 @@ import { projectCardBuilderHref } from "@/lib/projects/project-card-mode";
 export type SourceContact = { host: string; email?: string; phone?: string };
 
 type BusinessFactsSectionProps = {
+  sketchAddresses?: BusinessAddress[];
   sourceContact?: SourceContact;
   projectId: string;
   builderUi?: BuilderUi;
@@ -161,7 +164,7 @@ function orNull(value: string): string | null {
   return trimmed ? trimmed : null;
 }
 
-/** Form → wire shape. Empty strings become `null`; a half-filled address is sent as-is so the server can say what is missing. */
+/** Keep an owner-confirmed visiting street even if neither postal field is supplied. */
 export function toInput(form: FormState): BusinessFactsInput {
   const street = orNull(form.contact.street);
   const postalCode = orNull(form.contact.postalCode);
@@ -259,6 +262,7 @@ export function DayRow({
  * here reaches the live site with "Publicera om" — no regeneration.
  */
 export function BusinessFactsSection({
+  sketchAddresses = [],
   projectId,
   sourceContact,
   builderUi,
@@ -326,6 +330,9 @@ export function BusinessFactsSection({
       setSaving(false);
     }
   }
+
+  const canFillAddress = !form.contact.street.trim() && !form.contact.postalCode.trim() && !form.contact.city.trim();
+  const singleAddress = canFillAddress && sketchAddresses.length === 1 ? sketchAddresses[0] : undefined;
 
   if (loading) {
     return (
@@ -405,24 +412,38 @@ export function BusinessFactsSection({
 
       <fieldset className="space-y-3">
         <legend className="text-sm font-medium text-gray-300">Kontakt</legend>
-        {preparing && sourceContact ? (
+        {preparing && (sourceContact || sketchAddresses.length > 0) ? (
           <div className="space-y-2 rounded-md border p-3 text-xs break-words">
-            <p>Förslag från {sourceContact.host} · {[sourceContact.email, sourceContact.phone].filter(Boolean).join(" · ")}</p>
+            {sourceContact && <p>Förslag från {sourceContact.host} · {[sourceContact.email, sourceContact.phone].filter(Boolean).join(" · ")}</p>}
+            {sketchAddresses.map((address) => (
+              <div key={address.street} className="flex flex-wrap items-center gap-2">
+                <span>Från skissen · {formatAddressLine(address)}</span>
+                {sketchAddresses.length > 1 && canFillAddress && (
+                  <Button type="button" size="sm" variant="outline" disabled={saving}
+                    onClick={() => update((current) => ({ ...current, contact: { ...current.contact, ...address } }))}>
+                    Välj {address.street}
+                  </Button>
+                )}
+              </div>
+            ))}
             <p>Kontrollera uppgifterna och välj Spara uppgifter för att använda dem i bygget.</p>
-            <Button
-              type="button" size="sm" variant="outline"
-              disabled={saving || !((sourceContact.email && !form.contact.email) || (sourceContact.phone && !form.contact.phone))}
-              onClick={() => update((current) => ({
-                ...current,
-                contact: {
-                  ...current.contact,
-                  email: current.contact.email || sourceContact.email || "",
-                  phone: current.contact.phone || sourceContact.phone || "",
-                },
-              }))}
-            >
-              Fyll i tomma kontaktfält
-            </Button>
+            {(sourceContact || sketchAddresses.length === 1) && (
+              <Button
+                type="button" size="sm" variant="outline"
+                disabled={saving || !(singleAddress || (sourceContact?.email && !form.contact.email) || (sourceContact?.phone && !form.contact.phone))}
+                onClick={() => update((current) => ({
+                  ...current,
+                  contact: {
+                    ...current.contact,
+                    ...singleAddress,
+                    email: current.contact.email || sourceContact?.email || "",
+                    phone: current.contact.phone || sourceContact?.phone || "",
+                  },
+                }))}
+              >
+                Fyll i tomma kontaktfält
+              </Button>
+            )}
           </div>
         ) : null}
         <div className="grid gap-3 sm:grid-cols-2">
@@ -475,6 +496,7 @@ export function BusinessFactsSection({
           </div>
           <div className="space-y-1">
             <Label htmlFor="business-street">Gatuadress</Label>
+            <p className="text-xs text-muted-foreground">Du kan lämna både postnummer och ort tomma.</p>
             <Input
               id="business-street"
               autoComplete="street-address"

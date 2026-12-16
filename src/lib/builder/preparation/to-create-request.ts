@@ -31,6 +31,7 @@ import type { ScaffoldId } from "@/lib/gen/scaffolds/types";
 import type { OrchestrationInput } from "@/lib/gen/orchestrate/types";
 import { MAX_CHAT_MESSAGE_CHARS } from "@/lib/builder/prompt-limits";
 import type { BusinessFactsPersisted } from "@/lib/projects/business-facts-schema";
+import { sketchAddresses } from "./sketch-addresses";
 import type { SuggestedPage } from "@/lib/gen/route-plan/route-plan-types";
 import type { createChatSchema } from "@/lib/validations/chat-schemas";
 import { sketchStartChars } from "./capacity";
@@ -209,7 +210,14 @@ export function preparedCreateRequest(
     ...(choicesMeta.complexityHint && { complexityHint: choicesMeta.complexityHint }),
     preparation: { revision: frozen.revision },
   };
-  const system = buildInitBuildChoicesInstructions(choices);
+  // Only saved owner facts survive publication. A sketch note cannot override a correction or an omission.
+  const addressInstruction = plan && sketchAddresses(basis.sketch).length
+    ? frozen.facts.business?.contact.address
+      ? "Show the owner's saved visiting address visibly in the contact or location section using addressLine from @/lib/business-facts. Include the street and number even without a postal code. Never hardcode the sketch address."
+      : "Omit street addresses from the sketch everywhere on the site, including metadata and map links. No visiting address was confirmed."
+    : null;
+  const instructions = buildInitBuildChoicesInstructions(choices);
+  const system = addressInstruction ? [instructions, addressInstruction].filter(Boolean).join("\n") : instructions;
   const options: CreateChatOptions = {
     modelId: client.modelId,
     materializeImages: client.materializeImages,

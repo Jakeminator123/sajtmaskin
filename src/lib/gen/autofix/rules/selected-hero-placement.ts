@@ -4,6 +4,42 @@ import type { CodeFile } from "@/lib/gen/parser";
 import { countParseErrors, createTsxSourceFile } from "./import-binding-ast";
 
 type Element = ts.JsxElement | ts.JsxSelfClosingElement;
+
+// Allow an ordinary image (including Next Image with fill) to size its own frame.
+// Only photo frames may change height. Never collapse a heading or a full hero section.
+const heroImage = 'img:is([data-sajtmaskin-hero-media], [data-stock-photo-role="hero"], [data-stock-photo-crop^="hero:"])';
+const frame = ':is(figure, picture, [data-stock-photo-frame], [data-sajtmaskin-hero-media]):not(:has(h1, h2, video))';
+const mobilePhotoStyle = `/* sajtmaskin:mobile-hero-photo */
+@media (max-width: 767px) {
+  ${frame}:has(> ${heroImage}), ${frame}[data-sajtmaskin-hero-media]:has(> img) {
+    aspect-ratio: auto !important;
+    height: auto !important;
+    min-height: 0 !important;
+    max-height: none !important;
+  }
+  ${heroImage}, ${frame}[data-sajtmaskin-hero-media] > img {
+    display: block;
+    position: relative !important;
+    inset: auto !important;
+    width: 100% !important;
+    height: auto !important;
+    min-height: 0 !important;
+    max-height: 75svh !important;
+    aspect-ratio: auto !important;
+    object-fit: contain !important;
+  }
+}`;
+
+/** Covers marked customer and materialized opening photos, including those in a separate hero component. */
+export function fitMobileHeroPhotos(files: CodeFile[]): CodeFile[] {
+  const css = files.find((file) => /^(?:src\/)?app\/globals\.css$/.test(file.path.replace(/\\/g, "/")));
+  if (!css || css.content.includes("/* sajtmaskin:mobile-hero-photo */")) return files;
+  const hasHero = files.some((file) => /\.[jt]sx?$/.test(file.path) &&
+    /<(?:img|Image)\s/u.test(file.content) &&
+    /data-sajtmaskin-hero-media|data-stock-photo-(?:role=["']hero["']|crop=["']hero:)/u.test(file.content));
+  if (!hasHero) return files;
+  return files.map((file) => file === css ? { ...css, content: `${css.content}\n${mobilePhotoStyle}\n` } : file);
+}
 const isElement = (node: ts.Node): node is Element =>
   ts.isJsxElement(node) || ts.isJsxSelfClosingElement(node);
 const opening = (el: Element) => (ts.isJsxElement(el) ? el.openingElement : el);
