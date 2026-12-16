@@ -71,6 +71,23 @@ async function ask(question: string) {
 }
 
 describe("PrepAlinaColumn", () => {
+  it("only offers the final cumulative sketch and never a partial or interrupted version", async () => {
+    const ctrl = controller();
+    const first = { ...createEmptySketch("Kontorshotellet"), nextPartNumber: 2,
+      parts: [part({ id: "p1", kind: "section", title: "Kontor i Vasastan" })] };
+    const next = { ...first, nextPartNumber: 3, parts: [...first.parts, part({ id: "p2", kind: "section", title: "Bildgalleri" })] };
+    const events = [first, next].map((sketch) => ({ type: "sketch" as const, label: "Ändring", baseRevision: 4, sketch }));
+    const { transport } = canned(events, [...events, { type: "done", usage }]);
+    render(<PrepAlinaColumn projectId="p1" controller={ctrl} transport={transport} />);
+    await ask("Skissa");
+    expect(ctrl.proposeAlinaChange).not.toHaveBeenCalled();
+    await ask("Försök igen");
+    expect(ctrl.proposeAlinaChange).toHaveBeenCalledTimes(1);
+    expect(ctrl.proposeAlinaChange).toHaveBeenCalledWith({ baseRevision: 4, patch: { sketch: expect.objectContaining({
+      parts: [expect.objectContaining({ source: { registry: "@sajtmaskin", name: "saas-hero" } }),
+        expect.objectContaining({ title: "Bildgalleri", source: null })],
+    }) } });
+  });
   it("asks for the displayed URL only on approval, keeping the customer's unsent text", async () => {
     const url = "https://dg97.se/kontor";
     const { transport, requests } = canned(

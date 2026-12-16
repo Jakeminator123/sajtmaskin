@@ -15,6 +15,8 @@ import {
   startPageFloor,
 } from "./draft-floor";
 import { prepareQuickSite } from "./quick-site";
+import { mailSketch } from "./mail-sketch";
+import { parseSketch } from "@/lib/alina-library/sketch/schema";
 import { isThemedQuickSite, quickDraftSections, type ThemedQuickSite } from "./quick-site-themed";
 import { QUICK_THEME_IDS, QUICK_THEMES, type QuickThemeId } from "./quick-site-themes";
 
@@ -351,6 +353,8 @@ describe("the table draft section ↔ part, for every theme", () => {
         }
         // The hero leads and the contact section closes.
         const floor = startPageFloor(site, [], cube);
+        const sketch = mailSketch(floor, "Test");
+        expect(parseSketch(sketch)?.parts.map((p) => p.slot), nameOf(site)).toEqual(floor.sections.map((s) => s.part ?? null));
         expect(floor.sections[0].part, nameOf(site)).toBe("start");
         expect(floor.sections.at(-1)?.part, nameOf(site)).toBe("kontakt");
       }

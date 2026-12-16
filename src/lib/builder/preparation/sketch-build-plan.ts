@@ -60,6 +60,7 @@ import type { DossierEntry } from "@/lib/gen/dossiers/types";
 import type { SuggestedPage } from "@/lib/gen/route-plan/route-plan-types";
 import type { FrozenPreparation, PreparationBasisV1 } from "./types";
 import { GALLERY_ID, sketchContent, type SketchContent } from "./sketch-content";
+import { sectionInstruction } from "./sketch-sections";
 
 /** Most characters of `briefOutline`; the order text carries everything in full. */
 export const SKETCH_BRIEF_OUTLINE_MAX_CHARS = 1_500;
@@ -608,6 +609,10 @@ export function planSketchBuild(frozen: SketchPlanInput, deps: SketchPlanDeps): 
       + "and leave none of its parts out.",
     "",
     sketchOrderText(directive),
+    ...working.parts.flatMap((part) => part.kind === "section" && !part.source &&
+      ![...functionPartOf.values()].some((placed) => placed.id === part.id) &&
+      !working.parts.some((child) => child.parentId === part.id && child.source)
+      ? [`Layout for ${part.id}: ${sectionInstruction(part)}`] : []),
     ...(functionPartOf.size
       ? ["", "CONFIRMED FUNCTIONS IN A SKETCH PART: the customer chose these before the sketch, and the part named here is "
         + "that function. Render the function's own component (Confirmed Functions To Mount) inside that part, once, and "

@@ -1,0 +1,136 @@
+"use client";
+
+import { useId, useState, type CSSProperties } from "react";
+import { ImageIcon, Pencil } from "lucide-react";
+import { Button } from "@/components/ui/button";
+import { Card } from "@/components/ui/card";
+import { libraryItemId } from "@/lib/alina-library/contract";
+import { SKETCH_EFFECTS, type LibrarySketch, type SketchPart } from "@/lib/alina-library/sketch/model";
+import { sketchChildren, sketchRouteSections } from "@/lib/alina-library/sketch/operations";
+import { readableInk, sketchPreviewTokens } from "@/lib/alina-library/sketch/tokens";
+import { sectionLayout } from "@/lib/builder/preparation/sketch-sections";
+import type { SourcePhoto } from "@/lib/builder/preparation/types";
+import { SaasHero } from "@/lib/sajtmaskin-registry/blocks/saas-hero";
+import { PricingSection } from "@/lib/sajtmaskin-registry/blocks/pricing-section";
+import { FaqAccordion } from "@/lib/sajtmaskin-registry/blocks/faq-accordion";
+import { RestaurantMenuList } from "@/lib/sajtmaskin-registry/blocks/restaurant-menu-list";
+import { RestaurantMenuTabs } from "@/lib/sajtmaskin-registry/blocks/restaurant-menu-tabs";
+import { cn } from "@/lib/utils";
+import { formatAddressLine, type BusinessFactsPersisted } from "@/lib/projects/business-facts-schema";
+
+const groups = ["Första kategorin", "Andra kategorin"].map((title, i) => ({
+  title, id: "group-" + i, dishes: [{ id: "dish-" + i, name: "Exempelrätt", price: "Pris" }],
+}));
+
+function Block({ part, name, photos, business }: {
+  part: SketchPart; name: string; photos: SourcePhoto[]; business?: BusinessFactsPersisted | null;
+}) {
+  const id = useId();
+  const hero = photos.find((photo) => photo.hero);
+  const cta = <Button asChild size="sm" style={{ background: "var(--sketch-primary)", color: "var(--sketch-button-ink)" }}>
+    <span>{part.slot === "kontakt" ? "Kontakta oss" : "Läs mer"}</span>
+  </Button>;
+  switch (part.source && libraryItemId(part.source)) {
+    case "@sajtmaskin/saas-hero":
+      return <div className="relative overflow-hidden" style={{ background: "linear-gradient(125deg, color-mix(in srgb, var(--sketch-primary) 7%, transparent), color-mix(in srgb, var(--sketch-accent) 15%, transparent))" }}>
+        <SaasHero title={part.title} eyebrow={name} />
+        <div className="px-6 pb-5 sm:px-8">{cta}</div>
+        {hero && <div role="img" aria-label="Vald huvudbild" className="aspect-[3/1] bg-cover bg-center" style={{ backgroundImage: `url("${hero.url}")` }} />}
+      </div>;
+    case "@shadcn/accordion":
+    case "@sajtmaskin/faq-accordion":
+      return <FaqAccordion id={id} title={part.title} items={[{ question: "Exempelfråga", answer: "Här visas företagets svar." }]} />;
+    case "@sajtmaskin/pricing-section":
+      return <PricingSection title={part.title} tiers={["Första paketet", "Andra paketet"].map((name) => ({ name, price: "Pris" }))} />;
+    case "@sajtmaskin/restaurant-menu-list":
+      return <RestaurantMenuList title={part.title} groups={groups} />;
+    case "@sajtmaskin/restaurant-menu-tabs":
+      return <RestaurantMenuTabs title={part.title} categories={groups} />;
+    case "@shadcn/button":
+      return <section className="flex flex-wrap items-center justify-between gap-2 px-5"><h3>{part.title}</h3>{cta}</section>;
+  }
+  const layout = sectionLayout(part);
+  // Semicolon-separated entries are an example of the layout, never a source of confirmed facts.
+  const items = part.note?.split(";").map((s) => s.trim().split(/[.!?]\s+(?=\p{Lu})/u, 1)[0]).filter(Boolean) ?? [];
+  if (layout === "kort" && items.length > 1) return <section className="px-5">
+    <h3 className="mb-3 text-lg font-semibold tracking-tight">{part.title}</h3>
+    <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,150px),1fr))] gap-3">
+      {items.slice(0, 6).map((text, i) => <Card key={i} className="gap-2 p-4 text-sm shadow-none">
+        <span aria-hidden="true" className="h-1 w-6 rounded-full bg-[var(--sketch-accent)]" />
+        {text.replace(/^.*?:\s+/u, "").split(/\s+·\s+/u).map((line, n) =>
+          <span key={n} className={n === 0 ? "font-semibold" : "text-xs opacity-80"}>{line}</span>)}
+      </Card>)}
+    </div>
+  </section>;
+  return <section className="px-5">
+    <Card className="gap-2 border-current/15 bg-transparent p-4 text-inherit shadow-none">
+      <h3 className="text-lg font-semibold tracking-tight">{part.title}</h3>
+      {part.note && layout === "kort" && <p className="text-sm leading-relaxed opacity-80">{part.note}</p>}
+      {layout === "bildrutnät" && <div className="grid grid-cols-3 gap-2">
+        {photos.length ? photos.map((photo) =>
+          <span key={photo.sourceKey} className="aspect-[4/3] rounded-md bg-cover bg-center" style={{ backgroundImage: `url("${photo.url}")` }} />)
+          : [1,2,3].map((n) => <span key={n} className="grid aspect-[4/3] place-items-center rounded-md bg-current/10"><ImageIcon aria-label="Bildplats" /></span>)}
+      </div>}
+      {layout === "kontakt" && <>
+        {business && <p className="text-sm">{[business.contact.phone, business.contact.email, formatAddressLine(business.contact.address)].filter(Boolean).join(" · ")}</p>}
+        <Button asChild size="sm" className="self-start" style={{ background: "var(--sketch-primary)", color: "var(--sketch-button-ink)" }}><span>Kontakta oss</span></Button>
+      </>}
+    </Card>
+  </section>;
+}
+
+/** Render trusted local components only. A remote source is a reference, never executable code here. */
+export function SketchSection({ sketch, part, photos = [], onEdit, business }: {
+  business?: BusinessFactsPersisted | null;
+  sketch: LibrarySketch; part: SketchPart; photos?: SourcePhoto[]; onEdit?: (part: SketchPart) => void;
+}) {
+  const { tokens, dark } = sketchPreviewTokens(sketch.tokens, part.tokens);
+  const background = tokens["--background"] ?? (dark ? "#18181b" : "#ffffff");
+  const ink = readableInk(background, dark ? "light" : "dark");
+  const primary = tokens["--primary"] ?? ink;
+  const style = {
+    "--sketch-primary": primary, "--sketch-button-ink": readableInk(primary, dark ? "dark" : "light"),
+    "--sketch-accent": tokens["--accent"] ?? primary, "--font-heading": tokens["--font-heading"] ?? "inherit",
+    "--radius": tokens["--radius"] ?? "0.75rem", background, color: ink, fontFamily: tokens["--font-sans"],
+  } as CSSProperties;
+  const children = sketchChildren(sketch, part.id);
+  const active = sketch.tokens.motion !== "off" ? [part, ...children].flatMap((p) => p.effects.filter((e) => e.enabled)) : [];
+  const layout = sectionLayout(part);
+  const source = part.source ? libraryItemId(part.source) : "shadcn · " + layout;
+  return <div style={style} className={cn("min-w-0 overflow-hidden break-words [overflow-wrap:anywhere] [&_h1]:font-[family-name:var(--font-heading)] [&_h2]:font-[family-name:var(--font-heading)] [&_h3]:font-[family-name:var(--font-heading)] [&_section]:!py-5 [&_h1]:!text-3xl [&_h2]:!text-xl [&_p]:!text-sm [&_p]:!text-inherit [&_[data-slot=badge]]:!bg-transparent [&_[data-slot=badge]]:!text-inherit [&_[data-slot=card]]:!rounded-[var(--radius)] [&_[data-slot=card]]:!border-current/20 [&_[data-slot=card]]:!bg-transparent [&_[data-slot=card]]:!text-inherit",
+    sketch.tokens.density === "airy" && "[&_section]:!py-9", sketch.tokens.density === "compact" && "[&_section]:!py-2",
+    active.some((e) => e.id === "hover-motion") && "motion-safe:transition-transform motion-safe:hover:-translate-y-1",
+    active.some((e) => e.id === "scroll-reveal") && "motion-safe:animate-in motion-safe:fade-in motion-safe:duration-700")}>
+    <Block part={part} name={sketch.name} photos={photos} business={business} />
+    <div className="flex flex-wrap items-center gap-x-3 gap-y-1 px-5 py-2 text-xs">
+      <span className="opacity-70">{part.source && part.source.registry !== "@sajtmaskin" ? "Förenklad vy · " : ""}{source}</span>
+      {children.map((child) => <span key={child.id}>{child.title}{child.source && " · " + libraryItemId(child.source)}</span>)}
+      {active.map((effect, i) => <span key={i}>{SKETCH_EFFECTS[effect.id].label}</span>)}
+      {part.note && <details><summary className="cursor-pointer">Anvisning</summary><p className="max-w-prose py-2">{part.note}</p></details>}
+      {onEdit && <Button type="button" variant="outline" size="xs" className="ml-auto bg-transparent text-inherit" onClick={() => onEdit(part)}
+        aria-label={`Redigera ${part.title}`}><Pencil /> Redigera</Button>}
+    </div>
+  </div>;
+}
+
+export function SketchSite({ sketch, photos, onEdit, business, route = "/", onRoute }: {
+  business?: BusinessFactsPersisted | null;
+  sketch: LibrarySketch; photos?: SourcePhoto[]; onEdit?: (part: SketchPart) => void;
+  route?: string; onRoute?: (path: string) => void;
+}) {
+  const [selected, setSelected] = useState(route);
+  const current = onRoute ? route : selected;
+  const page = sketch.routes.some((r) => r.path === current) ? current : "/";
+  const loose = sketch.parts.filter((p) => !p.parentId && p.kind !== "section" && (p.route === "*" || p.route === page));
+  return <div className="min-w-0 overflow-hidden rounded-xl border" aria-label="Visuell skiss" role="group">
+    {sketch.routes.length > 1 && <div className="flex flex-wrap gap-1 p-2">
+      {sketch.routes.map((r) => <Button key={r.path} type="button" size="xs" variant={r.path === page ? "default" : "ghost"}
+        aria-pressed={r.path === page} onClick={() => (onRoute ?? setSelected)(r.path)}>{r.title}</Button>)}
+    </div>}
+    <div key={page} className="max-h-[58dvh] divide-y overflow-y-auto">
+      {sketchRouteSections(sketch, page).map((part) => <SketchSection key={part.id} sketch={sketch} part={part} photos={photos} business={business} onEdit={onEdit} />)}
+    </div>
+    {loose.length > 0 && <p className="p-3 text-xs">{loose.map((p) =>
+      p.title + (p.hard ? " (kopplas senare)" : p.kind === "effect" && (sketch.tokens.motion === "off" || !p.effects.some((e) => e.enabled)) ? " (av)" : "")).join(" · ")}</p>}
+  </div>;
+}

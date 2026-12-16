@@ -583,7 +583,7 @@ describe("the draft's sections as the start page's floor, in the context", () =>
     if (!isThemedQuickSite(site)) throw new Error("the fixture is a themed draft");
     const lines = list(buildCampaignFirstBuildContext(input));
     const [hero, ...headings] = quickDraftSections(site).map((section) => section.heading);
-    expect(lines[0]).toBe(`1. «${hero}» (the draft's hero): ${alinaPlanPartHint("start")}`);
+    expect(lines[0]).toBe(`1. «${hero}» (the draft's hero): ${alinaPlanPartHint("start")} Layout: saas-hero.`);
     expect(lines.map((line) => line.replace(/^\d+\. /, "").split(" (")[0])).toEqual([
       `«${hero}»`, `«${headings[0]}»`, `«${headings[1]}»`, "«Tidigare jobb»", `«${headings[2]}»`, `«${headings[3]}»`, `«${headings[4]}»`,
     ]);

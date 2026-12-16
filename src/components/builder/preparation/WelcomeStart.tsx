@@ -216,14 +216,14 @@ export function WelcomeStart({
               onClick={openPreparation}
             >
               <ClipboardList className="size-4" aria-hidden="true" />
-              {freeform ? signedIn ? "Gör en skiss med Alina" : "Logga in för att skissa med Alina" : "Förbered"}
+              {freeform ? signedIn ? "Gör en skiss med Alina" : "Logga in för att skissa med Alina" : "Förbered skiss"}
             </Button>
             <p className={cn("text-muted-foreground text-xs leading-relaxed", !freeform && "sm:col-span-2")}>
               {tooLong
                 ? "Korta beskrivningen till högst 20 000 tecken för att skissa med Alina."
                 : freeform
                 ? "Alina får din text och kan läsa publika webbsidor du nämner. Du godkänner skissen innan bygget startar."
-                : "Förbered: välj funktioner och utseende och berätta om företaget innan bygget startar."}
+                : "Skissa på sidan, välj funktioner och berätta om företaget innan bygget startar."}
               {signedIn ? null : freeform ? " Efter inloggningen väljer du Gör en skiss med Alina." : " Kräver inloggning."}
             </p>
           </div>

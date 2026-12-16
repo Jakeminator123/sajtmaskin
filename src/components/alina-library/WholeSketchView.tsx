@@ -16,6 +16,7 @@ import { NoPreviewNotice, SourceChip } from "./lab-bits";
 import { plural } from "./lab-text";
 import { EMPTY_MOUNT_QUEUE, mayMount, mountQueueReducer, type MountQueueState } from "./mount-queue";
 import { useItemSource } from "./use-item-source";
+import { SketchSection } from "./SketchSite";
 
 const LibraryPreviewFrame = dynamic(
   () => import("./LibraryPreviewFrame").then((m) => m.LibraryPreviewFrame),
@@ -115,7 +116,9 @@ function SectionPreview({
         {part.source ? <SourceChip source={part.source} /> : null}
         {sectionEffects ? <span className="text-muted-foreground text-xs">{sectionEffects}</span> : null}
       </header>
-      {part.source ? (
+      {part.source?.registry === "@sajtmaskin" ? (
+        <SketchSection sketch={sketch} part={part} />
+      ) : part.source ? (
         <PartFrame
           part={part}
           sketch={sketch}
@@ -125,10 +128,7 @@ function SectionPreview({
           onRelease={onRelease}
         />
       ) : shown.length === 0 ? (
-        <div className="border-border/80 text-muted-foreground flex h-40 flex-col items-center justify-center gap-1 rounded-lg border border-dashed bg-[repeating-linear-gradient(135deg,transparent_0_10px,hsl(var(--muted)/0.6)_10px_11px)] px-6 text-center text-sm">
-          <span className="text-foreground/85 font-medium">{part.title}</span>
-          <span className="text-xs">Inget byggblock än. Kodmodellen bygger sektionen från beskrivningen.</span>
-        </div>
+        <SketchSection sketch={sketch} part={part} />
       ) : null}
       {shown.length ? (
         <ul className="border-border/60 space-y-4 border-l pl-4" aria-label={`Delar i ${part.title}`}>

@@ -20,12 +20,10 @@
  * - The cube's style is the builder's own `choices.style` (same ids). An
  *   unknown style is left out.
  * - An older client's «one page» tick is `choices.pageCount` 1.
- * - The draft's look (`look`) is a layout of the mail draft, not a builder
- *   theme: it has no field in the basis and is not carried.
+ * - A themed draft's palette travels in the sketch tokens.
  * - The register's address is only a suggestion (`factSuggestions`,
  *   `status: "unconfirmed"`), never a confirmed fact (B9).
- * - A sketch is carried only when the sketch's own `parseSketch` accepts it.
- *   The mail's HTML draft is not such a sketch, so today none is carried.
+ * - The same ordered sections as in the cube and the free first build form the sketch.
  * - The order text is one line from the campaign's allowlisted facts (name,
  *   industry, place: `alinaCompanyFacts`), the same facts the mail's start
  *   prompt already sends. Never an address, phone, e-mail or org number.
@@ -38,13 +36,12 @@
  */
 import { createHash } from "node:crypto";
 import { DEFAULT_INIT_BUILD_CHOICES, type InitBuildChoices } from "@/lib/builder/init-build-choices";
-import { parseSketch } from "@/lib/alina-library/sketch/schema";
 import { alinaPlanUntickedLabels, buildAlinaPlan } from "@/lib/kostnadsfri/alina-plan";
 import { buildAlinaQuestions } from "@/lib/kostnadsfri/alina-questions";
 import { capText, cleanText, type AlinaCompanyFacts } from "@/lib/kostnadsfri/alina-start-prompt";
 import { readAlinaStyle } from "@/lib/kostnadsfri/alina-style";
 import { withoutContacts } from "@/lib/kostnadsfri/contact-details";
-import { alinaPlanSiteFor } from "@/lib/kostnadsfri/draft-floor";
+import { alinaPlanSiteFor, projectMailSketch, startPageFloor } from "@/lib/kostnadsfri/draft-floor";
 import type { QuickStartRecord } from "@/lib/kostnadsfri/quick-start";
 import type { QuickSite } from "@/lib/kostnadsfri/quick-site";
 import { addressSchema } from "@/lib/projects/business-facts-schema";
@@ -63,8 +60,6 @@ export type QuickStartPrefillInput = {
   company: AlinaCompanyFacts | null;
   /** The register's address as read for the analysis, or anything else: only a valid address is suggested. */
   registerAddress?: unknown;
-  /** A library sketch, if the start ever carries one. Only what `parseSketch` accepts. */
-  sketch?: unknown;
 };
 
 /**
@@ -142,14 +137,15 @@ export function basisFromQuickStart(input: QuickStartPrefillInput): PreparationB
   const include = sectionIncludes(record, site);
   const exclude = sectionExcludes(record, site);
   const style = readAlinaStyle(record.style)?.id;
-  const sketch = input.sketch === undefined || input.sketch === null ? null : parseSketch(input.sketch);
   const choices: InitBuildChoices = {
     ...DEFAULT_INIT_BUILD_CHOICES,
     ...(style && { style }),
     ...(record.onePage && { pageCount: 1 }),
   };
-  const answered = goals.length > 0 || include.length > 0 || Boolean(style) || Boolean(record.onePage) || Boolean(sketch);
+  const answered = goals.length > 0 || include.length > 0 || Boolean(style) || Boolean(record.onePage);
   if (!answered) return null;
+  const floor = startPageFloor(site, record.answers, record.sections ?? []);
+  const sketch = projectMailSketch(site, floor, input.company?.companyName ?? "", record.look);
   const parsed = preparationBasisSchema.safeParse({
     version: 1,
     entry: "mail-quickstart",

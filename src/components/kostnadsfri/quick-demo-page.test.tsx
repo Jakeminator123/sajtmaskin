@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { resetAlinaAvatarConfigForTests } from "@/lib/avatar/use-alina-config";
 import { ALINA_CLOSING_LINES, alinaQuestionCountText, buildAlinaStart } from "@/lib/kostnadsfri/alina-questions";
 import { alinaOpeningLine } from "@/lib/kostnadsfri/alina-voice-lines";
-import { draftPlanParts } from "@/lib/kostnadsfri/draft-floor";
+import { draftPlanParts, draftSectionRefs } from "@/lib/kostnadsfri/draft-floor";
 import { draftLookOptions } from "@/lib/kostnadsfri/draft-look";
 import { renderThemedQuickSiteHtml, type ThemedQuickSite } from "@/lib/kostnadsfri/quick-site-themed";
 import { QUICK_THEMES } from "@/lib/kostnadsfri/quick-site-themes";
@@ -403,9 +403,18 @@ describe("QuickDemoPage med Alinas frågor (mejlets korta länk)", () => {
     const fetchMock = answerFlow({ remaining: 3, canStart: true, inBuilder: false }, async () => new Response(JSON.stringify({ error: "Försök igen." }), { status: 503 }));
     // Transport förväljer inte «Om oss», men skissen har en om-sektion: kuben visar den ikryssad.
     expect(draftPlanParts(site)).toContain("om-oss");
-    render(<QuickDemoPage {...mailProps} alina={{ ...alina, planDraftParts: draftPlanParts(site) }} />);
+    render(<QuickDemoPage {...mailProps} alina={{ ...alina, planSections: draftSectionRefs(site) }} />);
     await screen.findByRole("heading", { name: alina.questions[0].prompt });
     const panel = screen.getByRole("complementary", { name: "Alina, Sajtmaskins sajtagent" });
+    fireEvent.click(within(panel).getByRole("button", { name: "Visa skissen med mina val" }));
+    const dialog = await screen.findByRole("dialog", { name: /Din skiss för/ });
+    const visual = within(dialog).getByRole("group", { name: "Visuell skiss" });
+    const toggle = within(dialog).getByRole("button", { name: "Om oss" });
+    const count = visual.querySelectorAll("section").length;
+    fireEvent.click(toggle);
+    expect(visual.querySelectorAll("section")).toHaveLength(count - 1);
+    fireEvent.click(toggle);
+    fireEvent.keyDown(dialog, { key: "Escape" });
     fireEvent.click(within(panel).getByRole("button", { name: "Bygg vår sajt" }));
     await screen.findByTestId("alina-handoff");
     const builderCall = fetchMock.mock.calls.find((call) => bodyOf(call).kind === "builder");

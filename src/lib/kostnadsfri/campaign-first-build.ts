@@ -8,7 +8,7 @@ import {
   type NormalizedAlinaAnswer,
 } from "./alina-start-prompt";
 import { withoutContacts } from "./contact-details";
-import { startPageFloor } from "./draft-floor";
+import { projectMailSketch, startPageFloor } from "./draft-floor";
 import { DRAFT_LAYOUTS, draftLookLayout, withDraftLook, type DraftLookId } from "./draft-look";
 import { quickSitePhotoNote, type QuickSite } from "./quick-site";
 import { QUICK_THEMES } from "./quick-site-themes";
@@ -333,7 +333,9 @@ function draftPhotoLines(site: QuickSite, photos: readonly CampaignDraftPhotoRef
 
 /** «1. «Det här gör vi.» (the draft's offer; the part «Tjänster», id "tjanster"): …» */
 function floorLines(input: CampaignFirstBuildInput, site: QuickSite): string[] {
-  const { sections, unchosen } = startPageFloor(site, input.answers, input.sections);
+  const floor = startPageFloor(site, input.answers, input.sections);
+  const { sections, unchosen } = floor;
+  const sketch = projectMailSketch(site, floor, input.facts.companyName, input.look);
   const lines = sections.map((section, index) => {
     // The draft's own heading leads its line, in every theme: the hero's and the photo templates' offer too.
     const heading = section.heading !== undefined && withoutContacts(cleanText(section.heading))
@@ -344,10 +346,12 @@ function floorLines(input: CampaignFirstBuildInput, site: QuickSite): string[] {
       ? section.always ? "a part every site gets that the draft lacks" : "a part the company chose that the draft lacks"
       : `the draft's ${SECTION_NAMES[section.kind ?? "feature"]}${section.label && section.part !== "start" ? `; the part ${quoted(section.label, 60)}` : ""}`;
     const anchor = section.part && section.part !== "start" ? `, id "${section.part}"` : "";
-    return `${index + 1}. ${title} (${origin}${anchor}): ${section.hint}`;
+    const part = sketch?.parts[index];
+    const layout = part?.source ? ` Layout: ${part.source.name}.` : "";
+    return `${index + 1}. ${title} (${origin}${anchor}): ${section.hint}${layout}`;
   });
   return [
-    "The draft's sections are the floor: every one of them stands on the start page, in the draft's order, with the draft's heading, built out beyond the draft as its line says. The parts the company chose add sections where they belong. Each line is one section and what it must hold.",
+    "The draft's sections are the floor: keep their headings and order. Build every section below on the start page, including the company's additions.",
     ...lines,
     EXTRA_SECTION_RULE,
     // SKISSGOLV2 T3: an unticked part is never built, not as one of the new sections either.

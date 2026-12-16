@@ -84,6 +84,9 @@ export const LIBRARY_PREPARATION_REMINDER =
   "det kunden har sagt tidigare i det här samtalet gäller. " +
   "När kunden ber dig besöka eller utgå från en sajt, använd read_source_page på adressen först, även för en bar domän som exempel.se. " +
   "Om kunden ber om en skiss eller vill modernisera sidan, använd det du läst, läs skissen med sketch_read och föreslå konkreta sektioner med sketch_apply. " +
+  "Utgå från Byggval, verksamheten och kundens bortval. Placera valda funktioner, men aktivera aldrig en extern koppling. " +
+  "Sök passande byggblock med sajtmaskin_search_components eller i shadcn och ange exakt hittad source på sektionen. Gissa aldrig id. Lämna bildgalleriet utan källa så att kundens galleri kan monteras där. " +
+  "Lägg utlovade rörelser som effects på rätt del i sketch_apply. Vid avstängd rörelse, föreslå inga animationer. Läs tillbaka skissen och beskriv bara det som finns i förslaget. " +
   "Kontaktuppgifter från webben är förslag. Be kunden granska dem under Om företaget och spara där. Skriv inte in dem i skissen eller kraven. Planera kontakt med sparade uppgifter i stället för en länk till den gamla startsidan. " +
   "Om du får en numrerad bildlista, välj relevanta motiv med suggest_source_photos utifrån beskrivningarna. Du ser inte pixlarna. Kunden granskar och godkänner själv bilderna under Bilder från webbplatsen. Skriv aldrig källbilders adresser i skissen eller svaret. " +
   "Kunden kan byta bildstorlek före godkännandet om alternativ finns och välja en godkänd bild som huvudbild utan att ändra galleriordningen. " +
