@@ -11,13 +11,15 @@ const heroImage = 'img:is([data-sajtmaskin-hero-media], [data-stock-photo-role="
 const frame = ':is(figure, picture, [data-stock-photo-frame], [data-sajtmaskin-hero-media]):not(:has(h1, h2, video))';
 const mobilePhotoStyle = `/* sajtmaskin:mobile-hero-photo */
 @media (max-width: 767px) {
-  ${frame}:has(> ${heroImage}), ${frame}[data-sajtmaskin-hero-media]:has(> img) {
+  ${frame}:has(${heroImage}),
+  ${frame}[data-sajtmaskin-hero-media]:has(img),
+  [data-sajtmaskin-hero-media] :is(div, span, picture):has(img):not(:has(h1, h2, video)) {
     aspect-ratio: auto !important;
     height: auto !important;
     min-height: 0 !important;
     max-height: none !important;
   }
-  ${heroImage}, ${frame}[data-sajtmaskin-hero-media] > img {
+  ${heroImage}, [data-sajtmaskin-hero-media] img {
     display: block;
     position: relative !important;
     inset: auto !important;

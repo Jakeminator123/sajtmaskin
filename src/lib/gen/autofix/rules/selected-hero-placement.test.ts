@@ -32,6 +32,13 @@ describe("mobile hero framing", () => {
       expect(fitMobileHeroPhotos(files)).toBe(files);
     },
   );
+  it("covers the marker on an ancestor through an intermediate image wrapper", () => {
+    const source = page('<figure data-sajtmaskin-hero-media><div><Image fill className="object-cover" src="/room.jpg" alt="Rum"/></div></figure>');
+    const result = fitMobileHeroPhotos([css, source]);
+    expect(result[0].content).toContain("[data-sajtmaskin-hero-media] img {");
+    expect(result[0].content).toContain(":is(div, span, picture):has(img)");
+  });
+
   it("leaves unmarked images, gallery photos and video alone", () => {
     for (const source of [page(), page('<img src="/test.jpg" data-stock-photo-role="gallery-lead" />')]) {
       const files = [css, source];

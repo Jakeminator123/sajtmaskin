@@ -248,13 +248,17 @@ describe("a start with a sketch", () => {
 
   it("uses the saved visiting address for a sketch, or explicitly omits an unconfirmed street", () => {
     const value = withSketch([{ op: "add_part", kind: "section", title: "Vi finns på Storgatan 7" }]);
-    expect(started(value).options.system).toContain("Omit street addresses");
+    const omitted = started(value);
+    expect(omitted.options.system).toContain("Omit street addresses");
+    expect(omitted.sketch?.orderText).not.toContain("Storgatan 7");
+    expect(omitted.sketch?.briefOutline).not.toContain("Storgatan 7");
     value.facts.business = { ...FACTS, contact: { ...FACTS.contact, address: {
       street: "Storgatan 7B", postalCode: "", city: "",
     } } };
     const request = started(value);
     expect(request.businessFacts?.contact.address?.street).toBe("Storgatan 7B");
     expect(request.options.system).toContain("addressLine from @/lib/business-facts");
+    expect(request.sketch?.orderText).not.toContain("Storgatan 7");
   });
 
   it("builds the sketch's choices and pages, and carries its order text, seeds, outline and pinned file beside the request", () => {

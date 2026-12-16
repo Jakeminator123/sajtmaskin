@@ -1,12 +1,18 @@
 import { expect, it } from "vitest";
 import { buildSketch } from "@/lib/alina-library/sketch/test-helpers";
-import { sketchAddresses } from "./sketch-addresses";
+import { sketchAddresses, withoutSketchAddresses } from "./sketch-addresses";
 
 const input = (...notes: string[]) => {
   const sketch = buildSketch(notes.map((_, i) => ({ op: "add_part" as const, kind: "section" as const, title: "Lokal " + i })), "Butik");
   sketch.parts.forEach((part, i) => { part.note = notes[i]; });
   return sketch;
 };
+
+it("keeps multi-word names, removes all superseded addresses and preserves other instructions", () => {
+  const text = "Besök Gustav Adolfs torg 2, 211 22 Malmö. Se även Kungsportsavenyen 1. Boka visning.";
+  expect(sketchAddresses(input(text)).map((item) => item.street)).toEqual(["Gustav Adolfs torg 2", "Kungsportsavenyen 1"]);
+  expect(withoutSketchAddresses(text)).toBe("Besök platsen. Se även platsen. Boka visning.");
+});
 
 it("keeps a visiting street in a sentence and merges a repeated complete address", () => {
   expect(sketchAddresses(input("Vi finns på Storgatan 14 i Malmö. Boka visning."))).toEqual([
