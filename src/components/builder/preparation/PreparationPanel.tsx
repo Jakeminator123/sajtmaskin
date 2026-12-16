@@ -25,6 +25,7 @@ import {
   usePreparationSession,
 } from "@/lib/builder/preparation/preparation-session";
 import { readProjectChatId } from "@/lib/builder/preparation/project-chat";
+import { PREPARATION_PROMPT_MAX_CHARS } from "@/lib/builder/preparation/schema";
 import { usePreparation, type PreparationController } from "@/lib/builder/preparation/use-preparation";
 import { normalizeDesignTheme, type DesignTheme } from "@/lib/builder/theme-presets";
 import { getWelcomeComposerSnapshot, useWelcomeComposer } from "@/lib/builder/welcome-composer-bridge";
@@ -126,7 +127,8 @@ export function PreparationPanel({ projectId, designTheme, onDesignThemeChange, 
   // written before opening goes in with the first question to Alina or the
   // confirmation (`syncBeforeConfirm`, pilot 2 F3).
   const { basis, update } = controller;
-  const draft = welcome.draft.trim();
+  const tooLong = freeform && welcome.draft.trim().length > PREPARATION_PROMPT_MAX_CHARS;
+  const draft = tooLong ? "" : welcome.draft.trim();
   const firstDraftRef = useRef<string | null>(draft);
   useEffect(() => {
     if (firstDraftRef.current === draft) return;
@@ -231,6 +233,7 @@ export function PreparationPanel({ projectId, designTheme, onDesignThemeChange, 
   }, [alinaShown]);
 
   const sketchNotice = !freeform || session.starting ? null
+    : tooLong ? "Korta beskrivningen till högst 20 000 tecken för att spara och bygga."
     : controller.status === "loading" ? "Hämtar projektet…"
     : !alinaShown ? "Alina är inte tillgänglig här just nu. Du kan gå tillbaka och bygga direkt."
     : asking || session.sketchRequested ? "Alina arbetar med ditt förslag…"
@@ -321,7 +324,7 @@ export function PreparationPanel({ projectId, designTheme, onDesignThemeChange, 
                 key={projectId}
                 projectId={projectId}
                 controller={controller}
-                disabled={locked}
+                disabled={locked || tooLong}
                 lockReason={stale ? "stale" : locked ? "confirm" : null}
                 syncBeforeAsk={syncBeforeConfirm}
                 onSourcePhotos={(offer) => setOffers((prev) => ({

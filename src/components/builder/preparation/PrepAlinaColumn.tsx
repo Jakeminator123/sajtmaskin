@@ -40,6 +40,7 @@ import type {
 import type { PreparationBasisV1 } from "@/lib/builder/preparation/types";
 import { offerGallery } from "@/lib/builder/preparation/sketch-content";
 import { takeSketchRequest } from "@/lib/builder/preparation/preparation-session";
+import { sketchQuestion } from "@/lib/builder/preparation/sketch-question";
 import type { SourceContact } from "@/components/projects/BusinessFactsSection";
 
 export const ALINA_UNAVAILABLE_TEXT = "Alina svarar inte just nu. Du kan bygga från det som är sparat.";
@@ -458,14 +459,10 @@ export function PrepAlinaColumn({
 
   const askForSketch = useCallback(() => {
     if (!sketchText) return;
-    const request = "Gör ett konkret skissförslag med skissverktyget utifrån min beskrivning. " +
-      "Föreslå sidstruktur, ordning på sektionerna och en sammanhållen visuell stil. " +
-      "Om jag ber dig utgå från en webbsida, läs den och föreslå relevanta bilder som jag kan välja.";
-    // Include the customer's actual words so the web tools can check explicitly mentioned URLs.
-    // Never truncate a URL to fit. The saved project context is also available on the server.
-    const question = request + "\n\nMin beskrivning:\n" + sketchText;
-    void ask(question.length <= LIBRARY_LIMITS.maxQuestionChars ? question : request, true,
-      "Gör en skiss utifrån min beskrivning.");
+    const { question, shortened } = sketchQuestion(sketchText);
+    void ask(question, true, shortened
+      ? "Gör en skiss utifrån min beskrivning. Alina får ett utdrag och de länkar som ryms. Hela texten sparas till bygget."
+      : "Gör en skiss utifrån min beskrivning.");
   }, [ask, sketchText]);
 
   useEffect(() => {

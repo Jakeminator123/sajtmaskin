@@ -29,6 +29,7 @@ import {
 } from "@/lib/builder/preparation/preparation-session";
 import type { DesignTheme } from "@/lib/builder/theme-presets";
 import { useWelcomeComposer } from "@/lib/builder/welcome-composer-bridge";
+import { PREPARATION_PROMPT_MAX_CHARS } from "@/lib/builder/preparation/schema";
 import { cn } from "@/lib/utils";
 import { PreparationPanel } from "./PreparationPanel";
 
@@ -122,12 +123,14 @@ export function WelcomeStart({
   }
 
   const welcomeDescription = welcomeComposer.draft;
-  const welcomeStart =
-    welcomeComposer.start && welcomeDescription.trim() ? welcomeComposer.start : null;
+  const welcomeStart = welcomeDescription.trim()
+    ? welcomeComposer.start ?? (freeform ? welcomeComposer.startDirect : null)
+    : null;
+  const tooLong = freeform && welcomeDescription.trim().length > PREPARATION_PROMPT_MAX_CHARS;
 
   const openPreparation = () => {
     if (!preparation) return;
-    if (freeform && !welcomeDescription.trim()) return;
+    if (tooLong || (freeform && !welcomeDescription.trim())) return;
     if (!signedIn) {
       // The guest signs in first; the draft brings the panel back after the return.
       const saveId = crypto.randomUUID();
@@ -137,7 +140,9 @@ export function WelcomeStart({
         preparationSaveId: saveId,
         ...pendingInitDraftChoices(),
       });
-      openPreparationSession(null, { resumeSaveId: saveId, sketchRequested: freeform });
+      // Sign-in can replace the whole document. After either kind of return the
+      // customer explicitly asks from the restored panel, never from storage.
+      openPreparationSession(null, { resumeSaveId: saveId });
       preparation.onRequestSignIn();
       return;
     }
@@ -207,17 +212,19 @@ export function WelcomeStart({
               type="button"
               variant={welcomeStart ? "outline" : "default"}
               className={cn(!freeform && !welcomeStart && "sm:col-span-2")}
-              disabled={freeform && (!welcomeDescription.trim() || (signedIn && !projectId))}
+              disabled={tooLong || (freeform && (!welcomeDescription.trim() || (signedIn && !projectId)))}
               onClick={openPreparation}
             >
               <ClipboardList className="size-4" aria-hidden="true" />
-              {freeform ? "Gör en skiss med Alina" : "Förbered"}
+              {freeform ? signedIn ? "Gör en skiss med Alina" : "Logga in för att skissa med Alina" : "Förbered"}
             </Button>
             <p className={cn("text-muted-foreground text-xs leading-relaxed", !freeform && "sm:col-span-2")}>
-              {freeform
+              {tooLong
+                ? "Korta beskrivningen till högst 20 000 tecken för att skissa med Alina."
+                : freeform
                 ? "Alina får din text och kan läsa publika webbsidor du nämner. Du godkänner skissen innan bygget startar."
                 : "Förbered: välj funktioner och utseende och berätta om företaget innan bygget startar."}
-              {signedIn ? null : " Kräver inloggning."}
+              {signedIn ? null : freeform ? " Efter inloggningen väljer du Gör en skiss med Alina." : " Kräver inloggning."}
             </p>
           </div>
         ) : welcomeStart ? (

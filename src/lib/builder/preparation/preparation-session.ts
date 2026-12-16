@@ -81,7 +81,6 @@ export function closePreparationSession(): void {
 
 /** The guest came back from the sign-in with an open preparation (ChatInterface's restore). */
 export function resumePreparationSession(saveId: string): void {
-  if (session.open && session.resumeSaveId === saveId) return;
   set({ projectId: null, open: true, resumeSaveId: saveId, refusal: null, starting: false });
 }
 

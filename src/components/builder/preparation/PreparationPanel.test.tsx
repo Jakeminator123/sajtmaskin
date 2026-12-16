@@ -716,10 +716,52 @@ describe("Fri text → Alina", () => {
     expect(server.state.confirmations).toBe(0);
   });
 
+  it("keeps a long order, middle link and final request within their respective limits", async () => {
+    startServer({ alina: true, alinaAnswer });
+    welcome();
+    const long = "Bygg en salong. " + "Beskrivning ".repeat(285) + "https://salong.se/hitta " +
+      "Öppet ".repeat(600) + "Avsluta med kontakt.";
+    act(() => publishWelcomeComposer({ draft: long, start, startPrepared: start }));
+    fireEvent.click(sketchButton());
+    await settle();
+    expect(server.state.basis?.prompt).toBe(long);
+    const sent = String(server.calls.find((c) => c.url === ROUTE + "/alina")?.body?.question);
+    expect(sent.length).toBeLessThanOrEqual(4000);
+    for (const word of ["Bygg en salong.", "https://salong.se/hitta", "Avsluta med kontakt."]) expect(sent).toContain(word);
+    expect(screen.getByText(/Alina får ett utdrag/)).toBeTruthy();
+  });
+
+  it("asks the customer to shorten an order that cannot be saved in full", () => {
+    startServer();
+    welcome();
+    act(() => publishWelcomeComposer({ draft: "x".repeat(20001), start, startPrepared: start }));
+    expect((sketchButton() as HTMLButtonElement).disabled).toBe(true);
+    expect(screen.getByText(/20 000 tecken/)).toBeTruthy();
+    expect(server.calls).toHaveLength(0);
+  });
+
+  it("lets a guest sign in before requesting the sketch, including a full page return", async () => {
+    startServer({ alina: true, alinaAnswer });
+    const onRequestSignIn = vi.fn();
+    const view = (signedIn: boolean) => <WelcomeStart hasPrefilledPrompt themeLocked={false}
+      preparation={{ projectId: PROJECT, signedIn, onRequestSignIn, freeform: true }} />;
+    const { rerender } = render(view(false));
+    fireEvent.click(screen.getByRole("button", { name: "Logga in för att skissa med Alina" }));
+    expect(onRequestSignIn).toHaveBeenCalledOnce();
+    const id = getPreparationSession().resumeSaveId!;
+    closePreparationSession();
+    resumePreparationSession(id);
+    rerender(view(true));
+    await settle();
+    const questions = () => server.calls.filter((call) => call.url === ROUTE + "/alina");
+    expect(questions()).toHaveLength(0);
+    fireEvent.click(sketchButton());
+    await settle();
+    expect(questions()).toHaveLength(1);
+  });
+
   it("does not turn a restored draft or another project into permission to ask", () => {
-    openPreparationSession(null, { resumeSaveId: "guest", sketchRequested: true });
-    resumePreparationSession("guest");
-    claimPreparationSession(PROJECT);
+    openPreparationSession(PROJECT, { sketchRequested: true });
     expect(takeSketchRequest("other")).toBe(false);
     expect(takeSketchRequest(PROJECT)).toBe(true);
     expect(takeSketchRequest(PROJECT)).toBe(false);
