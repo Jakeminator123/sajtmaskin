@@ -88,7 +88,7 @@ export type PreparationStatus = "idle" | "loading" | "saving" | "stale" | "error
 
 /** The fields a customer edits outside the store. The choices change only through the store. */
 export type PreparationBasisPatch = Partial<
-  Pick<PreparationBasisV1, "prompt" | "theme" | "requirements" | "suggestions" | "factSuggestions" | "sketch">
+  Pick<PreparationBasisV1, "prompt" | "theme" | "requirements" | "suggestions" | "factSuggestions" | "sketch" | "sourcePhotos">
 >;
 
 /** What Alina may change: her own suggestions and the sketch, never a choice. */

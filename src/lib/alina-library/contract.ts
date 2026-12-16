@@ -169,7 +169,13 @@ export type LibraryTurnEvent = Exclude<LibraryChatEvent, { type: "sketch" }> | L
  * (`LibraryChatRequest.baseRevision`), so the lab can tell a late change from
  * a fresh one: a change from an older revision becomes a proposal.
  */
+export type SourcePhotoOffer = {
+  pageUrl: string;
+  photos: { url: string; sourceKey: string; alt: string; recommended: boolean }[];
+};
+
 export type LibraryChatEvent =
+  | ({ type: "source_photos" } & SourcePhotoOffer)
   | { type: "session"; session: string | null }
   | { type: "round"; round: number }
   | { type: "source_approval"; url: string }

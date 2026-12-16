@@ -60,6 +60,7 @@ function refusalItems(refusal: PreparationStartRefusal | null): string[] {
 }
 
 export interface PrepConfirmBarProps {
+  pendingPhotos?: boolean;
   controller: Pick<PreparationController, "confirm" | "saveNow" | "status" | "revision" | "dirty">;
   /** The composer can start a build now (the bridge's `startPrepared`). */
   canStart: boolean;
@@ -88,6 +89,7 @@ export function describeSourcesUnreadable(items: string[]): string {
 }
 
 export function PrepConfirmBar({
+  pendingPhotos = false,
   controller,
   canStart,
   syncBeforeConfirm,
@@ -115,10 +117,10 @@ export function PrepConfirmBar({
   const items = refusalItems(refusal);
   const blockedByCapacity = shownCapacity ? capacityNeedsChanges(shownCapacity) || !acknowledged : false;
   const stale = controller.status === "stale";
-  const disabled = busy || starting || !canStart || stale || blockedByCapacity;
+  const disabled = busy || starting || !canStart || stale || blockedByCapacity || pendingPhotos;
 
   const confirmAndBuild = async () => {
-    if (busyRef.current) return;
+    if (busyRef.current || pendingPhotos) return;
     busyRef.current = true;
     setBusy(true);
     onBusyChange?.(true);
@@ -190,6 +192,7 @@ export function PrepConfirmBar({
           Skriv vad du vill bygga i chatten först. Texten följer med i underlaget.
         </p>
       ) : null}
+      {pendingPhotos && <p className="text-xs">Godkänn eller avmarkera bilderna innan du bygger.</p>}
       <Button type="button" className="w-full" disabled={disabled} onClick={() => void confirmAndBuild()}>
         {busy || starting ? <Loader2 className="size-4 animate-spin" aria-hidden="true" /> : null}
         {label}

@@ -465,7 +465,7 @@ describe("Alina i förberedelsen: turen", () => {
     const input = mocks.run.mock.calls[0][0] as RunLibraryTurnInput;
     expect(input.providers.map((provider) => provider.id)).toEqual(["studio", "sajtmaskin", "presentation", "sketch", "web"]);
     const offered = (await Promise.all(input.providers.map((provider) => provider.tools()))).flat().map((t) => t.function.name);
-    expect(offered).toEqual(["library_search_registries", "present_proposals", "sketch_read", "sketch_apply", "read_source_page", "search_web"]);
+    expect(offered).toEqual(["library_search_registries", "present_proposals", "sketch_read", "sketch_apply", "read_source_page", "suggest_source_photos", "search_web"]);
     const presentation = input.providers[2] as LibraryToolProvider;
     const refused = await presentation.run("write_build_directive", {}, { signal: new AbortController().signal, emit: vi.fn() });
     expect(refused.ok).toBe(false);

@@ -16,6 +16,7 @@ function turn(question: string) {
   return {
     ...context, stop,
     read: (url: string) => provider.run("read_source_page", { url, approved: true }, context),
+    suggest: (numbers: number[]) => provider.run("suggest_source_photos", { page: 1, numbers }, context),
     search: (query: string) => provider.run("search_web", { query }, context),
   };
 }
@@ -28,6 +29,32 @@ beforeEach(() => {
 });
 
 describe("webbverktyg i förberedelsen", () => {
+  it("föreslår enbart bilder från en läst sida i samma tur, utan uppladdning eller fler uppslag", async () => {
+    const url = "https://example.org/";
+    mocks.read.mockResolvedValueOnce({ url, passages: ["Text"], images: [
+      { url: url + "entrance.jpg", alt: "Entré" },
+      { url: url + "logo.png", kind: "logo" },
+      { url: "http://127.0.0.1/p.png" },
+      { url: url + "vector.svg" },
+      { url: url + "desk.webp", alt: "Skrivbord" },
+    ] });
+    const t = turn("Läs example.org");
+    expect((await t.suggest([1])).ok).toBe(false);
+    const read = await t.read(url);
+    expect(read.value).toContain('Bildlista, page 1');
+    expect(read.value).toContain('Skrivbord');
+    expect(read.value).not.toContain('desk.webp');
+    expect((await t.suggest([3])).ok).toBe(false);
+    expect((await t.suggest([2])).ok).toBe(true);
+    expect(t.emit).toHaveBeenCalledTimes(2);
+    expect(t.emit.mock.calls[0][0].photos.every((photo: { recommended: boolean }) => !photo.recommended)).toBe(true);
+    expect(t.emit.mock.calls[1][0]).toMatchObject({ type: "source_photos", pageUrl: url, photos: [
+      { url: url + "entrance.jpg", recommended: false }, { url: url + "desk.webp", recommended: true },
+    ] });
+    expect(mocks.consume).toHaveBeenCalledOnce();
+    expect((await turn("Läs example.org").suggest([2])).ok).toBe(false);
+  });
+
   it("visar hämtad kontakt som ett förslag och som extern text före långa utdrag", async () => {
     mocks.read.mockResolvedValueOnce({ url: "https://example.org/", contact: { email: "info@example.org" }, passages: ["x".repeat(9000)] });
     const t = turn("Läs example.org");

@@ -211,7 +211,9 @@ async function createChatAfterAcquiringInitLock(input: {
   }
 }
 
-type PreparedStart = PreparedCreateRequest & { owner: PreparationOwner; key: string };
+type PreparedStart = PreparedCreateRequest & {
+  owner: PreparationOwner; key: string; sourcePhotos?: ReturnType<typeof normalizeRequestAttachments>;
+};
 
 const PREPARATION_REFUSALS = {
   not_latest: "Det finns en senare bekräftad version av byggunderlaget. Bygg från den.",
@@ -278,6 +280,19 @@ async function claimPreparedStart(input: {
   if (!mapped.ok) {
     return { response: preparationRefusal(409, `preparation_${mapped.reason}`, PREPARATION_REFUSALS[mapped.reason],
       mapped.reason === "sketch_rejected" ? { items: mapped.items } : {}) };
+  }
+  const photos = claimed.frozen.basis.sourcePhotos;
+  if (photos?.length) {
+    try {
+      const { resolveSourcePhotos } = await import("@/lib/builder/preparation/source-photos.server");
+      const sourcePhotos = await resolveSourcePhotos(photos, owner);
+      if (!sourcePhotos) return { response: preparationRefusal(409, "preparation_photos_changed",
+        "En vald bild är inte längre tillgänglig i projektet. Ta bort den eller välj om bilden. Inget har dragits.") };
+      return { start: { ...mapped.request, owner, key, sourcePhotos } };
+    } catch {
+      return { response: preparationRefusal(503, "preparation_photos_unreadable",
+        "Bilderna gick inte att kontrollera just nu. Försök igen. Inget har dragits.") };
+    }
   }
   return { start: { ...mapped.request, owner, key } };
 }
@@ -420,7 +435,7 @@ export async function handleCreateChatStreamPost(req: Request): Promise<Response
         const proposedMessage = studioOrder?.customerPrompt ?? message;
         const { attachments, projectId, system, modelId = DEFAULT_MODEL_ID, thinking, imageGenerations,
           materializeImages, chatPrivacy, meta } = options;
-        const requestAttachments = normalizeRequestAttachments(attachments);
+        const requestAttachments = prepared?.sourcePhotos ? [...prepared.sourcePhotos] : normalizeRequestAttachments(attachments);
         let parsedMeta = parseChatRequestMeta(meta);
         const explicitOriginal = readOriginalCustomerPrompt(parsedMeta, "");
         const customerMessage = explicitOriginal || proposedMessage;
@@ -532,7 +547,13 @@ export async function handleCreateChatStreamPost(req: Request): Promise<Response
         // Content approved in the sketch reaches the model without becoming input to feature and route detection.
         // So do a locked sketch's order text and its sources' seeds (L4 PR F): never read for dossiers or routes.
         let optimizedMessage = [promptOrchestration.finalMessage, studioOrder?.pageCopy,
-          prepared?.sketch?.orderText, prepared?.sketch?.sourceSeeds].filter(Boolean).join("\n\n");
+          prepared?.sketch?.orderText, prepared?.sketch?.sourceSeeds,
+          prepared?.sourcePhotos?.length && [
+            "APPROVED CUSTOMER PHOTOS. Use every URL below verbatim as an image on the site, in order.",
+            "If there is a gallery, use exactly these photos as its items, even if fewer than six. No examples, stock, placeholders, duplicates or links to the old site. Never fetch any other source photo.",
+            ...prepared.sourcePhotos.map(({ url }, index) => `Photo ${index + 1}: ${url}`),
+          ].join("\n"),
+        ].filter(Boolean).join("\n\n");
         const trimmedSystemPrompt = [system?.trim(), studioOrder && STUDIO_PAGE_COPY_GUIDANCE].filter(Boolean).join("\n\n");
         const hasSystemPrompt = Boolean(trimmedSystemPrompt);
         const resolvedThinking =

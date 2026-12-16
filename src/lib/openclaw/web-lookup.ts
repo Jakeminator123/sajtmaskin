@@ -179,9 +179,11 @@ export function buildWebSearchTurn(input: { query: string; answer: string; sourc
 
 export function buildSourcePageTurn(page: {
   url: string; title?: string; passages: readonly string[]; contact?: { email?: string; phone?: string };
+  photoList?: string;
 }): string {
   const body = [
     ...(page.contact ? ["Kontaktförslag från sidan, ännu inte bekräftat av kunden: " + JSON.stringify(page.contact)] : []),
+    ...(page.photoList ? [page.photoList] : []),
     ...page.passages,
   ].join("\n\n");
   return finish([

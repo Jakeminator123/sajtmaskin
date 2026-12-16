@@ -105,6 +105,7 @@ export function preparationContext(
         ]
       : []),
     formatBusinessFactsForBrief(facts?.business),
+    basis?.sourcePhotos?.length ? `Kunden har valt ${basis.sourcePhotos.length} bilder från webbplatsen till bygget.` : null,
     prompt ? `Kundens beställning: ${prompt.slice(0, CONTEXT_PROMPT_MAX_CHARS)}` : null,
   ]
     .filter((line): line is string => Boolean(line))
