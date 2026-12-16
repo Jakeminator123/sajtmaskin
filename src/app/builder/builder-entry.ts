@@ -1,12 +1,22 @@
 "use client";
 
 import type { ReadonlyURLSearchParams } from "next/navigation";
+import { GUIDED_BUILD_SOURCE } from "@/lib/builder/guided-build-choices";
 import {
   normalizeBuildIntent,
   normalizeBuildMethod,
   type BuildIntent,
   type BuildMethod,
 } from "@/lib/builder/build-intent";
+
+/** The pink guide also uses freeform, but owns its choices and one-click submission. */
+export function welcomePreparationMode(
+  method: BuildMethod | null | undefined, source: string | null, audit: boolean, templateId: string | null,
+): "manual" | "freeform" | null {
+  if (source === GUIDED_BUILD_SOURCE || source === "audit" || audit || templateId) return null;
+  if (method === "freeform") return "freeform";
+  return method ? null : "manual";
+}
 
 export type BuilderEntryKind =
   "template" | "prompt-handoff" | "audit" | "project-restore" | "blank";

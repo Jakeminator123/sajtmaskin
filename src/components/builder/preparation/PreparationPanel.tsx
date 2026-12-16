@@ -5,9 +5,8 @@
  * flikar, sparstatus, «Tillbaka till Bygg direkt» och «Bekräfta och bygg».
  *
  * Valen bor i Byggval-storen och speglas av `usePreparation`; komposerns text
- * blir underlagets `prompt` och skalets palett dess `theme`. Inget här anropar
- * en modell (kontrakt §8): öppna, välja och färga läser bara underlaget och de
- * statiska katalogerna.
+ * blir underlagets `prompt` och skalets palett dess `theme`. Att öppna «Förbered»
+ * anropar ingen modell. Fri texts skissknapp är däremot en uttrycklig fråga till Alina.
  */
 import { useCallback, useEffect, useRef, useState, type KeyboardEvent } from "react";
 import { ArrowLeft, Check, Loader2 } from "lucide-react";
@@ -66,6 +65,7 @@ function SaveStatus({ controller }: { controller: PreparationController }) {
 }
 
 export interface PreparationPanelProps {
+  freeform?: boolean;
   /** `null` while the builder is still creating the project after the sign-in. */
   projectId: string | null;
   designTheme?: DesignTheme;
@@ -73,7 +73,7 @@ export interface PreparationPanelProps {
   themeLocked?: boolean;
 }
 
-export function PreparationPanel({ projectId, designTheme, onDesignThemeChange, themeLocked = false }: PreparationPanelProps) {
+export function PreparationPanel({ projectId, designTheme, onDesignThemeChange, themeLocked = false, freeform = false }: PreparationPanelProps) {
   const session = usePreparationSession();
   const welcome = useWelcomeComposer();
   const controller = usePreparation({
@@ -82,7 +82,8 @@ export function PreparationPanel({ projectId, designTheme, onDesignThemeChange, 
     enabled: Boolean(projectId) && !session.starting,
     resumeSaveId: session.resumeSaveId,
   });
-  const [tab, setTab] = useState("functions");
+  const [tab, setTab] = useState(freeform ? "company" : "functions");
+  const [asking, setAsking] = useState(false);
   const [contact, setContact] = useState<{ projectId: string; value: SourceContact } | null>(null);
   const [omitted, setOmitted] = useState<string | null>(null);
   const [offers, setOffers] = useState<{ projectId: string; pages: SourcePhotoOffer[] } | null>(null);
@@ -229,6 +230,44 @@ export function PreparationPanel({ projectId, designTheme, onDesignThemeChange, 
     return () => setPreparationAlinaShown(false);
   }, [alinaShown]);
 
+  const sketchNotice = !freeform || session.starting ? null
+    : controller.status === "loading" ? "Hämtar projektet…"
+    : !alinaShown ? "Alina är inte tillgänglig här just nu. Du kan gå tillbaka och bygga direkt."
+    : asking || session.sketchRequested ? "Alina arbetar med ditt förslag…"
+    : controller.proposals.some((proposal) => proposal.patch.sketch)
+      ? "Tillämpa eller avfärda skissförslaget ovan innan du bygger."
+    : !basis.sketch ? "Tillämpa en skiss först eller gå tillbaka till Bygg direkt."
+    : pendingAddress ? "Granska adressen från skissen eller välj att fortsätta utan den."
+    : null;
+
+  const settings = projectId ? (
+    <Tabs value={tab} onValueChange={setTab}>
+      <TabsList className="w-full">
+        <TabsTrigger value="functions">Funktioner och utseende</TabsTrigger>
+        <TabsTrigger value="company">Om företaget</TabsTrigger>
+      </TabsList>
+      <TabsContent value="functions" className="pt-3">
+        {/* A disabled fieldset also locks the controls the parts do not own (Fler byggval, company facts). */}
+        <fieldset disabled={locked} className="m-0 min-w-0 border-0 p-0">
+          <PrepFunctionsPart
+            active={!session.starting}
+            description={welcome.draft}
+            designTheme={designTheme}
+            onDesignThemeChange={onDesignThemeChange}
+            themeLocked={themeLocked}
+            disabled={locked}
+          />
+        </fieldset>
+      </TabsContent>
+      <TabsContent value="company" className="pt-3">
+        <fieldset disabled={locked} className="m-0 min-w-0 border-0 p-0">
+          <PrepCompanyPart key={projectId} projectId={projectId} controller={controller} disabled={locked}
+            sourceContact={contact?.projectId === projectId ? contact.value : undefined} />
+        </fieldset>
+      </TabsContent>
+    </Tabs>
+  ) : null;
+
   return (
     <div
       ref={rootRef}
@@ -241,7 +280,7 @@ export function PreparationPanel({ projectId, designTheme, onDesignThemeChange, 
       <div className="mb-3 flex flex-wrap items-start justify-between gap-2">
         <div>
           <h2 id="prep-panel-title" className="text-foreground text-lg font-semibold tracking-tight">
-            Förbered bygget
+            {freeform ? "Din skiss med Alina" : "Förbered bygget"}
           </h2>
           <SaveStatus controller={controller} />
         </div>
@@ -272,35 +311,13 @@ export function PreparationPanel({ projectId, designTheme, onDesignThemeChange, 
 
       {projectId ? (
         <>
-          <Tabs value={tab} onValueChange={setTab}>
-            <TabsList className="w-full">
-              <TabsTrigger value="functions">Funktioner och utseende</TabsTrigger>
-              <TabsTrigger value="company">Om företaget</TabsTrigger>
-            </TabsList>
-            <TabsContent value="functions" className="pt-3">
-              {/* A disabled fieldset also locks the controls the parts do not own (Fler byggval, company facts). */}
-              <fieldset disabled={locked} className="m-0 min-w-0 border-0 p-0">
-                <PrepFunctionsPart
-                  active={!session.starting}
-                  description={welcome.draft}
-                  designTheme={designTheme}
-                  onDesignThemeChange={onDesignThemeChange}
-                  themeLocked={themeLocked}
-                  disabled={locked}
-                />
-              </fieldset>
-            </TabsContent>
-            <TabsContent value="company" className="pt-3">
-              <fieldset disabled={locked} className="m-0 min-w-0 border-0 p-0">
-                <PrepCompanyPart key={projectId} projectId={projectId} controller={controller} disabled={locked}
-                  sourceContact={contact?.projectId === projectId ? contact.value : undefined} />
-              </fieldset>
-            </TabsContent>
-          </Tabs>
+          {!freeform && settings}
           {alinaShown ? (
-            // Below both tabs, so a tab switch never cuts her answer or the conversation.
+            // Outside the tabs so switching between them never cuts off the conversation.
             <fieldset disabled={locked} className="border-border/60 m-0 mt-4 min-w-0 border-0 border-t p-0 pt-4">
               <PrepAlinaColumn
+                sketchText={freeform ? draft : undefined}
+                onRunningChange={freeform ? setAsking : undefined}
                 key={projectId}
                 projectId={projectId}
                 controller={controller}
@@ -352,7 +369,9 @@ export function PreparationPanel({ projectId, designTheme, onDesignThemeChange, 
               )}
             </div>
           )}
+          {freeform && <div className="mt-5">{settings}</div>}
           <PrepConfirmBar
+            sketchNotice={sketchNotice}
             pendingAddress={pendingAddress}
             pendingPhotos={pendingPhotos || photoBusy}
             controller={controller}

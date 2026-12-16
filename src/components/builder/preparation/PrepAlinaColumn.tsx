@@ -39,6 +39,7 @@ import type {
 } from "@/lib/builder/preparation/use-preparation";
 import type { PreparationBasisV1 } from "@/lib/builder/preparation/types";
 import { offerGallery } from "@/lib/builder/preparation/sketch-content";
+import { takeSketchRequest } from "@/lib/builder/preparation/preparation-session";
 import type { SourceContact } from "@/components/projects/BusinessFactsSection";
 
 export const ALINA_UNAVAILABLE_TEXT = "Alina svarar inte just nu. Du kan bygga från det som är sparat.";
@@ -252,6 +253,9 @@ export type PrepAlinaController = Pick<
 >;
 
 export interface PrepAlinaColumnProps {
+  /** Present only in the free-text sketch flow. */
+  sketchText?: string;
+  onRunningChange?: (running: boolean) => void;
   onReviewContact?: (value: SourceContact) => void;
   onSourcePhotos?: (offer: SourcePhotoOffer) => void;
   projectId: string;
@@ -275,6 +279,8 @@ export interface PrepAlinaColumnProps {
 
 export function PrepAlinaColumn({
   projectId,
+  sketchText,
+  onRunningChange,
   onReviewContact,
   onSourcePhotos,
   controller,
@@ -369,14 +375,14 @@ export function PrepAlinaColumn({
       : "Frågan avbröts när underlaget bekräftades. Fråga igen om du vill.";
   }, []);
 
-  const ask = useCallback(async (raw: string, keepDraft = false) => {
+  const ask = useCallback(async (raw: string, keepDraft = false, label?: string) => {
     const question = raw.trim().slice(0, LIBRARY_LIMITS.maxQuestionChars);
-    if (!question || running || disabled) return;
+    if (!question || running || disabled || abortRef.current) return;
     turnCounter += 1;
     const turnId = `t${turnCounter}`;
     if (!keepDraft) setText("");
     setRunning(true);
-    setTurns((all) => [...all, { id: turnId, question, answer: null, cards: [], state: "running", notice: null }]);
+    setTurns((all) => [...all, { id: turnId, question: label ?? question, answer: null, cards: [], state: "running", notice: null }]);
     const controller = new AbortController();
     abortRef.current = controller;
     // The customer's waiting change is saved first, the composer's text with it:
@@ -445,6 +451,33 @@ export function PrepAlinaColumn({
     patchTurn(turnId, notice ? { state: "failed", notice } : { state: "done" });
   }, [chat, disabled, onEvent, patchTurn, running, stoppedText]);
 
+  useEffect(() => {
+    onRunningChange?.(running);
+    return () => onRunningChange?.(false);
+  }, [onRunningChange, running]);
+
+  const askForSketch = useCallback(() => {
+    if (!sketchText) return;
+    const request = "Gör ett konkret skissförslag med skissverktyget utifrån min beskrivning. " +
+      "Föreslå sidstruktur, ordning på sektionerna och en sammanhållen visuell stil. " +
+      "Om jag ber dig utgå från en webbsida, läs den och föreslå relevanta bilder som jag kan välja.";
+    // Include the customer's actual words so the web tools can check explicitly mentioned URLs.
+    // Never truncate a URL to fit. The saved project context is also available on the server.
+    const question = request + "\n\nMin beskrivning:\n" + sketchText;
+    void ask(question.length <= LIBRARY_LIMITS.maxQuestionChars ? question : request, true,
+      "Gör en skiss utifrån min beskrivning.");
+  }, [ask, sketchText]);
+
+  useEffect(() => {
+    if (!sketchText || disabled || running) return;
+    // Do not spend the one click on Strict Mode's throwaway mount.
+    let active = true;
+    queueMicrotask(() => {
+      if (active && !abortRef.current && takeSketchRequest(projectId)) askForSketch();
+    });
+    return () => { active = false; };
+  }, [askForSketch, disabled, projectId, running, sketchText]);
+
   const stop = () => abortRef.current?.abort();
 
   const onSubmit = (event: FormEvent) => {
@@ -464,13 +497,26 @@ export function PrepAlinaColumn({
     <section aria-labelledby="prep-alina-title" className="space-y-3" data-testid="prep-alina-column">
       <div>
         <h3 id="prep-alina-title" className="text-foreground text-sm font-semibold tracking-tight">
-          Fråga Alina
+          {sketchText !== undefined ? "Skissa med Alina" : "Fråga Alina"}
         </h3>
         <p className="text-muted-foreground text-xs leading-relaxed">
           Alina föreslår, du väljer. Inget läggs till förrän du klickar, och samtalet följer inte med till bygget.
         </p>
       </div>
 
+      {sketchText !== undefined && basis.sketch && (
+        <div className="space-y-2 rounded-md border p-3 text-sm">
+          <h4 className="font-medium">Din skiss</h4>
+          <ol className="list-decimal space-y-1 pl-5">
+            {basis.sketch.parts.map((part) => (
+              <li key={part.id} className="break-words">
+                {part.title}{part.route !== "/" && part.route !== "*" ? ` · ${part.route}` : ""}
+              </li>
+            ))}
+          </ol>
+          <p className="text-muted-foreground text-xs">Be Alina ändra skissen, till exempel ”Flytta galleriet över kontakten”. Granska sedan ändringen.</p>
+        </div>
+      )}
       {proposals.length > 0 ? (
         <ul aria-label="Alinas förslag att ta ställning till" className="space-y-2">
           {proposals.map((proposal) => {
@@ -578,6 +624,11 @@ export function PrepAlinaColumn({
         </ol>
       ) : null}
 
+      {sketchText && !running && !basis.sketch && !proposals.some((proposal) => proposal.patch.sketch) && (
+        <Button type="button" size="sm" variant="outline" disabled={disabled} onClick={askForSketch}>
+          {turns.length ? "Be om en ny skiss" : "Gör en skiss med Alina"}
+        </Button>
+      )}
       <form className="space-y-2" onSubmit={onSubmit}>
         <label htmlFor={inputId} className="sr-only">
           Din fråga till Alina

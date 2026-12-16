@@ -1,5 +1,33 @@
 # Fas två: kvitto och överlämning
 
+## Uppföljning 16 december 2026
+
+Senast verifierade preview före kopplingen till Fri text är `d739bcd61`.
+Avsnitten från 14 december nedan beskriver den omgången, inklusive dess
+kostnadstak och testkonton. De är inte en ny beställning av pilotbyggen.
+
+| Ändring sedan pilotomgången | Vad som har kontrollerats |
+|---|---|
+| #2298–2299 | Buildern ersätter en gammal projektreferens vid 404. Alina kan läsa publika sidor och söka i Förbered. |
+| #2300–2301 | Galleri, kontakt, ankarlänkar och skisskvitto har följts upp. Kontrollera alltid den visade versionen mot kvittot, även när alla delar har en markering. |
+| #2302–2304 | Kunden kan godkänna bilder och välja huvudbild. DG97-provet gav fyra valda bilder och kvitto för sex av sex delar. Kod via shadcn MCP är ett underlag. Kontrollera faktiskt använd komponent separat. |
+| #2305 | I lokal jämförelse av samma DG97-version visades hela bildens bredd vid 390 px mot tidigare 32 %. Adressvalet provades på preview med simulerad lagring. Gatuadresser tolkas ur text och behöver kundens kontroll. |
+
+**Fri text.** På den här basen visade startsidans väg bara «Skapa första
+utkastet». Förbered syntes vid direkt ingång i buildern. Ändringen erbjuder
+«Bygg direkt» och «Gör en skiss med Alina» för Fri text. Bara ett uttryckligt
+skissval ska ställa första frågan. Prova från startsidan och följ text,
+tillämpad skiss, huvudbild, adress, sparad version och kvitto till mobil och
+dator. Kontrollera också den direkta vägen utan att starta ett andra betalbygge.
+
+**Återstår.** Ägarens acceptans, mejlvägens bortval och galleriets placering
+i det faktiska resultatet behöver fortsatt uppföljning. Prioritera `SM-233`
+(omtagsskydd efter återbetalning) och `SM-093` (väntande version vid återupptagning)
+före bredare användning. Båda är öppna kodfynd i bugglistan. Produktion är
+ett separat beslut.
+
+## Ursprungligt kvitto 14 december 2026
+
 Status: active (previewleveransen: alla sju kriterier mergade; 1–4 visade i pilotbyggen med anmärkningar vars rättningar (#2291:s bortval, #2292) inte är visade i ett bygge, 5 i brytarprovet, 6–7 bara testade; ägaren mäter själv innan han accepterar; fas två inte klar; inget på `master`)
 Skrivet 2026-12-14 efter piloterna, mot `preview` `e906c2124` (efter #2290 och
 #2292), avläst på GitHub cirka 18:50 lokal tid. Tre pilotbyggen är körda
