@@ -13,6 +13,8 @@ import { QUICK_THEMES } from "@/lib/kostnadsfri/quick-site-themes";
 import { LANYARD_CONSENT_KEY } from "@/components/landing-v2/lanyard-consent";
 import { ALINA_BLUEPRINT_LINE, ALINA_OPEN_LINE } from "./alina-cube";
 import { ALINA_SCENE_MIN_AREA_PX, QuickDemoPage } from "./quick-demo-page";
+// Compile the lazy component with the fixture, outside the DOM query timeout.
+import "./MailSketch";
 
 const consent = vi.hoisted(() => ({ accepted: false, listeners: [] as Array<() => void> }));
 vi.mock("@/lib/ads/fire-google-ads-conversion", () => ({
@@ -412,7 +414,7 @@ describe("QuickDemoPage med Alinas frågor (mejlets korta länk)", () => {
     const html = renderQuickSiteHtml(cafe);
     render(<QuickDemoPage {...mailProps} companyName={cafe.companyName} initialHtml={html}
       alina={{ ...buildAlinaStart(cafe), planSections: draftSectionRefs(cafe), planPhotos: photos }} />);
-    const visual = within(await screen.findByRole("group", { name: "Visuell skiss" }, { timeout: 5000 }));
+    const visual = within(await screen.findByRole("group", { name: "Visuell skiss" }));
     for (const photo of [photos.hero, photos.detail]) {
       expect(html.includes(photo.src)).toBe(true);
       expect(visual.getByRole("img", { name: photo.alt }).style.backgroundImage.includes(photo.src)).toBe(true);
