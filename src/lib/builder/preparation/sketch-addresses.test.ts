@@ -40,6 +40,24 @@ it("recognises a known multi-word street in lower case without swallowing surrou
   expect(omitRepeatedSketchAddresses("Jämför med Karl Adolfs torg 2.", choices)).toBe("Jämför med Karl Adolfs torg 2.");
 });
 
+it("applies the same name rule to lower-case sketches, preserving introductory words", () => {
+  const text = "skapa en sida för gustav adolfs torg 2 och drottningens väg 5";
+  const choices = sketchAddresses(input(text));
+  expect(choices.map((item) => item.street)).toEqual(["gustav adolfs torg 2", "drottningens väg 5"]);
+  expect(withoutSketchAddresses(text)).toBe("skapa en sida för platsen och platsen");
+  expect(omitRepeatedSketchAddresses("Visa Gustav Adolfs torg 2", choices)).toBe("Visa platsen");
+});
+
+it.each([["S:t", "Sankt"], ["S:ta", "Sankta"]])(
+  "deduplicates %s and %s and respects omission in both directions", (short, full) => {
+    const a = short + " Eriksgatan 1";
+    const b = full + " Eriksgatan 1";
+    expect(sketchAddresses(input(a, b)).map((item) => item.street)).toEqual([a]);
+    expect(omitRepeatedSketchAddresses(b, sketchAddresses(input(a)))).toBe("platsen");
+    expect(omitRepeatedSketchAddresses(a.toLowerCase(), sketchAddresses(input(b)))).toBe("platsen");
+  },
+);
+
 it("keeps a visiting street in a sentence and merges a repeated complete address", () => {
   expect(sketchAddresses(input("Vi finns på Storgatan 14 i Malmö. Boka visning."))).toEqual([
     { street: "Storgatan 14", postalCode: "", city: "" },
