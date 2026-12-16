@@ -36,9 +36,14 @@ const mobilePhotoStyle = `/* sajtmaskin:mobile-hero-photo */
 export function fitMobileHeroPhotos(files: CodeFile[]): CodeFile[] {
   const css = files.find((file) => /^(?:src\/)?app\/globals\.css$/.test(file.path.replace(/\\/g, "/")));
   if (!css || css.content.includes("/* sajtmaskin:mobile-hero-photo */")) return files;
-  const hasHero = files.some((file) => /\.[jt]sx?$/.test(file.path) &&
-    /<(?:img|Image)\s/u.test(file.content) &&
-    /data-sajtmaskin-hero-media|data-stock-photo-(?:role=["']hero["']|crop=["']hero:)/u.test(file.content));
+  // The marker may be on a wrapper or an aliased component. Match the rendered img in CSS.
+  const hasHero = files.some((file) => {
+    if (!/\.[jt]sx?$/.test(file.path)) return false;
+    if (/data-stock-photo-(?:role=["']hero["']|crop=["']hero:)/u.test(file.content)) return true;
+    if (!file.content.includes("data-sajtmaskin-hero-media")) return false;
+    return elementsIn(createTsxSourceFile(file.path, file.content)).some((el) =>
+      tag(el) !== "video" && hasMarker(el, "data-sajtmaskin-hero-media"));
+  });
   if (!hasHero) return files;
   return files.map((file) => file === css ? { ...css, content: `${css.content}\n${mobilePhotoStyle}\n` } : file);
 }

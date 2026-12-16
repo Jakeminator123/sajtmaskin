@@ -32,6 +32,14 @@ describe("mobile hero framing", () => {
       expect(fitMobileHeroPhotos(files)).toBe(files);
     },
   );
+  it.each([
+    'import Photo from "next/image"; export default () => <Photo data-sajtmaskin-hero-media src="/room.jpg" fill />',
+    'export default () => <figure data-sajtmaskin-hero-media><HeroPhoto /></figure>',
+  ])("recognizes an image alias or a component split from its marker", (content) => {
+    const files = fitMobileHeroPhotos([css, { ...page(), content }]);
+    expect(files[0].content).toContain("object-fit: contain !important");
+  });
+
   it("covers the marker on an ancestor through an intermediate image wrapper", () => {
     const source = page('<figure data-sajtmaskin-hero-media><div><Image fill className="object-cover" src="/room.jpg" alt="Rum"/></div></figure>');
     const result = fitMobileHeroPhotos([css, source]);

@@ -31,7 +31,7 @@ import type { ScaffoldId } from "@/lib/gen/scaffolds/types";
 import type { OrchestrationInput } from "@/lib/gen/orchestrate/types";
 import { MAX_CHAT_MESSAGE_CHARS } from "@/lib/builder/prompt-limits";
 import type { BusinessFactsPersisted } from "@/lib/projects/business-facts-schema";
-import { sketchAddresses } from "./sketch-addresses";
+import { omitRepeatedSketchAddresses, sketchAddresses } from "./sketch-addresses";
 import type { SuggestedPage } from "@/lib/gen/route-plan/route-plan-types";
 import type { createChatSchema } from "@/lib/validations/chat-schemas";
 import { sketchStartChars } from "./capacity";
@@ -179,7 +179,8 @@ export function preparedCreateRequest(
   const chosenIds = choicesMeta.dossierIds ?? [];
   if (!keepChosenDossierMarkers(basis.prompt, chosenIds).trim()) return { ok: false, reason: "empty_prompt" };
   // The same text and ceiling as the confirmation's capacity check (`capacity.ts`, `init-choices`).
-  const orderText = preparedOrderText(basis);
+  const addresses = sketchAddresses(basis.sketch);
+  const orderText = omitRepeatedSketchAddresses(preparedOrderText(basis), addresses);
   if (orderText.length > MAX_CHAT_MESSAGE_CHARS) return { ok: false, reason: "capacity" };
   const message = keepChosenDossierMarkers(plan?.routeLine ? `${orderText}\n\n${plan.routeLine}` : orderText, chosenIds).trim();
   if (plan && sketchStartChars({ customer: orderText.length, routeLine: plan.routeLine.length,
@@ -211,7 +212,7 @@ export function preparedCreateRequest(
     preparation: { revision: frozen.revision },
   };
   // Only saved owner facts survive publication. A sketch note cannot override a correction or an omission.
-  const addressInstruction = plan && sketchAddresses(basis.sketch).length
+  const addressInstruction = plan && addresses.length
     ? frozen.facts.business?.contact.address
       ? "Show the owner's saved visiting address visibly in the contact or location section using addressLine from @/lib/business-facts. Include the street and number even without a postal code. Never hardcode the sketch address."
       : "Omit street addresses from the sketch everywhere on the site, including metadata and map links. No visiting address was confirmed."

@@ -248,7 +248,11 @@ describe("a start with a sketch", () => {
 
   it("uses the saved visiting address for a sketch, or explicitly omits an unconfirmed street", () => {
     const value = withSketch([{ op: "add_part", kind: "section", title: "Vi finns på Storgatan 7" }]);
+    value.basis.prompt = "Gör ett kafé på Storgatan 7";
+    value.basis.requirements.include = ["Visa Storgatan 7", "Bakelser med mandel"];
     const omitted = started(value);
+    expect(omitted.message).not.toContain("Storgatan 7");
+    expect(omitted.message).toContain("Bakelser med mandel");
     expect(omitted.options.system).toContain("Omit street addresses");
     expect(omitted.sketch?.orderText).not.toContain("Storgatan 7");
     expect(omitted.sketch?.briefOutline).not.toContain("Storgatan 7");
