@@ -111,8 +111,9 @@ export function sourceUse(facts: LibraryItemFacts, item: string, env: SourceEnvi
     return { use: "none", reason: "Biblioteket bedömer posten som oförenlig med sajten." };
   }
   const { spdx, status } = parseLicense(facts.license);
-  // [antag] Studio's licence status: `allowed`, or none. Any other status is not read as permission.
-  if (spdx && SOURCE_LICENSE_ALLOWLIST.has(spdx) && (status === null || status === "allowed")) {
+  const official = namespace === "@shadcn" && facts.verifiedShadcnItem === item &&
+    spdx === "MIT" && status === "verified-repository-license";
+  if (spdx && SOURCE_LICENSE_ALLOWLIST.has(spdx) && (status === null || status === "allowed" || official)) {
     return { use: "reference", reason: `Licens ${spdx}.` };
   }
   return {
@@ -411,11 +412,20 @@ export async function readSourceSeeds(
 ): Promise<ReadSourceSeedsResult> {
   const used = frozen.items.filter((source) => source.use !== "none");
   if (!used.length) return { ok: true, seeds: null };
-  const results = await readAll(used.map((source) => source.ref), signal, options.env ?? currentSourceEnvironment());
+  const env = options.env ?? currentSourceEnvironment();
+  const results = await readAll(used.map((source) => source.ref), signal, env);
   const unreadable = used.filter((_, index) => !results[index]!.ok).map((source) => source.item);
   if (unreadable.length) return { ok: false, reason: "sources_unreadable", items: unreadable };
   const reads = results.map((result) => (result as { ok: true; read: ItemRead }).read);
-  const changed = used.filter((source, index) => reads[index]!.frozen.contentDigest !== source.contentDigest).map((source) => source.item);
+  const changed = used.filter((source, index) => {
+    const read = reads[index]!;
+    if (read.frozen.contentDigest !== source.contentDigest) return true;
+    // Source bytes can remain identical when evidence is withdrawn or the registry changes its terms.
+    const current = read.verdict ?? sourceUse(read.facts, source.item, env);
+    if (source.use === "reference" && parseLicense(source.license).status === "verified-repository-license" &&
+        read.facts.verifiedShadcnItem !== source.item) return true;
+    return current.use === "none" || (source.use === "reference" && current.use !== "reference");
+  }).map((source) => source.item);
   if (changed.length) return { ok: false, reason: "sources_changed", items: changed };
 
   const references: ComponentSeed[] = [];

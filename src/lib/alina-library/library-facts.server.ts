@@ -154,6 +154,18 @@ function compatibilityFrom(
   return { compatibility: status, compatibilityReasons: reasons.slice(0, MAX_REASONS).map((reason) => clip(reason)) };
 }
 
+/** A status string on an arbitrary registry is not evidence for the official shadcn source. */
+function verifiedShadcnItem(item: Record<string, unknown>): string | null {
+  const license = item.license;
+  if (item.registry !== "@shadcn" || typeof item.name !== "string" || !/^[a-z0-9-]+$/.test(item.name) ||
+      typeof item.sourceUrl !== "string" || !/^https:\/\/ui\.shadcn\.com\/r\/(?:styles\/[a-z0-9-]+\/)?[a-z0-9-]+\.json$/.test(item.sourceUrl) ||
+      !item.sourceUrl.endsWith(`/${item.name}.json`) || !isRecord(license) ||
+      license.status !== "verified-repository-license" || license.scope !== "official-source" ||
+      license.spdx !== "MIT" || typeof license.evidenceUrl !== "string" ||
+      !/^https:\/\/github\.com\/shadcn-ui\/ui\/blob\/[0-9a-f]{40}\/LICENSE\.md$/.test(license.evidenceUrl)) return null;
+  return `@shadcn/${item.name}`;
+}
+
 function factsFromItem(
   item: Record<string, unknown>,
   assess: PromiseSettledResult<LibraryCallResult>,
@@ -161,6 +173,7 @@ function factsFromItem(
   const files = Array.isArray(item.files) ? item.files.filter(isRecord) : [];
   const paths = files.flatMap((file) => (typeof file.path === "string" ? [file.path] : []));
   const description = typeof item.description === "string" ? item.description.trim() : "";
+  const verified = verifiedShadcnItem(item);
   return {
     exists: true,
     type: typeof item.type === "string" && item.type ? item.type : null,
@@ -170,6 +183,7 @@ function factsFromItem(
     dependencies: strings(item.dependencies),
     registryDependencies: strings(item.registryDependencies),
     license: licenseText(item.license),
+    ...(verified && { verifiedShadcnItem: verified }),
     sourceUrl: typeof item.sourceUrl === "string" && item.sourceUrl ? item.sourceUrl : null,
     ...compatibilityFrom(assess),
   };

@@ -106,14 +106,24 @@ export function createPreparationWebProvider(request: Request, userId: string, q
           const { readPublicSourcePage } = await import("@/lib/webscraper");
           const page = await readPublicSourcePage(lookup.url, signal);
           // Only the guarded reader can supply URLs. The model sees numbered descriptions and can rank them.
-          const photos = (page.images ?? []).filter((image) => {
-            const url = URL.parse(image.url);
-            return image.kind !== "logo" && url?.protocol === "https:" && !url.username && !url.password &&
-              !/\.(?:svg|ico|avif)$/i.test(url.pathname) && validateSsrfTarget(url).ok;
-          }).slice(0, 20).map(({ url, alt }) => ({
-            url, sourceKey: createHash("sha256").update(url).digest("hex"),
-            alt: (alt ?? "").replace(/\s+/g, " ").trim().slice(0, 120), recommended: false,
-          }));
+          // A full-size image may also appear separately (e.g. as the page's social preview).
+          const seen = new Set<string>();
+          const claim = (value: string) => {
+            const url = URL.parse(value);
+            if (seen.has(value) || url?.protocol !== "https:" || url.username || url.password ||
+              /\.(?:svg|ico|avif)$/i.test(url.pathname) || !validateSsrfTarget(url).ok) return false;
+            seen.add(value);
+            return true;
+          };
+          const photo = (url: string) => ({ url, sourceKey: createHash("sha256").update(url).digest("hex") });
+          const photos = (page.images ?? []).flatMap(({ url, alt, kind, larger }) => {
+            if (kind === "logo" || !claim(url)) return [];
+            const sizes = larger?.filter(claim).map(photo);
+            return [{
+              ...photo(url), ...(sizes?.length && { larger: sizes }),
+              alt: (alt ?? "").replace(/\s+/g, " ").trim().slice(0, 120), recommended: false,
+            }];
+          }).slice(0, 20);
           if (!page.passages.length && !page.contact && !photos.length) return failure(buildWebLookupUnavailableTurn(lookup.type));
           if (page.contact) emit({ type: "source_contact", host: new URL(page.url).hostname, ...page.contact });
           if (photos.length) {

@@ -86,6 +86,7 @@ export const LIBRARY_PREPARATION_REMINDER =
   "Om kunden ber om en skiss eller vill modernisera sidan, använd det du läst, läs skissen med sketch_read och föreslå konkreta sektioner med sketch_apply. " +
   "Kontaktuppgifter från webben är förslag. Be kunden granska dem under Om företaget och spara där. Skriv inte in dem i skissen eller kraven. Planera kontakt med sparade uppgifter i stället för en länk till den gamla startsidan. " +
   "Om du får en numrerad bildlista, välj relevanta motiv med suggest_source_photos utifrån beskrivningarna. Du ser inte pixlarna. Kunden granskar och godkänner själv bilderna under Bilder från webbplatsen. Skriv aldrig källbilders adresser i skissen eller svaret. " +
+  "Kunden kan byta bildstorlek före godkännandet om alternativ finns och välja en godkänd bild som huvudbild utan att ändra galleriordningen. " +
   "För bildgalleri, föreslå en egen sektion med ordet bildgalleri. Kunden väljer Tillämpa med bildgalleri och godkänner foton separat. Använd godkända bilder i första hand. Annars används märkta exempelbilder. " +
   "Ange källan. Du läser text och rubriker. Beskriv färger och layout som egna förslag. Om läsningen misslyckas, säg det. " +
   "Använd search_web för aktuella offentliga fakta vid behov. Högst två webbuppslag per fråga. " +

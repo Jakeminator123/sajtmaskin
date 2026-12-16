@@ -136,15 +136,46 @@ function looksLikeLogo(value: string): boolean {
 
 type CheerioRoot = ReturnType<Awaited<ReturnType<typeof getCheerio>>["load"]>;
 
+type PageImage = ScrapedSiteImage & { larger?: string[] };
+
+/** No network requests here. Preview a concrete size before approving any copy. */
+function largerImageSources(raw: string, base: URL, width: number, srcset?: string, linked?: string): string[] {
+  const src = URL.parse(raw, base);
+  if (!src || src.protocol !== "https:" || src.username || src.password || !validateSsrfTarget(src).ok) return [];
+  const alternatives = new Set<string>();
+  const add = (value: string) => {
+    const url = URL.parse(value, base);
+    if (!url || url.protocol !== "https:" || url.username || url.password || url.href.length > 2048 ||
+        !validateSsrfTarget(url).ok || /\.(?:svg|ico|avif)$/i.test(url.pathname)) return;
+    url.hash = "";
+    if (url.href !== src.href) alternatives.add(url.href);
+  };
+  if (linked && IMAGE_EXTENSION_RE.test(URL.parse(linked, base)?.pathname ?? "")) add(linked);
+  // Standard WordPress thumbnail naming. Keep signed and off-site URLs intact.
+  if (src.origin === base.origin && !src.search && src.pathname.includes("/wp-content/uploads/")) {
+    add(src.href.replace(/-\d{2,5}x\d{2,5}(?=\.(?:jpe?g|png|webp)$)/i, ""));
+  }
+  const candidates: { url: string; size: number }[] = [];
+  for (const entry of (srcset ?? "").slice(0, 8192).split(/,\s+|(?<=[wx]),/, 32)) {
+    const match = /^(\S+)\s+(\d{1,5}(?:\.\d{1,2})?)(w|x)$/.exec(entry.trim());
+    if (!match) continue;
+    const density = match[3] === "x";
+    const size = Number(match[2]) * (density ? width || 1 : 1);
+    if (size > (width || (density ? 1 : 0))) candidates.push({ url: match[1]!, size });
+  }
+  for (const { url } of candidates.sort((a, b) => b.size - a.size)) add(url);
+  return [...alternatives].slice(0, 3);
+}
+
 function extractSiteImages(
   $: CheerioRoot,
   baseUrl: URL,
   options?: { allowExtensionless: boolean; faviconAsLogo?: boolean },
-): ScrapedSiteImage[] {
+): PageImage[] {
   const seen = new Set<string>();
-  const collected: ScrapedSiteImage[] = [];
+  const collected: PageImage[] = [];
 
-  const push = (raw: string | undefined, alt: string | undefined, kind: ScrapedSiteImage["kind"]) => {
+  const push = (raw: string | undefined, alt: string | undefined, kind: ScrapedSiteImage["kind"], larger?: string[]) => {
     const abs = raw ? absoluteUrl(raw, baseUrl) : null;
     if (!abs) return;
     let candidate = abs;
@@ -160,6 +191,7 @@ function extractSiteImages(
     seen.add(candidate);
     collected.push({
       url: candidate,
+      ...(larger?.length ? { larger } : {}),
       ...(alt?.trim() ? { alt: alt.trim() } : {}),
       kind,
     });
@@ -194,7 +226,11 @@ function extractSiteImages(
     if (looksLikeLogo([alt, src, node.attr("class"), node.attr("id")].filter(Boolean).join(" "))) {
       return;
     }
-    push(src, alt, "content");
+    const larger = options?.allowExtensionless && collected.length < 20
+      ? largerImageSources(src, baseUrl, Number(node.attr("width")) || 0,
+          node.attr("data-srcset") || node.attr("srcset"), node.closest("a").attr("href"))
+      : undefined;
+    push(src, alt, "content", larger);
   });
 
   return collected;
@@ -934,7 +970,9 @@ export async function readPublicSourcePage(url: string, signal?: AbortSignal): P
     images: images
       .filter((image) => image.url.length <= 2_048)
       .slice(0, 20)
-      .map(({ url, alt, kind }) => ({ url, alt: alt?.slice(0, 160), ...(kind === "logo" && { kind }) })),
+      .map(({ url, alt, kind, larger }) => ({
+        url, alt: alt?.slice(0, 160), ...(kind === "logo" && { kind }), ...(larger?.length && { larger }),
+      })),
   };
 }
 

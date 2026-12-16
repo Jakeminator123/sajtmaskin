@@ -177,6 +177,24 @@ describe("readPublicSourcePage pictures (H10)", () => {
     guardedFetch.mockReset();
   });
 
+  it("ranks larger public sizes, keeps the displayed fallback and avoids rewriting signed thumbnails", async () => {
+    guardedFetch.mockResolvedValueOnce(htmlResponse(`<html><body>
+      <img width="400" src="/wp-content/uploads/a-400x320.jpg" srcset="/a-small.jpg 300w, /a-large.jpg 1200w,/a-mid.jpg 800w">
+      <img src="/wp-content/uploads/b-400x320.jpg?sig=test" data-srcset="https://127.0.0.1/x 4x, /retina.webp 2x">
+      <a href="/full.jpg"><img src="/thumb.jpg"></a>
+      <a href="/article"><img src="https://cdn.example.com/wp-content/uploads/c-400x320.jpg"></a>
+    </body></html>`));
+    const { images } = await readPublicSourcePage("https://example.com/");
+    expect(images[0]).toMatchObject({
+      url: "https://example.com/wp-content/uploads/a-400x320.jpg",
+      larger: ["https://example.com/wp-content/uploads/a.jpg", "https://example.com/a-large.jpg", "https://example.com/a-mid.jpg"],
+    });
+    expect(images[1]?.larger).toEqual(["https://example.com/retina.webp"]);
+    expect(images[2]?.larger).toEqual(["https://example.com/full.jpg"]);
+    expect(images[3]?.larger).toBeUndefined();
+    expect(guardedFetch).toHaveBeenCalledOnce();
+  });
+
   it("finds the logo in the header navigation and keeps nav and footer text out of the passages", async () => {
     guardedFetch.mockResolvedValueOnce(htmlResponse(`
       <html>

@@ -43,7 +43,8 @@ const ok = (value: unknown): LibraryCallResult => ({ ok: true, value, text: JSON
 const toolError = (text: string): LibraryCallResult => ({ ok: false, value: text, text, bytes: text.length });
 
 type StudioItem = {
-  license: { spdx: string; status?: string } | null;
+  license: { spdx: string; status?: string; scope?: string; evidenceUrl?: string } | null;
+  sourceUrl?: string;
   compatibility?: string;
   files: { path: string; content: string }[];
   registryDependencies?: string[];
@@ -99,7 +100,7 @@ function libraryAnswers() {
     }
     const id = `${ref.registry}/${ref.name}`;
     const item = { id, registry: ref.registry, name: ref.name, type: "registry:block", dependencies: ["motion"],
-      registryDependencies: entry.registryDependencies ?? [], files: entry.files, license: entry.license };
+      registryDependencies: entry.registryDependencies ?? [], files: entry.files, license: entry.license, sourceUrl: entry.sourceUrl };
     if (tool === "get_registry_item") return ok(item);
     if (tool === "assess_compatibility") return ok({ items: [{ id, status: entry.compatibility ?? "candidate", issues: [] }], failures: [], complete: true });
     return ok({
@@ -185,6 +186,7 @@ describe("which source a customer site may use (Q1)", () => {
     ["ISC (allowed)", "unknown", "reference"],
     ["BSD-3-Clause (allowed)", "candidate", "reference"],
     ["MIT (review)", "candidate", "structure"],
+    ["MIT (verified-repository-license)", "candidate", "structure"],
     ["GPL-3.0 (allowed)", "candidate", "structure"],
     ["okänd licens (allowed)", "candidate", "structure"],
     [null, "candidate", "structure"],
@@ -449,6 +451,34 @@ describe("freezing at confirmation", () => {
 });
 
 describe("reading the seeds at the start", () => {
+  it("uses verified official shadcn code and checks the evidence again at build start", async () => {
+    const sketch = buildSketch([
+      { op: "add_part", kind: "section", title: "Rum", source: { registry: "@shadcn", name: "card" } },
+    ], "Kontor");
+    const license = {
+      spdx: "MIT", status: "verified-repository-license", scope: "official-source",
+      evidenceUrl: `https://github.com/shadcn-ui/ui/blob/${"a".repeat(40)}/LICENSE.md`,
+    };
+    studio.card = {
+      license, sourceUrl: "https://ui.shadcn.com/r/styles/new-york-v4/card.json", compatibility: "needs-adaptation",
+      files: [{ path: "components/ui/card.tsx", content: code("VerifiedCard") }],
+    };
+    const frozen = await resolved(sketch);
+    expect(frozen.items[0]?.use).toBe("reference");
+    const read = await readSourceSeeds(frozen, signal, { env: "preview" });
+    expect(read.ok && read.seeds).toContain(code("VerifiedCard"));
+    studio.card.license = { ...license, evidenceUrl: "https://example.org/LICENSE.md" };
+    expect(await readSourceSeeds(frozen, signal, { env: "preview" })).toEqual({
+      ok: false, reason: "sources_changed", items: ["@shadcn/card"],
+    });
+    expect((await resolved(sketch)).items[0]?.use).toBe("structure");
+    studio.card.license = { spdx: "MIT" };
+    expect(await readSourceSeeds(frozen, signal, { env: "preview" })).toMatchObject({ ok: false, reason: "sources_changed" });
+    studio.card.license = license;
+    studio.card.sourceUrl = "https://ui.shadcn.com.example.org/r/styles/new-york-v4/card.json";
+    expect((await resolved(sketch)).items[0]?.use).toBe("structure");
+  });
+
   it("gives reference code whole and structure without code", async () => {
     const sources = await resolved();
     const read = await readSourceSeeds(sources, signal, { env: "preview" });

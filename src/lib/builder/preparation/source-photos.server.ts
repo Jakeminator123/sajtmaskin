@@ -14,7 +14,9 @@ export async function resolveSourcePhotos(photos: readonly SourcePhoto[], owner:
     return {
       type: "user_file" as const, url: row.blob_url, mimeType, size: row.size_bytes,
       filename: `kundbild-${index + 1}.${ALLOWED_REMOTE_IMAGE_TYPES.get(row.mime_type)}`,
-      purpose: "Kundens godkända bild från den befintliga webbplatsen. Använd i den nya sajten.",
+      purpose: photo.hero
+        ? "Kundens valda huvudbild. Visa överst på startsidan och behåll även bildens plats i galleriet."
+        : "Kundens godkända bild från den befintliga webbplatsen. Använd i den nya sajten.",
     };
   }));
   return files.every((file) => file !== null) ? files : null;

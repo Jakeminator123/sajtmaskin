@@ -36,7 +36,8 @@ describe("webbverktyg i förberedelsen", () => {
       { url: url + "logo.png", kind: "logo" },
       { url: "http://127.0.0.1/p.png" },
       { url: url + "vector.svg" },
-      { url: url + "desk.webp", alt: "Skrivbord" },
+      { url: url + "desk.webp", alt: "Skrivbord", larger: [url + "large.webp", "https://127.0.0.1/x.jpg", url + "entrance.jpg"] },
+      { url: url + "large.webp" },
     ] });
     const t = turn("Läs example.org");
     expect((await t.suggest([1])).ok).toBe(false);
@@ -49,7 +50,8 @@ describe("webbverktyg i förberedelsen", () => {
     expect(t.emit).toHaveBeenCalledTimes(2);
     expect(t.emit.mock.calls[0][0].photos.every((photo: { recommended: boolean }) => !photo.recommended)).toBe(true);
     expect(t.emit.mock.calls[1][0]).toMatchObject({ type: "source_photos", pageUrl: url, photos: [
-      { url: url + "entrance.jpg", recommended: false }, { url: url + "desk.webp", recommended: true },
+      { url: url + "entrance.jpg", recommended: false },
+      { url: url + "desk.webp", recommended: true, larger: [{ url: url + "large.webp", sourceKey: expect.stringMatching(/^[a-f0-9]{64}$/) }] },
     ] });
     expect(mocks.consume).toHaveBeenCalledOnce();
     expect((await turn("Läs example.org").suggest([2])).ok).toBe(false);

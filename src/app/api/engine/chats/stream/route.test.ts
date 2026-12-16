@@ -1116,7 +1116,7 @@ describe("POST /api/engine/chats/stream own-engine route (migrated from v0)", ()
 
     it("sends only verified frozen photos to generation and stops before charging when a copy is gone", async () => {
       const url = "https://test.public.blob.vercel-storage.com/import.jpg";
-      const sourcePhotos = [{ id: 8, url, sourceKey: "a".repeat(64) }];
+      const sourcePhotos = [{ id: 8, url, sourceKey: "a".repeat(64), hero: true as const }];
       preparationService.claim.mockResolvedValue({ ok: true, frozen: { ...frozen, basis: { ...frozen.basis, sourcePhotos } } });
       resolveSourcePhotos.mockResolvedValueOnce(null);
       expect((await preparedRequest()).status).toBe(409);
@@ -1130,6 +1130,7 @@ describe("POST /api/engine/chats/stream own-engine route (migrated from v0)", ()
       await response.text();
       expect(resolveOrchestrationBase.mock.calls[0]![0]).toMatchObject({ requestAttachments: files });
       expect(JSON.stringify(createGenerationPipeline.mock.calls[0])).toContain(url);
+      expect(JSON.stringify(createGenerationPipeline.mock.calls[0])).toContain(`CUSTOMER-SELECTED HERO: ${url}`);
     });
 
     it("builds the frozen basis and nothing the request sent, and binds the receipt to the confirmation", async () => {
