@@ -15,6 +15,11 @@ it("verifies the approved file and resolves its metadata from the library", asyn
   expect(read).toHaveBeenCalledWith(8, "me");
 });
 
+it("normalizes the JPEG alias accepted by remote import", async () => {
+  read.mockResolvedValueOnce({ ...row, mime_type: "image/jpg" });
+  expect(await resolveSourcePhotos([photo], owner)).toMatchObject([{ mimeType: "image/jpeg", filename: "kundbild-1.jpg" }]);
+});
+
 it.each([{ user_id: "other" }, { project_id: "other" }, { blob_url: url + "2" }, { mime_type: "image/svg+xml" }, { file_type: "other" }, null])(
   "rejects the entire selection if a library entry is invalid or missing %j", async (change) => {
     read.mockResolvedValueOnce(row).mockResolvedValueOnce(change && { ...row, ...change });

@@ -38,7 +38,9 @@ it("kopierar enbart godkända bilder till det öppna projektet", async () => {
   expect(props.onPendingChange).toHaveBeenLastCalledWith(true);
   fireEvent.click(screen.getByText("Godkänn och använd (1)"));
   await waitFor(() => expect(props.onChange).toHaveBeenCalledExactlyOnceWith([selected]));
-  expect(JSON.parse(request.mock.calls[0][1].body)).toMatchObject({ projectId: "proj", sourcePageUrl: pageUrl, url: photos[1].url });
+  expect(JSON.parse(request.mock.calls[0][1].body)).toMatchObject({
+    projectId: "proj", sourcePageUrl: pageUrl, url: photos[1].url, requireHostedMedia: true,
+  });
   expect(props.onBusyChange.mock.calls).toEqual([[true], [false]]);
   rerender(<PrepSourcePhotos {...props} selected={[selected]} offers={[]} />);
   fireEvent.click(screen.getByText("Ta bort från bygget"));

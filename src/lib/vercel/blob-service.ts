@@ -162,6 +162,11 @@ function isVercelBlobUrl(url: string): boolean {
   return url.includes(".blob.vercel-storage.com");
 }
 
+/** A generated site cannot load a project file from the builder's local filesystem. */
+export function hasHostedUploadProvider(): boolean {
+  return getDefaultUploadProvider().kind === "blob";
+}
+
 function getDefaultUploadProvider(): StorageProvider {
   if (process.env.BLOB_READ_WRITE_TOKEN) {
     return new VercelBlobProvider({ token: process.env.BLOB_READ_WRITE_TOKEN });

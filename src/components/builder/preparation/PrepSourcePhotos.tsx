@@ -14,7 +14,7 @@ async function copyPhoto(projectId: string, pageUrl: string, photo: Candidate, s
     method: "POST", headers: { "Content-Type": "application/json" }, signal,
     body: JSON.stringify({
       url: photo.url, filename: "kallbild", projectId, source: "sajtagent-source",
-      mediaScope: PROJECT_MEDIA_LIBRARY_CATEGORY, sourcePageUrl: pageUrl,
+      mediaScope: PROJECT_MEDIA_LIBRARY_CATEGORY, sourcePageUrl: pageUrl, requireHostedMedia: true,
     }),
   });
   const { media, error } = await response.json();
