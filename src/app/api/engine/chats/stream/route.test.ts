@@ -74,6 +74,8 @@ type SeedsResult = Awaited<ReturnType<typeof import("@/lib/builder/preparation/s
 const readSourceSeeds = vi.hoisted(() => vi.fn(async (_frozen: unknown, _signal: AbortSignal) =>
   ({ ok: true, seeds: null }) as SeedsResult));
 vi.mock("@/lib/builder/preparation/sources.server", () => ({ readSourceSeeds }));
+const resolveSourcePhotos = vi.hoisted(() => vi.fn());
+vi.mock("@/lib/builder/preparation/source-photos.server", () => ({ resolveSourcePhotos }));
 const loadBusinessFactsForProject = vi.hoisted(() => vi.fn(async (_projectId: string | null | undefined) => null as unknown));
 vi.mock("@/lib/projects/business-facts-loader", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/projects/business-facts-loader")>()),
@@ -365,6 +367,7 @@ vi.mock("@/lib/gen/system-prompt", () => ({
 vi.mock("@/lib/gen/request-metadata", async (importOriginal) => ({
   extractAppProjectIdFromMeta: () => "app_proj_1",
   extractBriefFromMeta: (await importOriginal<typeof import("@/lib/gen/request-metadata")>()).extractBriefFromMeta,
+  isImageRequestAttachment: (await importOriginal<typeof import("@/lib/gen/request-metadata")>()).isImageRequestAttachment,
   extractComplexityHintFromMeta: () => null,
   extractDesignThemePresetFromMeta: () => null,
   extractPageCountHintFromMeta: () => null,
@@ -1110,6 +1113,24 @@ describe("POST /api/engine/chats/stream own-engine route (migrated from v0)", ()
       isCampaignInvitationProject.mockReset().mockResolvedValue(false);
     });
     afterEach(() => { currentUser.mockReset().mockResolvedValue(null); });
+
+    it("sends only verified frozen photos to generation and stops before charging when a copy is gone", async () => {
+      const url = "https://test.public.blob.vercel-storage.com/import.jpg";
+      const sourcePhotos = [{ id: 8, url, sourceKey: "a".repeat(64) }];
+      preparationService.claim.mockResolvedValue({ ok: true, frozen: { ...frozen, basis: { ...frozen.basis, sourcePhotos } } });
+      resolveSourcePhotos.mockResolvedValueOnce(null);
+      expect((await preparedRequest()).status).toBe(409);
+      expect(buildOrders.accept).not.toHaveBeenCalled();
+      expect(resolveSourcePhotos).toHaveBeenCalledWith(sourcePhotos, owner);
+      const files = [{ type: "user_file", mimeType: "image/jpeg", filename: "kundbild-1.jpeg", size: 987, url }];
+      resolveSourcePhotos.mockResolvedValueOnce(files);
+      buildFinishes();
+      const response = await preparedRequest();
+      if (!response.ok) throw new Error(await response.text());
+      await response.text();
+      expect(resolveOrchestrationBase.mock.calls[0]![0]).toMatchObject({ requestAttachments: files });
+      expect(JSON.stringify(createGenerationPipeline.mock.calls[0])).toContain(url);
+    });
 
     it("builds the frozen basis and nothing the request sent, and binds the receipt to the confirmation", async () => {
       buildFinishes();

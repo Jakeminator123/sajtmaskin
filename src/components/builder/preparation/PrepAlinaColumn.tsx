@@ -23,7 +23,7 @@ import {
   LibraryStreamError,
   type LibraryTransport,
 } from "@/components/alina-library/library-stream";
-import { LIBRARY_LIMITS, type LibraryChatEvent, type LibraryItemRef, type LibraryProposal } from "@/lib/alina-library/contract";
+import { LIBRARY_LIMITS, type LibraryChatEvent, type LibraryItemRef, type LibraryProposal, type SourcePhotoOffer } from "@/lib/alina-library/contract";
 import {
   SKETCH_EFFECTS,
   SKETCH_PART_KIND_LABEL,
@@ -253,6 +253,7 @@ export type PrepAlinaController = Pick<
 
 export interface PrepAlinaColumnProps {
   onReviewContact?: (value: SourceContact) => void;
+  onSourcePhotos?: (offer: SourcePhotoOffer) => void;
   projectId: string;
   controller: PrepAlinaController;
   disabled?: boolean;
@@ -275,6 +276,7 @@ export interface PrepAlinaColumnProps {
 export function PrepAlinaColumn({
   projectId,
   onReviewContact,
+  onSourcePhotos,
   controller,
   disabled = false,
   lockReason = null,
@@ -328,6 +330,9 @@ export function PrepAlinaColumn({
       case "source_approval":
         patchTurn(turnId, { approvalUrl: event.url });
         return null;
+      case "source_photos":
+        onSourcePhotos?.({ pageUrl: event.pageUrl, photos: event.photos });
+        return null;
       case "source_contact":
         patchTurn(turnId, { contact: { host: event.host, email: event.email, phone: event.phone } });
         return null;
@@ -354,7 +359,7 @@ export function PrepAlinaColumn({
         // `round`; the route sends no trace or directive to the customer.
         return null;
     }
-  }, [patchTurn]);
+  }, [patchTurn, onSourcePhotos]);
 
   const stoppedText = useCallback(() => {
     const { locked, reason } = lockedRef.current;

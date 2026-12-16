@@ -155,6 +155,7 @@ export function renderConfirmedFunctionMounts(
 const CONFIRMED_FUNCTION_CONTENT: Readonly<Record<string, string>> = {
   "gallery-lightbox":
     "Props: `items: GalleryImage[]` (`{ src, alt, caption? }`, type `GalleryImage` from the same import), optional `title` and `className`. "
+    + "With APPROVED CUSTOMER PHOTOS, use exactly those items once each, even if fewer than six. Do not mix in stock or examples. Otherwise: "
     + "An empty list, or a «no images yet» state in its place, is not delivered: pass at least 6 items. "
     + "When the customer gave no images, use example images from the site's own image route: "
     + "`src: \"/placeholder.svg?width=1200&height=900&text=<specific English subject>\"`, an `alt` that says what the picture shows, "

@@ -30,6 +30,8 @@ import { usePreparation, type PreparationController } from "@/lib/builder/prepar
 import { normalizeDesignTheme, type DesignTheme } from "@/lib/builder/theme-presets";
 import { getWelcomeComposerSnapshot, useWelcomeComposer } from "@/lib/builder/welcome-composer-bridge";
 import { PrepAlinaColumn } from "./PrepAlinaColumn";
+import { PrepSourcePhotos } from "./PrepSourcePhotos";
+import type { SourcePhotoOffer } from "@/lib/alina-library/contract";
 import { PrepCompanyPart } from "./PrepCompanyPart";
 import { PrepConfirmBar } from "./PrepConfirmBar";
 import { PrepFunctionsPart } from "./PrepFunctionsPart";
@@ -80,6 +82,9 @@ export function PreparationPanel({ projectId, designTheme, onDesignThemeChange, 
   });
   const [tab, setTab] = useState("functions");
   const [contact, setContact] = useState<{ projectId: string; value: SourceContact } | null>(null);
+  const [offers, setOffers] = useState<{ projectId: string; pages: SourcePhotoOffer[] } | null>(null);
+  const [photoBusy, setPhotoBusy] = useState(false);
+  const [pendingPhotos, setPendingPhotos] = useState(false);
   // Review F-A: nothing in the panel changes while the confirmation runs, so
   // the confirmed revision is the basis the customer saw when clicking. N1:
   // the panel cannot be left then either; the confirmation is a short wait.
@@ -165,7 +170,7 @@ export function PreparationPanel({ projectId, designTheme, onDesignThemeChange, 
   }, [controller]);
 
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
-    if (event.key !== "Escape" || event.defaultPrevented || session.starting || confirming) return;
+    if (event.key !== "Escape" || event.defaultPrevented || session.starting || confirming || photoBusy) return;
     // An open list, menu or dialog closes first.
     const target = event.target as HTMLElement | null;
     if (target?.closest('[role="listbox"],[role="menu"],[role="dialog"],[data-radix-popper-content-wrapper]')) return;
@@ -229,7 +234,7 @@ export function PreparationPanel({ projectId, designTheme, onDesignThemeChange, 
           </h2>
           <SaveStatus controller={controller} />
         </div>
-        <Button type="button" variant="ghost" size="sm" onClick={() => void close()} disabled={session.starting || confirming}>
+        <Button type="button" variant="ghost" size="sm" onClick={() => void close()} disabled={session.starting || confirming || photoBusy}>
           <ArrowLeft className="size-4" aria-hidden="true" />
           Tillbaka till Bygg direkt
         </Button>
@@ -291,6 +296,10 @@ export function PreparationPanel({ projectId, designTheme, onDesignThemeChange, 
                 disabled={locked}
                 lockReason={stale ? "stale" : locked ? "confirm" : null}
                 syncBeforeAsk={syncBeforeConfirm}
+                onSourcePhotos={(offer) => setOffers((prev) => ({
+                  projectId,
+                  pages: [offer, ...(prev?.projectId === projectId ? prev.pages.filter((p) => p.pageUrl !== offer.pageUrl) : [])].slice(0, 4),
+                }))}
                 onReviewContact={(value) => {
                   setContact({ projectId, value });
                   setTab("company");
@@ -299,7 +308,18 @@ export function PreparationPanel({ projectId, designTheme, onDesignThemeChange, 
               />
             </fieldset>
           ) : null}
+          <PrepSourcePhotos
+            key={projectId}
+            projectId={projectId}
+            offers={offers?.projectId === projectId ? offers.pages : []}
+            selected={controller.basis.sourcePhotos ?? []}
+            disabled={locked}
+            onChange={(sourcePhotos) => controller.update({ sourcePhotos })}
+            onBusyChange={setPhotoBusy}
+            onPendingChange={setPendingPhotos}
+          />
           <PrepConfirmBar
+            pendingPhotos={pendingPhotos || photoBusy}
             controller={controller}
             canStart={Boolean(welcome.startPrepared)}
             onBusyChange={onConfirmBusy}
