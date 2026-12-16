@@ -191,6 +191,16 @@ describe("readPublicSourcePage pictures (H10)", () => {
     expect(images[1]?.larger).toBeUndefined();
   });
 
+  it("offers picture URLs without descriptors and ignores layout width when the original has no descriptor", async () => {
+    guardedFetch.mockResolvedValueOnce(htmlResponse(`<html><body>
+      <picture><source srcset="/full.webp"><img src="/original.jpg" width="1200" srcset="/detail.jpg 1000w"></picture>
+      <img src="/large.jpg" width="400" srcset="/small.jpg 800w">
+    </body></html>`));
+    const { images } = await readPublicSourcePage("https://example.com/");
+    expect(images[0]?.larger).toEqual(["https://example.com/detail.jpg", "https://example.com/full.webp"]);
+    expect(images[1]?.larger).toEqual(["https://example.com/small.jpg"]);
+  });
+
   it("ranks larger public sizes, keeps the displayed fallback and avoids rewriting signed thumbnails", async () => {
     guardedFetch.mockResolvedValueOnce(htmlResponse(`<html><body>
       <img width="400" src="/wp-content/uploads/a-400x320.jpg" srcset="/a-small.jpg 300w, /a-large.jpg 1200w,/a-mid.jpg 800w">

@@ -139,7 +139,7 @@ type CheerioRoot = ReturnType<Awaited<ReturnType<typeof getCheerio>>["load"]>;
 type PageImage = ScrapedSiteImage & { larger?: string[] };
 
 /** No network requests here. Preview a concrete size before approving any copy. */
-function largerImageSources(raw: string, base: URL, width: number, srcset?: string, linked?: string): string[] {
+function largerImageSources(raw: string, base: URL, srcset?: string, linked?: string): string[] {
   const src = URL.parse(raw, base);
   if (!src || src.protocol !== "https:" || src.username || src.password || !validateSsrfTarget(src).ok) return [];
   const alternatives = new Set<string>();
@@ -155,23 +155,22 @@ function largerImageSources(raw: string, base: URL, width: number, srcset?: stri
   if (src.origin === base.origin && !src.search && src.pathname.includes("/wp-content/uploads/")) {
     add(src.href.replace(/-\d{2,5}x\d{2,5}(?=\.(?:jpe?g|png|webp)$)/i, ""));
   }
-  const candidates: { url: string; size: number }[] = [];
+  const candidates: { url: string; size: number; density: number }[] = [];
   let declaredSize = 0;
   src.hash = "";
   for (const entry of (srcset ?? "").slice(0, 8192).split(/,\s+|(?<=[wx]),/, 32)) {
-    const match = /^(\S+)\s+(\d{1,5}(?:\.\d{1,2})?)(w|x)$/.exec(entry.trim());
+    const match = /^(\S+)(?:\s+(\d{1,5}(?:\.\d{1,2})?)(w|x))?$/.exec(entry.trim());
     if (!match) continue;
-    const density = match[3] === "x";
-    const size = Number(match[2]) * (density ? width || 1 : 1);
+    // Only explicit width descriptors are comparable. The picker measures the actual files.
+    const size = match[3] === "w" ? Number(match[2]) : 0;
     const url = URL.parse(match[1]!, base);
     if (!url) continue;
     url.hash = "";
     if (url.href === src.href) declaredSize = Math.max(declaredSize, size);
-    else if (!density || Number(match[2]) > 1) candidates.push({ url: url.href, size });
+    else candidates.push({ url: url.href, size, density: Number(match[2]) || 1 });
   }
-  // HTML width is a layout hint. An explicit descriptor for src takes precedence.
-  for (const { url, size } of candidates.sort((a, b) => b.size - a.size)) {
-    if (size > (declaredSize || width)) add(url);
+  for (const { url, size } of candidates.sort((a, b) => b.size - a.size || b.density - a.density)) {
+    if (!size || size > declaredSize) add(url);
   }
   return [...alternatives].slice(0, 3);
 }
@@ -247,8 +246,7 @@ function extractSiteImages(
       node.parent("picture").children("source").slice(0, 4).each((_, source) => {
         sets.push($(source).attr("data-srcset") || $(source).attr("srcset"));
       });
-      larger = largerImageSources(src, baseUrl, Number(node.attr("width")) || 0,
-        sets.filter(Boolean).join(", "), node.closest("a").attr("href"));
+      larger = largerImageSources(src, baseUrl, sets.filter(Boolean).join(", "), node.closest("a").attr("href"));
     }
     push(src, alt, "content", larger);
   });

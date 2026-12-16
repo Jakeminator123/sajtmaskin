@@ -41,8 +41,8 @@ export function PrepSourcePhotos({ projectId, offers, selected, disabled, onChan
   const [page, setPage] = useState<string>();
   const [picks, setPicks] = useState<string[]>([]);
   const heroGroup = useId();
-  const [sizes, setSizes] = useState<Record<string, number>>({});
-  const [dimensions, setDimensions] = useState<Record<string, string>>({});
+  const [sizes, setSizes] = useState<Record<string, string>>({});
+  const [dimensions, setDimensions] = useState<Record<string, { label: string; pixels: number } | null>>({});
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const active = useRef<AbortController | null>(null);
@@ -53,9 +53,18 @@ export function PrepSourcePhotos({ projectId, offers, selected, disabled, onChan
 
   const offer = offers.find((item) => item.pageUrl === page);
   const chosen = new Set(selected.map((item) => item.sourceKey));
-  const candidates = offer?.photos.map((item) => ({
-    ...item, ...item.larger?.[sizes[item.sourceKey] ?? 0], family: item.sourceKey,
-  })) ?? [];
+  const candidates = offer?.photos.map((item) => {
+    const variants = [...(item.larger ?? []), { url: item.url, sourceKey: item.sourceKey }];
+    const available = variants.filter((v) => dimensions[v.sourceKey] !== null);
+    const measuring = available.some((v) => !dimensions[v.sourceKey]);
+    const manual = available.find((v) => v.sourceKey === sizes[item.sourceKey]);
+    // Never switch an explicit selection when another preview finishes loading.
+    const fixed = available.find((v) => chosen.has(v.sourceKey) || picks.includes(v.sourceKey)) ?? manual;
+    const best = measuring ? available[0] : available.slice().sort((a, b) =>
+      (dimensions[b.sourceKey]?.pixels ?? 0) - (dimensions[a.sourceKey]?.pixels ?? 0))[0];
+    const current = fixed ?? best ?? variants[0]!;
+    return { ...item, ...current, family: item.sourceKey, variants, available, comparing: measuring && !fixed };
+  }) ?? [];
   const pending = picks.flatMap((key) => candidates.find((item) => item.sourceKey === key && !chosen.has(key)) ?? []);
   const full = selected.length + pending.length >= MAX_SOURCE_PHOTOS;
   useEffect(() => {
@@ -63,16 +72,12 @@ export function PrepSourcePhotos({ projectId, offers, selected, disabled, onChan
     return () => onPendingChange(false);
   }, [onPendingChange, pending.length]);
 
-  function changeSize(item: typeof candidates[number], failed: boolean) {
-    const index = sizes[item.family] ?? 0;
-    const count = item.larger?.length ?? 0;
-    // A different file must be seen and selected again. Never substitute after approval.
+  function changeSize(item: typeof candidates[number]) {
+    const index = item.available.findIndex((v) => v.sourceKey === item.sourceKey);
+    const next = item.available[(index + 1) % item.available.length];
+    if (!next) return;
     setPicks((list) => list.filter((key) => key !== item.sourceKey));
-    if (failed && index >= count) {
-      setDimensions((prev) => ({ ...prev, [item.sourceKey]: "Kan inte visas" }));
-      return;
-    }
-    setSizes((prev) => ({ ...prev, [item.family]: index < count ? index + 1 : 0 }));
+    setSizes((prev) => ({ ...prev, [item.family]: next.sourceKey }));
   }
 
   function selectHero(key?: string) {
@@ -159,30 +164,41 @@ export function PrepSourcePhotos({ projectId, offers, selected, disabled, onChan
           <p>Markera de bilder du vill använda. Alinas förslag utgår från bildbeskrivningarna.</p>
           <div className="grid max-h-96 grid-cols-2 gap-2 overflow-auto sm:grid-cols-3">
             {candidates.map((item, index) => {
-              const { family, sourceKey, recommended, url, alt, larger } = item;
+              const { family, sourceKey, recommended, alt, larger } = item;
               const used = chosen.has(family) || chosen.has(sourceKey) || larger?.some((p) => chosen.has(p.sourceKey));
               const checked = used || picks.includes(sourceKey);
               return (
                 <div key={family} className={`min-w-0 rounded-md border p-1.5 ${checked ? "border-brand-blue bg-brand-blue/10" : ""}`}>
                   <label className="block cursor-pointer">
-                    {/* eslint-disable-next-line @next/next/no-img-element -- Only after the customer opens the source. Never optimize arbitrary URLs. */}
-                    <img key={sourceKey} src={url} alt={alt || `Källbild ${index + 1}`} loading="lazy" referrerPolicy="no-referrer"
-                      onLoad={({ currentTarget: img }) => {
-                        const resolution = `${img.naturalWidth} × ${img.naturalHeight}`;
-                        setDimensions((prev) => ({ ...prev, [sourceKey]: resolution }));
-                      }}
-                      onError={() => changeSize(item, true)}
-                      className="mb-1.5 aspect-video w-full rounded object-contain" />
+                    <span className="relative mb-1.5 block aspect-video w-full">
+                      {item.variants.map((v) => (
+                        // eslint-disable-next-line @next/next/no-img-element -- Compare intrinsic sizes only after opening this offer.
+                        <img key={v.sourceKey} src={v.url} loading="lazy" referrerPolicy="no-referrer"
+                          alt={v.sourceKey === sourceKey ? alt || `Källbild ${index + 1}` : ""}
+                          aria-hidden={v.sourceKey !== sourceKey || undefined}
+                          onLoad={({ currentTarget: img }) => {
+                            const label = `${img.naturalWidth} × ${img.naturalHeight}`;
+                            const pixels = img.naturalWidth * img.naturalHeight;
+                            setDimensions((prev) => ({ ...prev, [v.sourceKey]: { label, pixels } }));
+                          }}
+                          onError={() => {
+                            setDimensions((prev) => ({ ...prev, [v.sourceKey]: null }));
+                            setPicks((list) => list.filter((key) => key !== v.sourceKey));
+                          }}
+                          className={`absolute inset-0 size-full rounded object-contain ${v.sourceKey === sourceKey ? "" : "opacity-0"}`} />
+                      ))}
+                    </span>
                     <input type="checkbox" checked={checked} className="mr-1.5"
-                      disabled={used || (full && !checked) || dimensions[sourceKey] === "Kan inte visas" || !dimensions[sourceKey]}
+                      disabled={used || (full && !checked) || item.comparing || !dimensions[sourceKey]}
                       onChange={() => setPicks((list) => checked ? list.filter((key) => key !== sourceKey) : [...list, sourceKey])} />
                     Bild {index + 1}{used ? " · Vald" : recommended ? " · Alinas förslag" : ""}
                     {alt && <span className="text-muted-foreground mt-1 line-clamp-2 break-words">{alt}</span>}
                   </label>
                   <div className="text-muted-foreground mt-1 flex flex-wrap items-center justify-between gap-1">
-                    <span>{dimensions[sourceKey] ?? "Laddar…"}</span>
-                    {larger?.length && !used ? (
-                      <button type="button" className="underline" onClick={() => changeSize(item, false)}
+                    <span>{item.comparing ? "Jämför storlekar…" : dimensions[sourceKey]?.label ??
+                      (item.available.length ? "Laddar…" : "Kan inte visas")}</span>
+                    {item.available.length > 1 && !used ? (
+                      <button type="button" className="underline" onClick={() => changeSize(item)}
                         aria-label={`Byt storlek för bild ${index + 1}`}>Byt storlek</button>
                     ) : null}
                   </div>

@@ -69,6 +69,28 @@ it("visar större versioner först och kräver ett nytt val när storleken ändr
   expect(screen.getByRole("img").getAttribute("src")).toBe(photos[1].url);
 });
 
+it.each([[1200, 800], [400, 1000]])("jämför originalets verkliga %i px med alternativets %i px innan val", (original, alternative) => {
+  const { props, rerender, container } = setup();
+  const base = { ...photos[0], sourceKey: "c".repeat(64), url: "https://example.org/base.jpg" };
+  const other = { sourceKey: "d".repeat(64), url: "https://example.org/other.jpg" };
+  const offers = [{ pageUrl, photos: [{ ...base, larger: [other] }] }];
+  rerender(<PrepSourcePhotos {...props} offers={offers} />);
+  const measure = (url: string, width: number) => {
+    const img = container.querySelector(`img[src="${url}"]`)!;
+    Object.defineProperties(img, { naturalWidth: { value: width }, naturalHeight: { value: width / 2 } });
+    fireEvent.load(img);
+  };
+  measure(other.url, alternative);
+  expect((screen.getByRole("checkbox") as HTMLInputElement).disabled).toBe(true);
+  measure(base.url, original);
+  expect(screen.getByRole("img").getAttribute("src")).toBe(original > alternative ? base.url : other.url);
+  expect((screen.getByRole("checkbox") as HTMLInputElement).disabled).toBe(false);
+  fireEvent.click(screen.getByRole("checkbox"));
+  fireEvent.click(screen.getByText("Byt storlek"));
+  expect(screen.getByRole("img").getAttribute("src")).toBe(original > alternative ? other.url : base.url);
+  expect(screen.getByText("Godkänn och använd (0)")).toBeTruthy();
+});
+
 it("väljer, byter och avmarkerar huvudbild utan att ändra galleriordning eller skapa nya kopior", () => {
   const { props, rerender, request } = setup();
   const another = { id: "9", url: url + "2", sourceKey: photos[2].sourceKey };
