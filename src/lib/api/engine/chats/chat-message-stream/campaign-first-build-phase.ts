@@ -302,7 +302,7 @@ export async function runCampaignFirstBuildPhase(params: {
     durationMs: Date.now() - startedAt,
     limitMs: CAMPAIGN_FIRST_BUILD_BRIEF_TIMEOUT_MS,
   };
-  if (draftImage) parsedMeta.campaignDraftLead = { image: await draftImage };
+  if (draftLeads) parsedMeta.campaignDraftLead = { image: await draftImage };
   debugLog("orchestration", "Campaign first build brief", {
     chatId,
     ...briefOutcome,

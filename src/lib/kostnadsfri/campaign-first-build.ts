@@ -12,7 +12,7 @@ import { withoutContacts } from "./contact-details";
 import type { SketchEdits } from "./sketch-edits";
 import type { StartPageFloor } from "./mail-sketch";
 import { projectMailSketch, startPageFloor } from "./draft-floor";
-import { DRAFT_LAYOUTS, draftLookLayout, withDraftLook, type DraftLookId } from "./draft-look";
+import { DRAFT_LAYOUTS, PHOTO_LOOK, draftLookLayout, withDraftLook, type DraftLookId } from "./draft-look";
 import { quickSitePhotoNote, type QuickSite } from "./quick-site";
 import { QUICK_THEMES } from "./quick-site-themes";
 import { quickDraftHasDrawnHero, quickDraftSections, type QuickDraftSection, type ThemedQuickSite } from "./quick-site-themed";
@@ -106,16 +106,7 @@ function typefaceOf(family: string): string {
   return `a ${kind} like ${first} (nearest web font: ${web})`;
 }
 
-/**
- * The three photo templates' look, in the palette's order. The colours and the
- * heading font are the ones in `quick-site-styles.ts` (the test holds them together).
- */
-const PHOTO_BEHIND = "a hero with a large photograph filling the frame behind the heading, darkened toward the text";
-export const PHOTO_LOOK: Record<string, { label: string; palette: readonly string[]; headings: string; hero: string }> = {
-  cafe: { label: "Kafé", palette: ["#fbf7ef", "#302b25", "#62594e", "#ded4c6", "#302b25", "#984b35", "#d8b889"], headings: "a classic book serif like Georgia (nearest web font: Lora), weight 400", hero: PHOTO_BEHIND },
-  barber: { label: "Barbering & herrfrisering", palette: ["#faf8f4", "#26362e", "#526055", "#d4dbce", "#26362e", "#486354", "#ddd9c8"], headings: "a classic book serif like Georgia (nearest web font: Lora), weight 400", hero: "a hero with a large arched photograph beside the heading" },
-  wilderness: { label: "Vildmarkshotell", palette: ["#f7f3ea", "#243028", "#505c53", "#d9d6c8", "#193826", "#244936", "#e0d2b6"], headings: "a humanist sans like Trebuchet MS (nearest web font: Source Sans 3), weight 600 (section headings 550)", hero: PHOTO_BEHIND },
-};
+export { PHOTO_LOOK } from "./draft-look";
 
 const SECTION_NAMES: Record<QuickDraftSection["kind"], string> = {
   hero: "hero",
@@ -350,7 +341,7 @@ function draftPhotoLines(site: QuickSite, photos: readonly CampaignDraftPhotoRef
 export function campaignBuildSketch(input: CampaignFirstBuildInput) {
   const site = withDraftLook(input.site, input.look);
   const floor = startPageFloor(site, input.answers, input.sections, input.edits);
-  const sketch = projectMailSketch(site, floor, input.facts.companyName, input.look);
+  const sketch = projectMailSketch(site, floor, input.facts.companyName, input.look, input.style);
   if (floor.motion && !sketch) throw new Error("Skissens rörelseval kunde inte sparas.");
   return { site, floor, sketch };
 }

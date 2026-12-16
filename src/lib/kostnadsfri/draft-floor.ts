@@ -197,7 +197,9 @@ export function startPageFloor(
   return applyMailEdits(orderMailSections(draftSectionRefs(site), alinaPlanSiteFor(site), answers, chosen), edits);
 }
 
-export function projectMailSketch(site: QuickSite, floor: StartPageFloor, name: string, look?: DraftLookId) {
+export function projectMailSketch(
+  site: QuickSite, floor: StartPageFloor, name: string, look?: DraftLookId, style?: import("./alina-style").AlinaStyleId,
+) {
   const option = isThemed(site) ? draftLookOptions(QUICK_THEMES[site.template].palettes)[look ?? site.look] : undefined;
-  return mailSketch(floor, name, option);
+  return mailSketch(floor, name, option, style ? undefined : site.template);
 }

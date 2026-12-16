@@ -22,7 +22,6 @@ const groups = ["Första kategorin", "Andra kategorin"].map((title, i) => ({
   title, id: "group-" + i, dishes: [{ id: "dish-" + i, name: "Exempelrätt", price: "Pris" }],
 }));
 
-/** Preview copy drawn from the same company facts and answers as the first build. */
 type StyleChoice = import("@/lib/builder/init-build-choices").StyleChoice;
 
 // These are example treatments. Explicit tokens on the customer's sketch win.
@@ -35,7 +34,12 @@ const styleExamples = {
   minimal: { heading: "system-ui, sans-serif", radius: "0.125rem", spacing: "airy", primary: "#222222", background: "#ffffff" },
 } satisfies Record<StyleChoice, { heading?: string; radius?: string; spacing?: string; primary?: string; background?: string }>;
 
-export type SectionExample = { description?: string; action?: string; items?: string[]; photo?: { src: string; alt: string } };
+/** Preview copy drawn from the same company facts and answers as the first build. */
+export type SectionExample = {
+  description?: string; action?: string; items?: string[];
+  photo?: { src: string; alt: string; placement?: "cover" | "arch" };
+  art?: string;
+};
 
 function Block({ part, name, photos, business, layout, first, example }: {
   example?: SectionExample;
@@ -55,14 +59,20 @@ function Block({ part, name, photos, business, layout, first, example }: {
   switch (opening && part.source?.registry !== "@sajtmaskin" && part.source?.registry !== "@shadcn" ? "@sajtmaskin/saas-hero" : source) {
     case "@sajtmaskin/saas-hero": {
       const layout = part.heroLayout ?? (heroUrl ? 0 : 2);
-      const split = layout === 0 || layout === 1;
+      const cover = !hero && example?.photo?.placement === "cover";
+      const arch = !hero && example?.photo?.placement === "arch";
+      const split = !cover && (layout === 0 || layout === 1);
       return <div className={cn("relative overflow-hidden", split && "grid grid-cols-[minmax(0,2fr)_1fr] items-stretch")}
         style={{ background: "linear-gradient(125deg, color-mix(in srgb, var(--sketch-primary) 7%, transparent), color-mix(in srgb, var(--sketch-accent) 15%, transparent))" }}>
-        <div>
+        {cover && <div role="img" aria-label={example?.photo?.alt} className="absolute inset-0 bg-cover bg-center"
+          style={{ backgroundImage: `linear-gradient(90deg,rgba(15,21,17,.88),rgba(15,21,17,.58) 58%,rgba(15,21,17,.12)),url("${heroUrl}")` }} />}
+        <div className={cover ? "relative flex min-h-60 flex-col justify-end text-white [&_h1]:!text-white [&_[data-slot=badge]]:!text-white" : undefined}>
           <SaasHero title={part.title} eyebrow={name} description={example?.description} />
           <div className="px-6 pb-5 sm:px-8">{cta}</div>
         </div>
-        {heroUrl ? <div role="img" aria-label={hero ? "Vald huvudbild" : example?.photo?.alt} className={cn("bg-cover bg-center", !split && "aspect-[3/1]")} style={{ backgroundImage: `url("${heroUrl}")` }} />
+        {cover ? null : heroUrl ? <div role="img" aria-label={hero ? "Vald huvudbild" : example?.photo?.alt} className={cn("bg-cover bg-center", arch && "my-4 mr-4 rounded-b-xl rounded-t-[50%]", !split && "aspect-[3/1]")} style={{ backgroundImage: `url("${heroUrl}")` }} />
+          : example?.art ? <iframe aria-hidden="true" tabIndex={-1} title="Illustration" sandbox=""
+            className={cn("pointer-events-none h-full min-h-48 w-full border-0", !split && "min-h-28")} srcDoc={example.art} />
           : split ? <div aria-hidden="true" className="my-5 mr-5 grid place-items-center rounded-lg bg-[var(--sketch-primary)] text-4xl font-semibold text-[var(--sketch-button-ink)]">{name.slice(0, 1)}</div>
           : layout === 2 && <div aria-hidden="true" className="h-8 bg-[var(--sketch-accent)]" />}
       </div>;
@@ -136,6 +146,7 @@ export function SketchSection({ sketch, part, photos = [], onEdit, business, gal
   const detail = part.slot !== "start" && example?.photo;
   const source = part.source ? libraryItemId(part.source) : "shadcn · " + layout;
   return <div style={style} className={cn("min-w-0 overflow-hidden break-words [overflow-wrap:anywhere] [&_section>div>div.space-y-8]:!space-y-3 [&_section_.space-y-5]:!space-y-2 [&_h1]:font-[family-name:var(--font-heading)] [&_h2]:font-[family-name:var(--font-heading)] [&_h3]:font-[family-name:var(--font-heading)] [&_section]:!py-5 [&_h1]:!text-3xl [&_h2]:!text-xl [&_p]:!text-sm [&_p]:!text-inherit [&_[data-slot=badge]]:!bg-transparent [&_[data-slot=badge]]:!text-inherit [&_[data-slot=card]]:!rounded-[var(--radius)] [&_[data-slot=card]]:!border-current/20 [&_[data-slot=card]]:!bg-transparent [&_[data-slot=card]]:!text-inherit",
+    styleChoice === "auto" && sketch.tokens.fontHeading === "Georgia" && "[&_h1]:!font-normal [&_h2]:!font-normal",
     styleChoice === "bold" && "[&_h1]:!text-4xl [&_h1]:!font-black [&_h2]:!font-extrabold",
     styleChoice === "editorial" && "[&_h1]:!font-normal [&_h2]:!font-normal [&_h1]:!tracking-tight",
     density === "airy" && "[&_section]:!py-9", density === "compact" && "[&_section]:!py-2",

@@ -414,7 +414,7 @@ export function QuickDemoPage({
   // Like the style, the look is a wish for the build: offered only when one will start.
   const looks: AlinaDraftLooks | undefined =
     draftLooks && remaining >= 1
-      ? { options: draftLooks.options, current: look ?? (draftLooks.site.look as DraftLookId), own: draftLooks.site.look as DraftLookId, onPick: pickLook }
+      ? { site: draftLooks.site, options: draftLooks.options, current: look ?? (draftLooks.site.look as DraftLookId), own: draftLooks.site.look as DraftLookId, onPick: pickLook }
       : undefined;
 
   // `start` bär Alinas svar och skickas bara från hennes byggknapp. Den som är

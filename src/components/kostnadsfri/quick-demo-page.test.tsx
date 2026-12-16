@@ -419,6 +419,14 @@ describe("QuickDemoPage med Alinas frågor (mejlets korta länk)", () => {
       expect(html.includes(photo.src)).toBe(true);
       expect(visual.getByRole("img", { name: photo.alt }).style.backgroundImage.includes(photo.src)).toBe(true);
     }
+    const heroPhoto = () => visual.getByRole("img", { name: photos.hero.alt });
+    expect(heroPhoto().classList.contains("absolute")).toBe(true);
+    expect(heroPhoto().closest<HTMLElement>('[style*="--font-heading"]')?.style.getPropertyValue("--font-heading")).toContain("Georgia");
+    fireEvent.click(visual.getAllByRole("button", { name: /^Redigera / })[0]);
+    fireEvent.change(screen.getByLabelText("Rubrik"), { target: { value: "Priser och öppettider" } });
+    fireEvent.click(screen.getByRole("button", { name: "Spara rubrik" }));
+    expect(visual.getByRole("heading", { name: "Priser och öppettider", level: 1 })).toBeTruthy();
+    expect(heroPhoto().style.backgroundImage.includes(photos.hero.src)).toBe(true);
     const detail = () => visual.getByRole("img", { name: photos.detail.alt }).parentElement!;
     expect(detail().textContent).toContain("För fikat");
     fireEvent.click(screen.getByRole("button", { name: "Meny och utbud" }));
@@ -430,11 +438,14 @@ describe("QuickDemoPage med Alinas frågor (mejlets korta länk)", () => {
     const fetchMock = answerFlow({ remaining: 3, canStart: true, inBuilder: false }, async () => new Response(JSON.stringify({ error: "Försök igen." }), { status: 503 }));
     // Transport förväljer inte «Om oss», men skissen har en om-sektion: kuben visar den ikryssad.
     expect(draftPlanParts(site)).toContain("om-oss");
-    render(<QuickDemoPage {...mailProps} alina={{ ...alina, planSections: draftSectionRefs(site) }} />);
+    render(<QuickDemoPage {...mailProps} alina={{ ...alina, planSections: draftSectionRefs(site) }}
+      draftLooks={{ site, options: draftLookOptions(QUICK_THEMES.transport.palettes) }} />);
     await screen.findByRole("heading", { name: alina.questions[0].prompt });
     const panel = screen.getByRole("complementary", { name: "Alina, Sajtmaskins sajtagent" });
     const visual = await screen.findByRole("group", { name: "Visuell skiss" });
     expect(screen.queryByTitle("Skiss för Jalles Taxi AB")).toBeNull();
+    expect(within(visual).getByTitle("Illustration").getAttribute("sandbox")).toBe("");
+    expect(within(visual).getByTitle("Illustration").getAttribute("srcdoc")).toContain('class="art"');
     expect(screen.queryByRole("dialog")).toBeNull();
     expect(within(visual).getAllByText("Taxi · Kiruna").length).toBeGreaterThan(0);
     const headingStyle = () => visual.querySelector<HTMLElement>('[style*="--font-heading"]')?.style;

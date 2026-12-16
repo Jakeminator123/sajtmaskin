@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { SketchSite, type SectionExample } from "@/components/alina-library/SketchSite";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
@@ -10,7 +10,8 @@ import type { AlinaStart } from "@/lib/kostnadsfri/alina-questions";
 import { withoutContacts } from "@/lib/kostnadsfri/contact-details";
 import type { AlinaAnswerDraft } from "./alina-cube";
 import type { AlinaPlanSite } from "@/lib/kostnadsfri/alina-plan";
-import type { DraftLookOption } from "@/lib/kostnadsfri/draft-look";
+import { photoSketchTheme, withDraftLook, type DraftLookOption } from "@/lib/kostnadsfri/draft-look";
+import { renderThemedSketchArt, type ThemedQuickSite } from "@/lib/kostnadsfri/quick-site-themed";
 import { mailSketch, orderMailSections, type DraftSectionRef } from "@/lib/kostnadsfri/mail-sketch";
 import { applyMailEdits, sectionKeys, visibleEdits, type SketchEdits } from "@/lib/kostnadsfri/sketch-edits";
 import { cn } from "@/lib/utils";
@@ -24,6 +25,7 @@ interface MailSketchProps {
   chosen: string[];
   mobile?: boolean;
   disabled: boolean;
+  themed?: ThemedQuickSite;
   look?: DraftLookOption;
   style?: AlinaStyle;
   edits?: SketchEdits;
@@ -31,12 +33,15 @@ interface MailSketchProps {
 }
 
 export function MailSketch({
-  name, sections, site, answers, start, chosen, look, mobile, disabled, style, edits, onChange,
+  name, sections, site, answers, start, chosen, look, themed, mobile, disabled, style, edits, onChange,
 }: MailSketchProps) {
   const [editing, setEditing] = useState<{ key: string; title: string }>();
   const floor = orderMailSections(sections, site, answers, chosen);
   const keys = sectionKeys(floor);
-  const sketch = mailSketch(applyMailEdits(floor, edits), name, look);
+  const hasOffer = floor.sections.some((section) => section.kind === "offer");
+  const art = useMemo(() => themed ? renderThemedSketchArt(withDraftLook(themed, look?.look)) : undefined,
+    [themed, look]);
+  const sketch = mailSketch(applyMailEdits(floor, edits), name, look, style ? undefined : site.template);
   if (!sketch) return <p role="status">Alla delar ryms inte i vyn. Dina val finns kvar.</p>;
   const answer = (id: string) => {
     const value = answers.find((item) => item.questionId === id && !item.skipped);
@@ -47,10 +52,9 @@ export function MailSketch({
   const local = [start.intro.categoryLabel, start.intro.place].filter(Boolean).join(" · ");
   const examples: Record<string, SectionExample> = {};
   const photos = start.planPhotos;
-  const hasOffer = floor.sections.some((section) => section.kind === "offer");
   sketch.parts.forEach((part, index) => {
     const section = floor.sections[index];
-    if (section?.kind === "hero") examples[part.id] = { description: answer("focus") ?? local, action: answer("action") };
+    if (section?.kind === "hero") examples[part.id] = { description: answer("focus") ?? local, action: answer("action"), art: hasOffer ? art : undefined };
     if (section?.kind === "offer" && offerings?.length) examples[part.id] = { items: offerings };
     if (section?.kind === "about") examples[part.id] = { description: answer("edge") ?? local };
     if (part.slot === "omrade" || part.slot === "hitta") examples[part.id] = { description: start.intro.place ?? undefined };
@@ -58,7 +62,9 @@ export function MailSketch({
     if (part.slot === "bokning") examples[part.id] = { action: "Boka tid" };
     if (photos) {
       const detail = hasOffer ? section?.kind === "offer" : part.slot === "kontakt";
-      const photo = section?.kind === "hero" ? photos.hero : detail ? photos.detail : undefined;
+      const photo = section?.kind === "hero"
+        ? { ...photos.hero, placement: photoSketchTheme(site.template)?.placement }
+        : detail ? photos.detail : undefined;
       if (photo) examples[part.id] = { ...examples[part.id], photo };
     }
   });

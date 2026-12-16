@@ -139,6 +139,7 @@ describe("runCampaignFirstBuildPhase", () => {
     const { parsedMeta } = await run();
     expect(jpegMock).not.toHaveBeenCalled();
     expect(campaignDraftReferenceAttachments(parsedMeta)).toHaveLength(0);
+    expect(parsedMeta.campaignDraftLead).toEqual({ image: null });
   });
 
   it("keeps the placeholders when the company has confirmed nothing", async () => {

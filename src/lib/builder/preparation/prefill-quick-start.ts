@@ -145,7 +145,7 @@ export function basisFromQuickStart(input: QuickStartPrefillInput): PreparationB
   const answered = goals.length > 0 || include.length > 0 || Boolean(style) || Boolean(record.onePage) || Boolean(record.edits);
   if (!answered) return null;
   const floor = startPageFloor(site, record.answers, record.sections ?? [], record.edits);
-  const sketch = projectMailSketch(site, floor, input.company?.companyName ?? "", record.look);
+  const sketch = projectMailSketch(site, floor, input.company?.companyName ?? "", record.look, style);
   const parsed = preparationBasisSchema.safeParse({
     version: 1,
     entry: "mail-quickstart",

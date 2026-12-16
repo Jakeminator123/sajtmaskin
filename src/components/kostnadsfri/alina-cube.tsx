@@ -460,6 +460,7 @@ function QuestionSide({
  * one on screen, and the draft's own. A pick redraws the draft.
  */
 export type AlinaDraftLooks = {
+  site?: import("@/lib/kostnadsfri/quick-site-themed").ThemedQuickSite;
   options: readonly DraftLookOption[];
   current: DraftLookId;
   own: DraftLookId;
@@ -914,7 +915,7 @@ export function AlinaCube({
     {inline && start.planSections && (
       <MailSketch name={companyName} sections={start.planSections} site={alinaPlanSite(start)}
         answers={answers} start={start} chosen={chosenIds} mobile={mobile} disabled={building}
-        look={looks?.options.find((item) => item.look === looks.current)}
+        themed={looks?.site} look={looks?.options.find((item) => item.look === looks.current)}
         style={selectedStyle} edits={edits} onChange={setEdits} />
     )}
     <aside
