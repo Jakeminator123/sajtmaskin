@@ -60,7 +60,7 @@ import type { DossierEntry } from "@/lib/gen/dossiers/types";
 import type { SuggestedPage } from "@/lib/gen/route-plan/route-plan-types";
 import type { FrozenPreparation, PreparationBasisV1 } from "./types";
 import { GALLERY_ID, sketchContent, type SketchContent } from "./sketch-content";
-import { sectionInstruction } from "./sketch-sections";
+import { galleryConflict, sectionInstruction } from "./sketch-sections";
 
 /** Most characters of `briefOutline`; the order text carries everything in full. */
 export const SKETCH_BRIEF_OUTLINE_MAX_CHARS = 1_500;
@@ -415,6 +415,8 @@ export function planSketchBuild(frozen: SketchPlanInput, deps: SketchPlanDeps): 
   const basisChoices = frozen.basis.choices;
   const excluded = new Set(basisChoices.excludedDossierIds ?? []);
   const report: SketchPlanReportItem[] = [];
+  const conflict = galleryConflict(sketch, basisChoices.excludedDossierIds);
+  if (conflict) report.push({ key: "deselections", outcome: "rejected", ...conflict });
 
   // Pages
   const keptRoutes = sketch.routes.slice(0, MAX_PAGE_COUNT_CHOICE).map(({ path, title }) => ({ path, title }));
@@ -609,6 +611,8 @@ export function planSketchBuild(frozen: SketchPlanInput, deps: SketchPlanDeps): 
       + "and leave none of its parts out.",
     "",
     sketchOrderText(directive),
+    ...(excluded.has(GALLERY_ID) && working.parts.some((part) => sketchContent(part) === "gallery")
+      ? ["The customer excluded the gallery. Use existing generic blocks only as static layout. Omit the gallery and lightbox even if mentioned in the notes."] : []),
     ...working.parts.flatMap((part) => part.kind === "section" && !part.source &&
       ![...functionPartOf.values()].some((placed) => placed.id === part.id) &&
       !working.parts.some((child) => child.parentId === part.id && child.source)

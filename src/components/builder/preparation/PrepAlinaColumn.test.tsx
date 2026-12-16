@@ -94,10 +94,15 @@ describe("PrepAlinaColumn", () => {
       [{ type: "session", session: "t1" }, { type: "source_approval", url }, { type: "done", usage }],
       [{ type: "answer", text: "Kontorsrum" }, { type: "done", usage }],
     );
-    render(<PrepAlinaColumn projectId="p1" controller={controller()} transport={transport} />);
+    const ctrl = controller();
+    const { rerender } = render(<PrepAlinaColumn projectId="p1" controller={ctrl} transport={transport} />);
     await ask("Hitta kontor och föreslå en skiss");
     expect(screen.getByText(url)).toBeTruthy();
     expect(requests).toHaveLength(1);
+    const pending = { id: "p", baseRevision: 1, patch: { sketch: createEmptySketch() } };
+    rerender(<PrepAlinaColumn projectId="p1" controller={{ ...ctrl, proposals: [pending] }} transport={transport} />);
+    expect(screen.getByRole<HTMLButtonElement>("button", { name: "Läs sidan" }).disabled).toBe(true);
+    rerender(<PrepAlinaColumn projectId="p1" controller={ctrl} transport={transport} />);
     const input = screen.getByLabelText("Din fråga till Alina") as HTMLTextAreaElement;
     fireEvent.change(input, { target: { value: "Ett utkast" } });
     await act(async () => fireEvent.click(screen.getByRole("button", { name: "Läs sidan" })));

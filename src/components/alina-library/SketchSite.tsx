@@ -9,7 +9,6 @@ import { SKETCH_EFFECTS, type LibrarySketch, type SketchPart } from "@/lib/alina
 import { sketchChildren, sketchRouteSections } from "@/lib/alina-library/sketch/operations";
 import { readableInk, sketchPreviewTokens } from "@/lib/alina-library/sketch/tokens";
 import { sectionLayout } from "@/lib/builder/preparation/sketch-sections";
-import { DRAFT_LAYOUTS } from "@/lib/kostnadsfri/draft-look";
 import type { SourcePhoto } from "@/lib/builder/preparation/types";
 import { SaasHero } from "@/lib/sajtmaskin-registry/blocks/saas-hero";
 import { PricingSection } from "@/lib/sajtmaskin-registry/blocks/pricing-section";
@@ -34,7 +33,7 @@ function Block({ part, name, photos, business, layout }: {
   </Button>;
   switch (part.source && libraryItemId(part.source)) {
     case "@sajtmaskin/saas-hero": {
-      const layout = DRAFT_LAYOUTS.findIndex((entry) => part.note?.split("\n")[0] === entry.about);
+      const layout = part.heroLayout;
       const split = layout === 0 || layout === 1;
       return <div className={cn("relative overflow-hidden", split && "grid grid-cols-[minmax(0,2fr)_1fr] items-stretch")}
         style={{ background: "linear-gradient(125deg, color-mix(in srgb, var(--sketch-primary) 7%, transparent), color-mix(in srgb, var(--sketch-accent) 15%, transparent))" }}>

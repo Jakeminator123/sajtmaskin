@@ -18,6 +18,10 @@ import {
 import { prepareQuickSite } from "./quick-site";
 import { mailSketch } from "./mail-sketch";
 import { parseSketch } from "@/lib/alina-library/sketch/schema";
+import { applySketchOp } from "@/lib/alina-library/sketch/operations";
+import { compileSketchDirective } from "@/lib/alina-library/sketch/compile";
+import { sketchOrderText } from "@/lib/alina-library/build-order";
+import { DRAFT_LAYOUTS } from "./draft-look";
 import { isThemedQuickSite, quickDraftSections, type ThemedQuickSite } from "./quick-site-themed";
 import { QUICK_THEME_IDS, QUICK_THEMES, type QuickThemeId } from "./quick-site-themes";
 
@@ -32,11 +36,14 @@ const cafe = prepareQuickSite({ companyName: "A&M Café AB", industry: "Restaura
 
 it("keeps all three header layouts distinct when the palette is unchanged", () => {
   const floor = startPageFloor(bygg, [], []);
-  const heroes = ([0, 1, 2] as const).map((look) =>
-    parseSketch(projectMailSketch(bygg, floor, "Firma", look))?.parts[0]);
-  expect(heroes[0]?.note).toContain("mörk ruta");
-  expect(heroes[1]?.note).toContain("mörk topp");
-  expect(heroes[2]?.note).toContain("hela bredden");
+  for (const look of [0, 1, 2] as const) {
+    const sketch = parseSketch(projectMailSketch(bygg, floor, "Firma", look))!;
+    const result = applySketchOp(sketch, { op: "update_part", id: sketch.parts[0].id, note: "Ny anteckning" }, "customer");
+    if (!result.ok) throw new Error("Cannot edit header");
+    const saved = parseSketch(result.sketch)!;
+    expect(saved.parts[0]).toMatchObject({ heroLayout: look, note: "Ny anteckning" });
+    expect(sketchOrderText(compileSketchDirective(saved))).toContain(DRAFT_LAYOUTS[look].cue);
+  }
 });
 
 /**

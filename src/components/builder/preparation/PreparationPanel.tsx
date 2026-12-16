@@ -31,7 +31,7 @@ import { normalizeDesignTheme, type DesignTheme } from "@/lib/builder/theme-pres
 import { getWelcomeComposerSnapshot, useWelcomeComposer } from "@/lib/builder/welcome-composer-bridge";
 import { PrepAlinaColumn, SketchStyle, sketchPageCountNote } from "./PrepAlinaColumn";
 import { PrepSketchEditor } from "./PrepSketchEditor";
-import { initialSketch, sketchPalette } from "@/lib/builder/preparation/sketch-sections";
+import { galleryConflict, initialSketch, sketchPalette } from "@/lib/builder/preparation/sketch-sections";
 import { sketchBuildReadiness } from "@/lib/alina-library/sketch/sequence";
 import type { SketchPart } from "@/lib/alina-library/sketch/model";
 import { PrepSourcePhotos } from "./PrepSourcePhotos";
@@ -244,6 +244,7 @@ export function PreparationPanel({ projectId, designTheme, onDesignThemeChange, 
   }, [alinaShown]);
 
   const pendingSketch = controller.proposals.some((proposal) => "sketch" in proposal.patch);
+  const conflict = galleryConflict(basis.sketch, basis.choices.excludedDossierIds);
   const sketchNotice = session.starting ? null
     : tooLong ? "Korta beskrivningen till högst 20 000 tecken för att spara och bygga."
     : freeform && controller.status === "loading" ? "Hämtar projektet…"
@@ -253,6 +254,7 @@ export function PreparationPanel({ projectId, designTheme, onDesignThemeChange, 
       ? "Tillämpa eller avfärda skissförslaget ovan innan du bygger."
     : freeform && !basis.sketch ? "Tillämpa en skiss först eller gå tillbaka till Bygg direkt."
     : basis.sketch && !sketchBuildReadiness(basis.sketch).ready ? sketchBuildReadiness(basis.sketch).reason
+    : conflict ? conflict.customerText
     : pendingAddress ? "Granska adressen från skissen eller välj att fortsätta utan den."
     : null;
 

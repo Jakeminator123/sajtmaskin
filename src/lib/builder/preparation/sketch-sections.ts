@@ -4,7 +4,7 @@ import type { LibraryItemRef } from "@/lib/alina-library/contract";
 import type { RegistryChoiceId } from "@/lib/openclaw/registry-choice";
 import { normalizeDesignTheme, resolveThemePalette } from "@/lib/builder/theme-presets";
 import type { PreparationBasisV1 } from "./types";
-import { sketchContent } from "./sketch-content";
+import { GALLERY_ID, sketchContent } from "./sketch-content";
 
 type Section = Pick<SketchPart, "title" | "slot" | "note" | "kind">;
 
@@ -22,6 +22,19 @@ export function blockRef(id: string): LibraryItemRef {
   return { registry, name };
 }
 
+/** Do not silently drop a customer's explicit source, or send it against a deselection. */
+export function galleryConflict(sketch: LibrarySketch | null | undefined, excluded?: readonly string[]) {
+  if (!sketch || !excluded?.includes(GALLERY_ID)) return null;
+  // A general-purpose Card or BentoGrid remains usable without the excluded viewer.
+  const conflicts = sketch.parts.filter((part) => part.source &&
+    /(?:^|[-_])(?:gallery|lightbox)(?:[-_0-9]|$)/iu.test(part.source.name));
+  if (!conflicts.length) return null;
+  return {
+    ids: conflicts.map((part) => part.id),
+    customerText: `Bildgalleri är bortvalt. Ta bort byggblocket i «${conflicts[0].title}» eller välj bildgalleri under Funktioner och utseende.`,
+  };
+}
+
 /** A local layout is also a build instruction. It never orders an integration or implies library evidence. */
 export function sectionLayout(part: Section, galleryExcluded = false) {
   const content = sketchContent(part);
@@ -32,7 +45,7 @@ export function sectionLayout(part: Section, galleryExcluded = false) {
 
 export function sectionInstruction(part: SketchPart, galleryExcluded = false): string {
   const layout = sectionLayout(part, galleryExcluded);
-  if (layout === "textkort") return "Use a text-only shadcn Card. The customer excluded the gallery. Omit it even if mentioned in the sketch.";
+  if (layout === "textkort") return "Use a text-only shadcn Card.";
   return layout === "bildrutnät" ? "Responsive image grid with shadcn Card. Only use approved images or labelled examples."
     : layout === "kontakt" ? "Use a shadcn Card and Button for the confirmed contact details and action."
     : "Use shadcn Card for grouped content, adapting the number of cards to the available facts.";

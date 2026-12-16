@@ -625,7 +625,7 @@ export function PrepAlinaColumn({
                     <Button
                       type="button"
                       size="sm"
-                      disabled={disabled || running}
+                      disabled={disabled || running || pendingSketch}
                       onClick={() => void ask(`Läs sidan ${turn.approvalUrl}\nFortsätt med min förra fråga.`, true)}
                     >
                       Läs sidan

@@ -239,6 +239,19 @@ describe("planSketchBuild: edges", () => {
         expect(plan([]).choices.dossierIds ?? []).toEqual([]);
       });
 
+      it.each([true, false])("rejects a conflicting gallery source on the section or a child (direct %s)", (direct) => {
+        const source = { registry: "@shadcnblocks", name: "gallery6" };
+        const sketch = buildSketch(direct
+          ? [{ op: "add_part", kind: "section", title: "Bildgalleri", source }]
+          : [{ op: "add_part", kind: "section", title: "Bildgalleri" },
+             { op: "add_part", kind: "component", title: "Foton", parentId: "p1", source }]);
+        const result = planSketchBuild(acceptanceFrozen({
+          sketch, choices: { ...acceptanceFrozen().basis.choices, dossierIds: [], excludedDossierIds: ["gallery-lightbox"] },
+        }), { dossierFor, dossierById })!;
+        expect(sketchPlanRejects(result)).toBe(true);
+        expect(result.report).toContainEqual(expect.objectContaining({ key: "deselections", outcome: "rejected", ids: [direct ? "p1" : "p2"] }));
+      });
+
       it("never adds a function from a title: without the click the section is a plain section", () => {
         const result = pilotPlan([]);
         expect(result.orderText).not.toContain("CONFIRMED FUNCTIONS");
