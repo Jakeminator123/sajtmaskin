@@ -11,8 +11,9 @@ const row = { user_id: "me", project_id: "proj", file_type: "image", mime_type: 
 
 it("verifies the approved file and resolves its metadata from the library", async () => {
   read.mockResolvedValueOnce(row);
-  expect(await resolveSourcePhotos([photo], owner)).toMatchObject([{ type: "user_file", url, size: 987, mimeType: "image/jpeg" }]);
-  expect(read).toHaveBeenCalledWith(8, "me");
+  const id = "9007199254740993";
+  expect(await resolveSourcePhotos([{ ...photo, id }], owner)).toMatchObject([{ type: "user_file", url, size: 987, mimeType: "image/jpeg" }]);
+  expect(read).toHaveBeenCalledWith(id, "me");
 });
 
 it("normalizes the JPEG alias accepted by remote import", async () => {

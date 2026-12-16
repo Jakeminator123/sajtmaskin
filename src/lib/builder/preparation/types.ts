@@ -29,7 +29,7 @@ export type PreparationRegisterAddressSuggestion = {
 export const MAX_SOURCE_PHOTOS = 6;
 
 /** Approved project copies only. Never persist links to unapproved candidates or web text. */
-export type SourcePhoto = { id: number; url: string; sourceKey: string };
+export type SourcePhoto = { id: string | number; url: string; sourceKey: string };
 
 export type PreparationBasisV1 = {
   sourcePhotos?: SourcePhoto[];

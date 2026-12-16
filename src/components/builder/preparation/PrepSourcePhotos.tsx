@@ -6,6 +6,7 @@ import type { SourcePhotoOffer } from "@/lib/alina-library/contract";
 import { MAX_SOURCE_PHOTOS, type SourcePhoto } from "@/lib/builder/preparation/types";
 import { hostedMediaUrl } from "@/lib/openclaw/source-page";
 import { PROJECT_MEDIA_LIBRARY_CATEGORY } from "@/lib/media/project-media-library";
+import { parseMediaLibraryId } from "@/lib/media/media-library-id";
 
 type Candidate = SourcePhotoOffer["photos"][number];
 
@@ -18,11 +19,11 @@ async function copyPhoto(projectId: string, pageUrl: string, photo: Candidate, s
     }),
   });
   const { media, error } = await response.json();
-  if (!response.ok || !media || media.storageType === "local" || !hostedMediaUrl(media.url) ||
-    !Number.isSafeInteger(media.id) || media.id <= 0) {
+  const id = parseMediaLibraryId(media?.id);
+  if (!response.ok || !id || media.storageType !== "blob" || !hostedMediaUrl(media.url)) {
     throw new Error(typeof error === "string" ? error : "Bilden gick inte att spara. Välj en annan bild.");
   }
-  return { id: media.id, url: media.url, sourceKey: photo.sourceKey };
+  return { id, url: media.url, sourceKey: photo.sourceKey };
 }
 
 type Props = {
