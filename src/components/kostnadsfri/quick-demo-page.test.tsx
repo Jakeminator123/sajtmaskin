@@ -437,6 +437,13 @@ describe("QuickDemoPage med Alinas frågor (mejlets korta länk)", () => {
     expect(screen.queryByTitle("Skiss för Jalles Taxi AB")).toBeNull();
     expect(screen.queryByRole("dialog")).toBeNull();
     expect(within(visual).getAllByText("Taxi · Kiruna").length).toBeGreaterThan(0);
+    const headingStyle = () => visual.querySelector<HTMLElement>('[style*="--font-heading"]')?.style;
+    const original = headingStyle()?.getPropertyValue("--font-heading");
+    fireEvent.click(within(sideOf(panel, "style")).getByRole("button", { name: /Redaktionell/ }));
+    expect(headingStyle()?.getPropertyValue("--font-heading")).toContain("Georgia");
+    expect(headingStyle()?.getPropertyValue("--radius")).toBe("0px");
+    fireEvent.click(within(sideOf(panel, "style")).getByRole("button", { name: /Som skissen/ }));
+    expect(headingStyle()?.getPropertyValue("--font-heading")).toBe(original);
     fireEvent.click(within(panel).getByRole("button", { name: "Flygtaxi" }));
     expect(within(visual).getAllByText("Flygtaxi").length).toBeGreaterThan(1);
     fireEvent.click(within(visual).getAllByRole("button", { name: /^Redigera / })[0]);

@@ -1,3 +1,4 @@
+import { markerInstructions } from "@/lib/alina-library/sketch/markers";
 import { ALINA_PLAN_PAGE_LIMIT, alinaPlanBuildHints } from "./alina-plan";
 import { buildAlinaQuestions } from "./alina-questions";
 import { readAlinaStyle, type AlinaStyleId } from "./alina-style";
@@ -67,11 +68,12 @@ const ACTIVITY_MAX = 600;
  * every part chosen, one page, every field and input at its cap with no space
  * in it, and `confirmedFactsRule` at its longest (482 characters: every field
  * confirmed but the address, B9), which took the cap from 13 100 to 13 200.
- * The test «keeps 1 500 characters under the cap» measures every theme,
+ * Edited headings, part ids and shared effect instructions have another 3 400
+ * characters of headroom. The test with the longest input measures every theme,
  * subtype, look, style and photo template with that rule. The rules and the
  * draft stand first all the same: whatever is cut is cut from the end.
  */
-export const CONTEXT_MAX = 13_200;
+export const CONTEXT_MAX = 16_600;
 
 const PALETTE_ROLES = ["background", "text", "muted text", "line", "deep surface", "accent", "light accent"] as const;
 
@@ -344,10 +346,18 @@ function draftPhotoLines(site: QuickSite, photos: readonly CampaignDraftPhotoRef
   ];
 }
 
-/** «1. «Det här gör vi.» (the draft's offer; the part «Tjänster», id "tjanster"): …» */
-function floorLines(input: CampaignFirstBuildInput, site: QuickSite, floor: StartPageFloor): string[] {
-  const { sections, unchosen } = floor;
+/** One projection supplies the prompt, reference and server-owned effects file. */
+export function campaignBuildSketch(input: CampaignFirstBuildInput) {
+  const site = withDraftLook(input.site, input.look);
+  const floor = startPageFloor(site, input.answers, input.sections, input.edits);
   const sketch = projectMailSketch(site, floor, input.facts.companyName, input.look);
+  if (floor.motion && !sketch) throw new Error("Skissens rörelseval kunde inte sparas.");
+  return { site, floor, sketch };
+}
+
+/** «1. «Det här gör vi.» (the draft's offer; the part «Tjänster», id "tjanster"): …» */
+function floorLines({ floor, sketch }: ReturnType<typeof campaignBuildSketch>): string[] {
+  const { sections, unchosen } = floor;
   const lines = sections.map((section, index) => {
     // The draft's own heading leads its line, in every theme: the hero's and the photo templates' offer too.
     const heading = section.heading !== undefined && withoutContacts(cleanText(section.heading))
@@ -360,12 +370,14 @@ function floorLines(input: CampaignFirstBuildInput, site: QuickSite, floor: Star
     const anchor = section.part && section.part !== "start" ? `, id "${section.part}"` : "";
     const part = sketch?.parts[index];
     const layout = part?.source ? ` Layout: ${part.source.name}.` : "";
-    return `${index + 1}. ${title} (${origin}${anchor}): ${section.hint}${layout}`;
+    const marker = floor.motion && part ? ` Sketch part "${part.id}".` : "";
+    return `${index + 1}. ${title} (${origin}${anchor}): ${section.hint}${layout}${marker}`;
   });
   return [
     "The draft's sections are the floor: keep their headings and order. Build every section below on the start page, including the company's additions.",
     ...(floor.motion === "off" ? ["No animations or motion effects anywhere on the site."]
-      : floor.motion === "minimal" ? ["Use a gentle fade-in on each section. Respect reduced motion."] : []),
+      : floor.motion === "minimal" ? ['Use a gentle fade-in on each section. Respect reduced motion. The only effect id is "scroll-reveal".'] : []),
+    ...(floor.motion ? [markerInstructions()] : []),
     ...lines,
     EXTRA_SECTION_RULE,
     // SKISSGOLV2 T3: an unticked part is never built, not as one of the new sections either.
@@ -389,7 +401,8 @@ function floorLines(input: CampaignFirstBuildInput, site: QuickSite, floor: Star
  */
 export function buildCampaignFirstBuildContext(
   input: CampaignFirstBuildInput,
-  { draftLeads = campaignDraftLeads(input), photos = [], confirmedFacts = null }: {
+  { draftLeads = campaignDraftLeads(input), photos = [], confirmedFacts = null, planSketch = campaignBuildSketch(input) }: {
+    planSketch?: ReturnType<typeof campaignBuildSketch>;
     draftLeads?: boolean;
     photos?: readonly CampaignDraftPhotoRef[];
     confirmedFacts?: BusinessFactsPersisted | null;
@@ -398,8 +411,7 @@ export function buildCampaignFirstBuildContext(
   const { facts } = input;
   // The reference shows the look the company chose; a photo template has only its own.
   const lookChosen = input.look !== undefined && isThemed(input.site);
-  const site = withDraftLook(input.site, input.look);
-  const floor = startPageFloor(site, input.answers, input.sections, input.edits);
+  const { site, floor } = planSketch;
   const founded = isThemed(site) ? site.founded : undefined;
   const activity = input.activity ? capText(withoutContacts(cleanText(input.activity)), ACTIVITY_MAX) : "";
   const company = [
@@ -458,7 +470,7 @@ export function buildCampaignFirstBuildContext(
       "### The start page's sections, in this order",
       ...(onePage ? ["Every section below is a section of the one page."] : []),
       ...(pageLimit ? [pageLimit] : []),
-      ...floorLines(input, site, floor),
+      ...floorLines(planSketch),
     ].join("\n"),
   ].filter((block): block is string => Boolean(block)).join("\n\n");
   return context.length <= CONTEXT_MAX ? context : capText(context, CONTEXT_MAX);

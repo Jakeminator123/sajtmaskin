@@ -548,8 +548,9 @@ export async function finalizeAndSaveVersion(
   const campaignFirstBuild = generationInput?.campaignFirstBuild === true && !previousFiles?.length && !targetVersionId;
   const campaignDraftPhotos = campaignFirstBuild ? generationInput?.campaignDraftPhotos ?? [] : [];
   // L4 PR F: the sketch build's first version carries `lib/site-effects.ts` as frozen; a follow-up keeps its base's.
+  const campaignPin = campaignFirstBuild && generationInput?.campaignEffects;
   const sketchPinnedFiles = !previousFiles?.length && !targetVersionId
-    ? (generationInput?.sketchBuild?.pinnedFiles ?? []).map(({ path, content }) => ({ path, content }))
+    ? (generationInput?.sketchBuild?.pinnedFiles ?? (campaignPin ? [campaignPin] : [])).map(({ path, content }) => ({ path, content }))
     : [];
 
   // 3–4. Fast path: validate syntax → materialize images → verifier →

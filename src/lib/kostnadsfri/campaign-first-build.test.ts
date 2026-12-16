@@ -1,3 +1,5 @@
+import { sectionKeys } from "./sketch-edits";
+import { SKETCH_LIMITS } from "@/lib/alina-library/sketch/model";
 import { describe, expect, it } from "vitest";
 import { alinaPlanDefaults, alinaPlanPartHint, buildAlinaPlan } from "./alina-plan";
 import { alinaPlanSiteFor, startPageFloor } from "./draft-floor";
@@ -860,7 +862,7 @@ describe("the draft's photographs (FOTO)", () => {
     let unticked = 0;
     let worstPhoto = { length: 0, name: "" };
     const facts = { companyName: long("Namn"), industryLabel: long("Bransch"), place: long("Ort") };
-    type Case = { answers: number; look?: DraftLookId; sections: readonly string[]; onePage: boolean; style?: AlinaStyleId; draftLeads?: false };
+    type Case = { edited?: boolean; answers: number; look?: DraftLookId; sections: readonly string[]; onePage: boolean; style?: AlinaStyleId; draftLeads?: false };
     const twoOwn = new Set<string>();
     for (const { draft, looks, photos } of drafts) {
       // A draft the page could have saved: every field within its cap.
@@ -878,10 +880,15 @@ describe("the draft's photographs (FOTO)", () => {
       ].map((set) => normalizeAlinaAnswers(draft, set as never));
       const partsOf = (set: number) => buildAlinaPlan(alinaPlanSiteFor(draft), answerSets[set]).map((part) => part.id);
       const texts = new Map<string, string>();
-      const build = ({ answers, look, sections, onePage, style, draftLeads }: Case) => {
-        const key = `${answers}|${look}|${sections.join()}|${onePage}|${style}|${draftLeads}`;
+      const build = ({ answers, look, sections, onePage, style, draftLeads, edited }: Case) => {
+        const key = `${answers}|${look}|${sections.join()}|${onePage}|${style}|${draftLeads}|${edited}`;
         const text = texts.get(key) ?? buildCampaignFirstBuildContext({
           site: draft, facts, activity: long("Verksamhet"), answers: answerSets[answers], sections: [...sections],
+          ...(edited && { edits: {
+            motion: "minimal" as const,
+            headings: sectionKeys(startPageFloor(withDraftLook(draft, look), answerSets[answers], sections))
+              .map((key) => ({ key, title: "X".repeat(SKETCH_LIMITS.titleChars) })),
+          } }),
           ...(look !== undefined && { look }), ...(onePage && { onePage: true as const }), ...(style && { style }),
         }, { photos, confirmedFacts: LONGEST_RULE, ...(draftLeads === false && { draftLeads }) });
         texts.set(key, text);
@@ -898,6 +905,7 @@ describe("the draft's photographs (FOTO)", () => {
       const parts = partsOf(answers);
       const look = longest(looks, (other) => ({ answers, look: other, sections: parts, onePage: true }));
       const cases: Case[] = [
+        { answers, look, sections: parts, onePage: true, edited: true },
         ...answerSets.map((_, set) => ({ answers: set, look, sections: partsOf(set), onePage: true })),
         ...looks.map((other) => ({ answers, look: other, sections: parts, onePage: true })),
         { answers, look, sections: parts, onePage: false },

@@ -5,6 +5,7 @@ import { SketchSite, type SectionExample } from "@/components/alina-library/Sket
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
 import { SKETCH_LIMITS } from "@/lib/alina-library/sketch/model";
+import type { AlinaStyle } from "@/lib/kostnadsfri/alina-style";
 import type { AlinaStart } from "@/lib/kostnadsfri/alina-questions";
 import { withoutContacts } from "@/lib/kostnadsfri/contact-details";
 import type { AlinaAnswerDraft } from "./alina-cube";
@@ -24,13 +25,13 @@ interface MailSketchProps {
   mobile?: boolean;
   disabled: boolean;
   look?: DraftLookOption;
-  styleLabel?: string;
+  style?: AlinaStyle;
   edits?: SketchEdits;
   onChange(edits?: SketchEdits): void;
 }
 
 export function MailSketch({
-  name, sections, site, answers, start, chosen, look, mobile, disabled, styleLabel, edits, onChange,
+  name, sections, site, answers, start, chosen, look, mobile, disabled, style, edits, onChange,
 }: MailSketchProps) {
   const [editing, setEditing] = useState<{ key: string; title: string }>();
   const floor = orderMailSections(sections, site, answers, chosen);
@@ -66,7 +67,7 @@ export function MailSketch({
     <div className={cn("mx-auto flex min-h-0 w-full min-w-0 flex-col gap-2", mobile && "max-w-[390px]")}>
       <div className="flex flex-wrap items-center justify-between gap-1 px-1">
         <h2 className="truncate text-sm font-medium">
-          Din skiss{styleLabel && <span className="text-zinc-400"> · {styleLabel}</span>}
+          Din skiss{style && <span className="text-zinc-400"> · {style.label}</span>}
         </h2>
         <label className="flex items-center gap-1.5 text-xs text-zinc-300">
           Rörelse
@@ -82,7 +83,7 @@ export function MailSketch({
           </select>
         </label>
       </div>
-      <SketchSite fill sketch={sketch} examples={examples} onEdit={disabled ? undefined : (part) => {
+      <SketchSite fill styleChoice={style?.id} sketch={sketch} examples={examples} onEdit={disabled ? undefined : (part) => {
         const key = keys[sketch.parts.indexOf(part)];
         if (key) setEditing({ key, title: part.title });
       }} />

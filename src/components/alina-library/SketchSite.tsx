@@ -23,6 +23,18 @@ const groups = ["Första kategorin", "Andra kategorin"].map((title, i) => ({
 }));
 
 /** Preview copy drawn from the same company facts and answers as the first build. */
+type StyleChoice = import("@/lib/builder/init-build-choices").StyleChoice;
+
+// These are example treatments. Explicit tokens on the customer's sketch win.
+const styleExamples = {
+  auto: {},
+  warm: { heading: "Georgia, serif", radius: "1.25rem", spacing: "regular", primary: "#924623", background: "#fff8ef" },
+  corporate: { heading: "Arial, sans-serif", radius: "0.25rem", spacing: "compact", primary: "#183968", background: "#f6f9ff" },
+  bold: { heading: "Impact, Arial Black, sans-serif", radius: "0.5rem", spacing: "regular", primary: "#5624cf", background: "#faf7ff" },
+  editorial: { heading: "Georgia, serif", radius: "0px", spacing: "airy", primary: "#442939", background: "#faf8f3" },
+  minimal: { heading: "system-ui, sans-serif", radius: "0.125rem", spacing: "airy", primary: "#222222", background: "#ffffff" },
+} satisfies Record<StyleChoice, { heading?: string; radius?: string; spacing?: string; primary?: string; background?: string }>;
+
 export type SectionExample = { description?: string; action?: string; items?: string[]; photo?: { src: string; alt: string } };
 
 function Block({ part, name, photos, business, layout, first, example }: {
@@ -99,7 +111,8 @@ function Block({ part, name, photos, business, layout, first, example }: {
 }
 
 /** Render trusted local components only. A remote source is a reference, never executable code here. */
-export function SketchSection({ sketch, part, photos = [], onEdit, business, galleryExcluded, first = false, example }: {
+export function SketchSection({ sketch, part, photos = [], onEdit, business, galleryExcluded, first = false, example, styleChoice = "auto" }: {
+  styleChoice?: StyleChoice;
   example?: SectionExample;
   first?: boolean;
   galleryExcluded?: boolean;
@@ -107,13 +120,15 @@ export function SketchSection({ sketch, part, photos = [], onEdit, business, gal
   sketch: LibrarySketch; part: SketchPart; photos?: SourcePhoto[]; onEdit?: (part: SketchPart) => void;
 }) {
   const { tokens, dark } = sketchPreviewTokens(sketch.tokens, part.tokens);
-  const background = tokens["--background"] ?? (dark ? "#18181b" : "#ffffff");
+  const treatment = styleChoice === "auto" ? undefined : styleExamples[styleChoice];
+  const density = sketch.tokens.density ?? treatment?.spacing;
+  const background = tokens["--background"] ?? (dark ? "#18181b" : treatment?.background ?? "#ffffff");
   const ink = readableInk(background, dark ? "light" : "dark");
-  const primary = tokens["--primary"] ?? ink;
+  const primary = tokens["--primary"] ?? (dark ? ink : treatment?.primary ?? ink);
   const style = {
     "--sketch-primary": primary, "--sketch-button-ink": readableInk(primary, dark ? "dark" : "light"),
-    "--sketch-accent": tokens["--accent"] ?? primary, "--font-heading": tokens["--font-heading"] ?? "inherit",
-    "--radius": tokens["--radius"] ?? "0.75rem", background, color: ink, fontFamily: tokens["--font-sans"],
+    "--sketch-accent": tokens["--accent"] ?? primary, "--font-heading": tokens["--font-heading"] ?? treatment?.heading ?? "inherit",
+    "--radius": tokens["--radius"] ?? treatment?.radius ?? "0.75rem", background, color: ink, fontFamily: tokens["--font-sans"],
   } as CSSProperties;
   const children = sketchChildren(sketch, part.id);
   const active = sketch.tokens.motion !== "off" ? [part, ...children].flatMap((p) => p.effects.filter((e) => e.enabled)) : [];
@@ -121,7 +136,9 @@ export function SketchSection({ sketch, part, photos = [], onEdit, business, gal
   const detail = part.slot !== "start" && example?.photo;
   const source = part.source ? libraryItemId(part.source) : "shadcn · " + layout;
   return <div style={style} className={cn("min-w-0 overflow-hidden break-words [overflow-wrap:anywhere] [&_section>div>div.space-y-8]:!space-y-3 [&_section_.space-y-5]:!space-y-2 [&_h1]:font-[family-name:var(--font-heading)] [&_h2]:font-[family-name:var(--font-heading)] [&_h3]:font-[family-name:var(--font-heading)] [&_section]:!py-5 [&_h1]:!text-3xl [&_h2]:!text-xl [&_p]:!text-sm [&_p]:!text-inherit [&_[data-slot=badge]]:!bg-transparent [&_[data-slot=badge]]:!text-inherit [&_[data-slot=card]]:!rounded-[var(--radius)] [&_[data-slot=card]]:!border-current/20 [&_[data-slot=card]]:!bg-transparent [&_[data-slot=card]]:!text-inherit",
-    sketch.tokens.density === "airy" && "[&_section]:!py-9", sketch.tokens.density === "compact" && "[&_section]:!py-2",
+    styleChoice === "bold" && "[&_h1]:!text-4xl [&_h1]:!font-black [&_h2]:!font-extrabold",
+    styleChoice === "editorial" && "[&_h1]:!font-normal [&_h2]:!font-normal [&_h1]:!tracking-tight",
+    density === "airy" && "[&_section]:!py-9", density === "compact" && "[&_section]:!py-2",
     active.some((e) => e.id === "hover-motion") && "motion-safe:transition-transform motion-safe:hover:-translate-y-1",
     active.some((e) => e.id === "scroll-reveal") && "motion-safe:animate-in motion-safe:fade-in motion-safe:duration-700")}>
     <div className={detail ? "grid grid-cols-[1fr_minmax(0,2fr)] items-stretch" : "contents"}>
@@ -143,7 +160,8 @@ export function SketchSection({ sketch, part, photos = [], onEdit, business, gal
   </div>;
 }
 
-export function SketchSite({ sketch, photos, onEdit, business, galleryExcluded, route = "/", onRoute, fill = false, examples }: {
+export function SketchSite({ sketch, photos, onEdit, business, galleryExcluded, route = "/", onRoute, fill = false, examples, styleChoice }: {
+  styleChoice?: StyleChoice;
   examples?: Readonly<Record<string, SectionExample>>;
   fill?: boolean;
   galleryExcluded?: boolean;
@@ -161,7 +179,7 @@ export function SketchSite({ sketch, photos, onEdit, business, galleryExcluded, 
         aria-pressed={r.path === page} onClick={() => (onRoute ?? setSelected)(r.path)}>{r.title}</Button>)}
     </div>}
     <div key={page} className={cn("divide-y overflow-y-auto", fill ? "min-h-0 flex-1" : "max-h-[58dvh]")}>
-      {sketchRouteSections(sketch, page).map((part, index) => <SketchSection key={part.id} first={index === 0} example={examples?.[part.id]} sketch={sketch} part={part} photos={photos} business={business}
+      {sketchRouteSections(sketch, page).map((part, index) => <SketchSection key={part.id} styleChoice={styleChoice} first={index === 0} example={examples?.[part.id]} sketch={sketch} part={part} photos={photos} business={business}
         galleryExcluded={galleryExcluded} onEdit={onEdit} />)}
     </div>
     {loose.length > 0 && <p className="p-3 text-xs">{loose.map((p) =>

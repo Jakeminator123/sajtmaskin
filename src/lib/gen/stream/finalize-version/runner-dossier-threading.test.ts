@@ -137,10 +137,12 @@ describe("the campaign's first build → finalize", () => {
     } finally { prepare.mockRestore(); }
   }
 
-  it("hands the flag and the photo files on in a first build", async () => {
-    const args = await fastPathArgs(decidedInput({ campaignFirstBuild: true, campaignDraftPhotos: photos }));
+  const campaignEffects = { path: "lib/site-effects.ts" as const, content: "server-generated" };
+  it("hands the flag, the photo files and approved effects on in a first build", async () => {
+    const args = await fastPathArgs(decidedInput({ campaignFirstBuild: true, campaignDraftPhotos: photos, campaignEffects }));
     expect(args.campaignFirstBuild).toBe(true);
     expect(args.campaignDraftPhotos).toEqual(photos);
+    expect(args.pinnedFiles).toEqual([campaignEffects]);
     // A drawn draft: the flag without files.
     const drawn = await fastPathArgs(decidedInput({ campaignFirstBuild: true }));
     expect(drawn.campaignFirstBuild).toBe(true);
@@ -148,15 +150,16 @@ describe("the campaign's first build → finalize", () => {
   });
 
   it("hands neither on with a base version, in a repair of a version, or outside the campaign", async () => {
-    const campaign = decidedInput({ campaignFirstBuild: true, campaignDraftPhotos: photos });
+    const campaign = decidedInput({ campaignFirstBuild: true, campaignDraftPhotos: photos, campaignEffects });
     const previousFiles = [{ path: "app/page.tsx", content: "export default function Page(){return null}", language: "tsx" }];
     for (const args of [
       await fastPathArgs(campaign, { previousFiles, previousVersionId: "base-version" }),
       await fastPathArgs(campaign, { targetVersionId: "existing-version", repairPassIndex: 1 }),
-      await fastPathArgs(decidedInput({ campaignDraftPhotos: photos })),
+      await fastPathArgs(decidedInput({ campaignDraftPhotos: photos, campaignEffects })),
     ]) {
       expect(args).not.toHaveProperty("campaignFirstBuild");
       expect(args).not.toHaveProperty("campaignDraftPhotos");
+      expect(args).not.toHaveProperty("pinnedFiles");
     }
   });
 });

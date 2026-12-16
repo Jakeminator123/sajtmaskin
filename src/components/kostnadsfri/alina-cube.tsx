@@ -901,7 +901,7 @@ export function AlinaCube({
       : alinaCurrentVoiceLine(start, prefix, free);
   const reply = useMemo(() => ({ id: spoken.id, text: spoken.text, summary: false }), [spoken.id, spoken.text]);
   const answered = answers.filter((answer) => !answer.skipped).length;
-  const styleLabel = ALINA_STYLES.find((item) => item.id === style)?.label;
+  const selectedStyle = ALINA_STYLES.find((item) => item.id === style);
   const lookLabel = looks && looks.current !== looks.own ? draftLookName(looks.current) : undefined;
 
   const ring = questions.length + (free ? 1 : 0);
@@ -915,7 +915,7 @@ export function AlinaCube({
       <MailSketch name={companyName} sections={start.planSections} site={alinaPlanSite(start)}
         answers={answers} start={start} chosen={chosenIds} mobile={mobile} disabled={building}
         look={looks?.options.find((item) => item.look === looks.current)}
-        styleLabel={styleLabel} edits={edits} onChange={setEdits} />
+        style={selectedStyle} edits={edits} onChange={setEdits} />
     )}
     <aside
       aria-label={ALINA_PANEL_LABEL}
@@ -1126,7 +1126,7 @@ export function AlinaCube({
           companyName={companyName}
           answered={answered}
           parts={chosenIds.length > 0 ? alinaPlanLabels(alinaPlanSite(start), planAnswers(answers), chosenIds) : ""}
-          styleLabel={styleLabel}
+          styleLabel={selectedStyle?.label}
           lookLabel={lookLabel}
         />
       ) : null}

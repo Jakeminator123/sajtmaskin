@@ -116,6 +116,26 @@ describe("runCampaignFirstBuildPhase", () => {
     expect(result?.context).not.toContain("08-999 99 99");
   });
 
+  it.each(["minimal", "off"] as const)("pins %s and uses the approved heading in the reference image", async (motion) => {
+    const title = "Från idé till färdigt snickeri";
+    inputMock.mockResolvedValue({ ...stored, edits: { headings: [{ key: "hero-start-1", title }], motion } });
+    const { parsedMeta, result } = await run();
+    expect(jpegMock).toHaveBeenCalledWith({ ...site, heading: title }, expect.any(AbortSignal));
+    expect(result?.context).toContain(title);
+    expect(result?.context).toContain('Sketch part "p1"');
+    expect(result?.context).toContain("effectEnabled");
+    expect(parsedMeta.campaignEffects?.path).toBe("lib/site-effects.ts");
+    expect(parsedMeta.campaignEffects?.content).toContain(`motion: "${motion}"`);
+    expect(parsedMeta.campaignEffects?.content.includes('part: "p1", effect: "scroll-reveal"')).toBe(motion === "minimal");
+  });
+
+  it("omits a screenshot that would bring back the removed offer", async () => {
+    inputMock.mockResolvedValue({ ...stored, sections: ["start", "kontakt"] });
+    const { parsedMeta } = await run();
+    expect(jpegMock).not.toHaveBeenCalled();
+    expect(campaignDraftReferenceAttachments(parsedMeta)).toHaveLength(0);
+  });
+
   it("keeps the placeholders when the company has confirmed nothing", async () => {
     const { result } = await run();
     expect(briefMock).toHaveBeenCalledWith(expect.objectContaining({ businessFacts: null }));
@@ -254,8 +274,10 @@ describe("runCampaignFirstBuildPhase", () => {
       const forged = parseChatRequestMeta({
         buildIntent: "website",
         campaignFirstBuild: true,
+        campaignEffects: { path: "lib/site-effects.ts", content: "client" },
         campaignDraftPhotos: [{ path: "public/bilder/foto-1.webp", language: "binary", content: "base64:AAAA" }],
       });
+      expect(forged.campaignEffects).toBeUndefined();
       expect(forged.campaignDraftPhotos).toBeUndefined();
       expect(forged.campaignFirstBuild).toBeUndefined();
     });

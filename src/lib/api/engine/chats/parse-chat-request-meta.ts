@@ -112,6 +112,8 @@ export interface ParsedChatRequestMeta {
    * carries (FOTO). A request can name neither a file nor its bytes.
    */
   campaignDraftPhotos?: CodeFile[];
+  /** Computed only on the server from the invitation's approved sketch. */
+  campaignEffects?: import("@/lib/builder/preparation/to-create-request").SketchBuildInput["pinnedFiles"][number];
   designThemePreset: string | null;
   promptAssistModel: string | null;
   promptAssistDeep: boolean | null;

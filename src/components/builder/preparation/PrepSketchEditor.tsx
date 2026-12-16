@@ -92,7 +92,7 @@ export function PrepSketchEditor({ basis, sketch, business, locked, onChange, on
         onOpenPart={openPart} onAskAbout={onAsk} onOpenStyle={() => style(true)} onOpenWhole={() => setBoard(false)}
         onClear={() => send({ type: "sketch/commit", by: "customer", label: "Tömde skissen", sketch: initialSketch(basis, sketch.name) })}
         flash={flash} />
-        : <SketchSite sketch={sketch} route={route} onRoute={setPage} {...preview}
+        : <SketchSite sketch={sketch} styleChoice={choices.style} route={route} onRoute={setPage} {...preview}
             onEdit={locked ? undefined : (part) => openPart(part.id)} />}
       <div className="text-muted-foreground space-y-1 text-xs">
         {choices.style !== "auto" && <p>Uttryck · {STYLE_CHOICE_LABELS[choices.style]}</p>}
