@@ -45,6 +45,8 @@ export function MailSketch({
     .filter(({ id }) => id.startsWith("offering-")).map(({ label }) => label);
   const local = [start.intro.categoryLabel, start.intro.place].filter(Boolean).join(" · ");
   const examples: Record<string, SectionExample> = {};
+  const photos = start.planPhotos;
+  const hasOffer = floor.sections.some((section) => section.kind === "offer");
   sketch.parts.forEach((part, index) => {
     const section = floor.sections[index];
     if (section?.kind === "hero") examples[part.id] = { description: answer("focus") ?? local, action: answer("action") };
@@ -53,6 +55,11 @@ export function MailSketch({
     if (part.slot === "omrade" || part.slot === "hitta") examples[part.id] = { description: start.intro.place ?? undefined };
     if (part.slot === "offert") examples[part.id] = { action: "Be om offert" };
     if (part.slot === "bokning") examples[part.id] = { action: "Boka tid" };
+    if (photos) {
+      const detail = hasOffer ? section?.kind === "offer" : part.slot === "kontakt";
+      const photo = section?.kind === "hero" ? photos.hero : detail ? photos.detail : undefined;
+      if (photo) examples[part.id] = { ...examples[part.id], photo };
+    }
   });
   const updated = editing && visibleEdits(floor, { headings: [editing] })?.headings?.[0];
   return (
@@ -79,6 +86,7 @@ export function MailSketch({
         const key = keys[sketch.parts.indexOf(part)];
         if (key) setEditing({ key, title: part.title });
       }} />
+      {photos?.note && <p className="px-1 text-xs text-zinc-400">{photos.note}</p>}
       <p className="px-1 text-xs text-zinc-400 max-md:sr-only">
         Ändra rubriker i skissen. Välj innehåll och färger med Alina. Bilder och texter är exempel.
       </p>

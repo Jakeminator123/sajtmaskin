@@ -8,6 +8,7 @@ import { alinaOpeningLine } from "@/lib/kostnadsfri/alina-voice-lines";
 import { draftPlanParts, draftSectionRefs } from "@/lib/kostnadsfri/draft-floor";
 import { draftLookOptions } from "@/lib/kostnadsfri/draft-look";
 import { renderThemedQuickSiteHtml, type ThemedQuickSite } from "@/lib/kostnadsfri/quick-site-themed";
+import { preparePhotoQuickSite, quickSketchPhotos, renderQuickSiteHtml } from "@/lib/kostnadsfri/quick-site";
 import { QUICK_THEMES } from "@/lib/kostnadsfri/quick-site-themes";
 import { LANYARD_CONSENT_KEY } from "@/components/landing-v2/lanyard-consent";
 import { ALINA_BLUEPRINT_LINE, ALINA_OPEN_LINE } from "./alina-cube";
@@ -189,6 +190,11 @@ const mailProps = { ...props, viewKey: "m".repeat(27), alina };
 
 type Call = [string, RequestInit];
 const bodyOf = (call: unknown) => JSON.parse(String((call as Call)[1].body));
+// The delayed funnel batch can arrive on either side of pageshow. Check every
+// demo request, excluding only telemetry and the separately tested voice config.
+const demoActions = (calls: unknown[]) => calls
+  .filter((call) => !["/api/kostnadsfri/jalles-taxi-ab/steg", "/api/alina/config"].includes((call as Call)[0]))
+  .map((call) => bodyOf(call).kind);
 
 /** Svarar på tillståndsanropet med `state` och på byggaranropet med `builder`. */
 function answerFlow(state: object, builder?: () => Promise<Response>) {
@@ -399,6 +405,25 @@ describe("QuickDemoPage med Alinas frågor (mejlets korta länk)", () => {
     await within(panel).findByRole("alert");
   });
 
+  it("visar båda byggbilderna även när kunden väljer bort utbudet", async () => {
+    answerFlow({ remaining: 3, canStart: true, inBuilder: false });
+    const cafe = preparePhotoQuickSite({ companyName: "Fika AB", industry: "Restaurang/Café", businessDescription: "Kafé med kaffe och bakverk." })!;
+    const photos = quickSketchPhotos(cafe)!;
+    const html = renderQuickSiteHtml(cafe);
+    render(<QuickDemoPage {...mailProps} companyName={cafe.companyName} initialHtml={html}
+      alina={{ ...buildAlinaStart(cafe), planSections: draftSectionRefs(cafe), planPhotos: photos }} />);
+    const visual = within(await screen.findByRole("group", { name: "Visuell skiss" }, { timeout: 5000 }));
+    for (const photo of [photos.hero, photos.detail]) {
+      expect(html.includes(photo.src)).toBe(true);
+      expect(visual.getByRole("img", { name: photo.alt }).style.backgroundImage.includes(photo.src)).toBe(true);
+    }
+    const detail = () => visual.getByRole("img", { name: photos.detail.alt }).parentElement!;
+    expect(detail().textContent).toContain("För fikat");
+    fireEvent.click(screen.getByRole("button", { name: "Meny och utbud" }));
+    expect(detail().textContent).toContain("Kontakt");
+    expect(visual.queryByText(/För fikat/)).toBeNull();
+  });
+
   it("visar mejlets skiss direkt och skickar ändringar, rörelse och valda delar ihop", async () => {
     const fetchMock = answerFlow({ remaining: 3, canStart: true, inBuilder: false }, async () => new Response(JSON.stringify({ error: "Försök igen." }), { status: 503 }));
     // Transport förväljer inte «Om oss», men skissen har en om-sektion: kuben visar den ikryssad.
@@ -517,7 +542,7 @@ describe("QuickDemoPage med Alinas frågor (mejlets korta länk)", () => {
     expect(await screen.findByRole("button", { name: "Ladda om sidan" })).toBeTruthy();
     expect(screen.queryByRole("heading", { name: alina.questions[0].prompt })).toBeNull();
     expect(screen.queryByRole("log")).toBeNull();
-    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(demoActions(fetchMock.mock.calls)).toEqual(["state", "state"]);
   });
 
   it("visar kortet för en länk som inte får starta när kontot har sparats under tiden (403 efter bakåtknappen)", async () => {
@@ -1168,6 +1193,7 @@ describe("QuickDemoPage med Alinas röst", () => {
       if (url === "/api/alina/config") {
         return typeof config === "function" ? config() : new Response(JSON.stringify(config), { status: 200 });
       }
+      if (url === "/api/kostnadsfri/jalles-taxi-ab/steg") return new Response(null, { status: 204 });
       expect(JSON.parse(String(init?.body)).kind).toBe("state");
       return new Response(JSON.stringify(state), { status: 200 });
     });
@@ -1279,7 +1305,7 @@ describe("QuickDemoPage med Alinas röst", () => {
     await waitFor(() => expect(sideOf(panel, "action").hasAttribute("data-current")).toBe(true));
     // The back button's new state call offers the voice again: the choice stands.
     window.dispatchEvent(Object.assign(new Event("pageshow"), { persisted: true }));
-    await waitFor(() => expect(fetchMock.mock.calls.filter(([url]) => url !== "/api/alina/config")).toHaveLength(2));
+    await waitFor(() => expect(demoActions(fetchMock.mock.calls)).toEqual(["state", "state"]));
     await screen.findByRole("heading", { name: personal.questions[0].prompt });
     await settled(fetchMock);
     expect(screen.queryByTitle("Alina i studion")).toBeNull();
@@ -1376,7 +1402,7 @@ describe("QuickDemoPage med Alinas röst", () => {
     voice = false;
     window.dispatchEvent(Object.assign(new Event("pageshow"), { persisted: true }));
     await screen.findByRole("heading", { name: personal.questions[0].prompt });
-    await waitFor(() => expect(fetchMock.mock.calls.filter(([url]) => url !== "/api/alina/config")).toHaveLength(2));
+    await waitFor(() => expect(demoActions(fetchMock.mock.calls)).toEqual(["state", "state"]));
     await settled(fetchMock);
     expect(screen.queryByTitle("Alina i studion")).toBeNull();
     expect(fetchMock.mock.calls.filter(([url]) => url === "/api/alina/config")).toHaveLength(1);

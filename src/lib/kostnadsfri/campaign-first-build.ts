@@ -162,14 +162,17 @@ function answerLines(input: CampaignFirstBuildInput): string[] {
   });
 }
 
+function hasOffer(approved?: StartPageFloor): boolean {
+  return !approved || approved.sections.some((section) => section.kind === "offer");
+}
+
 function draftLines(site: QuickSite, lookChosen: boolean, approved?: StartPageFloor): string[] {
   const hero = approved?.sections.find((section) => section.kind === "hero");
   const heading = (hero?.heading ?? site.heading).replace(/\n+/g, " ");
   const lines = withoutContacts(cleanText(heading)) ? [`- Heading: ${quotedPublic(heading, 120)}`] : [];
   // The company may have edited the heading and the introduction on the draft.
   if (withoutContacts(cleanText(site.introduction))) lines.push(`- Introduction: ${quotedPublic(site.introduction, 300)}`);
-  const offer = approved && !approved.sections.some((section) => section.kind === "offer")
-    ? [] : site.offerings.slice(0, 6).filter((item) => withoutContacts(cleanText(item.title)));
+  const offer = !hasOffer(approved) ? [] : site.offerings.slice(0, 6).filter((item) => withoutContacts(cleanText(item.title)));
   if (offer.length > 0) lines.push(`- Offer shown: ${offer.map((item) => quotedPublic(item.title, 80)).join(", ")}`);
   if (!isThemed(site)) {
     const look = PHOTO_LOOK[String(site.template)];
@@ -181,7 +184,8 @@ function draftLines(site: QuickSite, lookChosen: boolean, approved?: StartPageFl
       `- Header and hero: a slim header with the name and a short menu; ${look.hero}`,
       approved ? "- Section order: see the company's final section list below."
         : "- Section order: 1. hero (the heading above), 2. offer with a second photograph beside its list, then a footer with the company's name",
-      "- Imagery: two photographs, one large in the hero and one beside the offer",
+      hasOffer(approved) ? "- Imagery: two photographs, one large in the hero and one beside the offer"
+        : "- Imagery: two photographs, one large in the hero and one in the closing contact section",
     );
     return lines;
   }
@@ -200,7 +204,8 @@ function draftLines(site: QuickSite, lookChosen: boolean, approved?: StartPageFl
     `- Header and hero: a header bar with a monogram, the name and a short menu; ${DRAFT_LAYOUTS[draftLookLayout(site.look as DraftLookId)].cue}`,
     approved ? "- Section order: see the company's final section list below."
       : `- Section order: ${order.join(", ")}, then a footer with the company's name`,
-    quickDraftHasDrawnHero(site)
+    !hasOffer(approved) ? "- Imagery: no photographs. Use the company's monogram in the hero."
+      : quickDraftHasDrawnHero(site)
       ? "- Imagery: no photographs; the hero's panel is a flat drawn illustration in the colours above, and the offer is text cards without pictures"
       : "- Imagery: no photographs; the hero's panel shows the monogram and the first offer titles, and the offer is text cards without pictures",
   );
@@ -327,12 +332,13 @@ export const DRAFT_PHOTO_RULE =
  * the draft does. The company's own pictures come first. No photographer is
  * named, as in the draft; the draft's line about its photographs goes along.
  */
-function draftPhotoLines(site: QuickSite, photos: readonly CampaignDraftPhotoRef[]): string[] {
+function draftPhotoLines(site: QuickSite, photos: readonly CampaignDraftPhotoRef[], approved?: StartPageFloor): string[] {
   const note = quickSitePhotoNote(site);
+  const places = hasOffer(approved) ? DRAFT_PHOTO_PLACES : [DRAFT_PHOTO_PLACES[0], "In the closing contact section"];
   return [
     "### The draft's photographs (image files in this project)",
     ...photos.map((photo, index) =>
-      `- ${DRAFT_PHOTO_PLACES[index] ?? "Elsewhere on the start page"}: src "${photo.src}", alt ${quoted(photo.alt, 160)}`),
+      `- ${places[index] ?? "Elsewhere on the start page"}: src "${photo.src}", alt ${quoted(photo.alt, 160)}`),
     DRAFT_PHOTO_RULE,
     `- No photographer and no photo credit${note ? `; the footer keeps the draft's line ${quoted(note, 80)}` : ""}.`,
   ];
@@ -445,7 +451,7 @@ export function buildCampaignFirstBuildContext(
     // never push it out under the cap, and it is the server's own description.
     ["### The draft the company saw (design reference, not code)", ...draftLines(site, lookChosen, approved)].join("\n"),
     // Right after the draft: the server's own text, which the cap never reaches.
-    photos.length > 0 ? draftPhotoLines(site, photos).join("\n") : null,
+    photos.length > 0 ? draftPhotoLines(site, photos, approved).join("\n") : null,
     ["### Company (public register)", ...company].join("\n"),
     answers.length > 0 ? ["### The company's answers", ...answers].join("\n") : null,
     [

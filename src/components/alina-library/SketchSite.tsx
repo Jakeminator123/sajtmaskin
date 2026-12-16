@@ -23,7 +23,7 @@ const groups = ["Första kategorin", "Andra kategorin"].map((title, i) => ({
 }));
 
 /** Preview copy drawn from the same company facts and answers as the first build. */
-export type SectionExample = { description?: string; action?: string; items?: string[] };
+export type SectionExample = { description?: string; action?: string; items?: string[]; photo?: { src: string; alt: string } };
 
 function Block({ part, name, photos, business, layout, first, example }: {
   example?: SectionExample;
@@ -33,6 +33,7 @@ function Block({ part, name, photos, business, layout, first, example }: {
 }) {
   const id = useId();
   const hero = photos.find((photo) => photo.hero);
+  const heroUrl = hero?.url ?? example?.photo?.src;
   const cta = <Button asChild size="sm" className="h-auto max-w-full py-2 whitespace-normal" style={{ background: "var(--sketch-primary)", color: "var(--sketch-button-ink)" }}>
     <span>{example?.action ?? (part.slot === "kontakt" ? "Kontakta oss" : "Läs mer")}</span>
   </Button>;
@@ -41,7 +42,7 @@ function Block({ part, name, photos, business, layout, first, example }: {
   const opening = layout === "kort" && (part.slot === "start" || (!part.slot && first));
   switch (opening && part.source?.registry !== "@sajtmaskin" && part.source?.registry !== "@shadcn" ? "@sajtmaskin/saas-hero" : source) {
     case "@sajtmaskin/saas-hero": {
-      const layout = part.heroLayout ?? (hero ? 0 : 2);
+      const layout = part.heroLayout ?? (heroUrl ? 0 : 2);
       const split = layout === 0 || layout === 1;
       return <div className={cn("relative overflow-hidden", split && "grid grid-cols-[minmax(0,2fr)_1fr] items-stretch")}
         style={{ background: "linear-gradient(125deg, color-mix(in srgb, var(--sketch-primary) 7%, transparent), color-mix(in srgb, var(--sketch-accent) 15%, transparent))" }}>
@@ -49,7 +50,7 @@ function Block({ part, name, photos, business, layout, first, example }: {
           <SaasHero title={part.title} eyebrow={name} description={example?.description} />
           <div className="px-6 pb-5 sm:px-8">{cta}</div>
         </div>
-        {hero ? <div role="img" aria-label="Vald huvudbild" className={cn("bg-cover bg-center", !split && "aspect-[3/1]")} style={{ backgroundImage: `url("${hero.url}")` }} />
+        {heroUrl ? <div role="img" aria-label={hero ? "Vald huvudbild" : example?.photo?.alt} className={cn("bg-cover bg-center", !split && "aspect-[3/1]")} style={{ backgroundImage: `url("${heroUrl}")` }} />
           : split ? <div aria-hidden="true" className="my-5 mr-5 grid place-items-center rounded-lg bg-[var(--sketch-primary)] text-4xl font-semibold text-[var(--sketch-button-ink)]">{name.slice(0, 1)}</div>
           : layout === 2 && <div aria-hidden="true" className="h-8 bg-[var(--sketch-accent)]" />}
       </div>;
@@ -117,12 +118,17 @@ export function SketchSection({ sketch, part, photos = [], onEdit, business, gal
   const children = sketchChildren(sketch, part.id);
   const active = sketch.tokens.motion !== "off" ? [part, ...children].flatMap((p) => p.effects.filter((e) => e.enabled)) : [];
   const layout = sectionLayout(part, galleryExcluded);
+  const detail = part.slot !== "start" && example?.photo;
   const source = part.source ? libraryItemId(part.source) : "shadcn · " + layout;
   return <div style={style} className={cn("min-w-0 overflow-hidden break-words [overflow-wrap:anywhere] [&_section>div>div.space-y-8]:!space-y-3 [&_section_.space-y-5]:!space-y-2 [&_h1]:font-[family-name:var(--font-heading)] [&_h2]:font-[family-name:var(--font-heading)] [&_h3]:font-[family-name:var(--font-heading)] [&_section]:!py-5 [&_h1]:!text-3xl [&_h2]:!text-xl [&_p]:!text-sm [&_p]:!text-inherit [&_[data-slot=badge]]:!bg-transparent [&_[data-slot=badge]]:!text-inherit [&_[data-slot=card]]:!rounded-[var(--radius)] [&_[data-slot=card]]:!border-current/20 [&_[data-slot=card]]:!bg-transparent [&_[data-slot=card]]:!text-inherit",
     sketch.tokens.density === "airy" && "[&_section]:!py-9", sketch.tokens.density === "compact" && "[&_section]:!py-2",
     active.some((e) => e.id === "hover-motion") && "motion-safe:transition-transform motion-safe:hover:-translate-y-1",
     active.some((e) => e.id === "scroll-reveal") && "motion-safe:animate-in motion-safe:fade-in motion-safe:duration-700")}>
-    <Block example={example} first={first} part={part} name={sketch.name} photos={photos} business={business} layout={layout} />
+    <div className={detail ? "grid grid-cols-[1fr_minmax(0,2fr)] items-stretch" : "contents"}>
+      {detail && <div role="img" aria-label={detail.alt} className="min-h-28 bg-cover bg-center"
+        style={{ backgroundImage: `url("${detail.src}")` }} />}
+      <Block example={example} first={first} part={part} name={sketch.name} photos={photos} business={business} layout={layout} />
+    </div>
     <div className="flex flex-wrap items-center gap-x-3 gap-y-1 px-5 py-2 text-xs">
       <details className="min-w-0">
         <summary className="cursor-pointer opacity-70">{part.source && part.source.registry !== "@sajtmaskin" ? "Förenklad vy" : "Byggblock"}</summary>

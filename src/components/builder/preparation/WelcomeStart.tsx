@@ -107,7 +107,8 @@ export function WelcomeStart({
     if (preparing) url.searchParams.set("skiss", "1");
     else if (wasPreparingRef.current) url.searchParams.delete("skiss");
     else return;
-    if (url.href !== window.location.href) window.history.replaceState(window.history.state, "", url);
+    // Let App Router update useSearchParams when leaving or entering the sketch.
+    if (url.href !== window.location.href) window.history.replaceState(null, "", url);
   }, [hasEntry, signedIn, projectId, preparing, session.open]);
 
   // Signed in on this page: the guest's saved return has done its job.

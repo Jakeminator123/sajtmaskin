@@ -242,8 +242,23 @@ export function quickSitePhotoNote(site: QuickSite): string | null {
   return isPhotoQuickSite(site) && !site.isDemo ? QUICK_PHOTO_NOTE : null;
 }
 
+function photoSrc(name: keyof typeof images) {
+  return `data:image/webp;base64,${images[name]}`;
+}
+
+/** Keep the invitation's visual preview on the same local files as the first build. */
+export function quickSketchPhotos(site: QuickSite) {
+  if (!isPhotoQuickSite(site)) return undefined;
+  const theme = themes[site.template];
+  return {
+    hero: { src: photoSrc(theme.hero), alt: theme.heroAlt },
+    detail: { src: photoSrc(theme.detail), alt: theme.detailAlt },
+    note: quickSitePhotoNote(site),
+  };
+}
+
 function imageTag(name: keyof typeof images, alt: string, className: string): string {
-  return `<img class="${className}" src="data:image/webp;base64,${images[name]}" alt="${escapeHtml(alt)}">`;
+  return `<img class="${className}" src="${photoSrc(name)}" alt="${escapeHtml(alt)}">`;
 }
 
 // This output also runs directly from file://. Avoid scripts, external resources

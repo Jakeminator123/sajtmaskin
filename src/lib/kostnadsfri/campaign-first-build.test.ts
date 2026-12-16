@@ -768,6 +768,16 @@ describe("the draft's photographs (FOTO)", () => {
     expect(quickDraftPhotos(site)).toEqual([]);
   });
 
+  it("keeps both photos without ordering a section the customer removed", () => {
+    const text = photoContext(cafe, ["start", "kontakt"]);
+    expect(text).not.toContain("- Offer shown:");
+    expect(text).not.toMatch(/beside the offer/i);
+    expect(text).toContain('- In the closing contact section: src "/bilder/foto-2.webp"');
+    expect(text).not.toContain("the draft's offer");
+    const themed = context([], ["start", "kontakt"]);
+    expect(themed).not.toContain("the offer is text cards");
+  });
+
   it("are named by path and alt where the draft shows them, right after the draft, whatever the style", () => {
     const text = photoContext(cafe);
     expect(text).toContain("### The draft's photographs (image files in this project)");
