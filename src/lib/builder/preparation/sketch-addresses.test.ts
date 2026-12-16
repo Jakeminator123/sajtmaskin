@@ -23,6 +23,23 @@ it("keeps multi-word names, removes all superseded addresses and preserves other
   expect(withoutSketchAddresses(text)).toBe("Besök platsen. Se även platsen. Boka visning.");
 });
 
+it.each(["Sankt Eriksgatan 1", "Sankta Gertruds väg 9", "S:t Larsgatan 2", "S:ta Birgittas gata 4"])(
+  "retains the whole prefix in %s, including when removing it from the order", (street) => {
+    const text = "Vårt kontor på " + street;
+    const choices = sketchAddresses(input(text));
+    expect(choices.map((item) => item.street)).toEqual([street]);
+    expect(withoutSketchAddresses(text)).toBe("Vårt kontor på platsen");
+    expect(omitRepeatedSketchAddresses(text.toLowerCase(), choices)).toBe("vårt kontor på platsen");
+  },
+);
+
+it("recognises a known multi-word street in lower case without swallowing surrounding words", () => {
+  const choices = sketchAddresses(input("Gustav Adolfs torg 2"));
+  const order = "gör sidan för gustav adolfs torg 2, 211 22 Malmö. Även GUSTAV ADOLFS TORG 2. Behåll gustav adolfs torg 20.";
+  expect(omitRepeatedSketchAddresses(order, choices)).toBe("gör sidan för platsen. Även platsen. Behåll gustav adolfs torg 20.");
+  expect(omitRepeatedSketchAddresses("Jämför med Karl Adolfs torg 2.", choices)).toBe("Jämför med Karl Adolfs torg 2.");
+});
+
 it("keeps a visiting street in a sentence and merges a repeated complete address", () => {
   expect(sketchAddresses(input("Vi finns på Storgatan 14 i Malmö. Boka visning."))).toEqual([
     { street: "Storgatan 14", postalCode: "", city: "" },

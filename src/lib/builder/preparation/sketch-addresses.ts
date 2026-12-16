@@ -3,26 +3,29 @@ import { addressSchema, type BusinessAddress } from "@/lib/projects/business-fac
 
 // Suggestions from applied parts only. A note, a URL or a registry record is never an owner's confirmation.
 // Limit capture to the street and number, optionally followed by an explicit Swedish postal address.
-const prefix = /(?:^|[\s:,(«])(\p{Lu}[\p{L}’'-]{1,28} )$/u;
+const prefix = /(?:^|[\s:,(«])(\p{L}[\p{L}’'-]{1,28} )$/u;
 const lead = /^(?:(?:på|i|till|vid|från|besök|adress|besöksadress|plats|kontakt|hitta|visa|vår|nya|butik|kontor|lokal|kafé) )+/iu;
 const suffix = "gatan|vägen|gränden|stigen|torget|platsen|allén|kajen|backen|plan|leden|stranden|parken|byn|udden|ängen|brinken|avenyn|avenyen|esplanaden|boulevarden|stråket|terrassen|bryggan";
 const separated = "väg|gata|gränd|torg|allé|plats|stig|park|aveny|esplanad|boulevard";
 const street = new RegExp(
-  String.raw`(?<![\p{L}\p{N}/@.-])(?:(?:norra|södra|östra|västra|lilla|stora|gamla|nya|s:t|s:ta) )?` +
+  String.raw`(?<![\p{L}\p{N}/@.-])(?:(?:norra|södra|östra|västra|lilla|stora|gamla|nya|sankt|sankta|sankte|s:t|s:ta) )?` +
   String.raw`[\p{L}][\p{L}’'-]{0,55}(?:(?:${suffix})| (?<separate>${separated})) \d{1,5}(?:[-–]\d{1,5})?` +
   String.raw`(?:(?:[a-zåäö]| [a-hj-zåäö])(?![\p{L}\p{N}]))?(?![\p{L}\p{N}/-])`, "giu",
 );
 const postal = /^[, ]+(\d{3} ?\d{2}) +([\p{Lu}][\p{L}'-]*(?: [\p{Lu}][\p{L}'-]*){0,2})(?![\p{L}\p{N}])/u;
 
-function mentions(text: string) {
+function mentions(text: string, known?: ReadonlySet<string>) {
   const found: { start: number; end: number; address: BusinessAddress }[] = [];
   for (const match of text.matchAll(street)) {
     if (/^(?:vånings|pris|betalnings|start|bygg|tids|entré|handlings|leverans)plan /iu.test(match[0])) continue;
     // Keep proper names like “Gustav Adolfs torg” together, excluding introductory words.
-    const extra = match.groups?.separate && /^[\p{L}’'-]+s /iu.test(match[0])
+    const candidate = match.groups?.separate && /^[\p{L}’'-]+s /iu.test(match[0])
       ? prefix.exec(text.slice(0, match.index))?.[1]?.replace(lead, "") ?? ""
       : "";
+    // Capitalisation helps infer a name in a sketch. Once known, it must also match lower-case orders.
+    const extra = /^\p{Lu}/u.test(candidate) || known?.has(streetKey(candidate + match[0])) ? candidate : "";
     const name = extra + match[0];
+    if (known && !known.has(streetKey(name))) continue;
     const end = match.index + match[0].length;
     const area = postal.exec(text.slice(end));
     const complete = area && addressSchema.safeParse({ street: name, postalCode: area[1], city: area[2] });
@@ -39,10 +42,9 @@ function normalize(text: string) {
 }
 
 /** The model gets the saved facts separately. Never let a discarded or superseded literal compete with them. */
-export function withoutSketchAddresses(text: string, only?: readonly BusinessAddress[]): string {
+export function withoutSketchAddresses(text: string, only?: ReadonlySet<string>): string {
   let clean = normalize(text);
-  const hits = mentions(clean).filter(({ address }) => !only || only.some((chosen) =>
-    streetKey(chosen.street) === streetKey(address.street)));
+  const hits = mentions(clean, only);
   if (!hits.length) return text;
   for (const hit of hits.reverse()) clean = clean.slice(0, hit.start) + "platsen" + clean.slice(hit.end);
   return clean;
@@ -53,7 +55,8 @@ const streetKey = (name: string) => name.toLocaleLowerCase("sv").replace(/\s+/gu
 /** Strip repeated literals from the order and requirements without changing dossier markers or line layout. */
 export function omitRepeatedSketchAddresses(order: string, addresses: readonly BusinessAddress[]): string {
   if (!addresses.length) return order;
-  return order.split("\n").map((line) => withoutSketchAddresses(line, addresses)).join("\n");
+  const known = new Set(addresses.map(({ street }) => streetKey(street)));
+  return order.split("\n").map((line) => withoutSketchAddresses(line, known)).join("\n");
 }
 
 export function sketchAddresses(sketch: PreparationBasisV1["sketch"]): BusinessAddress[] {
