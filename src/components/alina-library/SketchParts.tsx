@@ -20,6 +20,7 @@ export function partTarget(id: string): string {
 
 /** Everything a part on the board needs to act. */
 export interface PartHandlers {
+  galleryExcluded?: boolean;
   sketch: LibrarySketch;
   /** Alina is answering: parts can be looked at and asked about, not changed. */
   locked: boolean;
@@ -335,7 +336,7 @@ export function SectionPlate({
           {part.source ? (
             <SourceChip source={part.source} />
           ) : (
-            <span className="text-muted-foreground text-[11px]">shadcn · {sectionLayout(part)}</span>
+            <span className="text-muted-foreground text-[11px]">shadcn · {sectionLayout(part, handlers.galleryExcluded)}</span>
           )}
           <TokenDots tokens={part.tokens} />
         </div>

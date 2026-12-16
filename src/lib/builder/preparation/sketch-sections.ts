@@ -23,15 +23,16 @@ export function blockRef(id: string): LibraryItemRef {
 }
 
 /** A local layout is also a build instruction. It never orders an integration or implies library evidence. */
-export function sectionLayout(part: Section) {
+export function sectionLayout(part: Section, galleryExcluded = false) {
   const content = sketchContent(part);
-  if (content === "gallery") return "bildrutnät";
+  if (content === "gallery") return galleryExcluded ? "textkort" : "bildrutnät";
   if (content === "contact" || part.slot === "kontakt" || /boka visning/iu.test(part.title)) return "kontakt";
   return "kort";
 }
 
-export function sectionInstruction(part: SketchPart): string {
-  const layout = sectionLayout(part);
+export function sectionInstruction(part: SketchPart, galleryExcluded = false): string {
+  const layout = sectionLayout(part, galleryExcluded);
+  if (layout === "textkort") return "Use a text-only shadcn Card. The customer excluded the gallery. Omit it even if mentioned in the sketch.";
   return layout === "bildrutnät" ? "Responsive image grid with shadcn Card. Only use approved images or labelled examples."
     : layout === "kontakt" ? "Use a shadcn Card and Button for the confirmed contact details and action."
     : "Use shadcn Card for grouped content, adapting the number of cards to the available facts.";

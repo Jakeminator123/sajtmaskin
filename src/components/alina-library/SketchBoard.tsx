@@ -63,6 +63,7 @@ import type { ApplyResult } from "./use-library-lab";
 
 export interface SketchBoardProps {
   sketch: LibrarySketch;
+  galleryExcluded?: boolean;
   /** Alina is answering: the board can be looked at, not changed. */
   locked: boolean;
   phases: SketchPhaseStatus[];
@@ -349,6 +350,7 @@ export function SketchBoard(props: SketchBoardProps) {
     locked,
     apply,
     onOpen: props.onOpenPart,
+    galleryExcluded: props.galleryExcluded,
     onAsk: props.onAskAbout,
     onRemove: (part) => setConfirm({ kind: "part", part, children: sketchChildren(sketch, part.id).length }),
     onJump,

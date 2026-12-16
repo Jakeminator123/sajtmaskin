@@ -40,7 +40,7 @@ import type {
   PreparationSaveOutcome,
 } from "@/lib/builder/preparation/use-preparation";
 import type { PreparationBasisV1 } from "@/lib/builder/preparation/types";
-import { offerGallery } from "@/lib/builder/preparation/sketch-content";
+import { GALLERY_ID, offerGallery } from "@/lib/builder/preparation/sketch-content";
 import { takeSketchRequest } from "@/lib/builder/preparation/preparation-session";
 import { sketchQuestion } from "@/lib/builder/preparation/sketch-question";
 import { suggestSectionBlocks } from "@/lib/builder/preparation/sketch-sections";
@@ -418,9 +418,11 @@ export function PrepAlinaColumn({
       : "Frågan avbröts när underlaget bekräftades. Fråga igen om du vill.";
   }, []);
 
+  // A new turn reads only the saved sketch. Resolve a pending change before asking for another.
+  const pendingSketch = controller.proposals.some(({ patch }) => "sketch" in patch);
   const ask = useCallback(async (raw: string, keepDraft = false, label?: string) => {
     const question = raw.trim().slice(0, LIBRARY_LIMITS.maxQuestionChars);
-    if (!question || running || disabled || abortRef.current) return;
+    if (!question || pendingSketch || running || disabled || abortRef.current) return;
     turnCounter += 1;
     const turnId = `t${turnCounter}`;
     if (!keepDraft) setText("");
@@ -505,7 +507,7 @@ export function PrepAlinaColumn({
       setRunning(false);
     }
     patchTurn(turnId, notice ? { state: "failed", notice } : { state: "done" });
-  }, [chat, disabled, onEvent, patchTurn, running, stoppedText]);
+  }, [chat, disabled, onEvent, patchTurn, pendingSketch, running, stoppedText]);
 
   useEffect(() => {
     onRunningChange?.(running);
@@ -564,7 +566,8 @@ export function PrepAlinaColumn({
             return (
               <li key={proposal.id} className="border-brand-blue/30 bg-brand-blue/5 space-y-1.5 rounded-md border px-3 py-2">
                 <p className="text-foreground text-xs font-medium">{title}</p>
-                {proposal.patch.sketch && <SketchSite sketch={proposal.patch.sketch} photos={basis.sourcePhotos} business={controller.facts?.business} />}
+                {proposal.patch.sketch && <SketchSite sketch={proposal.patch.sketch} photos={basis.sourcePhotos} business={controller.facts?.business}
+                  galleryExcluded={basis.choices.excludedDossierIds?.includes(GALLERY_ID)} />}
                 <ul className="text-muted-foreground list-disc space-y-0.5 pl-4 text-xs">
                   {lines.map((line, index) => <li key={`${index}:${line}`} className="break-words">{line}</li>)}
                 </ul>
@@ -671,6 +674,7 @@ export function PrepAlinaColumn({
         </Button>
       )}
       <form className="space-y-2" onSubmit={onSubmit}>
+        {pendingSketch && <p className="text-muted-foreground text-xs">Tillämpa eller avfärda förslaget innan du frågar igen.</p>}
         <label htmlFor={inputId} className="sr-only">
           Din fråga till Alina
         </label>
@@ -692,7 +696,7 @@ export function PrepAlinaColumn({
               Avbryt
             </Button>
           ) : null}
-          <Button type="submit" size="sm" disabled={disabled || running || !text.trim()}>
+          <Button type="submit" size="sm" disabled={disabled || pendingSketch || running || !text.trim()}>
             {running ? <Loader2 className="size-3.5 animate-spin" aria-hidden="true" /> : <Send className="size-3.5" aria-hidden="true" />}
             Fråga Alina
           </Button>

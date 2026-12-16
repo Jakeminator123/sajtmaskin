@@ -192,6 +192,12 @@ describe("PrepAlinaColumn", () => {
     const ctrl = controller({ proposals: [{ id: "p", baseRevision: 1, patch: { sketch } }] });
     const { rerender } = render(<PrepAlinaColumn projectId="p1" controller={ctrl} />);
     expect(ctrl.applyProposal).not.toHaveBeenCalled();
+    expect(screen.getByText("shadcn · bildrutnät")).toBeTruthy();
+    const input = screen.getByLabelText("Din fråga till Alina");
+    fireEvent.change(input, { target: { value: "Föreslå även en prislista" } });
+    expect(screen.getByRole<HTMLButtonElement>("button", { name: "Fråga Alina" }).disabled).toBe(true);
+    fireEvent.keyDown(input, { key: "Enter" });
+    expect(ctrl.saveNow).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole("button", { name: "Tillämpa bara skissen" }));
     expect(ctrl.applyProposal).toHaveBeenCalledWith("p");
     fireEvent.click(screen.getByRole("button", { name: "Tillämpa med bildgalleri" }));
@@ -199,6 +205,8 @@ describe("PrepAlinaColumn", () => {
     ctrl.basis.choices.excludedDossierIds = ["gallery-lightbox"];
     rerender(<PrepAlinaColumn projectId="p1" controller={ctrl} />);
     expect(screen.queryByText("Tillämpa med bildgalleri")).toBeNull();
+    expect(screen.queryByText("shadcn · bildrutnät")).toBeNull();
+    expect(screen.getByText("shadcn · textkort")).toBeTruthy();
   });
 
   it("never applies a sketch change: it becomes a proposal, also for a function and a hard connection", async () => {

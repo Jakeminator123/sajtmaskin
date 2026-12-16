@@ -12,6 +12,7 @@ import {
   DRAFT_ONLY_SECTION_HINT,
   draftPlanParts,
   PHOTO_OFFER_PART,
+  projectMailSketch,
   startPageFloor,
 } from "./draft-floor";
 import { prepareQuickSite } from "./quick-site";
@@ -28,6 +29,15 @@ const bygg = prepareQuickSite({
 })!;
 if (!isThemedQuickSite(bygg)) throw new Error("the fixture is a themed draft");
 const cafe = prepareQuickSite({ companyName: "A&M Café AB", industry: "Restaurang/Café", businessDescription: "Kafé med kaffe och bakverk." })!;
+
+it("keeps all three header layouts distinct when the palette is unchanged", () => {
+  const floor = startPageFloor(bygg, [], []);
+  const heroes = ([0, 1, 2] as const).map((look) =>
+    parseSketch(projectMailSketch(bygg, floor, "Firma", look))?.parts[0]);
+  expect(heroes[0]?.note).toContain("mörk ruta");
+  expect(heroes[1]?.note).toContain("mörk topp");
+  expect(heroes[2]?.note).toContain("hela bredden");
+});
 
 /**
  * A company whose text draws every section any theme can: events and catering

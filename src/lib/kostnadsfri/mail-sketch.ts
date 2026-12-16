@@ -1,7 +1,7 @@
 import { alinaPlanBuildHints, alinaPlanPartHint, buildAlinaPlan, type AlinaPlanAnswer, type AlinaPlanPartId, type AlinaPlanSite } from "./alina-plan";
 import type { QuickDraftSection } from "./quick-site-themed";
 import { withoutContacts } from "./contact-details";
-import { draftLookLayout, type DraftLookOption } from "./draft-look";
+import { DRAFT_LAYOUTS, draftLookLayout, type DraftLookOption } from "./draft-look";
 import { applySketchOps, createEmptySketch } from "@/lib/alina-library/sketch/operations";
 import { cleanSketchTitle } from "@/lib/alina-library/sketch/sequence";
 import { suggestSectionBlocks } from "@/lib/builder/preparation/sketch-sections";
@@ -118,8 +118,9 @@ export function mailSketch(floor: StartPageFloor, name: string, look?: DraftLook
   if (colors) sketch.tokens = { ...sketch.tokens, primary: colors.deep, accent: colors.accent, background: colors.paper };
   const result = applySketchOps(sketch, floor.sections.map((section) => ({
     op: "add_part", kind: "section", slot: section.part ?? null,
-    ...(section.kind === "hero" && look && draftLookLayout(look.look) === 1 && {
-      tokens: { background: look.colours.deep, primary: look.colours.paper },
+    ...(section.kind === "hero" && look && {
+      note: DRAFT_LAYOUTS[draftLookLayout(look.look)].about,
+      ...(draftLookLayout(look.look) === 1 && { tokens: { background: look.colours.deep, primary: look.colours.paper } }),
     }),
     title: cleanSketchTitle(withoutContacts(section.heading ?? "")) || section.label || (section.kind === "hero" ? "Startsida" : "Erbjudande"),
   })), "alina");

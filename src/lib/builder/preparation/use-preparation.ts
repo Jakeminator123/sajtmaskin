@@ -811,7 +811,8 @@ export function usePreparation({
   const proposeAlinaChange = useCallback((
     { baseRevision, patch }: { baseRevision: number | null; patch: PreparationAlinaPatch },
   ) => {
-    const proposals = viewRef.current.proposals.filter((item) => !("sketch" in patch && "sketch" in item.patch));
+    const proposals = viewRef.current.proposals;
+    if ("sketch" in patch && proposals.some((item) => "sketch" in item.patch)) return;
     publish({ proposals: [...proposals, { id: crypto.randomUUID(), baseRevision, patch }] });
   }, [publish]);
 

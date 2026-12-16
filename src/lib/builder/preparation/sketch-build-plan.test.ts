@@ -233,6 +233,9 @@ describe("planSketchBuild: edges", () => {
         }), { dossierFor, dossierById })!;
         expect(plan([]).expect.parts.map((p) => p.content)).toEqual([undefined, "gallery", "contact", undefined]);
         expect(plan(["gallery-lightbox"]).expect.parts[1].content).toBeUndefined();
+        expect(plan(["gallery-lightbox"]).orderText).not.toContain("Responsive image grid");
+        expect(plan(["gallery-lightbox"]).orderText).toContain("text-only shadcn Card");
+        expect(plan([]).orderText).toContain("Responsive image grid");
         expect(plan([]).choices.dossierIds ?? []).toEqual([]);
       });
 

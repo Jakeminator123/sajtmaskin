@@ -612,7 +612,7 @@ export function planSketchBuild(frozen: SketchPlanInput, deps: SketchPlanDeps): 
     ...working.parts.flatMap((part) => part.kind === "section" && !part.source &&
       ![...functionPartOf.values()].some((placed) => placed.id === part.id) &&
       !working.parts.some((child) => child.parentId === part.id && child.source)
-      ? [`Layout for ${part.id}: ${sectionInstruction(part)}`] : []),
+      ? [`Layout for ${part.id}: ${sectionInstruction(part, excluded.has(GALLERY_ID))}`] : []),
     ...(functionPartOf.size
       ? ["", "CONFIRMED FUNCTIONS IN A SKETCH PART: the customer chose these before the sketch, and the part named here is "
         + "that function. Render the function's own component (Confirmed Functions To Mount) inside that part, once, and "

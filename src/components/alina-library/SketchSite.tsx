@@ -9,6 +9,7 @@ import { SKETCH_EFFECTS, type LibrarySketch, type SketchPart } from "@/lib/alina
 import { sketchChildren, sketchRouteSections } from "@/lib/alina-library/sketch/operations";
 import { readableInk, sketchPreviewTokens } from "@/lib/alina-library/sketch/tokens";
 import { sectionLayout } from "@/lib/builder/preparation/sketch-sections";
+import { DRAFT_LAYOUTS } from "@/lib/kostnadsfri/draft-look";
 import type { SourcePhoto } from "@/lib/builder/preparation/types";
 import { SaasHero } from "@/lib/sajtmaskin-registry/blocks/saas-hero";
 import { PricingSection } from "@/lib/sajtmaskin-registry/blocks/pricing-section";
@@ -22,7 +23,8 @@ const groups = ["Första kategorin", "Andra kategorin"].map((title, i) => ({
   title, id: "group-" + i, dishes: [{ id: "dish-" + i, name: "Exempelrätt", price: "Pris" }],
 }));
 
-function Block({ part, name, photos, business }: {
+function Block({ part, name, photos, business, layout }: {
+  layout: ReturnType<typeof sectionLayout>;
   part: SketchPart; name: string; photos: SourcePhoto[]; business?: BusinessFactsPersisted | null;
 }) {
   const id = useId();
@@ -31,12 +33,20 @@ function Block({ part, name, photos, business }: {
     <span>{part.slot === "kontakt" ? "Kontakta oss" : "Läs mer"}</span>
   </Button>;
   switch (part.source && libraryItemId(part.source)) {
-    case "@sajtmaskin/saas-hero":
-      return <div className="relative overflow-hidden" style={{ background: "linear-gradient(125deg, color-mix(in srgb, var(--sketch-primary) 7%, transparent), color-mix(in srgb, var(--sketch-accent) 15%, transparent))" }}>
-        <SaasHero title={part.title} eyebrow={name} />
-        <div className="px-6 pb-5 sm:px-8">{cta}</div>
-        {hero && <div role="img" aria-label="Vald huvudbild" className="aspect-[3/1] bg-cover bg-center" style={{ backgroundImage: `url("${hero.url}")` }} />}
+    case "@sajtmaskin/saas-hero": {
+      const layout = DRAFT_LAYOUTS.findIndex((entry) => part.note?.split("\n")[0] === entry.about);
+      const split = layout === 0 || layout === 1;
+      return <div className={cn("relative overflow-hidden", split && "grid grid-cols-[minmax(0,2fr)_1fr] items-stretch")}
+        style={{ background: "linear-gradient(125deg, color-mix(in srgb, var(--sketch-primary) 7%, transparent), color-mix(in srgb, var(--sketch-accent) 15%, transparent))" }}>
+        <div>
+          <SaasHero title={part.title} eyebrow={name} />
+          <div className="px-6 pb-5 sm:px-8">{cta}</div>
+        </div>
+        {hero ? <div role="img" aria-label="Vald huvudbild" className={cn("bg-cover bg-center", !split && "aspect-[3/1]")} style={{ backgroundImage: `url("${hero.url}")` }} />
+          : split ? <div aria-hidden="true" className="my-5 mr-5 grid place-items-center rounded-lg bg-[var(--sketch-primary)] text-4xl font-semibold text-[var(--sketch-button-ink)]">{name.slice(0, 1)}</div>
+          : layout === 2 && <div aria-hidden="true" className="h-8 bg-[var(--sketch-accent)]" />}
       </div>;
+    }
     case "@shadcn/accordion":
     case "@sajtmaskin/faq-accordion":
       return <FaqAccordion id={id} title={part.title} items={[{ question: "Exempelfråga", answer: "Här visas företagets svar." }]} />;
@@ -49,7 +59,6 @@ function Block({ part, name, photos, business }: {
     case "@shadcn/button":
       return <section className="flex flex-wrap items-center justify-between gap-2 px-5"><h3>{part.title}</h3>{cta}</section>;
   }
-  const layout = sectionLayout(part);
   // Semicolon-separated entries are an example of the layout, never a source of confirmed facts.
   const items = part.note?.split(";").map((s) => s.trim().split(/[.!?]\s+(?=\p{Lu})/u, 1)[0]).filter(Boolean) ?? [];
   if (layout === "kort" && items.length > 1) return <section className="px-5">
@@ -80,7 +89,8 @@ function Block({ part, name, photos, business }: {
 }
 
 /** Render trusted local components only. A remote source is a reference, never executable code here. */
-export function SketchSection({ sketch, part, photos = [], onEdit, business }: {
+export function SketchSection({ sketch, part, photos = [], onEdit, business, galleryExcluded }: {
+  galleryExcluded?: boolean;
   business?: BusinessFactsPersisted | null;
   sketch: LibrarySketch; part: SketchPart; photos?: SourcePhoto[]; onEdit?: (part: SketchPart) => void;
 }) {
@@ -95,13 +105,13 @@ export function SketchSection({ sketch, part, photos = [], onEdit, business }: {
   } as CSSProperties;
   const children = sketchChildren(sketch, part.id);
   const active = sketch.tokens.motion !== "off" ? [part, ...children].flatMap((p) => p.effects.filter((e) => e.enabled)) : [];
-  const layout = sectionLayout(part);
+  const layout = sectionLayout(part, galleryExcluded);
   const source = part.source ? libraryItemId(part.source) : "shadcn · " + layout;
   return <div style={style} className={cn("min-w-0 overflow-hidden break-words [overflow-wrap:anywhere] [&_h1]:font-[family-name:var(--font-heading)] [&_h2]:font-[family-name:var(--font-heading)] [&_h3]:font-[family-name:var(--font-heading)] [&_section]:!py-5 [&_h1]:!text-3xl [&_h2]:!text-xl [&_p]:!text-sm [&_p]:!text-inherit [&_[data-slot=badge]]:!bg-transparent [&_[data-slot=badge]]:!text-inherit [&_[data-slot=card]]:!rounded-[var(--radius)] [&_[data-slot=card]]:!border-current/20 [&_[data-slot=card]]:!bg-transparent [&_[data-slot=card]]:!text-inherit",
     sketch.tokens.density === "airy" && "[&_section]:!py-9", sketch.tokens.density === "compact" && "[&_section]:!py-2",
     active.some((e) => e.id === "hover-motion") && "motion-safe:transition-transform motion-safe:hover:-translate-y-1",
     active.some((e) => e.id === "scroll-reveal") && "motion-safe:animate-in motion-safe:fade-in motion-safe:duration-700")}>
-    <Block part={part} name={sketch.name} photos={photos} business={business} />
+    <Block part={part} name={sketch.name} photos={photos} business={business} layout={layout} />
     <div className="flex flex-wrap items-center gap-x-3 gap-y-1 px-5 py-2 text-xs">
       <span className="opacity-70">{part.source && part.source.registry !== "@sajtmaskin" ? "Förenklad vy · " : ""}{source}</span>
       {children.map((child) => <span key={child.id}>{child.title}{child.source && " · " + libraryItemId(child.source)}</span>)}
@@ -113,7 +123,8 @@ export function SketchSection({ sketch, part, photos = [], onEdit, business }: {
   </div>;
 }
 
-export function SketchSite({ sketch, photos, onEdit, business, route = "/", onRoute }: {
+export function SketchSite({ sketch, photos, onEdit, business, galleryExcluded, route = "/", onRoute }: {
+  galleryExcluded?: boolean;
   business?: BusinessFactsPersisted | null;
   sketch: LibrarySketch; photos?: SourcePhoto[]; onEdit?: (part: SketchPart) => void;
   route?: string; onRoute?: (path: string) => void;
@@ -128,7 +139,8 @@ export function SketchSite({ sketch, photos, onEdit, business, route = "/", onRo
         aria-pressed={r.path === page} onClick={() => (onRoute ?? setSelected)(r.path)}>{r.title}</Button>)}
     </div>}
     <div key={page} className="max-h-[58dvh] divide-y overflow-y-auto">
-      {sketchRouteSections(sketch, page).map((part) => <SketchSection key={part.id} sketch={sketch} part={part} photos={photos} business={business} onEdit={onEdit} />)}
+      {sketchRouteSections(sketch, page).map((part) => <SketchSection key={part.id} sketch={sketch} part={part} photos={photos} business={business}
+        galleryExcluded={galleryExcluded} onEdit={onEdit} />)}
     </div>
     {loose.length > 0 && <p className="p-3 text-xs">{loose.map((p) =>
       p.title + (p.hard ? " (kopplas senare)" : p.kind === "effect" && (sketch.tokens.motion === "off" || !p.effects.some((e) => e.enabled)) ? " (av)" : "")).join(" · ")}</p>}

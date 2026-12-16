@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useMemo, useState, type ComponentProps } from "react";
 import dynamic from "next/dynamic";
 import {
   CircleAlert,
@@ -83,7 +83,7 @@ export type OverlaySubject =
   | { kind: "part"; partId: string };
 
 export interface PartOverlayProps {
-  localPreview?: boolean;
+  localPreview?: Pick<ComponentProps<typeof SketchSection>, "photos" | "business" | "galleryExcluded">;
   subject: OverlaySubject | null;
   sketch: LibrarySketch;
   /** Alina is answering: the overlay shows and models, but does not save. */
@@ -425,7 +425,7 @@ function OverlayBody(props: PartOverlayProps & { subject: OverlaySubject; part: 
           <div className="scrollbar-thin min-h-0 flex-1 overflow-auto p-4">
             {props.localPreview && part ? (
               <div className={cn("mx-auto", viewport === "mobile" && "max-w-[390px]")}>
-                <SketchSection sketch={{ ...sketch, tokens: { ...sketch.tokens, mode: dark ? "dark" : "light",
+                <SketchSection {...props.localPreview} sketch={{ ...sketch, tokens: { ...sketch.tokens, mode: dark ? "dark" : "light",
                     motion: motion ? "moderate" : "off" } }}
                   part={{ ...part, title: titleDraft, note: noteDraft, effects: effects ?? [],
                     source: block ? blockRef(block) : null, tokens: { ...part.tokens, primary, accent, radius } }} />

@@ -10,6 +10,7 @@ import { SketchSite } from "@/components/alina-library/SketchSite";
 import { SKETCH_EFFECTS, type LibrarySketch, type SketchOp, type SketchPart, type SketchPhase } from "@/lib/alina-library/sketch/model";
 import { sketchBuildReadiness, sketchPhaseStatus } from "@/lib/alina-library/sketch/sequence";
 import { initialSketch } from "@/lib/builder/preparation/sketch-sections";
+import { GALLERY_ID } from "@/lib/builder/preparation/sketch-content";
 import type { PreparationBasisV1 } from "@/lib/builder/preparation/types";
 import { usePreparationCatalogs } from "@/lib/builder/preparation/use-preparation-catalogs";
 import { STYLE_CHOICE_LABELS } from "@/lib/builder/init-build-choices";
@@ -33,6 +34,7 @@ export function PrepSketchEditor({ basis, sketch, business, locked, onChange, on
   const current = useRef(state);
   const { choices } = basis;
   const excluded = choices.excludedDossierIds ?? [];
+  const preview = { photos: basis.sourcePhotos, business, galleryExcluded: excluded.includes(GALLERY_ID) };
   const ids = [...new Set([...(choices.dossierIds ?? []), ...sketch.parts.flatMap((part) =>
     part.effects.flatMap((effect) => {
       const id = SKETCH_EFFECTS[effect.id].dossierId;
@@ -78,11 +80,11 @@ export function PrepSketchEditor({ basis, sketch, business, locked, onChange, on
       <div className="flex flex-wrap items-center gap-2">
         <h3 className="mr-auto font-semibold">Din skiss</h3>
         {!board && <Button type="button" size="sm" variant="outline" disabled={locked} onClick={() => style(true)}>Stil och rörelse</Button>}
-        <Button type="button" size="sm" variant="outline" onClick={() => setBoard(!board)}>
-          {board ? "Visa sidan" : "Sidor, sektioner och effekter"}
-        </Button>
+        {!board && <Button type="button" size="sm" variant="outline" onClick={() => setBoard(true)}>
+          Sidor, sektioner och effekter
+        </Button>}
       </div>
-      {board ? <SketchBoard {...shared} className="h-[70dvh] rounded-xl border" phases={sketchPhaseStatus(sketch)}
+      {board ? <SketchBoard {...shared} galleryExcluded={preview.galleryExcluded} className="h-[70dvh] rounded-xl border" phases={sketchPhaseStatus(sketch)}
         readiness={sketchBuildReadiness(sketch)} activeRoute={route} onActiveRoute={setPage}
         past={state.sketch.past} future={state.sketch.future}
         onUndo={() => send({ type: "undo" })} onRedo={() => send({ type: "redo" })}
@@ -90,7 +92,7 @@ export function PrepSketchEditor({ basis, sketch, business, locked, onChange, on
         onOpenPart={openPart} onAskAbout={onAsk} onOpenStyle={() => style(true)} onOpenWhole={() => setBoard(false)}
         onClear={() => send({ type: "sketch/commit", by: "customer", label: "Tömde skissen", sketch: initialSketch(basis, sketch.name) })}
         flash={flash} />
-        : <SketchSite sketch={sketch} route={route} onRoute={setPage} photos={basis.sourcePhotos} business={business}
+        : <SketchSite sketch={sketch} route={route} onRoute={setPage} {...preview}
             onEdit={locked ? undefined : (part) => openPart(part.id)} />}
       <div className="text-muted-foreground space-y-1 text-xs">
         {choices.style !== "auto" && <p>Uttryck · {STYLE_CHOICE_LABELS[choices.style]}</p>}
@@ -101,7 +103,7 @@ export function PrepSketchEditor({ basis, sketch, business, locked, onChange, on
         <p>Skissen visar upplägg och exempel. Alina använder dina företagsuppgifter och byggval när du bekräftar.</p>
       </div>
     </div>
-    {state.overlay?.kind === "part" && <PartOverlay {...shared} localPreview subject={state.overlay} activeRoute={route}
+    {state.overlay?.kind === "part" && <PartOverlay {...shared} localPreview={preview} subject={state.overlay} activeRoute={route}
       onClose={closePart} onAdded={closePart} />}
     {state.panel === "style" && <StylePanel {...shared} open onOpenChange={style} />}
   </TooltipProvider>;
