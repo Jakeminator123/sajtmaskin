@@ -35,7 +35,7 @@ import { generationAbortSignal } from "@/lib/gen/stream/generation-work";
 import { getDossiersByCapability } from "@/lib/gen/dossiers/registry";
 import { alinaPlanPageTopics, alinaPlanUntickedCapabilities } from "@/lib/kostnadsfri/alina-plan";
 import { buildCampaignFirstBuildContext, campaignBuildSketch, campaignDraftLeads } from "@/lib/kostnadsfri/campaign-first-build";
-import { alinaPlanSiteFor } from "@/lib/kostnadsfri/draft-floor";
+import { alinaPlanSiteFor, draftSectionRefs } from "@/lib/kostnadsfri/draft-floor";
 import { renderSiteEffectsModule, SITE_EFFECTS_PATH } from "@/lib/alina-library/sketch/markers";
 import { quickDraftPhotos, type QuickDraftPhoto } from "@/lib/kostnadsfri/quick-builder-files";
 import { renderQuickDraftJpeg } from "@/lib/kostnadsfri/quick-email-image";
@@ -246,7 +246,9 @@ export async function runCampaignFirstBuildPhase(params: {
     // The portable HTML can only reflect an edited hero. A conflicting screenshot
     // is worse than the existing text-only design reference.
     const headings = input.edits?.headings ?? [];
-    const showDraft = draftLeads && floor.sections.some((section) => section.kind === "offer");
+    // Even the first screen can link to removed sections (e.g. Om oss in the masthead).
+    const showDraft = draftLeads && floor.sections.filter((section) => section.source === "draft").length
+      === draftSectionRefs(site).length;
     if (showDraft && !headings.length) reference = site;
     else if (showDraft && headings.every(({ key }) => key === "hero-start-1")) {
       const heading = floor.sections.find((section) => section.kind === "hero")?.heading;
