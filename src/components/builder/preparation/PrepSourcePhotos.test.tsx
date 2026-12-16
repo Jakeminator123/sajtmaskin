@@ -2,16 +2,18 @@
 import { afterEach, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { PrepSourcePhotos } from "./PrepSourcePhotos";
+import { preparationBasisSchema } from "@/lib/builder/preparation/schema";
+import { emptyPreparationBasis } from "@/lib/builder/preparation/use-preparation";
 
 const photos = Array.from({ length: 7 }, (_, i) => ({
   url: `https://example.org/${i}.jpg`, sourceKey: String(i).repeat(64), alt: `Motiv ${i}`, recommended: i === 0,
 }));
 const pageUrl = "https://example.org/";
 const url = "https://test.public.blob.vercel-storage.com/import.jpg";
-const selected = { id: 8, url, sourceKey: photos[1].sourceKey };
+const selected = { id: "8", url, sourceKey: photos[1].sourceKey };
 
-function setup() {
-  const request = vi.fn().mockResolvedValueOnce(Response.json({ media: { id: 8, url, storageType: "blob" } }));
+function setup(id: number | string = "8") {
+  const request = vi.fn().mockResolvedValueOnce(Response.json({ media: { id, url, storageType: "blob" } }));
   vi.stubGlobal("fetch", request);
   const props = {
     projectId: "proj", offers: [{ pageUrl, photos }], selected: [], disabled: false,
@@ -48,8 +50,30 @@ it("kopierar enbart godkända bilder till det öppna projektet", async () => {
   expect(request).toHaveBeenCalledTimes(1);
 });
 
+it("bevarar ett stort int8-id från importen i det sparade underlaget", async () => {
+  const id = "9007199254740993";
+  const { props, boxes } = setup(id);
+  fireEvent.click(boxes[1]);
+  fireEvent.click(screen.getByText("Godkänn och använd (1)"));
+  await waitFor(() => expect(props.onChange).toHaveBeenCalledOnce());
+  const sourcePhotos = props.onChange.mock.calls[0][0];
+  const basis = preparationBasisSchema.parse({ ...emptyPreparationBasis(), sourcePhotos });
+  expect(basis.sourcePhotos).toEqual([{ ...selected, id }]);
+});
+
+it("bevarar numeriska id:n i äldre utkast och avvisar dubbletter och ogiltiga id:n", () => {
+  const old = { ...selected, id: 8 };
+  const basis = { ...emptyPreparationBasis(), sourcePhotos: [old] };
+  expect(preparationBasisSchema.parse(basis).sourcePhotos).toEqual([old]);
+  const duplicate = { ...selected, url: url + "2", sourceKey: photos[0].sourceKey };
+  expect(preparationBasisSchema.safeParse({ ...basis, sourcePhotos: [old, duplicate] }).success).toBe(false);
+  for (const id of ["9223372036854775808", "08", -1, 1.5, 2 ** 53]) {
+    expect(preparationBasisSchema.safeParse({ ...basis, sourcePhotos: [{ ...selected, id }] }).success).toBe(false);
+  }
+});
+
 it("begränsar antalet och behåller den lyckade kopian när nästa bild misslyckas", async () => {
-  const { request, props, boxes } = setup();
+  const { request, props, boxes } = setup(8);
   boxes.slice(1).forEach((box) => fireEvent.click(box));
   expect(boxes[0].disabled).toBe(true);
   request.mockResolvedValueOnce(Response.json({ error: "För stor bild" }, { status: 413 }));

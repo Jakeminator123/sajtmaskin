@@ -10,6 +10,7 @@ import { addressSchema, postalCodeSchema } from "@/lib/projects/business-facts-s
 import { sketchBasisSchema } from "./sketch-basis";
 import { MAX_SOURCE_PHOTOS } from "./types";
 import { hostedMediaUrl } from "@/lib/openclaw/source-page";
+import { parseMediaLibraryId } from "@/lib/media/media-library-id";
 import type {
   CapacityReport,
   ConfirmedPreparationPayload,
@@ -71,11 +72,12 @@ export const preparationBasisSchema = z.strictObject({
   }),
   sketch: sketchBasisSchema,
   sourcePhotos: z.array(z.strictObject({
-    id: z.number().int().positive(),
+    // Keep old numeric ids unchanged for the confirmation digest. New int8 ids are decimal strings.
+    id: z.union([z.number(), z.string()]).refine((id) => parseMediaLibraryId(id) !== null),
     url: z.string().max(2048).refine((url) => hostedMediaUrl(url) === url),
     sourceKey: z.string().regex(/^[a-f0-9]{64}$/),
   })).max(MAX_SOURCE_PHOTOS).refine((photos) =>
-    new Set(photos.map((p) => p.id)).size === photos.length &&
+    new Set(photos.map((p) => String(p.id))).size === photos.length &&
     new Set(photos.map((p) => p.sourceKey)).size === photos.length &&
     new Set(photos.map((p) => p.url)).size === photos.length).optional(),
 }) satisfies z.ZodType<PreparationBasisV1>;
