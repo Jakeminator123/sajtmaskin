@@ -58,6 +58,17 @@ it.each([["S:t", "Sankt"], ["S:ta", "Sankta"]])(
   },
 );
 
+it("matches known streets independently of the preceding verb or label", () => {
+  const choices = sketchAddresses(input("Kungens väg 5"));
+  for (const verb of ["använd", "markera", "Prioritera", "Föreslå"]) {
+    expect(omitRepeatedSketchAddresses(verb + " kungens väg 5 och Kungens väg 50", choices))
+      .toBe(verb + " platsen och Kungens väg 50");
+  }
+  const both = sketchAddresses(input("Adolfs torg 2", "Gustav Adolfs torg 2"));
+  expect(omitRepeatedSketchAddresses("Betona Gustav Adolfs torg 2 och Adolfs torg 2.", both))
+    .toBe("Betona platsen och platsen.");
+});
+
 it("keeps a visiting street in a sentence and merges a repeated complete address", () => {
   expect(sketchAddresses(input("Vi finns på Storgatan 14 i Malmö. Boka visning."))).toEqual([
     { street: "Storgatan 14", postalCode: "", city: "" },
