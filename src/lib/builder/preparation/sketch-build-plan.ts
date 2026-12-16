@@ -60,7 +60,7 @@ import type { DossierEntry } from "@/lib/gen/dossiers/types";
 import type { SuggestedPage } from "@/lib/gen/route-plan/route-plan-types";
 import type { FrozenPreparation, PreparationBasisV1 } from "./types";
 import { GALLERY_ID, sketchContent, type SketchContent } from "./sketch-content";
-import { galleryConflict, sectionInstruction } from "./sketch-sections";
+import { sectionInstruction } from "./sketch-sections";
 
 /** Most characters of `briefOutline`; the order text carries everything in full. */
 export const SKETCH_BRIEF_OUTLINE_MAX_CHARS = 1_500;
@@ -415,8 +415,6 @@ export function planSketchBuild(frozen: SketchPlanInput, deps: SketchPlanDeps): 
   const basisChoices = frozen.basis.choices;
   const excluded = new Set(basisChoices.excludedDossierIds ?? []);
   const report: SketchPlanReportItem[] = [];
-  const conflict = galleryConflict(sketch, basisChoices.excludedDossierIds);
-  if (conflict) report.push({ key: "deselections", outcome: "rejected", ...conflict });
 
   // Pages
   const keptRoutes = sketch.routes.slice(0, MAX_PAGE_COUNT_CHOICE).map(({ path, title }) => ({ path, title }));
@@ -602,6 +600,16 @@ export function planSketchBuild(frozen: SketchPlanInput, deps: SketchPlanDeps): 
   // Text: the locked sketch, kept pages only, colour mode left out. Every free
   // text in it went through `defangSketch`; the plan adds no block marker here.
   const working = workingSketch(sketch, keptPaths, connection, dropped);
+  // Only a source actually used in this build can conflict. The confirmation
+  // renders this same report before accepting an order (sketchPlanCapacity).
+  if (excluded.has(GALLERY_ID)) {
+    const conflicts = working.parts.filter((part) => !part.hard && part.source &&
+      /(?:^|[-_])(?:gallery|lightbox)(?:[-_0-9]|$)/iu.test(part.source.name));
+    if (conflicts.length) report.push({
+      key: "deselections", outcome: "rejected", ids: conflicts.map((part) => part.id),
+      customerText: `Bildgalleri är bortvalt. Ta bort byggblocket i «${quoted(conflicts[0].title)}» eller välj bildgalleri under Funktioner och utseende.`,
+    });
+  }
   const directive = withoutColourMode(compileSketchDirective(working), working);
   const orderText = [
     `LOCKED SKETCH (confirmed by the customer, basis revision ${frozen.revision})`,

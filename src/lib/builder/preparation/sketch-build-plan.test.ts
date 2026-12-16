@@ -430,6 +430,19 @@ describe("planSketchBuild: edges", () => {
     expect(sketchPlanRejects(result)).toBe(false);
   });
 
+  it("ignores gallery sources on a deselected viewer, a later page and a deferred connection at confirmation and start", () => {
+    const source = { registry: "@shadcnblocks", name: "gallery6" };
+    const changed = applySketchOps(ACCEPTANCE_SKETCH, ["p14", "p9", "p21"].map((id) =>
+      ({ op: "update_part" as const, id, source })), "customer");
+    expect(changed.failed).toBeNull();
+    const frozen = acceptanceFrozen({ sketch: changed.sketch,
+      choices: { ...acceptanceFrozen().basis.choices, excludedDossierIds: ["gallery-lightbox"] } });
+    expect(sketchPlanCapacity(frozen.basis, frozen.revision, { dossierFor })?.rejects).toBe(false);
+    const result = plan(frozen);
+    expect(sketchPlanRejects(result)).toBe(false);
+    expect(result.report).toContainEqual(expect.objectContaining({ key: "deselections", outcome: "reduced", ids: ["gallery-lightbox"] }));
+  });
+
   it("lets a deselection win over a block found in a part's own code, keeping the effect without the block (S5)", () => {
     const withSource = applySketchOps(ACCEPTANCE_SKETCH, [
       { op: "add_part", kind: "component", title: "Kort", parentId: "p5", effects: [{ id: "hover-motion", origin: "source" }] },
