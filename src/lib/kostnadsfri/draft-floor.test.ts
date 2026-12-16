@@ -12,9 +12,16 @@ import {
   DRAFT_ONLY_SECTION_HINT,
   draftPlanParts,
   PHOTO_OFFER_PART,
+  projectMailSketch,
   startPageFloor,
 } from "./draft-floor";
 import { prepareQuickSite } from "./quick-site";
+import { mailSketch } from "./mail-sketch";
+import { parseSketch } from "@/lib/alina-library/sketch/schema";
+import { applySketchOp } from "@/lib/alina-library/sketch/operations";
+import { compileSketchDirective } from "@/lib/alina-library/sketch/compile";
+import { sketchOrderText } from "@/lib/alina-library/build-order";
+import { DRAFT_LAYOUTS } from "./draft-look";
 import { isThemedQuickSite, quickDraftSections, type ThemedQuickSite } from "./quick-site-themed";
 import { QUICK_THEME_IDS, QUICK_THEMES, type QuickThemeId } from "./quick-site-themes";
 
@@ -26,6 +33,18 @@ const bygg = prepareQuickSite({
 })!;
 if (!isThemedQuickSite(bygg)) throw new Error("the fixture is a themed draft");
 const cafe = prepareQuickSite({ companyName: "A&M Café AB", industry: "Restaurang/Café", businessDescription: "Kafé med kaffe och bakverk." })!;
+
+it("keeps all three header layouts distinct when the palette is unchanged", () => {
+  const floor = startPageFloor(bygg, [], []);
+  for (const look of [0, 1, 2] as const) {
+    const sketch = parseSketch(projectMailSketch(bygg, floor, "Firma", look))!;
+    const result = applySketchOp(sketch, { op: "update_part", id: sketch.parts[0].id, note: "Ny anteckning" }, "customer");
+    if (!result.ok) throw new Error("Cannot edit header");
+    const saved = parseSketch(result.sketch)!;
+    expect(saved.parts[0]).toMatchObject({ heroLayout: look, note: "Ny anteckning" });
+    expect(sketchOrderText(compileSketchDirective(saved))).toContain(DRAFT_LAYOUTS[look].cue);
+  }
+});
 
 /**
  * A company whose text draws every section any theme can: events and catering
@@ -351,6 +370,8 @@ describe("the table draft section ↔ part, for every theme", () => {
         }
         // The hero leads and the contact section closes.
         const floor = startPageFloor(site, [], cube);
+        const sketch = mailSketch(floor, "Test");
+        expect(parseSketch(sketch)?.parts.map((p) => p.slot), nameOf(site)).toEqual(floor.sections.map((s) => s.part ?? null));
         expect(floor.sections[0].part, nameOf(site)).toBe("start");
         expect(floor.sections.at(-1)?.part, nameOf(site)).toBe("kontakt");
       }

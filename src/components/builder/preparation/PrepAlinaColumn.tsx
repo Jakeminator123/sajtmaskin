@@ -18,6 +18,8 @@ import { useCallback, useEffect, useId, useMemo, useRef, useState, type FormEven
 import { Check, Loader2, Send, Square, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
+import { SketchSite } from "@/components/alina-library/SketchSite";
+import { askAboutPartPrefix } from "@/components/alina-library/lab-text";
 import {
   createLibraryTransport,
   LibraryStreamError,
@@ -38,9 +40,10 @@ import type {
   PreparationSaveOutcome,
 } from "@/lib/builder/preparation/use-preparation";
 import type { PreparationBasisV1 } from "@/lib/builder/preparation/types";
-import { offerGallery } from "@/lib/builder/preparation/sketch-content";
+import { GALLERY_ID, offerGallery } from "@/lib/builder/preparation/sketch-content";
 import { takeSketchRequest } from "@/lib/builder/preparation/preparation-session";
 import { sketchQuestion } from "@/lib/builder/preparation/sketch-question";
+import { suggestSectionBlocks } from "@/lib/builder/preparation/sketch-sections";
 import type { SourceContact } from "@/components/projects/BusinessFactsSection";
 
 export const ALINA_UNAVAILABLE_TEXT = "Alina svarar inte just nu. Du kan bygga från det som är sparat.";
@@ -100,7 +103,7 @@ const TOKEN_LABEL: Record<string, string> = {
 };
 
 /** Show the design choices themselves before there is an older sketch to compare with. */
-function SketchStyle({ tokens }: { tokens: LibrarySketch["tokens"] }) {
+export function SketchStyle({ tokens }: { tokens: LibrarySketch["tokens"] }) {
   const motion = { off: "utan rörelser", minimal: "diskreta rörelser", moderate: "måttliga rörelser", lively: "livliga rörelser" };
   const density = { compact: "kompakt", regular: "normal", airy: "luftig" };
   const corners = { none: "raka", sm: "lätt rundade", md: "rundade", lg: "väl rundade", xl: "mycket rundade" };
@@ -282,9 +285,11 @@ function failureText(error: unknown): string {
 export type PrepAlinaController = Pick<
   PreparationController,
   "basis" | "proposals" | "saveNow" | "submitAlinaChange" | "proposeAlinaChange" | "applyProposal" | "dismissProposal"
->;
+> & Partial<Pick<PreparationController, "facts">>;
 
 export interface PrepAlinaColumnProps {
+  askPartRef?: React.RefObject<((part: SketchPart) => void) | null>;
+  autoRequest?: boolean;
   /** Present only in the free-text sketch flow. */
   sketchText?: string;
   onRunningChange?: (running: boolean) => void;
@@ -310,6 +315,8 @@ export interface PrepAlinaColumnProps {
 }
 
 export function PrepAlinaColumn({
+  askPartRef,
+  autoRequest = true,
   projectId,
   sketchText,
   onRunningChange,
@@ -323,6 +330,14 @@ export function PrepAlinaColumn({
 }: PrepAlinaColumnProps) {
   const inputId = useId();
   const [text, setText] = useState("");
+  useEffect(() => {
+    if (!askPartRef) return;
+    askPartRef.current = (part) => {
+      setText((draft) => askAboutPartPrefix(part.title, part.id) + draft);
+      document.getElementById(inputId)?.focus();
+    };
+    return () => { askPartRef.current = null; };
+  }, [askPartRef, inputId]);
   const [turns, setTurns] = useState<Turn[]>([]);
   const [running, setRunning] = useState(false);
   const sessionRef = useRef<string | undefined>(undefined);
@@ -385,10 +400,6 @@ export function PrepAlinaColumn({
         });
         return null;
       }
-      case "sketch":
-        // The sketch reaches the build: never applied without the customer's click.
-        controllerRef.current.proposeAlinaChange({ baseRevision: event.baseRevision ?? null, patch: { sketch: event.sketch } });
-        return null;
       case "done":
         return "done";
       case "error":
@@ -407,9 +418,11 @@ export function PrepAlinaColumn({
       : "Frågan avbröts när underlaget bekräftades. Fråga igen om du vill.";
   }, []);
 
+  // A new turn reads only the saved sketch. Resolve a pending change before asking for another.
+  const pendingSketch = controller.proposals.some(({ patch }) => "sketch" in patch);
   const ask = useCallback(async (raw: string, keepDraft = false, label?: string) => {
     const question = raw.trim().slice(0, LIBRARY_LIMITS.maxQuestionChars);
-    if (!question || running || disabled || abortRef.current) return;
+    if (!question || pendingSketch || running || disabled || abortRef.current) return;
     turnCounter += 1;
     const turnId = `t${turnCounter}`;
     if (!keepDraft) setText("");
@@ -445,9 +458,22 @@ export function PrepAlinaColumn({
       for (let attempt = 0; attempt < 2 && outcome === null; attempt += 1) {
         try {
           const request = { question, ...(sessionRef.current ? { session: sessionRef.current } : {}) };
+          // Each sketch_apply emits the entire working sketch. Only offer the last completed one.
+          let latest: Extract<LibraryChatEvent, { type: "sketch" }> | undefined;
           for await (const event of chat(request, controller.signal)) {
             if (controller.signal.aborted) break;
+            if (event.type === "sketch") {
+              latest = event;
+              continue;
+            }
             outcome = onEvent(turnId, event) ?? outcome;
+            if (outcome === "done" && latest) {
+              const current = controllerRef.current;
+              current.proposeAlinaChange({
+                baseRevision: latest.baseRevision ?? null,
+                patch: { sketch: suggestSectionBlocks(latest.sketch, current.basis.sketch) },
+              });
+            }
             if (outcome) break;
           }
           break;
@@ -481,7 +507,7 @@ export function PrepAlinaColumn({
       setRunning(false);
     }
     patchTurn(turnId, notice ? { state: "failed", notice } : { state: "done" });
-  }, [chat, disabled, onEvent, patchTurn, running, stoppedText]);
+  }, [chat, disabled, onEvent, patchTurn, pendingSketch, running, stoppedText]);
 
   useEffect(() => {
     onRunningChange?.(running);
@@ -497,14 +523,14 @@ export function PrepAlinaColumn({
   }, [ask, sketchText]);
 
   useEffect(() => {
-    if (!sketchText || disabled || running) return;
+    if (!autoRequest || !sketchText || disabled || running) return;
     // Do not spend the one click on Strict Mode's throwaway mount.
     let active = true;
     queueMicrotask(() => {
       if (active && !abortRef.current && takeSketchRequest(projectId)) askForSketch();
     });
     return () => { active = false; };
-  }, [askForSketch, disabled, projectId, running, sketchText]);
+  }, [askForSketch, autoRequest, disabled, projectId, running, sketchText]);
 
   const stop = () => abortRef.current?.abort();
 
@@ -525,27 +551,13 @@ export function PrepAlinaColumn({
     <section aria-labelledby="prep-alina-title" className="space-y-3" data-testid="prep-alina-column">
       <div>
         <h3 id="prep-alina-title" className="text-foreground text-sm font-semibold tracking-tight">
-          {sketchText !== undefined ? "Skissa med Alina" : "Fråga Alina"}
+          {autoRequest && sketchText !== undefined ? "Skissa med Alina" : "Fråga Alina"}
         </h3>
         <p className="text-muted-foreground text-xs leading-relaxed">
           Alina föreslår, du väljer. Inget läggs till förrän du klickar, och samtalet följer inte med till bygget.
         </p>
       </div>
 
-      {sketchText !== undefined && basis.sketch && (
-        <div className="space-y-2 rounded-md border p-3 text-sm">
-          <h4 className="font-medium">Din skiss</h4>
-          <ol className="list-decimal space-y-1 pl-5">
-            {basis.sketch.parts.map((part) => (
-              <li key={part.id} className="break-words">
-                {part.title}{part.route !== "/" && part.route !== "*" ? ` · ${part.route}` : ""}
-              </li>
-            ))}
-          </ol>
-          <SketchStyle tokens={basis.sketch.tokens} />
-          <p className="text-muted-foreground text-xs">Be Alina ändra skissen, till exempel ”Flytta galleriet över kontakten”. Granska sedan ändringen.</p>
-        </div>
-      )}
       {proposals.length > 0 ? (
         <ul aria-label="Alinas förslag att ta ställning till" className="space-y-2">
           {proposals.map((proposal) => {
@@ -554,14 +566,16 @@ export function PrepAlinaColumn({
             return (
               <li key={proposal.id} className="border-brand-blue/30 bg-brand-blue/5 space-y-1.5 rounded-md border px-3 py-2">
                 <p className="text-foreground text-xs font-medium">{title}</p>
+                {proposal.patch.sketch && <SketchSite sketch={proposal.patch.sketch} photos={basis.sourcePhotos} business={controller.facts?.business}
+                  galleryExcluded={basis.choices.excludedDossierIds?.includes(GALLERY_ID)} />}
                 <ul className="text-muted-foreground list-disc space-y-0.5 pl-4 text-xs">
                   {lines.map((line, index) => <li key={`${index}:${line}`} className="break-words">{line}</li>)}
                 </ul>
-                {!basis.sketch && proposal.patch.sketch && <SketchStyle tokens={proposal.patch.sketch.tokens} />}
+                {proposal.patch.sketch && <SketchStyle tokens={proposal.patch.sketch.tokens} />}
                 {gallery ? (
                   <p className="text-xs">Skissen nämner ett galleri. Välj bildgalleri för att få öppningsbara bilder. Utan egna godkända bilder används märkta exempelbilder.</p>
                 ) : null}
-                <div className="flex flex-wrap gap-2 pt-1">
+                <fieldset disabled={running} className="flex flex-wrap gap-2 pt-1">
                   {gallery ? (
                     <Button type="button" size="xs" disabled={disabled} onClick={() => controller.applyProposal(proposal.id, true)}>
                       Tillämpa med bildgalleri
@@ -575,7 +589,7 @@ export function PrepAlinaColumn({
                     <X className="size-3" aria-hidden="true" />
                     Avfärda
                   </Button>
-                </div>
+                </fieldset>
               </li>
             );
           })}
@@ -611,7 +625,7 @@ export function PrepAlinaColumn({
                     <Button
                       type="button"
                       size="sm"
-                      disabled={disabled || running}
+                      disabled={disabled || running || pendingSketch}
                       onClick={() => void ask(`Läs sidan ${turn.approvalUrl}\nFortsätt med min förra fråga.`, true)}
                     >
                       Läs sidan
@@ -660,6 +674,7 @@ export function PrepAlinaColumn({
         </Button>
       )}
       <form className="space-y-2" onSubmit={onSubmit}>
+        {pendingSketch && <p className="text-muted-foreground text-xs">Tillämpa eller avfärda förslaget innan du frågar igen.</p>}
         <label htmlFor={inputId} className="sr-only">
           Din fråga till Alina
         </label>
@@ -681,7 +696,7 @@ export function PrepAlinaColumn({
               Avbryt
             </Button>
           ) : null}
-          <Button type="submit" size="sm" disabled={disabled || running || !text.trim()}>
+          <Button type="submit" size="sm" disabled={disabled || pendingSketch || running || !text.trim()}>
             {running ? <Loader2 className="size-3.5 animate-spin" aria-hidden="true" /> : <Send className="size-3.5" aria-hidden="true" />}
             Fråga Alina
           </Button>

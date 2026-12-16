@@ -233,7 +233,23 @@ describe("planSketchBuild: edges", () => {
         }), { dossierFor, dossierById })!;
         expect(plan([]).expect.parts.map((p) => p.content)).toEqual([undefined, "gallery", "contact", undefined]);
         expect(plan(["gallery-lightbox"]).expect.parts[1].content).toBeUndefined();
+        expect(plan(["gallery-lightbox"]).orderText).not.toContain("Responsive image grid");
+        expect(plan(["gallery-lightbox"]).orderText).toContain("text-only shadcn Card");
+        expect(plan([]).orderText).toContain("Responsive image grid");
         expect(plan([]).choices.dossierIds ?? []).toEqual([]);
+      });
+
+      it.each([true, false])("rejects a conflicting gallery source on the section or a child (direct %s)", (direct) => {
+        const source = { registry: "@shadcnblocks", name: "gallery6" };
+        const sketch = buildSketch(direct
+          ? [{ op: "add_part", kind: "section", title: "Bildgalleri", source }]
+          : [{ op: "add_part", kind: "section", title: "Bildgalleri" },
+             { op: "add_part", kind: "component", title: "Foton", parentId: "p1", source }]);
+        const result = planSketchBuild(acceptanceFrozen({
+          sketch, choices: { ...acceptanceFrozen().basis.choices, dossierIds: [], excludedDossierIds: ["gallery-lightbox"] },
+        }), { dossierFor, dossierById })!;
+        expect(sketchPlanRejects(result)).toBe(true);
+        expect(result.report).toContainEqual(expect.objectContaining({ key: "deselections", outcome: "rejected", ids: [direct ? "p1" : "p2"] }));
       });
 
       it("never adds a function from a title: without the click the section is a plain section", () => {
@@ -412,6 +428,19 @@ describe("planSketchBuild: edges", () => {
       customerText: "Ert bortval gäller före skissen: «Bildvisare» byggs inte, eftersom ni valt bort «Bildgalleri med lightbox».",
     });
     expect(sketchPlanRejects(result)).toBe(false);
+  });
+
+  it("ignores gallery sources on a deselected viewer, a later page and a deferred connection at confirmation and start", () => {
+    const source = { registry: "@shadcnblocks", name: "gallery6" };
+    const changed = applySketchOps(ACCEPTANCE_SKETCH, ["p14", "p9", "p21"].map((id) =>
+      ({ op: "update_part" as const, id, source })), "customer");
+    expect(changed.failed).toBeNull();
+    const frozen = acceptanceFrozen({ sketch: changed.sketch,
+      choices: { ...acceptanceFrozen().basis.choices, excludedDossierIds: ["gallery-lightbox"] } });
+    expect(sketchPlanCapacity(frozen.basis, frozen.revision, { dossierFor })?.rejects).toBe(false);
+    const result = plan(frozen);
+    expect(sketchPlanRejects(result)).toBe(false);
+    expect(result.report).toContainEqual(expect.objectContaining({ key: "deselections", outcome: "reduced", ids: ["gallery-lightbox"] }));
   });
 
   it("lets a deselection win over a block found in a part's own code, keeping the effect without the block (S5)", () => {

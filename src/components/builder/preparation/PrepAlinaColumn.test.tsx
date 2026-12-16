@@ -71,16 +71,38 @@ async function ask(question: string) {
 }
 
 describe("PrepAlinaColumn", () => {
+  it("only offers the final cumulative sketch and never a partial or interrupted version", async () => {
+    const ctrl = controller();
+    const first = { ...createEmptySketch("Kontorshotellet"), nextPartNumber: 2,
+      parts: [part({ id: "p1", kind: "section", title: "Kontor i Vasastan" })] };
+    const next = { ...first, nextPartNumber: 3, parts: [...first.parts, part({ id: "p2", kind: "section", title: "Bildgalleri" })] };
+    const events = [first, next].map((sketch) => ({ type: "sketch" as const, label: "Ändring", baseRevision: 4, sketch }));
+    const { transport } = canned(events, [...events, { type: "done", usage }]);
+    render(<PrepAlinaColumn projectId="p1" controller={ctrl} transport={transport} />);
+    await ask("Skissa");
+    expect(ctrl.proposeAlinaChange).not.toHaveBeenCalled();
+    await ask("Försök igen");
+    expect(ctrl.proposeAlinaChange).toHaveBeenCalledTimes(1);
+    expect(ctrl.proposeAlinaChange).toHaveBeenCalledWith({ baseRevision: 4, patch: { sketch: expect.objectContaining({
+      parts: [expect.objectContaining({ source: { registry: "@sajtmaskin", name: "saas-hero" } }),
+        expect.objectContaining({ title: "Bildgalleri", source: null })],
+    }) } });
+  });
   it("asks for the displayed URL only on approval, keeping the customer's unsent text", async () => {
     const url = "https://dg97.se/kontor";
     const { transport, requests } = canned(
       [{ type: "session", session: "t1" }, { type: "source_approval", url }, { type: "done", usage }],
       [{ type: "answer", text: "Kontorsrum" }, { type: "done", usage }],
     );
-    render(<PrepAlinaColumn projectId="p1" controller={controller()} transport={transport} />);
+    const ctrl = controller();
+    const { rerender } = render(<PrepAlinaColumn projectId="p1" controller={ctrl} transport={transport} />);
     await ask("Hitta kontor och föreslå en skiss");
     expect(screen.getByText(url)).toBeTruthy();
     expect(requests).toHaveLength(1);
+    const pending = { id: "p", baseRevision: 1, patch: { sketch: createEmptySketch() } };
+    rerender(<PrepAlinaColumn projectId="p1" controller={{ ...ctrl, proposals: [pending] }} transport={transport} />);
+    expect(screen.getByRole<HTMLButtonElement>("button", { name: "Läs sidan" }).disabled).toBe(true);
+    rerender(<PrepAlinaColumn projectId="p1" controller={ctrl} transport={transport} />);
     const input = screen.getByLabelText("Din fråga till Alina") as HTMLTextAreaElement;
     fireEvent.change(input, { target: { value: "Ett utkast" } });
     await act(async () => fireEvent.click(screen.getByRole("button", { name: "Läs sidan" })));
@@ -175,6 +197,12 @@ describe("PrepAlinaColumn", () => {
     const ctrl = controller({ proposals: [{ id: "p", baseRevision: 1, patch: { sketch } }] });
     const { rerender } = render(<PrepAlinaColumn projectId="p1" controller={ctrl} />);
     expect(ctrl.applyProposal).not.toHaveBeenCalled();
+    expect(screen.getByText("shadcn · bildrutnät")).toBeTruthy();
+    const input = screen.getByLabelText("Din fråga till Alina");
+    fireEvent.change(input, { target: { value: "Föreslå även en prislista" } });
+    expect(screen.getByRole<HTMLButtonElement>("button", { name: "Fråga Alina" }).disabled).toBe(true);
+    fireEvent.keyDown(input, { key: "Enter" });
+    expect(ctrl.saveNow).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole("button", { name: "Tillämpa bara skissen" }));
     expect(ctrl.applyProposal).toHaveBeenCalledWith("p");
     fireEvent.click(screen.getByRole("button", { name: "Tillämpa med bildgalleri" }));
@@ -182,6 +210,8 @@ describe("PrepAlinaColumn", () => {
     ctrl.basis.choices.excludedDossierIds = ["gallery-lightbox"];
     rerender(<PrepAlinaColumn projectId="p1" controller={ctrl} />);
     expect(screen.queryByText("Tillämpa med bildgalleri")).toBeNull();
+    expect(screen.queryByText("shadcn · bildrutnät")).toBeNull();
+    expect(screen.getByText("shadcn · textkort")).toBeTruthy();
   });
 
   it("never applies a sketch change: it becomes a proposal, also for a function and a hard connection", async () => {

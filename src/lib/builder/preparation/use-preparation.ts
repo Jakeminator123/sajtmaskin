@@ -40,6 +40,7 @@ import {
 } from "@/lib/builder/init-build-choices";
 import { getPreparationSession } from "./preparation-session";
 import { GALLERY_ID, offerGallery } from "./sketch-content";
+import { sketchPalette } from "./sketch-sections";
 import { toggleDossierPick } from "./dossier-picks";
 import { PREPARATION_PROMPT_MAX_CHARS, preparationBasisSchema } from "./schema";
 import type {
@@ -684,12 +685,22 @@ export function usePreparation({
       const before = viewRef.current.choices;
       const after = basisChoicesFromStore(getCurrentInitBuildChoices());
       if (JSON.stringify(after) === JSON.stringify(before)) return;
+      const local = viewRef.current.local;
+      const sketch = local.sketch;
+      if (sketch && after.colorMode !== before.colorMode && after.colorMode !== "auto") {
+        const mode = after.colorMode;
+        const palette = sketchPalette({ theme: local.theme, choices: after }, mode);
+        const tokens = { ...sketch.tokens, mode, ...palette };
+        if (!palette.background && mode !== sketch.tokens.mode) tokens.background = null;
+        publish({ local: { ...local, sketch: { ...sketch, tokens } } });
+        editedFieldsRef.current.add("sketch");
+      }
       for (const field of new Set([...Object.keys(before), ...Object.keys(after)]) as Set<keyof InitBuildChoices>) {
         if (JSON.stringify(before[field]) !== JSON.stringify(after[field])) editedChoiceFieldsRef.current.add(field);
       }
       markDirty();
     });
-  }, [enabled, markDirty, projectId]);
+  }, [enabled, markDirty, projectId, publish]);
 
   // Another tab may have saved: read again when this one is shown. No polling.
   useEffect(() => {
@@ -800,7 +811,9 @@ export function usePreparation({
   const proposeAlinaChange = useCallback((
     { baseRevision, patch }: { baseRevision: number | null; patch: PreparationAlinaPatch },
   ) => {
-    publish({ proposals: [...viewRef.current.proposals, { id: crypto.randomUUID(), baseRevision, patch }] });
+    const proposals = viewRef.current.proposals;
+    if ("sketch" in patch && proposals.some((item) => "sketch" in item.patch)) return;
+    publish({ proposals: [...proposals, { id: crypto.randomUUID(), baseRevision, patch }] });
   }, [publish]);
 
   const applyProposal = useCallback((id: string, withGallery = false) => {

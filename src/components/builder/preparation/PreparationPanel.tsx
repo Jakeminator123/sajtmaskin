@@ -29,7 +29,11 @@ import { PREPARATION_PROMPT_MAX_CHARS } from "@/lib/builder/preparation/schema";
 import { usePreparation, type PreparationController } from "@/lib/builder/preparation/use-preparation";
 import { normalizeDesignTheme, type DesignTheme } from "@/lib/builder/theme-presets";
 import { getWelcomeComposerSnapshot, useWelcomeComposer } from "@/lib/builder/welcome-composer-bridge";
-import { PrepAlinaColumn } from "./PrepAlinaColumn";
+import { PrepAlinaColumn, SketchStyle, sketchPageCountNote } from "./PrepAlinaColumn";
+import { PrepSketchEditor } from "./PrepSketchEditor";
+import { initialSketch, sketchPalette } from "@/lib/builder/preparation/sketch-sections";
+import { sketchBuildReadiness } from "@/lib/alina-library/sketch/sequence";
+import type { SketchPart } from "@/lib/alina-library/sketch/model";
 import { PrepSourcePhotos } from "./PrepSourcePhotos";
 import { sketchAddresses } from "@/lib/builder/preparation/sketch-addresses";
 import { formatAddressLine } from "@/lib/projects/business-facts-schema";
@@ -85,6 +89,7 @@ export function PreparationPanel({ projectId, designTheme, onDesignThemeChange, 
   });
   const [tab, setTab] = useState(freeform ? "company" : "functions");
   const [asking, setAsking] = useState(false);
+  const askPartRef = useRef<((part: SketchPart) => void) | null>(null);
   const [contact, setContact] = useState<{ projectId: string; value: SourceContact } | null>(null);
   const [omitted, setOmitted] = useState<string | null>(null);
   const [offers, setOffers] = useState<{ projectId: string; pages: SourcePhotoOffer[] } | null>(null);
@@ -159,8 +164,14 @@ export function PreparationPanel({ projectId, designTheme, onDesignThemeChange, 
     if (firstThemeRef.current === designTheme) return;
     firstThemeRef.current = null;
     const preset = presetOf(designTheme);
-    if (preset !== savedPreset) update({ theme: { designThemePreset: preset, themeColors: null } });
-  }, [designTheme, savedPreset, update]);
+    if (preset !== savedPreset) {
+      const theme = { designThemePreset: preset, themeColors: null };
+      const sketch = basis.sketch;
+      update({ theme, ...(sketch && preset && { sketch: {
+        ...sketch, tokens: { ...sketch.tokens, ...sketchPalette({ theme, choices: basis.choices }, sketch.tokens.mode) },
+      } }) });
+    }
+  }, [basis.choices, basis.sketch, designTheme, savedPreset, update]);
 
   const syncBeforeConfirm = useCallback(() => {
     const patch: Parameters<PreparationController["update"]>[0] = {};
@@ -232,14 +243,16 @@ export function PreparationPanel({ projectId, designTheme, onDesignThemeChange, 
     return () => setPreparationAlinaShown(false);
   }, [alinaShown]);
 
-  const sketchNotice = !freeform || session.starting ? null
+  const pendingSketch = controller.proposals.some((proposal) => "sketch" in proposal.patch);
+  const sketchNotice = session.starting ? null
     : tooLong ? "Korta beskrivningen till högst 20 000 tecken för att spara och bygga."
-    : controller.status === "loading" ? "Hämtar projektet…"
-    : !alinaShown ? "Alina är inte tillgänglig här just nu. Du kan gå tillbaka och bygga direkt."
-    : asking || session.sketchRequested ? "Alina arbetar med ditt förslag…"
-    : controller.proposals.some((proposal) => proposal.patch.sketch)
+    : freeform && controller.status === "loading" ? "Hämtar projektet…"
+    : freeform && !alinaShown && !basis.sketch ? "Alina är inte tillgänglig här just nu. Du kan gå tillbaka och bygga direkt."
+    : asking || (alinaShown && session.sketchRequested) ? "Alina arbetar med ditt förslag…"
+    : pendingSketch
       ? "Tillämpa eller avfärda skissförslaget ovan innan du bygger."
-    : !basis.sketch ? "Tillämpa en skiss först eller gå tillbaka till Bygg direkt."
+    : freeform && !basis.sketch ? "Tillämpa en skiss först eller gå tillbaka till Bygg direkt."
+    : basis.sketch && !sketchBuildReadiness(basis.sketch).ready ? sketchBuildReadiness(basis.sketch).reason
     : pendingAddress ? "Granska adressen från skissen eller välj att fortsätta utan den."
     : null;
 
@@ -314,13 +327,31 @@ export function PreparationPanel({ projectId, designTheme, onDesignThemeChange, 
 
       {projectId ? (
         <>
+          {basis.sketch ? (
+            <div className="mb-4" hidden={pendingSketch}>
+              <PrepSketchEditor key={projectId} basis={basis} sketch={basis.sketch} business={controller.facts?.business} locked={locked || asking || pendingSketch}
+                onChange={(sketch) => update({ sketch })}
+                onAsk={alinaShown ? (part) => askPartRef.current?.(part) : undefined} />
+              <SketchStyle tokens={basis.sketch.tokens} />
+              <p className="text-xs">{sketchPageCountNote(basis.sketch, basis.choices.pageCount)}</p>
+            </div>
+          ) : loaded && !asking && !pendingSketch && !(alinaShown && session.sketchRequested) ? (
+            <Button type="button" className="mb-3" size="sm" variant="outline" disabled={locked}
+              onClick={() => {
+                const preset = presetOf(designTheme);
+                const theme = preset && preset !== savedPreset ? { designThemePreset: preset, themeColors: null } : basis.theme;
+                update({ theme, sketch: initialSketch({ theme, choices: basis.choices }) });
+              }}>Skissa själv</Button>
+          ) : null}
           {!freeform && settings}
           {alinaShown ? (
             // Outside the tabs so switching between them never cuts off the conversation.
             <fieldset disabled={locked} className="border-border/60 m-0 mt-4 min-w-0 border-0 border-t p-0 pt-4">
               <PrepAlinaColumn
-                sketchText={freeform ? draft : undefined}
-                onRunningChange={freeform ? setAsking : undefined}
+                askPartRef={askPartRef}
+                autoRequest={freeform}
+                sketchText={draft}
+                onRunningChange={setAsking}
                 key={projectId}
                 projectId={projectId}
                 controller={controller}

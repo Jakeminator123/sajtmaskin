@@ -4,7 +4,7 @@ import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from "r
 import type { LibraryChatRequest, LibraryLane } from "@/lib/alina-library/contract";
 import { LIBRARY_LIMITS } from "@/lib/alina-library/contract";
 import type { LibrarySketch, SketchOp, SketchPhase } from "@/lib/alina-library/sketch/model";
-import { applySketchOp, createEmptySketch } from "@/lib/alina-library/sketch/operations";
+import { createEmptySketch } from "@/lib/alina-library/sketch/operations";
 import { parseSketch } from "@/lib/alina-library/sketch/schema";
 import {
   initLabState,
@@ -29,7 +29,7 @@ import {
   type ProjectBasis,
   type ProjectSketchStore,
 } from "./lab-storage";
-import { SKETCH_LOCKED_TEXT } from "./lab-text";
+import { editSketch } from "./edit-sketch";
 import { describeStreamError, type LibraryTransport } from "./library-stream";
 
 export type ApplyResult =
@@ -489,33 +489,7 @@ export function useLibraryLab(options: UseLibraryLabOptions): LibraryLabControll
   const apply = useCallback(
     (ops: SketchOp[], target: string): ApplyResult => {
       const start = stateRef.current;
-      if (start.running) {
-        send({ type: "op-error", error: { target, reason: SKETCH_LOCKED_TEXT, needs: null } });
-        return { ok: false, reason: SKETCH_LOCKED_TEXT, needs: null };
-      }
-      let working = start.sketch.present;
-      const labels: string[] = [];
-      let addedId: string | null = null;
-      for (const op of ops) {
-        const before = new Set(working.parts.map((p) => p.id));
-        const result = applySketchOp(working, op, "customer");
-        if (!result.ok) {
-          send({ type: "op-error", error: { target, reason: result.reason, needs: result.needs } });
-          return { ok: false, reason: result.reason, needs: result.needs };
-        }
-        if (op.op === "add_part") addedId = result.sketch.parts.find((p) => !before.has(p.id))?.id ?? addedId;
-        working = result.sketch;
-        if (result.label) labels.push(result.label);
-      }
-      if (working === start.sketch.present) return { ok: true, sketch: working, addedId };
-      send({
-        type: "sketch/commit",
-        sketch: working,
-        label: labels.join(", ") || "Ändrade skissen",
-        by: "customer",
-        highlight: addedId,
-      });
-      return { ok: true, sketch: working, addedId };
+      return editSketch(start.sketch.present, Boolean(start.running), ops, target, send);
     },
     [send],
   );

@@ -243,6 +243,8 @@ export interface SketchPart {
   parentId: string | null;
   /** Plan part of the mail sketch (`start`, `tjanster`, `kontakt` …) when the section matches one. */
   slot: string | null;
+  /** Selected mail header layout. Independent of editable text and palette. */
+  heroLayout?: 0 | 1 | 2;
   /** The library item the part is built from; null for a free description. */
   source: LibraryItemRef | null;
   /** Capability id, for parts of kind `capability`. */

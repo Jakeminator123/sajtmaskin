@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useMemo, useState, type ComponentProps } from "react";
 import dynamic from "next/dynamic";
 import {
   CircleAlert,
@@ -30,6 +30,7 @@ import type {
 } from "@/lib/alina-library/sketch/model";
 import {
   SKETCH_EFFECTS,
+  SKETCH_EFFECT_IDS,
   SKETCH_PART_KIND_LABEL,
   SKETCH_RADII,
   SKETCH_SITE_ROUTE,
@@ -58,6 +59,10 @@ import {
 import { ColorField, Segmented } from "./StylePanel";
 import type { ApplyResult } from "./use-library-lab";
 import { useItemSource } from "./use-item-source";
+import { SketchSection } from "./SketchSite";
+import { REGISTRY_CHOICES } from "@/lib/openclaw/registry-choice";
+import { libraryItemId } from "@/lib/alina-library/contract";
+import { blockRef } from "@/lib/builder/preparation/sketch-sections";
 
 const LibraryPreviewFrame = dynamic(
   () => import("./LibraryPreviewFrame").then((m) => m.LibraryPreviewFrame),
@@ -66,11 +71,19 @@ const LibraryPreviewFrame = dynamic(
 
 export const OVERLAY_TARGET = "overlay";
 
+const SECTION_BLOCKS = {
+  ...REGISTRY_CHOICES,
+  "@shadcn/card": { title: "shadcn · Kort" },
+  "@shadcn/accordion": { title: "shadcn · Utfällbara rader" },
+  "@shadcn/button": { title: "shadcn · Knapp" },
+};
+
 export type OverlaySubject =
   | { kind: "proposal"; questionId: string; proposal: LibraryProposal }
   | { kind: "part"; partId: string };
 
 export interface PartOverlayProps {
+  localPreview?: Pick<ComponentProps<typeof SketchSection>, "photos" | "business" | "galleryExcluded">;
   subject: OverlaySubject | null;
   sketch: LibrarySketch;
   /** Alina is answering: the overlay shows and models, but does not save. */
@@ -214,7 +227,9 @@ function OverlayBody(props: PartOverlayProps & { subject: OverlaySubject; part: 
   const { subject, part, sketch } = props;
   const proposal = subject.kind === "proposal" ? subject.proposal : null;
   const ref = proposal ? proposal.ref : (part?.source ?? null);
-  const item = useItemSource(ref);
+  const item = useItemSource(props.localPreview ? null : ref);
+  const originalBlock = ref ? libraryItemId(ref) : "";
+  const [block, setBlock] = useState(originalBlock);
   const source = item.state === "ready" ? item.source : null;
   const facts = proposal?.facts ?? source?.facts ?? null;
   const title = proposal?.title ?? part?.title ?? "";
@@ -316,6 +331,12 @@ function OverlayBody(props: PartOverlayProps & { subject: OverlaySubject; part: 
       tokens: chosen,
       effects: effects ?? opened.part.effects,
     });
+    if (block !== originalBlock) ops.push({ op: "update_part", id: part.id, source: block ? blockRef(block) : null });
+    for (const effect of effects ?? []) {
+      if (effect.enabled && !opened.part.effects.some((e) => e.id === effect.id)) {
+        ops.push({ op: "set_effect", partId: part.id, effect: effect.id, enabled: true });
+      }
+    }
     if (ops.length === 0) {
       props.onClose();
       return;
@@ -346,7 +367,7 @@ function OverlayBody(props: PartOverlayProps & { subject: OverlaySubject; part: 
             </DialogDescription>
           </div>
         </div>
-        <div role="tablist" aria-label="Visa" className="bg-foreground/[0.05] flex rounded-lg p-0.5">
+        {!props.localPreview && <div role="tablist" aria-label="Visa" className="bg-foreground/[0.05] flex rounded-lg p-0.5">
           {(
             [
               ["view", "Visning"],
@@ -368,7 +389,7 @@ function OverlayBody(props: PartOverlayProps & { subject: OverlaySubject; part: 
               {label}
             </button>
           ))}
-        </div>
+        </div>}
         <Button type="button" variant="ghost" size="icon-sm" aria-label="Stäng" onClick={props.onClose} className="dark:hover:bg-foreground/[0.07]">
           <X aria-hidden="true" />
         </Button>
@@ -402,7 +423,14 @@ function OverlayBody(props: PartOverlayProps & { subject: OverlaySubject; part: 
             </div>
           ) : null}
           <div className="scrollbar-thin min-h-0 flex-1 overflow-auto p-4">
-            {!ref ? (
+            {props.localPreview && part ? (
+              <div className={cn("mx-auto", viewport === "mobile" && "max-w-[390px]")}>
+                <SketchSection {...props.localPreview} sketch={{ ...sketch, tokens: { ...sketch.tokens, mode: dark ? "dark" : "light",
+                    motion: motion ? "moderate" : "off" } }}
+                  part={{ ...part, title: titleDraft, note: noteDraft, effects: effects ?? [],
+                    source: block ? blockRef(block) : null, tokens: { ...part.tokens, primary, accent, radius } }} />
+              </div>
+            ) : !ref ? (
               <div className="text-muted-foreground flex h-full items-center justify-center text-sm">
                 Delen har inget byggblock ännu. Be Alina om förslag på hur den kan se ut.
               </div>
@@ -469,6 +497,15 @@ function OverlayBody(props: PartOverlayProps & { subject: OverlaySubject; part: 
               </section>
             ) : part ? (
               <section aria-label="Delen" className="space-y-3">
+                {part.kind === "section" && <label className="block space-y-1.5 text-sm">
+                  Byggblock
+                  <select className="bg-background block w-full rounded-md border p-2" value={block}
+                    disabled={props.locked} onChange={(event) => setBlock(event.target.value)}>
+                    <option value="">Anpassa efter innehållet (shadcn)</option>
+                    {originalBlock && !Object.hasOwn(SECTION_BLOCKS, originalBlock) && <option value={originalBlock}>{originalBlock}</option>}
+                    {Object.entries(SECTION_BLOCKS).map(([id, choice]) => <option key={id} value={id}>{choice.title}</option>)}
+                  </select>
+                </label>}
                 <div className="space-y-1.5">
                   <FieldLabel htmlFor="overlay-title">Namn</FieldLabel>
                   <input
@@ -516,8 +553,18 @@ function OverlayBody(props: PartOverlayProps & { subject: OverlaySubject; part: 
 
             <section aria-labelledby="overlay-effects" className="space-y-2">
               <h3 id="overlay-effects" className="text-sm font-medium">
-                Effekter i koden
+                  Effekter
               </h3>
+                {part?.kind === "section" && <select aria-label="Lägg till effekt" value="" disabled={props.locked}
+                  className="bg-background block w-full rounded-md border p-2 text-sm"
+                  onChange={(event) => {
+                    const id = SKETCH_EFFECT_IDS.find((key) => key === event.target.value);
+                    if (id) setEffects((list) => [...(list ?? []), { id, enabled: true, level: null, origin: "added" }]);
+                  }}>
+                  <option value="">Lägg till effekt…</option>
+                  {SKETCH_EFFECT_IDS.filter((id) => SKETCH_EFFECTS[id].scope !== "site" && !effects?.some((e) => e.id === id))
+                    .map((id) => <option key={id} value={id}>{SKETCH_EFFECTS[id].label}</option>)}
+                </select>}
               {effects === null ? (
                 <p className="text-muted-foreground text-xs">Läser koden …</p>
               ) : effects.length === 0 ? (
@@ -580,10 +627,10 @@ function OverlayBody(props: PartOverlayProps & { subject: OverlaySubject; part: 
                     <Switch checked={motion} onCheckedChange={setMotion} />
                     Rörelse
                   </label>
-                  <label className="flex cursor-pointer items-center gap-2">
+                  {!props.localPreview && <label className="flex cursor-pointer items-center gap-2">
                     <Switch checked={parallax} onCheckedChange={setParallax} />
                     Parallax
-                  </label>
+                  </label>}
                 </div>
               </div>
               <ColorField id="overlay-primary" label="Huvudfärg" value={primary} onCommit={setPrimary} />

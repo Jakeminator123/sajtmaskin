@@ -2,7 +2,6 @@
 import { describe, expect, it } from "vitest";
 import { z } from "zod/v4";
 import { parseSketch } from "@/lib/alina-library/sketch/schema";
-import { BASE_OPS, buildSketch } from "@/lib/alina-library/sketch/test-helpers";
 import { DEFAULT_INIT_BUILD_CHOICES } from "@/lib/builder/init-build-choices";
 import { buildAlinaPlan } from "@/lib/kostnadsfri/alina-plan";
 import { buildAlinaQuestions } from "@/lib/kostnadsfri/alina-questions";
@@ -98,7 +97,7 @@ describe("basisFromQuickStart", () => {
       },
       suggestions: [],
       factSuggestions: { registerAddress: { ...address, source: "register", status: "unconfirmed" } },
-      sketch: null,
+      sketch: expect.objectContaining({ name: company.companyName, version: 1 }),
     });
     // It is a basis the route and the service accept as it is.
     expect(preparationBasisSchema.parse(basis)).toEqual(basis);
@@ -157,18 +156,12 @@ describe("basisFromQuickStart", () => {
     expect(basis.requirements.goals.length).toBeGreaterThan(0);
   });
 
-  it("carries a sketch that parseSketch accepts, and none it refuses", () => {
-    const sketch = buildSketch(BASE_OPS, "Provekafé AB");
-    const accepted = basisFromQuickStart(input({ record: fullRecord(), sketch }))!;
-    expect(accepted.sketch).toEqual(parseSketch(sketch));
-    expect(accepted.sketch).not.toBeNull();
-
-    const refused = basisFromQuickStart(input({ record: fullRecord(), sketch: { routes: "inte en skiss" } }))!;
-    expect(refused.sketch).toBeNull();
-    // A refused sketch is not an answer: a start with nothing else gives no prefill.
-    expect(basisFromQuickStart(input({ sketch: { routes: "inte en skiss" } }))).toBeNull();
-    // An accepted sketch alone is something the customer made.
-    expect(basisFromQuickStart(input({ sketch }))?.sketch).toEqual(parseSketch(sketch));
+  it("uses the ordered sections in the mail sketch, without reintroducing deselected sections", () => {
+    const basis = basisFromQuickStart(input({ record: fullRecord() }))!;
+    expect(parseSketch(basis.sketch)).toEqual(basis.sketch);
+    expect(basis.sketch?.parts.map((p) => p.slot)).toEqual(["start", "utbud"]);
+    expect(basis.sketch?.parts[0]?.source).toEqual({ registry: "@sajtmaskin", name: "saas-hero" });
+    expect(basis.sketch?.parts.some((p) => p.slot === "bokning")).toBe(false);
   });
 });
 

@@ -12,6 +12,7 @@ import {
   type RefObject,
 } from "react";
 import Image from "next/image";
+import dynamic from "next/dynamic";
 import { Check, ChevronLeft, ChevronRight, Pencil, Plus, Sparkles } from "lucide-react";
 import { AlinaStage } from "@/components/avatar/alina-stage";
 import {
@@ -88,18 +89,20 @@ export function alinaAnswerPayload(answer: AlinaAnswerDraft): AlinaAnswerPayload
 /** The visitor's changes to Alina's plan: section id to on or off. Unchanged sections keep her choice. */
 export type AlinaPlanToggles = Readonly<Record<string, boolean>>;
 
+const MailSketchDialog = dynamic(() => import("./MailSketchDialog").then((m) => m.MailSketchDialog));
+
 function planAnswers(answers: ReadonlyArray<AlinaAnswerDraft>) {
   return answers.map((answer) => ({ questionId: answer.questionId, choiceId: answer.choiceId }));
 }
 
 /** What Alina's plan is chosen from: the draft's theme, its subtype and the parts the sketch shows. */
-function alinaPlanSite(start: Pick<AlinaStart, "planTheme" | "planVariant" | "planDraftParts">) {
-  return { template: start.planTheme, variant: start.planVariant, draftParts: start.planDraftParts };
+function alinaPlanSite(start: Pick<AlinaStart, "planTheme" | "planVariant" | "planSections">) {
+  return { template: start.planTheme, variant: start.planVariant, draftParts: start.planSections?.flatMap((s) => s.part ? [s.part] : []) };
 }
 
 /** The plan's sections as they stand after the visitor's changes. */
 export function alinaChosenSections(
-  start: Pick<AlinaStart, "planTheme" | "planVariant" | "planDraftParts">,
+  start: Pick<AlinaStart, "planTheme" | "planVariant" | "planSections">,
   answers: ReadonlyArray<AlinaAnswerDraft>,
   toggles: AlinaPlanToggles,
 ): AlinaPlanSection[] {
@@ -790,6 +793,7 @@ export function AlinaCube({
     [free, start, answers, planToggles],
   );
   const chosenIds = plan.filter((section) => section.selected).map((section) => section.id);
+  const [viewSketch, setViewSketch] = useState(false);
   // The style is a wish for the build, so it is asked only when a build will start.
   const total = questions.length + (free ? 3 : 2);
   const alinaHeadingId = useId();
@@ -1052,6 +1056,14 @@ export function AlinaCube({
           {free ? (
             <div className="flex min-w-0 flex-1 flex-col gap-1.5">
               <Blueprint sections={plan} disabled={building} onToggle={onPlanToggle} />
+              {start.planSections && <button type="button" className={secondary} disabled={building}
+                onClick={() => setViewSketch(true)}>Visa skissen med mina val</button>}
+              {viewSketch && start.planSections && <MailSketchDialog name={companyName}
+                sections={start.planSections} site={alinaPlanSite(start)} answers={planAnswers(answers)}
+                chosen={chosenIds} look={looks?.options.find((item) => item.look === looks.current)}
+                styleLabel={styleLabel} onClose={() => setViewSketch(false)}>
+                <Blueprint sections={plan} disabled={building} onToggle={onPlanToggle} />
+              </MailSketchDialog>}
               <p className="text-xs text-zinc-400">{alinaPlanLine(alinaPlanSite(start), planAnswers(answers), chosenIds)}</p>
             </div>
           ) : null}

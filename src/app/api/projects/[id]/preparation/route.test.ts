@@ -261,7 +261,7 @@ describe("conflicts and refusals", () => {
   it("answers 503 preparation_sources_unreadable with the items, and freezes nothing", async () => {
     const sketch = buildSketch([{ op: "add_part", kind: "section", title: "Hero", source: { registry: "@magicui", name: "marquee" } }]);
     const saved = await (await save({ basis: { ...basis(), entry: "lab", sketch } })).json();
-    mocks.resolveSketchSources.mockResolvedValue({ ok: false, reason: "sources_unreadable", items: ["@magicui/marquee"] });
+    mocks.resolveSketchSources.mockResolvedValueOnce({ ok: false, reason: "sources_unreadable", items: ["@magicui/marquee"] });
     const before = handoffStatements().length;
 
     const confirm = await call("POST", { revision: 1, digest: saved.digest });
@@ -342,7 +342,12 @@ describe("the mail customer's prefill", () => {
   const draftRows = () => [...fake.rows.values()].filter((row) => row.id === preparationDraftId(PROJECT));
   const inserts = () => handoffStatements().filter((s) => s.text.startsWith("insert into"));
 
-  beforeEach(() => {
+  beforeEach(async () => {
+    // The prefill now has real bundled blocks. Confirm their sources through the local catalogue.
+    const sources = await vi.importActual<typeof import("@/lib/builder/preparation/sources.server")>(
+      "@/lib/builder/preparation/sources.server",
+    );
+    mocks.resolveSketchSources.mockImplementation(sources.resolveSketchSources);
     mocks.readQuickStartPrefill.mockResolvedValue(mailStart());
   });
 

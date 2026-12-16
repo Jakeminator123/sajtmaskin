@@ -10,7 +10,7 @@ import type { LibraryItemRef } from "@/lib/alina-library/contract";
 import { PRESENT_PROPOSALS_TOOL } from "@/lib/alina-library/providers/presentation.server";
 import { catalogueLicenceUnverified } from "@/lib/alina-library/providers/sajtmaskin.server";
 import type { LibrarySketch } from "@/lib/alina-library/sketch/model";
-import { createEmptySketch } from "@/lib/alina-library/sketch/operations";
+import { initialSketch } from "@/lib/builder/preparation/sketch-sections";
 import { STUDIO_TOOL_PREFIX } from "@/lib/alina-library/providers/studio.server";
 
 /** The project context's parts, so the requirements and facts always fit before the order text. */
@@ -68,9 +68,7 @@ export function preparationSourceRefusal(ref: LibraryItemRef): string | null {
  * is not guessed here: the proposal card says when it differs from Byggval.
  */
 export function preparationStartSketch(basis: PreparationBasisV1 | null): LibrarySketch {
-  const sketch = createEmptySketch();
-  const mode = basis?.choices.colorMode;
-  return mode === "light" || mode === "dark" ? { ...sketch, tokens: { ...sketch.tokens, mode } } : sketch;
+  return initialSketch(basis);
 }
 
 function listLine(label: string, items: readonly string[]): string | null {
@@ -92,10 +90,23 @@ export function preparationContext(
   projectName: string | null = null,
 ): string {
   const requirements = basis?.requirements;
+  const choices = basis?.choices;
   const prompt = basis?.prompt.trim() ?? "";
   const name = projectName?.replace(/\s+/gu, " ").trim().slice(0, CONTEXT_NAME_MAX_CHARS) ?? "";
   return [
     name ? `Projektets namn: ${name}` : null,
+    choices ? listLine("Byggval", [
+      choices.siteType !== "auto" && choices.siteType,
+      choices.variantId, choices.inspirationTemplateId,
+      choices.pageCount && `${choices.pageCount} sidor`,
+      choices.style !== "auto" && choices.style,
+      choices.colorMode !== "auto" && choices.colorMode,
+      choices.tone !== "auto" && choices.tone,
+      choices.complexity !== "auto" && choices.complexity,
+      basis?.theme.designThemePreset,
+    ].filter((value): value is string => typeof value === "string")) : null,
+    listLine("Valda funktioner", choices?.dossierIds ?? []),
+    listLine("Bortvalda funktioner", choices?.excludedDossierIds ?? []),
     ...(requirements
       ? [
           listLine("Kundens mål", requirements.goals),

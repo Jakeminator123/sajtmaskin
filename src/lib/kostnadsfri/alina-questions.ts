@@ -64,7 +64,7 @@ export type AlinaStart = {
    * shows what the build makes. Set by the server page (`draft-floor.ts`
    * `draftPlanParts`), which keeps the theme registry off the client.
    */
-  planDraftParts?: string[];
+  planSections?: import("./mail-sketch").DraftSectionRef[];
   /**
    * Alina's personal wording on the campaign mail's page (H30 PR B), only
    * when `ALINA_AVATAR_AUDIENCE` includes `campaign`: the contact's first name
