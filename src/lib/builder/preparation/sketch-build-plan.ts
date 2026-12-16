@@ -35,6 +35,7 @@
  */
 import { libraryItemId, type LibraryBuildDirective } from "@/lib/alina-library/contract";
 import { sketchOrderText } from "@/lib/alina-library/build-order";
+import { withoutSketchAddresses } from "./sketch-addresses";
 import { compileSketchDirective, quoted } from "@/lib/alina-library/sketch/compile";
 import { PART_ATTRIBUTE, SITE_EFFECTS_PATH, renderSiteEffectsModule } from "@/lib/alina-library/sketch/markers";
 import {
@@ -280,7 +281,7 @@ function sentenceList(items: string[]): string {
 
 /** Free text without the block marker's form: `(id: x)` becomes `(id x)`, which no detector reads. */
 function defang(text: string): string {
-  return text.replace(MARKER_OPENING, "(id ");
+  return withoutSketchAddresses(text).replace(MARKER_OPENING, "(id ");
 }
 
 /** The sketch with every free-text field cleaned of the marker form. */

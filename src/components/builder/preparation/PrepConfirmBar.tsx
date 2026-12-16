@@ -61,6 +61,7 @@ function refusalItems(refusal: PreparationStartRefusal | null): string[] {
 
 export interface PrepConfirmBarProps {
   pendingPhotos?: boolean;
+  pendingAddress?: boolean;
   controller: Pick<PreparationController, "confirm" | "saveNow" | "status" | "revision" | "dirty">;
   /** The composer can start a build now (the bridge's `startPrepared`). */
   canStart: boolean;
@@ -90,6 +91,7 @@ export function describeSourcesUnreadable(items: string[]): string {
 
 export function PrepConfirmBar({
   pendingPhotos = false,
+  pendingAddress = false,
   controller,
   canStart,
   syncBeforeConfirm,
@@ -117,10 +119,10 @@ export function PrepConfirmBar({
   const items = refusalItems(refusal);
   const blockedByCapacity = shownCapacity ? capacityNeedsChanges(shownCapacity) || !acknowledged : false;
   const stale = controller.status === "stale";
-  const disabled = busy || starting || !canStart || stale || blockedByCapacity || pendingPhotos;
+  const disabled = busy || starting || !canStart || stale || blockedByCapacity || pendingPhotos || pendingAddress;
 
   const confirmAndBuild = async () => {
-    if (busyRef.current || pendingPhotos) return;
+    if (busyRef.current || pendingPhotos || pendingAddress) return;
     busyRef.current = true;
     setBusy(true);
     onBusyChange?.(true);

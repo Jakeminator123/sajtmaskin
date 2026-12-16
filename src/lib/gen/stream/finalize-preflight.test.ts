@@ -218,6 +218,26 @@ describe("runFinalizePreflight", () => {
     runAutoFix.mockResolvedValue({ fixedContent: "", fixes: [], warnings: [], dependencies: [] });
   });
 
+  it("saves the mobile photo rule in the same CSS as preview and skips imported projects", async () => {
+    const source = `export default function Page(){return <main><section data-sajtmaskin-hero>
+      <h1>Konferensrum</h1><figure data-stock-photo-frame className="relative aspect-[4/5]">
+      <img data-sajtmaskin-hero-media src="/room.jpg" alt="Rum" className="absolute object-cover" /></figure>
+      </section><section><p>${"Välkommen till vår lokal. ".repeat(15)}</p></section></main>}`;
+    buildPreviewHtml.mockReturnValue("<html>preview</html>");
+    for (const [importedRepoMode, ownCss] of [[false, true], [false, false], [true, true]]) {
+      const result = await runFinalizePreflight({
+        chatId: "chat-photo", model: "test", importedRepoMode,
+        filesJson: JSON.stringify([
+          { path: "app/page.tsx", content: source, language: "tsx" },
+          ...(ownCss ? [{ path: "app/globals.css", content: "body { margin: 0 }", language: "css" }] : []),
+        ]),
+      });
+      const css = result.finalizedFilesForPreview.find(file => file.path === "app/globals.css")!;
+      expect(css.content.includes("sajtmaskin:mobile-hero-photo")).toBe(!importedRepoMode);
+      expect(JSON.parse(result.filesJson)).toContainEqual(expect.objectContaining({ path: css.path, content: css.content }));
+    }
+  });
+
   it("persists and previews the same stacked hero when the build spec carries a customer choice", async () => {
     const source = `export default function Page() {
       return <main>

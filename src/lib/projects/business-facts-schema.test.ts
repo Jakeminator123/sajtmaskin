@@ -55,6 +55,18 @@ describe("formatOpeningHoursLines", () => {
 describe("businessFactsInputSchema", () => {
   const emptyContact = { phone: null, email: null, orgNumber: null, address: null };
 
+  it("accepts a confirmed street without inventing postal fields and still validates entered postcodes", () => {
+    const street = { street: "Åvägen 4", city: "", postalCode: "" };
+    const input = { hours: { mode: "unspecified", week: null }, contact: { ...emptyContact, address: street } };
+    const saved = businessFactsInputSchema.parse(input);
+    expect(formatAddressLine(saved.contact.address)).toBe("Åvägen 4");
+    for (const change of [{ street: "" }, { postalCode: "999" }, { postalCode: "12345" }, { city: "Göteborg" }]) {
+      expect(businessFactsInputSchema.safeParse({ ...input, contact: {
+        ...emptyContact, address: { ...street, ...change },
+      } }).success).toBe(false);
+    }
+  });
+
   it("normalizes org number, postal code, e-mail and phone whitespace", () => {
     const parsed = businessFactsInputSchema.parse({
       hours: { mode: "unspecified", week: null },

@@ -10,7 +10,7 @@ import {
   getRoutePlanPrimarySource,
 } from "@/lib/gen/route-plan";
 import { repairGeneratedFiles } from "@/lib/gen/autofix/repair-generated-files";
-import { repairSelectedHeroPlacement } from "@/lib/gen/autofix/rules/selected-hero-placement";
+import { fitMobileHeroPhotos, repairSelectedHeroPlacement } from "@/lib/gen/autofix/rules/selected-hero-placement";
 import {
   findUnreadableButtons,
   type ButtonContrastFinding,
@@ -553,6 +553,25 @@ export async function runFinalizePreflight({
           ),
           { verbatimRepo: false },
         ).files;
+    // The global stylesheet may be supplied by the scaffold rather than the generated files.
+    if (!importedRepoMode && (!previousFiles?.length || buildSpec?.initBuildChoices?.heroChoice?.kind === "image")) {
+      const fitted = fitMobileHeroPhotos(completeProjectFiles);
+      const sheet = fitted !== completeProjectFiles && fitted.find((file, index) => file !== completeProjectFiles[index]);
+      if (sheet) {
+        completeProjectFiles = fitted;
+        const preview = finalizedFilesForPreview;
+        finalizedFilesForPreview = preview.some((file) => file.path === sheet.path)
+          ? preview.map((file) => file.path === sheet.path ? sheet : file)
+          : [...preview, sheet];
+        postMergeFixes.push({
+          fixer: "selected-hero-placement",
+          category: "mechanical",
+          lane: "post_merge",
+          file: sheet.path,
+          description: "Preserved the full opening photo on mobile without changing desktop or gallery crops.",
+        });
+      }
+    }
     let importedRepoPinnedDependencies: string[] = [];
     if (importedRepoMode) {
       // Verbatim assembly must still be installable: a follow-up that
