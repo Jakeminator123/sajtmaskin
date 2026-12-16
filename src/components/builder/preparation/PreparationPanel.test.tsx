@@ -5,6 +5,7 @@
  * confirmed revision, the server's refusal, and Esc.
  */
 import { act, fireEvent, render, screen, within } from "@testing-library/react";
+import { StrictMode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { catalogResponse } from "@/components/builder/preview-panel/PreviewPanelDossiers.test-support";
 import {
@@ -21,6 +22,8 @@ import {
   getPreparationSession,
   openPreparationSession,
   reportPreparationStartRefusal,
+  resumePreparationSession,
+  takeSketchRequest,
 } from "@/lib/builder/preparation/preparation-session";
 import type { CustomerInitCatalogResponse } from "@/lib/builder/preparation/customer-init-catalog";
 import { resetPreparationCatalogsForTests } from "@/lib/builder/preparation/use-preparation-catalogs";
@@ -642,6 +645,135 @@ describe("PreparationPanel: keyboard", () => {
     expect(screen.queryByRole("region", { name: "Förbered bygget" })).toBeNull();
     // Focus goes back to the button that opened the panel.
     expect(document.activeElement).toBe(screen.getByRole("button", { name: /^Förbered/ }));
+  });
+});
+
+describe("Fri text → Alina", () => {
+  const prompt = "Gör om https://exempel.se med en tydlig meny och uteservering.";
+  const proposal = buildSketch([{ op: "add_part", kind: "section", title: "Lunchmeny" }], "Restaurang");
+  proposal.tokens = { ...proposal.tokens, accent: "#147a71", fontHeading: "Playfair Display", motion: "minimal" };
+  const alinaAnswer = [
+    { type: "sketch", baseRevision: 1, sketch: proposal },
+    { type: "done", usage: { lane: "fast", rounds: 1, toolCalls: 1, promptTokens: 1, completionTokens: 1, ms: 1 } },
+  ].map((event) => JSON.stringify(event)).join("\n") + "\n";
+  function welcome() {
+    publishWelcomeComposer({ draft: prompt, start, startPrepared: start });
+    return render(<StrictMode><WelcomeStart
+      preparation={{ projectId: PROJECT, signedIn: true, onRequestSignIn: vi.fn(), freeform: true }}
+      hasPrefilledPrompt themeLocked={false}
+    /></StrictMode>);
+  }
+  const sketchButton = () => screen.getByRole("button", { name: "Gör en skiss med Alina" });
+  const confirm = () => screen.getByRole("button", { name: "Bekräfta och bygg" }) as HTMLButtonElement;
+
+  it("only starts on click and sends the ordinary draft directly without preparation", async () => {
+    startServer();
+    welcome();
+    await settle();
+    expect(sketchButton()).toBeTruthy();
+    expect(start).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Bygg direkt" }));
+    expect(start.mock.calls).toEqual([[]]);
+    expect(server.calls).toHaveLength(0);
+  });
+
+  it("saves the latest words, asks once, waits for application, and starts only the confirmed sketch", async () => {
+    startServer({ alina: true, alinaAnswer });
+    welcome();
+    const latest = prompt + " Lägg till öppettider.";
+    act(() => publishWelcomeComposer({ draft: latest, start, startPrepared: start }));
+    fireEvent.click(sketchButton());
+    await settle();
+    const questions = () => server.calls.filter((call) => call.url === ROUTE + "/alina");
+    expect(questions()).toHaveLength(1);
+    expect(questions()[0].body?.question).toContain(latest);
+    expect(server.calls.indexOf(server.puts()[0])).toBeLessThan(server.calls.indexOf(questions()[0]));
+    expect(server.state.basis?.prompt).toBe(latest);
+    expect(server.state.basis?.sketch).toBeNull();
+    expect(screen.getByText("accentfärg #147a71")).toBeTruthy();
+    expect(screen.getByText(/Rubriker i Playfair Display/)).toBeTruthy();
+    expect(screen.getByText(/diskreta rörelser/)).toBeTruthy();
+    expect(confirm().disabled).toBe(true);
+    fireEvent.click(screen.getByRole("button", { name: "Tillämpa" }));
+    await settle(PREPARATION_SAVE_DEBOUNCE_MS);
+    expect(screen.getByText("Lunchmeny")).toBeTruthy();
+    expect(screen.getByText("accentfärg #147a71")).toBeTruthy();
+    expect(server.state.basis?.sketch?.parts[0]?.title).toBe("Lunchmeny");
+    expect(start).not.toHaveBeenCalled();
+    expect(confirm().disabled).toBe(false);
+    fireEvent.click(confirm());
+    await settle();
+    expect(questions()).toHaveLength(1);
+    expect(start).toHaveBeenCalledWith({ preparation: { revision: server.state.revision } });
+  });
+
+  it("allows a return to direct build when Alina is unavailable and never contacts her", async () => {
+    startServer();
+    welcome();
+    fireEvent.click(sketchButton());
+    await settle();
+    expect(screen.getByText(/Alina är inte tillgänglig/)).toBeTruthy();
+    expect(confirm().disabled).toBe(true);
+    fireEvent.click(screen.getByRole("button", { name: /Tillbaka till Bygg direkt/ }));
+    await settle();
+    fireEvent.click(screen.getByRole("button", { name: "Bygg direkt" }));
+    expect(start).toHaveBeenCalledTimes(1);
+    expect(server.state.confirmations).toBe(0);
+  });
+
+  it("keeps a long order, middle link and final request within their respective limits", async () => {
+    startServer({ alina: true, alinaAnswer });
+    welcome();
+    const long = "Bygg en salong. " + "Beskrivning ".repeat(285) + "https://salong.se/hitta " +
+      "Öppet ".repeat(600) + "Avsluta med kontakt.";
+    act(() => publishWelcomeComposer({ draft: long, start, startPrepared: start }));
+    fireEvent.click(sketchButton());
+    await settle();
+    expect(server.state.basis?.prompt).toBe(long);
+    const sent = String(server.calls.find((c) => c.url === ROUTE + "/alina")?.body?.question);
+    expect(sent.length).toBeLessThanOrEqual(4000);
+    for (const word of ["Bygg en salong.", "https://salong.se/hitta", "Avsluta med kontakt."]) expect(sent).toContain(word);
+    expect(screen.getByText(/Alina får ett utdrag/)).toBeTruthy();
+  });
+
+  it("asks the customer to shorten an order that cannot be saved in full", () => {
+    startServer();
+    welcome();
+    act(() => publishWelcomeComposer({ draft: "x".repeat(20001), start, startPrepared: start }));
+    expect((sketchButton() as HTMLButtonElement).disabled).toBe(true);
+    expect(screen.getByText(/20 000 tecken/)).toBeTruthy();
+    expect(server.calls).toHaveLength(0);
+  });
+
+  it("lets a guest sign in before requesting the sketch, including a full page return", async () => {
+    startServer({ alina: true, alinaAnswer });
+    const onRequestSignIn = vi.fn();
+    const view = (signedIn: boolean) => <WelcomeStart hasPrefilledPrompt themeLocked={false}
+      preparation={{ projectId: PROJECT, signedIn, onRequestSignIn, freeform: true }} />;
+    const { rerender } = render(view(false));
+    fireEvent.click(screen.getByRole("button", { name: "Logga in för att skissa med Alina" }));
+    expect(onRequestSignIn).toHaveBeenCalledOnce();
+    const id = getPreparationSession().resumeSaveId!;
+    closePreparationSession();
+    resumePreparationSession(id);
+    rerender(view(true));
+    await settle();
+    const questions = () => server.calls.filter((call) => call.url === ROUTE + "/alina");
+    expect(questions()).toHaveLength(0);
+    fireEvent.click(sketchButton());
+    await settle();
+    expect(questions()).toHaveLength(1);
+  });
+
+  it("does not turn a restored draft or another project into permission to ask", () => {
+    openPreparationSession(PROJECT, { sketchRequested: true });
+    expect(takeSketchRequest("other")).toBe(false);
+    expect(takeSketchRequest(PROJECT)).toBe(true);
+    expect(takeSketchRequest(PROJECT)).toBe(false);
+    closePreparationSession();
+    resumePreparationSession("guest");
+    claimPreparationSession(PROJECT);
+    expect(takeSketchRequest(PROJECT)).toBe(false);
   });
 });
 

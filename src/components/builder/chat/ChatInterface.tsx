@@ -1639,16 +1639,30 @@ export function ChatInterface({
   const startFromWelcome = useCallback((options?: WelcomeStartOptions) => welcomeStartRef.current(options), []);
   const welcomeCanStartPrepared = !chatId && !submitDisabled && Boolean(input.trim());
   const welcomeCanStart = welcomeCanStartPrepared && routeDescription.tone === "build";
+  // Only an explicit «Bygg direkt» on Fri text may choose a first build instead of
+  // the arrow's source reader / question. No URL, hydration or agent can trigger it.
+  const canChooseDirect = welcomeCanStartPrepared && !welcomeCanStart && !builderLocked &&
+    !parseStopDirective(input.trim()) && !resolveVideoGenerationIntent(input, files);
+  const directRef = useRef<() => void>(() => {});
+  useEffect(() => {
+    directRef.current = () => {
+      if (!canChooseDirect || activeComposerScopeRef.current !== composerScope) return;
+      rememberSentBox(input.trim());
+      void sendMessagePayload(input.trim(), { userBuild: true, planMode: continuePlanMode || undefined });
+    };
+  });
+  const chooseDirect = useCallback(() => directRef.current(), []);
   // The level the start sends (`useCreateChat`: the same canonical tier and label).
   const welcomeTierLabel = selectedModelTier ? MODEL_LABELS[canonicalizeModelId(selectedModelTier) ?? "max"] : null;
   useEffect(() => {
     publishWelcomeComposer(chatId ? null : {
       draft: input,
       start: welcomeCanStart ? startFromWelcome : null,
+      startDirect: canChooseDirect ? chooseDirect : null,
       startPrepared: welcomeCanStartPrepared ? startFromWelcome : null,
       tierLabel: welcomeTierLabel,
     });
-  }, [chatId, input, welcomeCanStart, welcomeCanStartPrepared, startFromWelcome, welcomeTierLabel]);
+  }, [chatId, input, welcomeCanStart, welcomeCanStartPrepared, startFromWelcome, welcomeTierLabel, canChooseDirect, chooseDirect]);
   useEffect(() => () => publishWelcomeComposer(null), []);
   // L5c PR N: while the preparation shows Alina's column, her dialogue lives there (one interview, not two).
   const preparationAlinaShown = usePreparationAlinaShown();

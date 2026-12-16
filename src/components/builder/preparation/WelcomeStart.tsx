@@ -29,6 +29,7 @@ import {
 } from "@/lib/builder/preparation/preparation-session";
 import type { DesignTheme } from "@/lib/builder/theme-presets";
 import { useWelcomeComposer } from "@/lib/builder/welcome-composer-bridge";
+import { PREPARATION_PROMPT_MAX_CHARS } from "@/lib/builder/preparation/schema";
 import { cn } from "@/lib/utils";
 import { PreparationPanel } from "./PreparationPanel";
 
@@ -45,8 +46,9 @@ function ChatLocation() {
   );
 }
 
-/** The builder's own entry may be prepared; the shell passes `null` for the others. */
+/** Free text additionally offers an explicit first question to Alina. */
 export interface WelcomePreparationEntry {
+  freeform?: boolean;
   /** The builder's project (`mediaProjectId`); `null` until it exists. */
   projectId: string | null;
   signedIn: boolean;
@@ -77,7 +79,8 @@ export function WelcomeStart({
   const hasEntry = preparation !== null;
   const projectId = preparation?.projectId ?? null;
   const signedIn = preparation?.signedIn ?? false;
-  const preparing = hasEntry && signedIn && session.open;
+  const freeform = preparation?.freeform === true;
+  const preparing = hasEntry && signedIn && session.open && (!session.projectId || session.projectId === projectId);
 
   // A guest's session becomes the project's once the builder has one; another project's closes.
   useEffect(() => {
@@ -109,6 +112,7 @@ export function WelcomeStart({
     return (
       <PreviewBackdropStage motion statusKey="prepare" variant="prepare">
         <PreparationPanel
+          freeform={freeform}
           projectId={projectId}
           designTheme={designTheme}
           onDesignThemeChange={onDesignThemeChange}
@@ -119,11 +123,14 @@ export function WelcomeStart({
   }
 
   const welcomeDescription = welcomeComposer.draft;
-  const welcomeStart =
-    welcomeComposer.start && welcomeDescription.trim() ? welcomeComposer.start : null;
+  const welcomeStart = welcomeDescription.trim()
+    ? welcomeComposer.start ?? (freeform ? welcomeComposer.startDirect : null)
+    : null;
+  const tooLong = freeform && welcomeDescription.trim().length > PREPARATION_PROMPT_MAX_CHARS;
 
   const openPreparation = () => {
     if (!preparation) return;
+    if (tooLong || (freeform && !welcomeDescription.trim())) return;
     if (!signedIn) {
       // The guest signs in first; the draft brings the panel back after the return.
       const saveId = crypto.randomUUID();
@@ -133,11 +140,13 @@ export function WelcomeStart({
         preparationSaveId: saveId,
         ...pendingInitDraftChoices(),
       });
+      // Sign-in can replace the whole document. After either kind of return the
+      // customer explicitly asks from the restored panel, never from storage.
       openPreparationSession(null, { resumeSaveId: saveId });
       preparation.onRequestSignIn();
       return;
     }
-    openPreparationSession(projectId);
+    openPreparationSession(projectId, { sketchRequested: freeform });
   };
 
   return (
@@ -147,7 +156,11 @@ export function WelcomeStart({
           {hasPrefilledPrompt ? "Din beskrivning är klar" : "Vad vill du bygga?"}
         </h2>
         <p className="text-muted-foreground mb-4 text-sm leading-relaxed">
-          {hasPrefilledPrompt ? (
+          {freeform ? (
+            welcomeDescription.trim()
+              ? "Bygg från din beskrivning eller granska ett förslag på sidor, innehåll och stil först."
+              : <>Skriv vad du vill bygga i chatten <ChatLocation />.</>
+          ) : hasPrefilledPrompt ? (
             <>
               Den ligger i chatten <ChatLocation />.{" "}
               {welcomeStart
@@ -187,7 +200,7 @@ export function WelcomeStart({
         </Collapsible>
 
         {preparation ? (
-          <div className="mt-3 grid gap-2 sm:grid-cols-2">
+          <div className={cn("mt-3 grid gap-2", freeform ? "grid-cols-1" : "sm:grid-cols-2")}>
             {welcomeStart ? (
               <Button type="button" onClick={() => welcomeStart()}>
                 Bygg direkt
@@ -198,15 +211,20 @@ export function WelcomeStart({
               ref={prepareButtonRef}
               type="button"
               variant={welcomeStart ? "outline" : "default"}
-              className={cn(!welcomeStart && "sm:col-span-2")}
+              className={cn(!freeform && !welcomeStart && "sm:col-span-2")}
+              disabled={tooLong || (freeform && (!welcomeDescription.trim() || (signedIn && !projectId)))}
               onClick={openPreparation}
             >
               <ClipboardList className="size-4" aria-hidden="true" />
-              Förbered
+              {freeform ? signedIn ? "Gör en skiss med Alina" : "Logga in för att skissa med Alina" : "Förbered"}
             </Button>
-            <p className="text-muted-foreground text-xs leading-relaxed sm:col-span-2">
-              Förbered: välj funktioner och utseende och berätta om företaget innan bygget startar.
-              {signedIn ? null : " Kräver inloggning."}
+            <p className={cn("text-muted-foreground text-xs leading-relaxed", !freeform && "sm:col-span-2")}>
+              {tooLong
+                ? "Korta beskrivningen till högst 20 000 tecken för att skissa med Alina."
+                : freeform
+                ? "Alina får din text och kan läsa publika webbsidor du nämner. Du godkänner skissen innan bygget startar."
+                : "Förbered: välj funktioner och utseende och berätta om företaget innan bygget startar."}
+              {signedIn ? null : freeform ? " Efter inloggningen väljer du Gör en skiss med Alina." : " Kräver inloggning."}
             </p>
           </div>
         ) : welcomeStart ? (

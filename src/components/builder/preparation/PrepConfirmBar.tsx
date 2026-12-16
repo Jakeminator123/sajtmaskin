@@ -60,6 +60,7 @@ function refusalItems(refusal: PreparationStartRefusal | null): string[] {
 }
 
 export interface PrepConfirmBarProps {
+  sketchNotice?: string | null;
   pendingPhotos?: boolean;
   pendingAddress?: boolean;
   controller: Pick<PreparationController, "confirm" | "saveNow" | "status" | "revision" | "dirty">;
@@ -90,6 +91,7 @@ export function describeSourcesUnreadable(items: string[]): string {
 }
 
 export function PrepConfirmBar({
+  sketchNotice,
   pendingPhotos = false,
   pendingAddress = false,
   controller,
@@ -119,10 +121,10 @@ export function PrepConfirmBar({
   const items = refusalItems(refusal);
   const blockedByCapacity = shownCapacity ? capacityNeedsChanges(shownCapacity) || !acknowledged : false;
   const stale = controller.status === "stale";
-  const disabled = busy || starting || !canStart || stale || blockedByCapacity || pendingPhotos || pendingAddress;
+  const disabled = busy || starting || !canStart || stale || blockedByCapacity || pendingPhotos || pendingAddress || Boolean(sketchNotice);
 
   const confirmAndBuild = async () => {
-    if (busyRef.current || pendingPhotos || pendingAddress) return;
+    if (busyRef.current || pendingPhotos || pendingAddress || sketchNotice) return;
     busyRef.current = true;
     setBusy(true);
     onBusyChange?.(true);
@@ -194,6 +196,7 @@ export function PrepConfirmBar({
           Skriv vad du vill bygga i chatten först. Texten följer med i underlaget.
         </p>
       ) : null}
+      {sketchNotice && <p role="status" className="text-xs">{sketchNotice}</p>}
       {pendingPhotos && <p className="text-xs">Godkänn eller avmarkera bilderna innan du bygger.</p>}
       <Button type="button" className="w-full" disabled={disabled} onClick={() => void confirmAndBuild()}>
         {busy || starting ? <Loader2 className="size-4 animate-spin" aria-hidden="true" /> : null}

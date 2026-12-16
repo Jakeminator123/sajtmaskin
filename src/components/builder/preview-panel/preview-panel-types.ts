@@ -109,7 +109,7 @@ export interface PreviewPanelProps {
    * build (the project is `mediaProjectId`). `null` for guided, kostnadsfri
    * and audit entries, which keep today's welcome.
    */
-  preparationEntry?: { signedIn: boolean; onRequestSignIn: () => void } | null;
+  preparationEntry?: { signedIn: boolean; onRequestSignIn: () => void; freeform?: boolean } | null;
   refreshToken?: number;
   /**
    * Called after a manual file save. When the Fast Edit Lane created a new minor

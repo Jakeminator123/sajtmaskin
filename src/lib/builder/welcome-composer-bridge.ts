@@ -34,6 +34,8 @@ export interface WelcomeComposerSnapshot {
    * a build. `null` while sending is not possible (empty, uploading, busy).
    */
   start: ((options?: WelcomeStartOptions) => void) | null;
+  /** Explicit free-text build click when the composer's arrow would ask a question or read a URL. */
+  startDirect?: (() => void) | null;
   /**
    * L5b PR M: starts the first build from a confirmed preparation. The server
    * builds only from the frozen basis, so the chat text's own routing (a web
@@ -61,11 +63,12 @@ export function publishWelcomeComposer(next: WelcomeComposerSnapshot | null): vo
   const draft = next?.draft ?? "";
   const start = next?.start ?? null;
   const startPrepared = next?.startPrepared ?? null;
-  const filled = Boolean(draft || start || startPrepared);
+  const startDirect = next?.startDirect ?? null;
+  const filled = Boolean(draft || start || startPrepared || startDirect);
   const tierLabel = filled ? next?.tierLabel ?? null : null;
   if (draft === snapshot.draft && start === snapshot.start && startPrepared === (snapshot.startPrepared ?? null) &&
-      tierLabel === (snapshot.tierLabel ?? null)) return;
-  snapshot = filled ? { draft, start, startPrepared, ...(tierLabel && { tierLabel }) } : EMPTY_SNAPSHOT;
+      startDirect === (snapshot.startDirect ?? null) && tierLabel === (snapshot.tierLabel ?? null)) return;
+  snapshot = filled ? { draft, start, startPrepared, ...(startDirect && { startDirect }), ...(tierLabel && { tierLabel }) } : EMPTY_SNAPSHOT;
   for (const listener of listeners) listener();
 }
 
