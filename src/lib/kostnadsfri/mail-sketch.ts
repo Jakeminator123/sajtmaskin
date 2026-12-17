@@ -1,7 +1,7 @@
 import { alinaPlanBuildHints, alinaPlanPartHint, buildAlinaPlan, type AlinaPlanAnswer, type AlinaPlanPartId, type AlinaPlanSite } from "./alina-plan";
 import type { QuickDraftSection } from "./quick-site-themed";
 import { withoutContacts } from "./contact-details";
-import { draftLookLayout, type DraftLookOption } from "./draft-look";
+import { draftLookLayout, photoSketchTheme, type DraftLookOption } from "./draft-look";
 import { applySketchOps, createEmptySketch } from "@/lib/alina-library/sketch/operations";
 import { cleanSketchTitle } from "@/lib/alina-library/sketch/sequence";
 import { suggestSectionBlocks } from "@/lib/builder/preparation/sketch-sections";
@@ -49,6 +49,7 @@ export type StartPageSection = {
 };
 
 export type StartPageFloor = {
+  motion?: "off" | "minimal";
   /** The start page's sections, in order: the draft's floor with the chosen parts it lacks. */
   sections: StartPageSection[];
   /** The labels of the parts the company took out on the cube: preselected, then removed. */
@@ -112,12 +113,19 @@ export function orderMailSections(draft: readonly DraftSectionRef[], planSite: A
 
 /** The cube, the project and the free first build use exactly the same ordered sections.
  * Recreate from the server's own plan on submission. No customer HTML or executable code. */
-export function mailSketch(floor: StartPageFloor, name: string, look?: DraftLookOption) {
+export function mailSketch(floor: StartPageFloor, name: string, look?: DraftLookOption, template?: string) {
   const sketch = createEmptySketch(withoutContacts(name));
+  const photo = photoSketchTheme(template);
+  if (photo) {
+    const { background, primary, accent, fontHeading } = photo;
+    sketch.tokens = { ...sketch.tokens, background, primary, accent, fontHeading };
+  }
+  if (floor.motion) sketch.tokens.motion = floor.motion;
   const colors = look?.colours;
   if (colors) sketch.tokens = { ...sketch.tokens, primary: colors.deep, accent: colors.accent, background: colors.paper };
   const result = applySketchOps(sketch, floor.sections.map((section) => ({
     op: "add_part", kind: "section", slot: section.part ?? null,
+    ...(floor.motion === "minimal" && { effects: [{ id: "scroll-reveal" as const, origin: "added" as const }] }),
     ...(section.kind === "hero" && look && draftLookLayout(look.look) === 1 && {
       tokens: { background: look.colours.deep, primary: look.colours.paper },
     }),
@@ -125,9 +133,13 @@ export function mailSketch(floor: StartPageFloor, name: string, look?: DraftLook
   })), "alina");
   // Never publish a partial page if a future template exceeds the sketch limits.
   if (result.failed) return null;
-  const projected = suggestSectionBlocks(result.sketch);
-  if (!look) return projected;
-  const heroLayout = draftLookLayout(look.look);
-  return { ...projected, parts: projected.parts.map((part, index) =>
-    floor.sections[index]?.kind === "hero" ? { ...part, heroLayout } : part) };
+  // Infer from the plan's roles. A headline such as "Priser" must not replace the hero.
+  const projected = suggestSectionBlocks({
+    ...result.sketch,
+    parts: result.sketch.parts.map((part, index) => ({ ...part, title: floor.sections[index]?.label || "Avsnitt" })),
+  });
+  return { ...projected, parts: projected.parts.map((part, index) => ({
+    ...part, title: result.sketch.parts[index].title,
+    ...(look && floor.sections[index]?.kind === "hero" && { heroLayout: draftLookLayout(look.look) }),
+  })) };
 }

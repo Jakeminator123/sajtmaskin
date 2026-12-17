@@ -372,8 +372,8 @@ const SURFACES: SurfaceEntry[] = [
   {
     surface: "Förslagssidan på kampanjmejlets länk (`/kostnadsfri/<slug>`)",
     who: "Besökaren från mejlet, utan inloggning",
-    what: "Kuben: hälsning, frågor, stil och plan. Fast manus per bransch, inget modellanrop. Knappen startar första bygget.",
-    sources: ["src/lib/kostnadsfri/alina-questions.ts", "src/components/kostnadsfri/alina-cube.tsx"],
+    what: "Vid en ledig byggstart visas företagets skiss direkt. Alina ställer branschfrågor enligt manus. Kunden ändrar rubriker, innehåll, färger och rörelse före första bygget. Skissen uppdateras lokalt. Modellen får svar och val vid byggstart.",
+    sources: ["src/lib/kostnadsfri/alina-questions.ts", "src/components/kostnadsfri/alina-cube.tsx", "src/components/kostnadsfri/MailSketch.tsx", "src/lib/kostnadsfri/mail-sketch.ts"],
     decisions: [DECISION.direktlank, DECISION.kub, DECISION.forstaBygget],
   },
   {
@@ -404,7 +404,7 @@ const SURFACES: SurfaceEntry[] = [
   {
     surface: "Registerlabbet `/admin/alina-bibliotek`",
     who: "Bara admin",
-    what: "Slår upp i registerbiblioteket och i Sajtmaskins register, visar förslag som kort, ändrar skissen på skissbordet och skriver ett byggdirektiv. Bygger ingenting och ändrar ingen sajt.",
+    what: "Söker i biblioteken, visar enskilda byggblock och granskar licenser och förslag. Admin kan prova kundens licensfilter i katalogen. Projektets skiss redigeras i byggaren.",
     sources: [
       "src/app/admin/alina-bibliotek/page.tsx",
       "src/app/api/admin/alina-library/chat/route.ts",

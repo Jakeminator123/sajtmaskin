@@ -3,19 +3,16 @@ import { z } from "zod";
 import {
   LIBRARY_LANES,
   LIBRARY_LIMITS,
-  type LibraryChatEvent,
   type LibraryLane,
   type LibraryTurnEvent,
 } from "@/lib/alina-library/contract";
 import { isLibraryConfigured, libraryProblemText } from "@/lib/alina-library/library-client.server";
-import { readExistingLibraryItemSource } from "@/lib/alina-library/library-facts.server";
 import { isLibraryGatewayConfigured } from "@/lib/alina-library/library-gateway.server";
 import { runLibraryTurn } from "@/lib/alina-library/library-loop.server";
 import { LIBRARY_PROJECT_MAX_CHARS } from "@/lib/alina-library/library-prompt";
 import { createPresentationToolProvider } from "@/lib/alina-library/providers/presentation.server";
-import { createSajtmaskinToolProvider } from "@/lib/alina-library/providers/sajtmaskin.server";
+import { catalogueLicenceUnverified, createSajtmaskinToolProvider } from "@/lib/alina-library/providers/sajtmaskin.server";
 import { createStudioToolProvider } from "@/lib/alina-library/providers/studio.server";
-import { createSketchToolProvider } from "@/lib/alina-library/sketch/tools.server";
 import type { LibraryToolProvider } from "@/lib/alina-library/tool-provider";
 import { readRequestJsonWithLimit } from "@/lib/api/read-limited-body";
 import { requireAdminAccess } from "@/lib/auth/admin";
@@ -36,11 +33,8 @@ const requestSchema = z.strictObject({
   question: z.string().trim().min(1).max(LIBRARY_LIMITS.maxQuestionChars),
   session: z.string().max(110).optional(),
   lane: z.enum(LIBRARY_LANES).optional(),
+  customerCatalogue: z.boolean().optional(),
   project: z.string().max(LIBRARY_PROJECT_MAX_CHARS).optional(),
-  /** Passed through untouched; the sketch provider validates it. */
-  sketch: z.unknown().optional(),
-  /** The build basis revision the lab read the sketch from; echoed on every `sketch` event. */
-  baseRevision: z.number().int().min(1).nullable().optional(),
 });
 
 /**
@@ -96,14 +90,10 @@ export async function POST(request: NextRequest) {
         console.warn("[alina-library/chat] library tools unavailable:", error instanceof Error ? error.message : "unknown");
         return NextResponse.json({ error: libraryProblemText(error) }, { status: 503, headers: privateHeaders });
       }
-      const sketch = createSketchToolProvider(parsed.data.sketch, {
-        readSource: (ref, signal) => readExistingLibraryItemSource(ref, signal),
-      });
       const providers: LibraryToolProvider[] = [
         studio,
-        createSajtmaskinToolProvider(),
-        createPresentationToolProvider({ sketchRevision: () => sketch?.current().revision ?? null }),
-        ...(sketch ? [sketch] : []),
+        createSajtmaskinToolProvider(parsed.data.customerCatalogue ? { excludeRegistry: catalogueLicenceUnverified } : {}),
+        createPresentationToolProvider({ sketchRevision: () => null }),
       ];
 
       const stop = new AbortController();
@@ -113,14 +103,12 @@ export async function POST(request: NextRequest) {
         start(controller) {
           let ended = false;
           let closed = false;
-          const baseRevision = parsed.data.baseRevision ?? null;
           const emit = (turnEvent: LibraryTurnEvent) => {
             if (closed || ended) return;
             if (turnEvent.type === "done" || turnEvent.type === "error") ended = true;
-            // A sketch change says which revision it was made from, so a late one cannot overwrite a newer save.
-            const event: LibraryChatEvent = turnEvent.type === "sketch" ? { ...turnEvent, baseRevision } : turnEvent;
+            if (turnEvent.type === "sketch") return;
             try {
-              controller.enqueue(encoder.encode(`${JSON.stringify(event)}\n`));
+              controller.enqueue(encoder.encode(`${JSON.stringify(turnEvent)}\n`));
             } catch {
               closed = true;
             }
@@ -137,7 +125,7 @@ export async function POST(request: NextRequest) {
             emit,
             userName: access.user.name,
             userId: access.user.id,
-            sketchTools: Boolean(sketch),
+            sketchTools: false,
           })
             .catch((error: unknown) => {
               console.error("[alina-library/chat] turn failed:", error instanceof Error ? error.message : "unknown");

@@ -666,6 +666,31 @@ describe("Fri text → Alina", () => {
   const sketchButton = () => screen.getByRole("button", { name: "Gör en skiss med Alina" });
   const confirm = () => screen.getByRole("button", { name: "Bekräfta och bygg" }) as HTMLButtonElement;
 
+  it("reopens the saved project from its sketch link without asking, saving or building", async () => {
+    const url = window.location.href;
+    try {
+      startServer({ alina: true, alinaAnswer });
+      server.state.revision = 3;
+      server.state.basis = { ...emptyPreparationBasis(), prompt, sketch: proposal };
+      window.history.replaceState(null, "", "/builder?project=" + PROJECT + "&skiss=1&buildMethod=freeform");
+      welcome();
+      await settle();
+      expect(screen.getByText("Lunchmeny")).toBeTruthy();
+      expect(server.calls.every((call) => call.method === "GET")).toBe(true);
+      expect(start).not.toHaveBeenCalled();
+      fireEvent.click(screen.getByRole("button", { name: /Tillbaka till Bygg direkt/ }));
+      await settle();
+      expect(window.location.search).not.toContain("skiss=");
+      expect(window.location.search).toContain("buildMethod=freeform");
+      fireEvent.click(sketchButton());
+      await settle();
+      expect(window.location.search).toContain("skiss=1");
+      expect(server.calls.filter((call) => call.url === ROUTE + "/alina")).toHaveLength(0);
+    } finally {
+      window.history.replaceState(null, "", url);
+    }
+  });
+
   it("only starts on click and sends the ordinary draft directly without preparation", async () => {
     startServer();
     welcome();

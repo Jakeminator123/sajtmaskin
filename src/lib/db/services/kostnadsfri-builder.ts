@@ -35,6 +35,7 @@ import {
   readQuickBuilderCampaignMarker,
   type QuickBuilderCampaignMarker,
 } from "@/lib/kostnadsfri/quick-builder-campaign";
+import type { SketchEdits } from "@/lib/kostnadsfri/sketch-edits";
 import { withDraftLook, type DraftLookId } from "@/lib/kostnadsfri/draft-look";
 import { KOSTNADSFRI_DRAFT_EDIT_KIND } from "@/lib/kostnadsfri/draft-version";
 import { buildQuickBuilderFiles } from "@/lib/kostnadsfri/quick-builder-files";
@@ -76,7 +77,7 @@ type Input = {
    * Alina's answers. Stored as a one-time pending start only when this call
    * creates the project and `viewKey` is the mail's own 27-char token.
    */
-  start?: { answers: NormalizedAlinaAnswer[]; sections?: string[]; style?: AlinaStyleId; look?: DraftLookId; onePage?: true };
+  start?: { answers: NormalizedAlinaAnswer[]; sections?: string[]; style?: AlinaStyleId; look?: DraftLookId; edits?: SketchEdits; onePage?: true };
 };
 
 type BuilderTransaction = Parameters<Parameters<typeof db.transaction>[0]>[0];
@@ -312,6 +313,7 @@ export async function openQuickBuilder(input: Input) {
           answers: input.start.answers,
           ...(input.start.sections ? { sections: input.start.sections } : {}),
           ...(input.start.style ? { style: input.start.style } : {}),
+          ...(input.start.edits && { edits: input.start.edits }),
           ...(input.start.look !== undefined ? { look: input.start.look } : {}),
           ...(input.start.onePage ? { onePage: true as const } : {}),
           ...(serverTrace ? { correlation: serverTrace } : {}),

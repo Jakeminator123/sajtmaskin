@@ -123,7 +123,7 @@ export const ADMIN_SECTIONS: readonly AdminSection[] = [
     href: "/admin/alina-bibliotek",
     label: "Alinas bibliotek",
     description:
-      "Prova hur Alina letar bland byggblocken och lägger upp en skiss, steg för steg, innan riktiga sidan byggs.",
+      "Sök med Alina och granska byggblock, effekter, källor och licenser i biblioteken.",
     icon: LibraryBig,
     kind: "write",
   },

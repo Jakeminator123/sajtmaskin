@@ -64,6 +64,7 @@ export type AlinaStart = {
    * shows what the build makes. Set by the server page (`draft-floor.ts`
    * `draftPlanParts`), which keeps the theme registry off the client.
    */
+  planPhotos?: ReturnType<typeof import("./quick-site").quickSketchPhotos>;
   planSections?: import("./mail-sketch").DraftSectionRef[];
   /**
    * Alina's personal wording on the campaign mail's page (H30 PR B), only

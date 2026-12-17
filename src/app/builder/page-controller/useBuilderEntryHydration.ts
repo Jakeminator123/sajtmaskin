@@ -363,7 +363,8 @@ export function useBuilderEntryHydration({
   // Load latest chat for project when project is in URL but chatId is not
   useEffect(() => {
     if (!projectParam || chatIdParam || chatId) return;
-    if (entry.entryKind !== "project-restore") return;
+    // A sketch bookmark targets preparation even when this project also has a chat.
+    if (entry.entryKind !== "project-restore" || searchParams.get("skiss") === "1") return;
     let isActive = true;
     const controller = new AbortController();
 

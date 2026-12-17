@@ -11,7 +11,7 @@ import { isThemedQuickSite } from "@/lib/kostnadsfri/quick-site-themed";
 import { QUICK_THEMES } from "@/lib/kostnadsfri/quick-site-themes";
 import { prepareQuickMailTokens } from "@/lib/kostnadsfri/quick-mail-link";
 import { newQuickDemo, quickInviteUrl, type QuickDemo } from "@/lib/kostnadsfri/quick-access";
-import { prepareQuickSite } from "@/lib/kostnadsfri/quick-site";
+import { prepareQuickSite, quickSketchPhotos } from "@/lib/kostnadsfri/quick-site";
 import KostnadsfriSlugPage from "./page";
 
 const api = vi.hoisted(() => ({ page: vi.fn(), reentry: vi.fn() }));
@@ -118,7 +118,8 @@ describe("/kostnadsfri/[slug] med mejlets korta länk och Alinas hälsning", () 
   it.each([undefined, "accounts", "admin"])("visar dagens hälsning utan campaign (%s)", async (audience) => {
     if (audience) vi.stubEnv("ALINA_AVATAR_AUDIENCE", audience);
     const alina = await mailPage();
-    expect(alina).toEqual({ ...buildAlinaStart(draft.site), planSections: draftSectionRefs(draft.site) });
+    expect(alina).toEqual({ ...buildAlinaStart(draft.site), planSections: draftSectionRefs(draft.site), planPhotos: quickSketchPhotos(draft.site) });
+    expect(alina.planPhotos?.hero.src.startsWith("data:image/webp;base64,")).toBe(true);
     expect(alina.intro.lines[0]).toBe("Hej Fika, jag är Alina.");
     expect(JSON.stringify(alina)).not.toContain("Jakob");
   });

@@ -93,6 +93,24 @@ export function WelcomeStart({
     if (hasEntry) bindInitBuildChoicesToProject(projectId);
   }, [hasEntry, projectId]);
 
+  const wasPreparingRef = useRef(preparing);
+  // Reopen only this project's preparation. A reload or a library link must
+  // never spend a turn, replace a saved sketch or trigger a build.
+  useEffect(() => {
+    if (!hasEntry || !signedIn || !projectId) return;
+    const url = new URL(window.location.href);
+    if (url.searchParams.get("project") !== projectId || url.searchParams.has("chatId")) return;
+    if (url.searchParams.get("skiss") === "1" && !session.open && !wasPreparingRef.current) {
+      openPreparationSession(projectId);
+      return;
+    }
+    if (preparing) url.searchParams.set("skiss", "1");
+    else if (wasPreparingRef.current) url.searchParams.delete("skiss");
+    else return;
+    // Let App Router update useSearchParams when leaving or entering the sketch.
+    if (url.href !== window.location.href) window.history.replaceState(null, "", url);
+  }, [hasEntry, signedIn, projectId, preparing, session.open]);
+
   // Signed in on this page: the guest's saved return has done its job.
   const resumeSaveId = session.resumeSaveId;
   useEffect(() => {
@@ -102,7 +120,6 @@ export function WelcomeStart({
 
   // Back from the panel with the keyboard: focus lands on «Förbered» again.
   const prepareButtonRef = useRef<HTMLButtonElement>(null);
-  const wasPreparingRef = useRef(preparing);
   useEffect(() => {
     if (wasPreparingRef.current && !preparing) prepareButtonRef.current?.focus();
     wasPreparingRef.current = preparing;

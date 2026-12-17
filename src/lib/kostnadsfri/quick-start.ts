@@ -12,6 +12,7 @@ import type { AlinaBuildGuide } from "./alina-build-guide";
 import type { AlinaQuestionId } from "./alina-questions";
 import type { NormalizedAlinaAnswer } from "./alina-start-prompt";
 import { readAlinaStyle, type AlinaStyleId } from "./alina-style";
+import { sketchEditsSchema, type SketchEdits } from "./sketch-edits";
 import { readDraftLook, type DraftLookId } from "./draft-look";
 
 export const QUICK_START_PARAM = "quickStart";
@@ -70,6 +71,7 @@ export type QuickStartRecord = {
   style?: AlinaStyleId;
   /** The draft's look chosen on the cube (`draft-look.ts`). Absent: the draft's own look. */
   look?: DraftLookId;
+  edits?: SketchEdits;
   /** One page, from an older client's tick (the card no longer has it: one page is the default). */
   onePage?: true;
   /** Referrer form `kostnadsfri-klick/<variant>/<mailId>`. */
@@ -148,6 +150,7 @@ export function readQuickStartRecord(extra: unknown): QuickStartRecord | null {
       (record.sections !== undefined && (!Array.isArray(record.sections) || record.sections.length > 20 ||
         record.sections.some((id) => typeof id !== "string" || !SECTION_ID.test(id)))) ||
       (record.style !== undefined && !readAlinaStyle(record.style)) ||
+      (record.edits !== undefined && !sketchEditsSchema.safeParse(record.edits).success) ||
       (record.look !== undefined && readDraftLook(record.look) === undefined) ||
       (record.onePage !== undefined && record.onePage !== true)) return null;
   const answers = record.answers.map(readAnswer);
@@ -165,6 +168,7 @@ export function readQuickStartRecord(extra: unknown): QuickStartRecord | null {
     answers: read,
     ...(record.sections !== undefined ? { sections: record.sections } : {}),
     ...(record.style !== undefined ? { style: record.style } : {}),
+    ...(record.edits ? { edits: record.edits } : {}),
     ...(record.look !== undefined ? { look: record.look } : {}),
     ...(record.onePage === true ? { onePage: true as const } : {}),
     ...(record.correlation !== undefined ? { correlation: record.correlation } : {}),

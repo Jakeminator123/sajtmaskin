@@ -1,6 +1,9 @@
 import type { Metadata } from "next";
 import { redirect } from "next/navigation";
 import { LibraryLab } from "@/components/alina-library/LibraryLab";
+import { catalogueLicenceNote, catalogueLicenceUnverified } from "@/lib/alina-library/providers/sajtmaskin.server";
+import { PROPOSAL_SURFACE } from "@/lib/openclaw/component-proposal-catalog.server";
+import { OFFICIAL_REGISTRY, registryDescriptorsFor } from "@/lib/shadcn/registry-descriptors";
 import { getAdminUserForPage } from "@/lib/auth/admin";
 
 export const dynamic = "force-dynamic";
@@ -12,7 +15,7 @@ function adminFirstName(name: string | null | undefined): string | null {
   return first ? first.slice(0, 40) : null;
 }
 
-/** `?projekt=<id>`: the project whose build basis keeps the sketch. The preparation routes prove it is the admin's own. */
+/** Older bookmarks open the same owner-checked project in the builder. */
 function projectParam(value: string | string[] | undefined): string | null {
   const id = (Array.isArray(value) ? value[0] : value)?.trim();
   return id && id.length <= 200 ? id : null;
@@ -30,5 +33,12 @@ export default async function AlinaLibraryPage({
     return null;
   }
   const projectId = projectParam((await searchParams).projekt);
-  return <LibraryLab firstName={adminFirstName(access.user.name)} projectId={projectId} />;
+  if (projectId) redirect(`/builder?${new URLSearchParams({ project: projectId, skiss: "1" })}`);
+  const registries = [OFFICIAL_REGISTRY, ...registryDescriptorsFor(PROPOSAL_SURFACE).map((r) => r.namespace)]
+    .map((namespace) => ({
+      namespace,
+      licence: catalogueLicenceNote(namespace),
+      customer: !catalogueLicenceUnverified(namespace),
+    }));
+  return <LibraryLab firstName={adminFirstName(access.user.name)} registries={registries} />;
 }

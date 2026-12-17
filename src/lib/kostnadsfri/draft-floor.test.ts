@@ -227,6 +227,11 @@ describe("the draft's sections as the start page's floor", () => {
   });
 
   it("covers a photo template: its hero and its offer, then the chosen parts", () => {
+    const renamed = startPageFloor(cafe, [], [], { headings: [{ key: "hero-start-1", title: "Priser och öppettider" }] });
+    const sketch = projectMailSketch(cafe, renamed, "Kafé")!;
+    expect(sketch.parts[0]).toMatchObject({ title: "Priser och öppettider", source: { name: "saas-hero" } });
+    expect(sketch.tokens).toMatchObject({ background: "#fbf7ef", primary: "#302b25", fontHeading: "Georgia" });
+    expect(projectMailSketch(cafe, renamed, "Kafé", undefined, "minimal")?.tokens.fontHeading).toBeNull();
     const floor = startPageFloor(cafe, [], alinaPlanDefaults(cafe as never));
     expect(floor.sections.slice(0, 2).map((section) => [section.source, section.kind, section.part]))
       .toEqual([["draft", "hero", "start"], ["draft", "offer", "utbud"]]);
