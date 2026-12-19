@@ -81,9 +81,17 @@ def balance():
     return f"Kontosaldo {amount:.2f} USD.".replace(".", ",", 1) + note
 
 
+# Same cheap/fast OpenAI id as Alina's light/balanced lanes and the rest of
+# Sajtmaskin's small Responses calls. GPT-6.2 Sol rejects effort `none`.
+OPENAI_PROBE_MODEL = "gpt-6.2-sol"
+OPENAI_PROBE_MAX_OUTPUT_TOKENS = 8192
+
+
 def openai_probe():
     req = urllib.request.Request("https://api.openai.com/v1/responses", data=json.dumps({
-        "model": "gpt-4o-mini", "input": "Reply OK.", "max_output_tokens": 16, "store": False,
+        "model": OPENAI_PROBE_MODEL, "input": "Reply OK.",
+        "max_output_tokens": OPENAI_PROBE_MAX_OUTPUT_TOKENS,
+        "reasoning": {"effort": "low"}, "store": False,  # pragma: allowlist secret
     }).encode(), headers={"Authorization": "Bearer " + checked_key("OpenAI", "OPENAI_API_KEY"),
                           "Content-Type": "application/json"})
     data = read_json("OpenAI", req, timeout=12)
