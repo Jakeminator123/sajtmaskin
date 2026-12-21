@@ -167,6 +167,9 @@ describe("suggestPartKind", () => {
     ["a recharts component", item(`import { AreaChart } from "recharts";`, { name: "sales-overview" }), "chart"],
     ["a dialog", item("export function Dialog() {}", { name: "dialog" }), "modal"],
     ["a drawer", item("export function FamilyDrawer() {}", { name: "family-drawer" }), "modal"],
+    // K10 on #2281: the grid is on the page, only the enlarged view opens.
+    ["a lightbox gallery", item("export function GalleryLightbox() {}", { name: "gallery-lightbox" }), "component"],
+    ["a lightbox gallery block", item("export default function Gallery() {}", { name: "lightbox-gallery-02", type: "registry:block" }), "section"],
     ["a block", item("export default function Page() {}", { name: "login-03", type: "registry:block" }), "section"],
     ["a dashboard block that uses recharts", item(`import { AreaChart } from "recharts";`, { name: "dashboard-01", type: "registry:block" }), "section"],
     ["a hero by name", item("<section />", { name: "hero-parallax" }), "section"],

@@ -19,7 +19,6 @@ import {
   getProjectData,
   setProjectThumbnail,
 } from "@/lib/db/services/projects";
-import { deleteCache } from "@/lib/data/redis";
 import {
   assertPreviewUrlAllowed,
   isAllowedCaptureUrl,
@@ -56,15 +55,6 @@ function blobOwnerSegment(userId: string | null, sessionId: string | null): stri
     return `sess-${createHash("sha256").update(sessionId).digest("hex").slice(0, 12)}`;
   }
   return "anonymous";
-}
-
-function ownerCacheSegments(userId: string | null, sessionId: string | null): string[] {
-  const segments = [
-    userId && sessionId ? `user:${userId}:session:${sessionId}` : null,
-    userId ? `user:${userId}` : null,
-    sessionId ? `session:${sessionId}` : null,
-  ].filter((value): value is string => Boolean(value));
-  return segments.length > 0 ? Array.from(new Set(segments)) : ["anonymous"];
 }
 
 function isReplacedProjectThumbnail(previous: string, uploadedUrl: string, requestUrl: string): boolean {
@@ -230,15 +220,7 @@ async function handlePOST(
       await deleteBlob(previous).catch(() => undefined);
     }
 
-    // "Mina projekt" is Redis-cached — invalidate so the new thumbnail shows.
-    const ownerKeys = ownerCacheSegments(user?.id ?? null, sessionId);
-    await Promise.all([
-      deleteCache(`project:${id}`),
-      ...ownerKeys.map((key) => deleteCache(`project:${id}:${key}`)),
-      deleteCache("projects:list"),
-      ...ownerKeys.map((key) => deleteCache(`projects:list:${key}`)),
-    ]).catch(() => undefined);
-
+    // «Mina projekt» är cachad i Redis; `setProjectThumbnail` nollar den.
     return NextResponse.json({ success: true, thumbnailPath: uploaded.url });
   } catch (error) {
     // Previewen navigerade om (eller deadline slog till) mitt i captureringen.

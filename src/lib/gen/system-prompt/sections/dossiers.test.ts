@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import {
   getAllDossiers,
@@ -902,5 +904,111 @@ describe("renderDossierBlocks — H13 installed server/shared files", () => {
     );
 
     expect(block).toMatchObject({ required: true, priority: 92 });
+  });
+});
+
+/**
+ * Leverans 4: a function the customer chose is delivered only when a page
+ * renders it. Only the customer's own choices get the mount line.
+ */
+describe("renderDossierBlocks — confirmed functions to mount", () => {
+  const entry = (id: string) => getAllDossiers().find((candidate) => candidate.id === id)!;
+  const selection = (...ids: string[]): DossierSelectionResult => ({
+    poolSize: ids.length,
+    byCapability: {},
+    selected: ids.map((id) => ({ entry: entry(id), reason: "capability-match", configured: false })),
+  });
+  const HEADING = "## Confirmed Functions To Mount";
+  // With the instructions file read, as the runtime selection carries it.
+  const withText = (...ids: string[]): DossierSelectionResult => {
+    const base = selection(...ids);
+    return { ...base, selected: base.selected.map((sel) => ({ ...sel, entry: { ...sel.entry, instructions: getDossierInstructions(sel.entry.class, sel.entry.id) } })) };
+  };
+
+  it("tells the model to render a clicked function's own component, on the start page when the order names no place", () => {
+    const text = renderDossierBlocks(selection("gallery-lightbox"), {
+      generationMode: "init", confirmedDossierIds: ["gallery-lightbox"],
+    }).join("\n");
+    expect(text).toContain(HEADING);
+    expect(text).toContain("- **Bildgalleri med lightbox** (`gallery-lightbox`): import and render `GalleryLightbox` from `@/components/gallery-lightbox`.");
+    expect(text).toContain("When the order names no place for it, render it on the start page (`app/page.tsx`)");
+    expect(text).toContain("Render it once, where the build order places it.");
+    expect(text).toContain("Use the dossier's own component file as shipped: do not rewrite it, add props or variants to it, or write your own version of the function");
+  });
+
+  // Pilot 2 (2026-12-14): no customer images and «hitta inte på» gave `const studioWorks = []` and a rewritten component.
+  it("forbids an empty chosen function and gives the gallery example images from the site's own image route", () => {
+    const text = renderDossierBlocks(selection("gallery-lightbox", "motion-reveal"), {
+      generationMode: "init", confirmedDossierIds: ["gallery-lightbox", "motion-reveal"],
+    }).join("\n");
+    const gallery = text.split("\n").find((line) => line.includes("(`gallery-lightbox`): import and render"))!;
+    expect(gallery).toContain("An empty list, or a «no images yet» state in its place, is not delivered: pass at least 6 items.");
+    expect(gallery).toContain("Invent no client names, prices, dates or claims in alt texts or captions.");
+    expect(gallery).toContain("`items: GalleryImage[]` (`{ src, alt, caption? }`");
+    expect(gallery).toContain("`src: \"/placeholder.svg?width=1200&height=900&text=<specific English subject>\"`");
+    expect(gallery).toContain("«Exempelbilder – byt till era egna»");
+    // The props named in the line are the shipped file's own.
+    const shipped = readFileSync(join(process.cwd(), "data/dossiers/soft/gallery-lightbox/components/gallery-lightbox.tsx"), "utf8");
+    expect(shipped).toContain("export interface GalleryImage {\n  src: string;\n  alt: string;\n  caption?: string;\n}");
+    expect(shipped).toMatch(/interface GalleryLightboxProps \{\n {2}items: GalleryImage\[\];\n {2}title\?: string;\n {2}className\?: string;\n\}/);
+    // A function without a content rule keeps its plain line.
+    expect(text).toContain("from `@/components/motion-primitives`.\n");
+  });
+
+  // R6 on #2289: example content only where it is spelled out; a map, table or QR keeps «no invented facts».
+  it("gives example content to no function without its own content rule", () => {
+    const text = renderDossierBlocks(selection("maplibre-map", "data-table", "qr-code"), {
+      generationMode: "init", confirmedDossierIds: ["maplibre-map", "data-table", "qr-code"],
+    }).join("\n");
+    expect(text).toContain(HEADING);
+    expect(text).not.toMatch(/example content|Exempel/i);
+  });
+
+  // R5 on #2289: the rewritable permission must not contradict «as shipped» for a mounted function.
+  it("excepts the mounted functions' files from the rewritable permission, and only when there are any", () => {
+    const mounted = renderDossierBlocks(withText("gallery-lightbox"), {
+      generationMode: "init", confirmedDossierIds: ["gallery-lightbox"],
+    }).join("\n");
+    expect(mounted).toContain("**rewritable** (except the functions under Confirmed Functions To Mount, whose files stay as shipped): you MAY adapt these files");
+    const plain = renderDossierBlocks(withText("gallery-lightbox"), { generationMode: "init" }).join("\n");
+    expect(plain).toContain("**rewritable**: you MAY adapt these files");
+  });
+
+  // R7 on #2289: the gallery's selected sections fit the 480-character cap, so no rule is cut.
+  it("keeps the gallery's selected instruction sections whole", () => {
+    const text = renderDossierBlocks(withText("gallery-lightbox"), { generationMode: "init" }).join("\n");
+    const own = text.slice(text.indexOf("— key instructions"));
+    expect(own).not.toContain(" …");
+    expect(own).toContain("Keep Escape-to-close and the visible close button.");
+    expect(own).toContain("their own URLs replace these.");
+    expect(own).toContain("No empty `items` or «no images yet» state, and no second mount.");
+  });
+
+  it("gives a brief or model pick no line, only the customer's own choice", () => {
+    const text = renderDossierBlocks(selection("gallery-lightbox", "motion-reveal"), {
+      generationMode: "init", confirmedDossierIds: ["gallery-lightbox"],
+    }).join("\n");
+    expect(text).toContain("(`gallery-lightbox`): import and render");
+    expect(text).not.toContain("(`motion-reveal`): import and render");
+    // Without confirmed choices (a follow-up, an import, a brief-only build) there is no block at all.
+    for (const confirmedDossierIds of [undefined, null, []]) {
+      expect(renderDossierBlocks(selection("gallery-lightbox"), { confirmedDossierIds }).join("\n")).not.toContain(HEADING);
+    }
+  });
+
+  it("leaves a hard function and one without a component to their own rules", () => {
+    const text = renderDossierBlocks(selection("calcom-booking", "native-video-embed"), {
+      generationMode: "init", confirmedDossierIds: ["calcom-booking", "native-video-embed"],
+    }).join("\n");
+    expect(text).not.toContain(HEADING);
+  });
+
+  it("names every component of a function with several, and keeps the block through a tight budget", () => {
+    const text = renderDossierBlocks(selection("motion-reveal"), {
+      generationMode: "init", confirmedDossierIds: ["motion-reveal"],
+    }).join("\n");
+    expect(text).toContain("import and render at least one of `Reveal`, `Stagger`, `StaggerItem`, `HoverLift` from `@/components/motion-primitives`.");
+    const block = splitContextIntoBudgetBlocks(text).find((candidate) => candidate.title === "Confirmed Functions To Mount");
+    expect(block).toMatchObject({ required: true, priority: 88 });
   });
 });

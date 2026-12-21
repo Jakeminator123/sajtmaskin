@@ -80,7 +80,7 @@ import {
   summarizeDesignReferences,
 } from "@/lib/gen/request-metadata";
 import { parseChatRequestMeta } from "./parse-chat-request-meta";
-import { agentBuildOrderPart, appendAgentBuildReferences } from "@/lib/openclaw/agent-build-order";
+import { AGENT_ORDER_CAPACITY_MESSAGE, agentBuildOrderPart, appendAgentBuildReferences } from "@/lib/openclaw/agent-build-order";
 import { getCurrentUser } from "@/lib/auth/auth";
 import { completeBuildRequest, settleBuildRequest, acceptBuildRequest, bindBuildRequestChat, failBuildRequest, identifyBuildRequest, readBuildStopRequested, replayBuildRequest, validBuildRequestId, type BuildRequest } from "@/lib/db/services/build-request";
 import {
@@ -211,7 +211,10 @@ async function createChatAfterAcquiringInitLock(input: {
   }
 }
 
-type PreparedStart = PreparedCreateRequest & { owner: PreparationOwner; key: string };
+type PreparedStart = PreparedCreateRequest & {
+  owner: PreparationOwner; key: string; sourcePhotos?: ReturnType<typeof normalizeRequestAttachments>;
+  heroPhotoUrl?: string;
+};
 
 const PREPARATION_REFUSALS = {
   not_latest: "Det finns en senare bekräftad version av byggunderlaget. Bygg från den.",
@@ -223,6 +226,7 @@ const PREPARATION_REFUSALS = {
   sketch_rejected: "Skissen kan inte byggas som den är. Ändra det som står nedan och bekräfta igen.",
   sources_changed: "Ett eller flera block i skissen har ändrats sedan bekräftelsen. Bekräfta byggunderlaget igen, så byggs de nya versionerna.",
   sources_unreadable: "Vi kunde inte läsa skissens block just nu. Försök igen om en stund. Inget har dragits och bekräftelsen gäller fortfarande.",
+  unsupported_entry: "Den här sajten kommer från ert mejl och byggs vidare i chatten här i byggaren. Ett bygge från byggunderlaget går inte att starta för den ännu. Inget har dragits.",
 } as const;
 
 const preparationRefusal = (status: number, reason: string, message: string, extra: Record<string, unknown> = {}) =>
@@ -253,6 +257,13 @@ async function claimPreparedStart(input: {
   if (!key) {
     return { response: preparationRefusal(400, "preparation_requires_build_request_id", "Bygget saknar beställnings-id.") };
   }
+  // Leverans 5 PR O: an invitation's project already has its chat, and its free first build runs as the
+  // campaign's follow-up there (`quickStart`). Here it would get a second chat on ordinary credits, so it is
+  // refused before the claim, the chat and the credits. Loaded on use, like the service below.
+  const campaign = await import("@/lib/db/services/kostnadsfri-preparation-prefill");
+  if (await campaign.isCampaignInvitationProject(input.projectId)) {
+    return { response: preparationRefusal(409, "preparation_unsupported_entry", PREPARATION_REFUSALS.unsupported_entry) };
+  }
   const owner: PreparationOwner = { userId: input.ownerUserId, projectId: input.projectId };
   // Loaded on use: the module binds the database client at import, and an ordinary start never needs it.
   const service = await import("@/lib/db/services/build-preparation");
@@ -270,6 +281,20 @@ async function claimPreparedStart(input: {
   if (!mapped.ok) {
     return { response: preparationRefusal(409, `preparation_${mapped.reason}`, PREPARATION_REFUSALS[mapped.reason],
       mapped.reason === "sketch_rejected" ? { items: mapped.items } : {}) };
+  }
+  const photos = claimed.frozen.basis.sourcePhotos;
+  if (photos?.length) {
+    try {
+      const { resolveSourcePhotos } = await import("@/lib/builder/preparation/source-photos.server");
+      const sourcePhotos = await resolveSourcePhotos(photos, owner);
+      if (!sourcePhotos) return { response: preparationRefusal(409, "preparation_photos_changed",
+        "En vald bild är inte längre tillgänglig i projektet. Ta bort den eller välj om bilden. Inget har dragits.") };
+      const heroPhotoUrl = sourcePhotos[photos.findIndex((photo) => photo.hero)]?.url;
+      return { start: { ...mapped.request, owner, key, sourcePhotos, heroPhotoUrl } };
+    } catch {
+      return { response: preparationRefusal(503, "preparation_photos_unreadable",
+        "Bilderna gick inte att kontrollera just nu. Försök igen. Inget har dragits.") };
+    }
   }
   return { start: { ...mapped.request, owner, key } };
 }
@@ -355,6 +380,15 @@ export async function handleCreateChatStreamPost(req: Request): Promise<Response
         const { message: submittedMessage, ...submittedOptions } = validationResult.data;
         if (!validBuildRequestId(req.headers.get("x-build-request-id"))) return attachSessionCookie(NextResponse.json({ error: "invalid_build_request_id" }, { status: 400 }));
         const submittedMeta = parseChatRequestMeta(submittedOptions.meta);
+        // Alina's order over a cap is refused whole before the project, claim,
+        // chat or credits, as in a follow-up (`chat-message-stream/handler.ts`).
+        if (submittedMeta.buildOrderRejection) {
+          return attachSessionCookie(NextResponse.json({
+            error: submittedMeta.buildOrderRejection.reason,
+            message: AGENT_ORDER_CAPACITY_MESSAGE,
+            overflow: submittedMeta.buildOrderRejection.overflow,
+          }, { status: 422 }));
+        }
         if (submittedOptions.meta?.buildOrder?.registryChoice) {
           return attachSessionCookie(NextResponse.json({
             error: "registry_choice_requires_version",
@@ -403,7 +437,7 @@ export async function handleCreateChatStreamPost(req: Request): Promise<Response
         const proposedMessage = studioOrder?.customerPrompt ?? message;
         const { attachments, projectId, system, modelId = DEFAULT_MODEL_ID, thinking, imageGenerations,
           materializeImages, chatPrivacy, meta } = options;
-        const requestAttachments = normalizeRequestAttachments(attachments);
+        const requestAttachments = prepared?.sourcePhotos ? [...prepared.sourcePhotos] : normalizeRequestAttachments(attachments);
         let parsedMeta = parseChatRequestMeta(meta);
         const explicitOriginal = readOriginalCustomerPrompt(parsedMeta, "");
         const customerMessage = explicitOriginal || proposedMessage;
@@ -515,7 +549,16 @@ export async function handleCreateChatStreamPost(req: Request): Promise<Response
         // Content approved in the sketch reaches the model without becoming input to feature and route detection.
         // So do a locked sketch's order text and its sources' seeds (L4 PR F): never read for dossiers or routes.
         let optimizedMessage = [promptOrchestration.finalMessage, studioOrder?.pageCopy,
-          prepared?.sketch?.orderText, prepared?.sketch?.sourceSeeds].filter(Boolean).join("\n\n");
+          prepared?.sketch?.orderText, prepared?.sketch?.sourceSeeds,
+          prepared?.sourcePhotos?.length && [
+            "APPROVED CUSTOMER PHOTOS. Use the exact URLs in the numbered list, in gallery order.",
+            ...(prepared.heroPhotoUrl ? [
+              `CUSTOMER-SELECTED HERO: ${prepared.heroPhotoUrl} MUST be the main visible image at the top of the homepage on desktop and mobile. Keep its original place in the gallery too. This overrides any suggested hero image.`,
+            ] : []),
+            "If there is a gallery, use exactly these photos as its items, even if fewer than six. No examples, stock, placeholders, duplicates or links to the old site. Never fetch any other source photo.",
+            ...prepared.sourcePhotos.map(({ url }, index) => `Photo ${index + 1}: ${url}`),
+          ].join("\n"),
+        ].filter(Boolean).join("\n\n");
         const trimmedSystemPrompt = [system?.trim(), studioOrder && STUDIO_PAGE_COPY_GUIDANCE].filter(Boolean).join("\n\n");
         const hasSystemPrompt = Boolean(trimmedSystemPrompt);
         const resolvedThinking =
@@ -554,7 +597,8 @@ export async function handleCreateChatStreamPost(req: Request): Promise<Response
           // kampanjprojekt ska visas som före H25. Bara för fältet i 402-svaret.
           campaignRefusalProjectId: metaPlanMode ? projectIdForChat : null,
           // D04, point B: a new build order waits out the account's quality-gate build block.
-        }, { qualityGateBuildBlock: !metaPlanMode });
+          // B1 on #2290: and the guard on our cost after the account's gate stops on our tooling.
+        }, { qualityGateBuildBlock: !metaPlanMode, ourCostBuildBlock: !metaPlanMode });
         if (!creditCheck.ok) {
           if (guidedOrder) {
             const latest = await readGuidedChatStart(projectIdForChat, guidedOrder.userId, guidedOrder.id);

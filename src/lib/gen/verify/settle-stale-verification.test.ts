@@ -21,6 +21,7 @@ vi.mock("@/lib/db/services/generation-billing", () => ({
   settleFailedOrder: (...args: unknown[]) => settleFailedOrder(...args),
 }));
 
+import { GATE_TOOLING_STOP_CAUSE } from "./gate-code-refusal";
 import { REPAIR_ABORTED_SUMMARY } from "./repair-abort-copy";
 import { settleStaleVerificationIfNeeded } from "./settle-stale-verification";
 
@@ -87,6 +88,63 @@ describe("settleStaleVerificationIfNeeded", () => {
     );
     expect(res.failed).toBe(true);
     expect(failVersionVerificationIfUnleased).toHaveBeenCalledOnce();
+  });
+
+  // T1b on #2290 (the coordinator's rule, replacing round 3's summary marker):
+  // the watchdog's fail of a pending integrations row that is the chat's
+  // latest version counts for the build start (`gate_tooling`), whatever the
+  // summary says and whether or not the gate started. A superseded version,
+  // and every other stale state, give no cause and are not counted.
+  describe("T1b on #2290: the cause of a stale pending integrations row", () => {
+    const watchdogStop = (cause?: string) => ({ chatId: "chat_1", versionId: "v1", verdict: "our_fault",
+      source: "stale_verification_watchdog", ...(cause && { cause }) });
+    const pendingIntegrations = (verification_summary: string | null) =>
+      makeVersion({ verification_state: "pending", lifecycle_stage: "integrations", verification_summary });
+
+    it.each([
+      // (a) The repair route let the charged `pending` row through, ran the
+      // gate again, and its lost lane reset the row with the default summary.
+      ["(a) a summary the repair route overwrote with the default reset",
+        "Automatic verification could not run (verify lane unavailable). Retry shortly."],
+      // (b) The customer's code stopped the chain before the gate (the preview
+      // never got ready): the row still has the summary it was created with.
+      ["(b) a chain stopped before the gate, with the summary it was created with", null],
+    ])("gives the gate's cause to %s", async (_label, summary) => {
+      failVersionVerificationIfUnleased.mockResolvedValue(appliedFail());
+      await settleStaleVerificationIfNeeded(pendingIntegrations(summary), { resolveIsHeadVersion: () => true });
+      expect(settleFailedOrder).toHaveBeenCalledExactlyOnceWith(watchdogStop(GATE_TOOLING_STOP_CAUSE));
+      expect(GATE_TOOLING_STOP_CAUSE).toBe("gate_tooling");
+    });
+
+    it.each([
+      ["no head resolver", undefined],
+      ["a head read that throws", () => { throw new Error("db blink"); }],
+    ])("reads %s as head, like the green branch", async (_label, resolveIsHeadVersion) => {
+      failVersionVerificationIfUnleased.mockResolvedValue(appliedFail());
+      await settleStaleVerificationIfNeeded(pendingIntegrations(null), { resolveIsHeadVersion });
+      expect(settleFailedOrder).toHaveBeenCalledExactlyOnceWith(watchdogStop(GATE_TOOLING_STOP_CAUSE));
+    });
+
+    it("gives no cause to a superseded pending row", async () => {
+      failVersionVerificationIfUnleased.mockResolvedValue(appliedFail());
+      await settleStaleVerificationIfNeeded(pendingIntegrations(null), { resolveIsHeadVersion: () => false });
+      expect(settleFailedOrder).toHaveBeenCalledExactlyOnceWith(watchdogStop());
+    });
+
+    it("gives no cause to a stuck verifying row", async () => {
+      failVersionVerificationIfUnleased.mockResolvedValue(appliedFail());
+      await settleStaleVerificationIfNeeded(makeVersion({ lifecycle_stage: "integrations" }),
+        { resolveIsHeadVersion: () => true });
+      expect(settleFailedOrder).toHaveBeenCalledExactlyOnceWith(watchdogStop());
+    });
+
+    it("gives no cause to a dead repairing row", async () => {
+      leaseTableExists.mockResolvedValue("exists");
+      failVersionVerificationIfUnleased.mockResolvedValue(appliedFail());
+      await settleStaleVerificationIfNeeded(makeVersion({ verification_state: "repairing",
+        lifecycle_stage: "integrations" }), { resolveIsHeadVersion: () => true });
+      expect(settleFailedOrder).toHaveBeenCalledExactlyOnceWith(watchdogStop());
+    });
   });
 
   it("DOES fail a stale verifying design row (verify actually started)", async () => {

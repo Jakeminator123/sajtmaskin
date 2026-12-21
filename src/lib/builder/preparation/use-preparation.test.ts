@@ -10,8 +10,10 @@ import {
   setCurrentInitBuildChoices,
   type InitBuildChoices,
 } from "@/lib/builder/init-build-choices";
+import { applySketchOp, createEmptySketch } from "@/lib/alina-library/sketch/operations";
 import type { PreparationBasisV1 } from "./types";
 import {
+  PREPARATION_CONFIRM_TIMEOUT_MS,
   PREPARATION_SAVE_DEBOUNCE_MS,
   emptyPreparationBasis,
   usePreparation,
@@ -260,6 +262,13 @@ describe("usePreparation: the mirror (prov 4)", () => {
     // No save while stale, however long the customer keeps choosing.
     customerPicks({ tone: "playful" });
     await settle(10 * PREPARATION_SAVE_DEBOUNCE_MS);
+    expect(server.puts()).toHaveLength(1);
+    // Saving now says so (a question to Alina waits for it, pilot 2 F3).
+    let outcome: Awaited<ReturnType<typeof result.current.saveNow>> | undefined;
+    await act(async () => {
+      outcome = await result.current.saveNow();
+    });
+    expect(outcome).toEqual({ status: "stale" });
     expect(server.puts()).toHaveLength(1);
 
     act(() => result.current.resolveStale("mine"));
@@ -535,6 +544,20 @@ describe("usePreparation: the guest's return (prov 5)", () => {
     expect(server.puts()).toHaveLength(1);
   });
 
+  it("says when saving now leaves the change unsaved (pilot 2 F3)", async () => {
+    startServer();
+    const { result } = open();
+    await settle();
+    customerPicks({ style: "warm" });
+    server.state.dropNextPutAnswer = true;
+    let outcome: Awaited<ReturnType<typeof result.current.saveNow>> | undefined;
+    await act(async () => {
+      outcome = await result.current.saveNow();
+    });
+    expect(outcome).toEqual({ status: "error", message: "Underlaget kunde inte sparas. Kontrollera anslutningen." });
+    expect(result.current).toMatchObject({ status: "error", dirty: true });
+  });
+
   it("resends a lost answer with the same save id and gets the same revision", async () => {
     startServer();
     customerPicks({ style: "warm" });
@@ -544,7 +567,11 @@ describe("usePreparation: the guest's return (prov 5)", () => {
     expect(result.current.status).toBe("error");
     expect(server.state.draft?.revision).toBe(1);
 
-    await act(() => result.current.saveNow());
+    let outcome: Awaited<ReturnType<typeof result.current.saveNow>> | undefined;
+    await act(async () => {
+      outcome = await result.current.saveNow();
+    });
+    expect(outcome).toEqual({ status: "saved" });
     expect(server.puts().map(({ body }) => body!.saveId)).toEqual([resumeSaveId, resumeSaveId]);
     expect(result.current).toMatchObject({ status: "idle", revision: 1, dirty: false });
     expect(server.state.draft?.revision).toBe(1);
@@ -567,6 +594,47 @@ describe("usePreparation: Alina proposes (prov 6)", () => {
     act(() => result.current.dismissProposal(result.current.proposals[0].id));
     expect(result.current.proposals).toEqual([]);
     expect(server.puts()).toHaveLength(0);
+  });
+
+  it("saves the gallery and the sketch together only on the explicit combined click", async () => {
+    startServer({ revision: 2, basis: basisWith({ style: "warm" }) });
+    const { result } = open();
+    await settle();
+    const step = applySketchOp(createEmptySketch(), { op: "add_part", kind: "section", title: "Studion", note: "Bildgalleri" }, "alina");
+    if (!step.ok) throw new Error(step.reason);
+    act(() => result.current.proposeAlinaChange({ baseRevision: 2, patch: { sketch: step.sketch } }));
+    expect(result.current.basis.choices.dossierIds).toBeUndefined();
+    act(() => result.current.applyProposal(result.current.proposals[0].id, true));
+    await settle(PREPARATION_SAVE_DEBOUNCE_MS);
+    expect(server.puts()).toHaveLength(1);
+    expect(server.puts()[0].body).toMatchObject({
+      by: "customer", baseRevision: 2,
+      basis: { choices: { style: "warm", dossierIds: ["gallery-lightbox"] }, sketch: { parts: [{ title: "Studion" }] } },
+    });
+  });
+
+  it("a first sketch on a draft without one is a proposal; the customer's click saves it with the sketch", async () => {
+    startServer({ revision: 2, basis: basisWith({ style: "warm" }) });
+    const { result } = open();
+    await settle();
+    expect(result.current.basis.sketch).toBeNull();
+
+    const step = applySketchOp(createEmptySketch(), { op: "add_part", kind: "section", title: "Välkommen", route: "/" }, "alina");
+    if (!step.ok) throw new Error(step.reason);
+    act(() => result.current.proposeAlinaChange({ baseRevision: 2, patch: { sketch: step.sketch } }));
+    await settle(PREPARATION_SAVE_DEBOUNCE_MS);
+    expect(server.puts()).toHaveLength(0);
+    expect(result.current.basis.sketch).toBeNull();
+
+    act(() => result.current.applyProposal(result.current.proposals[0].id));
+    await settle(PREPARATION_SAVE_DEBOUNCE_MS);
+    expect(server.puts()).toHaveLength(1);
+    expect(server.puts()[0].body).toMatchObject({
+      by: "customer",
+      baseRevision: 2,
+      basis: { sketch: { routes: [{ path: "/" }], parts: [{ title: "Välkommen", route: "/" }] } },
+    });
+    expect(result.current).toMatchObject({ revision: 3, dirty: false, proposals: [] });
   });
 
   it("reads from the GET whether this account can ask Alina, without asking her (L5c PR N)", async () => {
@@ -833,5 +901,47 @@ describe("usePreparation: review of #2250 taken in PR M", () => {
     rerender({ projectId: "proj_2", enabled: false });
     expect(getCurrentInitBuildChoices()).toEqual(DEFAULT_INIT_BUILD_CHOICES);
     expect(getCustomerInitBuildChoices()).toBeUndefined();
+  });
+});
+
+// Review of #2255, N2: the confirmation has its own time limit, so the panel is
+// never locked waiting for an answer that does not come.
+describe("usePreparation: the confirmation's time limit", () => {
+  it("gives up after the limit with a text that says nothing started, and a later click confirms again", async () => {
+    startServer({ revision: 1, basis: basisWith({ style: "warm" }) });
+    const serve = server.fetchMock.getMockImplementation()!;
+    let hang = true;
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (hang && String(input) === `${ROUTE}/confirm`) {
+        server.calls.push({ method: "POST", url: String(input) });
+        return new Promise<Response>((_, reject) => {
+          init?.signal?.addEventListener("abort", () => reject(new DOMException("aborted", "AbortError")));
+        });
+      }
+      return serve(input, init);
+    }));
+    const { result } = open();
+    await settle();
+
+    let answer: Awaited<ReturnType<typeof result.current.confirm>> | undefined;
+    // Nothing in the view changes until it answers, so the call need not sit inside act().
+    void result.current.confirm().then((value) => {
+      answer = value;
+    });
+    await settle(PREPARATION_CONFIRM_TIMEOUT_MS - 1);
+    expect(answer).toBeUndefined();
+    await settle(1);
+    expect(answer).toEqual({
+      ok: false,
+      reason: "error",
+      message: "Bekräftelsen svarade inte i tid, så inget bygge har startat. Försök igen.",
+    });
+
+    hang = false;
+    let again: Awaited<ReturnType<typeof result.current.confirm>> | undefined;
+    await act(async () => {
+      again = await result.current.confirm();
+    });
+    expect(again).toMatchObject({ ok: true, confirmed: { revision: 1 } });
   });
 });

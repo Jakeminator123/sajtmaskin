@@ -135,6 +135,7 @@ import {
 } from "@/lib/builder/fill-chat-input";
 import { toast } from "sonner";
 import type { ModelTier } from "@/lib/validations/chat-schemas";
+import { MODEL_LABELS, canonicalizeModelId } from "@/lib/models/catalog";
 import { ModelTierSlider } from "./ModelTierSlider";
 
 const NO_CARRIED_SOURCE_IMAGES: CarriedSourceImage[] = [];
@@ -604,8 +605,8 @@ export function ChatInterface({
   // `sendInFlight`: from the click until the order is accepted or turned away;
   // the box still holds the sent text, which must not come back as a draft.
   const sendInFlight = isSending || Boolean(isPreparingPrompt);
-  const draftContextRef = useRef({ chatId, files, customerModelTier, onSelectedModelTierChange, sendInFlight, chatHasNoVersion });
-  draftContextRef.current = { chatId, files, customerModelTier, onSelectedModelTierChange, sendInFlight, chatHasNoVersion };
+  const draftContextRef = useRef({ chatId, files, customerModelTier, onSelectedModelTierChange, sendInFlight, chatHasNoVersion, chatHasVersion });
+  draftContextRef.current = { chatId, files, customerModelTier, onSelectedModelTierChange, sendInFlight, chatHasNoVersion, chatHasVersion };
   // SM-183: a gate draft holds the order as sent (Figma link, blocks), so it
   // stands for the box only while the box says exactly what the GATED send's
   // box said. `sentBox` is the last send from the box and the draft that stood
@@ -629,12 +630,15 @@ export function ChatInterface({
   };
   /** The chat whose draft brought its Byggval back on this page (SM-182). */
   const restoredChoicesChatRef = useRef<string | null>(null);
+  /** SM-217: the chat whose draft this page took out of storage on load. */
+  const restoredDraftChatRef = useRef<string | null>(null);
 
   useEffect(() => {
     if (restoredOauthDraftRef.current) return;
     restoredOauthDraftRef.current = true;
     const draft = consumeMatchingPendingBuilderDraft(currentBuilderReturnTo());
     if (!draft) return;
+    restoredDraftChatRef.current = draftContextRef.current.chatId;
     // SM-144: the first build's choices come back with the text. They stay the
     // customer's, so the new-build default does not overwrite them, and a
     // choice made on this page before the restore wins. SM-182: a draft from a
@@ -690,13 +694,16 @@ export function ChatInterface({
     const saveOnLeave = () => {
       const {
         chatId: currentChatId, files: currentFiles, customerModelTier: tier, sendInFlight,
-        chatHasNoVersion: firstBuildPending,
+        chatHasNoVersion: firstBuildPending, chatHasVersion: hasVersion,
       } = draftContextRef.current;
       // A sent order is not a draft: its receipt (`build-request.ts`) owns the
       // reconnect, and its text in the box would be ready to send twice.
       // SM-182: a chat without a version (plan mode) still waits for its first
       // build, so its unsent order is kept like before the chat existed.
-      if ((currentChatId && !firstBuildPending) || sendInFlight) return;
+      // SM-217: a draft this page restored for this chat left storage on load;
+      // while the chat's version state is still unknown it is kept again.
+      const restoredHere = Boolean(currentChatId) && restoredDraftChatRef.current === currentChatId && !hasVersion;
+      if ((currentChatId && !firstBuildPending && !restoredHere) || sendInFlight) return;
       const text = latestInput.current.trim();
       // A draft this page wrote at the login or credits gate: the order as
       // sent, with its Figma link and blocks. Keep it, with today's choices.
@@ -1240,7 +1247,17 @@ export function ChatInterface({
         onTurnSent?.();
       } else if (!chatId) {
         if (!onCreateChat) return;
-        const created = await onCreateChat(payload.finalMessage, msgOpts);
+        // A prepared start: once the server took it, the box no longer holds an
+        // unsent change (it read «Ändring – skickas» for the whole build). Only
+        // the text goes; the box stays locked until the create has settled. A
+        // refused start never gets here, so its text stays.
+        const clearAcceptedText = () => {
+          if (activeComposerScopeRef.current === composerScope) setInput("");
+        };
+        const created = await onCreateChat(
+          payload.finalMessage,
+          options.preparation ? { ...msgOpts, onTurnAccepted: clearAcceptedText } : msgOpts,
+        );
         if (created === false || activeComposerScopeRef.current !== composerScope) return;
       } else {
         if (!onSendMessage) return;
@@ -1622,13 +1639,30 @@ export function ChatInterface({
   const startFromWelcome = useCallback((options?: WelcomeStartOptions) => welcomeStartRef.current(options), []);
   const welcomeCanStartPrepared = !chatId && !submitDisabled && Boolean(input.trim());
   const welcomeCanStart = welcomeCanStartPrepared && routeDescription.tone === "build";
+  // Only an explicit «Bygg direkt» on Fri text may choose a first build instead of
+  // the arrow's source reader / question. No URL, hydration or agent can trigger it.
+  const canChooseDirect = welcomeCanStartPrepared && !welcomeCanStart && !builderLocked &&
+    !parseStopDirective(input.trim()) && !resolveVideoGenerationIntent(input, files);
+  const directRef = useRef<() => void>(() => {});
+  useEffect(() => {
+    directRef.current = () => {
+      if (!canChooseDirect || activeComposerScopeRef.current !== composerScope) return;
+      rememberSentBox(input.trim());
+      void sendMessagePayload(input.trim(), { userBuild: true, planMode: continuePlanMode || undefined });
+    };
+  });
+  const chooseDirect = useCallback(() => directRef.current(), []);
+  // The level the start sends (`useCreateChat`: the same canonical tier and label).
+  const welcomeTierLabel = selectedModelTier ? MODEL_LABELS[canonicalizeModelId(selectedModelTier) ?? "max"] : null;
   useEffect(() => {
     publishWelcomeComposer(chatId ? null : {
       draft: input,
       start: welcomeCanStart ? startFromWelcome : null,
+      startDirect: canChooseDirect ? chooseDirect : null,
       startPrepared: welcomeCanStartPrepared ? startFromWelcome : null,
+      tierLabel: welcomeTierLabel,
     });
-  }, [chatId, input, welcomeCanStart, welcomeCanStartPrepared, startFromWelcome]);
+  }, [chatId, input, welcomeCanStart, welcomeCanStartPrepared, startFromWelcome, welcomeTierLabel, canChooseDirect, chooseDirect]);
   useEffect(() => () => publishWelcomeComposer(null), []);
   // L5c PR N: while the preparation shows Alina's column, her dialogue lives there (one interview, not two).
   const preparationAlinaShown = usePreparationAlinaShown();

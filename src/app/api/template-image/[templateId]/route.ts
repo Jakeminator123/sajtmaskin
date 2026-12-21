@@ -27,7 +27,9 @@ const MIME_TYPES: Record<string, string> = {
 };
 
 const CACHE_HEADER = "public, max-age=86400, stale-while-revalidate=604800";
-const FALLBACK_CACHE_HEADER = "public, max-age=3600, stale-while-revalidate=86400";
+// Platshållaren cachas inte (F-29): med publik cache låg den kvar i CDN och
+// webbläsare i upp till ett dygn efter att mallens riktiga bild kommit på plats.
+const FALLBACK_CACHE_HEADER = "no-store";
 const MAX_TEMPLATE_ID_CHARS = 128;
 
 async function canAccess(filePath: string): Promise<boolean> {

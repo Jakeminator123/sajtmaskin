@@ -46,6 +46,7 @@
 import { Pool } from "pg";
 import { config } from "dotenv";
 import { assertSafeWriteTarget, normalizeEnvUrl, inspectDbTarget, summarizeTarget } from "./db-target-guard.mjs";
+import { connectionStringForPg, resolveSslConfig } from "./db-ssl.mjs";
 
 config({ path: ".env.local" });
 
@@ -71,24 +72,11 @@ if (!connectionString) {
   process.exit(1);
 }
 
-const url = new URL(connectionString);
-const sslMode = url.searchParams.get("sslmode")?.trim().toLowerCase() || null;
-url.searchParams.delete("sslmode");
-url.searchParams.delete("supa");
-
-let sslConfig;
-if (sslMode === "disable") {
-  sslConfig = false;
-} else {
-  sslConfig = {
-    rejectUnauthorized:
-      process.env.DB_SSL_REJECT_UNAUTHORIZED?.trim().toLowerCase() !== "false",
-  };
-}
-
+// db-ssl.mjs äger tolkningen: `sslmode=disable` betyder ingen TLS (lokal
+// Postgres), annars verifierat TLS om det inte uttryckligen slås av.
 const pool = new Pool({
-  connectionString: url.toString(),
-  ssl: sslConfig,
+  connectionString: connectionStringForPg(connectionString),
+  ssl: resolveSslConfig(connectionString),
   connectionTimeoutMillis: 8000,
   statement_timeout: 60000,
   query_timeout: 60000,
@@ -165,6 +153,7 @@ const REPORT_TABLES = {
     "kostnadsfri_pages",
     "kostnadsfri_mail_events",
     "kostnadsfri_campaign_entitlements",
+    "kostnadsfri_mail_suppressions",
     "user_integrations",
     "media_library",
     "prompt_logs",

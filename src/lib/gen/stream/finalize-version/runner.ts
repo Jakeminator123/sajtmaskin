@@ -56,6 +56,8 @@ import { parseStoredCodeFilesJson } from "@/lib/gen/stored-code-files";
 import { findUnclosedCodeProjectFile, parseCodeProject, serializeCodeProject } from "@/lib/gen/parser";
 import { collectBuiltTier3SdkModules } from "@/lib/integrations/tier3-sdk-deny";
 import { verifyAcceptedRegistrySource } from "@/lib/gen/orchestrate/source-receipt";
+import { buildSketchBuildReceipt, dossierComponentPaths } from "@/lib/gen/verify/sketch-parts";
+import { readSketchBuildReceipt, sketchReceiptPart } from "@/lib/gen/verify/sketch-receipt";
 import { withOpeningImageSelection } from "@/lib/gen/build-spec/design-plan";
 import { materializedOpeningImage } from "@/lib/gen/post-process/stock-photo-sources";
 import {
@@ -546,8 +548,9 @@ export async function finalizeAndSaveVersion(
   const campaignFirstBuild = generationInput?.campaignFirstBuild === true && !previousFiles?.length && !targetVersionId;
   const campaignDraftPhotos = campaignFirstBuild ? generationInput?.campaignDraftPhotos ?? [] : [];
   // L4 PR F: the sketch build's first version carries `lib/site-effects.ts` as frozen; a follow-up keeps its base's.
+  const campaignPin = campaignFirstBuild && generationInput?.campaignEffects;
   const sketchPinnedFiles = !previousFiles?.length && !targetVersionId
-    ? (generationInput?.sketchBuild?.pinnedFiles ?? []).map(({ path, content }) => ({ path, content }))
+    ? (generationInput?.sketchBuild?.pinnedFiles ?? (campaignPin ? [campaignPin] : [])).map(({ path, content }) => ({ path, content }))
     : [];
 
   // 3–4. Fast path: validate syntax → materialize images → verifier →
@@ -704,6 +707,8 @@ export async function finalizeAndSaveVersion(
   );
   const focusedOutcome = focusedIllustration && previousFiles
     ? assessFocusedIllustration(focusedIllustration, previousFiles, turnSummaryFiles) : undefined;
+  // L4 PR G: a follow-up's change to the effect list was put back (the base's file is pinned).
+  const siteEffectsKept = Boolean(previousFiles?.length) && Boolean(pinnedFileOutcomes?.some((outcome) => outcome.restored));
   const useSavedFilesForReceipt = Boolean(focusedIllustration || rejectedStructural?.length);
   let savedChanges = contentForVersion;
   if (useSavedFilesForReceipt) {
@@ -738,6 +743,8 @@ export async function finalizeAndSaveVersion(
       // D2: the turn's functions fell to the safe default (build-session meta).
       capabilitiesNotAdded: Boolean(orchestrationStreamMeta?.interpretationFallback),
       previewBlocked: Boolean(previewBlockingReason),
+      // L4 PR G: a follow-up's change to the effect list was put back (the base's file is pinned): say so.
+      siteEffectsKept,
       // "The review could not run" is not something it found: leave that
       // marker out, or a provider hiccup reads as a defect in the site.
       unresolvedFindings: [
@@ -751,13 +758,15 @@ export async function finalizeAndSaveVersion(
   });
   // Ägarbeslut 2026-12-10: when the guards reverted every file of a follow-up,
   // the version would be a copy of its base. Save only the receipt; no new
-  // version, no charge, no postchecks. Same check as `done`
-  // (`generation-stream-post-finalize.ts`) and the receipt. Never on a repair
-  // of an existing version (`targetVersionId`) or on a first build.
+  // version, no charge, no postchecks. Same check as the receipt
+  // (`describeRevertedChange`). Never on a repair of an existing version
+  // (`targetVersionId`) or on a first build. The pin of the base's effect
+  // list is such a guard too: a follow-up whose only change was to
+  // `lib/site-effects.ts` saves no copy of its base.
   const changeNotApplied = !targetVersionId && repairPassIndex === 0 &&
     buildSpec?.generationMode === "followUp" &&
-    ((rejectedShrinks?.length ?? 0) > 0 || (rejectedStructural?.length ?? 0) > 0)
-    ? describeRevertedChange({ files: turnSummaryFiles, previousFiles, rejectedShrinks, rejectedStructural })
+    ((rejectedShrinks?.length ?? 0) > 0 || (rejectedStructural?.length ?? 0) > 0 || siteEffectsKept)
+    ? describeRevertedChange({ files: turnSummaryFiles, previousFiles, rejectedShrinks, rejectedStructural, siteEffectsKept })
     : null;
   if (changeNotApplied) {
     const receiptMessage = await chatRepo.addMessage(chatId, "assistant", contentForMessage);
@@ -778,6 +787,24 @@ export async function finalizeAndSaveVersion(
       baseVersionId: previousVersionId ?? null,
     });
   }
+  // L4 PR G: the sketch receipt on the version's message: each promised part,
+  // effect and clicked function against the saved files. Static, no model,
+  // never throws (`buildSketchBuildReceipt`); it decides nothing about the build.
+  // Only a new version: an in-place repair runs without `sketchBuild` and gets
+  // the replaced message's receipt checked again by the writer (`versions.ts`).
+  const sketchBuild = targetVersionId ? undefined : generationInput?.sketchBuild;
+  const sketchReceiptParts = sketchBuild ? [sketchReceiptPart(buildSketchBuildReceipt({
+    files: turnSummaryFiles,
+    build: sketchBuild,
+    pinned: pinnedFileOutcomes,
+    functions: () => [...new Set([
+      ...selectedDossiers.map((entry) => entry.id),
+      ...sketchBuild.expect.parts.flatMap((part) => (part.dossierId ? [part.dossierId] : [])),
+    ])].flatMap((id) => {
+      const entry = selectedDossiers.find((selected) => selected.id === id) ?? getDossierById(id);
+      return entry ? [{ id, label: entry.label, componentPaths: dossierComponentPaths(entry) }] : [];
+    }),
+  }))] : null;
   const { message: assistantMsg, version: initialVersion } = targetVersionId
     ? await chatRepo.addAssistantMessageAndUpdateExistingVersion(
         chatId,
@@ -810,6 +837,7 @@ export async function finalizeAndSaveVersion(
         thinking: thinkingForPersist,
         confirmedHeroOrder: generationInput?.confirmedHeroOrder,
         ...(acceptedRegistrySource && { acceptedRegistrySource }),
+        ...(sketchReceiptParts && { uiParts: sketchReceiptParts }),
         ...(designPlan && { designPlan }),
         // Null when empty — the column means "no dossier declared env keys".
         selectedDossierEnvKeys: selectedDossierEnvKeys.length > 0 ? selectedDossierEnvKeys : null,
@@ -832,6 +860,7 @@ export async function finalizeAndSaveVersion(
         } : undefined,
       });
   let version = initialVersion;
+  const savedSketchReceipt = readSketchBuildReceipt(assistantMsg.ui_parts);
   const finalizeRunId = repairPassIndex > 0 ? `repair-${repairPassIndex}` : undefined;
   // Nu finns versionen — knyt resten av körningens LLM-anrop (verifier,
   // RepairGate) till den, och efterstämpla de som redan hunnit köra utan
@@ -1188,6 +1217,8 @@ export async function finalizeAndSaveVersion(
     filesJson,
     contentForVersion,
     turnSummary,
+    // The receipt as saved: from this finalize, or checked again by the repair's writer.
+    ...(savedSketchReceipt && { sketchReceipt: sketchReceiptPart(savedSketchReceipt) }),
     preflight: {
       verificationBlocked: hasVerificationBlockingErrors,
       previewBlocked: hasPreviewBlockingPreflightErrors,

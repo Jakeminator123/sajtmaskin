@@ -6,12 +6,12 @@ import { KostnadsfriPage } from "@/components/kostnadsfri/kostnadsfri-page";
 import { QuickDemoPage } from "@/components/kostnadsfri/quick-demo-page";
 import { buildAlinaStart } from "@/lib/kostnadsfri/alina-questions";
 import { draftLookOptions, type DraftLooks } from "@/lib/kostnadsfri/draft-look";
-import { draftPlanParts } from "@/lib/kostnadsfri/draft-floor";
+import { draftPlanParts, draftSectionRefs } from "@/lib/kostnadsfri/draft-floor";
 import { isThemedQuickSite } from "@/lib/kostnadsfri/quick-site-themed";
 import { QUICK_THEMES } from "@/lib/kostnadsfri/quick-site-themes";
 import { prepareQuickMailTokens } from "@/lib/kostnadsfri/quick-mail-link";
 import { newQuickDemo, quickInviteUrl, type QuickDemo } from "@/lib/kostnadsfri/quick-access";
-import { prepareQuickSite } from "@/lib/kostnadsfri/quick-site";
+import { prepareQuickSite, quickSketchPhotos } from "@/lib/kostnadsfri/quick-site";
 import KostnadsfriSlugPage from "./page";
 
 const api = vi.hoisted(() => ({ page: vi.fn(), reentry: vi.fn() }));
@@ -118,7 +118,8 @@ describe("/kostnadsfri/[slug] med mejlets korta länk och Alinas hälsning", () 
   it.each([undefined, "accounts", "admin"])("visar dagens hälsning utan campaign (%s)", async (audience) => {
     if (audience) vi.stubEnv("ALINA_AVATAR_AUDIENCE", audience);
     const alina = await mailPage();
-    expect(alina).toEqual({ ...buildAlinaStart(draft.site), planDraftParts: draftPlanParts(draft.site) });
+    expect(alina).toEqual({ ...buildAlinaStart(draft.site), planSections: draftSectionRefs(draft.site), planPhotos: quickSketchPhotos(draft.site) });
+    expect(alina.planPhotos?.hero.src.startsWith("data:image/webp;base64,")).toBe(true);
     expect(alina.intro.lines[0]).toBe("Hej Fika, jag är Alina.");
     expect(JSON.stringify(alina)).not.toContain("Jakob");
   });
@@ -145,9 +146,9 @@ describe("/kostnadsfri/[slug] med mejlets korta länk och Alinas hälsning", () 
       draft = newQuickDemo(prepareQuickSite({ companyName: "Exempelkrogen AB", industry: "Restaurang", businessDescription: "Restaurang med lunch och middag.", city: "Exempelstad" })!);
       expect(draft.site).toMatchObject({ template: "mat" });
       const alina = await mailPage();
-      expect(alina.planDraftParts).toEqual(draftPlanParts(draft.site));
+      expect(alina.planSections?.flatMap((s) => s.part ? [s.part] : [])).toEqual(draftPlanParts(draft.site));
       // Mat förväljer inte «Om oss», men skissen har en om-sektion.
-      expect(alina.planDraftParts).toContain("om-oss");
+      expect(alina.planSections?.some((s) => s.part === "om-oss")).toBe(true);
     }
   });
 

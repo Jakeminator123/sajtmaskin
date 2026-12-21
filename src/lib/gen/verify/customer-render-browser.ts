@@ -4,8 +4,11 @@ import { emailLiterals } from "@/lib/builder/customer-contact-order";
 import { registryLinkContent } from "@/lib/sajtmaskin-registry/customer-section";
 import { applyCaptureRequestGate, buildCaptureHostGate } from "@/lib/capture/browser";
 import { isTrustedCaptureDnsHost } from "@/lib/capture/preview-allowlist";
+import { ITEM_ATTRIBUTE, PART_ATTRIBUTE } from "@/lib/alina-library/sketch/markers";
+import { LEGACY_STOCK_PHOTO_FALLBACK, STOCK_PHOTO_FALLBACK } from "../post-process/priority-stock-photo";
 import {
   observeCustomerRender, type CustomerControlResult, type CustomerRenderObservation, type CustomerRenderPlan,
+  type SketchRenderObservation, type SketchRenderPlan,
 } from "./customer-render-evidence";
 
 export function customerSiteRoute(previewUrl: string, pageUrl: string): string | null {
@@ -272,6 +275,136 @@ export async function collectCustomerRenderObservation(input: {
     }));
     const observation = observeCustomerRender(plan, { route: expectedRoute, viewport }, { ...visible, visiblyLinkedAddresses, registryContent });
     return { ...observation, ...(visible.illustration && { illustration: visible.illustration }) };
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * The sketch parts (`data-sajtmaskin-part`) on one rendered page, Leverans 4
+ * §5 B. A part is `shown` when an element with its marker is laid out: not
+ * `display: none` up its ancestors, not `visibility: hidden`, and with a
+ * non-empty box (a `display: contents` wrapper answers through its children).
+ * Opacity is not read: a scroll reveal starts transparent below the fold.
+ * An element that is there but not laid out (a closed dialog, a copy for the
+ * other viewport) is `hidden`. The item marker stands in only for parts whose
+ * code lost the part marker, and never on a tag that carries another part's
+ * marker. On the start page the page's own links are read for reachability.
+ * A shown part with a `content` need and none of it inside is listed in `empty`.
+ * Null when the page is not the expected route, shows the error overlay, or
+ * the read fails: the route then stays unread, never "missing".
+ */
+export async function collectSketchRenderObservation(input: {
+  page: Page;
+  previewUrl: string;
+  expectedRoute: string;
+  viewport: SketchRenderObservation["viewport"];
+  plan: SketchRenderPlan;
+  hasErrorOverlay: () => boolean;
+}): Promise<SketchRenderObservation | null> {
+  const { page, previewUrl, expectedRoute, viewport, plan } = input;
+  const targets = plan.parts.filter(({ route }) => route === expectedRoute);
+  // The start page is read for its links even without a part of its own.
+  if (!targets.length && expectedRoute !== "/") return null;
+  try {
+    if (customerSiteRoute(previewUrl, page.url()) !== expectedRoute ||
+        await page.evaluate(input.hasErrorOverlay)) return null;
+    const seen = await page.evaluate(({ partAttribute, itemAttribute, targets, readLinks, fallbacks }) => {
+      const laidOut = (element: Element, depth = 0): boolean => {
+        const style = getComputedStyle(element);
+        if (style.display === "contents") {
+          return depth < 3 && Array.from(element.children).some((child) => laidOut(child, depth + 1));
+        }
+        if (style.visibility === "hidden" || style.visibility === "collapse") return false;
+        for (let node: Element | null = element; node; node = node.parentElement) {
+          if (getComputedStyle(node).display === "none") return false;
+        }
+        return Array.from(element.getClientRects()).some((rect) => rect.width > 0 && rect.height > 0);
+      };
+      const read = (elements: Element[]): "shown" | "hidden" | null =>
+        !elements.length ? null : elements.some((element) => laidOut(element)) ? "shown" : "hidden";
+      // A quoted attribute value: only the quote and the backslash need escaping.
+      const quoted = (value: string) => `"${value.replace(/["\\]/g, "\\$&")}"`;
+      // `images`: an image inside a laid-out button or link, the thumbnail a visitor opens
+      const placeholders = new Set<string>();
+      const hasContent = (element: Element, content: string, id: string) => {
+        if (content === "contact") {
+          // A link back to the old home page isn't a contact method. No clicks or submissions here.
+          const candidates = [element, ...Array.from(element.querySelectorAll("a[href],form")).slice(0, 100)];
+          return candidates.some((node) => {
+            if (!laidOut(node)) return false;
+            if (node.matches("form")) {
+              // An email-only newsletter signup is not a way to ask a question.
+              const visible = (selector: string) => Array.from(node.querySelectorAll(selector))
+                .some((field) => laidOut(field));
+              return visible("textarea:enabled:not([readonly]),input[type=tel]:enabled:not([readonly])")
+                && visible("button:not([type]):enabled,button[type=submit]:enabled,input[type=submit]:enabled");
+            }
+            const href = node.getAttribute("href")?.trim() ?? "";
+            return /^(?:mailto:[^?\s@]+@[^?\s@]+|tel:\+?\d|https?:\/\/(?:wa\.me|calendly\.com|cal\.com)\/[^/?#])/i.test(href);
+          });
+        }
+        // A JSX photo slot can become a decorative panel instead of an img.
+        const panel = '[data-stock-photo-fallback="graphic"]';
+        if (element.matches(panel) || Array.from(element.querySelectorAll(panel)).slice(0, 200).some((node) => laidOut(node))) {
+          placeholders.add(id);
+        }
+        const photos = Array.from(element.querySelectorAll<HTMLImageElement>("img[src],img[srcset]")).slice(0, 200)
+          .filter((image) => laidOut(image) && (image.getAttribute("src") || image.getAttribute("srcset"))?.trim());
+        const thumbnails = content === "gallery" ? photos : photos.filter((image) => {
+          const opener = image.closest("button,a[href],[role=button]");
+          return opener && element.contains(opener) && !opener.matches(':disabled,[aria-disabled="true"]') && laidOut(opener);
+        });
+        // An intentional SVG is a picture. Only the engine's two exact fallback URLs need replacing.
+        if (photos.some((image) => fallbacks.includes(image.currentSrc || image.getAttribute("src") || ""))) {
+          placeholders.add(id);
+        }
+        return thumbnails.length >= (content === "gallery" ? 2 : 1);
+      };
+      const parts: Record<string, "shown" | "hidden"> = {};
+      const items: Record<string, "shown" | "hidden"> = {};
+      const empty: string[] = [];
+      const inspect = (nodes: Element[], content: string, id: string) => {
+        // Do not stop at the first valid block. Another visible block with
+        // the same marker may still contain a placeholder.
+        let found = false;
+        for (const node of nodes) {
+          if (laidOut(node) && hasContent(node, content, id)) found = true;
+        }
+        if (!found && !placeholders.has(id)) empty.push(id);
+      };
+      for (const target of targets) {
+        const marked = Array.from(document.querySelectorAll(`[${partAttribute}=${quoted(target.id)}]`)).slice(0, 20);
+        const own = read(marked);
+        if (own) parts[target.id] = own;
+        const content = target.content;
+        if (content && own === "shown") inspect(marked, content, target.id);
+        if (!target.item || own || items[target.item]) continue;
+        // A tag with the part's own marker was read above; one with another part's marker is that part's.
+        const fallback = Array.from(document.querySelectorAll(`[${itemAttribute}=${quoted(target.item)}]`))
+          .filter((element) => !element.hasAttribute(partAttribute)).slice(0, 20);
+        const stand = read(fallback);
+        if (content && stand === "shown") inspect(fallback, content, target.id);
+        if (stand) items[target.item] = stand;
+      }
+      const links = readLinks
+        ? Array.from(document.querySelectorAll<HTMLAnchorElement>("a[href]")).slice(0, 400).map((anchor) => anchor.href)
+        : [];
+      return { parts, items, links, empty, placeholders: [...placeholders] };
+    }, {
+      partAttribute: PART_ATTRIBUTE, itemAttribute: ITEM_ATTRIBUTE, targets, readLinks: expectedRoute === "/",
+      fallbacks: [STOCK_PHOTO_FALLBACK, LEGACY_STOCK_PHOTO_FALLBACK],
+    });
+    const links = Array.from(new Set(seen.links.flatMap((href) => {
+      try {
+        const route = customerSiteRoute(previewUrl, href);
+        return route ? [route] : [];
+      } catch {
+        return [];
+      }
+    })));
+    return { route: expectedRoute, viewport, parts: seen.parts, items: seen.items, links, empty: seen.empty,
+      ...(seen.placeholders.length && { placeholders: seen.placeholders }) };
   } catch {
     return null;
   }

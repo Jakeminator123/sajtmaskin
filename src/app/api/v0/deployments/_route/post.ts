@@ -27,12 +27,16 @@ import { prepareCredits } from "@/lib/credits/server";
 import { InsufficientCreditsError } from "@/lib/db/services/transactions";
 import { getVersionFilesSnapshot } from "@/lib/gen/version-manager";
 import { logDeployError } from "@/lib/deploy/deploy-error-log";
+import { DeploymentInProgressError } from "@/lib/deploy/deployment-in-progress";
 import { recordDeployResultForVersion } from "@/lib/db/services/generation-telemetry";
 import {
   resolveDeployReleaseGate,
   resolveDeployTypecheckAdvisoryGate,
 } from "@/lib/db/engine-version-lifecycle";
-import { getEngineVersionErrorLogs } from "@/lib/db/services/version-errors";
+import {
+  createEngineVersionErrorLogs,
+  getEngineVersionErrorLogs,
+} from "@/lib/db/services/version-errors";
 import { resolveLatestGateAdvisoryChecks } from "@/lib/gen/verify/gate-failure-summary";
 import { buildDeployReadiness } from "@/lib/deploy/deploy-readiness";
 import { resolvePackageTreePublishGate } from "@/lib/deploy/package-tree-publish-gate";
@@ -80,6 +84,70 @@ import {
 import { createDeploymentSchema } from "./schema";
 import { classifyDeployError } from "./error-mapping";
 import { runPreDeployFixPipeline, shouldSkipPreDeployAutoFix } from "./pre-deploy-fix";
+
+/** Ledgernyckeln för en publicerings debitering och dess återbetalning. */
+function deployCreditIdempotencyKey(deploymentId: string): string {
+  return `deploy:${deploymentId}`;
+}
+
+export const DEPLOY_CREDIT_REFUND_FAILED_CATEGORY = "deploy:credit-refund-failed";
+const DEPLOY_REFUND_ATTEMPTS = 2;
+
+/**
+ * G1/G10 (bugglistan F-11): en publicering som aldrig nådde Vercel debiteras
+ * inte. Återbetalningen bär debiteringens nyckel, så ett andra försök efter ett
+ * tillfälligt fel ger samma rad, aldrig en dubbel återbetalning. Tidigare
+ * loggades ett fel bara med `console.error` och försvann.
+ *
+ * Faller båda försöken: larm med fast tagg och en loggrad på versionen
+ * (backoffice och `/logg`). Spåret för manuell rättning är ledgerraden med
+ * nyckeln `deploy:<deploymentId>` som saknar en återbetalningsrad med samma
+ * nyckel, och deploy-raden i `error`.
+ */
+async function refundDeployCredits(
+  creditCheck: { refund: () => Promise<void>; cost?: number; user?: { id: string } },
+  context: { chatId: string; versionId: string; deploymentId: string },
+): Promise<boolean> {
+  let lastError: unknown = null;
+  for (let attempt = 1; attempt <= DEPLOY_REFUND_ATTEMPTS; attempt += 1) {
+    try {
+      await creditCheck.refund();
+      return true;
+    } catch (refundErr) {
+      lastError = refundErr;
+    }
+  }
+  const idempotencyKey = deployCreditIdempotencyKey(context.deploymentId);
+  const credits = creditCheck.cost ?? null;
+  console.error(
+    "[credits] deploy_refund_failed",
+    { deploymentId: context.deploymentId, chatId: context.chatId, credits, idempotencyKey },
+    lastError,
+  );
+  try {
+    await createEngineVersionErrorLogs(
+      [
+        {
+          chatId: context.chatId,
+          versionId: context.versionId,
+          level: "error",
+          category: DEPLOY_CREDIT_REFUND_FAILED_CATEGORY,
+          message: `Publiceringen misslyckades och ${credits ?? "okänt antal"} credits kunde inte återbetalas automatiskt. Återbetala för hand.`,
+          meta: {
+            deploymentId: context.deploymentId,
+            userId: creditCheck.user?.id ?? null,
+            credits,
+            idempotencyKey,
+          },
+        },
+      ],
+      { lockTimeoutMs: 2_000 },
+    );
+  } catch (logErr) {
+    console.error("[credits] deploy_refund_failed: version log not written", logErr);
+  }
+  return false;
+}
 
 export async function POST(req: Request) {
   return withRateLimit(req, "deployment:create", async () => {
@@ -587,10 +655,36 @@ export async function POST(req: Request) {
         imageStrategy: resolvedImageStrategy,
       });
 
-      const deploymentId = await createDeploymentRecord({
-        chatId,
-        versionId,
-      });
+      // SM-228 (G10): en publicering i taget per version. Raden skapas under ett
+      // lås per version, och pågår redan en publicering av versionen nekas
+      // anropet här, före debiteringen och Vercel-anropet. Gäller också två
+      // flikar och en egen API-klient; inget hänger på vad klienten skickar.
+      let deploymentId: string;
+      try {
+        deploymentId = await createDeploymentRecord({
+          chatId,
+          versionId,
+        });
+      } catch (claimErr) {
+        if (claimErr instanceof DeploymentInProgressError) {
+          console.info("[deploy] publish already in progress", {
+            chatId,
+            versionId,
+            inProgressDeploymentId: claimErr.deploymentId,
+          });
+          return NextResponse.json(
+            {
+              error:
+                "En publicering av den här versionen pågår redan. Försök igen om några minuter. Inga credits drogs för det här försöket.",
+              code: "DEPLOY_ALREADY_IN_PROGRESS",
+              inProgressDeploymentId: claimErr.deploymentId,
+              retryable: true,
+            },
+            { status: 409 },
+          );
+        }
+        throw claimErr;
+      }
 
       // Pengaväg: track whether the credit debit landed so we can refund it if
       // the (irreversible) Vercel deploy fails after we charged. `deploymentDelivered`
@@ -607,7 +701,13 @@ export async function POST(req: Request) {
         // accepts the deployment is refunded by the catch block below.
         if (creditCheck) {
           try {
-            await creditCheck.commit({ rejectIfNegative: true });
+            // F-11: debiteringen nycklas på deploy-raden. Återbetalningen
+            // återanvänder nyckeln, så den kan bara ske en gång (G10), och
+            // ledgerraden pekar ut deployen vid en manuell rättning.
+            await creditCheck.commit({
+              rejectIfNegative: true,
+              idempotencyKey: deployCreditIdempotencyKey(deploymentId),
+            });
             creditCharged = true;
           } catch (chargeErr) {
             try {
@@ -1153,11 +1253,7 @@ export async function POST(req: Request) {
         // kastar får den aldrig hoppa över refunden — då vore användaren
         // debiterad för en deploy som aldrig nådde Vercel.
         if (creditCharged && !deploymentDelivered && creditCheck) {
-          try {
-            await creditCheck.refund();
-          } catch (refundErr) {
-            console.error("[credits] Failed to refund deploy after deploy error:", refundErr);
-          }
+          await refundDeployCredits(creditCheck, { chatId, versionId, deploymentId });
         }
         // Best-effort status-skrivning — får varken maskera deploy-felet
         // eller (ovan) blockera refunden.

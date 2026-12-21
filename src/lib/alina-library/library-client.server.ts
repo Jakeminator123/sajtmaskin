@@ -55,6 +55,13 @@ export interface LibraryCallResult {
   text: string;
   /** Size of the bridge's answer in bytes. */
   bytes: number;
+  /**
+   * True when the failure is the protocol's, not the tool's own answer: a
+   * JSON-RPC error, or an `isError` text shaped like one (unknown tool or
+   * method, invalid arguments, an MCP error code). It is never the library's
+   * lasting no about an item, whatever its text says (Q1 on #2270).
+   */
+  protocolError?: boolean;
 }
 
 export interface LibraryServerInfo {
@@ -287,9 +294,24 @@ function joinedText(content: unknown): string {
 }
 
 /**
+ * An `isError` text that an MCP server writes for a protocol failure rather
+ * than the tool's answer. Some servers turn a thrown protocol error into a tool
+ * error («MCP error -32602: Tool get_registry_item not found», «Unknown tool: x»,
+ * «Input validation error: …»), so the text is all there is to go on.
+ */
+const PROTOCOL_ERROR_TEXT =
+  /\bMCP error -32\d{3}\b|\bJSON-RPC error\b|\bunknown (?:tool|method)\b|\btool\s+["'`]?[\w.-]+["'`]?\s+(?:not found|does not exist|is not registered)\b|\bmethod not found\b|\binvalid (?:params|arguments|request)\b|\binput validation error\b|\bparse error\b/iu;
+
+/** True when an error text has the shape of a protocol failure (`PROTOCOL_ERROR_TEXT`), also inside a tool's answer. */
+export function isProtocolErrorText(text: string): boolean {
+  return PROTOCOL_ERROR_TEXT.test(text);
+}
+
+/**
  * Call one library tool. A tool-level failure (`isError`, invalid arguments,
  * unknown tool) comes back as `ok: false` with the library's own text, so the
- * model can correct itself. Transport failures throw `LibraryClientError`.
+ * model can correct itself; a protocol failure also carries `protocolError`.
+ * Transport failures throw `LibraryClientError`.
  */
 export async function callLibraryTool(
   name: string,
@@ -302,7 +324,7 @@ export async function callLibraryTool(
   } catch (error) {
     if (error instanceof LibraryClientError && error.kind === "rpc") {
       const text = error.message;
-      return { ok: false, value: { error: text }, text, bytes: 0 };
+      return { ok: false, value: { error: text }, text, bytes: 0, protocolError: true };
     }
     throw error;
   }
@@ -316,7 +338,8 @@ export async function callLibraryTool(
       value = text;
     }
   }
-  return { ok: result.isError !== true, value, text, bytes: answer.bytes };
+  const ok = result.isError !== true;
+  return { ok, value, text, bytes: answer.bytes, ...(!ok && isProtocolErrorText(text) && { protocolError: true }) };
 }
 
 export async function readLibraryServerInfo(signal?: AbortSignal): Promise<LibraryServerInfo> {

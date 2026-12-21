@@ -1,6 +1,9 @@
+import { randomUUID } from "node:crypto";
+
 import { prepareCredits, type PreparedCredits } from "./server";
-import { accountBuildBlockResponse, readAccountBuildBlock } from "./quality-gate-build-block";
+import { accountBuildBlockResponse, readAccountBuildBlock, readOurCostBuildBlock } from "./quality-gate-build-block";
 import { dbConfigured } from "@/lib/db/client";
+import { getLlmUsageContext } from "@/lib/observability/llm-usage";
 import { settlePendingQualityGateStops } from "@/lib/db/services/generation-billing";
 import {
   acquireUserGenerationLock,
@@ -29,13 +32,19 @@ export { qualityGateBuildBlockResponse } from "./quality-gate-build-block";
  * ended without a version at cost 0 holds (F07 step 5), read under the lease
  * so two starts see the same count. Test accounts and a campaign benefit are
  * never blocked: campaign paths keep their own rules.
+ *
+ * `admission.ourCostBuildBlock` (B1 on #2290, the coordinator's choice (a)):
+ * the caller starts a build (first build or follow-up), not a paid repair the
+ * customer accepted. It is then refused with 409 `our_cost_retry_limit` while
+ * the guard on our cost holds for the account's gate stops on our tooling
+ * (`admitOurCostBuildStart`), after the caps and under the same lease.
  */
 export async function prepareGenerationCredits(
   req: Request,
   action: "prompt.create" | "prompt.refine",
   context: Parameters<typeof prepareCredits>[2],
   options: Parameters<typeof prepareCredits>[3],
-  admission: { qualityGateBuildBlock?: boolean } = {},
+  admission: { qualityGateBuildBlock?: boolean; ourCostBuildBlock?: boolean } = {},
 ): Promise<
   | (PreparedCredits & { ok: true; generationLock: ChatGenerationLock })
   | (PreparedCredits & { ok: false })
@@ -77,6 +86,14 @@ export async function prepareGenerationCredits(
     if (admission.qualityGateBuildBlock && !current.isTest && !current.campaignBenefit) {
       const block = await readAccountBuildBlock(current.user.id);
       if (block) return { ok: false, cost: current.cost, response: accountBuildBlockResponse(block) };
+    }
+    if (admission.ourCostBuildBlock && !current.isTest && !current.campaignBenefit) {
+      const refused = await readOurCostBuildBlock({
+        userId: current.user.id,
+        chatId: options?.campaignChatId ?? null,
+        runKey: getLlmUsageContext().claimKey ?? `build-start:${randomUUID()}`,
+      });
+      if (refused) return { ok: false, cost: current.cost, response: refused };
     }
     admitted = true;
     return { ...current, generationLock: lease.lock };

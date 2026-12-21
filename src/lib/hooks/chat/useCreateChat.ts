@@ -747,6 +747,9 @@ export function useCreateChat(
               chatHref: startedChatId
                 ? `/builder?${buildBuilderParams({ chatId: startedChatId, project: appProjectId ?? undefined, buildIntent: effectiveBuildIntent }).toString()}`
                 : null,
+              ...(Array.isArray(errorData?.items) && {
+                items: errorData.items.filter((item): item is string => typeof item === "string" && item.trim() !== ""),
+              }),
             });
             return false;
           }
@@ -819,6 +822,9 @@ export function useCreateChat(
           );
         }
 
+        // The server took the prepared start (a refusal answered above): the
+        // text lives in the frozen basis now, so the composer may let go of it.
+        if (preparedRevision !== null) options.onTurnAccepted?.();
         const contentType = response.headers.get("content-type") || "";
         // Byggval nollställs först när en riktig version landat — awaitingInput
         // och planartefakt behåller valen till det första bygget.

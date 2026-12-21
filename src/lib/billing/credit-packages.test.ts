@@ -83,8 +83,29 @@ describe("köphistorik: priset som gällde för ett köp", () => {
       ["popular", 99, 99],
       ["pro", 179, 179],
     ]);
+    // En tidigare storlek har ett annat antal credits än i dag. Ett prisbyte
+    // som behåller antalet hör inte hit utan i paketets `previousPrices`
+    // (testet nedan), som webhooken också godtar.
     for (const size of PREVIOUS_CREDIT_PACKAGE_SIZES) {
       expect(getCreditPackageById(size.id)?.credits).not.toBe(size.credits);
+    }
+  });
+
+  it("lists earlier prices for today's number of credits on the package, none yet", () => {
+    // Inget prisbyte med samma antal credits har gjorts. Vid ett sådant läggs
+    // det gamla priset här, så att en checkout som skapades före bytet (den
+    // lever upp till 24 h) får sina credits (`credit-payment.test.ts`).
+    expect(CREDIT_PACKAGES.map((pkg) => [pkg.id, pkg.previousPrices])).toEqual([
+      ["starter", []],
+      ["popular", []],
+      ["pro", []],
+    ]);
+    for (const pkg of CREDIT_PACKAGES) {
+      for (const price of pkg.previousPrices) {
+        expect(Number.isInteger(price) && price > 0, `${pkg.id} ${price}`).toBe(true);
+        expect(price, pkg.id).not.toBe(pkg.price);
+      }
+      expect(new Set(pkg.previousPrices).size, pkg.id).toBe(pkg.previousPrices.length);
     }
   });
 

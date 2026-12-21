@@ -12,6 +12,16 @@
  */
 
 import { configure } from "@testing-library/react";
+import { clearHermeticEnv } from "./tests/hermetic-env";
+
+/**
+ * Produktens nycklar och flaggor från skalet (Redis, databas, modellval,
+ * API-nycklar) får inte styra standardsviten: då testar den en annan värld än
+ * CI. Listan och skälen står i `tests/hermetic-env.ts`. Körs en gång per
+ * testfil, före filens egen kod, så ett test som sätter en variabel själv
+ * behåller den.
+ */
+clearHermeticEnv();
 
 /**
  * `waitFor` / `findBy*` deadline, raised from testing-library's 1 s default.

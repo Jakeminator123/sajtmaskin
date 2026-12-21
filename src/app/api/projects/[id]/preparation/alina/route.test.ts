@@ -12,9 +12,9 @@ const mocks = vi.hoisted(() => ({
   getProjectByIdForOwner: vi.fn(),
   readDraft: vi.fn(),
   readFacts: vi.fn(),
-  admits: vi.fn(),
   configured: vi.fn(),
   consume: vi.fn(),
+  readPage: vi.fn(),
   admitDay: vi.fn(),
   minuteLimited: false,
   buckets: [] as { bucket: string; userId?: string }[],
@@ -24,6 +24,8 @@ const mocks = vi.hoisted(() => ({
   studioRun: vi.fn(),
   presentation: vi.fn(),
   sketch: vi.fn(),
+  actualSketch: null as null | typeof import("@/lib/alina-library/sketch/tools.server").createSketchToolProvider,
+  sajtmaskin: vi.fn(),
   record: vi.fn(),
   dbTouched: vi.fn(),
 }));
@@ -39,11 +41,15 @@ vi.mock("@/lib/db/services/build-preparation", () => ({
   readPreparationDraft: mocks.readDraft,
   readPreparationFacts: mocks.readFacts,
 }));
-vi.mock("../_route/alina-access", () => ({
-  preparationAlinaAdmits: mocks.admits,
+// Who may ask runs for real on the environment (`ALINA_PREPARATION_AUDIENCE`);
+// whether the gateway and the library are set up is a stand-in.
+vi.mock("../_route/alina-access", async () => ({
+  ...(await vi.importActual<typeof import("../_route/alina-access")>("../_route/alina-access")),
   preparationAlinaConfigured: mocks.configured,
 }));
+vi.mock("@/lib/webscraper", () => ({ readPublicSourcePage: mocks.readPage }));
 vi.mock("@/lib/rate-limit", () => ({
+  getClientId: (_req: Request, identity: { userId: string }) => `user:${identity.userId}`,
   withRateLimit: (
     _request: Request,
     bucket: string,
@@ -85,8 +91,12 @@ vi.mock("@/lib/alina-library/providers/studio.server", async () => {
   );
   return { ...actual, createStudioToolProvider: () => ({ id: "studio", tools: mocks.studioTools, run: mocks.studioRun }) };
 });
-vi.mock("@/lib/alina-library/providers/sajtmaskin.server", () => ({
-  createSajtmaskinToolProvider: () => ({ id: "sajtmaskin", tools: async () => [], run: vi.fn() }),
+vi.mock("@/lib/alina-library/providers/sajtmaskin.server", async () => ({
+  // The licence rule runs for real on `config/community-registries.json`; the catalogue is a stand-in.
+  ...(await vi.importActual<typeof import("@/lib/alina-library/providers/sajtmaskin.server")>(
+    "@/lib/alina-library/providers/sajtmaskin.server",
+  )),
+  createSajtmaskinToolProvider: mocks.sajtmaskin,
 }));
 vi.mock("@/lib/alina-library/providers/presentation.server", async () => {
   const actual = await vi.importActual<typeof import("@/lib/alina-library/providers/presentation.server")>(
@@ -94,7 +104,14 @@ vi.mock("@/lib/alina-library/providers/presentation.server", async () => {
   );
   return { ...actual, createPresentationToolProvider: mocks.presentation };
 });
-vi.mock("@/lib/alina-library/sketch/tools.server", () => ({ createSketchToolProvider: mocks.sketch }));
+// The sketch tools run for real by default (nothing they do reaches a database); a test may stand in.
+vi.mock("@/lib/alina-library/sketch/tools.server", async () => {
+  const actual = await vi.importActual<typeof import("@/lib/alina-library/sketch/tools.server")>(
+    "@/lib/alina-library/sketch/tools.server",
+  );
+  mocks.actualSketch = actual.createSketchToolProvider;
+  return { ...actual, createSketchToolProvider: mocks.sketch };
+});
 
 import { createEmptySketch } from "@/lib/alina-library/sketch/operations";
 import { POST } from "./route";
@@ -159,7 +176,11 @@ beforeEach(() => {
     },
     lastSetAt: "2026-12-14T08:00:00.000Z",
   });
-  mocks.admits.mockReturnValue(true);
+  // The preparation's own audience is open for accounts; the avatar's says nothing here.
+  vi.stubEnv("ADMIN_EMAILS", "admin@sajtmaskin.test");
+  vi.stubEnv("SUPERADMIN_EMAIL", "");
+  vi.stubEnv("ALINA_AVATAR_AUDIENCE", "");
+  vi.stubEnv("ALINA_PREPARATION_AUDIENCE", "accounts");
   mocks.configured.mockReturnValue(true);
   mocks.consume.mockResolvedValue("allowed");
   mocks.admitDay.mockResolvedValue({ ok: true });
@@ -174,7 +195,8 @@ beforeEach(() => {
     tools: async () => [tool("present_proposals"), tool("write_build_directive")],
     run: vi.fn(async () => ({ ok: true, value: {}, summary: "ok" })),
   }));
-  mocks.sketch.mockReturnValue(null);
+  mocks.sketch.mockImplementation((...args: Parameters<NonNullable<typeof mocks.actualSketch>>) => mocks.actualSketch!(...args));
+  mocks.sajtmaskin.mockImplementation(() => ({ id: "sajtmaskin", tools: async () => [], run: vi.fn() }));
   mocks.run.mockImplementation(async (input: RunLibraryTurnInput) => {
     input.emit({ type: "round", round: 1 });
     input.emit({ type: "trace", event: { round: 1, tool: "library_search_registries", args: { query: "hero" }, ok: true, ms: 1, bytes: 1, truncated: false, summary: "1 träff" } });
@@ -193,6 +215,7 @@ afterEach(() => {
   vi.restoreAllMocks();
   vi.clearAllMocks();
   vi.unstubAllGlobals();
+  vi.unstubAllEnvs();
 });
 
 describe("Alina i förberedelsen: behörighet", () => {
@@ -214,12 +237,34 @@ describe("Alina i förberedelsen: behörighet", () => {
     expect(mocks.run).not.toHaveBeenCalled();
   });
 
-  it("svarar 404 utanför Alinas publik (ingen ny flagga)", async () => {
-    mocks.admits.mockReturnValue(false);
-    expect((await POST(request(), context)).status).toBe(404);
-    expect(mocks.admits).toHaveBeenCalledWith({ id: USER, name: "Eva", email: "eva@example.se" });
+  it.each([
+    ["förvalet (bara admin)", ""],
+    ["ett okänt värde", "alla"],
+  ])("svarar 404 för ett vanligt konto med %s, också när avatarens publik är accounts", async (_label, value) => {
+    vi.stubEnv("ALINA_PREPARATION_AUDIENCE", value);
+    vi.stubEnv("ALINA_AVATAR_AUDIENCE", "accounts");
+    const response = await POST(request(), context);
+    expect(response.status).toBe(404);
+    expect(await response.json()).toEqual({ error: "Hittades inte.", code: "not_found" });
     expect(mocks.readDraft).not.toHaveBeenCalled();
+    expect(mocks.consume).not.toHaveBeenCalled();
     expect(mocks.run).not.toHaveBeenCalled();
+  });
+
+  it("släpper in en administratör utan inställningen", async () => {
+    vi.stubEnv("ALINA_PREPARATION_AUDIENCE", "");
+    mocks.getCurrentUser.mockResolvedValue({ id: USER, name: "Ada", email: "admin@sajtmaskin.test" });
+    const response = await POST(request(), context);
+    expect(response.status).toBe(200);
+    await lines(response);
+    expect(mocks.run).toHaveBeenCalledTimes(1);
+  });
+
+  it("släpper in ett vanligt konto med ALINA_PREPARATION_AUDIENCE=accounts, utan avatarens publik", async () => {
+    const response = await POST(request(), context);
+    expect(response.status).toBe(200);
+    await lines(response);
+    expect(mocks.run).toHaveBeenCalledTimes(1);
   });
 
   it("räknar minutgränsen per konto i openclaw:chat", async () => {
@@ -373,7 +418,7 @@ describe("Alina i förberedelsen: turen", () => {
       isNewSession: true,
       userName: "Eva",
       userId: USER,
-      sketchTools: false,
+      sketchTools: true,
       surface: { kind: "preparation", projectId: PROJECT, preparationRevision: 4 },
     });
     expect(input.project).toContain("Kundens mål: Fler bokningar");
@@ -383,6 +428,26 @@ describe("Alina i förberedelsen: turen", () => {
     expect(input.project).toContain("Kundens beställning: En sajt för en frisör i Malmö.");
     expect(input.sessionUser).toMatch(/^alina-[a-f0-9]{64}$/);
     expect(mocks.readDraft).toHaveBeenCalledWith({ userId: USER, projectId: PROJECT });
+  });
+
+  it("namnger projektet först i kontexten, också utan utkast, och samtalet hör till projektet (pilot 2 F4)", async () => {
+    mocks.getProjectByIdForOwner.mockResolvedValue({ id: PROJECT, user_id: USER, name: "  Fotostudio   Testljus " });
+    await lines(await POST(request(), context));
+    const first = mocks.run.mock.calls[0][0] as RunLibraryTurnInput;
+    expect(first.project?.split("\n")[0]).toBe("Projektets namn: Fotostudio Testljus");
+    expect(first.project).toContain("Kundens beställning: En sajt för en frisör i Malmö.");
+
+    mocks.readDraft.mockResolvedValue(null);
+    mocks.readFacts.mockResolvedValue({ business: null, lastSetAt: null });
+    await lines(await POST(request(), context));
+    expect((mocks.run.mock.calls[1][0] as RunLibraryTurnInput).project).toBe("Projektets namn: Fotostudio Testljus");
+
+    // Another project of the same account is another conversation in the gateway.
+    mocks.getProjectByIdForOwner.mockResolvedValue({ id: "project_2", user_id: USER, name: "Salong Lugnet" });
+    await lines(await POST(request(), { params: Promise.resolve({ id: "project_2" }) }));
+    const other = mocks.run.mock.calls[2][0] as RunLibraryTurnInput;
+    expect(other.sessionUser).not.toBe(first.sessionUser);
+    expect(other.project).toBe("Projektets namn: Salong Lugnet");
   });
 
   it("utan utkast: ingen kontext, revisionen null", async () => {
@@ -398,9 +463,9 @@ describe("Alina i förberedelsen: turen", () => {
   it("erbjuder kunden bara de granskade verktygen och nekar ett annat namn", async () => {
     await lines(await POST(request(), context));
     const input = mocks.run.mock.calls[0][0] as RunLibraryTurnInput;
-    expect(input.providers.map((provider) => provider.id)).toEqual(["studio", "sajtmaskin", "presentation"]);
+    expect(input.providers.map((provider) => provider.id)).toEqual(["studio", "sajtmaskin", "presentation", "sketch", "web"]);
     const offered = (await Promise.all(input.providers.map((provider) => provider.tools()))).flat().map((t) => t.function.name);
-    expect(offered).toEqual(["library_search_registries", "present_proposals"]);
+    expect(offered).toEqual(["library_search_registries", "present_proposals", "sketch_read", "sketch_apply", "read_source_page", "suggest_source_photos", "search_web"]);
     const presentation = input.providers[2] as LibraryToolProvider;
     const refused = await presentation.run("write_build_directive", {}, { signal: new AbortController().signal, emit: vi.fn() });
     expect(refused.ok).toBe(false);
@@ -424,12 +489,67 @@ describe("Alina i förberedelsen: turen", () => {
       return { ok: true, usage };
     });
     const events = await lines(await POST(request(), context));
-    expect(mocks.sketch).toHaveBeenCalledWith(sketch, { readSource: expect.any(Function) });
+    expect(mocks.sketch).toHaveBeenCalledWith(sketch, { readSource: expect.any(Function), refuseSource: expect.any(Function) });
     expect(events.find((event) => event.type === "sketch")).toMatchObject({ baseRevision: 7, label: "Lade till bokning" });
     const input = mocks.run.mock.calls[0][0] as RunLibraryTurnInput;
     expect(input.sketchTools).toBe(true);
     const sketchTools = (await input.providers[3].tools()).map((t) => t.function.name);
     expect(sketchTools).toEqual(["sketch_read", "sketch_apply"]);
+  });
+
+  /** Lets the stubbed turn call `sketch_apply` the way the loop does: through the provider, with the turn's emit. */
+  function applyInTurn(ops: unknown[], results: { ok: boolean }[] = []) {
+    mocks.run.mockImplementationOnce(async (input: RunLibraryTurnInput) => {
+      const sketchProvider = input.providers.find((provider) => provider.id === "sketch");
+      if (!sketchProvider) throw new Error("no sketch tools");
+      results.push(await sketchProvider.run("sketch_apply", { ops }, { signal: new AbortController().signal, emit: input.emit }));
+      input.emit({ type: "done", usage });
+      return { ok: true, usage };
+    });
+    return results;
+  }
+
+  it("utan skiss i utkastet: en tom skiss med startsidan, och Alinas första skiss blir ett förslag som inte sparas", async () => {
+    // The default draft has no sketch (`draftBasis()`).
+    applyInTurn([
+      { op: "add_part", kind: "section", title: "Välkommen", route: "/", source: { registry: "@tailark-oss", name: "mist-hero-section-1" } },
+      { op: "add_part", kind: "section", title: "Boka tid", route: "/" },
+    ]);
+    const events = await lines(await POST(request({ question: "Föreslå en första skiss" }), context));
+
+    const started = mocks.sketch.mock.calls[0][0];
+    expect(started).toMatchObject({ routes: [{ path: "/" }], parts: [] });
+    const input = mocks.run.mock.calls[0][0] as RunLibraryTurnInput;
+    expect(input.sketchTools).toBe(true);
+    const sketchEvent = events.find((event) => event.type === "sketch");
+    expect(sketchEvent).toMatchObject({ type: "sketch", baseRevision: 4 });
+    const parts = sketchEvent?.type === "sketch" ? sketchEvent.sketch.parts : [];
+    expect(parts.map((part) => [part.title, part.route])).toEqual([["Välkommen", "/"], ["Boka tid", "/"]]);
+    // Only read: the draft is never written here (the stand-in has no write, and the database is never touched).
+    expect(mocks.readDraft).toHaveBeenCalledTimes(1);
+    expect(mocks.dbTouched).not.toHaveBeenCalled();
+  });
+
+  it("startskissen har kundens färgläge ur Byggval; «Auto» behåller skissens förval", async () => {
+    mocks.readDraft.mockResolvedValue({ revision: 4, digest: "d".repeat(64), basis: { ...draftBasis(), choices: { colorMode: "dark" } } });
+    await lines(await POST(request(), context));
+    expect(mocks.sketch.mock.calls[0][0]).toMatchObject({ routes: [{ path: "/" }], parts: [], tokens: { mode: "dark" } });
+
+    mocks.sketch.mockClear();
+    mocks.readDraft.mockResolvedValue({ revision: 4, digest: "d".repeat(64), basis: { ...draftBasis(), choices: { colorMode: "auto" } } });
+    await lines(await POST(request(), context));
+    expect(mocks.sketch.mock.calls[0][0]).toMatchObject({ tokens: { mode: "light" } });
+  });
+
+  it.each(["@klarhimmel", "@weinc", "@KlarHimmel"])("lägger aldrig till en del ur %s (licensen inte verifierad), och söker utan det", async (registry) => {
+    const results = applyInTurn([{ op: "add_part", kind: "section", title: "Galleri", route: "/", source: { registry, name: "gallery-grid" } }]);
+    const events = await lines(await POST(request({ question: "Lägg till ett galleri" }), context));
+    expect(results[0]).toMatchObject({ ok: false, value: { failed: { index: 0, reason: expect.stringContaining("inte verifierad") } } });
+    expect(events.some((event) => event.type === "sketch")).toBe(false);
+
+    const { excludeRegistry } = mocks.sajtmaskin.mock.calls[0][0] as { excludeRegistry: (namespace: string) => boolean };
+    expect(excludeRegistry(registry)).toBe(true);
+    for (const kept of ["@tailark-oss", "@shadcnblocks", "@sajtmaskin"]) expect(excludeRegistry(kept)).toBe(false);
   });
 
   it("fortsätter samtalet med biljetten, men en biljett från ett annat projekt gäller inte", async () => {
@@ -444,6 +564,36 @@ describe("Alina i förberedelsen: turen", () => {
     const other = await POST(request({ question: "Hej", session }), { params: Promise.resolve({ id: "project_2" }) });
     expect(other.status).toBe(409);
     expect(await other.json()).toMatchObject({ error: "Starta ett nytt samtal." });
+  });
+
+  it("läser kundens adress och låter Alina föreslå en skiss utan att spara sidan eller skissen", async () => {
+    mocks.run.mockImplementationOnce((input: RunLibraryTurnInput) => mocks.actualRun!(input));
+    mocks.readPage.mockResolvedValueOnce({ url: "https://dg97.se/", title: "DG97", passages: ["Kontorshotell i Vasastan"] });
+    const call = (name: string, args: unknown) => ({
+      role: "assistant", content: null,
+      tool_calls: [{ id: `call_${name}`, type: "function", function: { name, arguments: JSON.stringify(args) } }],
+    });
+    const replies = [
+      call("read_source_page", { url: "https://dg97.se" }),
+      call("sketch_read", {}),
+      call("sketch_apply", { ops: [{ op: "add_part", route: "/", kind: "section", title: "Boka visning" }] }),
+      { role: "assistant", content: "Mitt förslag utgår från dg97.se." },
+    ];
+    const requests: string[] = [];
+    vi.stubGlobal("fetch", vi.fn(async (_url: string, init: RequestInit) => {
+      requests.push(String(init.body));
+      const message = replies.shift();
+      return Response.json({ choices: [{ message, finish_reason: replies.length ? "tool_calls" : "stop" }] });
+    }));
+    const events = await lines(await POST(request({ question: "Kolla dg97.se och skissa en modernare startsida" }), context));
+    expect(mocks.readPage).toHaveBeenCalledWith("https://dg97.se/", expect.any(AbortSignal));
+    expect(requests[1]).toContain("Kontorshotell i Vasastan");
+    expect(events.find((event) => event.type === "sketch")).toMatchObject({
+      baseRevision: 4, sketch: { parts: [{ title: "Boka visning" }] },
+    });
+    expect(events.at(-1)?.type).toBe("done");
+    expect(JSON.stringify(events)).not.toContain("Kontorshotell i Vasastan");
+    expect(mocks.dbTouched).not.toHaveBeenCalled();
   });
 
   it("skriver en kostnadsrad per runda som egenkostnad med projektet, och rör ingen chatt eller historik", async () => {

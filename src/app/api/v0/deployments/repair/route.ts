@@ -9,6 +9,7 @@ import { getEngineVersionForChatByIdForRequest, getRequestUserId } from "@/lib/t
 import { runDeployBuildRepair, type DeployRepairStatus } from "@/lib/deploy/deploy-repair";
 import { isDeployRepairForDeployment } from "@/lib/db/repair-files-payload";
 import { FREE_GENERATION_ACCOUNT_PROMISE } from "@/lib/credits/pricing";
+import { OUR_COST_GUARD_CODE, ourCostGuardMessage } from "@/lib/db/services/our-cost-guard";
 import {
   getLlmUsageContext,
   runWithLlmUsageContext,
@@ -245,6 +246,22 @@ export async function POST(req: Request) {
               code: "NEWER_VERSION_EXISTS",
               message:
                 "En nyare version finns. Reparera och publicera om den senaste versionen i stället.",
+            },
+            { status: 409 },
+          );
+        case "our_cost_guard":
+          // PR E (`SM-223`): the guard on our cost refused the fixer; the
+          // booking went back above, and nothing was charged.
+          return respond(
+            {
+              status: "our_cost_guard",
+              code: OUR_COST_GUARD_CODE,
+              versionId,
+              retryable: false,
+              ...(result.ourCostGuard && { reopensAt: result.ourCostGuard.reopensAt.toISOString() }),
+              message: result.ourCostGuard
+                ? ourCostGuardMessage(result.ourCostGuard)
+                : "Felet ligger hos oss och inget har debiterats.",
             },
             { status: 409 },
           );

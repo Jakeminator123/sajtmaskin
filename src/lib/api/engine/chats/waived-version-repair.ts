@@ -17,6 +17,7 @@ import {
   UNBILLED_ORDER_BUILD_BLOCK_CODE,
   REPEATED_ORDER_BUILD_BLOCK_CODE,
 } from "@/lib/db/services/unbilled-order-block";
+import { readRestoreGroupVersionIds } from "@/lib/db/services/restore-lineage";
 import { qualityGateVersionRepairCapResponse } from "@/lib/credits/quality-gate-build-block";
 import type { GenerationChargeTarget } from "./credits-handler";
 
@@ -67,6 +68,31 @@ export async function withStreamInterruptionRepairCapNotice(response: Response):
     { ...body, error, notice: STREAM_INTERRUPTION_REPAIR_CAP_SV },
     { status: response.status },
   );
+}
+
+/**
+ * SM-200, SM-202 and SM-232: the version's repair cap, for every entry that
+ * runs a repair (the repair route, the deploy repair and the autofix stream).
+ * A restore or a quick edit copies a version into a new one without a marker,
+ * so the cap counts the stops of the version's whole restore group
+ * (`restore-lineage.ts`): a restore (or rollback) or quick edit never resets
+ * it, and a markerless copy reads it too. A markerless version outside any
+ * group has no stops and is not read.
+ * Throws on a database error; the callers refuse untracked work.
+ */
+export async function readVersionRepairCap(input: {
+  chatId: string;
+  versionId: string;
+  hasMarker: boolean;
+}): Promise<QualityGateVersionRepairCap> {
+  const group = await readRestoreGroupVersionIds({ chatId: input.chatId, versionId: input.versionId });
+  const shared = group.some((id) => id !== input.versionId);
+  if (!input.hasMarker && !shared) return { capped: false };
+  return getQualityGateVersionRepairCap({
+    versionId: input.versionId,
+    chatId: input.chatId,
+    ...(shared && { restoreGroupVersionIds: group }),
+  });
 }
 
 /** One autofix request's booking on a waived version. */
@@ -136,7 +162,7 @@ export async function bookWaivedVersionRepair(input: {
   try {
     // SM-200: read before the booking, so a capped version is never booked
     // as a paid repair; one of its free repairs still runs.
-    versionCap = await getQualityGateVersionRepairCap({ versionId: input.versionId, chatId: input.chatId });
+    versionCap = await readVersionRepairCap({ versionId: input.versionId, chatId: input.chatId, hasMarker: true });
     booking = await bookStreamInterruptionRepair({
       versionId: input.versionId,
       chatId: input.chatId,

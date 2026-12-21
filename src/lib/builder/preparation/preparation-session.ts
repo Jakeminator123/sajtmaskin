@@ -25,11 +25,15 @@ export type PreparationStartRefusal = {
   chatId: string | null;
   /** The builder's address of that chat («Öppna bygget»). */
   chatHref: string | null;
+  /** The server's `items`: for `preparation_sketch_rejected` the plan's own lines in the customer's words. */
+  items?: string[];
 };
 
 export type PreparationSession = {
   projectId: string | null;
   open: boolean;
+  /** One live sketch click. Never inferred from a URL, a saved prompt or a reopened panel. */
+  sketchRequested?: boolean;
   /** The guest's first save id (`PendingBuilderDraft.preparationSaveId`). */
   resumeSaveId: string | null;
   refusal: PreparationStartRefusal | null;
@@ -58,10 +62,13 @@ function set(next: PreparationSession): void {
 }
 
 /** Opens the panel for this project (`null`: the guest's, before any project). */
-export function openPreparationSession(projectId: string | null, options: { resumeSaveId?: string | null } = {}): void {
+export function openPreparationSession(
+  projectId: string | null, options: { resumeSaveId?: string | null; sketchRequested?: boolean } = {},
+): void {
   set({
     projectId,
     open: true,
+    ...(options.sketchRequested && { sketchRequested: true }),
     resumeSaveId: options.resumeSaveId ?? (session.projectId === projectId ? session.resumeSaveId : null),
     refusal: null,
     starting: false,
@@ -75,6 +82,13 @@ export function closePreparationSession(): void {
 /** The guest came back from the sign-in with an open preparation (ChatInterface's restore). */
 export function resumePreparationSession(saveId: string): void {
   set({ projectId: null, open: true, resumeSaveId: saveId, refusal: null, starting: false });
+}
+
+/** Consume before the first await. Re-renders, Strict Mode and refused build starts must not ask twice. */
+export function takeSketchRequest(projectId: string): boolean {
+  if (!session.sketchRequested || !session.open || session.projectId !== projectId || session.starting) return false;
+  set({ ...session, sketchRequested: false });
+  return true;
 }
 
 /**

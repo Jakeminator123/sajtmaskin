@@ -22,6 +22,12 @@ vi.mock("@/lib/db/services/unbilled-order-block", () => ({
   UNBILLED_ORDER_BUILD_BLOCK_CODE: "unbilled_order_build_block",
   unbilledOrderBuildBlockMessage: (reopensAt: Date) => `Pausat till ${reopensAt.toISOString()}.`,
 }));
+// B1 on #2290: the guard's build-start read; its SQL and text have their own tests.
+const admitOurCostBuildStart = vi.hoisted(() => vi.fn());
+vi.mock("@/lib/db/services/our-cost-guard", async (importOriginal) => ({
+  ...await importOriginal<typeof import("@/lib/db/services/our-cost-guard")>(),
+  admitOurCostBuildStart,
+}));
 
 import { prepareGenerationCredits } from "./generation-admission";
 import {
@@ -45,6 +51,7 @@ beforeEach(() => {
   getQualityGateBuildBlock.mockResolvedValue({ blocked: false });
   getUnbilledOrderBuildBlock.mockResolvedValue({ blocked: false });
   settlePendingQualityGateStops.mockResolvedValue(0);
+  admitOurCostBuildStart.mockResolvedValue(null);
   resetChatGenerationLocksForTests();
 });
 afterEach(() => {
@@ -244,6 +251,65 @@ describe("unbilled-order cap at admission", () => {
     if (result.ok) await releaseChatGenerationLock(result.generationLock);
     expect(errors).toHaveBeenCalledWith("[credits] Unbilled-order build block unreadable; admitting the build:", expect.any(Error));
     errors.mockRestore();
+  });
+});
+
+// B1 on #2290 (the coordinator's choice (a)): after ten stops on our install
+// tooling in 24 hours, the guard on our cost refuses a new build start before
+// any work, with 409 and its own code; never a run not marked as a build start.
+describe("the guard on our cost at admission (B1 on #2290)", () => {
+  const reopensAt = new Date("2026-12-14T09:30:00.000Z");
+  const refusal = { scope: "build" as const, runs: 10, reopensAt };
+  const startBuild = (admission = { qualityGateBuildBlock: true, ourCostBuildBlock: true }) =>
+    prepareGenerationCredits(request(), "prompt.refine", {}, { allowFreeGeneration: true, campaignChatId: "chat_1" },
+      admission);
+
+  it("refuses the build start with 409 our_cost_retry_limit, the text and reopensAt, and lets the lease go", async () => {
+    admitOurCostBuildStart.mockResolvedValue(refusal);
+    const result = await startBuild();
+    expect(result.ok).toBe(false);
+    if (result.ok) return;
+    expect(result.response.status).toBe(409);
+    const body = await result.response.json();
+    expect(body).toMatchObject({ success: false, code: "our_cost_retry_limit", reason: "our_cost_retry_limit",
+      limitReached: true, retryable: false, reopensAt: reopensAt.toISOString() });
+    expect(body.error).toContain("Felet ligger hos oss och inget har debiterats.");
+    expect(body.error).toContain("fler byggen är stoppade tills vidare");
+    expect(admitOurCostBuildStart).toHaveBeenCalledExactlyOnceWith({
+      userId: "user-1", chatId: "chat_1", runKey: expect.stringMatching(/^build-start:/u),
+    });
+    // After the fresh read under the lease, before any generation.
+    expect(prepareCredits.mock.invocationCallOrder[1]).toBeLessThan(admitOurCostBuildStart.mock.invocationCallOrder[0]!);
+    expect(await acquireUserGenerationLock("user-1")).toMatchObject({ status: "acquired" });
+  });
+
+  it("answers with the customer's caps first when they hold too", async () => {
+    admitOurCostBuildStart.mockResolvedValue(refusal);
+    getUnbilledOrderBuildBlock.mockResolvedValue({ blocked: true, kind: "unbilled_orders", orders: 5, reopensAt });
+    const result = await startBuild();
+    expect(!result.ok && result.response.status).toBe(403);
+    expect(admitOurCostBuildStart).not.toHaveBeenCalled();
+  });
+
+  it("never asks for a run not marked as a build start (a paid repair), a test account or a campaign benefit", async () => {
+    admitOurCostBuildStart.mockResolvedValue(refusal);
+    for (const run of [
+      () => startBuild({ qualityGateBuildBlock: true, ourCostBuildBlock: false }),
+      () => { prepareCredits.mockResolvedValue({ ...eligible(), isTest: true }); return startBuild(); },
+      () => { prepareCredits.mockResolvedValue({ ...eligible(), campaignBenefit: { entitlementId: "e1", phase: "initial" } }); return startBuild(); },
+    ]) {
+      const result = await run();
+      expect(result.ok).toBe(true);
+      if (result.ok) await releaseChatGenerationLock(result.generationLock);
+    }
+    expect(admitOurCostBuildStart).not.toHaveBeenCalled();
+  });
+
+  it("admits when the guard lets the start through (under the limit or unreadable)", async () => {
+    const result = await startBuild();
+    expect(result.ok).toBe(true);
+    if (result.ok) await releaseChatGenerationLock(result.generationLock);
+    expect(admitOurCostBuildStart).toHaveBeenCalledOnce();
   });
 });
 

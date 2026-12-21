@@ -17,6 +17,7 @@ const CAMPAIGN_USER = vi.hoisted(() => ({
   id: "user_campaign",
   email: "kostnadsfri+zax-2-0-ab@kampanj.sajtmaskin.invalid",
   provider: "kostnadsfri",
+  password_hash: null,
 }));
 const findOrCreateKostnadsfriCampaignUser = vi.hoisted(() =>
   vi.fn(async (): Promise<unknown> => CAMPAIGN_USER),
@@ -520,7 +521,8 @@ describe("kostnadsfri verify route — kampanjkonto", () => {
       email: CAMPAIGN_USER.email,
       companyName: "Zax 2.0 AB",
     });
-    expect(createToken).toHaveBeenCalledWith(CAMPAIGN_USER.id, CAMPAIGN_USER.email);
+    // Sessionens fingeravtryck räknas på radens hash; kampanjkontot har ingen.
+    expect(createToken).toHaveBeenCalledWith(CAMPAIGN_USER.id, CAMPAIGN_USER.email, null);
     expect(setAuthCookie).toHaveBeenCalledWith("campaign-token", { secure: true });
   });
 

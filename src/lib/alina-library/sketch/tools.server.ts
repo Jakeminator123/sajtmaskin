@@ -16,6 +16,17 @@ export interface SketchToolProvider extends LibraryToolProvider {
 export interface SketchToolDependencies {
   /** Reads an item's real source so the effects in it can be marked when it is put on the sketch. */
   readSource?: (ref: LibraryItemRef, signal: AbortSignal) => Promise<LibraryItemSource | null>;
+  /**
+   * A Swedish reason when this caller never puts `ref` on the sketch, else
+   * `null`. The operation is refused like any other: the call stops there and
+   * keeps what was applied before it. Absent: every source, as before.
+   */
+  refuseSource?: (ref: LibraryItemRef) => string | null;
+}
+
+/** The library item an operation puts on the sketch, if any. */
+function opSource(op: SketchOp): LibraryItemRef | null {
+  return (op.op === "add_part" || op.op === "update_part") && op.source ? op.source : null;
 }
 
 const READ = "sketch_read";
@@ -218,11 +229,18 @@ export function createSketchToolProvider(
     // Mark the effects found in the library item's own code, and say which kind the item looks like.
     const suggestions: { index: number; kind: string; suggested: string }[] = [];
     const read = dependencies.readSource;
+    const refusals = new Map<number, string>();
+    for (const [index, op] of ops.entries()) {
+      const ref = opSource(op);
+      const reason = ref ? dependencies.refuseSource?.(ref) ?? null : null;
+      if (reason) refusals.set(index, reason);
+    }
     const sources = new Map<number, LibraryItemSource | null>();
     if (read) {
       await Promise.all(ops.map(async (op, index) => {
-        const ref = op.op === "add_part" || op.op === "update_part" ? op.source : null;
-        if (ref) sources.set(index, await readQuietly(read, ref, signal));
+        const ref = opSource(op);
+        // A refused source is never read.
+        if (ref && !refusals.has(index)) sources.set(index, await readQuietly(read, ref, signal));
       }));
     }
     const prepared = ops.map((op, index) => {
@@ -245,6 +263,11 @@ export function createSketchToolProvider(
       failed: { index: number; reason: string; needs: SketchPhase | null } | null;
     } = { sketch, applied: [], failed: null };
     for (const [index, op] of prepared.entries()) {
+      const refused = refusals.get(index);
+      if (refused) {
+        result.failed = { index, reason: refused, needs: null };
+        break;
+      }
       const step = applySketchOp(result.sketch, op, "alina");
       if (!step.ok) {
         result.failed = { index, reason: step.reason, needs: step.needs };

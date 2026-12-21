@@ -16,6 +16,7 @@ const persistLiveReviewJpegMock = vi.hoisted(() =>
 const probeCustomerControlMock = vi.hoisted(() => vi.fn());
 const probeCustomerMotionMock = vi.hoisted(() => vi.fn());
 const collectCustomerRenderObservationMock = vi.hoisted(() => vi.fn());
+const collectSketchRenderObservationMock = vi.hoisted(() => vi.fn());
 
 vi.mock("@/lib/capture/browser", () => ({
   launchCaptureBrowser: launchCaptureBrowserMock,
@@ -40,6 +41,7 @@ vi.mock("./customer-render-browser", async (importOriginal) => ({
   ...await importOriginal<typeof import("./customer-render-browser")>(),
   probeCustomerControl: probeCustomerControlMock,
   collectCustomerRenderObservation: collectCustomerRenderObservationMock,
+  collectSketchRenderObservation: collectSketchRenderObservationMock,
 }));
 vi.mock("./customer-render-motion", () => ({ probeCustomerMotion: probeCustomerMotionMock }));
 
@@ -1058,6 +1060,48 @@ describe("runProductPostcheck browser-startpunkt", () => {
     expect(launchCaptureBrowserMock).toHaveBeenCalledTimes(1);
     expect(result.skipped).toBe(false);
     expect(result.skippedReason).toBeNull();
+  });
+
+  // Leverans 4 §5 B: the sketch's parts on desktop and mobile, reported and never blocking.
+  const sketchRenderPlan = {
+    parts: [{ id: "p1", route: "/", item: null }, { id: "p3", route: "/galleri", item: null }],
+    routes: ["/", "/galleri"],
+  };
+
+  it("reads each sketch page on desktop and mobile and reports a missing part without a warning or a block", async () => {
+    const desktop = fakePage([liveBootProbe, { anchors: [], images: [], ctas: [], forms: [] }, false, []]);
+    const mobile = fakePage([{ status: "not_applicable" }, false]);
+    for (const page of [desktop, mobile]) page.goto.mockImplementation(async () => ({ ok: () => true, text: async () => "" }) as never);
+    launchCaptureBrowserMock.mockResolvedValue({
+      newPage: vi.fn().mockResolvedValueOnce(desktop).mockResolvedValueOnce(mobile),
+      close: vi.fn(async () => {}),
+    });
+    collectSketchRenderObservationMock.mockImplementation(async ({ expectedRoute, viewport }) => ({
+      route: expectedRoute, viewport, parts: expectedRoute === "/" ? { p1: "shown" } : {}, items: {},
+      links: expectedRoute === "/" ? ["/galleri"] : [],
+    }));
+    const result = await runProductPostcheck({ previewUrl: previewSession.previewUrl, chatId: "chat_1", versionId: "v1",
+      sketchRenderPlan });
+
+    const reads = collectSketchRenderObservationMock.mock.calls.map(([input]) => `${input.expectedRoute}:${input.viewport}`);
+    expect(reads.sort()).toEqual(["/:desktop", "/:mobile", "/galleri:desktop", "/galleri:mobile"]);
+    expect(desktop.goto).toHaveBeenCalledWith("https://vm-fly-jakem.fly.dev/chat_1/galleri", expect.anything());
+    expect(result.sketchRender).toEqual([
+      { id: "p1", render: "present", desktop: "present", mobile: "present", reachable: true },
+      { id: "p3", render: "missing", desktop: "missing", mobile: "missing", reachable: true },
+    ]);
+    expect(result.productBlocked).toBe(false);
+    expect(result.warnings.filter(({ code }) => code.startsWith("customer_order"))).toEqual([]);
+  });
+
+  it("leaves no sketch result and blocks nothing when the browser cannot start", async () => {
+    launchCaptureBrowserMock.mockRejectedValue(new Error("browserType.launch: Executable doesn't exist"));
+    const result = await runProductPostcheck({ previewUrl: previewSession.previewUrl, chatId: "chat_1", versionId: "v1",
+      sketchRenderPlan });
+
+    expect(result).toMatchObject({ skipped: true, skippedReason: "playwright_unavailable", productBlocked: false });
+    expect(result.sketchRender).toBeUndefined();
+    expect(collectSketchRenderObservationMock).not.toHaveBeenCalled();
   });
 
   it.each([

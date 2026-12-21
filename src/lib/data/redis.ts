@@ -16,12 +16,18 @@
  * General Cache:
  *   {prefix}cache:{key}                 → Any JSON (TTL: 1 hour default)
  *
+ * Versionerad cache (posten + versionerna den lästes under, se readVersionedCache):
+ *   {prefix}vcache:{key}                → { stamp, value } JSON (TTL högst 24 h)
+ *   {prefix}vcache-version:{name}       → slumptoken som byts vid varje skrivning (TTL 48 h)
+ *   Används av projects:list:{ägare} och project-data:{projectId} (120 s,
+ *   src/lib/projects/project-list-cache.ts, project-cache.ts) och audit-list:{userId} (24 h).
+ *
  * Prompt Handoff:
  *   {prefix}prompt_handoff:{id}         → CachedPromptHandoff JSON (TTL: 7 days)
  *
  * Audit Caching:
  *   {prefix}audit:{auditId}             → Audit JSON (TTL: 24 hours)
- *   {prefix}audit_list:{userId}         → Audit list JSON (TTL: 24 hours)
+ *   Användarens analyslista är en versionerad post (audit-list:{userId}).
  *
  * Preview session (optional cross-instance reuse; `docs/architecture/llm-pipeline.md`):
  *   {prefix}preview-session:session:{chatId} → PreviewSessionEntry JSON
@@ -29,6 +35,7 @@
  *      PREVIEW_SESSION_HARD_CAP_MS in src/lib/gen/preview/session-store.ts)
  */
 
+import { randomUUID } from "node:crypto";
 import Redis from "ioredis";
 import { REDIS_CONFIG, REDIS_KEY_PREFIX, FEATURES } from "@/lib/config";
 import { debugLog } from "@/lib/utils/debug";
@@ -149,6 +156,121 @@ export async function deleteCache(key: string): Promise<void> {
   }
 }
 
+// ============ Versioned cache ============
+//
+// För cachar där skrivaren inte kan räkna ut varje nyckel (nyckeln beror på
+// vem som läser) och där en läsning som hämtade databasen före en skrivning
+// inte får lägga tillbaka sin gamla kopia efteråt. Varje post bär de versioner
+// den lästes under. En skrivare byter versionen efter sin commit i stället för
+// att radera nycklar, och varje post från den gamla versionen är död direkt.
+
+const VERSIONED_CACHE_PREFIX = `${REDIS_KEY_PREFIX}vcache:`;
+const CACHE_VERSION_PREFIX = `${REDIS_KEY_PREFIX}vcache-version:`;
+const MAX_VERSIONED_CACHE_TTL = 86400;
+// Lever längre än varje post: när en version går ut och läses som saknad igen
+// finns ingen post kvar som skrevs under den tidigare «saknad».
+const CACHE_VERSION_TTL = 2 * MAX_VERSIONED_CACHE_TTL;
+const CACHE_VERSION_BUMP_WAIT_MS = 2000;
+const BUMP_TIMED_OUT = Symbol("cache-version-bump-timed-out");
+
+/**
+ * `stamp` är versionerna som de lästes i samma anrop som posten. Vid miss
+ * läser anroparen databasen efter detta och skriver tillbaka med samma stamp,
+ * så en skrivning som hinner emellan gör posten död redan när den sparas.
+ * `null` betyder att Redis inte gick att fråga, och då skrivs inget tillbaka.
+ */
+export type VersionedCacheRead<T> =
+  | { hit: true; value: T; stamp: string }
+  | { hit: false; stamp: string | null };
+
+export async function readVersionedCache<T>(
+  key: string,
+  versionKeys: readonly string[],
+): Promise<VersionedCacheRead<T>> {
+  const redis = getRedis();
+  if (!redis) return { hit: false, stamp: null };
+
+  let raw: Array<string | null>;
+  try {
+    raw = await redis.mget(
+      `${VERSIONED_CACHE_PREFIX}${key}`,
+      ...versionKeys.map((versionKey) => `${CACHE_VERSION_PREFIX}${versionKey}`),
+    );
+  } catch (error) {
+    console.error("[Redis] Failed to read versioned cache:", error);
+    return { hit: false, stamp: null };
+  }
+
+  const [entryRaw, ...versions] = raw;
+  const stamp = JSON.stringify(versionKeys.map((_, index) => versions[index] ?? null));
+  if (!entryRaw) return { hit: false, stamp };
+  try {
+    const entry = JSON.parse(entryRaw) as { stamp?: unknown; value?: T };
+    if (entry.stamp === stamp && "value" in entry) {
+      return { hit: true, value: entry.value as T, stamp };
+    }
+  } catch {
+    // Oläslig post: en miss som nästa skrivning ersätter.
+  }
+  return { hit: false, stamp };
+}
+
+export async function writeVersionedCache(
+  key: string,
+  stamp: string | null,
+  value: unknown,
+  ttlSeconds: number,
+): Promise<void> {
+  if (stamp === null) return;
+  const redis = getRedis();
+  if (!redis) return;
+  try {
+    await redis.setex(
+      `${VERSIONED_CACHE_PREFIX}${key}`,
+      Math.min(ttlSeconds, MAX_VERSIONED_CACHE_TTL),
+      JSON.stringify({ stamp, value }),
+    );
+  } catch (error) {
+    console.error("[Redis] Failed to write versioned cache:", error);
+  }
+}
+
+/** Anropas efter att skrivningen har committats. Kastar aldrig: ett fel loggas. */
+export async function bumpCacheVersions(versionKeys: readonly string[]): Promise<void> {
+  if (versionKeys.length === 0) return;
+  const redis = getRedis();
+  if (!redis) return;
+  try {
+    const pipeline = redis.pipeline();
+    for (const versionKey of new Set(versionKeys)) {
+      pipeline.set(`${CACHE_VERSION_PREFIX}${versionKey}`, randomUUID(), "EX", CACHE_VERSION_TTL);
+    }
+    // Skrivaren väntar på höjningen innan den svarar. Ett Redis som inte
+    // svarar (återanslutning, upp till cirka 30 s) får inte hålla kvar kundens
+    // sparning: efter gränsen går anropet vidare, höjningen får landa när den
+    // kan, och i värsta fall lever en gammal post tills dess TTL går ut.
+    const exec = pipeline.exec();
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const results = await Promise.race([
+      exec,
+      new Promise<typeof BUMP_TIMED_OUT>((resolve) => {
+        timer = setTimeout(() => resolve(BUMP_TIMED_OUT), CACHE_VERSION_BUMP_WAIT_MS);
+      }),
+    ]).finally(() => clearTimeout(timer));
+    if (results === BUMP_TIMED_OUT) {
+      exec.catch(() => undefined);
+      console.error(
+        `[Redis] Cache version bump did not answer within ${CACHE_VERSION_BUMP_WAIT_MS} ms; continuing.`,
+      );
+      return;
+    }
+    const failed = results?.find(([error]) => error);
+    if (failed) throw failed[0];
+  } catch (error) {
+    console.error("[Redis] Failed to bump cache versions:", error);
+  }
+}
+
 // ============ Prompt Handoff ============
 
 const PROMPT_HANDOFF_PREFIX = `${REDIS_KEY_PREFIX}prompt_handoff:`;
@@ -205,8 +327,22 @@ export async function deletePromptHandoffCache(id: string): Promise<void> {
 // ============ Audit Caching ============
 
 const AUDIT_CACHE_PREFIX = `${REDIS_KEY_PREFIX}audit:`;
-const AUDIT_LIST_PREFIX = `${REDIS_KEY_PREFIX}audit_list:`;
 const AUDIT_CACHE_TTL = 86400; // 24 hours
+
+export type CachedAuditListItem = {
+  id: number;
+  domain: string;
+  company_name: string | null;
+  score_overall: number | null;
+  created_at: string;
+};
+
+// Listan lever 24 h. Med en vanlig radering kunde en läsning som hämtade
+// databasen före en ny eller borttagen analys lägga tillbaka den gamla listan
+// för hela dygnet; versionen gör den posten död direkt.
+function auditListCacheKey(userId: string): string {
+  return `audit-list:${userId}`;
+}
 
 /**
  * Cache a single audit result
@@ -225,11 +361,10 @@ export async function cacheAudit(
       AUDIT_CACHE_TTL,
       JSON.stringify(auditData),
     );
-    // Invalidate user's audit list cache
-    await redis.del(`${AUDIT_LIST_PREFIX}${userId}`);
   } catch (error) {
     console.error("[Redis] Failed to cache audit:", error);
   }
+  await invalidateUserAuditCache(userId);
 }
 
 /**
@@ -251,64 +386,33 @@ export async function getCachedAudit(auditId: number): Promise<Record<string, un
 }
 
 /**
- * Cache user's audit list (lightweight metadata only)
+ * Cache user's audit list (lightweight metadata only). `stamp` comes from the
+ * `getCachedUserAuditList` call made before the database read.
  */
 export async function cacheUserAuditList(
   userId: string,
-  audits: Array<{
-    id: number;
-    domain: string;
-    company_name: string | null;
-    score_overall: number | null;
-    created_at: string;
-  }>,
+  stamp: string | null,
+  audits: CachedAuditListItem[],
 ): Promise<void> {
-  const redis = getRedis();
-  if (!redis) return;
-
-  try {
-    await redis.setex(`${AUDIT_LIST_PREFIX}${userId}`, AUDIT_CACHE_TTL, JSON.stringify(audits));
-  } catch (error) {
-    console.error("[Redis] Failed to cache audit list:", error);
-  }
+  await writeVersionedCache(auditListCacheKey(userId), stamp, audits, AUDIT_CACHE_TTL);
 }
 
 /**
  * Get cached user audit list
  */
-export async function getCachedUserAuditList(userId: string): Promise<Array<{
-  id: number;
-  domain: string;
-  company_name: string | null;
-  score_overall: number | null;
-  created_at: string;
-}> | null> {
-  const redis = getRedis();
-  if (!redis) return null;
-
-  try {
-    const data = await redis.get(`${AUDIT_LIST_PREFIX}${userId}`);
-    if (data) {
-      return JSON.parse(data);
-    }
-  } catch (error) {
-    console.error("[Redis] Failed to get cached audit list:", error);
-  }
-  return null;
+export async function getCachedUserAuditList(
+  userId: string,
+): Promise<VersionedCacheRead<CachedAuditListItem[]>> {
+  return readVersionedCache<CachedAuditListItem[]>(auditListCacheKey(userId), [
+    auditListCacheKey(userId),
+  ]);
 }
 
 /**
  * Invalidate audit caches for a user
  */
 export async function invalidateUserAuditCache(userId: string): Promise<void> {
-  const redis = getRedis();
-  if (!redis) return;
-
-  try {
-    await redis.del(`${AUDIT_LIST_PREFIX}${userId}`);
-  } catch (error) {
-    console.error("[Redis] Failed to invalidate audit cache:", error);
-  }
+  await bumpCacheVersions([auditListCacheKey(userId)]);
 }
 
 // ============ Admin Operations ============

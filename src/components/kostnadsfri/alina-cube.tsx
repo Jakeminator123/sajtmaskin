@@ -12,6 +12,7 @@ import {
   type RefObject,
 } from "react";
 import Image from "next/image";
+import dynamic from "next/dynamic";
 import { Check, ChevronLeft, ChevronRight, Pencil, Plus, Sparkles } from "lucide-react";
 import { AlinaStage } from "@/components/avatar/alina-stage";
 import {
@@ -29,6 +30,7 @@ import {
   buildAlinaPlan,
   type AlinaPlanSection,
 } from "@/lib/kostnadsfri/alina-plan";
+import type { SketchEdits } from "@/lib/kostnadsfri/sketch-edits";
 import { ALINA_STYLES, type AlinaStyleId } from "@/lib/kostnadsfri/alina-style";
 import { alinaCurrentVoiceLine } from "@/lib/kostnadsfri/alina-voice-lines";
 import {
@@ -88,18 +90,22 @@ export function alinaAnswerPayload(answer: AlinaAnswerDraft): AlinaAnswerPayload
 /** The visitor's changes to Alina's plan: section id to on or off. Unchanged sections keep her choice. */
 export type AlinaPlanToggles = Readonly<Record<string, boolean>>;
 
+const MailSketch = dynamic(() => import("./MailSketch").then((m) => m.MailSketch), {
+  loading: () => <div className="m-4 animate-pulse rounded-xl bg-zinc-800 p-6" role="status">Förbereder skissen …</div>,
+});
+
 function planAnswers(answers: ReadonlyArray<AlinaAnswerDraft>) {
   return answers.map((answer) => ({ questionId: answer.questionId, choiceId: answer.choiceId }));
 }
 
 /** What Alina's plan is chosen from: the draft's theme, its subtype and the parts the sketch shows. */
-function alinaPlanSite(start: Pick<AlinaStart, "planTheme" | "planVariant" | "planDraftParts">) {
-  return { template: start.planTheme, variant: start.planVariant, draftParts: start.planDraftParts };
+function alinaPlanSite(start: Pick<AlinaStart, "planTheme" | "planVariant" | "planSections">) {
+  return { template: start.planTheme, variant: start.planVariant, draftParts: start.planSections?.flatMap((s) => s.part ? [s.part] : []) };
 }
 
 /** The plan's sections as they stand after the visitor's changes. */
 export function alinaChosenSections(
-  start: Pick<AlinaStart, "planTheme" | "planVariant" | "planDraftParts">,
+  start: Pick<AlinaStart, "planTheme" | "planVariant" | "planSections">,
   answers: ReadonlyArray<AlinaAnswerDraft>,
   toggles: AlinaPlanToggles,
 ): AlinaPlanSection[] {
@@ -266,7 +272,7 @@ function Side({
         }`}
       >
         {children}
-        {footer && pole ? <div className="flex shrink-0 flex-col gap-2 lg:w-80">{footer}</div> : null}
+        {footer && pole ? <div className="flex max-w-full shrink-0 flex-col gap-2 lg:w-80">{footer}</div> : null}
       </div>
       {footer && !pole ? <div className="flex shrink-0 flex-col gap-2">{footer}</div> : null}
     </section>
@@ -454,6 +460,7 @@ function QuestionSide({
  * one on screen, and the draft's own. A pick redraws the draft.
  */
 export type AlinaDraftLooks = {
+  site?: import("@/lib/kostnadsfri/quick-site-themed").ThemedQuickSite;
   options: readonly DraftLookOption[];
   current: DraftLookId;
   own: DraftLookId;
@@ -567,7 +574,7 @@ function StyleSide({
         >
           <span>
             <span className="block font-medium">Som skissen</span>
-            <span className="block text-xs text-zinc-400 lg:max-2xl:hidden">Färgerna och tonen bakom korten</span>
+            <span className="block text-xs text-zinc-400 lg:max-2xl:hidden">Behåll skissens färger och ton</span>
           </span>
           <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-brand-teal/15 px-2 py-0.5 text-[0.6875rem] font-medium text-brand-teal">
             <Sparkles aria-hidden="true" className="size-3" />
@@ -656,7 +663,7 @@ function firstBuildText(remaining: number): string {
 }
 
 export const ALINA_BLUEPRINT_LINE =
-  "Skissen bakom korten är en ritning, inte den färdiga sajten. Sajten byggs från grunden med era svar och de här delarna.";
+  "Jag bygger sajten utifrån skissen, era svar och de delar som ni har valt här.";
 
 /** Shown while some question is still open and a build will start: it can start all the same. */
 export const ALINA_OPEN_LINE = "Svara i den ordning ni vill. Det ni lämnar tomt väljer jag, och ni kan bygga när ni är redo.";
@@ -728,6 +735,7 @@ export function AlinaCube({
   onAnswer,
   onReopen,
   onBuild,
+  mobile,
   onPeek,
   planToggles,
   onPlanToggle,
@@ -751,7 +759,8 @@ export function AlinaCube({
   onAnswer: (answer: AlinaAnswerDraft) => void;
   /** Take an answer back, so the question can be answered again. */
   onReopen: (questionId: AlinaQuestionId) => void;
-  onBuild: () => void;
+  onBuild: (sections: string[], edits?: SketchEdits) => void;
+  mobile?: boolean;
   onPeek: () => void;
   /** The visitor's changes to Alina's plan. The page keeps them, so a failed start loses nothing. */
   planToggles: AlinaPlanToggles;
@@ -790,6 +799,8 @@ export function AlinaCube({
     [free, start, answers, planToggles],
   );
   const chosenIds = plan.filter((section) => section.selected).map((section) => section.id);
+  const [edits, setEdits] = useState<SketchEdits>();
+  const inline = free && Boolean(start.planSections);
   // The style is a wish for the build, so it is asked only when a build will start.
   const total = questions.length + (free ? 3 : 2);
   const alinaHeadingId = useId();
@@ -823,7 +834,7 @@ export function AlinaCube({
   function showSide(index: number) {
     const side = netRef.current?.children[index];
     if (side && typeof side.scrollIntoView === "function") {
-      side.scrollIntoView({ behavior: "smooth", block: "nearest", inline: "center" });
+      side.scrollIntoView({ behavior: "smooth", block: inline ? "start" : "nearest", inline: "center" });
     }
     setShown(index);
   }
@@ -835,6 +846,17 @@ export function AlinaCube({
   const questionCount = questions.length;
   useEffect(() => {
     if (!onQuestionsShown || !unfolded) return;
+    if (inline && typeof IntersectionObserver !== "undefined") {
+      const observer = new IntersectionObserver((entries) => {
+        const positions = entries.flatMap((entry) => {
+          const index = questions.findIndex((q) => q.id === (entry.target as HTMLElement).dataset.side);
+          return entry.isIntersecting && index >= 0 ? [index + 1] : [];
+        });
+        if (positions.length) onQuestionsShown(positions);
+      }, { root: netRef.current });
+      netRef.current?.querySelectorAll("[data-side]").forEach((el) => observer.observe(el));
+      return () => observer.disconnect();
+    }
     const grid = typeof window.matchMedia === "function" ? window.matchMedia(NET_GRID_QUERY) : null;
     const report = () => {
       if (!grid || grid.matches) onQuestionsShown(Array.from({ length: questionCount }, (_, index) => index + 1));
@@ -843,7 +865,7 @@ export function AlinaCube({
     report();
     grid?.addEventListener("change", report);
     return () => grid?.removeEventListener("change", report);
-  }, [onQuestionsShown, unfolded, shown, questionCount]);
+  }, [onQuestionsShown, unfolded, shown, questionCount, inline, questions]);
 
   // Focus follows the answers, but is never taken at the first view. Back from a
   // look at the draft (`returning`, count starts at -1) it returns at once to
@@ -880,34 +902,51 @@ export function AlinaCube({
       : alinaCurrentVoiceLine(start, prefix, free);
   const reply = useMemo(() => ({ id: spoken.id, text: spoken.text, summary: false }), [spoken.id, spoken.text]);
   const answered = answers.filter((answer) => !answer.skipped).length;
-  const styleLabel = ALINA_STYLES.find((item) => item.id === style)?.label;
+  const selectedStyle = ALINA_STYLES.find((item) => item.id === style);
   const lookLabel = looks && looks.current !== looks.own ? draftLookName(looks.current) : undefined;
 
   const ring = questions.length + (free ? 1 : 0);
   const ringPlace = (column: number): SidePlace => ({ kind: "ring", column, columns: ring });
 
   return (
+    <div className={inline
+      ? "grid min-h-0 w-full max-w-[100rem] grid-rows-[43%_minmax(0,1fr)] gap-2 p-2 md:grid-cols-[minmax(0,1fr)_minmax(20rem,32%)] md:grid-rows-1 md:gap-4 md:p-4"
+      : "contents"}>
+    {inline && start.planSections && (
+      <MailSketch name={companyName} sections={start.planSections} site={alinaPlanSite(start)}
+        answers={answers} start={start} chosen={chosenIds} mobile={mobile} disabled={building}
+        themed={looks?.site} look={looks?.options.find((item) => item.look === looks.current)}
+        style={selectedStyle} edits={edits} onChange={setEdits} />
+    )}
     <aside
       aria-label={ALINA_PANEL_LABEL}
       data-testid="alina-start-panel"
-      className="absolute inset-x-0 bottom-0 z-10 flex h-[min(34rem,80dvh,100%)] flex-col gap-2 rounded-t-2xl bg-zinc-950/75 p-3 backdrop-blur-[2px] sm:inset-0 sm:h-auto sm:items-center sm:overflow-y-auto sm:rounded-none sm:p-4 lg:justify-center"
+      className={inline ? "relative flex min-h-0 min-w-0 flex-col gap-2" : "absolute inset-x-0 bottom-0 z-10 flex h-[min(34rem,80dvh,100%)] flex-col gap-2 rounded-t-2xl bg-zinc-950/75 p-3 backdrop-blur-[2px] sm:inset-0 sm:h-auto sm:items-center sm:overflow-y-auto sm:rounded-none sm:p-4 lg:justify-center"}
     >
+      {inline && <nav aria-label="Förbered sajten" className="flex items-center justify-between gap-1 text-xs">
+        <button type="button" className={quiet} onClick={() => showSide(current ? current.position : 0)}>Frågor</button>
+        <button type="button" className={quiet} onClick={() => showSide(total - 2)}>Stil och färg</button>
+        <button type="button" className={secondary} onClick={() => showSide(total - 1)}>Granska och bygg</button>
+      </nav>}
       <div
         ref={netRef}
         data-cube={folded ? "folded" : "open"}
         data-testid="alina-cube"
         onScroll={(event) => {
+          if (inline) return;
           const net = event.currentTarget;
           if (net.clientWidth > 0) setShown(Math.round(net.scrollLeft / net.clientWidth));
         }}
-        className={`fx-cube-net flex min-h-0 w-full flex-1 snap-x snap-mandatory gap-3 overflow-x-auto overscroll-x-contain sm:grid sm:max-w-7xl sm:flex-none sm:grid-cols-2 sm:overflow-visible lg:max-h-208 lg:min-h-136 lg:flex-1 lg:grid-rows-[auto_minmax(0,1fr)_auto] ${
+        className={inline
+          ? "flex min-h-0 flex-1 flex-col gap-3 overflow-x-hidden overflow-y-auto overscroll-contain [scrollbar-width:thin] [&_.fx-cube-side]:min-h-fit [&_.fx-cube-side]:shadow-none [&_.fx-cube-side>div]:flex-col [&_.fx-cube-side>div]:items-stretch [&_.fx-cube-side>div:first-child]:flex-row [&_.fx-cube-side>div]:overflow-visible [&_[role=log]]:flex-col"
+          : `fx-cube-net flex min-h-0 w-full flex-1 snap-x snap-mandatory gap-3 overflow-x-auto overscroll-x-contain sm:grid sm:max-w-7xl sm:flex-none sm:grid-cols-2 sm:overflow-visible lg:max-h-208 lg:min-h-136 lg:flex-1 lg:grid-rows-[auto_minmax(0,1fr)_auto] ${
           RING_COLUMNS[ring] ?? "lg:grid-cols-4"
         }`}
       >
         <Side index={0} total={total} place={{ kind: "top" }} name="alina" title="Alina" labelledBy={alinaHeadingId}>
           <div className="flex shrink-0 items-center gap-3">
             {/* With voice her scene is the picture, so the portrait is small. */}
-            <AlinaPortrait size={voice ? "sm" : "lg"} />
+            <AlinaPortrait size={voice || inline ? "sm" : "lg"} />
             <div className="min-w-0 leading-tight">
               <h2 id={alinaHeadingId} className="text-base font-semibold text-zinc-50">
                 Alina
@@ -969,7 +1008,7 @@ export function AlinaCube({
                 {intro.facts.length > 0 ? (
                   <dl
                     aria-label="Det här vet jag om er ur registret"
-                    className="grid shrink-0 grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-0.5 rounded-2xl border border-zinc-800 px-3 py-2 text-xs lg:w-72"
+                    className="grid max-w-full shrink-0 grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-0.5 rounded-2xl border border-zinc-800 px-3 py-2 text-xs lg:w-72"
                   >
                     {intro.facts.map((fact) => (
                       <div key={fact.label} className="contents">
@@ -1028,13 +1067,13 @@ export function AlinaCube({
                 </p>
               ) : null}
               <div className="flex flex-wrap items-center gap-1">
-                <button ref={buildRef} type="button" className={primary} onClick={onBuild} disabled={building}>
+                <button ref={buildRef} type="button" className={primary} onClick={() => onBuild(chosenIds, inline ? edits : undefined)} disabled={building}>
                   {/* No free change left: the build does not start by itself, so the button only opens. */}
                   {free
                     ? building ? "Startar bygget …" : "Bygg vår sajt"
                     : building ? "Öppnar byggaren …" : "Öppna i byggaren"}
                 </button>
-                {!building ? (
+                {!building && !inline ? (
                   <button type="button" className={quiet} onClick={onPeek}>
                     Titta på skissen först
                   </button>
@@ -1043,7 +1082,7 @@ export function AlinaCube({
             </>
           }
         >
-          <div className="flex shrink-0 flex-col gap-1.5 lg:w-80">
+          <div className="flex max-w-full shrink-0 flex-col gap-1.5 lg:w-80">
             <h2 id={planHeadingId} className="text-base font-semibold text-zinc-50">
               {free ? "Så byggs sajten" : "Skissen öppnas i byggaren"}
             </h2>
@@ -1059,7 +1098,7 @@ export function AlinaCube({
       </div>
 
       {/* The phone shows one side at a time: where one is, and a way to the next. */}
-      <nav aria-label="Kubens sidor" className="flex shrink-0 items-center justify-between gap-2 sm:hidden">
+      {!inline && <nav aria-label="Kubens sidor" className="flex shrink-0 items-center justify-between gap-2 sm:hidden">
         <button
           type="button"
           className={`${secondary} inline-flex items-center gap-1 px-3`}
@@ -1081,17 +1120,18 @@ export function AlinaCube({
           Nästa
           <ChevronRight aria-hidden="true" className="size-4" />
         </button>
-      </nav>
+      </nav>}
 
       {building && free ? (
         <Handoff
           companyName={companyName}
           answered={answered}
           parts={chosenIds.length > 0 ? alinaPlanLabels(alinaPlanSite(start), planAnswers(answers), chosenIds) : ""}
-          styleLabel={styleLabel}
+          styleLabel={selectedStyle?.label}
           lookLabel={lookLabel}
         />
       ) : null}
     </aside>
+    </div>
   );
 }

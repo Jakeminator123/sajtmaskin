@@ -34,10 +34,10 @@ export async function GET(request: NextRequest) {
 
     // Try cache first
     const cached = await getCachedUserAuditList(user.id);
-    if (cached) {
+    if (cached.hit) {
       return NextResponse.json({
         success: true,
-        audits: cached,
+        audits: cached.value,
         fromCache: true,
       });
     }
@@ -59,8 +59,8 @@ export async function GET(request: NextRequest) {
       created_at: a.created_at.toISOString(),
     }));
 
-    // Cache the list
-    await cacheUserAuditList(user.id, auditList);
+    // Cache the list under the version read before the database
+    await cacheUserAuditList(user.id, cached.stamp, auditList);
 
     return NextResponse.json({
       success: true,

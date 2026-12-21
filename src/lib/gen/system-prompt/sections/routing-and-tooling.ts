@@ -610,6 +610,8 @@ export function renderAppRouterModuleContractBlock(): string[] {
     "## App Router module contract",
     "",
     "Import and route-module rules for this generation. Do not invent extra default exports.",
+    "- Use native <a href=\"#section\"> for same-page fragments, including links generated from data. Repeat clicks must scroll again even if the hash is unchanged. Use next/link for page navigation.",
+    "- In contact sections use the confirmed project contact details for working mailto: or tel: links when provided. Never invent details or substitute a link back to the source homepage for a direct contact method.",
     "",
     "- Every JSX tag you render must be imported or locally defined in the same file. Forgotten `<Button>`, `<Link>`, `<Badge>`, and `<Label>` imports are the most common mechanical repair. `Link` comes from `\"next/link\"`; shadcn primitives come from `@/components/ui/<name>`.",
     "- When `app/layout.tsx` uses `React` or `ReactNode`, import them (`import type { ReactNode } from \"react\"` or `import React, { type ReactNode } from \"react\"`). Do not rely on a global React namespace.",

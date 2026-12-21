@@ -19,6 +19,7 @@ import {
   fixNextOgImageResponseImport,
 } from "../common-import-fixer";
 import { fixDuplicateImportBindings } from "../rules/duplicate-import-binding-fixer";
+import { fixFragmentLinks } from "../rules/fragment-link-fixer";
 import { fixDuplicateImportAndLocalTypeCollision } from "../rules/duplicate-import-local-type-collision-fixer";
 import { fixGlobalShadowingImports } from "../rules/global-shadow-import-fixer";
 import {
@@ -763,6 +764,17 @@ export async function runAutoFixSinglePass(
         allWarnings.push(
           `[${file.path}] lucide-link-fixer threw: ${err instanceof Error ? err.message : String(err)}`,
         );
+      }
+
+      const anchors = fixFragmentLinks(currentCode);
+      if (anchors !== currentCode) {
+        currentCode = anchors;
+        allFixes.push({
+          fixer: "fragment-link-fixer",
+          category: "mechanical",
+          description: "Use native anchors for repeatable same-page navigation",
+          file: file.path,
+        });
       }
 
       // 4e2. lucide-shadcn-collision-fixer — shadcn∩lucide names (Badge, …)

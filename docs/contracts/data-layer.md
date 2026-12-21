@@ -117,11 +117,14 @@ URL `db:init` anslöt till utan problem. Runtime-motsvarigheten är
 `resolvePoolSslConfig` i `src/lib/db/client.ts`.
 
 **Schema-drift fångas av automatisk test:**
-`src/lib/db/schema-drift.test.ts` kör i `npm run test:ci` och fångar
-när Drizzle-schemat deklarerar ett index/tabell som inte motsvaras av
-någon runtime-källa (`db-init.mjs`, `add-performance-indexes.mjs`,
-eller `src/lib/db/migrations/*.sql`). Förhindrar att deklarerade index
-aldrig faktiskt skapas i DB:n.
+`src/lib/db/schema-drift.test.ts` fångar när Drizzle-schemat deklarerar
+ett index/tabell som inte motsvaras av någon runtime-källa (`db-init.mjs`,
+`add-performance-indexes.mjs`, eller `src/lib/db/migrations/*.sql`).
+Förhindrar att deklarerade index aldrig faktiskt skapas i DB:n. Den
+blockerar via CI-jobbet `schema-drift` (`npm run db:schema-drift`) i
+standard- och tung profil, och ingår dessutom i `test:ci` (tung profil)
+och i den lokala `test:stability`. Den jämför tabeller och index, inte
+kolumner; kolumnjämförelsen står kvar under «Framtida arbete».
 
 **Live-paritet fångas av `db:schema-parity`:** den statiska testen ser
 bara repo-filer — `scripts/db/check-schema-parity.mjs` jämför i stället
@@ -143,6 +146,7 @@ befintlig tabell).
 | `generation_billings`  | Kostnads- och debiteringssnapshot per version                                  | Unique `version_id`, index på `chat_id`, `(user_id, created_at)`, `created_at` |
 | `deployments`          | SSE-events under deploy (`GET /api/v0/deployments/[id]/events`)                | Index på `chat_id`, `version_id`, `vercel_deployment_id`                       |
 | `kostnadsfri_mail_events` | Ett beständigt kvitto per schemalagt mejl, läst per slug eller komplett cursor | PK `message_id`, index på `(slug, created_at)` och `flow_id`                    |
+| `kostnadsfri_mail_suppressions` | Spärrlistan per mejladress för kostnadsfri-utskicken: en rad per avregistrerad adress, aldrig uppdaterad eller raderad av koden; läst vid varje registerläsning och före varje mejlkvitto | PK `email` (normaliserad); bara `service_role` får `SELECT`/`INSERT` |
 | `kostnadsfri_funnel_events` | Trattloggen för direktlänken: korta rader från `/q`, förslagssidan och byggaren, aldrig uppdaterade, läst grupperad per period i admin. Rader äldre än två år raderas dagligen (`pruneKostnadsfriFunnelEvents`, cron i produktion) | Index på `created_at` och `(message_id, created_at)`; bara `service_role` får `SELECT`/`INSERT`, raderingen körs som tabellägaren |
 
 Långbänk 2026-04-24 lade till de saknade index ovan via
@@ -222,8 +226,14 @@ sparandet ändrar någon fils sökväg eller innehåll (N3 på #2230).
 `recovered` och `qualityGateRecoveredAt` (ISO 8601, UTC) skrivs av
 `establishGenerationBilling` med `recoveredAfterStreamAbort` för en delversion
 som strömmen sparade och fällde efter ett stopp som inte var vårt fel (N2 på
-#2230): av insert i stället för `open`, och av konfliktgrenen bara när
-beställningen är öppen.
+#2230): bara av insert, i stället för `open`. Konfliktgrenen (en reparation på
+plats som kunden avbröt) tar bort `qualityGateOpenRepair` och lämnar
+beställningens läge orört (`SM-196`). På en markör som debiteras just då
+(`free_generation_applied` inte sant, ingen kampanj, inget
+`streamInterruptionWaived` och inget `qualityGateStop`) lägger den dessutom
+begärans nyckel, en gång, i `qualityGateCustomerStoppedRepairs`; settlement
+debiterar den nyckelns usage också när ett senare utslag ger versionen
+undantaget (`SM-231`, #2290).
 En markör utan nyckeln är från före införandet och får aldrig ett utslag
 (`SM-193`). Settlement avräknar markören till 0 credits, sätter
 `free_generation_applied = false` och status `quality_gate_rejected_unbilled`
@@ -280,7 +290,8 @@ en markör. Settlement lämnar usage vars
 listorna. Om debiteringen är komplett avgörs på usage utanför listan, så en
 stoppad begärans ofullständiga rad håller inte tillbaka återbetalningen.
 `qualityGateRepairStopsReleasedAt` skrivs när en admin öppnar spärren, på
-varje markör med en `rejected`-post i fönstret;
+varje markör med en `rejected`-post i fönstret (svaret räknar de markörer vars
+versionstak höll som `versionRepairCapsReleased`, `SM-206`);
 spärren räknar poster med `acceptedPaid: true` och `rejected` vars
 `stoppedAt` ligger inom det senaste dygnet och efter släppmarkeringen. En
 post utan `acceptedPaid` (också en skriven före fältet) räknas aldrig i
@@ -314,6 +325,13 @@ ny usage kommit eller fältet skiljer sig från den aktuella innehållsversionen
 alltså när en modell eller ett pris lagts till eller ändrats, också utan ny
 `schemaVersion` eller `verifiedAt`. Nästa settlement skriver om eller tar bort
 fältet, så markören tas upp en gång per ändring.
+`price_breakdown.ownCostUnpricedAtPriceVersion` (`SM-208`) är samma
+innehållsversion, skriven tillsammans med `ownCostUnpricedModels` och bara då.
+Avstämningen tar upp en markör med `ownCostUnpricedModels`, oavsett status, när
+fältet saknas eller skiljer sig från den aktuella innehållsversionen, så att
+vår kostnad räknas om när modellen fått pris; settlement skriver om fältet
+eller tar bort båda nycklarna. Egen nyckel, så den håller aldrig tillbaka en
+markör vars kundpris ännu väntar (`unpricedAtPriceVersion`).
 
 `generation_billings.usage_started_at` är en nullable, inklusiv nedre gräns
 för markerens debiterbara `llm_usage`. Normal finalize lämnar den `NULL` och
@@ -328,7 +346,7 @@ till requestens claim-nyckel.
 är en rad per accepterad bygg- eller reparationsorder som slutat utan version
 och kostat 0 enligt F07, för kontots tak på fem. `source =
 'f07-repeated-order'` är samma rad för ett slut som kunden själv kan upprepa,
-för taket på tio (`SM-214`); ett `our_fault`-stopp på vårt installverktyg, som kundens kod kan framkalla, skriver också en sådan rad med `reason = 'install_tooling'`, en gång per skrivet stopp och med `install-tooling:<version>:<uuid>` i stället för claimKey, och kostar fortfarande 0 (F2 på #2254, `QualityGateStopCause`), och `source = 'f07-unbilled-journal'` för ett
+för taket på tio (`SM-214`), och `source = 'f07-unbilled-journal'` för ett
 slut efter vårt kastade fel och för varje slut i en systemstartad autofix som
 servern verifierat, som bara journalförs och som inget tak läser.
 Raden kräver ingen migrering: `id` är `f07-unbilled:` plus sha256 av
@@ -351,11 +369,38 @@ andra läsarna filtrerar på sin egen källa eller sitt eget id (`build-request.
 den publika handoff-API:n (`getPromptHandoffByIdForOwner`,
 `consumePromptHandoffForOwner` i `projects.ts`) vägrar varje id med `:`. Alla
 privata radtyper har ett sådant prefix (`build_request:`, `f07-unbilled:`,
-`prep_draft:`, `prep:`), och API:n delar bara ut id utan kolon (nanoid,
-`guided_`/`audit_` plus hex), så en kund kan aldrig sätta `consumed_at` på en
-privat rad. En kontosammanslagning (`kostnadsfri-account.ts`) flyttar raderna
-med kontot. Skrivningen är fail-open: ett fel loggas och strömmen slutar som
-förut, och taket missar då den ordern.
+`our-cost:`, `prep_draft:`, `prep:`), och API:n delar bara ut id utan kolon
+(nanoid, `guided_`/`audit_` plus hex), så en kund kan aldrig sätta
+`consumed_at` på en privat rad. En kontosammanslagning
+(`kostnadsfri-account.ts`) flyttar raderna med kontot. Skrivningen är
+fail-open: ett fel loggas och strömmen slutar som förut, och taket missar då
+den ordern.
+
+`prompt_handoffs` med `source = 'our-cost-run'` och `'our-cost-refused'` är
+skyddet mot omtag på vår bekostnad (#2290, ägarbeslutet 2026-12-14,
+[our-cost-guard.ts](../../src/lib/db/services/our-cost-guard.ts)), utan
+migrering. `id` är `our-cost:` plus sha256 av `[user_id, körningens nyckel]`
+(begärans claimKey, `order-stop:<version>` för ett stopp av versionens
+beställning, annars en nyckel per körning), `prompt` är tom och `payload` är
+`{ chatId, versionId, reason }`. `our-cost-run` är en körning på vår bekostnad;
+skyddet räknar kontots rader med `created_at` inom det senaste dygnet och
+`consumed_at IS NULL`, per version (`payload.versionId`, högst 3) och per
+konto (högst 10), under `pg_advisory_xact_lock` per konto. Byggstarten
+(B1 och B1b på #2290, `admitOurCostBuildStart`) läser samma rader utan lås och
+räknar bara grindstopp på vårt verktyg, `payload.reason` `install_tooling`
+eller `gate_tooling`; vid 10 nekas starten. `gate_tooling` täcker också våra
+egna konfigurationsfel i grinden och vakthundens fällning av en väntande rad i
+integrationsläget som är chattens senaste version, oavsett sammanfattning och
+om grinden startade (R7, T1, T1b). Admin öppnar spärren genom att sätta
+`consumed_at` på kontots `our-cost-run`-rader.
+`our-cost-refused` är journalen för en körning eller byggstart som skyddet
+nekade, med `scope` (`version`, `account` eller `build`) och `runs` i
+`payload`; en nekad byggstart har `reason = 'build_start'` och
+`versionId = null`. Raden bär körningens eller startens eget id (startens
+claimKey), så en senare skrivning av samma körning räknar den aldrig, och
+inget läser den som räknad. En reserverad körning som inte slutade på vår
+bekostnad får `consumed_at` och `payload.releasedAt`. Adminöppningen av
+kundens spärrar rör inte raderna.
 
 `prompt_handoffs` med `source = 'build-preparation-draft'` och
 `'build-preparation'` är byggunderlaget
@@ -533,14 +578,20 @@ redeploy med hård polling).
 
 ## Redis — vad cachas och varför
 
-### Två klienter, samma databas
+### Två klienter, var sin konfiguration
 
 | Klient                       | Path                                               | Användning                                                                        |
 | ---------------------------- | -------------------------------------------------- | --------------------------------------------------------------------------------- |
-| `ioredis` (TCP)              | `src/lib/data/redis.ts`, `src/lib/redis-pubsub.ts` | Ad-hoc cache, prompt-handoff, audit-cache, preview-session, deploy-status pub/sub |
+| `ioredis` (TCP)              | `src/lib/data/redis.ts`, `src/lib/redis-pubsub.ts` | Ad-hoc cache, prompt-handoff, audit-cache, preview-session, deploy-status pub/sub, bygglåsen |
 | `@upstash/redis` (HTTP/REST) | `src/lib/rate-limit.ts`                             | Rate-limiting (cold-start-vänligt i serverless)                                   |
 
-Båda pratar med samma Upstash-instans. Detta är teknisk skuld vi
+Klienterna konfigureras var för sig: TCP-klienten läser `REDIS_URL` (eller
+`KV_URL`), HTTP-klienten `UPSTASH_REDIS_REST_URL` (eller `KV_REST_API_URL`).
+Koden kräver inte att de pekar på samma databas; bygglåsen i
+`src/lib/gen/stream/generation-lock.ts` går bara via TCP-klienten och
+samordnas inte med rate-limitern. Enligt driftbeslutet D05 (2026-12-12) delar
+dev, preview och produktion i dag en Upstash-databas på gratisnivån; mappningen
+är inte kontrollerad i den här filen. Två klienter är teknisk skuld vi
 medvetet bär — full migration till HTTP-klienten lever på P2-listan.
 Till dess krymper båda klienternas connection-overhead via:
 
@@ -549,8 +600,11 @@ Till dess krymper båda klienternas connection-overhead via:
 
 ### Nyckel-namnrymd
 
-Alla nycklar prefixas per miljö så dev/preview/prod inte kolliderar
-även om de delar databas (vilket de gör idag):
+Nycklarna prefixas per miljö (`dev:`, `preview:` eller `prod:`, se
+`REDIS_KEY_PREFIX` i `src/lib/config.ts`) så miljöerna inte kolliderar även om
+de delar databas (vilket de gör idag). Undantaget är kontots bygglås, som
+medvetet saknar miljöprefix eftersom Development och Preview delar DEV-konton
+och credits:
 
 ```
 dev:cache:{key}                      → ad-hoc cache, TTL 1h
@@ -558,12 +612,14 @@ dev:prompt_handoff:{id}              → prompt-handoff, TTL 7 dagar
 dev:audit:{auditId}                  → audit-resultat, TTL 24h
 dev:preview-session:session:{chatId} → Tier-2 VM-session, TTL 2h
 dev:brief:v1:{model}:{chat}:{hash}   → /api/ai/brief cache, TTL 24h
+dev:generation-lock:{chatId}         → chattens bygglås, TTL 3 min (förnyas), skrivlås 60 s
+sajtmaskin:shared-entitlement:user-generation-lock:{userId} → kontots bygglås, TTL 20 min, utan miljöprefix
 sajtmaskin:dev:ratelimit:{endpoint}:{client}  → rate-limit räknare
 prod:health:probe:*                  → backoffice self-test, TTL 30s
 ```
 
 Källa: `src/lib/data/redis.ts` toppkommentar, `src/lib/api/ai/brief-cache.ts`,
-`src/lib/rate-limit.ts`.
+`src/lib/gen/stream/generation-lock.ts`, `src/lib/rate-limit.ts`.
 
 ### Best-practices vi följer
 
@@ -606,7 +662,7 @@ Mappade mot Redis-skill-reglerna:
 | `npm run db:ensure`            | CLI            | Applicera väntande migrationsfiler på en redan initialiserad, verifierad DEV-DB och verifiera om |
 | `npm run db:migrate:check`     | CLI            | Read-only: ligger den lokala DB:n efter?                                                      |
 | `npm run redis:health`         | CLI            | Redis-statusen i JSON                                                                        |
-| `/api/health`                  | HTTP           | Snabb live-check (Redis + features)                                                          |
+| `/api/health`                  | HTTP           | Snabb live-check (Redis via ioredis + features). `ok` är false när Redis är påslaget men inte svarar; vanligt anrop svarar ändå 200 (byggaren läser `features`), `?probe=1` svarar 503 |
 | `/api/metrics`                 | HTTP           | Prometheus-expo (renderas i Observability-sidan)                                             |
 
 ## Kostnads­bild — vad kostar vad?
@@ -614,7 +670,7 @@ Mappade mot Redis-skill-reglerna:
 | Tjänst                 | Plan idag   | Pris/månad | Vad du faktiskt använder                                                     |
 | ---------------------- | ----------- | ---------- | ---------------------------------------------------------------------------- |
 | **Supabase**           | Pro         | ~$25       | BARA Postgres + connection pooler. Ingen Auth, Storage, Realtime, PostgREST. |
-| **Upstash Redis**      | Free        | $0         | 82k/500k commands per månad — gott om utrymme                                |
+| **Upstash Redis**      | Free        | $0         | En databas för dev, preview och produktion, tak 500 000 kommandon per månad. Taket nåddes 2026-12-10; byte till PAYG är beslutat men inte genomfört (D05) |
 | **Vercel**             | Pro         | $20        | Hosting + Functions + Blob                                                   |
 | **Anthropic + OpenAI** | Pay-per-use | varierar   | LLM-anrop                                                                    |
 
@@ -632,7 +688,8 @@ i dashboard-räknarna eftersom direkta Postgres-connections inte räknas där
 
 ### Optimerings­scenarier (icke-bindande)
 
-- **A. Status quo.** Supabase Pro kvarstår. Vi har gott om utrymme på Redis Free.
+- **A. Status quo.** Supabase Pro kvarstår. Redis Free räcker inte längre (taket
+  nåddes 2026-12-10); se D05 för betalplanen.
   Lägsta arbetsinsats; dagens kostnad är hanterbar.
 - **B. Konsolidera dev till en Supabase-branch.** Branching ingår i Pro;
   spara $25/mån genom att inte ha ett separat dev-projekt. Kräver
@@ -714,8 +771,8 @@ flowchart TD
 | Tabell                                                | Varför ingen cascade                                                                                                                                                                                                                                                          |
 | ----------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `media_library`                                       | Ägs av användaren, kan delas mellan projekt — ska överleva projekt-radering                                                                                                                                                                                                   |
-| `domain_orders`                                       | Finansiella records, raderas explicit i `deleteProject()` och cleanup-scriptet                                                                                                                                                                                                |
-| `company_profiles`                                    | `project_id` är `TEXT` **utan FK** → kaskaderar INTE, och `deleteProject()` raderar den inte explicit (kommentaren där säger felaktigt "FK CASCADE"). **Orphan-rader vid projekt-radering** — spårad bugg i `BUG-SWARM-BACKLOG.md`.                                           |
+| `domain_orders`                                       | Finansiella records. Behålls av `deleteProject()` och av städningen av anonyma projekt (betalningen och kundens domän överlever sajten); raderas bara av testprojektskriptet `cleanup-test-projects.mjs`                                                                                                                                                                                                |
+| `company_profiles`                                    | `project_id` är `TEXT` **utan FK** → kaskaderar INTE. Raderas därför explicit, i samma transaktion som projektet, i alla tre raderingsvägarna: `deleteProject()`, städningen av gäst- och utkastprojekt (`deleteProjectAndData` i `src/lib/projects/project-cleanup.ts`) och `scripts/db/cleanup-test-projects.mjs`. |
 | `prompt_logs`                                         | Telemetri, ska överleva projekt-radering så analytics inte tappas                                                                                                                                                                                                             |
 | `llm_usage`                                           | Förbrukning är en ekonomisk händelse: `chat_id`/`version_id`/`user_id` är `TEXT` **utan FK** så kostnadshistoriken överlever att chatten städas bort, och anrop kan loggas innan en version finns (brief, scaffold-val). `run_id` är körningens requestnyckel (`claimKey`, plus `:repair-N` för en reparation); äldre rader har `root`/`repair-N`. `user_id` är `users.id` eller `guest:<sessionId>`. Alinas turer (fas `openclaw`) har `chat_id` och `session_id` men aldrig `version_id`, eftersom varje rad med versionens id ingår i dess avräkning; projekt och öppen version står i `meta`. Samma gäller gatewayanropen i tipsrutten och demons `chat`/`advice` (fas `openclaw`, `workload` `openclaw_tips`, `openclaw_demo_chat`, `openclaw_demo_advice`; F30): en rad per gjort anrop, också ett misslyckat, och tipsets eget pris är oförändrat. Shadow-anropen (fas `shadow`, `workload` `customer_interpretation_shadow` och `brief_starter_shadow`) är Sajtmaskins egenkostnad (F30): en rad per anrop, också ett misslyckat, med `run_id`, session och ägare men aldrig `version_id` och utan `meta.claimKey`, så varken efterstämplingen eller avräkningens återställning kan lägga dem i en version. `chat_id` finns bara när turen redan har en chatt (uppföljning); vid första bygget och i `/api/ai/brief` saknas den, och raden knyts till körningen bara via `run_id`. Alla rader i fas `openclaw` och `shadow` har `meta.customerBillable` `false`, och utan tokenantal eller pris står `meta.costStatus` `unknown` och `cost_microusd` `NULL`. Märkningen kommer från fasen själv (`OWN_COST_PHASES` i `src/lib/observability/llm-usage.ts`), inte från anroparen, så också Alinas källanalys (`read-task.ts`) och webbsökning (`agent-web-search.server.ts`) har den. En körning som schemat startar (F07 steg 2, `customerBillable: false` i usage-sammanhanget) skriver sina rader på samma sätt: `meta.customerBillable` `false`, aldrig `version_id` och utan `meta.claimKey`. `wipe-generated-sites.mjs` rensar den vid dev-reset. |
 | `generation_billing_settings` / `generation_billings` | Prisregeln och de ekonomiska snapshotsen saknar innehålls-FK. Historiska debiteringar ska kunna revideras även efter att en chat/version har städats bort.                                                                                                                    |

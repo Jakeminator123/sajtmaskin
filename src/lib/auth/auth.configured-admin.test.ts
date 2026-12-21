@@ -45,7 +45,14 @@ vi.mock("@/lib/config", () => ({
   IS_PRODUCTION: false,
 }));
 
-import { createConfiguredAdminLogin, loginUser, hashPassword, verifyPassword } from "./auth";
+import {
+  createConfiguredAdminLogin,
+  loginUser,
+  hashPassword,
+  passwordFingerprint,
+  verifyPassword,
+  verifyToken,
+} from "./auth";
 
 const existingAdmin = {
   id: "user_admin",
@@ -92,6 +99,31 @@ describe("createConfiguredAdminLogin", () => {
     expect(verifyPassword("old-password", user.password_hash)).toBe(false);
     expect(verifyPassword("password123", user.password_hash)).toBe(true);
     expect(await loginUser(user.email!, "old-password")).toHaveProperty("error");
+  });
+
+  // F-03: en ny hash ger nytt fingeravtryck och loggar ut adminens andra
+  // flikar, så en rad som redan bevisar env-lösenordet skrivs inte om.
+  it.each(["env", "handoff"])("keeps the stored hash and other sessions on %s login", async (method) => {
+    const hash = hashPassword("password123");
+    const user = { ...existingAdmin!, password_hash: hash, email_verified: true };
+    vi.mocked(getUserByEmail).mockResolvedValue(user);
+    vi.mocked(getUserById).mockResolvedValue(user);
+
+    const result = method === "env" ? await loginUser("Admin", "password123") : await createConfiguredAdminLogin();
+
+    expect(setVerifiedUserPassword).not.toHaveBeenCalled();
+    const token = (result as { token: string }).token;
+    expect(verifyToken(token)?.pwf).toBe(passwordFingerprint(user.id, hash));
+  });
+
+  it("still replaces a verified row whose hash does not prove the env password", async () => {
+    const user = { ...existingAdmin!, password_hash: hashPassword("someone-else"), email_verified: true };
+    vi.mocked(getUserByEmail).mockResolvedValue(user);
+    vi.mocked(getUserById).mockResolvedValue(user);
+
+    await createConfiguredAdminLogin();
+
+    expect(setVerifiedUserPassword).toHaveBeenCalledTimes(1);
   });
 
   it("does not mint a session or grant privileges if replacing the secret fails", async () => {

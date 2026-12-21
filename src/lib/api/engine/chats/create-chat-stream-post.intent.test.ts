@@ -212,7 +212,7 @@ describe("ordinary initial full-build receipt placement", () => {
   it("asks admission to apply the quality-gate build block to a new build order", async () => {
     await handleCreateChatStreamPost(request());
     expect(prepareGenerationCredits).toHaveBeenCalledWith(
-      expect.anything(), expect.anything(), expect.anything(), expect.anything(), { qualityGateBuildBlock: true });
+      expect.anything(), expect.anything(), expect.anything(), expect.anything(), { qualityGateBuildBlock: true, ourCostBuildBlock: true });
   });
   it("H20: ties a charge without a version (a plan, a question) to the accepted order", async () => {
     vi.mocked(tryGenerateServerAutoBrief).mockResolvedValueOnce(null as never); // Past the brief boundary.

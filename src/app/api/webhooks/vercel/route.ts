@@ -46,11 +46,14 @@ function mapWebhookTypeToStatus(
     case "deployment.check-ran":
     case "deployment.checks-ran":
     case "deployment.checks.succeeded":
-    case "deployment.checks.failed":
+      return "building";
     case "deployment.promoted":
-      return type === "deployment.promoted" ? "ready" : "building";
     case "deployment.succeeded":
       return "ready";
+    // F-10: underkända kontroller stoppar publiceringen (Vercel promotar inte
+    // deployen). Tidigare blev det «building», så sajten såg ut att bygga för
+    // evigt eller, efter `succeeded`, föll tillbaka från klar till bygger.
+    case "deployment.checks.failed":
     case "deployment.error":
       return "error";
     case "deployment.checkrun.cancel":
@@ -193,11 +196,17 @@ export async function POST(req: Request) {
     fallbackUrl: match[0].url,
   });
 
-  const { transitionedToError } = await updateDeploymentStatus(match[0].id, status, {
+  // Statusmaskinen ligger i `updateDeploymentStatus`: en händelse i fel ordning
+  // flyttar aldrig en klar, felad eller avbruten rad bakåt (F-10).
+  const { transitionedToError, statusApplied } = await updateDeploymentStatus(match[0].id, status, {
     ...(url ? { providerUrl: url } : {}),
     ...(liveUrl ? { url: liveUrl } : {}),
     ...(inspectorUrl ? { inspectorUrl } : {}),
     ...(projectId ? { vercelProjectId: projectId } : {}),
+    // SM-230: a later `promoted`/`succeeded` lifts an `error` from failed checks.
+    ...(type === "deployment.promoted" || type === "deployment.succeeded"
+      ? { liftErrorOfVercelDeployment: deploymentId }
+      : {}),
   });
 
   // A3: ett asynkront Vercel-build-fel (efter accepterad deploy) loggas
@@ -213,9 +222,18 @@ export async function POST(req: Request) {
       deploymentId: match[0].id,
       vercelDeploymentId: deploymentId,
       inspectorUrl,
-      message: `Hosting-bygget misslyckades (webhook ${type}).`,
+      message:
+        type === "deployment.checks.failed"
+          ? `Vercels kontroller underkände publiceringen (webhook ${type}).`
+          : `Hosting-bygget misslyckades (webhook ${type}).`,
       source: "webhook",
     }).catch(() => {});
+  }
+
+  // En händelse som inte ändrade raden (dubblett eller i fel ordning) skickas
+  // inte vidare: lyssnaren skulle annars visa en status som raden inte har.
+  if (!statusApplied) {
+    return NextResponse.json({ ok: true, applied: false });
   }
 
   let pub: ReturnType<typeof createRedisPublisher> = null;

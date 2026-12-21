@@ -36,6 +36,8 @@ export interface LibraryItemFacts {
   /** Other registry items the item declares. */
   registryDependencies: string[];
   license: string | null;
+  /** Official item whose structured Studio metadata points at the upstream repository license. */
+  verifiedShadcnItem?: string;
   sourceUrl: string | null;
   compatibility: LibraryCompatibility;
   /** Why the static check landed where it did, in the library's own words. */
@@ -161,17 +163,27 @@ export interface LibrarySketchChange {
 export type LibraryTurnEvent = Exclude<LibraryChatEvent, { type: "sketch" }> | LibrarySketchChange;
 
 /**
- * NDJSON events streamed by `POST /api/admin/alina-library/chat`.
+ * NDJSON events shared by the library and preparation routes.
  * `session` carries the ticket for the next question; null means the
  * conversation cannot be continued and the next question starts a new one.
  * A question that ends without `done` also ends its conversation.
- * `sketch` carries the build basis revision the question was asked from
- * (`LibraryChatRequest.baseRevision`), so the lab can tell a late change from
- * a fresh one: a change from an older revision becomes a proposal.
+ * Only the project preparation route emits sketch changes. It attaches
+ * the server-side basis revision at the start of the question.
  */
+export type SourcePhotoOffer = {
+  pageUrl: string;
+  photos: {
+    url: string; sourceKey: string; alt: string; recommended: boolean;
+    larger?: { url: string; sourceKey: string }[];
+  }[];
+};
+
 export type LibraryChatEvent =
+  | ({ type: "source_photos" } & SourcePhotoOffer)
   | { type: "session"; session: string | null }
   | { type: "round"; round: number }
+  | { type: "source_approval"; url: string }
+  | { type: "source_contact"; host: string; email?: string; phone?: string }
   | { type: "trace"; event: LibraryTraceEvent }
   | {
       type: "proposals";
@@ -193,14 +205,8 @@ export interface LibraryChatRequest {
   lane?: LibraryLane;
   /** Optional project context Alina should design for (free text, max 4 000 chars). */
   project?: string;
-  /** The sketch on the workbench, when there is one. Alina reads and changes it through her sketch tools. */
-  sketch?: LibrarySketch;
-  /**
-   * The build basis revision the sketch was read from when the question was
-   * asked (`GET /api/projects/[id]/preparation`); null before the project's
-   * first draft or without a project. Echoed on every `sketch` event.
-   */
-  baseRevision?: number | null;
+  /** Admin catalogue search only. In preparation the server always enforces the customer policy. */
+  customerCatalogue?: boolean;
 }
 
 /** Answer of `GET /api/admin/alina-library/status`. */

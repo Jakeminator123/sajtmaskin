@@ -118,6 +118,8 @@ export interface GenerationInputPackage extends OrchestrationBase {
    * and never in a dump.
    */
   campaignDraftPhotos?: CodeFile[];
+  /** An invitation with an explicit motion choice uses the same server-pinned module. */
+  campaignEffects?: import("@/lib/builder/preparation/to-create-request").SketchBuildInput["pinnedFiles"][number];
   /**
    * L4 PR F: a start from a confirmed revision with a sketch. Finalize pins
    * `pinnedFiles` (`lib/site-effects.ts`) in the first build's version; the
@@ -154,6 +156,7 @@ export type GenerationFinalizeInput = Pick<
   | "businessFacts"
   | "campaignFirstBuild"
   | "campaignDraftPhotos"
+  | "campaignEffects"
   | "sketchBuild"
 >;
 

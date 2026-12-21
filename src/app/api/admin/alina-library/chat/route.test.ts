@@ -12,6 +12,8 @@ const mocks = vi.hoisted(() => ({
   studioTools: vi.fn(),
   presentation: vi.fn(),
   sketch: vi.fn(),
+  exclude: vi.fn(),
+  catalogue: vi.fn(() => ({ id: "sajtmaskin", tools: vi.fn(), run: vi.fn() })),
 }));
 vi.mock("@/lib/auth/admin", () => ({ requireAdminAccess: mocks.admin }));
 vi.mock("@/lib/rate-limit", () => ({
@@ -29,7 +31,8 @@ vi.mock("@/lib/alina-library/providers/studio.server", () => ({
   createStudioToolProvider: () => ({ id: "studio", tools: mocks.studioTools, run: vi.fn() }),
 }));
 vi.mock("@/lib/alina-library/providers/sajtmaskin.server", () => ({
-  createSajtmaskinToolProvider: () => ({ id: "sajtmaskin", tools: vi.fn(), run: vi.fn() }),
+  createSajtmaskinToolProvider: mocks.catalogue,
+  catalogueLicenceUnverified: mocks.exclude,
 }));
 vi.mock("@/lib/alina-library/providers/presentation.server", () => ({ createPresentationToolProvider: mocks.presentation }));
 vi.mock("@/lib/alina-library/sketch/tools.server", () => ({ createSketchToolProvider: mocks.sketch }));
@@ -157,38 +160,17 @@ describe("registerlabbets chatt", () => {
     expect(events.at(-1)).toEqual({ type: "error", message: "Alina kunde inte svara just nu. Försök igen." });
   });
 
-  it("tar med skissverktygen och skissens revision när en skiss skickas", async () => {
-    const sketch = { revision: 3, name: "Tandläkaren", routes: [], parts: [] };
-    let current = { ...sketch };
-    mocks.sketch.mockReturnValue({ id: "sketch", tools: vi.fn(), run: vi.fn(), current: () => current });
-    await lines(await POST(request({ question: "Lägg till en FAQ.", sketch })));
-    expect(mocks.sketch).toHaveBeenCalledWith(sketch, { readSource: expect.any(Function) });
-    // The directive carries the sketch's revision as it stands when it is written, not as it was sent.
-    const withSketch = mocks.presentation.mock.calls[0][0] as { sketchRevision: () => number | null };
-    expect(withSketch.sketchRevision()).toBe(3);
-    current = { ...sketch, revision: 5 };
-    expect(withSketch.sketchRevision()).toBe(5);
-    const input = mocks.run.mock.calls[0][0] as RunLibraryTurnInput;
-    expect(input.providers.map((provider) => provider.id)).toEqual(["studio", "sajtmaskin", "presentation", "sketch"]);
-    expect(input.sketchTools).toBe(true);
+  it("använder samma licensfilter som kundens förberedelse på begäran", async () => {
+    await lines(await POST(request({ question: "Hitta ett block", customerCatalogue: true })));
+    expect(mocks.catalogue).toHaveBeenLastCalledWith({ excludeRegistry: mocks.exclude });
+    await lines(await POST(request({ question: "Hitta ett block", customerCatalogue: false })));
+    expect(mocks.catalogue).toHaveBeenLastCalledWith({});
   });
 
-  it("stämplar varje skissändring med underlagets revision från frågetillfället", async () => {
-    const sketch = { revision: 3, name: "Tandläkaren", routes: [], parts: [] };
-    mocks.sketch.mockReturnValue({ id: "sketch", tools: vi.fn(), run: vi.fn(), current: () => sketch });
-    mocks.run.mockImplementation(async (input: RunLibraryTurnInput) => {
-      input.emit({ type: "sketch", sketch: sketch as never, label: "Lade till FAQ" });
-      input.emit({ type: "sketch", sketch: sketch as never, label: "Flyttade FAQ" });
-      input.emit({ type: "done", usage });
-      return { ok: true, usage };
-    });
-    const withBase = await lines(await POST(request({ question: "Lägg till en FAQ.", sketch, baseRevision: 4 })));
-    expect(withBase.filter((event) => event.type === "sketch").map((event) => event.type === "sketch" && event.baseRevision))
-      .toEqual([4, 4]);
-    const withoutBase = await lines(await POST(request({ question: "Lägg till en FAQ.", sketch })));
-    expect(withoutBase.find((event) => event.type === "sketch")).toMatchObject({ baseRevision: null });
-    for (const baseRevision of [0, 1.5, "4"]) {
-      expect((await POST(request({ question: "Hej", baseRevision }))).status).toBe(400);
-    }
+  it("aktiverar aldrig projektverktyg i admin, även för en äldre klient", async () => {
+    const response = await POST(request({ question: "Lägg till en FAQ.", sketch: { revision: 3 }, baseRevision: 4 }));
+    expect(response.status).toBe(400);
+    expect(mocks.run).not.toHaveBeenCalled();
+    expect(mocks.sketch).not.toHaveBeenCalled();
   });
 });

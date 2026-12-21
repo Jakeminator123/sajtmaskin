@@ -301,7 +301,9 @@ const SECTION_WORDS = new Set([
   "showcase", "services", "steps", "timeline", "banner",
 ]);
 
-const MODAL_WORDS = new Set(["dialog", "drawer", "sheet", "modal", "lightbox"]);
+// Not "lightbox": a lightbox gallery's grid is laid out on the page, only the enlarged view opens
+// (K10 on #2281: as a modal, a gallery that never rendered read as "opens on demand", not missing).
+const MODAL_WORDS = new Set(["dialog", "drawer", "sheet", "modal"]);
 
 function nameWords(source: LibraryItemSource): string[] {
   return source.ref.name.toLowerCase().split(/[^a-z0-9]+/).filter(Boolean);

@@ -1074,15 +1074,9 @@ export function PreviewPanel({
   const shouldRenderInspectorDev = inspectorEnabled && (showPlacementOverlay || showInspectOverlay);
 
   // L5b PR M: the welcome's preparation runs on the builder's project.
-  const preparationSignedIn = preparationEntry?.signedIn ?? false;
-  const requestPreparationSignIn = preparationEntry?.onRequestSignIn;
-  const hasPreparationEntry = preparationEntry !== null;
   const welcomePreparation = useMemo(
-    () =>
-      hasPreparationEntry && requestPreparationSignIn
-        ? { projectId: mediaProjectId ?? null, signedIn: preparationSignedIn, onRequestSignIn: requestPreparationSignIn }
-        : null,
-    [hasPreparationEntry, mediaProjectId, preparationSignedIn, requestPreparationSignIn],
+    () => preparationEntry ? { ...preparationEntry, projectId: mediaProjectId ?? null } : null,
+    [mediaProjectId, preparationEntry],
   );
   // A chat exists: the first build started (or the builder opened one), so the preparation is over.
   useEffect(() => {

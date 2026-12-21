@@ -372,8 +372,8 @@ const SURFACES: SurfaceEntry[] = [
   {
     surface: "Förslagssidan på kampanjmejlets länk (`/kostnadsfri/<slug>`)",
     who: "Besökaren från mejlet, utan inloggning",
-    what: "Kuben: hälsning, frågor, stil och plan. Fast manus per bransch, inget modellanrop. Knappen startar första bygget.",
-    sources: ["src/lib/kostnadsfri/alina-questions.ts", "src/components/kostnadsfri/alina-cube.tsx"],
+    what: "Vid en ledig byggstart visas företagets skiss direkt. Alina ställer branschfrågor enligt manus. Kunden ändrar rubriker, innehåll, färger och rörelse före första bygget. Skissen uppdateras lokalt. Modellen får svar och val vid byggstart.",
+    sources: ["src/lib/kostnadsfri/alina-questions.ts", "src/components/kostnadsfri/alina-cube.tsx", "src/components/kostnadsfri/MailSketch.tsx", "src/lib/kostnadsfri/mail-sketch.ts"],
     decisions: [DECISION.direktlank, DECISION.kub, DECISION.forstaBygget],
   },
   {
@@ -404,7 +404,7 @@ const SURFACES: SurfaceEntry[] = [
   {
     surface: "Registerlabbet `/admin/alina-bibliotek`",
     who: "Bara admin",
-    what: "Slår upp i registerbiblioteket och i Sajtmaskins register, visar förslag som kort, ändrar skissen på skissbordet och skriver ett byggdirektiv. Bygger ingenting och ändrar ingen sajt.",
+    what: "Söker i biblioteken, visar enskilda byggblock och granskar licenser och förslag. Admin kan prova kundens licensfilter i katalogen. Projektets skiss redigeras i byggaren.",
     sources: [
       "src/app/admin/alina-bibliotek/page.tsx",
       "src/app/api/admin/alina-library/chat/route.ts",
@@ -414,10 +414,12 @@ const SURFACES: SurfaceEntry[] = [
   },
   {
     surface: "Förberedelsen före första bygget (byggaren, «Förbered med Alina»)",
-    who: "Inloggad ägare av projektet, inom `ALINA_AVATAR_AUDIENCE` (admin alltid, alla konton med `accounts`)",
-    what: "Samma uppslag som registerlabbet, med en smalare verktygsuppsättning och utan byggdirektiv. Hennes kort blir förslag under kraven och skissändringar blir förslag som kunden själv tillämpar. Kontexten byggs på servern ur kundens eget underlag. Bara krav och val följer med till bygget, inte samtalet.",
+    who: "Inloggad ägare av projektet, inom `ALINA_PREPARATION_AUDIENCE` (admin alltid, alla konton med `accounts`; skild från avatarens publik)",
+    what: "Ett urval av registerlabbets verktyg utan byggdirektiv samt projektchattens webbsökning och sidläsning. Högst två webbuppslag per fråga. En adress i kundens fråga kan läsas direkt, andra kräver kundens godkännande. Alina kan föreslå upp till sex bilder från en läst sida med `suggest_source_photos`. Kunden väljer och godkänner vilka bilder som kopieras till projektets mediebibliotek och följer med till bygget. Förhandsvisningen visar pixelmått och låter kunden växla storlek när fler filer finns. Kunden kan välja en godkänd bild som huvudbild utan att ändra galleriordningen. Officiell shadcn-kod med verifierat MIT-underlag från MCP kan användas som förlaga för en vald komponent. Hennes kort blir förslag under kraven och skissändringar blir förslag som kunden själv tillämpar. Utan skiss i utkastet kan hon föreslå en första skiss från startsidan `/`. Register vars licens är märkt men inte verifierad (`license` i `config/community-registries.json`) söks inte och läggs inte på skissen här. Kontexten byggs på servern ur kundens eget underlag. Bara krav och val följer med till bygget, inte samtalet.",
     sources: [
       "src/app/api/projects/[id]/preparation/alina/route.ts",
+      "src/lib/alina-library/providers/preparation-web.server.ts",
+      "src/components/builder/preparation/PrepSourcePhotos.tsx",
       "src/components/builder/preparation/PrepAlinaColumn.tsx",
     ],
     decisions: [],
@@ -593,9 +595,14 @@ const ENV = {
     decisions: [],
   },
   ALINA_AVATAR_AUDIENCE: {
-    controls: "Vem som får röst och bild (se «Röst och bild»).",
+    controls: "Vem som får röst och bild (se «Röst och bild»). Öppnar inte förberedelsens Alina.",
     unset: "Bara admin.",
     decisions: [DECISION.rost, DECISION.rostMejl, DECISION.publiken],
+  },
+  ALINA_PREPARATION_AUDIENCE: {
+    controls: "Vem som får fråga Alina i förberedelsen före första bygget: kolumnen och rutten. Öppnar inte röst och bild.",
+    unset: "Bara admin. Ett okänt värde håller stängt.",
+    decisions: [],
   },
   ALINA_USER_DAILY_USD: {
     controls: "Rösttak per konto och dygn.",

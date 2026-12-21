@@ -53,6 +53,20 @@ describe("isSourcePageMentionedByCustomer", () => {
     expect(isSourcePageMentionedByCustomer("https://salong.se/om-oss/?lang=sv", page)).toBe(true);
   });
 
+  it("kräver samma protokoll och port, även för en bar domän", () => {
+    expect(isSourcePageMentionedByCustomer("http://dg97.se/", ["Kolla dg97.se"])).toBe(false);
+    expect(isSourcePageMentionedByCustomer("https://dg97.se:8443/", ["https://dg97.se/"])).toBe(false);
+    expect(isSourcePageMentionedByCustomer("https://dg97.se/", ["https://dg97.se:8443/"])).toBe(false);
+    expect(isSourcePageMentionedByCustomer("https://dg97.se:443/", ["Kolla dg97.se"])).toBe(true);
+    expect(isSourcePageMentionedByCustomer("https://dg97.se:8443/", ["dg97.se:8443"])).toBe(true);
+  });
+
+  it("bevarar avslutande parentes i en adress och känner igen en domän i löptext", () => {
+    const url = "https://exempel.se/wiki/Java_(programspråk)";
+    expect(isSourcePageMentionedByCustomer(url, [`Läs sidan ${url}\nFortsätt med min förra fråga.`])).toBe(true);
+    expect(isSourcePageMentionedByCustomer("https://exempel.se/", ["Kolla www.exempel.se."])).toBe(true);
+  });
+
   it("kräver kundens bekräftelse för en annan värd, en ny sökväg eller en ny frågesträng", () => {
     expect(isSourcePageMentionedByCustomer("https://angripare.example/", customer)).toBe(false);
     expect(isSourcePageMentionedByCustomer("https://www.salong.se/om-oss", customer)).toBe(false);

@@ -257,7 +257,9 @@ export function StylePanel({
               label="Ljust eller mörkt"
               value={tokens.mode}
               options={["light", "dark"] as const}
-              onChange={(mode) => set({ mode })}
+              onChange={(mode) => {
+                if (mode !== tokens.mode) set({ mode, background: null });
+              }}
               render={(mode) =>
                 mode === "light" ? (
                   <>

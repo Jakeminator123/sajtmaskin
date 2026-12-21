@@ -26,7 +26,8 @@ import * as errors from "@/lib/db/services/version-errors";
 import * as f3 from "./f3-readiness";
 import * as lease from "./lease";
 import * as buildRepair from "./build-error-trigger";
-import { runVersionPostchecks, verifyVersionUnderLease } from "./verify-run";
+import * as repairExec from "./repair-execution";
+import { runVersionPostchecks, triggerServerVerification, verifyVersionUnderLease } from "./verify-run";
 import { DESIGN_PREVIEW_QUALITY_GATE_CHECKS, INTEGRATIONS_BUILD_QUALITY_GATE_CHECKS } from "../quality-gate-checks";
 
 describe("ONE generation/cron postchecks core", () => {
@@ -588,19 +589,28 @@ describe("ONE generation/cron postchecks core", () => {
       chatId: "c", versionId: "v", userId: "u", qualityGateVerdict: "rejected",
       repairRequest: { claimKey: "autofix-request" } });
   });
-  it("a gate failure where only our tooling failed is our fault, not a rejection", async () => {
+  // B1b on #2290: every gate stop on our tooling is named, so the guard on our
+  // cost counts it for the build start: a full disk's text from a `preinstall`,
+  // a typescript a `postinstall` deleted, any tooling failure of a check.
+  it.each([
+    ["a tooling failure of the build", { check: "build", exitCode: 1, output: "npm ERR! registry" }],
+    ["ENOSPC from a preinstall", { check: "install", exitCode: 1,
+      output: "npm install --no-audit --include=dev failed with exit code 1 (no_space)" }],
+    ["a deleted typescript", { check: "typecheck", exitCode: 2,
+      output: "typecheck tooling/configuration error: installed project is missing node_modules/typescript/bin/tsc." }],
+  ])("a gate failure where only our tooling failed is our fault, named for the guard: %s", async (_label, row) => {
     policy.postChecks.willRunQualityGate = true;
-    const check = { check: "build", passed: false, exitCode: 1, output: "npm ERR! registry", durationMs: 1,
-      repairable: false, failureKind: "tooling" as const };
+    const check = { ...row, passed: false, durationMs: 1, repairable: false, failureKind: "tooling" as const };
     vi.mocked(gate.runQualityGateOnExportable).mockResolvedValue({ results: [check], verifyLaneDurationMs: 1,
-      firstFailureCheck: "build", jobStartedAt: null, jobFinishedAt: null });
+      firstFailureCheck: row.check, jobStartedAt: null, jobFinishedAt: null });
     await runVersionPostchecks(input);
     expect(billing.settleExistingGenerationBillingIfPresent).toHaveBeenCalledExactlyOnceWith({
-      chatId: "c", versionId: "v", userId: "u", qualityGateVerdict: "our_fault", repairRequest: CHAIN_REQUEST });
+      chatId: "c", versionId: "v", userId: "u", qualityGateVerdict: "our_fault", qualityGateStopCause: "gate_tooling",
+      repairRequest: CHAIN_REQUEST });
   });
-  // SM-224 and F2 on #2254: an install on our tooling is our fault, named so
-  // the stop counts in the cap of ten.
-  it("an install that failed on our tooling is our fault, named as such for the cap of ten", async () => {
+  // SM-224 and PR E: an install on our tooling is our fault, named so the
+  // internal guard on our cost journals its cause (never the cap of ten).
+  it("an install that failed on our tooling is our fault, named as such for the guard on our cost", async () => {
     policy.postChecks.willRunQualityGate = true;
     const check = { check: "install", passed: false, exitCode: 1, repairable: true, durationMs: 1,
       output: "npm install --no-audit --include=dev failed with exit code 1 (timeout)" };
@@ -610,6 +620,104 @@ describe("ONE generation/cron postchecks core", () => {
     expect(billing.settleExistingGenerationBillingIfPresent).toHaveBeenCalledExactlyOnceWith({
       chatId: "c", versionId: "v", userId: "u", qualityGateVerdict: "our_fault", qualityGateStopCause: "install_tooling",
       repairRequest: CHAIN_REQUEST });
+  });
+  // SM-226: the server-verify lane reads the install row before its repair
+  // loop, as the gate path does, so a loop that leaves the version failed after
+  // our tooling broke the install is our fault, not a rejection of the code.
+  describe("server-verify repair lane after an install on our tooling (SM-226)", () => {
+    const install = { check: "install", passed: false, exitCode: 1, repairable: true, durationMs: 1,
+      output: "npm install --no-audit --include=dev failed with exit code 1 (timeout)" };
+    const typecheck = { check: "typecheck", passed: false, exitCode: 2, repairable: true, durationMs: 1,
+      output: "app/page.tsx(1,1): error TS2322: Type 'string' is not assignable to type 'number'." };
+    const lint = { check: "lint", passed: false, exitCode: 2, repairable: false, failureKind: "tooling" as const, durationMs: 1,
+      output: "eslint config missing" };
+    const loopSettled = (codeCheck?: "reproduced" | "not_reproduced" | "undecided") => ({ reverifyCurrent: false,
+      contextCasMiss: false, buildOriginated: false, integrationMigrationHoldApplied: false, ...(codeCheck && { codeCheck }) });
+    const failGate = (results: Array<Record<string, unknown>>, codeCheck?: "reproduced" | "undecided") => {
+      policy.serverVerify = { run: true, reason: "verify" };
+      vi.mocked(gate.runQualityGateOnExportable).mockResolvedValue({ results: results as never, verifyLaneDurationMs: 1,
+        firstFailureCheck: String(results[0]!.check), jobStartedAt: null, jobFinishedAt: null });
+      return vi.spyOn(repairExec, "tryServerRepairLoop").mockResolvedValue(loopSettled(codeCheck));
+    };
+    it.each([
+      ["the install alone", [install], "undecided"],
+      ["the install and a tooling-only lint", [install, lint], "undecided"],
+      ["the install, with no check of its own from the loop", [install], undefined],
+    ] as const)("%s: the repair loop runs, and its failed row is our fault, named for the guard on our cost", async (_label, results, codeCheck) => {
+      const loop = failGate([...results], codeCheck);
+      expect(await runVersionPostchecks(input)).toEqual({ kind: "stop", reason: "repair_settled", retryable: false,
+        gateVerdict: "our_fault", gateStopCause: "install_tooling" });
+      expect(loop).toHaveBeenCalledTimes(1);
+      expect(billing.settleExistingGenerationBillingIfPresent).toHaveBeenCalledExactlyOnceWith({
+        chatId: "c", versionId: "v", userId: "u", qualityGateVerdict: "our_fault", qualityGateStopCause: "install_tooling",
+        repairRequest: CHAIN_REQUEST });
+    });
+    // PR E (the owner's decision 2026-12-14): the loop's fixer after a gate
+    // that failed only on our tooling runs at our cost, so the chain asks the
+    // internal guard first; a refusal ends as the same `our_fault` stop.
+    it("asks the guard on our cost before the fixer, and a refusal still ends as our fault", async () => {
+      const refusal = { scope: "account" as const, runs: 10, reopensAt: new Date("2026-12-15T10:00:00.000Z") };
+      const admit = vi.spyOn(billing, "admitOurCostRunForChat").mockResolvedValue(refusal);
+      const loop = failGate([install], "undecided");
+      const answers: unknown[] = [];
+      loop.mockImplementation(async (params: { beforeFixer?: (signal: { codeCheck: "reproduced" | "undecided" }) => Promise<unknown> }) => {
+        answers.push(await params.beforeFixer?.({ codeCheck: "reproduced" }));
+        const refused = await params.beforeFixer?.({ codeCheck: "undecided" });
+        answers.push(refused);
+        return { ...loopSettled("undecided"), ourCostGuard: refused } as never;
+      });
+
+      expect(await runVersionPostchecks(input)).toEqual({ kind: "stop", reason: "repair_settled", retryable: false,
+        gateVerdict: "our_fault", gateStopCause: "install_tooling" });
+      expect(answers).toEqual([null, refusal]);
+      expect(admit).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ chatId: "c", versionId: "v",
+        reason: "install_tooling", reserve: false }));
+    });
+    // B1b on #2290: a gate that failed only on `repairable: false` tooling
+    // (ENOSPC from a `preinstall`, a deleted typescript) never reaches the
+    // loop; its stop is named for the guard on our cost all the same.
+    it("a gate that failed only on tooling the host marks unrepairable is our fault, named gate_tooling", async () => {
+      const enospc = { check: "install", passed: false, exitCode: 1, repairable: false, failureKind: "tooling" as const,
+        durationMs: 1, output: "npm install --no-audit --include=dev failed with exit code 1 (no_space)" };
+      const loop = failGate([enospc, lint], "undecided");
+      expect(await runVersionPostchecks(input)).toEqual({ kind: "stop", reason: "verification_stopped", retryable: false,
+        gateVerdict: "our_fault", gateStopCause: "gate_tooling" });
+      expect(loop).not.toHaveBeenCalled();
+      expect(billing.settleExistingGenerationBillingIfPresent).toHaveBeenCalledExactlyOnceWith({
+        chatId: "c", versionId: "v", userId: "u", qualityGateVerdict: "our_fault", qualityGateStopCause: "gate_tooling",
+        repairRequest: CHAIN_REQUEST });
+    });
+    it("passes no guard to a loop after a gate that refused the code", async () => {
+      const loop = failGate([install, typecheck], "undecided");
+      await runVersionPostchecks(input);
+      expect(loop.mock.calls[0]![0]).not.toHaveProperty("beforeFixer");
+    });
+    it("a check that failed on the code beside the install is a rejection, as before", async () => {
+      failGate([install, typecheck], "undecided");
+      expect(await runVersionPostchecks(input)).toEqual({ kind: "stop", reason: "repair_settled", retryable: false,
+        gateVerdict: "rejected" });
+      expect(billing.settleExistingGenerationBillingIfPresent).toHaveBeenCalledExactlyOnceWith({
+        chatId: "c", versionId: "v", userId: "u", qualityGateVerdict: "rejected", repairRequest: CHAIN_REQUEST });
+    });
+    it("the loop's own check before the fixer reproducing a code error is a rejection", async () => {
+      failGate([install], "reproduced");
+      expect(await runVersionPostchecks(input)).toMatchObject({ reason: "repair_settled", gateVerdict: "rejected" });
+      expect(billing.settleExistingGenerationBillingIfPresent).toHaveBeenCalledExactlyOnceWith({
+        chatId: "c", versionId: "v", userId: "u", qualityGateVerdict: "rejected", repairRequest: CHAIN_REQUEST });
+    });
+    it("an install that failed on the code (a missing package) is a rejection", async () => {
+      failGate([{ ...install, output: "npm error code E404\nnpm error 404 Not Found - GET https://registry.npmjs.org/nope" }], "undecided");
+      expect(await runVersionPostchecks(input)).toMatchObject({ reason: "repair_settled", gateVerdict: "rejected" });
+    });
+    it("the repair route's re-verification settles the same stop with its cause", async () => {
+      failGate([install], "undecided");
+      const settleFailed = vi.spyOn(billing, "settleFailedOrder").mockResolvedValue(undefined);
+      vi.spyOn(lease, "isServerVerifyEligible").mockReturnValue(true);
+      expect(await triggerServerVerification({ chatId: "c", versionId: "v" })).toMatchObject({
+        reason: "repair_settled", gateVerdict: "our_fault", gateStopCause: "install_tooling" });
+      expect(settleFailed).toHaveBeenCalledExactlyOnceWith({ chatId: "c", versionId: "v", verdict: "our_fault",
+        source: "server_reverification", cause: "install_tooling" });
+    });
   });
   it("a crash of our code after the gate's lane started is our fault, settled before the lease goes", async () => {
     policy.postChecks.willRunQualityGate = true;

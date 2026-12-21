@@ -9,7 +9,7 @@ import { describe, expect, it } from "vitest";
 import { getCustomerCapabilityCatalog } from "@/lib/builder/customer-intent-capabilities";
 import { getDossierById } from "@/lib/gen/dossiers/registry";
 import { alinaPlanPartHint, type AlinaPlanPartId } from "@/lib/kostnadsfri/alina-plan";
-import { PART_ZONE } from "@/lib/kostnadsfri/draft-floor";
+import { PART_ZONE } from "@/lib/kostnadsfri/mail-sketch";
 import { SKETCH_EFFECTS } from "./model";
 import { SKETCH_SLOTS } from "./sequence";
 
@@ -18,7 +18,7 @@ const typedSlots: readonly AlinaPlanPartId[] = SKETCH_SLOTS;
 
 describe("sketch slots and Alina's plan", () => {
   it("accepts exactly the plan's part ids", () => {
-    // alina-plan.ts exports no runtime list of ids; PART_ZONE (draft-floor.ts) is the runtime
+    // alina-plan.ts exports no runtime list of ids; PART_ZONE (mail-sketch.ts) is the runtime
     // record keyed by every AlinaPlanPartId, and alinaPlanPartHint covers its whole catalogue.
     expect([...typedSlots].sort()).toEqual(Object.keys(PART_ZONE).sort());
     for (const slot of typedSlots) expect(alinaPlanPartHint(slot).length).toBeGreaterThan(20);

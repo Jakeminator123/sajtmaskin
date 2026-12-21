@@ -27,6 +27,7 @@ import {
   summarizeConnectionString,
   warnIfProdLikeReadTarget,
 } from "./db-target-guard.mjs";
+import { connectionStringForPg, resolveSslConfig } from "./db-ssl.mjs";
 import { formatLogTimestamp, LOG_TIMESTAMP_NOTE } from "./log-timestamp.mjs";
 import {
   CURRENT_VERSION_ERROR_LOG_PREDICATE_SQL,
@@ -69,17 +70,12 @@ if (!cs) {
   process.exit(1);
 }
 
-const url = new URL(cs);
-url.searchParams.delete("sslmode");
-url.searchParams.delete("supa");
-
-function resolveSsl() {
-  const raw = process.env.DB_SSL_REJECT_UNAUTHORIZED?.trim().toLowerCase();
-  if (raw === "false" || allowInsecureSsl) return { rejectUnauthorized: false };
-  return { rejectUnauthorized: true };
-}
-
-const pool = new pg.Pool({ connectionString: url.toString(), ssl: resolveSsl() });
+// db-ssl.mjs äger tolkningen: `sslmode=disable` betyder ingen TLS (lokal
+// Postgres), annars verifierat TLS om det inte uttryckligen slås av.
+const pool = new pg.Pool({
+  connectionString: connectionStringForPg(cs),
+  ssl: resolveSslConfig(cs, { allowInsecureSsl }),
+});
 
 async function tableExists(name) {
   const r = await pool.query(

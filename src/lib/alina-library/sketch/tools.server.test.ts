@@ -316,3 +316,35 @@ describe("calls made together", () => {
     expect(tools.current().revision).toBe(2);
   });
 });
+
+describe("sketch_apply: refuseSource", () => {
+  it("stoppar vid en nekad källa, behåller det som gjordes före och läser aldrig den nekade källan", async () => {
+    const readSource = vi.fn(async (ref: LibraryItemRef) => source(ref, "<section />"));
+    const refuseSource = (ref: LibraryItemRef) => (ref.registry === "@klarhimmel" ? "Används inte här." : null);
+    const created = createSketchToolProvider(createEmptySketch(), { readSource, refuseSource });
+    if (!created) throw new Error("no provider");
+    const result = await run(created, "sketch_apply", {
+      ops: [
+        { op: "add_part", kind: "section", title: "Hero", route: "/", source: { registry: "@tailark-oss", name: "mist-hero-section-1" } },
+        { op: "add_part", kind: "section", title: "Galleri", route: "/", source: { registry: "@klarhimmel", name: "gallery-grid" } },
+        { op: "add_part", kind: "section", title: "Kontakt", route: "/" },
+      ],
+    });
+    expect(result.ok).toBe(false);
+    expect(result.value.failed).toEqual({ index: 1, reason: "Används inte här.", needs: null });
+    expect(created.current().parts.map((part) => part.source?.registry ?? null)).toEqual(["@tailark-oss"]);
+    expect(readSource.mock.calls.map(([ref]) => ref.registry)).toEqual(["@tailark-oss"]);
+    // The part that was applied is still emitted; the refused one never reaches the sketch.
+    expect(result.events).toHaveLength(1);
+  });
+
+  it("utan regeln tas samma källa in som förut", async () => {
+    const created = createSketchToolProvider(createEmptySketch());
+    if (!created) throw new Error("no provider");
+    const result = await run(created, "sketch_apply", {
+      ops: [{ op: "add_part", kind: "section", title: "Galleri", route: "/", source: { registry: "@klarhimmel", name: "gallery-grid" } }],
+    });
+    expect(result.ok).toBe(true);
+    expect(created.current().parts[0].source).toMatchObject({ registry: "@klarhimmel", name: "gallery-grid" });
+  });
+});

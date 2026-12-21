@@ -50,4 +50,21 @@ describe("POST /api/contact", () => {
 
     expect(res.status).toBe(400);
   });
+
+  // F-21: utan nyckel köas inget, och då får avsändaren inte höra att det gick.
+  it("does not report success when no mail provider is configured", async () => {
+    vi.stubEnv("RESEND_API_KEY", "");
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      const res = await POST(request());
+
+      expect(res.status).toBe(503);
+      const body = (await res.json()) as { success?: boolean; error?: string };
+      expect(body.success).toBeUndefined();
+      expect(body.error).toContain("hej@sajtmaskin.se");
+      expect(JSON.stringify(warn.mock.calls)).not.toContain("test@example.com");
+    } finally {
+      warn.mockRestore();
+    }
+  });
 });

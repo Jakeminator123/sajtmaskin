@@ -11,7 +11,7 @@ import {
  * brief, and generation work.
  */
 import { detachGenerationFromClient, followClientAfterAll, generationAbortSignal, keepGenerationCleanupAlive, runWithGenerationWork, watchGenerationStop } from "@/lib/gen/stream/generation-work";
-import { agentBuildOrderPart, appendAgentBuildReferences } from "@/lib/openclaw/agent-build-order";
+import { AGENT_ORDER_CAPACITY_MESSAGE, agentBuildOrderPart, appendAgentBuildReferences } from "@/lib/openclaw/agent-build-order";
 import { registryReferenceCustomerOrder } from "@/lib/openclaw/component-proposal";
 import { registryChoiceCustomerOrder } from "@/lib/openclaw/registry-choice";
 import { hasVerifiedRegistryChoice, readRegistryChoiceBase, readRegistryChoicePreviousSourceParts, registryBlockInstructions, resolveAcceptedRegistryBlock, wasRegistryChoiceSubmitted } from "@/lib/openclaw/registry-choice.server";
@@ -205,6 +205,15 @@ export async function handleMessageStreamRequest(
         let message = requestedMessage;
         let system = requestSystem;
         let parsedMeta = parseChatRequestMeta(meta);
+        // Alina's order over a cap is refused whole before chat lookup, locks,
+        // credits or model work: never cut into a smaller build.
+        if (parsedMeta.buildOrderRejection) {
+          return attachSessionCookie(NextResponse.json({
+            error: parsedMeta.buildOrderRejection.reason,
+            message: AGENT_ORDER_CAPACITY_MESSAGE,
+            overflow: parsedMeta.buildOrderRejection.overflow,
+          }, { status: 422 }));
+        }
         const autofixOrder = parsedMeta.promptSourceKind === "autofix" ? parsedMeta.buildOrder : undefined;
         const firstRepairOrder = meta?.postBuildRepairFilesRevision || meta?.postBuildRepairExecution
           ? undefined : autofixOrder;
@@ -865,7 +874,15 @@ export async function handleMessageStreamRequest(
           // as on the manual repair route. Only that booking: a paid one, an
           // unbooked autofix and every other run keep the start requirement.
           ...(waivedRepair && !waivedRepair.paid && { startRequirementWaived: true }),
-        }, { qualityGateBuildBlock: !buildBlockExempt });
+        }, {
+          qualityGateBuildBlock: !buildBlockExempt,
+          // B1 on #2290: the guard on our cost refuses a build start after the
+          // account's gate stops on our tooling, never a paid repair the
+          // customer accepted (an ordinary repair under the usual rules) or a
+          // system autofix the server verified. An autofix the server could
+          // not verify is the customer's build start, as for the caps.
+          ourCostBuildBlock: !buildBlockExempt && !waivedRepair?.paid && systemAutofix === null,
+        });
         if (!creditCheck.ok) {
           // Grinden ligger före prompt-loggen och före user-raden, så ett avslag
           // i plan-läget lämnade tidigare inget durabelt spår alls — en av de

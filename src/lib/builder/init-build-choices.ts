@@ -141,6 +141,9 @@ export function describeInitHero(choice: InitHeroChoice): string {
     "Mark the homepage hero wrapper with data-sajtmaskin-hero and its chosen media element with data-sajtmaskin-hero-media.",
     `Place the chosen ${element} ${position} the main heading within the homepage hero, in both visible and document order.`,
     "Keep the title block and the media block as siblings in one vertical column at every breakpoint, including wide desktop.",
+    ...(choice.kind === "image" ? [
+      "Use a separate <figure data-stock-photo-frame> for the chosen image. Below 768px preserve its intrinsic aspect ratio, full width and auto height. Never force a landscape photo into a portrait frame or use it as a cropped background.",
+    ] : []),
     choice.placement === "before-title"
       ? "The bottom edge of the media must be above the top edge of the H1."
       : "The top edge of the media must be below the bottom edge of the H1.",
@@ -515,8 +518,14 @@ export function bindInitBuildChoicesToProject(projectId: string | null): void {
  * customer's own draft already restored theirs after a reload or login
  * (SM-144): those started from the guided ones and add what the customer
  * changed. Returns whether the guided choices were applied.
+ *
+ * `projectId`, the order's project, then owns the choices (#2255 F-C): the
+ * guided entry binds no project itself, so without it the next ordinary
+ * project's first bind would only take ownership and keep the guided choices.
+ * Also when the customer's restored draft wins: those choices are this order's too.
  */
-export function hydrateGuidedInitBuildChoices(choices: InitBuildChoices): boolean {
+export function hydrateGuidedInitBuildChoices(choices: InitBuildChoices, projectId?: string | null): boolean {
+  if (projectId) initBuildChoicesProjectId = projectId;
   if (draftRestoredInitBuildChoices) return false;
   setCurrentInitBuildChoices(choices, { source: "hydration" });
   return true;

@@ -275,6 +275,60 @@ const RETIRED_ID_LEDGER = Object.freeze([
   // Samma dag: en install som foll pa vart eget verktyg ger `our_fault`, inte
   // `rejected`, i den automatiska kedjan och /quality-gate (betalresterna).
   "SM-224",
+  // 2026-12-14: genomgangen av svarmrapporten. Fliken laser projektnamnet ur
+  // svaret nar servern inte bytte namn, och sessionen bar losenordets
+  // fingeravtryck sa att ett losenordsbyte stanger aldre inloggningar.
+  "SM-149",
+  "SM-166",
+  // Samma dag: en publicering i taget per version, sa tva samtidiga
+  // publiceringar av samma version inte debiteras bada (betalfelen).
+  "SM-228",
+  // 2026-12-14: en reparation pa plats som kunden avbryter stanger bara sin
+  // egen begaran, aldrig versionens oppna bestallning; var egen kostnad som
+  // vantar pa ett pris tas upp av avstamningen en gang per ny pristabell, och
+  // larmet loggar samma innehallsversion som markoren; Postgres-fall for
+  // ruttens oppna reparation och stoppet for vart fel (betaljournalen).
+  "SM-196",
+  "SM-208",
+  "SM-211",
+  "SM-221",
+  // 2026-12-14: blockerarnas restomgang. Kampanjvagens bundna chatt utan
+  // version har samma tidsgrans som importvagen; ett aterstallt utkast sparas
+  // igen medan chattens versionslage ar okant; ett namn eller en genitiv vid
+  // bokningssystemet ar kundens system; db-init skapar handoff-indexet per
+  // konto; vardens installfel har ett kontraktstest; en senare promoted eller
+  // succeeded lyfter ett error fran checks.failed.
+  "SM-216",
+  "SM-217",
+  "SM-218",
+  "SM-219",
+  "SM-225",
+  "SM-230",
+  // Samma dag, betalreparationen: en aterstallning nollar inte versionens
+  // reparationstak, byggaren minns versionstakets avslag till `reopensAt`, och
+  // servergranskningens reparationsslinga ger `our_fault` efter vart
+  // installfel. (SM-195 rattades dar bara delvis; se sist i listan.)
+  "SM-202",
+  "SM-204",
+  "SM-226",
+  // En snabbandring (ocksa effektbrytaren) skriver samma kallkvitto och nollar
+  // inte versionens reparationstak.
+  "SM-232",
+  // Samma dag, PR E: SM-212 stangs som inte tillamplig (samordnarens beslut,
+  // snabbkampanjens markor far aldrig ett reparationsstopp); skyddet mot omtag
+  // pa var bekostnad (tre per version, tio per konto och dygn) tar
+  // deployreparationens oavgjorda vag, och en tidsbudget som tar slut i
+  // reparationsrutten ar vart fel (SM-223); kundens avbrutna reparation pa
+  // plats debiteras ocksa efter ett senare utslag (SM-231).
+  "SM-212",
+  "SM-223",
+  "SM-231",
+  // Samma dag, agarbeslutet om SM-194 och SM-195: en version som
+  // reparationsrutten fallt utan utslag stangs inte av sig sjalv (godtaget som
+  // det ar, SM-194), och ett tomt /repair eller ett direkt /quality-gate pa en
+  // repair_available-version svarar 409 utan utslag (SM-195).
+  "SM-194",
+  "SM-195",
 ]);
 
 /**

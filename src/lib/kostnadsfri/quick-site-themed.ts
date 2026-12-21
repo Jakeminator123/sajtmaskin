@@ -407,6 +407,15 @@ export function quickDraftHasDrawnHero(site: ThemedQuickSite): boolean {
 // formulär eller kontaktlänkar. Markupen blir JSX i byggaren, så den använder
 // bara klasser (inga style-attribut) och attribut som är giltiga i JSX.
 export function renderThemedQuickSiteHtml(site: ThemedQuickSite): string {
+  return renderThemedDocument(site, false);
+}
+
+/** A single decorative block in the interactive sketch, isolated from the editor's styles. */
+export function renderThemedSketchArt(site: ThemedQuickSite): string {
+  return renderThemedDocument(site, true);
+}
+
+function renderThemedDocument(site: ThemedQuickSite, artOnly: boolean): string {
   if (!isThemedQuickSite(site)) throw new Error("Ogiltigt webbplatsutkast.");
   const theme = QUICK_THEMES[site.template];
   const variant = variantFor(theme, site.variant);
@@ -446,6 +455,15 @@ export function renderThemedQuickSiteHtml(site: ThemedQuickSite): string {
     palette: theme.palettes[ctx.palette],
     display: theme.display.family, weight: quickDisplayWeight(theme), pattern: theme.pattern, css: theme.css,
   });
+  if (artOnly) {
+    return `<!doctype html><html lang="sv"><head><meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'">
+<style>${styles}
+body{margin:0;overflow:hidden}body.themed .art{box-sizing:border-box;min-height:0;height:100vh;width:100%;margin:0;border-radius:0;padding:12px;overflow:hidden}
+body.themed .art{transform-origin:top left;transform:scale(.75);width:133.34vw;height:133.34vh}
+@media(max-width:225px){body.themed .art{transform:scale(.45);width:222.23vw;height:222.23vh}}
+</style></head><body class="${bodyClass}"><div class="art">${art.value}</div></body></html>`;
+  }
   const offerCount = Math.min(site.offerings.length, 12);
   return `<!doctype html>
 <html lang="sv"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">

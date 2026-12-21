@@ -3,7 +3,8 @@ import { getCurrentUser } from "@/lib/auth/auth";
 import { canUserUploadFile, saveMediaLibraryItem } from "@/lib/db/services/media";
 import { MediaUploadPolicyError } from "@/lib/media/upload-policy-error";
 import { PROJECT_MEDIA_LIBRARY_CATEGORY } from "@/lib/media/project-media-library";
-import { deleteBlob } from "@/lib/vercel/blob-service";
+import { deleteBlob, hasHostedUploadProvider } from "@/lib/vercel/blob-service";
+import { hostedMediaUrl } from "@/lib/openclaw/source-page";
 import { resolveMediaUploadProject } from "@/lib/media/resolve-upload-project";
 import { readRequestJsonWithLimit } from "@/lib/api/read-limited-body";
 import { withRateLimit } from "@/lib/rate-limit";
@@ -112,6 +113,9 @@ export async function POST(request: NextRequest) {
         originPage = page.href;
       }
 
+      if (body.requireHostedMedia === true && !hasHostedUploadProvider()) {
+        return NextResponse.json({ success: false, error: "Bildlagring för bygget är inte tillgänglig här." }, { status: 503 });
+      }
       const quota = await canUserUploadFile(user.id, "image/png", projectId);
       if (!quota.allowed) {
         return NextResponse.json({ success: false, error: quota.reason }, { status: 400 });
@@ -133,6 +137,11 @@ export async function POST(request: NextRequest) {
         );
       }
 
+      if (body.requireHostedMedia === true && (result.media.storageType !== "blob" ||
+          hostedMediaUrl(result.media.url) !== result.media.url)) {
+        await deleteBlob(result.media.storageType === "blob" ? result.media.url : result.media.path);
+        return NextResponse.json({ success: false, error: "Bilden går inte att använda i bygget." }, { status: 502 });
+      }
       let item: Awaited<ReturnType<typeof saveMediaLibraryItem>>;
       try {
         item = await saveMediaLibraryItem(

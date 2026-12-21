@@ -78,6 +78,15 @@ vi.mock("../client", () => ({
       } }) }),
       execute: async (statement: SQL) => {
         const query = new PgDialect().sqlToQuery(statement);
+        if (query.sql.includes("INSERT INTO engine_version_error_logs") && query.sql.includes("v0_version_id")) {
+          // F-01: a restore copies its source's gate evidence; no record of a customer save.
+          return { rows: [], rowCount: 0 };
+        }
+        if (query.sql.includes("INSERT INTO engine_version_error_logs") && query.sql.includes("'rootVersionId'")) {
+          // SM-202 and SM-232: a restore or quick edit records its source for the repair cap.
+          state.order.push("source_receipt");
+          return { rows: [], rowCount: 0 };
+        }
         if (query.sql.includes("INSERT INTO engine_version_error_logs")) {
           // The carry reads its bases' records; the version's own record reads the version row.
           const own = !query.sql.includes("FROM engine_version_error_logs source");
@@ -106,7 +115,12 @@ vi.mock("../client", () => ({
         return { rows: [{ id: query.params[0] }], rowCount: 1 };
       },
       select: () => ({ from: (table: Table) => ({
-        where: (where: SQL) => ({ for: async () => [], limit: async () =>
+        where: (where: SQL) => ({ for: async () => {
+          // F-01: a restore reads its source locked, by chat and version id.
+          if (getTableName(table) !== "engine_versions") return [];
+          const [chatId, versionId] = new PgDialect().sqlToQuery(where).params;
+          return state.versions.filter((version) => version.chatId === chatId && version.id === versionId);
+        }, limit: async () =>
           getTableName(table) === "engine_versions" ? state.versions.slice(-1) : state.messages.slice(-1),
           orderBy: () => ({ limit: async (count: number) => {
             const [chatId] = new PgDialect().sqlToQuery(where).params;
@@ -357,6 +371,50 @@ describe("atomic trusted new finalize bootstrap", () => {
       buildVersionOrderOriginPart(version.id, { versionId: version.id, messageId: version.message_id! }),
     ]);
   });
+  // F5 on #2263: the autofix repair has no sketch input; the writer checks the
+  // replaced message's sketch receipt again against the repaired files.
+  // N4 on #2263: the receipt names the saved version and the files it checked.
+  it("binds a new version's sketch receipt to the saved version and files", async () => {
+    const { readSketchBuildReceipt, sketchReceiptPart } = await import("@/lib/gen/verify/sketch-receipt");
+    const { sketchReceiptBasis } = await import("@/lib/gen/verify/sketch-receipt-basis.server");
+    const receipt = {
+      v: 1 as const, preparation: { id: "prep_1", revision: 2, digest: "d1" }, checked: true,
+      parts: [], effects: [], functions: [], pinned: [], sourcesDigest: null,
+    };
+    const filesJson = JSON.stringify([{ path: "app/page.tsx", content: "export default function P(){return null}" }]);
+    const built = await addAssistantMessageAndCreateDraftVersion("chat", "built", filesJson, { uiParts: [{ type: "plan" }, sketchReceiptPart(receipt)] });
+    expect(readSketchBuildReceipt(built.message.ui_parts)?.basis).toEqual(sketchReceiptBasis(built.version.id, filesJson));
+    expect(built.message.ui_parts?.[0]).toEqual({ type: "plan" });
+    const plain = await addAssistantMessageAndCreateDraftVersion("chat", "no sketch", filesJson, { uiParts: [{ type: "plan" }] });
+    expect(plain.message.ui_parts).toEqual([{ type: "plan" }]);
+  });
+  it("gives the repaired version a fresh sketch receipt from the replaced message", async () => {
+    const { readSketchBuildReceipt, sketchReceiptPart } = await import("@/lib/gen/verify/sketch-receipt");
+    const receipt = {
+      v: 1 as const, preparation: { id: "prep_1", revision: 2, digest: "d1" }, checked: true,
+      parts: [{ id: "p14", kind: "section", title: "Galleri", route: "/", item: null, static: "marked" as const, use: "file_only" as const, deferredBecause: null }],
+      effects: [],
+      functions: [{ id: "gallery-lightbox", label: "Bildgalleri", use: "file_only" as const, paths: ["components/gallery-lightbox.tsx"] }],
+      pinned: [], sourcesDigest: null,
+    };
+    const { version } = await addAssistantMessageAndCreateDraftVersion("chat", "built", "[]", { uiParts: [sketchReceiptPart(receipt)] });
+    const repairedFiles = JSON.stringify([
+      { path: "app/page.tsx", content: 'import { GalleryLightbox } from "@/components/gallery-lightbox";\nexport default function Page(){return <GalleryLightbox />}' },
+      { path: "components/gallery-lightbox.tsx", content: 'export function GalleryLightbox(){return <div data-sajtmaskin-part="p14" />}' },
+    ]);
+    const repaired = await addAssistantMessageAndUpdateExistingVersion("chat", version.id, "repair", repairedFiles);
+    const { sketchReceiptBasis } = await import("@/lib/gen/verify/sketch-receipt-basis.server");
+    expect(readSketchBuildReceipt(repaired.message.ui_parts)).toMatchObject({
+      preparation: receipt.preparation, checked: true,
+      parts: [expect.objectContaining({ id: "p14", use: "on_page" })],
+      functions: [expect.objectContaining({ id: "gallery-lightbox", use: "used" })],
+      // N4: bound to the repaired files, not the built ones.
+      basis: sketchReceiptBasis(version.id, repairedFiles),
+    });
+    const plain = await addAssistantMessageAndCreateDraftVersion("chat", "no sketch", "[]");
+    const plainRepair = await addAssistantMessageAndUpdateExistingVersion("chat", plain.version.id, "repair", repairedFiles);
+    expect(readSketchBuildReceipt(plainRepair.message.ui_parts)).toBeNull();
+  });
   it("keeps the original customer order through repeated repairs of a design with no parent", async () => {
     const design = await addAssistantMessageAndCreateDraftVersion("chat", "initial design", "[]");
     const first = await addAssistantMessageAndUpdateExistingVersion("chat", design.version.id, "repair", "[]");
@@ -439,7 +497,10 @@ describe("atomic trusted new finalize bootstrap", () => {
   });
 
   it.each(["imported_repo", "quick_edit", "restore"])("image choice never permits %s to bootstrap paid authority", async (editKind) => {
-    await expect(create({ ...bootstrap(), materializeImages: true }, editKind)).rejects.toThrow("Only normal finalize");
+    // F-01: a restore without its source is refused even earlier, before the version is written.
+    await expect(create({ ...bootstrap(), materializeImages: true }, editKind)).rejects.toThrow(
+      editKind === "restore" ? "Restore requires the source version" : "Only normal finalize",
+    );
     expect(state.receipts).toEqual([]);
     expect(state.messages).toEqual([]);
   });
@@ -552,10 +613,12 @@ describe("atomic trusted new finalize bootstrap", () => {
         editKind: "quick_edit", customerFiles: true, sourceVersionId: root.version.id,
         sourceFilesRevision: root.version.files_revision,
       });
-      expect(state.order).toEqual(["message", "version", "own_record", "carry", "commit"]);
+      expect(state.order).toEqual(["message", "version", "own_record", "carry", "source_receipt", "commit"]);
       expect(state.ownRecords).toEqual([expect.arrayContaining([record(quick.version.id), quick.version.id])]);
 
-      await addAssistantMessageAndCreateDraftVersion("chat", "restore", "[]", { editKind: "restore", sourceVersionId: root.version.id });
+      await addAssistantMessageAndCreateDraftVersion("chat", "restore", "[]", {
+        editKind: "restore", sourceVersionId: root.version.id, sourceFilesRevision: root.version.files_revision,
+      });
       await addAssistantMessageAndCreateDraftVersion("chat", "follow-up", "[]", { sourceVersionId: root.version.id });
       expect(state.ownRecords).toHaveLength(1);
     });
@@ -599,7 +662,7 @@ describe("atomic trusted new finalize bootstrap", () => {
       expect(systemAutofixFor(onQuick.version)).toBeNull();
 
       const restored = await addAssistantMessageAndCreateDraftVersion("chat", "restore", "[]",
-        { editKind: "restore", sourceVersionId: quick.version.id });
+        { editKind: "restore", sourceVersionId: quick.version.id, sourceFilesRevision: quick.version.files_revision });
       const onRestore = await addAssistantMessageAndCreateDraftVersion("chat", "follow-up", JSON.stringify([broken]),
         { sourceVersionId: restored.version.id });
       expect(systemAutofixFor(onRestore.version)).toBeNull();

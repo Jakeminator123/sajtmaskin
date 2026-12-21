@@ -33,7 +33,8 @@ async function fetchVersionFiles(chatId: string, versionId: string, signal: Abor
   );
   const data = (await response.json().catch(() => null)) as { files?: FileEntry[]; error?: string } | null;
   if (!response.ok) {
-    throw new Error(data?.error || `Failed to fetch files (HTTP ${response.status})`);
+    // Ruttens felsvar är på engelska; dialogen visar sitt eget besked (F-27).
+    throw new Error(`files failed (HTTP ${response.status})`);
   }
   return Array.isArray(data?.files) ? data.files : [];
 }
@@ -90,7 +91,7 @@ export function VersionCompareDialog({ chatId, versionId, versions, open, onOpen
         if (loadError instanceof Error && loadError.name === "AbortError") return;
         setDiff(null);
         setContentDiffs([]);
-        setError(loadError instanceof Error ? loadError.message : "Could not compare versions");
+        setError("Kunde inte jämföra versionerna. Stäng rutan och försök igen.");
       } finally {
         if (isActive) setIsLoading(false);
       }

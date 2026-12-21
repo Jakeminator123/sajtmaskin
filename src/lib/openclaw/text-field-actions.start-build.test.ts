@@ -41,13 +41,11 @@ describe("parseOpenClawMessage — start_build", () => {
     expect(parsed.actionError).toBe("Byggförslaget saknar en prompt att skicka.");
   });
 
-  it("klipper en överlång prompt till taket", () => {
+  it("avvisar en överlång prompt i stället för att klippa den", () => {
     const parsed = parseOpenClawMessage(
       wrap({ type: "start_build", prompt: "x".repeat(7_000) }),
     );
-    expect(parsed.action?.type).toBe("start_build");
-    expect(parsed.action && "prompt" in parsed.action ? parsed.action.prompt.length : 0).toBe(
-      6_000,
-    );
+    expect(parsed.action).toBeNull();
+    expect(parsed.actionRejection).toMatchObject({ reason: "agent_order_capacity", promptChars: 7_000 });
   });
 });

@@ -10,8 +10,17 @@ const getPreferredVersion = vi.hoisted(() => vi.fn());
 const getVersionById = vi.hoisted(() => vi.fn());
 const getProjectByIdForOwner = vi.hoisted(() => vi.fn());
 const getCurrentUser = vi.hoisted(() => vi.fn());
+// Every query answers with an ownerless row, so a read that reaches the
+// database without an owner shows up as a returned row.
+const db = vi.hoisted(() => {
+  const orphan = { id: "orphan", v0ChatId: "v0-orphan", userId: null };
+  const chain: Record<string, unknown> = {};
+  for (const step of ["from", "leftJoin", "where"]) chain[step] = () => chain;
+  chain.limit = async () => [{ ...orphan, chat: orphan, project: null }];
+  return { select: vi.fn(() => chain) };
+});
 
-vi.mock("@/lib/db/client", () => ({ db: {} }));
+vi.mock("@/lib/db/client", () => ({ db }));
 vi.mock("@/lib/db/chat-repository-pg", () => ({
   getChat,
   getLatestVersion,
@@ -25,7 +34,12 @@ vi.mock("@/lib/auth/auth", () => ({
 }));
 vi.mock("@/lib/auth/session", () => ({ getSessionIdFromRequest: () => null }));
 
-import { getLatestEngineVersionForChatForRequest } from "./tenant";
+import {
+  getChatByIdForRequest,
+  getChatByV0ChatIdForRequest,
+  getLatestEngineVersionForChatForRequest,
+  getProjectByIdForRequest,
+} from "./tenant";
 
 const req = new Request("https://sajtmaskin.test/api/openclaw/chat");
 const ownedChat = { id: "chat-1", project_id: "proj-1", messages: [] };
@@ -72,5 +86,24 @@ describe("getLatestEngineVersionForChatForRequest", () => {
     await expect(
       getLatestEngineVersionForChatForRequest(req, "chat-1"),
     ).resolves.toBeNull();
+  });
+});
+
+// F-09: utan konto och utan gästsession äger anropet ingenting.
+describe("legacy lookups without account or guest session", () => {
+  beforeEach(() => {
+    getCurrentUser.mockResolvedValue(null);
+  });
+
+  it("does not read ownerless rows", async () => {
+    await expect(getChatByV0ChatIdForRequest(req, "v0-orphan")).resolves.toBeNull();
+    await expect(getChatByIdForRequest(req, "orphan")).resolves.toBeNull();
+    await expect(getProjectByIdForRequest(req, "orphan")).resolves.toBeNull();
+    expect(db.select).not.toHaveBeenCalled();
+  });
+
+  it("still answers a signed-in owner", async () => {
+    getCurrentUser.mockResolvedValue({ id: "user-1" });
+    await expect(getChatByIdForRequest(req, "orphan")).resolves.toMatchObject({ id: "orphan" });
   });
 });

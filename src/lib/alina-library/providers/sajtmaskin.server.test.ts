@@ -12,6 +12,7 @@ vi.mock("@/lib/openclaw/component-proposal-catalog.server", () => ({
 
 import {
   catalogueLicenceNote,
+  catalogueLicenceUnverified,
   createSajtmaskinToolProvider,
   isCatalogueRegistry,
   readCatalogueItemFacts,
@@ -27,6 +28,13 @@ const ITEMS: Record<string, ComponentCatalogItem[]> = {
   ],
   saas: [{ id: "@sajtmaskin/saas-hero", title: "SaaS hero" }],
   hero: Array.from({ length: 15 }, (_, index) => ({ id: `@tailark-oss/mist-hero-section-${index + 1}`, title: `Mist ${index + 1}` })),
+  gallery: [
+    { id: "@klarhimmel/gallery-grid", title: "Galleri" },
+    { id: "@weinc/captioned-gallery", title: "Galleri med text" },
+    { id: "@tailark-oss/mist-content-1", title: "Innehåll" },
+    { id: "@shadcnblocks/gallery6", title: "Galleri 6" },
+    { id: "@sajtmaskin/faq-accordion", title: "FAQ" },
+  ],
 };
 
 function fakeCatalog(): ComponentCatalog & { searched: string[] } {
@@ -124,6 +132,42 @@ describe("sajtmaskin_view_component", () => {
       summary: "@tailark-oss/missing: gick inte att läsa",
     });
     expect(await provider.run("other_tool", {}, context)).toMatchObject({ ok: false });
+  });
+});
+
+describe("register med overifierad licens (ägarbeslut 2026-12-14)", () => {
+  const ids = (result: { value: unknown }) => (result.value as { hits: { id: string }[] }).hits.map((hit) => hit.id);
+
+  it("läser registrets eget licensfält, inte namnet", () => {
+    // Marked, not verified: held out.
+    expect(catalogueLicenceUnverified("@klarhimmel")).toBe(true);
+    expect(catalogueLicenceUnverified("@weinc")).toBe(true);
+    // The library read and the confirmation compare the name in lower case, so the rule does too.
+    expect(catalogueLicenceUnverified("@KlarHimmel")).toBe(true);
+    expect(catalogueLicenceUnverified(" @WEINC ")).toBe(true);
+    // No licence field, our own, the official one and an unknown namespace: kept.
+    expect(catalogueLicenceUnverified("@shadcnblocks")).toBe(false);
+    expect(catalogueLicenceUnverified("@tailark-oss")).toBe(false);
+    expect(catalogueLicenceUnverified("@sajtmaskin")).toBe(false);
+    expect(catalogueLicenceUnverified("@shadcn")).toBe(false);
+    expect(catalogueLicenceUnverified("@magicui")).toBe(false);
+  });
+
+  it("med uteslutningen föreslås ett overifierat register aldrig, varken i sökningen eller som block", async () => {
+    const provider = createSajtmaskinToolProvider({ catalog: fakeCatalog(), excludeRegistry: catalogueLicenceUnverified });
+    const result = await provider.run(SAJTMASKIN_SEARCH_TOOL, { query: "gallery" }, context);
+    expect(ids(result)).toEqual(["@tailark-oss/mist-content-1", "@shadcnblocks/gallery6", "@sajtmaskin/faq-accordion"]);
+
+    const view = await provider.run(SAJTMASKIN_VIEW_TOOL, { id: "@klarhimmel/gallery-grid" }, context);
+    expect(view).toMatchObject({ ok: false, summary: "@klarhimmel/gallery-grid: registret används inte här" });
+    expect(mocks.read).not.toHaveBeenCalled();
+  });
+
+  it("utan uteslutningen ser övriga buildern samma register som förut", async () => {
+    const provider = createSajtmaskinToolProvider({ catalog: fakeCatalog() });
+    const result = await provider.run(SAJTMASKIN_SEARCH_TOOL, { query: "gallery" }, context);
+    expect(ids(result)).toEqual(ITEMS.gallery.map((item) => item.id));
+    expect(await provider.run(SAJTMASKIN_VIEW_TOOL, { id: "@klarhimmel/gallery-grid" }, context)).toMatchObject({ ok: true });
   });
 });
 

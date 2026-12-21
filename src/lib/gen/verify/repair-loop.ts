@@ -33,6 +33,7 @@ import {
 import { collectRepairBlockers, introducedRepairBlockers } from "./repair-blockers";
 import type { ReasoningEffort, ReasoningMode } from "@/lib/gen/engine";
 import type { ServerRepairBudgetTarget, ServerRepairBudgetSnapshot } from "@/lib/db/services/server-repair-budget";
+import type { OurCostGuardRefusal } from "@/lib/db/services/our-cost-guard";
 
 export type RepairMethod = "deterministic" | "llm";
 
@@ -115,6 +116,11 @@ export type RunRepairLoopResult<TPayload = unknown> = {
   introducedBlockers?: string[];
   /** Blocking findings still present after two repair rounds. */
   unresolvedBlockers?: string[];
+  /**
+   * PR E: the caller's guard on runs at our cost refused the fixer
+   * ({@link RunRepairLoopParams.beforeFixer}); no fixer call was made.
+   */
+  ourCostGuard?: OurCostGuardRefusal;
 };
 
 export type RunRepairLoopParams<TPayload = unknown> = {
@@ -173,6 +179,14 @@ export type RunRepairLoopParams<TPayload = unknown> = {
     options?: { verifyDeadlineEpochMs?: number },
   ) => Promise<RepairAttemptResult<TPayload>>;
   onNoContext?: () => Promise<void> | void;
+  /**
+   * PR E (the owner's decision 2026-12-14): called once, after the check
+   * before the fixer (`codeCheck`) and before the first fixer pass. A caller
+   * whose fixer would run at our cost asks the internal guard
+   * (`our-cost-guard.ts`); a refusal ends the loop without a fixer call
+   * (`ourCostGuard` in the result). Not called when no fixer pass is left.
+   */
+  beforeFixer?: (signal: { codeCheck: RepairCodeCheck }) => Promise<OurCostGuardRefusal | null>;
   /**
    * Called at the start of every LLM pass (before the slow fixer call). Lets a
    * caller renew its distributed lease (Plan C / Codex P2) so a multi-pass
@@ -911,6 +925,23 @@ export async function runRepairLoop<TPayload = unknown>(
   if (params.serverRepairBudget?.consumed.some((attempt) => attempt.outcome === "partial")) throw new Error("Durable partial repair candidate unavailable");
   const resumeRetry = lastReserved?.slot === "primary" && lastReserved.outcome === "aborted";
   const firstPass = lastReserved ? lastReserved.passIndex + (resumeRetry ? 0 : 1) : 0;
+  if (params.beforeFixer && firstPass < params.maxLlmPasses) {
+    const refusal = await params.beforeFixer({ codeCheck });
+    if (refusal) {
+      return {
+        promoted: false,
+        method: null,
+        llmPasses: 0,
+        earlyStopReason: null,
+        remainingErrors: syntaxResult.errors.length,
+        improvedSyntax: false,
+        noContext: false,
+        errorManifest,
+        codeCheck,
+        ourCostGuard: refusal,
+      };
+    }
+  }
   for (let pass = firstPass; pass < params.maxLlmPasses; pass++) {
     // Wall-clock graceful stop (#284 follow-up): never START a new LLM fixer
     // pass that can't finish (including its retry attempt) before the route's
