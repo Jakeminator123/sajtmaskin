@@ -43,7 +43,8 @@ const ok = (value: unknown): LibraryCallResult => ({ ok: true, value, text: JSON
 const toolError = (text: string): LibraryCallResult => ({ ok: false, value: text, text, bytes: text.length });
 
 type StudioItem = {
-  license: { spdx: string; status?: string } | null;
+  license: { spdx: string; status?: string; scope?: string; evidenceUrl?: string } | null;
+  sourceUrl?: string;
   compatibility?: string;
   files: { path: string; content: string }[];
   registryDependencies?: string[];
@@ -53,6 +54,14 @@ type StudioItem = {
   failTool?: "assess_compatibility" | "resolve_dependencies";
   /** One library call that never answers (timed out). */
   downTool?: "assess_compatibility" | "resolve_dependencies";
+  /** One library call that Studio answers with its own error that may pass (`isError`, «Internt fel.»). */
+  brokenTool?: "assess_compatibility" | "resolve_dependencies";
+  /** One library call that fails in the protocol (JSON-RPC error: unknown tool, version mismatch) with «not found» in its text. */
+  protocolTool?: "get_registry_item" | "assess_compatibility" | "resolve_dependencies";
+  /** Studio's own no that names the item, instead of a 404. */
+  missingText?: string;
+  /** The text of the assessment's failure when `failTool` is `assess_compatibility`. */
+  failText?: string;
 };
 
 /** Library answers per item name, as Studio 4.1 gives them (`library-facts.server.ts` header). */
@@ -76,16 +85,22 @@ function libraryAnswers() {
     const ref = (tool === "get_registry_item" ? args : (args.items as Record<string, unknown>[])[0]) as { registry: string; name: string };
     const entry = studio[ref.name];
     if (!entry || entry.down) throw new LibraryClientError("timeout", "Library call timed out");
+    if (entry.protocolTool === tool) {
+      const text = `JSON-RPC error -32602: Tool ${tool} not found`;
+      return { ok: false, value: { error: text }, text, bytes: 0, protocolError: true };
+    }
+    if (entry.missingText) return toolError(entry.missingText);
     if (entry.missing) return toolError(`HTTP 404 från ${ref.registry}`);
     if (entry.downTool === tool) throw new LibraryClientError("timeout", "Library call timed out");
+    if (entry.brokenTool === tool) return toolError("Internt fel.");
     if (entry.failTool === tool) {
       return tool === "assess_compatibility"
-        ? ok({ items: [], failures: [{ item: `${ref.registry}/${ref.name}`, error: "Posten kan inte bedömas." }], complete: false })
+        ? ok({ items: [], failures: [{ item: `${ref.registry}/${ref.name}`, error: entry.failText ?? "Posten kan inte bedömas." }], complete: false })
         : toolError("Beroendet @acme/x finns inte.");
     }
     const id = `${ref.registry}/${ref.name}`;
     const item = { id, registry: ref.registry, name: ref.name, type: "registry:block", dependencies: ["motion"],
-      registryDependencies: entry.registryDependencies ?? [], files: entry.files, license: entry.license };
+      registryDependencies: entry.registryDependencies ?? [], files: entry.files, license: entry.license, sourceUrl: entry.sourceUrl };
     if (tool === "get_registry_item") return ok(item);
     if (tool === "assess_compatibility") return ok({ items: [{ id, status: entry.compatibility ?? "candidate", issues: [] }], failures: [], complete: true });
     return ok({
@@ -171,6 +186,7 @@ describe("which source a customer site may use (Q1)", () => {
     ["ISC (allowed)", "unknown", "reference"],
     ["BSD-3-Clause (allowed)", "candidate", "reference"],
     ["MIT (review)", "candidate", "structure"],
+    ["MIT (verified-repository-license)", "candidate", "structure"],
     ["GPL-3.0 (allowed)", "candidate", "structure"],
     ["okänd licens (allowed)", "candidate", "structure"],
     [null, "candidate", "structure"],
@@ -182,9 +198,50 @@ describe("which source a customer site may use (Q1)", () => {
   it("a missing Studio item is none; a catalogue block is reference, except a preview-only registry in production", () => {
     expect(sourceUse(facts({ exists: false }), "@magicui/x", "preview").use).toBe("none");
     expect(sourceUse(facts({ license: null }), "@tailark-oss/hero-1", "production").use).toBe("reference");
-    expect(sourceUse(facts({}), "@klarhimmel/hero", "preview").use).toBe("reference");
     expect(sourceUse(facts({}), "@klarhimmel/hero", "production"))
       .toEqual({ use: "none", reason: "Registret finns bara i förhandsmiljön, inte i produktion." });
+  });
+
+  it("a registry whose licence is marked but not verified is never a model, whatever the case of its name (owner decision 2026-12-14)", () => {
+    const unverified = { use: "none", reason: "Registrets licens är inte verifierad, så blocket används inte som förlaga." };
+    for (const item of ["@klarhimmel/hero", "@KlarHimmel/hero", "@weinc/menu"]) {
+      expect(sourceUse(facts({}), item, "preview")).toEqual(unverified);
+    }
+    // No licence field, and our own registry: as before.
+    expect(sourceUse(facts({}), "@tailark-oss/hero-1", "preview").use).toBe("reference");
+    expect(sourceUse(facts({}), "@shadcnblocks/hero1", "preview").use).toBe("reference");
+    expect(sourceUse(facts({}), "@sajtmaskin/saas-hero", "preview").use).toBe("reference");
+  });
+});
+
+describe("a part already on the sketch from a registry with an unverified licence", () => {
+  it("is frozen as none without reading its code, and the confirmation builds the rest and says so", async () => {
+    catalogue.gallery = { title: "Galleri", files: [{ path: "components/gallery.tsx", content: code("Gallery") }] };
+    const sketch = buildSketch([
+      { op: "add_part", kind: "section", title: "Hero", source: { registry: "@tailark-oss", name: "hero-1" } },
+      { op: "add_part", kind: "section", title: "Galleri", source: { registry: "@KlarHimmel", name: "gallery" } },
+    ], "Frisören");
+    const sources = await resolved(sketch);
+    expect(sources.items.map((source) => [source.item, source.use])).toEqual([
+      ["@tailark-oss/hero-1", "reference"],
+      ["@klarhimmel/gallery", "none"],
+    ]);
+    expect(sources.items[1]).toMatchObject({ reason: expect.stringContaining("inte verifierad"), chars: 0, fileDigests: {} });
+    // Neither the catalogue nor the registry was asked for it.
+    expect(new Set(mocks.known.mock.calls.map(([id]) => id))).toEqual(new Set(["@tailark-oss/hero-1"]));
+    expect(new Set(mocks.registry.mock.calls.map(([, name]) => name))).toEqual(new Set(["hero-1"]));
+
+    const report = initReport(basis(sketch), sources);
+    const row = report.items.find((item) => item.key === "sources")!;
+    expect(row).toMatchObject({ outcome: "reduced", ids: ["@klarhimmel/gallery"] });
+    expect(row.customerText).toContain("@klarhimmel/gallery följer med utan källa");
+    expect(capacityRejects(report)).toBe(false);
+
+    // At the start only the model is read again; the part without one is never seeded.
+    mocks.known.mockClear();
+    const seeds = await readSourceSeeds(sources, signal, { env: "preview" });
+    expect(seeds.ok).toBe(true);
+    expect(new Set(mocks.known.mock.calls.map(([id]) => id))).toEqual(new Set(["@tailark-oss/hero-1"]));
   });
 });
 
@@ -320,6 +377,53 @@ describe("freezing at confirmation", () => {
       .toEqual({ ok: false, reason: "sources_unreadable", items: ["@magicui/marquee"] });
   });
 
+  // P1 on #2261: Studio's own error that may pass («Internt fel.») is our retry, never a frozen no; the next try freezes.
+  it.each(["assess_compatibility", "resolve_dependencies"] as const)(
+    "refuses when Studio's %s fails with an error that may pass, and freezes once it answers",
+    async (tool) => {
+      studio.marquee!.brokenTool = tool;
+      expect(await resolveSketchSources(sketchWith(), signal, { env: "preview" }))
+        .toEqual({ ok: false, reason: "sources_unreadable", items: ["@magicui/marquee"] });
+      studio.marquee!.brokenTool = undefined;
+      expect((await resolved()).items[1]).toMatchObject({
+        item: "@magicui/marquee", compatibility: "candidate", use: "reference", complete: true, warnings: [],
+      });
+    },
+  );
+
+  // Q1 on #2270: a protocol error (unknown tool, version mismatch) says «not found» about the tool, never about the item.
+  it.each(["get_registry_item", "assess_compatibility", "resolve_dependencies"] as const)(
+    "refuses when Studio's %s fails in the protocol with «not found», and freezes once it answers",
+    async (tool) => {
+      studio.marquee!.protocolTool = tool;
+      expect(await resolveSketchSources(sketchWith(), signal, { env: "preview" }))
+        .toEqual({ ok: false, reason: "sources_unreadable", items: ["@magicui/marquee"] });
+      studio.marquee!.protocolTool = undefined;
+      expect((await resolved()).items[1]).toMatchObject({ item: "@magicui/marquee", use: "reference", complete: true });
+    },
+  );
+
+  it("refuses an item Studio says is not available just now, and freezes one it says by name is not there", async () => {
+    studio.marquee!.missingText = "@magicui/marquee finns inte tillgänglig just nu.";
+    expect(await resolveSketchSources(sketchWith(), signal, { env: "preview" }))
+      .toEqual({ ok: false, reason: "sources_unreadable", items: ["@magicui/marquee"] });
+    studio.marquee!.missingText = "Posten @magicui/marquee finns inte i registret.";
+    expect((await resolved()).items[1]).toMatchObject({ item: "@magicui/marquee", use: "none", chars: 0, fileDigests: {} });
+    // S1 on #2271: a catalogue reference is Studio's lasting no even when the text also says the source is not available.
+    studio.marquee!.missingText = "@magicui/marquee finns endast som katalogreferens och källan är inte tillgänglig.";
+    expect((await resolved()).items[1]).toMatchObject({ item: "@magicui/marquee", use: "none", chars: 0, fileDigests: {} });
+  });
+
+  // S3 on #2271: an assessment failure that may pass is our retry, never a frozen `unknown`.
+  it("refuses when the assessment's failure may pass, and freezes once Studio answers", async () => {
+    studio.marquee!.failTool = "assess_compatibility";
+    studio.marquee!.failText = "Registret svarade inte i tid, försök igen.";
+    expect(await resolveSketchSources(sketchWith(), signal, { env: "preview" }))
+      .toEqual({ ok: false, reason: "sources_unreadable", items: ["@magicui/marquee"] });
+    studio.marquee!.failText = undefined;
+    expect((await resolved()).items[1]).toMatchObject({ item: "@magicui/marquee", compatibility: "unknown", use: "reference" });
+  });
+
   // N2 on #2256: Studio's own no is its answer, frozen with the reason; it never gives a 503 on every attempt.
   it("freezes Studio's own no on the compatibility check as unknown with the reason", async () => {
     studio.marquee!.failTool = "assess_compatibility";
@@ -347,6 +451,34 @@ describe("freezing at confirmation", () => {
 });
 
 describe("reading the seeds at the start", () => {
+  it("uses verified official shadcn code and checks the evidence again at build start", async () => {
+    const sketch = buildSketch([
+      { op: "add_part", kind: "section", title: "Rum", source: { registry: "@shadcn", name: "card" } },
+    ], "Kontor");
+    const license = {
+      spdx: "MIT", status: "verified-repository-license", scope: "official-source",
+      evidenceUrl: `https://github.com/shadcn-ui/ui/blob/${"a".repeat(40)}/LICENSE.md`,
+    };
+    studio.card = {
+      license, sourceUrl: "https://ui.shadcn.com/r/styles/new-york-v4/card.json", compatibility: "needs-adaptation",
+      files: [{ path: "components/ui/card.tsx", content: code("VerifiedCard") }],
+    };
+    const frozen = await resolved(sketch);
+    expect(frozen.items[0]?.use).toBe("reference");
+    const read = await readSourceSeeds(frozen, signal, { env: "preview" });
+    expect(read.ok && read.seeds).toContain(code("VerifiedCard"));
+    studio.card.license = { ...license, evidenceUrl: "https://example.org/LICENSE.md" };
+    expect(await readSourceSeeds(frozen, signal, { env: "preview" })).toEqual({
+      ok: false, reason: "sources_changed", items: ["@shadcn/card"],
+    });
+    expect((await resolved(sketch)).items[0]?.use).toBe("structure");
+    studio.card.license = { spdx: "MIT" };
+    expect(await readSourceSeeds(frozen, signal, { env: "preview" })).toMatchObject({ ok: false, reason: "sources_changed" });
+    studio.card.license = license;
+    studio.card.sourceUrl = "https://ui.shadcn.com.example.org/r/styles/new-york-v4/card.json";
+    expect((await resolved(sketch)).items[0]?.use).toBe("structure");
+  });
+
   it("gives reference code whole and structure without code", async () => {
     const sources = await resolved();
     const read = await readSourceSeeds(sources, signal, { env: "preview" });

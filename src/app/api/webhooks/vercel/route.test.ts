@@ -75,7 +75,7 @@ describe("POST /api/webhooks/vercel", () => {
     logDeployError.mockResolvedValue(undefined);
     // BB#deploy2: updateDeploymentStatus now returns whether THIS call flipped
     // the row to error; the webhook logs a deploy error only on that transition.
-    updateDeploymentStatus.mockResolvedValue({ transitionedToError: false });
+    updateDeploymentStatus.mockResolvedValue({ transitionedToError: false, statusApplied: true });
   });
 
   it("rejects an oversized webhook before signature or database work", async () => {
@@ -154,7 +154,7 @@ describe("POST /api/webhooks/vercel", () => {
       { id: "dep_row_1", chatId: "chat_1", versionId: "ver_1" },
     ];
     // This webhook wins the atomic transition to error → it owns the log.
-    updateDeploymentStatus.mockResolvedValue({ transitionedToError: true });
+    updateDeploymentStatus.mockResolvedValue({ transitionedToError: true, statusApplied: true });
 
     const res = await POST(
       signedRequest({
@@ -198,7 +198,7 @@ describe("POST /api/webhooks/vercel", () => {
   // must persist metadata but NOT log a second deploy error.
   it("does not log a deploy error when the row was already error (no transition)", async () => {
     dbSelectResult.rows = [{ id: "dep_row_dupe", chatId: "chat_1", versionId: "ver_1" }];
-    updateDeploymentStatus.mockResolvedValue({ transitionedToError: false });
+    updateDeploymentStatus.mockResolvedValue({ transitionedToError: false, statusApplied: false });
 
     const res = await POST(
       signedRequest({
@@ -307,5 +307,84 @@ describe("POST /api/webhooks/vercel", () => {
     );
     expect(res.status).toBe(401);
     expect(updateDeploymentStatus).not.toHaveBeenCalled();
+  });
+
+  // F-10 (bugglistan 2026-12-14): underkända kontroller blev «building».
+  it.each([
+    ["deployment.created", "building"],
+    ["deployment.checks.succeeded", "building"],
+    ["deployment.succeeded", "ready"],
+    ["deployment.promoted", "ready"],
+    ["deployment.checks.failed", "error"],
+    ["deployment.error", "error"],
+  ])("maps %s to %s", async (type, status) => {
+    dbSelectResult.rows = [{ id: "dep_row_map", chatId: "chat_1", versionId: "ver_1" }];
+    await POST(signedRequest({ type, payload: { deployment: { id: "dpl_map" } } }));
+    expect(updateDeploymentStatus).toHaveBeenCalledWith("dep_row_map", status, expect.any(Object));
+  });
+
+  it("logs failed checks as a refused publish, once, when it wins the error transition", async () => {
+    dbSelectResult.rows = [{ id: "dep_row_checks", chatId: "chat_1", versionId: "ver_1" }];
+    updateDeploymentStatus.mockResolvedValue({ transitionedToError: true, statusApplied: true });
+    const res = await POST(
+      signedRequest({ type: "deployment.checks.failed", payload: { deployment: { id: "dpl_checks" } } }),
+    );
+    expect(res.status).toBe(200);
+    expect(logDeployError).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+      deploymentId: "dep_row_checks",
+      message: "Vercels kontroller underkände publiceringen (webhook deployment.checks.failed).",
+    }));
+  });
+
+  // SM-230: a later promoted/succeeded for the same Vercel deployment may lift
+  // the `error` that failed checks wrote; other events may not.
+  it.each(["deployment.promoted", "deployment.succeeded"])("asks %s to lift an error of the same Vercel deployment", async (type) => {
+    dbSelectResult.rows = [{ id: "dep_row_lift", chatId: "chat_1", versionId: "ver_1" }];
+    await POST(signedRequest({ type, payload: { deployment: { id: "dpl_lift" } } }));
+    expect(updateDeploymentStatus).toHaveBeenCalledWith(
+      "dep_row_lift",
+      "ready",
+      expect.objectContaining({ liftErrorOfVercelDeployment: "dpl_lift" }),
+    );
+  });
+
+  it.each(["deployment.created", "deployment.checks.succeeded", "deployment.canceled"])("never asks %s to lift an error", async (type) => {
+    dbSelectResult.rows = [{ id: "dep_row_nolift", chatId: "chat_1", versionId: "ver_1" }];
+    await POST(signedRequest({ type, payload: { deployment: { id: "dpl_nolift" } } }));
+    expect(updateDeploymentStatus).toHaveBeenCalledWith(
+      "dep_row_nolift",
+      expect.any(String),
+      expect.not.objectContaining({ liftErrorOfVercelDeployment: expect.anything() }),
+    );
+  });
+
+  it("does not fan out an event that did not change the row (late or duplicate)", async () => {
+    const publish = vi.fn(async () => 1);
+    createRedisPublisher.mockReturnValue({ publish, disconnect: vi.fn() });
+    dbSelectResult.rows = [{ id: "dep_row_late", chatId: "chat_1", versionId: "ver_1" }];
+    updateDeploymentStatus.mockResolvedValue({ transitionedToError: false, statusApplied: false });
+
+    const res = await POST(
+      signedRequest({ type: "deployment.created", payload: { deployment: { id: "dpl_late" } } }),
+    );
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({ ok: true, applied: false });
+    expect(publish).not.toHaveBeenCalled();
+  });
+
+  it("fans out an event that changed the row", async () => {
+    const publish = vi.fn(async () => 1);
+    createRedisPublisher.mockReturnValue({ publish, disconnect: vi.fn() });
+    dbSelectResult.rows = [{ id: "dep_row_live", chatId: "chat_1", versionId: "ver_1" }];
+
+    const res = await POST(
+      signedRequest({ type: "deployment.succeeded", payload: { deployment: { id: "dpl_live" } } }),
+    );
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({ ok: true });
+    expect(publish).toHaveBeenCalledExactlyOnceWith(
+      "deploy:status:dpl_live",
+      expect.stringContaining('"status":"ready"'),
+    );
   });
 });

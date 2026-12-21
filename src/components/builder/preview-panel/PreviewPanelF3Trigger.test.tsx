@@ -1,6 +1,8 @@
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { PreviewPanelF3Trigger } from "./PreviewPanelF3Trigger";
+import { F3_LLM_ROUND_CREDIT_SPAN, PreviewPanelF3Trigger } from "./PreviewPanelF3Trigger";
+import { TYPICAL_GENERATION_CREDITS } from "@/lib/credits/pricing";
+import { SELECTABLE_MODEL_IDS } from "@/lib/models/catalog";
 import {
   F3_REBUILD_REQUEST_EVENT,
   dispatchVersionStatusRefreshed,
@@ -74,6 +76,25 @@ describe("PreviewPanelF3Trigger", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     buttonCommit.onCommit = null;
+  });
+
+  it("F-27: kostnaden kommer ur prislistan och sägs i credits", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => Response.json(PASSED_ERROR_LOG)));
+    const ranges = SELECTABLE_MODEL_IDS.map((tier) => TYPICAL_GENERATION_CREDITS.promptRefine[tier]);
+    const span = `${Math.min(...ranges.map((r) => r.low))}–${Math.max(...ranges.map((r) => r.high))} credits`;
+    expect(F3_LLM_ROUND_CREDIT_SPAN).toBe(span);
+
+    const view = render(
+      <PreviewPanelF3Trigger chatId="chat_1" versionId="ver_f2" iconOnly requiresRealBuildKeys />,
+    );
+    await waitForF3Enabled();
+    const button = screen.getByRole("button", { name: `Bygg integrationer (${span})` });
+    expect(button.getAttribute("title")).toContain(span);
+    view.rerender(
+      <PreviewPanelF3Trigger chatId="chat_1" versionId="ver_f2" iconOnly requiresRealBuildKeys={false} />,
+    );
+    expect(screen.getByRole("button", { name: "Bygg integrationer (0 credits)" })).toBeTruthy();
+    expect(document.body.innerHTML).not.toMatch(/diamond/i);
   });
 
   it("lets a newer passing Product Postcheck summary override an older blocker", async () => {

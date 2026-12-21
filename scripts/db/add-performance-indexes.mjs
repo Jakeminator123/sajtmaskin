@@ -30,6 +30,7 @@ import { config } from "dotenv";
 import { mkdir, appendFile } from "fs/promises";
 import { dirname, join } from "path";
 import { assertSafeWriteTarget, normalizeEnvUrl } from "./db-target-guard.mjs";
+import { connectionStringForPg, resolveSslConfig } from "./db-ssl.mjs";
 
 config({ path: ".env.local" });
 
@@ -50,15 +51,11 @@ if (!connectionString) {
   process.exit(1);
 }
 
-const url = new URL(connectionString);
-url.searchParams.delete("sslmode");
-url.searchParams.delete("supa");
-
+// db-ssl.mjs äger tolkningen: `sslmode=disable` betyder ingen TLS (lokal
+// Postgres), annars verifierat TLS om det inte uttryckligen slås av.
 const pool = new Pool({
-  connectionString: url.toString(),
-  ssl: {
-    rejectUnauthorized: process.env.DB_SSL_REJECT_UNAUTHORIZED?.trim().toLowerCase() !== "false",
-  },
+  connectionString: connectionStringForPg(connectionString),
+  ssl: resolveSslConfig(connectionString),
   // Fail fast on an unreachable DB (this was the actual predev hang). But do
   // NOT cap statement/query time here: this script runs plain (non-CONCURRENT)
   // CREATE INDEX, which can legitimately take >15s on a large/prod table — a

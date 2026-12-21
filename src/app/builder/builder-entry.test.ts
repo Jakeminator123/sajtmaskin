@@ -1,5 +1,18 @@
 import { describe, expect, it } from "vitest";
-import { deriveBuilderEntryState } from "./builder-entry";
+import { GUIDED_BUILD_SOURCE } from "@/lib/builder/guided-build-choices";
+import { deriveBuilderEntryState, welcomePreparationMode } from "./builder-entry";
+
+it("offers the sketch shortcut only for free text and keeps manual preparation on blank entry", () => {
+  const entry = deriveBuilderEntryState(params("project=p&buildMethod=freeform&buildIntent=website&promptId=t"));
+  expect(welcomePreparationMode(entry.buildMethodParam, entry.source, false, null)).toBe("freeform");
+  expect(welcomePreparationMode(null, null, false, null)).toBe("manual");
+  expect(welcomePreparationMode("freeform", GUIDED_BUILD_SOURCE, false, null)).toBeNull();
+  expect(welcomePreparationMode("freeform", null, true, null)).toBeNull();
+  expect(welcomePreparationMode("freeform", null, false, "template-id")).toBeNull();
+  for (const method of ["kostnadsfri", "audit", "category", "wizard"] as const) {
+    expect(welcomePreparationMode(method, null, false, null)).toBeNull();
+  }
+});
 
 function params(value: string) {
   return new URLSearchParams(value) as never;

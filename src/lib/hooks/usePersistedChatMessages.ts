@@ -2,6 +2,7 @@ import type { ChatMessage } from "@/lib/builder/types";
 import { sanitizeChatMessageContentForDisplay } from "@/lib/builder/message-adapter";
 import { loadPersistedMessages, persistMessages } from "@/lib/builder/messages-storage";
 import { recoverableBuildRequestId } from "./chat/build-request";
+import { graftSketchRenderParts } from "@/lib/gen/verify/sketch-render-receipt";
 import { useEffect, useRef } from "react";
 
 function normalizeServerMessages(input: ChatMessage[] | undefined, local?: { projectId?: string | null; chatId: string }): ChatMessage[] {
@@ -62,6 +63,12 @@ function preferServer(local: ChatMessage[], server: ChatMessage[]): boolean {
     }
     return alignments.length === 1 && server[alignments[0] + preceding.length]?.role === "user";
   });
+}
+
+// A kept local copy still takes what the server wrote after the turn: its
+// dates, and the rendered sketch receipt (Leverans 4 §5 B).
+function withServerFacts(messages: ChatMessage[], server: ChatMessage[]): ChatMessage[] {
+  return graftSketchRenderParts(restoreMissingDates(messages, server), server);
 }
 
 // An older local snapshot may carry richer tool output but lack the server's dates.
@@ -151,7 +158,7 @@ export function usePersistedChatMessages(params: {
         : [];
       const next = preferServer(cached, server)
         ? server
-        : restoreMissingDates(cached, server);
+        : withServerFacts(cached, server);
       restore(next);
       return;
     }
@@ -185,7 +192,7 @@ export function usePersistedChatMessages(params: {
         restore(normalizedServerMessages);
         persistMessages(chatId, normalizedServerMessages, appProjectId);
       } else if (serverMessagesChatId === chatId) {
-        const dated = restoreMissingDates(messages, normalizedServerMessages);
+        const dated = withServerFacts(messages, normalizedServerMessages);
         if (dated !== messages) restore(dated);
       }
       return;
@@ -215,7 +222,7 @@ export function usePersistedChatMessages(params: {
     }
 
     if (restored.length > 0) {
-      restore(restoreMissingDates(restored, normalizedServerMessages));
+      restore(withServerFacts(restored, normalizedServerMessages));
     }
   }, [
     chatId,

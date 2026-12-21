@@ -39,6 +39,9 @@ import {
   type InitBuildChoices,
 } from "@/lib/builder/init-build-choices";
 import { getPreparationSession } from "./preparation-session";
+import { GALLERY_ID, offerGallery } from "./sketch-content";
+import { sketchPalette } from "./sketch-sections";
+import { toggleDossierPick } from "./dossier-picks";
 import { PREPARATION_PROMPT_MAX_CHARS, preparationBasisSchema } from "./schema";
 import type {
   CapacityReport,
@@ -59,6 +62,14 @@ export const PREPARATION_SAVE_DEBOUNCE_MS = 800;
  */
 export const PREPARATION_KEEPALIVE_MAX_BYTES = 60_000;
 
+/**
+ * How long «Bekräfta och bygg» waits for the confirmation (#2255 N2). The
+ * server reads the sketch's sources for at most 25 s before it refuses, so
+ * this leaves room for that and the database. A confirmation that answers
+ * after it is harmless: the same revision confirmed again writes nothing.
+ */
+export const PREPARATION_CONFIRM_TIMEOUT_MS = 40_000;
+
 /** JSON with sorted keys and no `undefined`: two equal bases give equal text. */
 function canonicalText(value: unknown): string {
   const canonical = (input: unknown): unknown => {
@@ -78,7 +89,7 @@ export type PreparationStatus = "idle" | "loading" | "saving" | "stale" | "error
 
 /** The fields a customer edits outside the store. The choices change only through the store. */
 export type PreparationBasisPatch = Partial<
-  Pick<PreparationBasisV1, "prompt" | "theme" | "requirements" | "suggestions" | "factSuggestions" | "sketch">
+  Pick<PreparationBasisV1, "prompt" | "theme" | "requirements" | "suggestions" | "factSuggestions" | "sketch" | "sourcePhotos">
 >;
 
 /** What Alina may change: her own suggestions and the sketch, never a choice. */
@@ -103,6 +114,12 @@ export type PreparationConfirmResult =
   /** #2256: the sketch's component sources could not be read; nothing was confirmed. Try again. */
   | { ok: false; reason: "sources_unreadable"; message: string; items: string[] };
 
+/** How `saveNow` went (pilot 2 F3: a question to Alina waits for it). */
+export type PreparationSaveOutcome =
+  | { status: "saved" }
+  | { status: "stale" }
+  | { status: "error"; message: string };
+
 export interface PreparationController {
   status: PreparationStatus;
   /** The basis as the customer sees it now (the store's choices included). */
@@ -120,8 +137,12 @@ export interface PreparationController {
   proposals: PreparationAlinaProposal[];
   /** A customer edit of the non-store fields; saved after the debounce. */
   update(patch: PreparationBasisPatch): void;
-  /** Sends a waiting change now instead of after the debounce. */
-  saveNow(): Promise<void>;
+  /**
+   * Sends a waiting change now instead of after the debounce, and says how it
+   * went: `stale` when another tab saved first, `error` when the waiting change
+   * is not on the server (its message is the panel's own error text).
+   */
+  saveNow(): Promise<PreparationSaveOutcome>;
   /** Reads the draft again (the store follows unless the customer's change waits). */
   refresh(): Promise<void>;
   /** `server`: load the server's basis. `mine`: save this tab's basis on top of it. */
@@ -142,7 +163,7 @@ export interface PreparationController {
   holdAlinaChanges(held: boolean): void;
   /** The server says this account can ask Alina here (the `GET`; configuration and audience, no call to her). */
   alinaAvailable: boolean;
-  applyProposal(id: string): void;
+  applyProposal(id: string, withGallery?: boolean): void;
   dismissProposal(id: string): void;
   /** Saves a waiting change, then confirms the saved revision. */
   confirm(acknowledgedCapacity?: string): Promise<PreparationConfirmResult>;
@@ -664,12 +685,22 @@ export function usePreparation({
       const before = viewRef.current.choices;
       const after = basisChoicesFromStore(getCurrentInitBuildChoices());
       if (JSON.stringify(after) === JSON.stringify(before)) return;
+      const local = viewRef.current.local;
+      const sketch = local.sketch;
+      if (sketch && after.colorMode !== before.colorMode && after.colorMode !== "auto") {
+        const mode = after.colorMode;
+        const palette = sketchPalette({ theme: local.theme, choices: after }, mode);
+        const tokens = { ...sketch.tokens, mode, ...palette };
+        if (!palette.background && mode !== sketch.tokens.mode) tokens.background = null;
+        publish({ local: { ...local, sketch: { ...sketch, tokens } } });
+        editedFieldsRef.current.add("sketch");
+      }
       for (const field of new Set([...Object.keys(before), ...Object.keys(after)]) as Set<keyof InitBuildChoices>) {
         if (JSON.stringify(before[field]) !== JSON.stringify(after[field])) editedChoiceFieldsRef.current.add(field);
       }
       markDirty();
     });
-  }, [enabled, markDirty, projectId]);
+  }, [enabled, markDirty, projectId, publish]);
 
   // Another tab may have saved: read again when this one is shown. No polling.
   useEffect(() => {
@@ -689,7 +720,14 @@ export function usePreparation({
     markDirty();
   }, [markDirty, publish]);
 
-  const saveNow = useCallback(() => flushRef.current(), []);
+  const saveNow = useCallback(async (): Promise<PreparationSaveOutcome> => {
+    await flushRef.current();
+    const { status, dirty, error } = viewRef.current;
+    if (status === "stale") return { status: "stale" };
+    // Only a change that is still waiting counts: an older read error leaves the saved draft as it is.
+    if (status === "error" && dirty) return { status: "error", message: error ?? "Underlaget kunde inte sparas." };
+    return { status: "saved" };
+  }, []);
 
   const refresh = useCallback(() => load(), [load]);
 
@@ -773,12 +811,19 @@ export function usePreparation({
   const proposeAlinaChange = useCallback((
     { baseRevision, patch }: { baseRevision: number | null; patch: PreparationAlinaPatch },
   ) => {
-    publish({ proposals: [...viewRef.current.proposals, { id: crypto.randomUUID(), baseRevision, patch }] });
+    const proposals = viewRef.current.proposals;
+    if ("sketch" in patch && proposals.some((item) => "sketch" in item.patch)) return;
+    publish({ proposals: [...proposals, { id: crypto.randomUUID(), baseRevision, patch }] });
   }, [publish]);
 
-  const applyProposal = useCallback((id: string) => {
+  const applyProposal = useCallback((id: string, withGallery = false) => {
     const proposal = viewRef.current.proposals.find((item) => item.id === id);
     if (!proposal) return;
+    if (withGallery) {
+      const current = getCurrentInitBuildChoices();
+      if (!offerGallery(proposal.patch.sketch, current)) return;
+      setCurrentInitBuildChoices(toggleDossierPick(current, GALLERY_ID));
+    }
     publish({ proposals: viewRef.current.proposals.filter((item) => item.id !== id) });
     update(proposal.patch);
   }, [publish, update]);
@@ -800,11 +845,15 @@ export function usePreparation({
     if (!projectId || current.dirty || current.status === "stale" || revision === null || !digest) {
       return { ok: false, reason: "unsaved", message: "Underlaget är inte sparat ännu." };
     }
+    // Our own timer (not `AbortSignal.timeout`), so the panel is never locked longer than this.
+    const timeout = new AbortController();
+    const timer = setTimeout(() => timeout.abort(), PREPARATION_CONFIRM_TIMEOUT_MS);
     try {
       const response = await fetch(preparationUrl(projectId, true), {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({ revision, digest, ...(acknowledgedCapacity && { acknowledgedCapacity }) }),
+        signal: timeout.signal,
       });
       const json = await readJson(response);
       const message = messageOf(json, "Underlaget kunde inte bekräftas.");
@@ -831,7 +880,15 @@ export function usePreparation({
       }
       return { ok: false, reason: "error", message };
     } catch {
-      return { ok: false, reason: "error", message: "Underlaget kunde inte bekräftas. Kontrollera anslutningen." };
+      return {
+        ok: false,
+        reason: "error",
+        message: timeout.signal.aborted
+          ? "Bekräftelsen svarade inte i tid, så inget bygge har startat. Försök igen."
+          : "Underlaget kunde inte bekräftas. Kontrollera anslutningen.",
+      };
+    } finally {
+      clearTimeout(timer);
     }
   }, [load, projectId, publish]);
 

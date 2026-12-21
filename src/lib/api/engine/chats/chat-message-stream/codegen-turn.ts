@@ -550,6 +550,7 @@ export async function runCodegenTurn(params: {
   // version carries a photo draft's photo files.
   if (!hasFollowUpBase && parsedMeta.campaignFirstBuild) {
     generationInputPackage.campaignFirstBuild = true;
+    if (parsedMeta.campaignEffects) generationInputPackage.campaignEffects = parsedMeta.campaignEffects;
     if (parsedMeta.campaignDraftPhotos?.length) generationInputPackage.campaignDraftPhotos = parsedMeta.campaignDraftPhotos;
   }
   writeOrchestrationDynamicDump(generationInputPackage);

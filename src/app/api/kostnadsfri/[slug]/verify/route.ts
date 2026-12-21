@@ -240,7 +240,10 @@ async function signInCampaignAccount(
       return { account: "claimed", userId: null };
     }
 
-    await setAuthCookie(createToken(campaignUser.id, campaignUser.email), { secure });
+    await setAuthCookie(
+      createToken(campaignUser.id, campaignUser.email, campaignUser.password_hash),
+      { secure },
+    );
     after(async () => {
       try {
         await updateUserLastLogin(campaignUser.id);

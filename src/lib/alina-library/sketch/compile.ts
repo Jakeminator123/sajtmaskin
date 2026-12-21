@@ -16,6 +16,7 @@
  */
 
 import { libraryItemId, type LibraryBuildDirective, type LibraryDirectiveStep } from "../contract";
+import { DRAFT_LAYOUTS } from "@/lib/kostnadsfri/draft-look";
 import { EFFECT_ATTRIBUTE, PART_ATTRIBUTE, ITEM_ATTRIBUTE } from "./markers";
 import {
   SKETCH_EFFECTS,
@@ -113,6 +114,7 @@ function sourceLine(part: SketchPart): string {
 function commonLines(part: SketchPart): string[] {
   return [
     part.slot ? `It is the part "${part.slot}" of the customer's plan.` : null,
+    part.heroLayout !== undefined ? `Chosen header layout: ${DRAFT_LAYOUTS[part.heroLayout].cue}.` : null,
     part.note ? `Customer's wish or Alina's note (Swedish): «${quoted(part.note)}».` : null,
     describeTokens(part.tokens),
   ].filter((line): line is string => Boolean(line));

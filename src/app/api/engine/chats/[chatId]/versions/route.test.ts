@@ -205,6 +205,52 @@ describe("GET /api/engine/chats/[chatId]/versions", () => {
     );
   });
 
+  // F-01: kopian ärver källans F3-förälder. En äldre F3-rad utan förälder får
+  // inte bli en designrad som slipper ReleaseGate; den nekas före skrivning.
+  it("refuses to restore a legacy integrations version without a parent and saves nothing", async () => {
+    getEngineChatByIdForRequest.mockResolvedValue({ id: "chat_1" });
+    getVersionsByChat.mockResolvedValue([{
+      id: "source", version_number: 2, files_json: "[]", files_revision: REVISION_N,
+      lifecycle_stage: "integrations", parent_version_id: null,
+    }]);
+    addAssistantMessageAndCreateDraftVersion.mockReset();
+    const result = await POST(
+      new Request("https://example.com/api/engine/chats/chat_1/versions", {
+        method: "POST",
+        body: JSON.stringify({ action: "rollback", versionId: "source" }),
+      }),
+      { params: Promise.resolve({ chatId: "chat_1" }) },
+    );
+    expect(result.status).toBe(409);
+    expect(await result.json()).toMatchObject({ code: "restore_source_missing_parent" });
+    expect(addAssistantMessageAndCreateDraftVersion).not.toHaveBeenCalled();
+  });
+
+  it("answers a retryable 409 when the source was rewritten while it was restored", async () => {
+    getEngineChatByIdForRequest.mockResolvedValue({ id: "chat_1" });
+    getVersionsByChat.mockResolvedValue([{
+      id: "source", version_number: 2, files_json: "[]", files_revision: REVISION_N,
+      lifecycle_stage: "design", parent_version_id: null,
+    }]);
+    const { QuickEditBaseChangedError } = await import("@/lib/gen/quick-edit/types");
+    addAssistantMessageAndCreateDraftVersion.mockRejectedValueOnce(
+      new QuickEditBaseChangedError("stale_base_revision"),
+    );
+    const result = await POST(
+      new Request("https://example.com/api/engine/chats/chat_1/versions", {
+        method: "POST",
+        body: JSON.stringify({ action: "restore", versionId: "source" }),
+      }),
+      { params: Promise.resolve({ chatId: "chat_1" }) },
+    );
+    expect(result.status).toBe(409);
+    expect(await result.json()).toEqual({
+      error: "Versionen ändrades medan den återställdes. Inget återställdes. Försök igen.",
+      code: "restore_source_changed",
+      retryable: true,
+    });
+  });
+
   describe("restore during a build (chat lock)", () => {
     const restore = () => POST(
       new Request("https://example.com/api/engine/chats/chat_1/versions", {

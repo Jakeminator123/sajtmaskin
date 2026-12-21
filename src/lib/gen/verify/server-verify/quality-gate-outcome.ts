@@ -4,7 +4,7 @@
  * of it (`qualityGateHttpResponse` and `verificationOutcomeFromQualityGate`).
  */
 import type { QualityGateStopCause, QualityGateStopVerdict } from "@/lib/db/services/generation-billing";
-import { toolingInstallFailureKind } from "../gate-code-refusal";
+import { gateFailedOnlyOnOurTooling } from "../gate-code-refusal";
 import type { VisualQAResult } from "../visual-qa";
 import type { QualityGateCheckResult } from "../preview-quality-gate";
 import type { Tier3ReadinessResult } from "../tier3-readiness";
@@ -75,25 +75,20 @@ export type QualityGateOutcomeKind = QualityGateOutcome["kind"];
 export function qualityGateStopVerdict(outcome: QualityGateOutcome): QualityGateStopVerdict | undefined {
   if (outcome.kind === "promotion_blocked") return "rejected";
   if (outcome.kind !== "failed") return undefined;
-  const failing = outcome.evidence.checks.filter((check) => !check.passed);
-  return failing.length > 0 &&
-    failing.every((check) => check.repairable === false || toolingInstallFailureKind(check) !== null)
-    ? "our_fault"
-    : "rejected";
+  return gateFailedOnlyOnOurTooling(outcome.evidence.checks) ? "our_fault" : "rejected";
 }
 
 /**
- * F2 on #2254: an `our_fault` verdict that the customer's code can bring
- * about, because one of its failing checks is an install on our tooling (a
- * lifecycle script or an `.npmrc` can produce npm's text for every one of the
- * five kinds). The stop then counts in the cap of ten
- * (`QualityGateStopCause`); undefined for every other outcome.
+ * The cause of every `our_fault` verdict of a failed gate: each comes out of
+ * a tooling run on the customer's own files, which the customer's code can
+ * bring about (a lifecycle script, an `.npmrc`, a deleted tool, npm's or the
+ * disk's text). The stop costs 0 and counts in no cap of the customer's; the
+ * guard on our cost counts it under this cause (`QualityGateStopCause`, B1b
+ * on #2290). Undefined for every other outcome.
  */
 export function qualityGateStopCause(outcome: QualityGateOutcome): QualityGateStopCause | undefined {
-  if (qualityGateStopVerdict(outcome) !== "our_fault" || outcome.kind !== "failed") return undefined;
-  return outcome.evidence.checks.some((check) => !check.passed && toolingInstallFailureKind(check) !== null)
-    ? "install_tooling"
-    : undefined;
+  if (outcome.kind !== "failed") return undefined;
+  return gateFailedOnlyOnOurTooling(outcome.evidence.checks)?.cause;
 }
 
 function stopped(reason: string, retryable: boolean, vmGatePassed = false): VersionVerificationOutcome {

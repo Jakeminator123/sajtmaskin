@@ -27,7 +27,9 @@ vi.mock("@/lib/rate-limit", () => ({
   withRateLimit: (_req: Request, _bucket: string, handler: () => Promise<Response>) => handler(),
 }));
 
+const hasHostedUploadProvider = vi.hoisted(() => vi.fn(() => true));
 vi.mock("@/lib/vercel/blob-service", () => ({
+  hasHostedUploadProvider,
   generateUniqueFilename: (filename: string) => `safe-${filename}`,
   uploadBlob,
   deleteBlob,
@@ -69,6 +71,25 @@ describe("POST /api/media/upload-from-url", () => {
       path: "user_1/media/hero.png",
       storageType: "blob",
     });
+  });
+
+  it("refuses a build copy before download or quota use on local storage", async () => {
+    hasHostedUploadProvider.mockReturnValueOnce(false);
+    const result = await POST(makeRawRequest(JSON.stringify({
+      url: "https://images.example/chair", sourcePageUrl: "https://example.com/atelier",
+      projectId: "project-1", mediaScope: "media-library", requireHostedMedia: true,
+    })));
+    expect(result.status).toBe(503);
+    expect(safeFetch).not.toHaveBeenCalled();
+    expect(uploadBlob).not.toHaveBeenCalled();
+    expect(saveMediaLibraryItem).not.toHaveBeenCalled();
+  });
+
+  it("discards an unusable URL before inserting the library row", async () => {
+    const result = await POST(makeRawRequest(JSON.stringify({ url: "https://images.example/chair", requireHostedMedia: true })));
+    expect(result.status).toBe(502);
+    expect(deleteBlob).toHaveBeenCalledWith("https://blob.example/hero.png");
+    expect(saveMediaLibraryItem).not.toHaveBeenCalled();
   });
 
   it("binds a selected source image to the authenticated owner's project and saves its origin", async () => {

@@ -80,6 +80,30 @@ describe("RequireAuthModal", () => {
     expect(authModalProps.mock.lastCall?.[0]).toMatchObject({ campaignProject: false });
   });
 
+  // F-28: aria-modal utan fokusfälla lät Tab gå vidare till sidan bakom.
+  it("flyttar in fokus, håller Tab i rutan och lämnar tillbaka fokus när den stängs", () => {
+    const opener = document.createElement("button");
+    opener.textContent = "Öppna";
+    document.body.appendChild(opener);
+    opener.focus();
+
+    const view = render(<RequireAuthModal isOpen onClose={vi.fn()} reason="credits" />);
+    const dialog = screen.getByRole("dialog");
+    const close = screen.getByRole("button", { name: "Stäng inloggningskrav" });
+    const cancel = screen.getByRole("button", { name: "Avbryt" });
+
+    expect(document.activeElement).toBe(close);
+    cancel.focus();
+    fireEvent.keyDown(dialog, { key: "Tab" });
+    expect(document.activeElement).toBe(close);
+    fireEvent.keyDown(dialog, { key: "Tab", shiftKey: true });
+    expect(document.activeElement).toBe(cancel);
+
+    view.rerender(<RequireAuthModal isOpen={false} onClose={vi.fn()} reason="credits" />);
+    expect(document.activeElement).toBe(opener);
+    opener.remove();
+  });
+
   // H25: i ett kampanjprojekt gäller inbjudans egna steg, inte kontots tre
   // gratisversioner. Rutan är densamma som före H25, och registreringen efter
   // den får veta att den hör till ett kampanjprojekt.

@@ -68,7 +68,7 @@ export function PreviewBackdropStage({
     <div
       className={cn(
         "relative isolate flex h-full flex-col overflow-hidden px-3 pt-4 pb-16 sm:px-6",
-        variant === "status" ? "items-center justify-center" : "items-start justify-start",
+        variant === "status" ? "items-center justify-center" : variant === "prepare" ? "items-center" : "items-start justify-start",
       )}
     >
       <PreviewBackdrop motion={motion} />
@@ -76,7 +76,7 @@ export function PreviewBackdropStage({
       <div
         className={cn(
           "bg-card border-border/70 relative z-10 flex max-h-full w-full flex-col overflow-y-auto rounded-xl border p-4 shadow-lg",
-          variant === "prepare" ? "max-w-2xl" : "max-w-md",
+          variant === "prepare" ? "@container max-w-6xl" : "max-w-md",
         )}
       >
         <div

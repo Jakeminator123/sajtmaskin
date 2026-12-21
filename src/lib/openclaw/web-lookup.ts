@@ -126,7 +126,7 @@ function pathKey(url: URL): string {
 
 /**
  * Får Alina läsa adressen utan att fråga kunden? Bara när kunden själv skrivit
- * exakt den adressen i samtalet: samma värd och samma sökväg, och ingen
+ * exakt den adressen i samtalet: samma protokoll, värd, port och sökväg, och ingen
  * frågesträng som kunden inte skrev (kundens egen frågesträng får tas bort).
  * En ny sökväg på samma värd kan bära samtalsdata och kräver kundens klick.
  * Projektets egen domän prövas på servern.
@@ -136,9 +136,14 @@ export function isSourcePageMentionedByCustomer(url: string, customerTexts: read
   if (!target) return false;
   for (const text of customerTexts) {
     for (const address of requestedWebAddresses(text)) {
-      const mentioned = parseWebsiteInputUrl(address.replace(/[),.!?;:]+$/u, ""));
-      if (!mentioned || hostKey(mentioned) !== hostKey(target) || pathKey(mentioned) !== pathKey(target)) continue;
-      if (!target.search || target.search === mentioned.search) return true;
+      // Skiljetecken kan höra till själva adressen, även på ett godkänt kort.
+      const trimmed = address.replace(/[),.!?;:]+$/u, "");
+      for (const candidate of trimmed === address ? [address] : [address, trimmed]) {
+        const mentioned = parseWebsiteInputUrl(candidate);
+        if (!mentioned || mentioned.protocol !== target.protocol || mentioned.port !== target.port) continue;
+        if (hostKey(mentioned) !== hostKey(target) || pathKey(mentioned) !== pathKey(target)) continue;
+        if (!target.search || target.search === mentioned.search) return true;
+      }
     }
   }
   return false;
@@ -172,8 +177,15 @@ export function buildWebSearchTurn(input: { query: string; answer: string; sourc
   ].join("\n\n"));
 }
 
-export function buildSourcePageTurn(page: { url: string; title?: string; passages: readonly string[] }): string {
-  const body = page.passages.join("\n\n");
+export function buildSourcePageTurn(page: {
+  url: string; title?: string; passages: readonly string[]; contact?: { email?: string; phone?: string };
+  photoList?: string;
+}): string {
+  const body = [
+    ...(page.contact ? ["Kontaktförslag från sidan, ännu inte bekräftat av kunden: " + JSON.stringify(page.contact)] : []),
+    ...(page.photoList ? [page.photoList] : []),
+    ...page.passages,
+  ].join("\n\n");
   return finish([
     `${SOURCE_PAGE_TURN_PREFIX} Innehåll från ${page.url}${page.title ? ` («${clip(page.title, 120)}»)` : ""}. ${EXTERNAL_RULE}`,
     body.trim() ? externalBlock(body) : "Sidan hade ingen läsbar text.",

@@ -74,7 +74,9 @@ export async function GET(
       headers: {
         "Content-Type": contentType,
         "X-Content-Type-Options": "nosniff",
-        "Cache-Control": "public, max-age=31536000, immutable", // 1 year cache
+        // Filen kan raderas: ingen immutable på ett år (F-29). En raderad fil
+        // slutar visas från cachen inom en timme.
+        "Cache-Control": "public, max-age=3600",
       },
     });
   } catch (error) {

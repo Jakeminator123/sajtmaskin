@@ -73,6 +73,7 @@ export const sketchPartSchema = z.object({
   route: routePathSchema,
   parentId: partIdSchema.nullable(),
   slot: z.string().min(1).max(32).nullable(),
+  heroLayout: z.union([z.literal(0), z.literal(1), z.literal(2)]).optional(),
   source: libraryItemRefSchema.nullable(),
   capabilityId: z.string().regex(/^[a-z0-9][a-z0-9-]{1,63}$/).nullable(),
   hard: z.boolean(),

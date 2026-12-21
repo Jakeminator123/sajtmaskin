@@ -329,6 +329,18 @@ describe("private demo endpoint", () => {
       ]);
     });
 
+    it("only accepts visible headings and allowed motion from the invitation", async () => {
+      const heading = { key: "hero-start-1", title: "Välkommen hit" };
+      const edits = { headings: [heading, { key: "fake", title: "Extra" }], motion: "off" };
+      const start = { answers: [], edits };
+      expect((await send({ kind: "builder", start }, { key: mailToken })).status).toBe(200);
+      expect(api.builder.mock.lastCall![0].start.edits).toEqual({ headings: [heading], motion: "off" });
+      expect((await send({ kind: "builder", start, editKey })).status).toBe(200);
+      expect(api.builder.mock.lastCall![0].start).toBeUndefined();
+      const invalid = { ...start, edits: { ...edits, source: "@other/code" } };
+      expect((await send({ kind: "builder", start: invalid }, { key: mailToken })).status).toBe(400);
+    });
+
     it("keeps only the plan's own sections, always with the start page and the contact section", async () => {
       const startWith = async (sections: unknown) => {
         api.builder.mockImplementationOnce(async () => ({ marker: { projectId: "demo-project", chatId: "demo-chat" }, draft, quickStartId: null }));

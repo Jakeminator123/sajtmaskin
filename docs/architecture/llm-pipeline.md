@@ -362,7 +362,14 @@ bara på ett pris skriver den pristabellens innehållsversion
 (`price_breakdown.unpricedAtPriceVersion`, en hash av tabellens modeller och
 priser), och avstämningen tar sedan upp markören igen först när ny usage kommit
 eller en modell eller ett pris i tabellen ändrats, också när
-`schemaVersion` och `verifiedAt` står kvar.
+`schemaVersion` och `verifiedAt` står kvar. Larmet loggar samma
+innehållsversion (`priceTableContentVersion`) bredvid `MODEL_PRICE_VERSION`
+(`SM-211`). Väntar bara vår egen kostnad på ett pris (ett misslyckat anrop på
+en modell utan pris, `ownCostUnpricedModels`) skrivs innehållsversionen under
+en egen nyckel (`ownCostUnpricedAtPriceVersion`), och avstämningen tar upp
+markören en gång när den inte är tabellens nuvarande, oavsett status, så att
+vår kostnad räknas om när priset finns (`SM-208`). Kundens pris och markörens
+status berörs inte.
 
 1 kr = 1 credit: `sekPerCreditOre` är 100 och får aldrig överstiga listpriset,
 Startpaketets pris per credit (`CREDIT_PACKAGE_SEK_PER_CREDIT_ORE` i
@@ -571,6 +578,102 @@ tillbaka bokningen, också en betald, och ger versionen inget utslag. Stoppet
 kommer först, som i deployreparationen: på en version med undantag läser det
 begärans betalda bokning, som återlämningen tar bort (P1 på samma granskning).
 
+**Skyddet mot omtag på vår bekostnad (`SM-223`, #2290).** Ägarbeslutet
+2026-12-14 (→ se [beslutsregistret](../decisions/README.md), raden 2026-12-14
+Prissättning / våra drift- och verktygsfel): verifierade drift- och
+verktygsfel hos oss kostar kunden 0 och förbrukar inte kundens
+misslyckandekvot; upprepningen begränsas av ett internt skydd. Gränserna är
+samordnarens: högst 3 körningar på vår bekostnad per version och 10 per konto
+under ett rullande dygn
+([our-cost-guard.ts](../../src/lib/db/services/our-cost-guard.ts),
+`OUR_COST_GUARD_PER_VERSION`, `OUR_COST_GUARD_PER_ACCOUNT`). Gränsen per
+version gäller versions-id: en snabbändring, en återställning eller kundens
+egen sparning ger ett nytt id, så det som håller över flera versioner är
+kontots tio. En körning räknas en gång, under sin egen nyckel, när den slutat
+på vår bekostnad: deployreparationens oavgjorda väg och fixerns
+leverantörsfel där, varje `our_fault`-stopp som avräkningen skriver (vår
+install, vår krasch, vakthunden, en reparation som vårt fel bröt) och
+reparationsruttens slut av vårt fel (fixerns leverantörsfel, vår install,
+tidsbudgeten, en krasch, en grind som inte nås).
+
+Skyddet nekar två saker. (1) Vid gränsen körs ingen ny fixer på vår
+bekostnad: loopen frågar skyddet efter sin egen kontroll och före fixern
+(`beforeFixer` i [repair-loop.ts](../../src/lib/gen/verify/repair-loop.ts)),
+och bara när fixern skulle köras på vår bekostnad (kontrollen återskapade
+inget kodfel, eller grinden underkände bara på vårt verktyg). Versionen fälls
+då utan ny körning, ingenting debiteras, bokningen lämnas tillbaka (också en
+betald, och en betald begäran stoppas som `our_fault`), och avslaget skrivs i
+journalen. Deployreparationen och reparationsrutten svarar 409 med
+`code: "our_cost_retry_limit"`, `retryable: false`, `reopensAt` och texten
+«Felet ligger hos oss och inget har debiterats. Vi har redan stått för
+kostnaden för {3 körningar på den här versionen | 10 körningar på ditt konto}
+det senaste dygnet, så fler automatiska försök är stoppade till {tid}. Du kan
+fortfarande ändra själv eller kontakta oss.» Texten säger körningar, inte
+reparationer, eftersom alla slag av körningar på vår bekostnad räknas (R4 på
+granskningen av #2290). Efterkontrollkedjan ger versionen `our_fault` som
+förut. (2) En ny byggstart (första bygget och följdbyggen) nekas när kontot
+har 10 grindstopp på vårt verktyg under det rullande dygnet (samordnarens val
+(a) på fynd B1 och beslutet om B1b i granskningen av #2290). Varje kontroll i
+grinden är en verktygskörning mot kundens egna filer (install, bygge,
+typkontroll, lint, ett saknat verktyg, full disk), så kundens kod kan framkalla
+varje sådant stopp: ett `preinstall` som skriver ENOSPC, ett `postinstall` som
+raderar typescript, en `.npmrc`. Varje sådant bygge kostar 0, så utan gränsen
+gick det att bygga gratis hur många gånger som helst. Orsaken sätts på ett
+ställe, där grindens utslag blir `our_fault` (`gateFailedOnlyOnOurTooling` i
+[gate-code-refusal.ts](../../src/lib/gen/verify/gate-code-refusal.ts)):
+`install_tooling` när en install föll på vårt verktyg, annars `gate_tooling`.
+Båda räknas mot samma gräns, så ett nytt felslag räknas av sig självt. Stoppen
+räknas fortfarande inte i kundens tak fem eller tio.
+`prepareGenerationCredits` frågar skyddet under kontots lease, efter kundens
+tak och före generering, bokning och debitering (`admitOurCostBuildStart`), och
+svarar 409 med samma kod, `reason`, `limitReached`, `retryable: false`,
+`reopensAt` och texten «Felet ligger hos oss och inget har debiterats. Dina
+byggen har stoppats i vårt installations- eller kontrollsteg 10 gånger det
+senaste dygnet, så fler byggen är stoppade tills vidare. Du kan bygga igen från
+{tid}. Du kan fortfarande ändra filerna själv eller kontakta oss.» Byggaren
+visar texten och stänger beställningen (`isDefiniteBuildRejection`). Avslaget
+journalförs en gång under startens egen nyckel och räknas aldrig. Ett avbrott
+i vårt install- eller byggsteg (registret nere, värdens minne, full disk, en
+full installkö) räknas också, så en kund som bygger tio gånger under ett långt
+avbrott kan stängas ute i upp till 24 timmar (D2 på granskningen av #2290).
+`gate_tooling` täcker också våra egna konfigurationsfel i grinden (till exempel
+ett verktyg som saknas i vår baslinje), som då stoppar varje bygge (R7 på
+granskningen av #2290). Admin öppnar spärren genom att sätta `consumed_at` på
+kontots `our-cost-run`-rader. När vakthunden fäller en väntande rad i
+integrationsläget som är chattens senaste version som `our_fault` och betalar
+tillbaka räknas stoppet alltid som `gate_tooling`, oavsett sammanfattningen och
+oavsett om grinden hann starta (T1 och T1b, samordnarens regel): när kundens
+filer väl finns går vårt avbrott inte säkert att skilja från kundens kod (en
+byggkörning som hänger, en `next.config` som aldrig blir klar), och en gräns
+som går att välja bort är ingen gräns. Andra `our_fault`-stopp ger inget
+grindresultat och stänger aldrig byggstarten: vår krasch och leverantörsfel i
+genereringen, vakthundens fällning av en rad i annat läge eller av en ersatt
+version.
+Kundens egen filändring, en snabbändring, effektbrytaren, planläget, en betald
+reparation som kunden godkänt, en av de två gratis reparationerna och en
+autofix som servern verifierat nekas aldrig; en autofix som servern inte kunde
+verifiera är kundens byggstart, som för taken. Ett testkonto och en
+kampanjförmån nekas aldrig. Deep Brief före bygget frågar inte skyddet (rutten
+drar inga credits själv); byggstarten efter den nekas.
+
+Deployreparationen och reparationsrutten reserverar platsen före fixern under
+ett transaktionslås per konto, så samtidiga anrop inte går förbi gränsen; en
+reserverad körning som inte slutade på vår bekostnad (en sparad reparation, en
+vägran av koden) lämnar tillbaka platsen. Efterkontrollkedjan prövar bara och
+reserverar inte, och dess stopp räknas av avräkningen; samtidiga byggens
+efterkontroller kan därför tillsammans gå över gränsen med högst lika många som
+de samtidiga byggena (R3 på granskningen av #2290). Ett fel i skyddet släpper
+igenom körningen och loggas. Raderna ligger i `prompt_handoffs`
+([datalagret](../contracts/data-layer.md)), utan migrering, och adminöppningen
+av kundens spärrar återställer inte skyddet. Kända gränser: ett slut av vårt
+fel efter ett återskapat kodfel (leverantörsfel, krasch, tidsbudgeten) räknas
+men nekas aldrig i förväg, eftersom körningen följer de vanliga reglerna tills
+felet kommer; och skyddet prövas efter grinden, så ett anrop vid gränsen kör
+ändå grindens install (upp till cirka 10 minuter med ett `preinstall` som
+hänger) innan fixern nekas (R1 på granskningen av #2290): före grinden går det
+inte att veta om körningen blir på vår bekostnad, och en vanlig reparation av
+ett kodfel får aldrig nekas.
+
 Klienten skickar aldrig `acceptPaidRepair` till deployreparationen
 (`useBuilderDeployActions.ts`). Den tredje deployreparationen på en version med
 undantag nekas därför med 409 `repair_cap_reached` utan erbjudandet «Reparera
@@ -630,10 +733,19 @@ två:
   konfigurationskontroller föll (`repairable: false`, eller en install som
   föll på vårt verktyg enligt `toolingInstallFailureKind` i
   [gate-code-refusal.ts](../../src/lib/gen/verify/gate-code-refusal.ts),
-  `SM-224`). Vårt avbrott är vår kostnad (05 §3D). Installfelet kan kundens
-  kod framkalla (livscykelskript, `.npmrc`), så ett sådant stopp räknas i
-  taket på tio (F2 på #2254, `QualityGateStopCause`); övriga `our_fault`
-  räknas i inget tak.
+  `SM-224`). Vårt avbrott är vår kostnad (05 §3D). Ett `our_fault`-stopp
+  räknas i inget av kundens tak, bara i skyddet mot omtag på vår bekostnad
+  (stycket «Skyddet mot omtag på vår bekostnad» ovan, ägarbeslutet 2026-12-14
+  som ersatte F2 på #2254); varje sådant grindstopp, som kundens kod kan
+  framkalla (livscykelskript, `.npmrc`, ett raderat verktyg, diskens text),
+  står där med sin orsak (`QualityGateStopCause`: `install_tooling` eller
+  `gate_tooling`), och tio sådana stopp under ett rullande dygn stänger
+  kontots nästa byggstart i skyddet (B1 och B1b på #2290). Samma läsning gäller när servergranskningens
+  reparationsslinga slutar med versionen fälld (`repair_settled` i
+  `verifyVersionUnderLease`): föll grinden bara på vårt verktyg
+  (`gateFailedOnlyOnOurTooling`) och återskapade slingan inget kodfel före
+  fixern (`codeCheck` är inte `reproduced`), blir utslaget `our_fault`, med
+  orsaken install när en install var bland felen (`SM-226`).
 
 Ägarna klassar på samma sätt och avräknar medan de ännu håller versionslåset:
 efterkontrollkedjan
@@ -670,7 +782,7 @@ aldrig kastar:
 | --- | --- |
 | Hårda preflight-fel vid finalize: [runner.ts](../../src/lib/gen/stream/finalize-version/runner.ts) fäller raden och kedjan stannar på `snapshot_ineligible` | `rejected`, skrivet av debiteringen vid finalize (`qualityGateVerdict` i [credits-handler.ts](../../src/lib/api/engine/chats/credits-handler.ts)) innan usage kopplas. En version som vårt avbrott bröt får inget, och en återställd version som strömmen fällde efter ett stopp som inte var vårt fel stängs (`recovered`, se nedan) |
 | Vakthunden ([settle-stale-verification.ts](../../src/lib/gen/verify/settle-stale-verification.ts)) fäller en version som fastnat | `our_fault` |
-| Reparationsrutten (`/api/engine/chats/[chatId]/repair`) | Aldrig `our_fault`: kunden styr anropet och sammanhanget (N1 på #2230). `rejected` när ruttens egna kontroller underkänt koden i körningen: grinden föll på en kontroll av koden, en skyddad fil saknas, eller serverns syntaxkontroll hittade fel. Ett verktygs- eller konfigurationsfel (`repairable: false`, som kedjan och `/quality-gate` kallar vårt fel) och en rådgivande varning är ingen vägran (punkt D, fynd D1 på #2230). Det gäller också vid saknat sammanhang och tidsgränsen. Annars inget utslag: beställningen står öppen och debiteras som förut. En krasch i ruttens kod och en verifieringsmaskin som inte nås ger inget utslag, och en betald begäran stoppas då som `our_fault` (P2 på slutgranskningen av #2246); hade en kontroll i körningen redan underkänt koden står `rejected` kvar, och efter en sparad reparation debiteras den som förut (F1 på #2254) |
+| Reparationsrutten (`/api/engine/chats/[chatId]/repair`) | Aldrig `our_fault`: kunden styr anropet och sammanhanget (N1 på #2230). `rejected` när ruttens egna kontroller underkänt koden i körningen: grinden föll på en kontroll av koden, en skyddad fil saknas, eller serverns syntaxkontroll hittade fel. Ett verktygs- eller konfigurationsfel (`repairable: false`, som kedjan och `/quality-gate` kallar vårt fel) och en rådgivande varning är ingen vägran (punkt D, fynd D1 på #2230). Tar tidsbudgeten slut utan att en kontroll i körningen underkänt koden är avbrottet vårt (F3 på #2254, #2290): inget utslag, en betald begäran stoppas som `our_fault`, bokningen lämnas tillbaka och körningen räknas i skyddet mot omtag på vår bekostnad. Utan sammanhang (tomt `repairContext`, ingen fixer körs) ger en vägran `rejected` bara när versionen redan var `failed` före anropet; en `pending`-version fälls då utan utslag. På en `repair_available`-version svarar ett anrop vars sammanhang inte namnger något fel (ingen underkänd kontroll, ingen felrad, inget visuellt fynd) 409 `repair_awaiting_acceptance` före kostnadskontrollen, leasen och varje skrivning, och `/quality-gate` svarar likadant på en sådan version: inget utslag, versionen och beställningen orörda (ägarbeslut 2026-12-14, `SM-195`). Annars inget utslag: beställningen står öppen och debiteras som förut. En krasch i ruttens kod och en verifieringsmaskin som inte nås ger inget utslag, och en betald begäran stoppas då som `our_fault` (P2 på slutgranskningen av #2246); hade en kontroll i körningen redan underkänt koden står `rejected` kvar, och efter en sparad reparation debiteras den som förut (F1 på #2254) och behåller sin bokning, också en gratis (N3 på #2254, #2290) |
 | Omverifieringen som reparationsrutten startar (`triggerServerVerification`) och deploy-reparationen (`triggerBuildErrorRepair` i [build-error-trigger.ts](../../src/lib/gen/verify/server-verify/build-error-trigger.ts)) | Grindens utslag; `our_fault` när en tidigare reparation dog, eller när en reparation avbröts och raden inte kunde gå tillbaka till `pending`. Deployreparationens utslag i loopen namnger dess begäran (`SM-198`) |
 | En krasch i efterkontrollkedjan (`postchecks_unavailable`) | `our_fault` |
 
@@ -678,13 +790,15 @@ Ett utslag som kunden kan framkalla med ett eget anrop blir aldrig `our_fault`
 (samordnarbeslut 2026-12-12, N1 på #2230). `our_fault` kräver ett fel som
 servern själv sett i en körning den startat på egna uppgifter: vakthunden,
 deploy-reparationen och kedjan ovan. Reparationsruttens körning startas och
-matas av kunden; där kan stort eller tomt sammanhang, ett avbrutet anrop eller
-parallella anrop ge tidsgränsen, så den ger `rejected` (räknas i spärren) eller
-inget utslag. Ett kast i ruttens egen kod är sedan P2 på slutgranskningen av
-#2246 vårt fel (G1): inget utslag, och en betald begäran stoppas som
-`our_fault`, som fixerns leverantörsfel. Det gäller bara när ingen kontroll i
-körningen redan underkänt koden och ingen reparation sparats (F1 på #2254);
-annars står utslaget kvar.
+matas av kunden, så den ger `rejected` (räknas i spärren) eller inget utslag.
+Ett kast i ruttens egen kod är sedan P2 på slutgranskningen av #2246 vårt fel
+(G1): inget utslag, och en betald begäran stoppas som `our_fault`, som fixerns
+leverantörsfel. Detsamma gäller sedan #2290 när tidsbudgeten tar slut (F3 på
+#2254, ägarbeslutet 2026-12-14): stort eller tomt sammanhang och parallella
+anrop kan ge tidsgränsen, men gränsen är vår och kostnaden begränsas av skyddet
+mot omtag på vår bekostnad, inte av kundens kvot. Det gäller bara när ingen
+kontroll i körningen redan underkänt koden och ingen reparation sparats (F1 på
+#2254); annars står utslaget kvar.
 
 **Bara en beställning som aldrig godkänts (fynd F1 på #2210).** Punkt A gäller
 en slutligt underkänd beställning. Markören bär beställningens läge
@@ -720,11 +834,21 @@ Kundens eget stopp stängs vid källan (N2 på #2230, ägarbeslutet att ett avbr
 bygge debiteras som förut). När strömmen sparar och fäller en delversion efter
 Avbryt, en klient som lämnat, ett avklippt svar eller ett okänt fel, skriver
 debiteringen markören med `recovered` och `qualityGateRecoveredAt`
-(`recoveredAfterStreamAbort` i `establishGenerationBilling`). Finns markören
-redan, med en öppen beställning (en reparation på plats), stängs den i samma
-upsert; en godkänd, stoppad, ändrad eller kampanjens markör lämnas som den är.
-Eftersom bara en `open` beställning kan få ett utslag ger varken
-reparationsrutten, kvalitetsrutten eller kedjan sedan något tillbaka. En
+(`recoveredAfterStreamAbort` i `establishGenerationBilling`) när markören
+skapas nu. Eftersom bara en `open` beställning kan få ett utslag ger varken
+reparationsrutten, kvalitetsrutten eller kedjan sedan något tillbaka. Finns
+markören redan (en reparation på plats som kunden avbröt) stänger upserten
+bara reparationens egen begäran (den öppna reparationen nedan), aldrig
+versionens beställning (`SM-196`): en beställning som ännu är öppen behåller
+rätten till ett utslag, eftersom en reparation av en öppen beställning hör
+till den, och fäller grinden originalbygget senare går det tillbaka en gång.
+Den avbrutna reparationens egen kostnad går inte tillbaka med det (`SM-231`,
+#2290): upserten skriver begärans nyckel en gång i
+`price_breakdown.qualityGateCustomerStoppedRepairs` när markören debiteras
+just då (ingen gratisversion, kampanj, undantag eller stopp), och avräkningen
+debiterar den nyckelns usage också när ett senare utslag ger versionen
+undantaget, som en betald reparation.
+En godkänd, stoppad, ändrad eller kampanjens markör behåller sitt läge. En
 version som vårt avbrott bröt får undantaget i stället och stängs inte.
 
 **Beständigt och exakt en gång.** Ägarens avräkning skriver först utslaget på
@@ -831,9 +955,9 @@ reparationen i stället (`recordOrderOrRepairStop`), med samma krav som ovan:
 betald, versionen fälld, under markörens radlås. En gratis reparation stoppas
 aldrig så. Den öppna reparationen stängs vid godkännandet och vid kundens
 egen ändring (samma UPDATE som stänger beställningen), när beställningen
-eller just den begäran stoppas och när kundens eget stopp stänger
-beställningen (`recovered`); nästa reparation som skriver versionen ersätter
-den. Avräkningen bär den vidare i stället för att stänga den, eftersom varje
+eller just den begäran stoppas och när kunden avbryter en reparation på plats
+(som debiteras som förut, `SM-196`); nästa reparation som skriver versionen
+ersätter den. Avräkningen bär den vidare i stället för att stänga den, eftersom varje
 usage-rad avräknar versionen långt innan något utslag kommer. Ingen migrering:
 fältet står i `price_breakdown`. Kvarvarande gränser: kastar finalize efter
 att versionen sparats skrivs ingen ny öppen reparation (`SM-210`); ett utslag
@@ -865,15 +989,26 @@ igen {tid}; du kan ändra själv eller kontakta oss.» Texten lovar inget nytt
 bygge, eftersom kontots spärr kan hålla samtidigt.
 (`qualityGateVersionRepairCapResponse` i
 [quality-gate-build-block.ts](../../src/lib/credits/quality-gate-build-block.ts)).
+Byggaren visar avslaget en gång och minns versionen till `reopensAt`; den
+automatiska autofixen försöker inte igen förrän dess, men kundens eget klick
+når servern (`SM-204`, `useAutoFix.ts` och `useSendMessage.ts`).
 Taket läses utan lås: en reparation som fortfarande kör har inget utslag ännu,
 så samtidiga reparationer av samma version kan gå en bit över taket. Kan taket
 inte läsas nekas reparationen med 503, som när bokningen inte kan skrivas.
 Taket läses bara på reparationens egen chatt; en annan chatts version ger
-inget tak. Kvarvarande risk (`SM-202`): taket räknas per markör, och en
-återställning ger en ny version utan markör och därmed ny räkning, så en
-skriptad API-klient kan köra tre fällda reparationer per återställning till
-kostnad 0 utan att kontot spärras. Ingen regression: före taket fanns ingen
-gräns alls.
+inget tak. En återställning (restore eller rollback) nollar inte taket
+(`SM-202`), och inte heller en snabbändring (`quick_edit`, också effektbrytaren;
+`SM-232`): den nya versionen får i samma transaktion ett kvitto på sin
+källa (kategorin `restore:source` i `engine_version_error_logs`, som rensningen
+aldrig tar; [restore-lineage.ts](../../src/lib/db/services/restore-lineage.ts),
+ingen migrering), och taket räknas ihop över alla versioner i chatten som
+återställts eller snabbändrats från samma rot: källan, kedjor av återställningar
+och snabbändringar, blandade, och syskon
+(`readVersionRepairCap` i
+[waived-version-repair.ts](../../src/lib/api/engine/chats/waived-version-repair.ts)),
+också på en kopia som ännu saknar markör. En återställning eller snabbändring
+gjord före kvittot räknas för sig, och en ny version som kunden bygger vidare på
+(ett nytt bygge med egen markör) räknas för sig, som förut.
 
 **Autofix som vårt fel bröt (`SM-180`, F07 steg 2).** Bryter leverantören,
 vår databas eller vårt nätverk en autofix på plats av en version som redan har
@@ -946,8 +1081,11 @@ glidit förbi (`reopensAt`) eller när en admin öppnar den: POST
 `qualityGateBlockReleasedAt` och `qualityGateBlockReleasedBy` på de räknade
 markörerna och loggar. Samma öppning skriver `qualityGateRepairStopsReleasedAt`
 på varje markör med fällda reparationer i fönstret och lyfter därmed också
-versionernas tak (`SM-200`); `released` räknar bara spärrens stopp. Kan
-spärren inte läsas släpps bygget in (agentens val).
+versionernas tak (`SM-200`); `released` räknar bara spärrens stopp och
+`versionRepairCapsReleased` de versioner vars tak höll och lyftes nu
+(`SM-206`). Öppningen hittar markörer på kontot (`user_id`), så en markör utan
+konto släpper sitt tak först när fönstret glidit förbi (resten av `SM-206`).
+Kan spärren inte läsas släpps bygget in (agentens val).
 
 **Tak för order utan version (F07 steg 5).** Samordnarens gränsvärde,
 delegerat av ägaren 2026-12-11 (samordnarens beslut, inte ägarens ord): efter
@@ -1006,13 +1144,19 @@ som vakterna backade helt (`change_not_applied`) kostade 0 redan före F07
 3 i #2237, inte ägarens ord): backningen är vårt systems underkännande av
 modellens ändring, inte kundens fel, och fem sådana på ett dygn ska inte låsa en
 kund. Den räknas mot taket på tio, utom efter vårt fel eller kundens stopp.
+Effektlistans lås räknas som en sådan vakt: var följdändringens enda ändring
+effektlistan (`lib/site-effects.ts`), som finalize lägger tillbaka från basen,
+blir den `change_not_applied` i stället för en kopia av basen
+(`describeRevertedChange` i
+[turn-summary.ts](../../src/lib/gen/stream/turn-summary.ts)).
 
 **Tak på tio för slut som kunden kan upprepa (`SM-214`).** Samordnarens beslut
 2026-12-14 på granskningen av #2244, inte ägarens ord: efter tio order per
 konto under ett rullande dygn som slutat utan version till kostnad 0 och som
 kunden själv kan upprepa (`change_not_applied` och en begäran som leverantören
-nekar som för lång eller för stor, och sedan F2 på #2254 ett `our_fault`-stopp
-på vårt installverktyg; `REPEATED_ORDER_BUILD_BLOCK_ORDERS`)
+nekar som för lång eller för stor; `REPEATED_ORDER_BUILD_BLOCK_ORDERS`; ett
+`our_fault`-stopp på vårt installverktyg räknas sedan #2290 bara i skyddet mot
+omtag på vår bekostnad)
 stoppas nya byggstarter och uttryckligen betalda nya reparationer på samma
 vägar och med samma 403, men med `code: "repeated_order_build_block"` och
 texten «Tio av dina beställningar har slutat utan en ny version det senaste
@@ -1133,20 +1277,17 @@ Kända begränsningar:
   avstängd eller otillgänglig när den byggdes) är öppen tills kunden ändrar
   filerna. Fäller en senare körning den utan att kunden ändrat något, ges
   utslaget.
-- En reparation på plats av en version med en öppen beställning stängs först
-  när debiteringen skriver markören, strax efter att strömmen fällt versionen
-  (N2 på #2230). Ett utslag från en annan väg i just det ögonblicket hinner
-  före och står kvar.
 - Har kunden använt de återbetalade credits innan en betald reparation
   debiteras, kan avräkningen dra kontot till övertrasseringsgränsen och skriva
   av resten, som vid andra byggen.
 - Återöppningen har inget gränssnitt i admin, bara API-anropet.
-- Restfynden från granskningen av #2230 står i bugglistan: en `failed` rad
-  utan utslag stängs inte av sig själv (`SM-194`), reparationsrutten med tomt
-  sammanhang kan göra en `repair_available`-version slutligt underkänd
-  (`SM-195`), kundens stopp av en autofix på plats stänger originalbeställningen
-  (`SM-196`) och återbetalningen utan konto väntar på kontots nästa byggstart
-  (`SM-197`).
+- En `failed` rad som reparationsrutten fällt utan utslag stängs inte av sig
+  själv: kunden kör `/quality-gate` eller `/repair` igen för utslaget och
+  återbetalningen, och ingen schemalagd sopning byggs (ägarbeslut 2026-12-14,
+  tidigare `SM-194`). Ett tomt `/repair` och ett direkt `/quality-gate` på en
+  `repair_available`-version svarar 409 utan utslag (samma beslut, tidigare
+  `SM-195`). Återbetalningen utan konto väntar på kontots nästa byggstart
+  (`SM-197` i bugglistan).
 - SM-178 (snabbstartens försök när grinden är avstängd) är en annan mekanism
   och ändras inte här.
 
@@ -1192,7 +1333,9 @@ Leverantörskostnaden journalförs ändå i `llm_usage`.
 
 En gratisbokning lämnas tillbaka bara när reparationen uteblev på grund av oss
 eller nekades innan den släpptes in (samordnarens beslut 2026-12-12). I
-manuella rutten: upptagen version (409), saknad lease, 404 utan filer, inget
+manuella rutten: upptagen version (409), saknad lease, 404 utan filer, en
+sparad reparation som hann bli tillgänglig före leasen (409
+`repair_awaiting_acceptance`, också en betald bokning), inget
 reparationsunderlag (`noContext`, ingen fixer kördes), 503
 `quality_gate_unavailable` och 500; en reparation som körde klart står kvar
 som förbrukad, lyckad eller inte. I autofix-strömmen: ett avslag innan

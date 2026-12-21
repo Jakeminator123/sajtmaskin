@@ -17,11 +17,11 @@ kvittot (`scripts/workflow/ci-receipt.mjs`). Ovanpå den finns smalare lanes:
 | Lane                      | Kommando                               | Filnamn                            | Blockerar merge?                                                  |
 | ------------------------- | -------------------------------------- | ---------------------------------- | ----------------------------------------------------------------- |
 | Full svit                 | `npm run test:ci`                      | `*.test.ts(x)`                     | **Ja i tung profil** (`quality-tests`, fyra shards → `quality`)   |
-| E2E-kontrakt              | `npm run test:e2e:contract`            | `e2e/deploy/**/*.smoke.spec.ts`    | **Ja i tung profil** (`quality-core` → `quality`)                 |
+| E2E-kontrakt              | `npm run test:e2e:contract`            | `e2e/deploy/**/*.smoke.spec.ts`    | **Ja i standard- och tung profil** (`quality-core` → `quality`)   |
 | Projektpersistens-E2E     | `npm run test:e2e:project-persistence` | `e2e/project-persistence.spec.ts`  | **Ja i tung profil** (`quality-project-persistence` → `quality`)  |
-| Deterministisk stabilitet | `npm run test:stability:blocking`      | allowlist i `check-contract.mjs`   | **Ja i tung profil** (`quality-core` → `quality`)                 |
+| Deterministisk stabilitet | `npm run test:stability:blocking`      | allowlist i `check-contract.mjs`   | **Ja i standard- och tung profil** (`quality-core` → `quality`)   |
 | Bred stabilitets-lane     | `npm run test:stability`               | `*.stability.test.ts(x)`           | Nej — bara lokalt, inget CI-jobb                                  |
-| DB-backad                 | `npm run test:postgres`                | `*.postgres.test.ts`               | **Ja i tung profil** (`quality-core` → `quality`)                 |
+| DB-backad                 | `npm run test:postgres`                | `*.postgres.test.ts`               | **Ja i standard- och tung profil** (`quality-core` → `quality`)   |
 
 Den fulla sviten körs **utan databas**, med flit — se `test:postgres` nedan.
 E2E-kontraktet kör Playwrights `--list`: det kompilerar och discoverar sviten
@@ -47,7 +47,8 @@ push-CI efter merge och av promote-PR:ns fulla CI.
 | Jobb                          | Failar hårt?                                                                         | Required (blockerar merge)?                                  |
 | ----------------------------- | ------------------------------------------------------------------------------------ | ------------------------------------------------------------ |
 | `quality`                     | Ja                                                                                   | **Ja**                                                       |
-| `quality-core`, `quality-tests`, `quality-project-persistence` | Ja (körs i tung profil)                                   | **Ja i tung profil, via `quality`-aggregatet**               |
+| `quality-core`                | Ja (körs i standard- och tung profil, inte vid bevisad docs-only)                    | **Ja, via `quality`-aggregatet**                             |
+| `quality-tests`, `quality-project-persistence` | Ja (körs i tung profil)                                   | **Ja i tung profil, via `quality`-aggregatet**               |
 | `quality-contracts`           | Ja                                                                                   | **Ja, via `quality`-aggregatet**                             |
 | `backoffice-tests`            | Ja                                                                                   | **Ja**                                                       |
 | `schema-drift`                | Ja                                                                                   | **Ja**                                                       |
@@ -57,8 +58,9 @@ push-CI efter merge och av promote-PR:ns fulla CI.
 | `dead-code` (orphan-filgrind) | Ja                                                                                   | **Ja, via `quality`-aggregatet**                             |
 
 Delstegen är transitivt blockerande eftersom den required checken `quality` inte
-blir grön om något av jobben är rött; i lätt profil får `quality-core`,
-`quality-tests` och `quality-project-persistence` vara `skipped`. Det finns inget
+blir grön om något av jobben är rött; i standardprofil får `quality-tests` och
+`quality-project-persistence` vara `skipped`, och bara vid bevisad docs-only även
+`quality-core`. Det finns inget
 separat `stability`-jobb — `workflow:contract` förbjuder att CI dubblerar den
 blockerande stability-allowlisten.
 
@@ -70,7 +72,7 @@ DB och Blob körs bara på push/dispatch till `master`.
 
 ## Build-grinden
 
-I den tunga profilen kör `build`-jobbet `npm run build` (som i sin tur kör
+I standard- och tung profil kör `build`-jobbet `npm run build` (som i sin tur kör
 `prebuild`: `preflight:common` + `embeddings:ensure`) **utan secrets**.
 Det finns för att `next build` ska köras nyckelfritt i CI även när en Vercel
 Preview uteblir eller misslyckas. typecheck och lint täcker inte
@@ -121,8 +123,8 @@ av blockerande grindar (grandmaster S4):
 | ------- | -------------------------------------------------------- | -------------------------------------- |
 | Lokalt  | `npm run test:stability:blocking`                        | —                                      |
 | Lokalt  | `npm run test:stability` (innan commit, sekunder)        | —                                      |
-| PR/push | jobbet `schema-drift` (tung profil)                      | **Ja** — hård gate (bara schema-drift) |
-| PR/push | `test:stability:blocking` i `quality-core` (tung profil) | **Ja** — hård gate (allowlist)         |
+| PR/push | jobbet `schema-drift` (standard- och tung profil)        | **Ja** — hård gate (bara schema-drift) |
+| PR/push | `test:stability:blocking` i `quality-core` (standard- och tung profil) | **Ja** — hård gate (allowlist) |
 | PR/push | `test:discovery:check` i `quality-contracts`             | **Ja** — discovery måste = allowlist   |
 
 ## Dokumentations- och kontraktsgates

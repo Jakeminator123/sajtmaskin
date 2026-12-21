@@ -222,8 +222,12 @@ export async function POST(req: Request, ctx: { params: Promise<{ chatId: string
         const text = parsed.data.ops
           .map((op) => op.kind === "replace_content" ? op.content : op.kind === "replace_text" ? op.replace : "")
           .join("\n");
+        // SM-190: a street the edited files already bear is not Alina's to confirm.
+        const editedPaths = new Set(parsed.data.ops.map((op) => op.path));
+        const presentText = baseFiles.filter((file) => editedPaths.has(file.path)).map((file) => file.content).join("\n");
         if (userId && await turnHasUnconfirmedRegisterStreet({
           text,
+          presentText,
           readRegisterStreet: async () => (await readCampaignRegisterAddress({
             projectId: appProjectId, chatId: chat.id, userId,
           }))?.street ?? null,

@@ -428,15 +428,22 @@ describe("the switch's import graph (prov 9)", () => {
   });
 
   it("adds no model SDK and no fixer to what the quick-edit route already loads", () => {
+    // The marker modules are already on the quick-edit lane since L4 PR G:
+    // the version writer re-checks a sketch receipt after a repair (versions.ts).
     expect(added.map((file) => path.relative(SRC, file).replace(/\\/g, "/")).sort()).toEqual([
       "app/api/engine/chats/[chatId]/site-effects/route.ts",
-      "lib/alina-library/sketch/markers.ts",
-      "lib/alina-library/sketch/model.ts",
-      "lib/alina-library/sketch/sequence.ts",
-      "lib/alina-library/sketch/tokens.ts",
       "lib/gen/site-effects/patch.server.ts",
     ]);
     expect(modelImports(switchGraph, added)).toEqual([]);
     expect(forbiddenFiles(added)).toEqual([]);
+  });
+
+  it("the sketch receipt check the version writer pulls onto the quick-edit lane loads no model SDK and no fixer", () => {
+    const receiptGraph = walk([path.join(SRC, "lib/gen/verify/sketch-parts.ts")]);
+    const rel = [...receiptGraph.keys()].map((file) => path.relative(SRC, file).replace(/\\/g, "/")).sort();
+    expect(rel).toEqual(expect.arrayContaining(["lib/alina-library/sketch/effects.ts", "lib/gen/verify/sketch-receipt.ts"]));
+    expect(rel.every((file) => file.startsWith("lib/alina-library/") || file.startsWith("lib/gen/verify/sketch-"))).toBe(true);
+    expect(modelImports(receiptGraph, receiptGraph.keys())).toEqual([]);
+    expect(forbiddenFiles(receiptGraph.keys())).toEqual([]);
   });
 });

@@ -7,6 +7,7 @@ import { Switch } from "@/components/ui/switch";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import type { LibrarySketch, SketchOp, SketchPart, SketchPhase } from "@/lib/alina-library/sketch/model";
 import { SKETCH_EFFECTS, SKETCH_LIMITS } from "@/lib/alina-library/sketch/model";
+import { sectionLayout } from "@/lib/builder/preparation/sketch-sections";
 import { cn } from "@/lib/utils";
 import { ByMarker, KIND_ICON, KindLabel, OpRefusal, SourceChip, TokenDots } from "./lab-bits";
 import type { LabOpError } from "./lab-state";
@@ -19,12 +20,13 @@ export function partTarget(id: string): string {
 
 /** Everything a part on the board needs to act. */
 export interface PartHandlers {
+  galleryExcluded?: boolean;
   sketch: LibrarySketch;
   /** Alina is answering: parts can be looked at and asked about, not changed. */
   locked: boolean;
   apply(ops: SketchOp[], target: string): ApplyResult;
   onOpen(partId: string): void;
-  onAsk(part: SketchPart): void;
+  onAsk?(part: SketchPart): void;
   onRemove(part: SketchPart): void;
   onJump(phase: SketchPhase): void;
   opError: LabOpError | null;
@@ -95,7 +97,7 @@ function PartActions({
           <IconAction icon={ArrowDown} label="Flytta ner" disabled={down === null || handlers.locked} onClick={() => move(down)} />
         </>
       ) : null}
-      <IconAction icon={MessageCircleQuestion} label="Fråga Alina om delen" onClick={() => handlers.onAsk(part)} />
+      {handlers.onAsk && <IconAction icon={MessageCircleQuestion} label="Fråga Alina om delen" onClick={() => handlers.onAsk?.(part)} />}
       <IconAction
         icon={Trash2}
         label={`Ta bort «${part.title}»`}
@@ -316,8 +318,8 @@ export function SectionPlate({
         lit && "ring-primary/70 border-primary/50 ring-2 duration-150",
       )}
     >
-      <header className="flex items-start gap-3 px-4 pt-3">
-        <div className="min-w-0 flex-1 space-y-0.5">
+      <header className="flex flex-wrap items-start gap-2 px-4 pt-3">
+        <div className="min-w-0 flex-[1_1_10rem] space-y-0.5">
           <div className="flex items-center gap-2">
             <KindLabel kind="section" className="text-[11px]" />
             <ByMarker by={part.addedBy} />
@@ -334,7 +336,7 @@ export function SectionPlate({
           {part.source ? (
             <SourceChip source={part.source} />
           ) : (
-            <span className="text-muted-foreground text-[11px]">Egen beskrivning, inget byggblock än</span>
+            <span className="text-muted-foreground text-[11px]">shadcn · {sectionLayout(part, handlers.galleryExcluded)}</span>
           )}
           <TokenDots tokens={part.tokens} />
         </div>

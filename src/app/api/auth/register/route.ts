@@ -10,7 +10,11 @@
 
 import { NextRequest, NextResponse } from "next/server";
 import { registerUser } from "@/lib/auth/auth";
-import { createVerificationToken, isAdminEmail } from "@/lib/db/services/users";
+import {
+  VERIFICATION_TOKEN_EXPIRY_HOURS,
+  createVerificationToken,
+  isAdminEmail,
+} from "@/lib/db/services/users";
 import { sendVerificationEmail } from "@/lib/email/send";
 import { withRateLimit } from "@/lib/rate-limit";
 import { URLS } from "@/lib/config";
@@ -95,6 +99,7 @@ export async function POST(req: NextRequest) {
           name,
           baseUrl: URLS.baseUrl,
           returnTo: safeReturnTo,
+          validHours: VERIFICATION_TOKEN_EXPIRY_HOURS,
         });
         emailVerificationSent = sendResult.success;
         if (!sendResult.success) {

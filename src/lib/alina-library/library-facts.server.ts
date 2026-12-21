@@ -24,7 +24,13 @@ import {
   type LibraryItemRef,
   type LibraryItemSource,
 } from "./contract";
-import { callLibraryTool, LibraryClientError, libraryProblemText, type LibraryCallResult } from "./library-client.server";
+import {
+  callLibraryTool,
+  isProtocolErrorText,
+  LibraryClientError,
+  libraryProblemText,
+  type LibraryCallResult,
+} from "./library-client.server";
 import {
   CATALOGUE_DEPENDENCY_NOTE,
   isCatalogueRegistry,
@@ -148,6 +154,18 @@ function compatibilityFrom(
   return { compatibility: status, compatibilityReasons: reasons.slice(0, MAX_REASONS).map((reason) => clip(reason)) };
 }
 
+/** A status string on an arbitrary registry is not evidence for the official shadcn source. */
+function verifiedShadcnItem(item: Record<string, unknown>): string | null {
+  const license = item.license;
+  if (item.registry !== "@shadcn" || typeof item.name !== "string" || !/^[a-z0-9-]+$/.test(item.name) ||
+      typeof item.sourceUrl !== "string" || !/^https:\/\/ui\.shadcn\.com\/r\/(?:styles\/[a-z0-9-]+\/)?[a-z0-9-]+\.json$/.test(item.sourceUrl) ||
+      !item.sourceUrl.endsWith(`/${item.name}.json`) || !isRecord(license) ||
+      license.status !== "verified-repository-license" || license.scope !== "official-source" ||
+      license.spdx !== "MIT" || typeof license.evidenceUrl !== "string" ||
+      !/^https:\/\/github\.com\/shadcn-ui\/ui\/blob\/[0-9a-f]{40}\/LICENSE\.md$/.test(license.evidenceUrl)) return null;
+  return `@shadcn/${item.name}`;
+}
+
 function factsFromItem(
   item: Record<string, unknown>,
   assess: PromiseSettledResult<LibraryCallResult>,
@@ -155,6 +173,7 @@ function factsFromItem(
   const files = Array.isArray(item.files) ? item.files.filter(isRecord) : [];
   const paths = files.flatMap((file) => (typeof file.path === "string" ? [file.path] : []));
   const description = typeof item.description === "string" ? item.description.trim() : "";
+  const verified = verifiedShadcnItem(item);
   return {
     exists: true,
     type: typeof item.type === "string" && item.type ? item.type : null,
@@ -164,6 +183,7 @@ function factsFromItem(
     dependencies: strings(item.dependencies),
     registryDependencies: strings(item.registryDependencies),
     license: licenseText(item.license),
+    ...(verified && { verifiedShadcnItem: verified }),
     sourceUrl: typeof item.sourceUrl === "string" && item.sourceUrl ? item.sourceUrl : null,
     ...compatibilityFrom(assess),
   };
@@ -187,7 +207,62 @@ interface ItemRead {
   cacheable: boolean;
 }
 
+/** Words in a tool error that say it may pass: never the library's lasting no on their own. */
+const PASSING_ERROR =
+  /tillgänglig|tillfällig|just nu|försök igen|uppströms|\bupstream\b|try again|temporar|unavailable|timed? ?out|tidsgräns|rate.?limit|internt fel|internal error/iu;
+/**
+ * Studio's documented lasting no, whatever else the text says (S1 on #2271):
+ * a 404 for the item's file («HTTP 404 från x.json.», «Registret svarade 404.»),
+ * not a 404 inside a path or a name («/404-page.json»), or an item that is only
+ * a catalogue reference.
+ */
+const ITEM_GONE = /(?<![\w./-])404(?![\w/-]|\.\w)|katalogreferens/iu;
+
+function escapeRegExp(text: string): string {
+  return text.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&");
+}
+
+/** «@registry/name not found», «Beroendet @acme/x finns inte», «Item "nope" not found»: the phrase is about a named item. */
+function namedItemNotThere(text: string, ref: LibraryItemRef): boolean {
+  const id = `(?:@[a-z0-9][\\w.-]*\\/[\\w.-]+|(?<![\\w-])${escapeRegExp(ref.name)}(?![\\w-]))`;
+  const phrase = "(?:not found|finns inte)";
+  return new RegExp(
+    `${id}["'\`»]?[^.;:\\n]{0,40}?\\b${phrase}\\b|\\b${phrase}\\b\\s*:?\\s*["'\`«]?${id}`,
+    "iu",
+  ).test(text);
+}
+
+/**
+ * The library's own lasting no: a tool error that says the item (or a
+ * dependency it names) is not there. Never a protocol failure (unknown tool or
+ * method, invalid arguments, a JSON-RPC error: `protocolError`, whatever its
+ * text says; Q1 on #2270). A 404 or a catalogue reference is the lasting no
+ * even beside words that may pass; otherwise a text that says it may pass
+ * («finns inte tillgänglig», «could not find upstream», «Internt fel.») or a
+ * general «not found» that names no item is unread: retried, never frozen,
+ * never cached.
+ */
+function isLastingNo(result: LibraryCallResult, ref: LibraryItemRef): boolean {
+  if (result.ok || result.protocolError) return false;
+  const text = result.text;
+  if (ITEM_GONE.test(text)) return true;
+  if (PASSING_ERROR.test(text)) return false;
+  return namedItemNotThere(text, ref);
+}
+
+/**
+ * An assessment `failures[].error` that is the library's lasting no about the
+ * item: not shaped like a protocol failure and not saying it may pass (S3 on
+ * #2271). A failure without text is the library's own no, as before.
+ */
+function isLastingFailure(failure: Record<string, unknown>): boolean {
+  const error = typeof failure.error === "string" ? failure.error : "";
+  if (ITEM_GONE.test(error)) return true;
+  return !isProtocolErrorText(error) && !PASSING_ERROR.test(error);
+}
+
 function readItem(
+  ref: LibraryItemRef,
   itemResult: PromiseSettledResult<LibraryCallResult>,
   assess: PromiseSettledResult<LibraryCallResult>,
 ): ItemRead {
@@ -197,15 +272,15 @@ function readItem(
   const { ok, value, text } = itemResult.value;
   if (!ok || !isRecord(value)) {
     const reason = text.trim() || "Biblioteket hittade inte posten.";
-    // A 404 is a stable answer; other tool errors (an on-demand registry that failed) may pass.
-    const definitive = /\b404\b|katalogreferens|not found/iu.test(reason);
+    const definitive = isLastingNo(itemResult.value, ref);
     return { facts: missingFacts(reason), item: null, definitive, cacheable: definitive };
   }
   return {
     facts: factsFromItem(value, assess),
     item: value,
     definitive: true,
-    cacheable: assess.status === "fulfilled" && assess.value.ok,
+    // An unread compatibility check (thrown, a protocol error, an error that may pass, an empty answer) is asked again.
+    cacheable: compatibilityCheck(assess, ref) !== "unread",
   };
 }
 
@@ -230,7 +305,7 @@ export async function readLibraryItemFacts(ref: LibraryItemRef, signal: AbortSig
     callLibraryTool("assess_compatibility", { items: [args] }, signal),
   ]);
   rethrowAbort(signal, results);
-  const read = readItem(results[0], results[1]);
+  const read = readItem(normalized, results[0], results[1]);
   if (read.cacheable) cacheSet(key, read.facts);
   return read.facts;
 }
@@ -324,12 +399,14 @@ export async function readLibraryItemSource(
 /**
  * How the library answered one check of an item it returned:
  * - `answered`: it gave the assessment or the dependency graph.
- * - `refused`: it answered with its own no (`isError`, or `failures` without
- *   an item). That is the library's answer: the source keeps `unknown` or the
- *   warning with the reason, and a caller may freeze it.
- * - `unread`: the call never got an answer (unreachable, timed out). A
- *   caller that freezes the source (the sketch's confirmation) must retry,
- *   never take that for the library's answer.
+ * - `refused`: it answered with its own lasting no: `failures` for the item,
+ *   or a tool error (`isError`) that says the item or a dependency it names
+ *   is not there (`isLastingNo`). The source keeps `unknown` or the warning
+ *   with the reason, and a caller may freeze it.
+ * - `unread`: the call never got a lasting answer: unreachable, timed out, a
+ *   protocol error (Q1 on #2270), or any other tool error, which may pass
+ *   («Internt fel.»; P1 on #2261). A caller that freezes the source (the
+ *   sketch's confirmation) must retry, never take that for the library's answer.
  */
 export type LibraryItemCheck = "answered" | "refused" | "unread";
 
@@ -338,16 +415,23 @@ export interface LibraryItemSourceChecks {
   dependencies: LibraryItemCheck;
 }
 
-function compatibilityCheck(assess: PromiseSettledResult<LibraryCallResult>): LibraryItemCheck {
-  if (assess.status === "rejected") return "unread";
-  const answered = assess.value.ok && isRecord(assess.value.value) &&
-    Array.isArray(assess.value.value.items) && assess.value.value.items.some(isRecord);
-  return answered ? "answered" : "refused";
+/** A tool error, or an answer of an unknown shape: `refused` only when it is the library's lasting no. */
+function toolErrorCheck(result: LibraryCallResult, ref: LibraryItemRef): LibraryItemCheck {
+  return isLastingNo(result, ref) ? "refused" : "unread";
 }
 
-function dependencyCheck(resolved: PromiseSettledResult<LibraryCallResult>): LibraryItemCheck {
+function compatibilityCheck(assess: PromiseSettledResult<LibraryCallResult>, ref: LibraryItemRef): LibraryItemCheck {
+  if (assess.status === "rejected") return "unread";
+  const { ok, value } = assess.value;
+  if (!ok || !isRecord(value)) return toolErrorCheck(assess.value, ref);
+  if (Array.isArray(value.items) && value.items.some(isRecord)) return "answered";
+  const failures = Array.isArray(value.failures) ? value.failures.filter(isRecord) : [];
+  return failures.length && failures.every(isLastingFailure) ? "refused" : "unread";
+}
+
+function dependencyCheck(resolved: PromiseSettledResult<LibraryCallResult>, ref: LibraryItemRef): LibraryItemCheck {
   if (resolved.status === "rejected") return "unread";
-  return resolved.value.ok && isRecord(resolved.value.value) ? "answered" : "refused";
+  return resolved.value.ok && isRecord(resolved.value.value) ? "answered" : toolErrorCheck(resolved.value, ref);
 }
 
 /**
@@ -378,7 +462,7 @@ export async function readLibraryItemSourceWithStatus(
   ]);
   rethrowAbort(signal, results);
   const [itemResult, assess, resolved] = results;
-  const read = readItem(itemResult, assess);
+  const read = readItem(normalized, itemResult, assess);
   if (read.cacheable) cacheSet(cacheKey(normalized), read.facts);
   if (!read.item) {
     return {
@@ -418,7 +502,7 @@ export async function readLibraryItemSourceWithStatus(
       warnings,
     },
     definitive: true,
-    checks: { compatibility: compatibilityCheck(assess), dependencies: dependencyCheck(resolved) },
+    checks: { compatibility: compatibilityCheck(assess, normalized), dependencies: dependencyCheck(resolved, normalized) },
   };
 }
 

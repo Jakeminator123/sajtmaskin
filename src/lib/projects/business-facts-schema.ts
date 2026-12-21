@@ -128,11 +128,15 @@ export const addressSchema = z.object({
 });
 export type BusinessAddress = z.infer<typeof addressSchema>;
 
+// An owner can confirm a visiting street without inventing a postal address.
+// Registry import and quick-start still require the complete addressSchema.
+const visitingStreet = addressSchema.extend({ postalCode: z.literal(""), city: z.literal("") });
+
 export const contactSchema = z.object({
   phone: phoneSchema.nullable(),
   email: z.string().trim().toLowerCase().pipe(z.string().email("Ogiltig e-postadress").max(254)).nullable(),
   orgNumber: orgNumberSchema.nullable(),
-  address: addressSchema.nullable(),
+  address: addressSchema.or(visitingStreet).nullable(),
 });
 export type BusinessContact = z.infer<typeof contactSchema>;
 
@@ -292,5 +296,6 @@ export function formatOpeningHoursLines(hours: OpeningHours): string[] {
 
 export function formatAddressLine(address: BusinessAddress | null): string | null {
   if (!address) return null;
+  if (!address.postalCode && !address.city) return address.street;
   return `${address.street}, ${address.postalCode} ${address.city}`;
 }

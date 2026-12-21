@@ -60,11 +60,34 @@ export function explicitStockPhotoChoices(order: string) {
   });
 }
 
+const FALLBACK_GRAPHIC = '<rect width="640" height="400" fill="#192724"/><path d="M-50 330L410 -40M-50 415L530 -40M90 440L650 0M230 440L680 80M380 440L680 210" fill="none" stroke="#799589" stroke-width="1"/><circle cx="380" cy="210" r="118" fill="none" stroke="#aec4b7"/><circle cx="380" cy="210" r="78" fill="none" stroke="#799589"/></svg>';
+
 // The data URL also renders in a CSS background. JSX slots are converted to a
 // decorative responsive graphic with empty accessibility semantics.
+// Its own width and height (pilot 2 omtag, G1): an `<img>` sized `w-auto` (the
+// gallery's open lightbox) otherwise falls back to the browser's small default
+// box, 80×50 px. 1200×750 keeps the 16:10 viewBox, so `cover` and `slice` crop
+// as before, and `max-w`/`max-h` shrink it like a photo.
 export const STOCK_PHOTO_FALLBACK = "data:image/svg+xml," + encodeURIComponent(
-  '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 400" preserveAspectRatio="xMidYMid slice"><rect width="640" height="400" fill="#192724"/><path d="M-50 330L410 -40M-50 415L530 -40M90 440L650 0M230 440L680 80M380 440L680 210" fill="none" stroke="#799589" stroke-width="1"/><circle cx="380" cy="210" r="118" fill="none" stroke="#aec4b7"/><circle cx="380" cy="210" r="78" fill="none" stroke="#799589"/></svg>',
+  '<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="750" viewBox="0 0 640 400" preserveAspectRatio="xMidYMid slice">' + FALLBACK_GRAPHIC,
 );
+
+/** The fallback as saved in versions before it had a size of its own; a later finalize reads it as the fallback. */
+export const LEGACY_STOCK_PHOTO_FALLBACK = "data:image/svg+xml," + encodeURIComponent(
+  '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 400" preserveAspectRatio="xMidYMid slice">' + FALLBACK_GRAPHIC,
+);
+
+/**
+ * Saved files with the old fallback get the current one, so every check that
+ * compares a source with `STOCK_PHOTO_FALLBACK` (credits, the graphic swap,
+ * the opening settle) still knows it, and the open lightbox gets its size.
+ * The two are the same picture; only the size attributes differ.
+ */
+export function withCurrentStockPhotoFallback(content: string): string {
+  return content.includes(LEGACY_STOCK_PHOTO_FALLBACK)
+    ? content.split(LEGACY_STOCK_PHOTO_FALLBACK).join(STOCK_PHOTO_FALLBACK)
+    : content;
+}
 
 type PriorityStockPhoto = {
   subject: string;

@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
+  agentOrderCapacityModelNote,
   applyOpenClawTextFieldAction,
   collectOpenClawTextFieldContext,
   parseOpenClawMessage,
@@ -222,5 +223,49 @@ describe("text-field-actions", () => {
     expect(result.field?.canWrite).toBe(false);
     expect(textarea?.value).toBe("Befintligt");
     expect(inputSpy).not.toHaveBeenCalled();
+  });
+});
+
+// Leverans 4 §4 (PR I): ett start_build över taken avvisas i sin helhet, aldrig kapat.
+describe("start_build över kapaciteten", () => {
+  const CAPACITY_MESSAGE =
+    "Beställningen är större än ett snabbt bygge tar. Lägg delarna i skissen och be kunden bekräfta.";
+  const startBuild = (fields: Record<string, unknown>) =>
+    actionMessage("Jag startar bygget.", JSON.stringify({ type: "start_build", prompt: "Bygg sidan.", ...fields }));
+  const components = (count: number) => Array.from({ length: count }, (_, index) => `@shadcn/block-${index + 1}`);
+  const capabilities = (count: number) => Array.from({ length: count }, (_, index) => `funktion-${index + 1}`);
+
+  it.each([
+    ["3 komponenter", { references: { components: components(3) } }, { components: 3 }, 11],
+    ["7 funktioner", { references: { capabilities: capabilities(7) } }, { capabilities: 7 }, 11],
+    ["13 filer", { references: { files: Array.from({ length: 13 }, (_, index) => `app/f${index}.tsx`) } }, { files: 13 }, 11],
+    ["6 001 tecken", { prompt: "x".repeat(6_001) }, null, 6_001],
+  ])("avvisar %s med overflow och utan action", (_label, fields, overflow, promptChars) => {
+    const parsed = parseOpenClawMessage(startBuild(fields));
+    expect(parsed.action).toBeNull();
+    expect(parsed.actionError).toBe(CAPACITY_MESSAGE);
+    expect(parsed.actionRejection).toEqual({
+      type: "start_build_rejected", reason: "agent_order_capacity", overflow, promptChars,
+    });
+    // Blocket syns inte, bara texten före det.
+    expect(parsed.visibleContent).toBe("Jag startar bygget.");
+  });
+
+  it("släpper igenom precis på gränsen (2 komponenter, 6 funktioner, 6 000 tecken) oförändrat", () => {
+    const prompt = "y".repeat(6_000);
+    const references = { components: components(2), capabilities: capabilities(6) };
+    const parsed = parseOpenClawMessage(startBuild({ prompt, references }));
+    expect(parsed.actionError).toBeNull();
+    expect(parsed.actionRejection).toBeUndefined();
+    expect(parsed.action).toEqual({ type: "start_build", prompt, references });
+  });
+
+  it("ger Alina verktygsfelet i historiken, bara för det avvisade svaret", () => {
+    const rejected = { role: "assistant", content: startBuild({ references: { components: components(3) } }) };
+    expect(agentOrderCapacityModelNote(rejected)).toBe(
+      `\n\n[Utfall för åtgärd i den här turen] Verktygsfel agent_order_capacity: ${CAPACITY_MESSAGE} Inget bygge startade.`,
+    );
+    expect(agentOrderCapacityModelNote({ role: "assistant", content: startBuild({}) })).toBe("");
+    expect(agentOrderCapacityModelNote({ role: "user", content: rejected.content })).toBe("");
   });
 });

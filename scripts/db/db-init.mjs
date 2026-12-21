@@ -395,6 +395,11 @@ const setupQueries = [
     env TEXT NOT NULL CHECK (env IN ('production', 'preview', 'development')),
     created_at TIMESTAMPTZ DEFAULT NOW() NOT NULL
   )`,
+  `CREATE TABLE IF NOT EXISTS kostnadsfri_mail_suppressions (
+    email TEXT PRIMARY KEY CHECK (email = btrim(email) AND email <> '' AND char_length(email) <= 320),
+    suppressed_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    source TEXT NOT NULL CHECK (source IN ('one-click', 'reply', 'manual', 'page'))
+  )`,
   `CREATE TABLE IF NOT EXISTS kostnadsfri_mail_feedback (
     message_id TEXT NOT NULL REFERENCES kostnadsfri_mail_events(message_id) ON DELETE CASCADE,
     kind TEXT NOT NULL CHECK (kind IN ('reply','automatic','delivered','bounced','delayed')),
@@ -786,6 +791,8 @@ const schemaQueries = [
   `CREATE UNIQUE INDEX IF NOT EXISTS app_projects_branded_domain_unique ON app_projects(branded_domain) WHERE branded_domain IS NOT NULL`,
   `CREATE INDEX IF NOT EXISTS idx_prompt_handoffs_created_at ON prompt_handoffs(created_at)`,
   `CREATE INDEX IF NOT EXISTS idx_prompt_handoffs_consumed_at ON prompt_handoffs(consumed_at)`,
+  // SM-219: the account cap for orders without a version counts handoffs per user.
+  `CREATE INDEX IF NOT EXISTS idx_prompt_handoffs_user ON prompt_handoffs(user_id)`,
   `CREATE INDEX IF NOT EXISTS idx_project_data_project_id ON project_data(project_id)`,
   `CREATE INDEX IF NOT EXISTS idx_media_library_user_id ON media_library(user_id)`,
   `CREATE INDEX IF NOT EXISTS idx_media_library_project_id ON media_library(project_id)`,
@@ -976,6 +983,7 @@ const ALL_TABLES = [
   "kostnadsfri_mailbox_checks",
   "kostnadsfri_campaign_entitlements",
   "kostnadsfri_funnel_events",
+  "kostnadsfri_mail_suppressions",
   "domain_orders",
   "engine_chats",
   "engine_messages",

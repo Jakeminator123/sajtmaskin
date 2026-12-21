@@ -963,6 +963,32 @@ describe("POST /api/engine/chats/[chatId]/stream own-engine follow-up route (mig
     expect(buildOrders.accept).not.toHaveBeenCalled();
   });
 
+  // Leverans 4 §4 (PR I): Alina's order over a cap is refused whole, never cut.
+  it("answers 422 agent_order_capacity for an order over a cap, before any booking or build", async () => {
+    // The real schema, so `meta.buildOrder` reaches the parser as the client sends it.
+    const { sendMessageSchema } = await vi.importActual<typeof import("@/lib/validations/chat-schemas")>("@/lib/validations/chat-schemas");
+    sendMessageSchemaSafeParse.mockImplementationOnce((body) => sendMessageSchema.safeParse(body));
+    const response = await POST(new Request("https://example.com/api/engine/chats/chat_1/stream", {
+      method: "POST", headers: { "content-type": "application/json", "x-build-request-id": "11111111-1111-4111-8111-111111111111" },
+      body: JSON.stringify({ message: "Bygg tre block", meta: { buildOrder: {
+        originalCustomerPrompt: "Lägg in tre block", agentCustomerTurnId: "turn_1", agentActionId: "action_1",
+        references: { components: ["@shadcn/a", "@shadcn/b", "@shadcn/c"] },
+      } } }),
+    }), { params: Promise.resolve({ chatId: "chat_1" }) });
+    expect(response.status).toBe(422);
+    expect(await response.json()).toEqual({
+      error: "agent_order_capacity",
+      message: "Beställningen är större än ett snabbt bygge tar. Lägg delarna i skissen och be kunden bekräfta.",
+      overflow: { components: 3 },
+    });
+    expect(getEngineChatByIdForRequest).not.toHaveBeenCalled();
+    expect(buildOrders.replay).not.toHaveBeenCalled();
+    expect(buildOrders.accept).not.toHaveBeenCalled();
+    expect(prepareCredits).not.toHaveBeenCalled();
+    expect(addMessage).not.toHaveBeenCalled();
+    expect(createGenerationPipeline).not.toHaveBeenCalled();
+  });
+
   // B9 (dokument 06 §3), coordinator's decision 2026-12-12: the guard stops
   // what ALINA brings in from the register (her build command, her repair),
   // never the customer's own words. The register's street, which the same
@@ -2262,7 +2288,7 @@ describe("POST /api/engine/chats/[chatId]/stream own-engine follow-up route (mig
       // The coordinator's decision on fynd F5 (#2231), as before #2231: a
       // post-build repair whose identity and evidence the server matched
       // repairs the version's own order, so the build block never refuses it.
-      expect(prepareGenerationCredits.mock.calls.at(-1)?.[4]).toEqual({ qualityGateBuildBlock: false });
+      expect(prepareGenerationCredits.mock.calls.at(-1)?.[4]).toEqual({ qualityGateBuildBlock: false, ourCostBuildBlock: false });
       const prompt = createGenerationPipeline.mock.calls[0][0].prompt;
       expect(prompt).toContain("CURRENT_B");
       expect(prompt).not.toContain("OLDER_A");
@@ -2289,7 +2315,7 @@ describe("POST /api/engine/chats/[chatId]/stream own-engine follow-up route (mig
       const response = await post();
       await response.text();
       expect(bookWaivedVersionRepair).toHaveBeenCalledOnce();
-      expect(prepareGenerationCredits.mock.calls.at(-1)?.[4]).toEqual({ qualityGateBuildBlock: true });
+      expect(prepareGenerationCredits.mock.calls.at(-1)?.[4]).toEqual({ qualityGateBuildBlock: true, ourCostBuildBlock: false });
     });
 
     it("deduplicates concurrent and reloaded automatic attempts and permits one new explicit attempt ID", async () => {
@@ -2410,7 +2436,7 @@ describe("POST /api/engine/chats/[chatId]/stream own-engine follow-up route (mig
       const response = await post({ openOrder: true });
       expect(response.status).toBe(200);
       await readSseEvents(response);
-      expect(exemptFromBlock()).toEqual({ qualityGateBuildBlock: false });
+      expect(exemptFromBlock()).toEqual({ qualityGateBuildBlock: false, ourCostBuildBlock: false });
       // The second correction round on #2244: no cap, but its ending without
       // a version goes to the journal.
       expect(recorderInput()).toMatchObject({ counts: false, journalOnly: true });
@@ -2431,7 +2457,7 @@ describe("POST /api/engine/chats/[chatId]/stream own-engine follow-up route (mig
     // start for the block.
     it("counts a verified autofix of a closed order toward no cap, and still asks the block", async () => {
       await readSseEvents(await post());
-      expect(exemptFromBlock()).toEqual({ qualityGateBuildBlock: true });
+      expect(exemptFromBlock()).toEqual({ qualityGateBuildBlock: true, ourCostBuildBlock: false });
       expect(recorderInput()).toMatchObject({ counts: false, journalOnly: true });
       expect(createGenerationPipeline.mock.calls[0][0].prompt).not.toContain(forged);
     });
@@ -2473,7 +2499,7 @@ describe("POST /api/engine/chats/[chatId]/stream own-engine follow-up route (mig
     // autofix of a version whose order is still open, without the flag.
     it("treats an own client's autofix of an open order without the flag as the customer's build start", async () => {
       await readSseEvents(await post({ openOrder: true, systemAutofix: false }));
-      expect(exemptFromBlock()).toEqual({ qualityGateBuildBlock: true });
+      expect(exemptFromBlock()).toEqual({ qualityGateBuildBlock: true, ourCostBuildBlock: true });
       expect(recorderInput()).toMatchObject({ counts: true, journalOnly: false });
       expect(createGenerationPipeline.mock.calls[0][0].prompt).toContain(forged);
       expect(customInstructions()).toBe(customSystem);
@@ -2510,6 +2536,24 @@ describe("POST /api/engine/chats/[chatId]/stream own-engine follow-up route (mig
       expect(addMessage).not.toHaveBeenCalled();
     });
 
+    // B1 on #2290: the guard on our cost refuses the customer's build start
+    // after ten stops on our install tooling, with 409 before any work.
+    it("passes the guard's build-start refusal through as 409 before any work", async () => {
+      const actual = await vi.importActual<typeof import("@/lib/credits/quality-gate-build-block")>(
+        "@/lib/credits/quality-gate-build-block");
+      const reopensAt = new Date("2026-12-14T09:30:00.000Z");
+      prepareGenerationCredits.mockImplementationOnce(async (...args: unknown[]) => {
+        expect(args[4]).toEqual({ qualityGateBuildBlock: true, ourCostBuildBlock: true });
+        return { ok: false, cost: 0, response: actual.ourCostBuildBlockResponse({ scope: "build", runs: 10, reopensAt }) };
+      });
+      const response = await post({ systemAutofix: false, openOrder: true });
+      expect(response.status).toBe(409);
+      expect(await response.json()).toMatchObject({ code: "our_cost_retry_limit", reason: "our_cost_retry_limit",
+        retryable: false, reopensAt: reopensAt.toISOString() });
+      expect(createGenerationPipeline).not.toHaveBeenCalled();
+      expect(addMessage).not.toHaveBeenCalled();
+    });
+
     it("verifies one system autofix per version and revision; a replay runs nothing", async () => {
       await readSseEvents(await post({ openOrder: true }));
       expect(recorderInput()).toMatchObject({ counts: false, journalOnly: true });
@@ -2533,7 +2577,7 @@ describe("POST /api/engine/chats/[chatId]/stream own-engine follow-up route (mig
       const response = await post({ openOrder: true, acceptPaidRepair: true });
       expect(response.status).toBe(200);
       await readSseEvents(response);
-      expect(exemptFromBlock()).toEqual({ qualityGateBuildBlock: true });
+      expect(exemptFromBlock()).toEqual({ qualityGateBuildBlock: true, ourCostBuildBlock: true });
       expect(recorderInput()).toMatchObject({ counts: true, journalOnly: false });
       expect(createGenerationPipeline.mock.calls[0][0].prompt).toContain(forged);
       expect(messages.flatMap((message) => message.ui_parts)).not.toContainEqual(receipt);
@@ -2549,7 +2593,7 @@ describe("POST /api/engine/chats/[chatId]/stream own-engine follow-up route (mig
       const response = await post({ systemAutofix, booking: freeRepair });
       expect(response.status).toBe(200);
       await readSseEvents(response);
-      expect(exemptFromBlock()).toEqual({ qualityGateBuildBlock: false });
+      expect(exemptFromBlock()).toEqual({ qualityGateBuildBlock: false, ourCostBuildBlock: false });
       expect(recorderInput()).toMatchObject({ counts: false, journalOnly: systemAutofix });
     });
   });
@@ -4081,14 +4125,14 @@ describe("POST /api/engine/chats/[chatId]/stream own-engine follow-up route (mig
       getVersionsByChat.mockResolvedValueOnce([{ id: "ver_built", edit_kind: null }]);
       pipeline();
       await (await post()).text();
-      expect(prepareGenerationCredits.mock.calls.at(-1)?.[4]).toEqual({ qualityGateBuildBlock: true });
+      expect(prepareGenerationCredits.mock.calls.at(-1)?.[4]).toEqual({ qualityGateBuildBlock: true, ourCostBuildBlock: true });
       countsTowardCap(true);
       resetChatGenerationLocksForTests();
 
       autofix();
       pipeline();
       await (await post()).text();
-      expect(prepareGenerationCredits.mock.calls.at(-1)?.[4]).toEqual({ qualityGateBuildBlock: true });
+      expect(prepareGenerationCredits.mock.calls.at(-1)?.[4]).toEqual({ qualityGateBuildBlock: true, ourCostBuildBlock: true });
       countsTowardCap(true);
       resetChatGenerationLocksForTests();
 
@@ -4096,7 +4140,7 @@ describe("POST /api/engine/chats/[chatId]/stream own-engine follow-up route (mig
       bookWaivedVersionRepair.mockImplementationOnce(async () => ({ kind: "none", openOrder: true }));
       pipeline();
       await (await post()).text();
-      expect(prepareGenerationCredits.mock.calls.at(-1)?.[4]).toEqual({ qualityGateBuildBlock: true });
+      expect(prepareGenerationCredits.mock.calls.at(-1)?.[4]).toEqual({ qualityGateBuildBlock: true, ourCostBuildBlock: true });
       countsTowardCap(true);
       resetChatGenerationLocksForTests();
 
@@ -4104,7 +4148,7 @@ describe("POST /api/engine/chats/[chatId]/stream own-engine follow-up route (mig
       booked(true);
       pipeline();
       await (await post()).text();
-      expect(prepareGenerationCredits.mock.calls.at(-1)?.[4]).toEqual({ qualityGateBuildBlock: true });
+      expect(prepareGenerationCredits.mock.calls.at(-1)?.[4]).toEqual({ qualityGateBuildBlock: true, ourCostBuildBlock: false });
       countsTowardCap(true);
       resetChatGenerationLocksForTests();
 
@@ -4112,7 +4156,7 @@ describe("POST /api/engine/chats/[chatId]/stream own-engine follow-up route (mig
       booked(false);
       pipeline();
       await (await post()).text();
-      expect(prepareGenerationCredits.mock.calls.at(-1)?.[4]).toEqual({ qualityGateBuildBlock: false });
+      expect(prepareGenerationCredits.mock.calls.at(-1)?.[4]).toEqual({ qualityGateBuildBlock: false, ourCostBuildBlock: false });
       countsTowardCap(false);
     });
 

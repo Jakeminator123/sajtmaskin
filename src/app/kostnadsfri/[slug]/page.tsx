@@ -9,12 +9,12 @@ import { KostnadsfriPage } from "@/components/kostnadsfri/kostnadsfri-page";
 import { QuickDemoPage } from "@/components/kostnadsfri/quick-demo-page";
 import { getKostnadsfriReentryProject } from "@/lib/db/services/kostnadsfri-campaign";
 import { acceptsQuickKey, QUICK_EDIT_LIMIT, readQuickDemoForReentry } from "@/lib/kostnadsfri/quick-access";
-import { renderQuickSiteHtml } from "@/lib/kostnadsfri/quick-site";
+import { quickSketchPhotos, renderQuickSiteHtml } from "@/lib/kostnadsfri/quick-site";
 import { isThemedQuickSite } from "@/lib/kostnadsfri/quick-site-themed";
 import { QUICK_THEMES } from "@/lib/kostnadsfri/quick-site-themes";
 import { draftLookOptions } from "@/lib/kostnadsfri/draft-look";
 import { buildAlinaStart, buildPersonalAlinaStart } from "@/lib/kostnadsfri/alina-questions";
-import { draftPlanParts } from "@/lib/kostnadsfri/draft-floor";
+import { draftSectionRefs } from "@/lib/kostnadsfri/draft-floor";
 import { alinaAudience } from "@/lib/avatar/alina-audience";
 
 /**
@@ -84,7 +84,7 @@ export default async function KostnadsfriSlugPage({ params, searchParams }: Page
           const start = query.visa.length !== 27 ? undefined
             : alinaAudience().campaign ? buildPersonalAlinaStart(quick.site, page) : buildAlinaStart(quick.site);
           // Kuben visar det som byggs (SKISSGOLV2): delarna skissen har en sektion för är förvalda.
-          const alina = start && { ...start, planDraftParts: draftPlanParts(quick.site) };
+          const alina = start && { ...start, planSections: draftSectionRefs(quick.site), planPhotos: quickSketchPhotos(quick.site) };
           // Utkastets sex utseenden, för väljaren på Alinas kub: bara ett branschtemat utkast.
           const draftLooks = alina && isThemedQuickSite(quick.site)
             ? { site: quick.site, options: draftLookOptions(QUICK_THEMES[quick.site.template].palettes) }

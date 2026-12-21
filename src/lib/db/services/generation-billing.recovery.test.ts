@@ -247,13 +247,31 @@ describe("generation billing recovery", () => {
     expect(conflictConfigs[2]?.set).not.toHaveProperty("price_breakdown");
   });
 
-  it("closes the open repair with the order when the stream stop was not our fault", async () => {
+  // SM-196 (fynd D3 on #2230): the customer's stop of a repair in place
+  // closes the request's own open repair and nothing else. An order that is
+  // still open keeps its right to a verdict: the conflict never writes
+  // `recovered`, and never reads or touches the order's key.
+  // SM-231 (PR E): it also notes the stopped request, once, on a marker that
+  // is charged now, so a later verdict that waives the version still charges
+  // that repair's own usage (the owner's decision 2026-12-12).
+  it("SM-196 and SM-231: a customer's stop of a repair in place closes only its open repair and notes the request on a charged marker", async () => {
     await establishGenerationBilling({
       chatId: "chat-1", versionId: "version-stopped", userId: "user-1", claimKey: "claim-fix", recoveredAfterStreamAbort: true,
     });
     const conflict = renderSql((conflictConfigs[0]?.set as Record<string, unknown>).price_breakdown);
-    expect(conflict.sql).toMatch(/\(case[\s\S]+end\) - 'qualitygateopenrepair'$/);
+    const flat = conflict.sql.replace(/\s+/g, " ");
+    expect(flat).toMatch(/^case when "generation_billings"\."free_generation_applied" is not true/);
+    expect(flat).toContain(`and "generation_billings"."campaign_entitlement_id" is null`);
+    expect(flat).toContain(`("generation_billings"."price_breakdown" ->> 'streaminterruptionwaived') is distinct from 'true'`);
+    expect(flat).toContain(`("generation_billings"."price_breakdown" -> 'qualitygatestop') is null`);
+    expect(flat).toContain(`@> jsonb_build_array($1::text)`);
+    expect(flat).toContain(`then (coalesce("generation_billings"."price_breakdown", '{}'::jsonb) - 'qualitygateopenrepair') || jsonb_build_object(`);
+    expect(flat).toContain(`'qualitygatecustomerstoppedrepairs'`);
+    expect(flat).toMatch(/else "generation_billings"\."price_breakdown" - 'qualitygateopenrepair' end$/);
+    expect(conflict.params).toEqual(["claim-fix", "claim-fix"]);
     expect(conflict.sql).not.toContain("'claimkey'");
+    expect(conflict.sql).not.toContain("qualitygateorder");
+    expect(conflict.sql).not.toContain("recovered");
   });
 
   // Granskningsfynd på #2201: the log line counts waived versions, so the
@@ -305,10 +323,11 @@ describe("generation billing recovery", () => {
     expect(historical).not.toHaveProperty("price_breakdown");
   });
 
-  // F07 (N2 on #2230): a stream stop that was not our fault closes the order
-  // at the source: the insert writes `recovered`, and a conflict closes an
-  // order that is still open and leaves every other breakdown as it is.
-  it("closes the order of a version recovered after a stop that was not our fault", async () => {
+  // F07 (N2 on #2230): a stream stop that was not our fault closes a new
+  // order at the source: the insert writes `recovered`. SM-196: the conflict
+  // (a repair in place) leaves the version's order as it is; this test used
+  // to lock the conflict closing an open order, which was the fault.
+  it("closes the order of a version recovered after a stop that was not our fault, on insert only", async () => {
     await establishGenerationBilling({
       chatId: "chat-1", versionId: "version-stopped", userId: "user-1", recoveredAfterStreamAbort: true,
     });
@@ -320,11 +339,9 @@ describe("generation billing recovery", () => {
     });
     expect(marker).toMatchObject({ free_generation_eligible: true });
     const conflict = renderSql((conflictConfigs[0]?.set as Record<string, unknown>).price_breakdown);
-    expect(conflict.sql).toMatch(
-      // renderSql lowercases the statement.
-      /case\s+when "generation_billings"\."price_breakdown" ->> 'qualitygateorder' = 'open'\s+then "generation_billings"\."price_breakdown" \|\| jsonb_build_object\(\s*'qualitygateorder', 'recovered',\s*'qualitygaterecoveredat', \$\d+::text\s*\)\s+else "generation_billings"\."price_breakdown"\s+end/,
-    );
-    expect(conflict.params).toEqual([(marker?.price_breakdown as Record<string, unknown>).qualityGateRecoveredAt]);
+    expect(conflict.sql).not.toContain("qualitygateorder");
+    expect(conflict.sql).not.toContain("qualitygaterecoveredat");
+    expect(conflict.params).toEqual([]);
   });
 
   it.each([
@@ -341,8 +358,8 @@ describe("generation billing recovery", () => {
     expect(marker?.price_breakdown).toEqual(breakdown);
     const conflictSet = conflictConfigs[0]?.set as Record<string, unknown>;
     if ("interruptedByOurFault" in target) expect(conflictSet).not.toHaveProperty("price_breakdown");
-    // A campaign or keyless marker has no open order, so the CASE leaves it as it is.
-    else expect(renderSql(conflictSet.price_breakdown).sql).toContain("= 'open'");
+    // SM-196: the conflict only closes the open repair; no marker's order is touched.
+    else expect(renderSql(conflictSet.price_breakdown).sql).toBe(`"generation_billings"."price_breakdown" - 'qualitygateopenrepair'`);
   });
 
   // Granskarbeslut 2026-12-12 på Jakobs uttryckliga delegation: vårt fel ska
@@ -470,5 +487,19 @@ describe("generation billing recovery", () => {
     // New usage still takes it up: the count and the unattached claim.
     expect(text).toContain("or gb.llm_calls <>");
     expect(text).toContain("or exists ( select 1 from llm_usage unattached");
+  });
+
+  // SM-208 (fynd F6 on #2235): a marker whose own cost waits for a model's
+  // price is taken up when its own-cost version is not the current table's,
+  // whatever its status (a charged marker too), and by no other status rule.
+  it("SM-208: takes a marker whose own cost waits for a price up again on a new price table, whatever its status", async () => {
+    await reconcilePendingGenerationBillings(25);
+    const candidateQuery = renderSql(execute.mock.calls[0]?.[0]);
+    const text = candidateQuery.sql.replace(/\s+/g, " ");
+    expect(text).toMatch(
+      /or \( gb\.price_breakdown -> 'ownCostUnpricedModels' is not null and \(gb\.price_breakdown ->> 'ownCostUnpricedAtPriceVersion'\) is distinct from \$(\d+)::text \)/i,
+    );
+    const ownCostParam = Number(text.match(/'owncostunpricedatpriceversion'\) is distinct from \$(\d+)::text/)?.[1]);
+    expect(candidateQuery.params[ownCostParam - 1]).toBe(PRICE_TABLE_CONTENT_VERSION);
   });
 });

@@ -18,6 +18,7 @@ import {
   mergeCardSuggestions,
   PrepAlinaColumn,
   preparationAlinaEndpoint,
+  sketchPageCountNote,
   type PrepAlinaController,
 } from "./PrepAlinaColumn";
 
@@ -39,7 +40,7 @@ function controller(overrides: Partial<PrepAlinaController> = {}): PrepAlinaCont
   return {
     basis: emptyPreparationBasis(),
     proposals: [],
-    saveNow: vi.fn(async () => {}),
+    saveNow: vi.fn(async () => ({ status: "saved" as const })),
     submitAlinaChange: vi.fn(async () => "applied" as const),
     proposeAlinaChange: vi.fn(),
     applyProposal: vi.fn(),
@@ -70,6 +71,55 @@ async function ask(question: string) {
 }
 
 describe("PrepAlinaColumn", () => {
+  it("only offers the final cumulative sketch and never a partial or interrupted version", async () => {
+    const ctrl = controller();
+    const first = { ...createEmptySketch("Kontorshotellet"), nextPartNumber: 2,
+      parts: [part({ id: "p1", kind: "section", title: "Kontor i Vasastan" })] };
+    const next = { ...first, nextPartNumber: 3, parts: [...first.parts, part({ id: "p2", kind: "section", title: "Bildgalleri" })] };
+    const events = [first, next].map((sketch) => ({ type: "sketch" as const, label: "Ändring", baseRevision: 4, sketch }));
+    const { transport } = canned(events, [...events, { type: "done", usage }]);
+    render(<PrepAlinaColumn projectId="p1" controller={ctrl} transport={transport} />);
+    await ask("Skissa");
+    expect(ctrl.proposeAlinaChange).not.toHaveBeenCalled();
+    await ask("Försök igen");
+    expect(ctrl.proposeAlinaChange).toHaveBeenCalledTimes(1);
+    expect(ctrl.proposeAlinaChange).toHaveBeenCalledWith({ baseRevision: 4, patch: { sketch: expect.objectContaining({
+      parts: [expect.objectContaining({ source: { registry: "@sajtmaskin", name: "saas-hero" } }),
+        expect.objectContaining({ title: "Bildgalleri", source: null })],
+    }) } });
+  });
+  it("asks for the displayed URL only on approval, keeping the customer's unsent text", async () => {
+    const url = "https://dg97.se/kontor";
+    const { transport, requests } = canned(
+      [{ type: "session", session: "t1" }, { type: "source_approval", url }, { type: "done", usage }],
+      [{ type: "answer", text: "Kontorsrum" }, { type: "done", usage }],
+    );
+    const ctrl = controller();
+    const { rerender } = render(<PrepAlinaColumn projectId="p1" controller={ctrl} transport={transport} />);
+    await ask("Hitta kontor och föreslå en skiss");
+    expect(screen.getByText(url)).toBeTruthy();
+    expect(requests).toHaveLength(1);
+    const pending = { id: "p", baseRevision: 1, patch: { sketch: createEmptySketch() } };
+    rerender(<PrepAlinaColumn projectId="p1" controller={{ ...ctrl, proposals: [pending] }} transport={transport} />);
+    expect(screen.getByRole<HTMLButtonElement>("button", { name: "Läs sidan" }).disabled).toBe(true);
+    rerender(<PrepAlinaColumn projectId="p1" controller={ctrl} transport={transport} />);
+    const input = screen.getByLabelText("Din fråga till Alina") as HTMLTextAreaElement;
+    fireEvent.change(input, { target: { value: "Ett utkast" } });
+    await act(async () => fireEvent.click(screen.getByRole("button", { name: "Läs sidan" })));
+    expect(requests[1]).toEqual({ question: `Läs sidan ${url}\nFortsätt med min förra fråga.`, session: "t1" });
+    expect(input.value).toBe("Ett utkast");
+    expect(screen.queryByRole("button", { name: "Läs sidan" })).toBeNull();
+  });
+
+  it("dismisses a page without sending another question when skipped", async () => {
+    const { transport, requests } = canned([{ type: "source_approval", url: "https://dg97.se/" }, { type: "done", usage }]);
+    render(<PrepAlinaColumn projectId="p1" controller={controller()} transport={transport} />);
+    await ask("Vilken sida?");
+    fireEvent.click(screen.getByRole("button", { name: "Hoppa över" }));
+    expect(requests).toHaveLength(1);
+    expect(screen.queryByRole("button", { name: "Läs sidan" })).toBeNull();
+  });
+
   it("asks nothing on mount and saves the waiting change before the question", async () => {
     const ctrl = controller();
     const { transport, requests } = canned([{ type: "session", session: "t1" }, { type: "answer", text: "Hej!" }, { type: "done", usage }]);
@@ -80,6 +130,39 @@ describe("PrepAlinaColumn", () => {
     expect(ctrl.saveNow).toHaveBeenCalledTimes(1);
     expect(requests).toEqual([{ question: "Vad passar en frisör?" }]);
     expect(screen.getByText("Hej!")).toBeTruthy();
+  });
+
+  it("puts the composer's text in the basis before the save that precedes the question (pilot 2 F3)", async () => {
+    const order: string[] = [];
+    const ctrl = controller({ saveNow: vi.fn(async () => { order.push("save"); return { status: "saved" as const }; }) });
+    const sync = vi.fn(() => { order.push("sync"); });
+    const { transport, requests } = canned([{ type: "answer", text: "Hej!" }, { type: "done", usage }]);
+    render(<PrepAlinaColumn projectId="p1" controller={ctrl} transport={transport} syncBeforeAsk={sync} />);
+    expect(sync).not.toHaveBeenCalled();
+
+    await ask("Föreslå en första skiss");
+    expect(order).toEqual(["sync", "save"]);
+    expect(requests).toHaveLength(1);
+  });
+
+  it("asks nothing when the save before the question fails or another tab saved first (pilot 2 F3)", async () => {
+    const saveNow = vi.fn()
+      .mockResolvedValueOnce({ status: "stale" })
+      .mockResolvedValueOnce({ status: "error", message: "Underlaget kunde inte sparas. Kontrollera anslutningen." })
+      .mockRejectedValueOnce(new Error("x"));
+    const { transport, requests } = canned();
+    render(<PrepAlinaColumn projectId="p1" controller={controller({ saveNow })} transport={transport} />);
+
+    await ask("Föreslå en första skiss");
+    expect(screen.getByText(/ändrades i en annan flik/)).toBeTruthy();
+    await ask("Föreslå en första skiss igen");
+    expect(screen.getByText("Underlaget kunde inte sparas. Kontrollera anslutningen.")).toBeTruthy();
+    await ask("En tredje gång");
+    expect(screen.getByText("Underlaget kunde inte sparas.")).toBeTruthy();
+    expect(saveNow).toHaveBeenCalledTimes(3);
+    expect(requests).toHaveLength(0);
+    // The column is free again for the next question.
+    expect(screen.getByRole("button", { name: "Fråga Alina" })).toBeTruthy();
   });
 
   it("sends her cards as her own suggestions from the revision she read; the customer still adds each one", async () => {
@@ -105,6 +188,30 @@ describe("PrepAlinaColumn", () => {
     // Nothing about the requirements or the choices is changed here.
     expect(ctrl.applyProposal).not.toHaveBeenCalled();
     expect(screen.getByText(/Klicka «Lägg till» på dem du vill ha med/)).toBeTruthy();
+  });
+
+  it("offers a separate gallery choice on a note and respects an exclusion", () => {
+    const sketch = { ...createEmptySketch(), parts: [
+      part({ id: "p1", kind: "section", title: "Hos oss", note: "Bildgalleri utan bildtexter" }),
+    ] };
+    const ctrl = controller({ proposals: [{ id: "p", baseRevision: 1, patch: { sketch } }] });
+    const { rerender } = render(<PrepAlinaColumn projectId="p1" controller={ctrl} />);
+    expect(ctrl.applyProposal).not.toHaveBeenCalled();
+    expect(screen.getByText("shadcn · bildrutnät")).toBeTruthy();
+    const input = screen.getByLabelText("Din fråga till Alina");
+    fireEvent.change(input, { target: { value: "Föreslå även en prislista" } });
+    expect(screen.getByRole<HTMLButtonElement>("button", { name: "Fråga Alina" }).disabled).toBe(true);
+    fireEvent.keyDown(input, { key: "Enter" });
+    expect(ctrl.saveNow).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Tillämpa bara skissen" }));
+    expect(ctrl.applyProposal).toHaveBeenCalledWith("p");
+    fireEvent.click(screen.getByRole("button", { name: "Tillämpa med bildgalleri" }));
+    expect(ctrl.applyProposal).toHaveBeenCalledWith("p", true);
+    ctrl.basis.choices.excludedDossierIds = ["gallery-lightbox"];
+    rerender(<PrepAlinaColumn projectId="p1" controller={ctrl} />);
+    expect(screen.queryByText("Tillämpa med bildgalleri")).toBeNull();
+    expect(screen.queryByText("shadcn · bildrutnät")).toBeNull();
+    expect(screen.getByText("shadcn · textkort")).toBeTruthy();
   });
 
   it("never applies a sketch change: it becomes a proposal, also for a function and a hard connection", async () => {
@@ -145,6 +252,32 @@ describe("PrepAlinaColumn", () => {
     expect(ctrl.applyProposal).toHaveBeenCalledWith("prop-1");
     fireEvent.click(within(list).getAllByRole("button", { name: "Avfärda" })[1]);
     expect(ctrl.dismissProposal).toHaveBeenCalledWith("prop-2");
+  });
+
+  it("says on the card when the sketch would build another number of pages than chosen in Byggval", () => {
+    const onePage: LibrarySketch = { ...createEmptySketch(), parts: [part({ id: "p1", kind: "section", title: "Välkommen" })] };
+    const basis = { ...emptyPreparationBasis(), choices: { ...emptyPreparationBasis().choices, pageCount: 3 } };
+    const ctrl = controller({ basis, proposals: [{ id: "prop-1", baseRevision: 2, patch: { sketch: onePage } }] });
+    render(<PrepAlinaColumn projectId="p1" controller={ctrl} transport={canned().transport} />);
+    const list = screen.getByRole("list", { name: "Alinas förslag att ta ställning till" });
+    expect(within(list).getByText("Ny sida: Startsida (/)")).toBeTruthy();
+    expect(within(list).getByText(
+      "Med skissen blir första bygget 1 sida; i Byggval valde du 3 sidor. Skissen gäller före Byggval.",
+    )).toBeTruthy();
+  });
+
+  it("says nothing about pages when they match, when Byggval is on «Auto», or without a sketch", () => {
+    const threePages: LibrarySketch = {
+      ...createEmptySketch(),
+      routes: [{ path: "/", title: "Startsida" }, { path: "/om", title: "Om" }, { path: "/kontakt", title: "Kontakt" }],
+    };
+    expect(sketchPageCountNote(threePages, 3)).toBeNull();
+    expect(sketchPageCountNote(createEmptySketch(), 0)).toBeNull();
+    expect(sketchPageCountNote(null, 3)).toBeNull();
+    // Over the first build's three pages: three are built.
+    const five = { ...threePages, routes: [...threePages.routes, { path: "/a", title: "A" }, { path: "/b", title: "B" }] };
+    expect(sketchPageCountNote(five, 3)).toBeNull();
+    expect(sketchPageCountNote(five, 2)).toContain("3 sidor; i Byggval valde du 2 sidor");
   });
 
   it.each([
@@ -219,6 +352,28 @@ describe("PrepAlinaColumn", () => {
     expect(screen.getByRole("status").textContent).toBe("Frågan avbröts när underlaget bekräftades. Fråga igen om du vill.");
   });
 
+  it("says another tab changed the basis when that is why her answer stopped (PR #2259 N1)", async () => {
+    let signal: AbortSignal | undefined;
+    const transport: LibraryTransport = (_request, abort) => {
+      signal = abort;
+      return (async function* () {
+        yield { type: "session", session: "t1" } as LibraryChatEvent;
+        // The stream ends when it is stopped, as the real transport does.
+        await new Promise<void>((resolve) => abort?.addEventListener("abort", () => resolve()));
+      })();
+    };
+    const ctrl = controller();
+    const view = render(<PrepAlinaColumn projectId="p1" controller={ctrl} transport={transport} />);
+    await ask("Bokning?");
+    await act(async () => {
+      view.rerender(<PrepAlinaColumn projectId="p1" controller={ctrl} transport={transport} disabled lockReason="stale" />);
+    });
+    expect(signal?.aborted).toBe(true);
+    const status = screen.getByRole("status").textContent ?? "";
+    expect(status).toMatch(/ändrades i en annan flik/);
+    expect(status).not.toMatch(/bekräftades/);
+  });
+
   it("asks nothing while the panel is locked", async () => {
     const { transport, requests } = canned();
     render(<PrepAlinaColumn projectId="p1" controller={controller()} transport={transport} disabled />);
@@ -285,5 +440,15 @@ describe("PrepAlinaColumn helpers", () => {
     ]);
     // Only the order: said so, never an empty card.
     expect(describeSketchChange(current, current)).toEqual(["Ändrar ordningen på delar som redan finns på skissen."]);
+  });
+
+  it("says a changed plan part, which reaches the build instruction (PR #2259 N2)", () => {
+    const base = createEmptySketch("Frisören");
+    const services = part({ id: "p1", kind: "section", title: "Tjänster", slot: "tjanster" });
+    const current: LibrarySketch = { ...base, parts: [services] };
+    expect(describeSketchChange(current, { ...base, parts: [{ ...services, slot: "utbud" }] }))
+      .toEqual(["Ändrar platsen i planen för Tjänster"]);
+    expect(describeSketchChange(current, { ...base, parts: [{ ...services, slot: null }] }))
+      .toEqual(["Tjänster hör inte längre till någon del av planen"]);
   });
 });

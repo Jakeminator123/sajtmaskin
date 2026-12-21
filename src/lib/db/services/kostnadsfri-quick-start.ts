@@ -424,6 +424,7 @@ export async function readCampaignFirstBuildInput(input: {
     answers: record?.answers ?? [],
     sections: record?.sections ?? [],
     style: record?.style,
+    ...(record?.edits && { edits: record.edits }),
     ...(record?.look !== undefined ? { look: record.look } : {}),
     ...(record?.onePage ? { onePage: true as const } : {}),
   };

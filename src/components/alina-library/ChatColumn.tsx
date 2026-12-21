@@ -8,7 +8,6 @@ import {
   FileText,
   Info,
   LayoutGrid,
-  PencilLine,
   Square,
 } from "lucide-react";
 import { Streamdown } from "streamdown";
@@ -63,7 +62,7 @@ function ProjectPanel({
     <Collapsible className="border-border/70 border-b">
       <CollapsibleTrigger className="group hover:bg-muted/40 focus-visible:ring-ring flex w-full items-center gap-2 px-4 py-2.5 text-left text-sm transition-colors focus-visible:ring-2 focus-visible:outline-none focus-visible:ring-inset">
         <FileText className="text-muted-foreground size-4" aria-hidden="true" />
-        <span className="font-medium">Om projektet</span>
+        <span className="font-medium">Testa med ett exempel</span>
         <span className="text-muted-foreground min-w-0 flex-1 truncate text-xs">
           {filled ? project.name.trim() || "Beskrivning ifylld" : "Inte ifyllt"}
         </span>
@@ -127,19 +126,11 @@ function QuestionMeta({
       </button>,
     );
   }
-  for (const [i, label] of question.sketchChanges.entries()) {
-    items.push(
-      <span key={`s${i}`} className={cn(metaChip, "cursor-default hover:bg-transparent")}>
-        <PencilLine className="text-brand-teal size-3.5" aria-hidden="true" />
-        <span className="truncate">Ändrade skissen: {label}</span>
-      </span>,
-    );
-  }
   if (question.wroteDirective) {
     items.push(
       <button key="d" type="button" onClick={onShowDirective} className={metaChip}>
         <FileText className="size-3.5" aria-hidden="true" />
-        Skrev en byggorder
+        Visa Alinas upplägg
       </button>,
     );
   }
@@ -215,10 +206,10 @@ function EmptyChat({ firstName, onPick }: { firstName: string | null; onPick(tex
         <AlinaFace size={52} className="ring-2" />
         <div className="min-w-0 pt-1">
           <p className="font-[family-name:var(--font-heading)] text-lg leading-snug font-medium tracking-tight">
-            {firstName ? `Hej ${firstName}. Vad ska vi bygga?` : "Hej. Vad ska vi bygga?"}
+            {firstName ? `Hej ${firstName}. Vad vill du leta upp?` : "Hej. Vad vill du leta upp?"}
           </p>
           <p className="text-muted-foreground mt-1 text-sm leading-6">
-            Jag letar bland drygt tiotusen byggblock och lägger fram förslag. Du väljer vad som hamnar på skissen.
+            Jag kan söka efter byggblock och effekter. Här kan du granska källor, licenser och hur blocken ser ut.
           </p>
         </div>
       </div>

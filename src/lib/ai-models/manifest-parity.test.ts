@@ -52,9 +52,9 @@ describe("config/ai_models/manifest.json parity", () => {
       ...allowed.anthropicDirectModels,
     ]);
 
-    if (!process.env.SAJTMASKIN_ASSIST_MODEL?.trim()) {
-      expect(ASSIST_MODEL).toBe(m.briefing.defaults.assist);
-    }
+    // `vitest.setup.ts` tömmer SAJTMASKIN_ASSIST_MODEL, så förvalet prövas alltid.
+    expect(process.env.SAJTMASKIN_ASSIST_MODEL).toBeUndefined();
+    expect(ASSIST_MODEL).toBe(m.briefing.defaults.assist);
   });
 
   it("retains pre-#221 prompt-assist ids for back-compat (MB-1 regression guard)", () => {
@@ -140,7 +140,9 @@ describe("config/ai_models/manifest.json parity", () => {
       "SAJTMASKIN_MODEL_SUPER",
       "SAJTMASKIN_MODEL_ULTRA_OPUS",
     ] as const;
-    if (keys.some((k) => process.env[k]?.trim())) return;
+    // `vitest.setup.ts` tömmer dem. Ett kvarvarande värde är ett fel i
+    // testmiljön, inte ett skäl att godkänna utan att jämföra.
+    expect(keys.filter((k) => process.env[k]?.trim())).toEqual([]);
     expect(canonicalModelIdToOwnModelId("premium")).toBe(
       getBuildProfileDefaultOwnEngineModel("premium"),
     );

@@ -233,6 +233,16 @@ describe("runDeployBuildRepair", () => {
     expect(triggerBuildErrorRepair.mock.calls[1][0]).not.toHaveProperty("repairRequest");
   });
 
+  // PR E (`SM-223`): the guard on our cost refused the fixer; the run is ours.
+  it("maps the guard's refusal to our_cost_guard, as our fault, with the refusal for the answer", async () => {
+    const refusal = { scope: "account", runs: 10, reopensAt: new Date("2026-12-15T10:00:00.000Z") };
+    triggerBuildErrorRepair.mockResolvedValue({ started: true, repairAvailable: false, ourCost: true,
+      codeCheck: "undecided", ourCostGuard: refusal,
+      verification: { kind: "stop", reason: "repair_settled", retryable: false, gateVerdict: "our_fault" } });
+    expect(await runDeployBuildRepair({ chatId: "chat_1", versionId: "ver_1", deploymentId: "dep_1",
+      fallbackMessage: "fallback" })).toEqual({ status: "our_cost_guard", ourFault: true, ourCostGuard: refusal });
+  });
+
   it("returns unavailable without running when the quality gate is not configured", async () => {
     isQualityGateConfigured.mockReturnValue(false);
     const result = await runDeployBuildRepair({

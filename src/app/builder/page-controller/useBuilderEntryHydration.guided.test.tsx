@@ -16,12 +16,12 @@ const choices = {
   hero: { kind: "video", placement: "after-title", url: "https://example.org/film.mp4" },
 };
 
-function restore(overrides: Record<string, unknown> = {}) {
+function restore(overrides: Record<string, unknown> = {}, query?: Record<string, string>) {
   vi.stubGlobal("fetch", vi.fn().mockResolvedValue(Response.json({
     success: true, source: "guided-init", projectId: "project-1",
     prompt: "Min kundsajt", guidedChoices: choices, ...overrides,
   })));
-  const searchParams = new URLSearchParams({
+  const searchParams = new URLSearchParams(query ?? {
     project: "project-1", promptId: "order-2", buildMethod: "freeform", source: "guided-init",
   }) as Hydration["searchParams"];
   const entry = deriveBuilderEntryState(searchParams);
@@ -45,6 +45,20 @@ describe("saved guided customer choices", () => {
   afterEach(() => {
     resetInitBuildChoices();
     vi.unstubAllGlobals();
+  });
+
+  it("keeps a sketch bookmark open even if the project already has a chat", async () => {
+    const link = restore({ chatId: "chat-3" }, { project: "project-1", skiss: "1" });
+    expect(link.params.setAppProjectId).toHaveBeenCalledWith("project-1");
+    expect(fetch).not.toHaveBeenCalled();
+    expect(link.params.setChatId).not.toHaveBeenCalled();
+    expect(link.params.router.replace).not.toHaveBeenCalled();
+    link.unmount();
+
+    const ordinary = restore({ chatId: "chat-3" }, { project: "project-1" });
+    await waitFor(() => expect(ordinary.params.setChatId).toHaveBeenCalledWith("chat-3"));
+    expect(ordinary.params.router.replace).toHaveBeenCalledWith("/builder?project=project-1&chatId=chat-3");
+    ordinary.unmount();
   });
 
   it("restores the selected film and placement on reload, until the project is left", async () => {
