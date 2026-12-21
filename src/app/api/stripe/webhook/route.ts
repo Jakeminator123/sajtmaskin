@@ -9,12 +9,14 @@
 import { NextRequest, NextResponse } from "next/server";
 import { createTransaction, getTransactionByStripeSession } from "@/lib/db/services/transactions";
 import { getUserById } from "@/lib/db/services/users";
+import { hasPostgresErrorCode } from "@/lib/db/postgres-errors";
 import { SECRETS } from "@/lib/config";
 import { domainPaymentMatches } from "@/lib/domains/checkout-state";
 import { fulfilDomainOrder, refundDomainOrder, reconcileRegistration } from "@/lib/domains/fulfilment";
 import { getDomainOrderById, markDomainOrderExpired, markDomainOrderPaid } from "@/lib/db/services/domain-orders";
 import { readRequestTextWithLimit } from "@/lib/api/read-limited-body";
 import Stripe from "stripe";
+import { verifyCreditCheckoutPayment } from "./credit-payment";
 
 // Initialize Stripe
 const stripe = SECRETS.stripeSecretKey ? new Stripe(SECRETS.stripeSecretKey) : null;
@@ -160,41 +162,84 @@ export async function POST(req: NextRequest) {
         return NextResponse.json({ received: true, ignored: "invalid_metadata" });
       }
 
-      const user = await getUserById(userId);
-      if (!user) {
-        // Permanent failure — Stripe must NOT retry. User won't materialize
-        // by retrying the webhook. Log session.id only, never raw userId.
-        console.error(
-          "[Stripe/webhook] Rejecting session with unknown user:",
+      // F-04/6A-09: betald, skarp i produktion, credits ur katalogen och
+      // exakt katalogbelopp. Se `verifyCreditCheckoutPayment`.
+      const payment = verifyCreditCheckoutPayment(session, {
+        packageId: packageId ?? "",
+        credits: diamonds,
+        requireLivemode: process.env.VERCEL_ENV === "production",
+      });
+      if (!payment.ok && (payment.reason === "not_paid" || payment.reason === "not_live")) {
+        // Inga pengar som hör hit har dragits: inget att kreditera, inget att
+        // försöka igen. Kortköp är alltid betalda när sessionen blir klar.
+        console.warn(
+          "[Stripe/webhook] Credit session without a live payment:",
+          payment.reason,
           session.id,
           "(event:",
           event.id + ")",
         );
-        return NextResponse.json({ received: true, ignored: "unknown_user" });
+        return NextResponse.json({ received: true, ignored: payment.reason });
+      }
+      if (!payment.ok) {
+        // Betalt, men inte vad katalogen säger att paketet kostar. Vår egen
+        // checkout kan inte ge det (inga rabattkoder, moms ingår, tidigare
+        // priser och storlekar räknas), så inget krediteras. Felsvaret låter Stripe
+        // försöka igen i upp till tre dagar och leveransen syns som
+        // misslyckad i Stripe: där rättas den för hand (återbetalning eller
+        // ny leverans efter rättad katalog). Fast tagg för larmet.
+        console.error(
+          "[Stripe/webhook] credit_payment_rejected",
+          payment.reason,
+          session.id,
+          "(event:",
+          event.id + ")",
+        );
+        return NextResponse.json({ error: payment.reason }, { status: 409 });
+      }
+
+      const user = await getUserById(userId);
+      if (!user) {
+        // Kunden har betalat men kontot hittas inte. Ett 200-svar skulle
+        // tyst behålla pengarna utan credits. Felsvaret låter Stripe försöka
+        // igen (en läsning som missade raden rättar sig) och lämnar en
+        // misslyckad leverans i Stripe att återbetala för hand om kontot är
+        // borta. Logga bara session.id, aldrig userId. Fast tagg för larmet.
+        console.error(
+          "[Stripe/webhook] credit_payment_unknown_user",
+          session.id,
+          "(event:",
+          event.id + ")",
+        );
+        return NextResponse.json({ error: "unknown_user" }, { status: 500 });
       }
 
       try {
         await createTransaction(
           userId,
           "purchase",
-          diamonds,
-          `Köp: ${packageId}`,
+          payment.credits,
+          `Köp: ${payment.packageId}`,
           session.payment_intent as string,
           session.id,
         );
 
-        console.info("[Stripe/webhook] Added", diamonds, "diamonds for session", session.id);
+        console.info("[Stripe/webhook] Added", payment.credits, "diamonds for session", session.id);
       } catch (error) {
         // Race-condition idempotency guard: when two concurrent webhook
         // deliveries race past the SELECT-by-session-id check above, the
         // unique index on transactions.stripe_session_id will reject the
-        // second insert. Treat that as success so Stripe doesn't retry.
-        const message = error instanceof Error ? error.message : String(error);
+        // second insert and roll back its balance update. Treat that as
+        // success so Stripe doesn't retry.
+        //
+        // The query builder wraps the Postgres error (`DrizzleQueryError`,
+        // SQLSTATE on `cause`), so the code is read through the whole cause
+        // chain; reading only the outer error made the duplicate a 500. The
+        // session's own ledger row must exist before we acknowledge, so a
+        // unique violation that did not credit this session is never acked.
         if (
-          message.includes("transactions_stripe_session_idx") ||
-          message.includes("duplicate key value") ||
-          (typeof (error as { code?: string }).code === "string" &&
-            (error as { code?: string }).code === "23505")
+          hasPostgresErrorCode(error, "23505") &&
+          (await getTransactionByStripeSession(session.id).catch(() => null))
         ) {
           console.info("[Stripe/webhook] Duplicate session insert ignored:", session.id);
           return NextResponse.json({ received: true });

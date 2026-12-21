@@ -23,7 +23,8 @@ The route runs a basic spam guard after field validation and before the demo bra
 - **Time trap:** `ContactForm` sends `elapsedMs`, the time from the page starting to load to the submit (`performance.now()`). It counts from navigation start, not from mount, so a visitor who fills in the server-rendered form before hydration is never taken for a bot. Under 3 seconds counts as a bot.
 - A tripped check returns `200 { ok: true }` exactly like a delivered message and sends nothing, so the bot learns nothing. The route logs `[contact] Dropped likely spam` with the reason only.
 - Both checks fail open: a payload without `_gotcha` or `elapsedMs` is delivered as before, so a restyled form that drops them loses its spam protection, never its messages.
-- The subject is cut to 150 characters.
+- Line breaks in the subject become single spaces, and the subject is cut to 150 characters.
+- A body that is valid JSON but not an object (`null`, a list, a number) gets `400 { ok: false, error: "invalid-json" }`, never a 500.
 
 This does not stop a script that posts straight to `/api/contact` with valid fields. Add rate limiting or a captcha if that happens.
 

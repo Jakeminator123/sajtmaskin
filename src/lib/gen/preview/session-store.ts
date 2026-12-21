@@ -119,27 +119,36 @@ export class PreviewSessionStoreUnavailableError extends Error {
   }
 }
 
+/**
+ * `answered`: Redis svarade, med eller utan post. `unavailable`: Redis gick
+ * inte att fråga (fel, eller brytaren öppen efter ett kvotfel). Skillnaden
+ * styr om instansens egen karta får svara (F-13).
+ */
+type RedisSessionRead =
+  | { kind: "answered"; entry: PreviewSessionEntry | null }
+  | { kind: "unavailable" };
+
 async function readPreviewSessionFromRedis(
   chatId: string,
   strictStore = false,
-): Promise<PreviewSessionEntry | null> {
+): Promise<RedisSessionRead> {
   const redis = getRedis();
-  if (!redis) return null;
+  if (!redis) return { kind: "unavailable" };
   if (redisBreakerOpen("tcp")) {
     if (strictStore) throw new PreviewSessionStoreUnavailableError();
-    return null;
+    return { kind: "unavailable" };
   }
   try {
     const raw =
       (await redis.get(redisSessionKey(chatId))) ||
       (await redis.get(legacyRedisSessionKey(chatId)));
-    if (!raw || typeof raw !== "string") return null;
-    return parsePreviewSessionJson(raw);
+    if (!raw || typeof raw !== "string") return { kind: "answered", entry: null };
+    return { kind: "answered", entry: parsePreviewSessionJson(raw) };
   } catch (err) {
     noteRedisFailure("tcp", err);
     if (strictStore) throw new PreviewSessionStoreUnavailableError(err);
     console.warn("[preview-session] Redis get failed:", err instanceof Error ? err.message : err);
-    return null;
+    return { kind: "unavailable" };
   }
 }
 
@@ -428,9 +437,13 @@ export function clearPreviewSession(chatId: string): void {
 /**
  * Prefer in preview start/resume paths when Redis may be available — cross-instance resume (`llm-pipeline.md` § VM-resume).
  *
- * A Redis read error answers from this instance's cache (often null). With
- * `strictStore` it throws `PreviewSessionStoreUnavailableError` instead, for a
- * caller whose client treats "no session" as a reason to restart the preview.
+ * När Redis svarar är Redis sanningen, också när svaret är tomt: en annan
+ * instans kan ha rensat sessionen, och instansens egen post pekar då på en
+ * död förhandsvisning. Den lokala posten tas bort och svaret är null (F-13).
+ * Bara när Redis inte går att fråga svarar instansens karta (ofta null). Med
+ * `strictStore` kastas `PreviewSessionStoreUnavailableError` i stället, för en
+ * anropare vars klient läser «ingen session» som skäl att starta om. Utan
+ * Redis (lokalt, i tester) är kartan sanningen.
  */
 export async function getActivePreviewSessionAsync(
   chatId: string,
@@ -442,26 +455,25 @@ export async function getActivePreviewSessionAsync(
   const strictStore = options?.strictStore === true;
 
   if (getRedis()) {
-    const fromRedis = await readPreviewSessionFromRedis(chatId, strictStore);
-    if (fromRedis) {
-      if (isExpired(fromRedis, now, idleMs, hardCapMs)) {
-        const removed = await deletePreviewSessionFromRedis(chatId, {
-          expectedPreviewSessionId: fromRedis.previewSessionId,
-          expectedLifecycleToken: fromRedis.lifecycleToken,
-        });
-        if (!removed) {
-          // Another instance advanced the pointer between our read and expiry
-          // cleanup. Re-read once so this request can observe lifecycle N+1.
-          const refreshed = await readPreviewSessionFromRedis(chatId, strictStore);
-          if (refreshed && !isExpired(refreshed, now, idleMs, hardCapMs)) {
-            cachePreviewSession(chatId, refreshed);
-            return refreshed;
-          }
-        }
-      } else {
-        cachePreviewSession(chatId, fromRedis);
-        return fromRedis;
+    let read = await readPreviewSessionFromRedis(chatId, strictStore);
+    if (read.kind === "answered" && read.entry && isExpired(read.entry, now, idleMs, hardCapMs)) {
+      const removed = await deletePreviewSessionFromRedis(chatId, {
+        expectedPreviewSessionId: read.entry.previewSessionId,
+        expectedLifecycleToken: read.entry.lifecycleToken,
+      });
+      // Another instance advanced the pointer between our read and expiry
+      // cleanup. Re-read once so this request can observe lifecycle N+1.
+      read = removed
+        ? { kind: "answered", entry: null }
+        : await readPreviewSessionFromRedis(chatId, strictStore);
+    }
+    if (read.kind === "answered") {
+      if (read.entry && !isExpired(read.entry, now, idleMs, hardCapMs)) {
+        cachePreviewSession(chatId, read.entry);
+        return read.entry;
       }
+      sessions.delete(chatId);
+      return null;
     }
   }
 

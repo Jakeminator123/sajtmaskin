@@ -35,6 +35,7 @@ import {
   X,
   AlertCircle,
   Search,
+  LayoutTemplate,
 } from "lucide-react";
 
 // ═══════════════════════════════════════════════════════════════
@@ -172,7 +173,7 @@ export function Navbar({ onLoginClick, onRegisterClick }: NavbarProps) {
                 }`}
               >
                 <Search className="mr-1.5 h-4 w-4" />
-                Audits
+                Analyser
               </Button>
             </Link>
           )}
@@ -371,8 +372,12 @@ export function Navbar({ onLoginClick, onRegisterClick }: NavbarProps) {
 
           {/* Mobile menu button */}
           <button
+            type="button"
             className="p-2 text-gray-400 hover:bg-gray-800/50 md:hidden"
             onClick={() => setShowMobileMenu(!showMobileMenu)}
+            aria-label={showMobileMenu ? "Stäng menyn" : "Öppna menyn"}
+            aria-expanded={showMobileMenu}
+            aria-controls="navbar-mobile-menu"
             data-mobile-menu
           >
             {showMobileMenu ? <X className="h-5 w-5" /> : <Menu className="h-5 w-5" />}
@@ -383,6 +388,7 @@ export function Navbar({ onLoginClick, onRegisterClick }: NavbarProps) {
       {/* Mobile menu */}
       {showMobileMenu && (
         <div
+          id="navbar-mobile-menu"
           className="animate-in slide-in-from-top-2 absolute top-16 right-0 left-0 border-b border-gray-800 bg-black/95 py-4 backdrop-blur-xl md:hidden"
           data-mobile-menu
         >
@@ -416,9 +422,19 @@ export function Navbar({ onLoginClick, onRegisterClick }: NavbarProps) {
                 }`}
               >
                 <Search className="h-5 w-5" />
-                Audits
+                Analyser
               </Link>
             )}
+            <Link
+              href="/templates"
+              onClick={() => setShowMobileMenu(false)}
+              className={`flex items-center gap-2 px-4 py-3 ${
+                isActive("/templates") ? "bg-gray-800/50 text-white" : "text-gray-400"
+              }`}
+            >
+              <LayoutTemplate className="h-5 w-5" />
+              Mallar
+            </Link>
             {isAuthenticated && (
               <Link
                 href="/konto"

@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { KostnadsfriPage } from "@/lib/db/services/shared";
+import { buildAlinaPlan } from "./alina-plan";
 import { ALINA_FREE_TEXT_MAX, buildAlinaQuestions, buildPersonalAlinaStart } from "./alina-questions";
 import {
   alinaAnswerInputSchema,
@@ -8,6 +9,7 @@ import {
   composeAlinaStartPrompt,
   normalizeAlinaAnswers,
 } from "./alina-start-prompt";
+import { alinaPlanSiteFor } from "./draft-floor";
 import { prepareQuickSite, type QuickSite } from "./quick-site";
 
 const profile = {
@@ -130,7 +132,7 @@ describe("Alina start prompt", () => {
   it("names the parts the company chose in Alina's plan, with the labels it saw", () => {
     const facts = alinaCompanyFacts(page, site);
     const prompt = composeAlinaStartPrompt({ site, facts, answers: [], sections: ["start", "tjanster", "offert", "kontakt"] });
-    expect(prompt).toContain("Våra önskemål\nSajten ska ha: Startsida, Tjänster, Offertförfrågan och Kontakt");
+    expect(prompt).toContain("Våra önskemål\nSajten ska ha: «Startsida», «Tjänster», «Offertförfrågan» och «Kontakt»");
     // No plan, or ids the plan does not have, add nothing.
     expect(composeAlinaStartPrompt({ site, facts, answers: [] })).not.toContain("Sajten ska ha");
     expect(composeAlinaStartPrompt({ site, facts, answers: [], sections: ["utbud"] })).not.toContain("Sajten ska ha");
@@ -138,10 +140,49 @@ describe("Alina start prompt", () => {
     expect(alinaStartInputSchema.safeParse({ answers: [], sections: ["Om oss"] }).success).toBe(false);
   });
 
+  it("names the parts the company unticked on the cube, and only those (pilot 1 fynd 1)", () => {
+    const facts = alinaCompanyFacts(page, site);
+    // Preselected here: Tjänster, Tidigare jobb, Offertförfrågan and Om oss; the others never were.
+    const plan = buildAlinaPlan(alinaPlanSiteFor(site), []);
+    const preselected = plan.filter((section) => section.selected && !section.locked).map((section) => section.label);
+    expect(preselected).toEqual(["Tjänster", "Tidigare jobb", "Offertförfrågan", "Om oss"]);
+    const notOffered = plan.find((section) => !section.selected)!.label;
+
+    const prompt = composeAlinaStartPrompt({ site, facts, answers: [], sections: ["start", "tjanster", "offert", "kontakt"] });
+    expect(prompt).toContain(
+      "Sajten ska ha: «Startsida», «Tjänster», «Offertförfrågan» och «Kontakt»\n" +
+      "Vi har valt bort: «Tidigare jobb» och «Om oss». Inga avsnitt, menypunkter eller länkar för dem.",
+    );
+    // A part never preselected and left so is no deselection.
+    expect(prompt).not.toContain(`bort: ${notOffered}`);
+    expect(prompt.split("Vi har valt bort:")[1]).not.toContain(notOffered);
+    // Every preselected part kept, no plan, or a plan the server does not know: nothing named.
+    const all = ["start", ...plan.filter((section) => section.selected && !section.locked).map((section) => section.id), "kontakt"];
+    expect(composeAlinaStartPrompt({ site, facts, answers: [], sections: all })).not.toContain("valt bort");
+    expect(composeAlinaStartPrompt({ site, facts, answers: [] })).not.toContain("valt bort");
+    expect(composeAlinaStartPrompt({ site, facts, answers: [], sections: ["start", "utbud"] })).not.toContain("valt bort");
+  });
+
+  it("quotes each part, so a label with «och» reads as one part (review of #2291, R2)", () => {
+    const cafe = prepareQuickSite({
+      companyName: "Provekafé AB",
+      industry: "Restaurang/Café",
+      businessDescription: "Kafé med kaffe och bakverk.",
+    }) as QuickSite;
+    const plan = buildAlinaPlan(alinaPlanSiteFor(cafe), []);
+    const hitta = plan.find((section) => section.label === "Hitta hit och öppettider")!;
+    expect(hitta.selected).toBe(true);
+    const kept = plan.filter((section) => section.selected && section.id !== hitta.id).map((section) => section.id);
+    const prompt = composeAlinaStartPrompt({ site: cafe, facts: alinaCompanyFacts(page, cafe), answers: [], sections: kept });
+    expect(prompt).toContain("Vi har valt bort: «Hitta hit och öppettider». Inga avsnitt, menypunkter eller länkar för dem.");
+    expect(prompt).toMatch(/Sajten ska ha: «Startsida», .* och «Kontakt»\n/);
+  });
+
   it("names the style the company chose on the cube, with the server's own label", () => {
     const facts = alinaCompanyFacts(page, site);
     const prompt = composeAlinaStartPrompt({ site, facts, answers: [], sections: ["start", "kontakt"], style: "editorial" });
-    expect(prompt).toContain("Våra önskemål\nSajten ska ha: Startsida och Kontakt\nStil: Redaktionell");
+    expect(prompt).toContain("Våra önskemål\nSajten ska ha: «Startsida» och «Kontakt»\nVi har valt bort: «");
+    expect(prompt.endsWith("\nStil: Redaktionell")).toBe(true);
     // The style alone is a wish too. No style, or an id that is not the server's, adds nothing.
     expect(composeAlinaStartPrompt({ site, facts, answers: [], style: "minimal" })).toContain("Våra önskemål\nStil: Minimalistisk");
     expect(composeAlinaStartPrompt({ site, facts, answers: [] })).not.toContain("Stil:");

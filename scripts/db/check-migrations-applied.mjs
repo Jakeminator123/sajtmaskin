@@ -25,6 +25,7 @@ import { existsSync } from "fs";
 import { MIGRATION_ORDER } from "./migration-order.mjs";
 import { readAppliedMigrations, diffPendingMigrations } from "./migration-ledger.mjs";
 import { normalizeEnvUrl } from "./db-target-guard.mjs";
+import { connectionStringForPg, resolveSslConfig } from "./db-ssl.mjs";
 
 const args = process.argv.slice(2);
 const envArg = args.find((a) => a.startsWith("--env="));
@@ -89,21 +90,9 @@ if (!connectionString) {
   process.exit(0);
 }
 
-const rejectUnauthorized = !(
-  allowInsecureSsl ||
-  process.env.DB_SSL_REJECT_UNAUTHORIZED?.trim().toLowerCase() === "false"
-);
-
-const cleanUrl = (() => {
-  try {
-    const u = new URL(connectionString);
-    u.searchParams.delete("sslmode");
-    u.searchParams.delete("supa");
-    return u.toString();
-  } catch {
-    return connectionString;
-  }
-})();
+// db-ssl.mjs äger tolkningen: `sslmode=disable` betyder ingen TLS (lokal
+// Postgres), annars verifierat TLS om det inte uttryckligen slås av.
+const cleanUrl = connectionStringForPg(connectionString);
 
 const targetHost = (() => {
   try {
@@ -115,7 +104,7 @@ const targetHost = (() => {
 
 const pool = new Pool({
   connectionString: cleanUrl,
-  ssl: { rejectUnauthorized },
+  ssl: resolveSslConfig(connectionString, { allowInsecureSsl }),
   max: 2,
   connectionTimeoutMillis: 10_000,
 });

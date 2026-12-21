@@ -107,6 +107,8 @@ describe("kostnadsfri mail register contract", () => {
         initialVersionId: null,
         completedAt: null,
         latestGenerationSucceeded: null,
+        lastActivityAt: new Date("2026-12-12T09:50:00Z"),
+        now: new Date("2026-12-12T10:00:00Z"),
       }).state,
     ).toBe("in-progress");
     expect(
@@ -157,6 +159,29 @@ describe("kostnadsfri mail register contract", () => {
     expect(imported(null)).toBe("not-started");
     // A failed log still wins, fresh or not.
     expect(imported(ago(KOSTNADSFRI_GENERATION_IN_PROGRESS_WINDOW_MS + 1), false)).toBe("failed");
+  });
+
+  // SM-216: the classic path (a bound chat without any version) has the same window.
+  it("bounds in-progress for a bound chat without a version by the same activity window", () => {
+    const now = new Date("2026-12-12T10:00:00Z");
+    const classic = (lastActivityAt: Date | null, latestGenerationSucceeded: boolean | null = null) =>
+      resolveKostnadsfriGenerationProjection({
+        projectId: "site_1",
+        initialChatId: "chat_1",
+        initialVersionId: null,
+        completedAt: null,
+        latestGenerationSucceeded,
+        lastActivityAt,
+        now,
+      }).state;
+    const ago = (ms: number) => new Date(now.getTime() - ms);
+
+    expect(classic(ago(KOSTNADSFRI_GENERATION_IN_PROGRESS_WINDOW_MS))).toBe("in-progress");
+    expect(classic(ago(KOSTNADSFRI_GENERATION_IN_PROGRESS_WINDOW_MS + 1))).toBe("not-started");
+    expect(classic(null)).toBe("not-started");
+    // A succeeded log without a version (a question, Avbryt) does not keep it in progress either.
+    expect(classic(ago(KOSTNADSFRI_GENERATION_IN_PROGRESS_WINDOW_MS + 1), true)).toBe("not-started");
+    expect(classic(ago(KOSTNADSFRI_GENERATION_IN_PROGRESS_WINDOW_MS + 1), false)).toBe("failed");
   });
 
   describe("advertised metadata envelopes", () => {
@@ -246,6 +271,43 @@ describe("kostnadsfri mail register contract", () => {
         legacy.pages[0].generation = { state: "in-progress", completedAt: null, siteId: null };
         expect(() => parse(legacy)).toThrow();
       }
+    });
+
+    describe("suppression list per mail address (additive)", () => {
+      const suppressions = {
+        available: true,
+        checkedAt: "2026-12-14T08:00:00.000Z",
+        complete: true,
+        addresses: [
+          { email: "nej@exempel.se", suppressedAt: "2026-12-13T07:30:00.000Z", source: "reply" },
+          // A source this reader does not know yet must not reject the register.
+          { email: "ny@exempel.se", suppressedAt: "2026-12-13T07:31:00.000Z", source: "framtida-källa" },
+        ],
+      };
+      const withSuppressions = (patch: Record<string, unknown> = {}) => ({
+        ...(structuredClone(fixture) as Record<string, unknown>),
+        suppressions: { ...suppressions, ...patch },
+      });
+
+      it("parses the list and keeps the unchanged fixture valid without it", () => {
+        expect(parseKostnadsfriRegisterEnvelopes(withSuppressions()).suppressions).toEqual(suppressions);
+        expect(parseKostnadsfriRegisterEnvelopes(fixture)).not.toHaveProperty("suppressions");
+      });
+
+      it("accepts an unread list only as unavailable, incomplete and empty", () => {
+        const unavailable = { available: false, complete: false, addresses: [] };
+        expect(parseKostnadsfriRegisterEnvelopes(withSuppressions(unavailable)).suppressions).toMatchObject(unavailable);
+        for (const patch of [
+          { available: false, complete: true, addresses: [] },
+          { available: false, complete: false },
+          { addresses: [{ email: "", suppressedAt: "2026-12-13T07:30:00.000Z", source: "reply" }] },
+          { addresses: [{ email: "nej@exempel.se", suppressedAt: "igår", source: "reply" }] },
+          { addresses: [{ email: "nej@exempel.se", suppressedAt: "2026-12-13T07:30:00.000Z" }] },
+          { complete: "yes" },
+        ]) {
+          expect(() => parseKostnadsfriRegisterEnvelopes(withSuppressions(patch)), JSON.stringify(patch)).toThrow();
+        }
+      });
     });
 
     describe("direct-link steps (additive)", () => {

@@ -521,6 +521,16 @@ export const FIXER_REGISTRY: readonly FixerRegistryEntry[] = [
     ownerPhase: "pre-syntax",
   },
   {
+    id: "fragment-link-fixer",
+    category: "mechanical-misc",
+    risk: "safe",
+    sourcePath: "src/lib/gen/autofix/rules/fragment-link-fixer.ts",
+    targetFailureMode: "Repeating a same-page next/link fragment leaves the visitor at the wrong scroll position",
+    triggers: ["next/link with a literal hash target and no router props"],
+    status: "active",
+    ownerPhase: "pre-syntax",
+  },
+  {
     id: "lucide-link-fixer",
     category: "mechanical-misc",
     risk: "safe",

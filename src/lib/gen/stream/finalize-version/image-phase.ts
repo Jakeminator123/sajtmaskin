@@ -5,6 +5,7 @@ import { materializeImages, type MaterializeResult } from "@/lib/gen/post-proces
 import { createOpeningAiImage, type OpeningAiImage } from "@/lib/gen/post-process/ai-opening-image";
 import { openingSubjectSource } from "@/lib/gen/post-process/opening-image-prefetch";
 import { addGalleryPhotoCredits } from "@/lib/gen/post-process/gallery-photo-literals";
+import { withCurrentStockPhotoFallback } from "@/lib/gen/post-process/priority-stock-photo";
 import {
   addStockPhotoCredits,
   applyStockPhotoFallback,
@@ -19,7 +20,7 @@ export type MaterializedPhotoCredits = Pick<MaterializeResult, "credits" | "gall
 /** Runs on every finalize path, also without materialization. A saved
  * fallback graphic under the heading therefore goes when the file is emitted again. */
 export function applyMaterializedPhotoCredits(content: string, result?: MaterializedPhotoCredits): string {
-  const withStockCredits = addStockPhotoCredits(settleOpeningFallbacks(content), result?.credits);
+  const withStockCredits = addStockPhotoCredits(settleOpeningFallbacks(withCurrentStockPhotoFallback(content)), result?.credits);
   return addGalleryPhotoCredits(withStockCredits, result?.galleryCredits, result?.galleryFallbacks);
 }
 
@@ -48,7 +49,9 @@ export async function runDeepImageMaterialization(params: {
    */
   campaignDraftOpening?: boolean;
 }) {
-  const { content, buildSpec, previousFiles, originalPrompt, maxReplacements, campaignDraftOpening } = params;
+  const { buildSpec, previousFiles, originalPrompt, maxReplacements, campaignDraftOpening } = params;
+  // A saved file with the fallback from before it had a size (G1) is read as the current fallback.
+  const content = withCurrentStockPhotoFallback(params.content);
   const aiOpeningImage = campaignDraftOpening ? undefined
     : (params.imageGenerations === true ? params.openingAiImage : undefined) ??
       createOpeningAiImage({ chatId: params.chatId, imageGenerations: params.imageGenerations });

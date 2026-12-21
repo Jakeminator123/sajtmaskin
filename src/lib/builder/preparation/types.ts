@@ -26,7 +26,13 @@ export type PreparationRegisterAddressSuggestion = {
   status: "unconfirmed";
 };
 
+export const MAX_SOURCE_PHOTOS = 6;
+
+/** Approved project copies only. Never persist links to unapproved candidates or web text. */
+export type SourcePhoto = { id: string | number; url: string; sourceKey: string; hero?: true };
+
 export type PreparationBasisV1 = {
+  sourcePhotos?: SourcePhoto[];
   version: 1;
   entry: PreparationEntry;
   /** The customer's order text, at most `PREPARATION_PROMPT_MAX_CHARS`. */

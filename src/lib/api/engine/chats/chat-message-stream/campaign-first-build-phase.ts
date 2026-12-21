@@ -34,9 +34,9 @@ import { CAMPAIGN_DRAFT_REFERENCE_PURPOSE, type RequestAttachment } from "@/lib/
 import { generationAbortSignal } from "@/lib/gen/stream/generation-work";
 import { getDossiersByCapability } from "@/lib/gen/dossiers/registry";
 import { alinaPlanPageTopics, alinaPlanUntickedCapabilities } from "@/lib/kostnadsfri/alina-plan";
-import { buildCampaignFirstBuildContext, campaignDraftLeads } from "@/lib/kostnadsfri/campaign-first-build";
-import { alinaPlanSiteFor } from "@/lib/kostnadsfri/draft-floor";
-import { withDraftLook } from "@/lib/kostnadsfri/draft-look";
+import { buildCampaignFirstBuildContext, campaignBuildSketch, campaignDraftLeads } from "@/lib/kostnadsfri/campaign-first-build";
+import { alinaPlanSiteFor, draftSectionRefs } from "@/lib/kostnadsfri/draft-floor";
+import { renderSiteEffectsModule, SITE_EFFECTS_PATH } from "@/lib/alina-library/sketch/markers";
 import { quickDraftPhotos, type QuickDraftPhoto } from "@/lib/kostnadsfri/quick-builder-files";
 import { renderQuickDraftJpeg } from "@/lib/kostnadsfri/quick-email-image";
 import { MAX_QUICK_EMAIL_IMAGE_BYTES } from "@/lib/kostnadsfri/quick-email-image-store";
@@ -231,12 +231,29 @@ export async function runCampaignFirstBuildPhase(params: {
   const confirmedFacts = await loadBusinessFactsForProject(params.projectId);
   let context: string;
   let photos: QuickDraftPhoto[];
+  let reference: QuickSite | null = null;
   try {
     // FOTO (ägarbeslut 2026-12-10): a photo draft's photographs, made from the
     // stored draft exactly as its version stores them, whatever the style. Only
     // the server sets them, so no request can name a file or its bytes.
-    photos = quickDraftPhotos(withDraftLook(input.site, input.look));
-    context = buildCampaignFirstBuildContext(input, { draftLeads, photos, confirmedFacts });
+    const planSketch = campaignBuildSketch(input);
+    const { site, floor, sketch } = planSketch;
+    photos = quickDraftPhotos(site);
+    context = buildCampaignFirstBuildContext(input, { draftLeads, photos, confirmedFacts, planSketch });
+    if (floor.motion && sketch) {
+      parsedMeta.campaignEffects = { path: SITE_EFFECTS_PATH, content: renderSiteEffectsModule(sketch) };
+    }
+    // The portable HTML can only reflect an edited hero. A conflicting screenshot
+    // is worse than the existing text-only design reference.
+    const headings = input.edits?.headings ?? [];
+    // Even the first screen can link to removed sections (e.g. Om oss in the masthead).
+    const showDraft = draftLeads && floor.sections.filter((section) => section.source === "draft").length
+      === draftSectionRefs(site).length;
+    if (showDraft && !headings.length) reference = site;
+    else if (showDraft && headings.every(({ key }) => key === "hero-start-1")) {
+      const heading = floor.sections.find((section) => section.kind === "hero")?.heading;
+      if (heading) reference = { ...site, heading };
+    }
   } catch (error) {
     // A stored draft this code cannot describe: ours, and trying again does not help.
     return campaignDraftUnavailable("undescribable", chatId, error);
@@ -265,7 +282,7 @@ export async function runCampaignFirstBuildPhase(params: {
   const customerSignal = generationAbortSignal(params.req);
   const briefSignal = createServerAutoBriefSignal(customerSignal, CAMPAIGN_FIRST_BUILD_BRIEF_TIMEOUT_MS);
   // The picture is taken while the brief is written, so it adds no wait.
-  const draftImage = draftLeads ? campaignDraftReferenceImage(withDraftLook(input.site, input.look), customerSignal) : null;
+  const draftImage = reference ? campaignDraftReferenceImage(reference, customerSignal) : null;
   const generated = await tryGenerateServerAutoBrief({
     ...request,
     modelTier: params.resolvedModelTier,
@@ -285,7 +302,7 @@ export async function runCampaignFirstBuildPhase(params: {
     durationMs: Date.now() - startedAt,
     limitMs: CAMPAIGN_FIRST_BUILD_BRIEF_TIMEOUT_MS,
   };
-  if (draftImage) parsedMeta.campaignDraftLead = { image: await draftImage };
+  if (draftLeads) parsedMeta.campaignDraftLead = { image: await draftImage };
   debugLog("orchestration", "Campaign first build brief", {
     chatId,
     ...briefOutcome,

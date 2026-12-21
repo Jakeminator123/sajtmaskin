@@ -42,6 +42,7 @@ import { getTemplateCatalogItemById } from "@/lib/templates/template-catalog";
 import { PreviewModal } from "@/components/templates/preview-modal";
 import { TemplatePreviewMedia } from "@/components/templates/template-preview-media";
 import { toast } from "sonner";
+import { projectCreateErrorMessage } from "./project-create-error";
 
 // Icon mapping - includes all icons used in V0_CATEGORIES
 const iconMap: Record<string, React.ComponentType<{ className?: string }>> = {
@@ -140,6 +141,7 @@ export default function CategoryPage() {
         router.push(toBuilderStartHref(params));
       } catch (error) {
         console.error("Failed to create project:", error);
+        toast.error(projectCreateErrorMessage(error));
         setIsCreating(false);
       }
     }
@@ -169,6 +171,7 @@ export default function CategoryPage() {
       router.push(toBuilderStartHref(params));
     } catch (error) {
       console.error("Failed to create project:", error);
+      toast.error(projectCreateErrorMessage(error));
       setIsCreating(false);
     }
   };
@@ -241,6 +244,7 @@ export default function CategoryPage() {
       router.push(toBuilderStartHref(params));
     } catch (error) {
       console.error("Failed to create project:", error);
+      toast.error(projectCreateErrorMessage(error));
       setIsCreating(false);
     }
   };
@@ -444,6 +448,7 @@ function V0TemplateCard({
       router.push(toBuilderStartHref(params));
     } catch (error) {
       console.error("Failed to create project from template:", error);
+      toast.error(projectCreateErrorMessage(error));
       setIsCreating(false);
     }
   };

@@ -103,10 +103,22 @@ describe("buildAgentComponentSeeds", () => {
 });
 
 describe("start_build-referenser (B3, B4)", () => {
-  it("tar kapabilitets-id och högst två giltiga register-id", () => {
+  it("tar kapabilitets-id och giltiga register-id, filtrerar ogiltiga", () => {
     expect(parseAgentBuildReferences({
       capabilities: ["Booking", "contact-form", "Ogiltig id!"],
+      components: ["@shadcn/a", "@shadcnblocks/b", "@okänt/d"],
+    })).toEqual({
+      references: { capabilities: ["booking", "contact-form"], components: ["@shadcn/a", "@shadcnblocks/b"] },
+      overflow: null,
+    });
+  });
+
+  it("kapar aldrig ett tredje giltigt register-id: det blir overflow", () => {
+    expect(parseAgentBuildReferences({
       components: ["@shadcn/a", "@shadcnblocks/b", "@shadcn/c", "@okänt/d"],
-    })).toEqual({ capabilities: ["booking", "contact-form"], components: ["@shadcn/a", "@shadcnblocks/b"] });
+    })).toEqual({
+      references: { components: ["@shadcn/a", "@shadcnblocks/b", "@shadcn/c"] },
+      overflow: { components: 3 },
+    });
   });
 });

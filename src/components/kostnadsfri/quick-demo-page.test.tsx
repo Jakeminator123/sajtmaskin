@@ -5,13 +5,16 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { resetAlinaAvatarConfigForTests } from "@/lib/avatar/use-alina-config";
 import { ALINA_CLOSING_LINES, alinaQuestionCountText, buildAlinaStart } from "@/lib/kostnadsfri/alina-questions";
 import { alinaOpeningLine } from "@/lib/kostnadsfri/alina-voice-lines";
-import { draftPlanParts } from "@/lib/kostnadsfri/draft-floor";
+import { draftPlanParts, draftSectionRefs } from "@/lib/kostnadsfri/draft-floor";
 import { draftLookOptions } from "@/lib/kostnadsfri/draft-look";
 import { renderThemedQuickSiteHtml, type ThemedQuickSite } from "@/lib/kostnadsfri/quick-site-themed";
+import { preparePhotoQuickSite, quickSketchPhotos, renderQuickSiteHtml } from "@/lib/kostnadsfri/quick-site";
 import { QUICK_THEMES } from "@/lib/kostnadsfri/quick-site-themes";
 import { LANYARD_CONSENT_KEY } from "@/components/landing-v2/lanyard-consent";
 import { ALINA_BLUEPRINT_LINE, ALINA_OPEN_LINE } from "./alina-cube";
 import { ALINA_SCENE_MIN_AREA_PX, QuickDemoPage } from "./quick-demo-page";
+// Compile the lazy component with the fixture, outside the DOM query timeout.
+import "./MailSketch";
 
 const consent = vi.hoisted(() => ({ accepted: false, listeners: [] as Array<() => void> }));
 vi.mock("@/lib/ads/fire-google-ads-conversion", () => ({
@@ -189,6 +192,11 @@ const mailProps = { ...props, viewKey: "m".repeat(27), alina };
 
 type Call = [string, RequestInit];
 const bodyOf = (call: unknown) => JSON.parse(String((call as Call)[1].body));
+// The delayed funnel batch can arrive on either side of pageshow. Check every
+// demo request, excluding only telemetry and the separately tested voice config.
+const demoActions = (calls: unknown[]) => calls
+  .filter((call) => !["/api/kostnadsfri/jalles-taxi-ab/steg", "/api/alina/config"].includes((call as Call)[0]))
+  .map((call) => bodyOf(call).kind);
 
 /** Svarar på tillståndsanropet med `state` och på byggaranropet med `builder`. */
 function answerFlow(state: object, builder?: () => Promise<Response>) {
@@ -399,16 +407,71 @@ describe("QuickDemoPage med Alinas frågor (mejlets korta länk)", () => {
     await within(panel).findByRole("alert");
   });
 
-  it("förväljer på kuben de delar skissen har en sektion för, och skickar dem (SKISSGOLV2)", async () => {
+  it("visar båda byggbilderna även när kunden väljer bort utbudet", async () => {
+    answerFlow({ remaining: 3, canStart: true, inBuilder: false });
+    const cafe = preparePhotoQuickSite({ companyName: "Fika AB", industry: "Restaurang/Café", businessDescription: "Kafé med kaffe och bakverk." })!;
+    const photos = quickSketchPhotos(cafe)!;
+    const html = renderQuickSiteHtml(cafe);
+    render(<QuickDemoPage {...mailProps} companyName={cafe.companyName} initialHtml={html}
+      alina={{ ...buildAlinaStart(cafe), planSections: draftSectionRefs(cafe), planPhotos: photos }} />);
+    const visual = within(await screen.findByRole("group", { name: "Visuell skiss" }));
+    for (const photo of [photos.hero, photos.detail]) {
+      expect(html.includes(photo.src)).toBe(true);
+      expect(visual.getByRole("img", { name: photo.alt }).style.backgroundImage.includes(photo.src)).toBe(true);
+    }
+    const heroPhoto = () => visual.getByRole("img", { name: photos.hero.alt });
+    expect(heroPhoto().classList.contains("absolute")).toBe(true);
+    expect(heroPhoto().closest<HTMLElement>('[style*="--font-heading"]')?.style.getPropertyValue("--font-heading")).toContain("Georgia");
+    fireEvent.click(visual.getAllByRole("button", { name: /^Redigera / })[0]);
+    fireEvent.change(screen.getByLabelText("Rubrik"), { target: { value: "Priser och öppettider" } });
+    fireEvent.click(screen.getByRole("button", { name: "Spara rubrik" }));
+    expect(visual.getByRole("heading", { name: "Priser och öppettider", level: 1 })).toBeTruthy();
+    expect(heroPhoto().style.backgroundImage.includes(photos.hero.src)).toBe(true);
+    const detail = () => visual.getByRole("img", { name: photos.detail.alt }).parentElement!;
+    expect(detail().textContent).toContain("För fikat");
+    fireEvent.click(screen.getByRole("button", { name: "Meny och utbud" }));
+    expect(detail().textContent).toContain("Kontakt");
+    expect(visual.queryByText(/För fikat/)).toBeNull();
+  });
+
+  it("visar mejlets skiss direkt och skickar ändringar, rörelse och valda delar ihop", async () => {
     const fetchMock = answerFlow({ remaining: 3, canStart: true, inBuilder: false }, async () => new Response(JSON.stringify({ error: "Försök igen." }), { status: 503 }));
     // Transport förväljer inte «Om oss», men skissen har en om-sektion: kuben visar den ikryssad.
     expect(draftPlanParts(site)).toContain("om-oss");
-    render(<QuickDemoPage {...mailProps} alina={{ ...alina, planDraftParts: draftPlanParts(site) }} />);
+    render(<QuickDemoPage {...mailProps} alina={{ ...alina, planSections: draftSectionRefs(site) }}
+      draftLooks={{ site, options: draftLookOptions(QUICK_THEMES.transport.palettes) }} />);
     await screen.findByRole("heading", { name: alina.questions[0].prompt });
     const panel = screen.getByRole("complementary", { name: "Alina, Sajtmaskins sajtagent" });
+    const visual = await screen.findByRole("group", { name: "Visuell skiss" });
+    expect(screen.queryByTitle("Skiss för Jalles Taxi AB")).toBeNull();
+    expect(within(visual).getByTitle("Illustration").getAttribute("sandbox")).toBe("");
+    expect(within(visual).getByTitle("Illustration").getAttribute("srcdoc")).toContain('class="art"');
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(within(visual).getAllByText("Taxi · Kiruna").length).toBeGreaterThan(0);
+    const headingStyle = () => visual.querySelector<HTMLElement>('[style*="--font-heading"]')?.style;
+    const original = headingStyle()?.getPropertyValue("--font-heading");
+    fireEvent.click(within(sideOf(panel, "style")).getByRole("button", { name: /Redaktionell/ }));
+    expect(headingStyle()?.getPropertyValue("--font-heading")).toContain("Georgia");
+    expect(headingStyle()?.getPropertyValue("--radius")).toBe("0px");
+    fireEvent.click(within(sideOf(panel, "style")).getByRole("button", { name: /Som skissen/ }));
+    expect(headingStyle()?.getPropertyValue("--font-heading")).toBe(original);
+    fireEvent.click(within(panel).getByRole("button", { name: "Flygtaxi" }));
+    expect(within(visual).getAllByText("Flygtaxi").length).toBeGreaterThan(1);
+    fireEvent.click(within(visual).getAllByRole("button", { name: /^Redigera / })[0]);
+    const dialog = within(await screen.findByRole("dialog", { name: "Ändra rubrik" }));
+    fireEvent.change(dialog.getByLabelText("Rubrik"), { target: { value: "Taxi från Kiruna" } });
+    fireEvent.click(dialog.getByRole("button", { name: "Spara rubrik" }));
+    expect(await within(visual).findByText("Taxi från Kiruna")).toBeTruthy();
+    fireEvent.change(screen.getByLabelText("Rörelse"), { target: { value: "minimal" } });
+    const toggle = within(panel).getByRole("button", { name: "Om oss" });
+    const count = visual.querySelectorAll("section").length;
+    fireEvent.click(toggle);
+    expect(visual.querySelectorAll("section")).toHaveLength(count - 1);
+    fireEvent.click(toggle);
     fireEvent.click(within(panel).getByRole("button", { name: "Bygg vår sajt" }));
     await screen.findByTestId("alina-handoff");
     const builderCall = fetchMock.mock.calls.find((call) => bodyOf(call).kind === "builder");
+    expect(bodyOf(builderCall).start.edits).toEqual({ headings: [{ key: "hero-start-1", title: "Taxi från Kiruna" }], motion: "minimal" });
     expect(bodyOf(builderCall).start.sections).toEqual(["start", "tjanster", "bokning", "omrade", "om-oss", "kontakt"]);
     await within(panel).findByRole("alert");
   });
@@ -499,7 +562,7 @@ describe("QuickDemoPage med Alinas frågor (mejlets korta länk)", () => {
     expect(await screen.findByRole("button", { name: "Ladda om sidan" })).toBeTruthy();
     expect(screen.queryByRole("heading", { name: alina.questions[0].prompt })).toBeNull();
     expect(screen.queryByRole("log")).toBeNull();
-    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(demoActions(fetchMock.mock.calls)).toEqual(["state", "state"]);
   });
 
   it("visar kortet för en länk som inte får starta när kontot har sparats under tiden (403 efter bakåtknappen)", async () => {
@@ -1150,6 +1213,7 @@ describe("QuickDemoPage med Alinas röst", () => {
       if (url === "/api/alina/config") {
         return typeof config === "function" ? config() : new Response(JSON.stringify(config), { status: 200 });
       }
+      if (url === "/api/kostnadsfri/jalles-taxi-ab/steg") return new Response(null, { status: 204 });
       expect(JSON.parse(String(init?.body)).kind).toBe("state");
       return new Response(JSON.stringify(state), { status: 200 });
     });
@@ -1261,7 +1325,7 @@ describe("QuickDemoPage med Alinas röst", () => {
     await waitFor(() => expect(sideOf(panel, "action").hasAttribute("data-current")).toBe(true));
     // The back button's new state call offers the voice again: the choice stands.
     window.dispatchEvent(Object.assign(new Event("pageshow"), { persisted: true }));
-    await waitFor(() => expect(fetchMock.mock.calls.filter(([url]) => url !== "/api/alina/config")).toHaveLength(2));
+    await waitFor(() => expect(demoActions(fetchMock.mock.calls)).toEqual(["state", "state"]));
     await screen.findByRole("heading", { name: personal.questions[0].prompt });
     await settled(fetchMock);
     expect(screen.queryByTitle("Alina i studion")).toBeNull();
@@ -1358,7 +1422,7 @@ describe("QuickDemoPage med Alinas röst", () => {
     voice = false;
     window.dispatchEvent(Object.assign(new Event("pageshow"), { persisted: true }));
     await screen.findByRole("heading", { name: personal.questions[0].prompt });
-    await waitFor(() => expect(fetchMock.mock.calls.filter(([url]) => url !== "/api/alina/config")).toHaveLength(2));
+    await waitFor(() => expect(demoActions(fetchMock.mock.calls)).toEqual(["state", "state"]));
     await settled(fetchMock);
     expect(screen.queryByTitle("Alina i studion")).toBeNull();
     expect(fetchMock.mock.calls.filter(([url]) => url === "/api/alina/config")).toHaveLength(1);

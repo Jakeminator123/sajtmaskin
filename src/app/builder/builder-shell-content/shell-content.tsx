@@ -28,7 +28,7 @@ import {
   type CampaignRegisterTarget,
 } from "@/lib/kostnadsfri/campaign-register-gate";
 import { currentBuilderReturnTo } from "@/lib/builder/pending-builder-draft";
-import { GUIDED_BUILD_SOURCE } from "@/lib/builder/guided-build-choices";
+import { welcomePreparationMode } from "../builder-entry";
 import { useAuthStore } from "@/lib/auth/auth-store";
 import { requestF3Rebuild } from "@/lib/builder/project-env-events";
 import { setBuilderCubeEnabled, useBuilderCubeEnabled } from "@/lib/builder/builder-cube-preference";
@@ -369,16 +369,17 @@ export function BuilderShellContent(vm: BuilderViewModel) {
     vm.cancelActiveGeneration({ stoppedByCustomer: true });
   }, [vm]);
 
-  // L5b PR M: «Förbered» before the first build, only on the builder's own
-  // entry. Guided (risk 4), kostnadsfri, audit and the other landing methods
-  // keep today's welcome.
+  // Only the ordinary builder and the landing page's free text offer preparation.
   const { setAuthModalReason } = vm;
   const requestPreparationSignIn = useCallback(() => setAuthModalReason("builder"), [setAuthModalReason]);
-  const plainBuilderEntry =
-    vm.searchParams.get("source") !== GUIDED_BUILD_SOURCE && !vm.buildMethod && !vm.auditHandoff;
+  const preparationMode = welcomePreparationMode(
+    vm.buildMethod, vm.searchParams.get("source"), Boolean(vm.auditHandoff), vm.searchParams.get("templateId"),
+  );
   const preparationEntry = useMemo(
-    () => (plainBuilderEntry ? { signedIn: vm.isAuthenticated, onRequestSignIn: requestPreparationSignIn } : null),
-    [plainBuilderEntry, requestPreparationSignIn, vm.isAuthenticated],
+    () => preparationMode ? {
+      signedIn: vm.isAuthenticated, onRequestSignIn: requestPreparationSignIn, freeform: preparationMode === "freeform",
+    } : null,
+    [preparationMode, requestPreparationSignIn, vm.isAuthenticated],
   );
 
   // Publiceringsspärrar (postcheck-overlay, fake_form, …) visas inte i chatten
@@ -671,8 +672,10 @@ export function BuilderShellContent(vm: BuilderViewModel) {
               onOpenBuildLog={cubeActive ? showMessageBuildLog : undefined}
               chatId={vm.chatId}
               versionId={vm.activeVersionId}
+              versionFilesRevision={activeVersionSummary?.filesRevision ?? null}
               canonicalVersionStatus={previewStatus.canonical}
               previewVisible={previewStatus.previewVisible}
+              activeVersionIsLatest={activeVersionIsLatest}
               messages={vm.messages}
               showStructuredParts={vm.showStructuredChat}
               onQuickReply={async (text, options) => {

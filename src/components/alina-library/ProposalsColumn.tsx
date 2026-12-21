@@ -1,34 +1,26 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { Check, Eye, MapPin, Plus, SearchX } from "lucide-react";
+import { Eye, MapPin, SearchX } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { Spinner } from "@/components/ui/spinner";
 import type { LibraryProposal } from "@/lib/alina-library/contract";
-import type { SketchPhase } from "@/lib/alina-library/sketch/model";
 import { cn } from "@/lib/utils";
-import { CompatBadge, KindLabel, OpRefusal, SourceChip } from "./lab-bits";
-import type { LabOpError, LabQuestion } from "./lab-state";
+import { CompatBadge, KindLabel, SourceChip } from "./lab-bits";
+import type { LabQuestion } from "./lab-state";
 import { plural } from "./lab-text";
 import { guessKindFromFacts } from "./placement";
 
 export interface ProposalsColumnProps {
   groups: LabQuestion[];
-  /** Alina is answering: proposals can be opened, not added. */
+  registries: { namespace: string; licence: string; customer: boolean }[];
+  customerCatalogue: boolean;
+  onCustomerCatalogue(value: boolean): void;
+  hasQuestions: boolean;
   running: boolean;
-  /** `@registry/name` of every library item already on the sketch. */
-  onSketch: ReadonlySet<string>;
-  opError: LabOpError | null;
   /** Question whose group should scroll into view (from the chat). */
   focusQuestion: { id: string; nonce: number } | null;
-  onOpen(questionId: string, proposal: LibraryProposal): void;
-  onQuickAdd(questionId: string, proposal: LibraryProposal): Promise<boolean>;
-  onJump(phase: SketchPhase): void;
+  onOpen(proposal: LibraryProposal): void;
   className?: string;
-}
-
-export function proposalTarget(questionId: string, proposalId: string): string {
-  return `proposal:${questionId}:${proposalId}`;
 }
 
 const timeFormat = new Intl.DateTimeFormat("sv-SE", { hour: "2-digit", minute: "2-digit" });
@@ -64,25 +56,12 @@ function Facts({ proposal }: { proposal: LibraryProposal }) {
 function ProposalCard({
   proposal,
   questionId,
-  added,
-  locked,
-  error,
   onOpen,
-  onQuickAdd,
-  onJump,
 }: {
   proposal: LibraryProposal;
   questionId: string;
-  added: boolean;
-  /** Alina is answering: the card can be looked at but not added. */
-  locked: boolean;
-  error: LabOpError | null;
   onOpen(): void;
-  onQuickAdd(): Promise<boolean>;
-  onJump(phase: SketchPhase): void;
 }) {
-  const [busy, setBusy] = useState(false);
-  const [justAdded, setJustAdded] = useState(false);
   const titleId = `proposal-${questionId}-${proposal.id}`.replace(/[^a-zA-Z0-9_-]/g, "-");
 
   if (!proposal.facts.exists) {
@@ -99,8 +78,7 @@ function ProposalCard({
             </h4>
             <SourceChip source={proposal.ref} />
             <p className="text-muted-foreground text-xs leading-5">
-              Byggblocket finns inte i biblioteket. Alina kan ha gissat fel namn, så det går inte att lägga på
-              skissen.
+              Byggblocket finns inte i biblioteket.
             </p>
           </div>
         </div>
@@ -145,33 +123,7 @@ function ProposalCard({
           <Eye aria-hidden="true" />
           Visa
         </Button>
-        {added || justAdded ? (
-          <span className="text-brand-teal ml-1 inline-flex items-center gap-1 text-xs">
-            <Check className="size-3.5" aria-hidden="true" />
-            På skissen
-          </span>
-        ) : null}
-        <Button
-          type="button"
-          size="sm"
-          variant={added ? "outline" : "default"}
-          className="ml-auto gap-1.5"
-          disabled={busy || locked}
-          onClick={async () => {
-            setBusy(true);
-            try {
-              const ok = await onQuickAdd();
-              if (ok) setJustAdded(true);
-            } finally {
-              setBusy(false);
-            }
-          }}
-        >
-          {busy ? <Spinner className="size-3.5" /> : <Plus aria-hidden="true" />}
-          {added ? "Lägg till igen" : "Lägg på skissen"}
-        </Button>
       </div>
-      {error ? <OpRefusal error={error} onJump={onJump} className="mx-3 mb-3" /> : null}
     </article>
   );
 }
@@ -203,12 +155,29 @@ export function ProposalsColumn(props: ProposalsColumnProps) {
         {total ? <span className="text-muted-foreground text-xs">{plural(total, "byggblock", "byggblock")}</span> : null}
       </header>
       <div className="scrollbar-thin min-h-0 flex-1 overflow-y-auto px-4 py-4">
+        <details open={!props.hasQuestions} className="mb-4 rounded-lg border p-3 text-sm">
+          <summary className="cursor-pointer font-medium">Sajtmaskins register · {props.registries.length}</summary>
+          <label className="my-3 flex items-center gap-2">
+            <input type="checkbox" checked={props.customerCatalogue} disabled={props.hasQuestions}
+              onChange={(event) => props.onCustomerCatalogue(event.target.checked)} />
+            Prova katalogsökning med kundens licensfilter
+          </label>
+          {props.hasQuestions && <p className="text-muted-foreground text-xs">Starta ett nytt samtal för att byta filter.</p>}
+          <ul className="divide-y">
+            {props.registries.map((registry) => (
+              <li key={registry.namespace} className="flex flex-wrap items-baseline gap-x-3 gap-y-1 py-2">
+                <code className="text-xs">{registry.namespace}</code>
+                <span className="text-muted-foreground text-xs">{registry.licence}</span>
+                {!registry.customer && <span className="ml-auto text-xs">Bara i admin</span>}
+              </li>
+            ))}
+          </ul>
+        </details>
         {groups.length === 0 ? (
-          <div className="text-muted-foreground flex h-full flex-col items-start justify-center gap-2 px-1 text-sm leading-6">
+          <div className="text-muted-foreground flex flex-col items-start gap-2 px-1 text-sm leading-6">
             <p className="text-foreground/90 font-medium">Här lägger Alina fram byggblock.</p>
             <p>
-              Fråga om en del av sidan, så letar hon i biblioteket och visar några att välja mellan. Inget hamnar på
-              skissen förrän du väljer det.
+              Be Alina leta upp en sektion eller effekt och jämför förslagen här.
             </p>
             {props.running ? <p className="fx-shimmer-text">Alina letar just nu …</p> : null}
           </div>
@@ -239,22 +208,14 @@ export function ProposalsColumn(props: ProposalsColumnProps) {
                   </time>
                 </header>
                 <div className="space-y-2.5">
-                  {group.proposals.map((proposal) => {
-                    const target = proposalTarget(group.id, proposal.id);
-                    return (
-                      <ProposalCard
-                        key={proposal.id}
-                        proposal={proposal}
-                        questionId={group.id}
-                        added={props.onSketch.has(`${proposal.ref.registry}/${proposal.ref.name}`)}
-                        locked={props.running}
-                        error={props.opError?.target === target ? props.opError : null}
-                        onOpen={() => props.onOpen(group.id, proposal)}
-                        onQuickAdd={() => props.onQuickAdd(group.id, proposal)}
-                        onJump={props.onJump}
-                      />
-                    );
-                  })}
+                  {group.proposals.map((proposal) => (
+                    <ProposalCard
+                      key={proposal.id}
+                      proposal={proposal}
+                      questionId={group.id}
+                      onOpen={() => props.onOpen(proposal)}
+                    />
+                  ))}
                 </div>
               </section>
             ))}

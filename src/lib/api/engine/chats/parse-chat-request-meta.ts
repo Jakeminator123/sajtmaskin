@@ -16,7 +16,11 @@ import type { CodeFile } from "@/lib/gen/parser";
 import type { SuggestedPage } from "@/lib/gen/route-plan/route-plan-types";
 import type { ScaffoldMode } from "@/lib/gen/scaffolds/types";
 import type { ThemeColors } from "@/lib/builder/theme-presets";
-import { parseAgentBuildOrder, type AgentBuildOrder } from "@/lib/openclaw/agent-build-order";
+import {
+  parseAgentBuildOrderResult,
+  type AgentBuildOrder,
+  type AgentOrderCapacityRejection,
+} from "@/lib/openclaw/agent-build-order";
 import {
   normalizeBuildIntent,
   normalizeBuildMethod,
@@ -44,6 +48,8 @@ function metaBoolOrNull(meta: unknown, key: string): boolean | null {
 export interface ParsedChatRequestMeta {
   engineOperation?: "build";
   buildOrder?: AgentBuildOrder;
+  /** Alina's order is over a cap: the route answers 422 `agent_order_capacity`, nothing is cut. */
+  buildOrderRejection?: AgentOrderCapacityRejection;
   originalCustomerPrompt?: string;
   initBuildChoices?: InitBuildChoicesMeta;
   modelTier: string | null;
@@ -106,6 +112,8 @@ export interface ParsedChatRequestMeta {
    * carries (FOTO). A request can name neither a file nor its bytes.
    */
   campaignDraftPhotos?: CodeFile[];
+  /** Computed only on the server from the invitation's approved sketch. */
+  campaignEffects?: import("@/lib/builder/preparation/to-create-request").SketchBuildInput["pinnedFiles"][number];
   designThemePreset: string | null;
   promptAssistModel: string | null;
   promptAssistDeep: boolean | null;
@@ -149,7 +157,9 @@ export function campaignDraftReferenceAttachments(parsedMeta: Pick<ParsedChatReq
 export function parseChatRequestMeta(meta: unknown): ParsedChatRequestMeta {
   const { scaffoldMode, scaffoldId } = extractScaffoldSettingsFromMeta(meta);
   const buildMethod = normalizeBuildMethod(metaString(meta, "buildMethod"));
-  const buildOrder = parseAgentBuildOrder((meta as { buildOrder?: unknown } | null)?.buildOrder);
+  const buildOrderParse = parseAgentBuildOrderResult((meta as { buildOrder?: unknown } | null)?.buildOrder);
+  const buildOrder = buildOrderParse && "order" in buildOrderParse ? buildOrderParse.order : null;
+  const buildOrderRejection = buildOrderParse && "rejected" in buildOrderParse ? buildOrderParse.rejected : undefined;
   const planMode = metaBool(meta, "planMode");
   // An older Sajtagent client identifies a submitted build with its order.
   const isBuild = !planMode && (metaString(meta, "engineOperation") === "build" || Boolean(buildOrder));
@@ -158,6 +168,7 @@ export function parseChatRequestMeta(meta: unknown): ParsedChatRequestMeta {
   const parsed: ParsedChatRequestMeta = {
     ...(isBuild && { engineOperation: "build" }),
     ...(preparation && { preparation }),
+    ...(buildOrderRejection && { buildOrderRejection }),
     ...(buildOrder && { buildOrder, originalCustomerPrompt: buildOrder.originalCustomerPrompt }),
     modelTier: metaString(meta, "modelTier"),
     buildMethod,

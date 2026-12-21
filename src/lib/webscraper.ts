@@ -136,15 +136,54 @@ function looksLikeLogo(value: string): boolean {
 
 type CheerioRoot = ReturnType<Awaited<ReturnType<typeof getCheerio>>["load"]>;
 
+type PageImage = ScrapedSiteImage & { larger?: string[] };
+
+/** No network requests here. Preview a concrete size before approving any copy. */
+function largerImageSources(raw: string, base: URL, srcset?: string, linked?: string): string[] {
+  const src = URL.parse(raw, base);
+  if (!src || src.protocol !== "https:" || src.username || src.password || !validateSsrfTarget(src).ok) return [];
+  const alternatives = new Set<string>();
+  const add = (value: string) => {
+    const url = URL.parse(value, base);
+    if (!url || url.protocol !== "https:" || url.username || url.password || url.href.length > 2048 ||
+        !validateSsrfTarget(url).ok || /\.(?:svg|ico|avif)$/i.test(url.pathname)) return;
+    url.hash = "";
+    if (url.href !== src.href) alternatives.add(url.href);
+  };
+  if (linked && IMAGE_EXTENSION_RE.test(URL.parse(linked, base)?.pathname ?? "")) add(linked);
+  // Standard WordPress thumbnail naming. Keep signed and off-site URLs intact.
+  if (src.origin === base.origin && !src.search && src.pathname.includes("/wp-content/uploads/")) {
+    add(src.href.replace(/-\d{2,5}x\d{2,5}(?=\.(?:jpe?g|png|webp)$)/i, ""));
+  }
+  const candidates: { url: string; size: number; density: number }[] = [];
+  let declaredSize = 0;
+  src.hash = "";
+  for (const entry of (srcset ?? "").slice(0, 8192).split(/,\s+|(?<=[wx]),/, 32)) {
+    const match = /^(\S+)(?:\s+(\d{1,5}(?:\.\d{1,2})?)(w|x))?$/.exec(entry.trim());
+    if (!match) continue;
+    // Only explicit width descriptors are comparable. The picker measures the actual files.
+    const size = match[3] === "w" ? Number(match[2]) : 0;
+    const url = URL.parse(match[1]!, base);
+    if (!url) continue;
+    url.hash = "";
+    if (url.href === src.href) declaredSize = Math.max(declaredSize, size);
+    else candidates.push({ url: url.href, size, density: Number(match[2]) || 1 });
+  }
+  for (const { url, size } of candidates.sort((a, b) => b.size - a.size || b.density - a.density)) {
+    if (!size || size > declaredSize) add(url);
+  }
+  return [...alternatives].slice(0, 3);
+}
+
 function extractSiteImages(
   $: CheerioRoot,
   baseUrl: URL,
   options?: { allowExtensionless: boolean; faviconAsLogo?: boolean },
-): ScrapedSiteImage[] {
-  const seen = new Set<string>();
-  const collected: ScrapedSiteImage[] = [];
+): PageImage[] {
+  const seen = new Map<string, PageImage>();
+  const collected: PageImage[] = [];
 
-  const push = (raw: string | undefined, alt: string | undefined, kind: ScrapedSiteImage["kind"]) => {
+  const push = (raw: string | undefined, alt: string | undefined, kind: ScrapedSiteImage["kind"], larger?: string[]) => {
     const abs = raw ? absoluteUrl(raw, baseUrl) : null;
     if (!abs) return;
     let candidate = abs;
@@ -156,13 +195,20 @@ function extractSiteImages(
     } else if (!IMAGE_EXTENSION_RE.test(abs)) {
       return;
     }
-    if (seen.has(candidate)) return;
-    seen.add(candidate);
-    collected.push({
+    const existing = seen.get(candidate);
+    if (existing) {
+      if (larger?.length) existing.larger = [...new Set([...(existing.larger ?? []), ...larger])].slice(0, 3);
+      if (options?.allowExtensionless && !existing.alt && alt?.trim()) existing.alt = alt.trim();
+      return;
+    }
+    const image: PageImage = {
       url: candidate,
+      ...(larger?.length ? { larger } : {}),
       ...(alt?.trim() ? { alt: alt.trim() } : {}),
       kind,
-    });
+    };
+    seen.set(candidate, image);
+    collected.push(image);
   };
 
   push(
@@ -194,7 +240,15 @@ function extractSiteImages(
     if (looksLikeLogo([alt, src, node.attr("class"), node.attr("id")].filter(Boolean).join(" "))) {
       return;
     }
-    push(src, alt, "content");
+    let larger: string[] | undefined;
+    if (options?.allowExtensionless && collected.length < 20) {
+      const sets = [node.attr("data-srcset") || node.attr("srcset")];
+      node.parent("picture").children("source").slice(0, 4).each((_, source) => {
+        sets.push($(source).attr("data-srcset") || $(source).attr("srcset"));
+      });
+      larger = largerImageSources(src, baseUrl, sets.filter(Boolean).join(", "), node.closest("a").attr("href"));
+    }
+    push(src, alt, "content", larger);
   });
 
   return collected;
@@ -867,6 +921,41 @@ async function parsePage(html: string, url: string, responseTime: number, logger
   };
 }
 
+/** Public contact candidates only. Keep the footer, skip query strings, link bodies and tracking data. */
+function sourceContact($: ReturnType<Awaited<ReturnType<typeof getCheerio>>["load"]>) {
+  const contact: { email?: string; phone?: string } = {};
+  const email = /^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}$/;
+  $("a[href]").each((_, el) => {
+    const href = ($(el).attr("href") ?? "").trim().split(/[?#]/, 1)[0];
+    if (/^mailto:/i.test(href) && !contact.email) {
+      const value = href.slice(7).trim();
+      if (value.length <= 254 && email.test(value)) contact.email = value;
+    }
+    if (/^tel:/i.test(href) && !contact.phone) {
+      const value = href.slice(4).replace(/[\s().-]/g, "");
+      if (/^\+?\d{6,15}$/.test(value)) contact.phone = value;
+    }
+    if (contact.email && contact.phone) return false;
+  });
+  if (!contact.email) {
+    // Text from neighbouring elements must never become part of the address.
+    $("body, body *").each((_, element) => {
+      for (const node of element.children) {
+        if (node.type !== "text" || !node.data.includes("@")) continue;
+        const value = node.data.split(/[\s,;:<>()\[\]"“”]+/u)
+          .filter((word) => word.length <= 256)
+          .map((word) => word.replace(/[.!?]+$/, ""))
+          .find((word) => word.length <= 254 && email.test(word));
+        if (value) {
+          contact.email = value;
+          return false;
+        }
+      }
+    });
+  }
+  return contact.email || contact.phone ? contact : undefined;
+}
+
 /** Read only the supplied document. The audit's link and CMS fallbacks stay out of this path. */
 export async function readPublicSourcePage(url: string, signal?: AbortSignal): Promise<import("@/lib/openclaw/source-page").PublicSourcePage> {
   const page = await fetchPage(url, 1_500_000, signal);
@@ -876,6 +965,7 @@ export async function readPublicSourcePage(url: string, signal?: AbortSignal): P
   // The logo usually sits in the header's <nav>: collect pictures before the
   // navigation and footer leave the text passages. A favicon is no logo.
   const images = extractSiteImages($, new URL(page.finalUrl), { allowExtensionless: true, faviconAsLogo: false });
+  const contact = sourceContact($);
   $("nav, footer").remove();
   const main = $("main, article, [role='main']").first();
   const body = main.length ? main : $("body");
@@ -894,10 +984,13 @@ export async function readPublicSourcePage(url: string, signal?: AbortSignal): P
     url: page.finalUrl,
     title: $("title").text().trim().slice(0, 150),
     passages: [...passages],
+    ...(contact && { contact }),
     images: images
       .filter((image) => image.url.length <= 2_048)
       .slice(0, 20)
-      .map(({ url, alt, kind }) => ({ url, alt: alt?.slice(0, 160), ...(kind === "logo" && { kind }) })),
+      .map(({ url, alt, kind, larger }) => ({
+        url, alt: alt?.slice(0, 160), ...(kind === "logo" && { kind }), ...(larger?.length && { larger }),
+      })),
   };
 }
 

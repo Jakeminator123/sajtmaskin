@@ -1,6 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { getServerEnv, resetServerEnvCacheForTests, stripeProductionKeyIssues } from "./env";
+import {
+  getServerEnv,
+  resetServerEnvCacheForTests,
+  stripeLiveKeysOutsideProduction,
+  stripeProductionKeyIssues,
+} from "./env";
 
 afterEach(() => {
   resetServerEnvCacheForTests();
@@ -59,6 +64,58 @@ describe("getServerEnv Stripe production guard", () => {
     vi.stubEnv("STRIPE_SECRET_KEY", "sk_live_ok");
     vi.stubEnv("NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY", "pk_live_ok");
     expect(getServerEnv().STRIPE_SECRET_KEY).toBe("sk_live_ok");
+  });
+});
+
+// F-05: live-nycklar hör bara hemma i produktion.
+describe("live Stripe keys outside production", () => {
+  const live = { STRIPE_SECRET_KEY: "sk_live_x", NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY: "pk_live_x" };
+  const test = { STRIPE_SECRET_KEY: "sk_test_x", NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY: "pk_test_x" };
+
+  it.each([
+    ["preview", live, ["STRIPE_SECRET_KEY", "NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY"]],
+    ["development", live, ["STRIPE_SECRET_KEY", "NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY"]],
+    ["preview", { STRIPE_SECRET_KEY: " sk_live_x" }, ["STRIPE_SECRET_KEY"]],
+    ["development", { NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY: "pk_live_x" }, ["NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY"]],
+    ["production", live, []],
+    [undefined, live, []],
+    ["preview", test, []],
+    ["development", test, []],
+    ["preview", {}, []],
+    ["development", {}, []],
+    [undefined, {}, []],
+  ] as const)("VERCEL_ENV=%s refuses %o → %o", (vercelEnv, keys, refused) => {
+    expect(stripeLiveKeysOutsideProduction({ VERCEL_ENV: vercelEnv, ...keys })).toEqual(refused);
+  });
+
+  it.each(["preview", "development"])(
+    "drops live keys on %s without failing the deploy",
+    (vercelEnv) => {
+      vi.stubEnv("VERCEL_ENV", vercelEnv);
+      vi.stubEnv("STRIPE_SECRET_KEY", "sk_live_must_not_charge");
+      vi.stubEnv("NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY", "pk_live_must_not_charge");
+      const errors = vi.spyOn(console, "error").mockImplementation(() => {});
+      try {
+        const env = getServerEnv();
+        expect(env.STRIPE_SECRET_KEY).toBeUndefined();
+        expect(env.NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY).toBeUndefined();
+        expect(errors.mock.calls.flat().join(" ")).not.toContain("must_not_charge");
+      } finally {
+        errors.mockRestore();
+      }
+    },
+  );
+
+  it("keeps test keys on preview and starts without any Stripe key", () => {
+    vi.stubEnv("VERCEL_ENV", "preview");
+    vi.stubEnv("STRIPE_SECRET_KEY", "sk_test_ok");
+    expect(getServerEnv().STRIPE_SECRET_KEY).toBe("sk_test_ok");
+
+    resetServerEnvCacheForTests();
+    vi.stubEnv("VERCEL_ENV", "development");
+    vi.stubEnv("STRIPE_SECRET_KEY", undefined);
+    vi.stubEnv("NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY", undefined);
+    expect(getServerEnv().STRIPE_SECRET_KEY).toBeUndefined();
   });
 });
 

@@ -20,6 +20,7 @@ import {
   STALLED_BUILD_MESSAGES,
   startBuildCheck,
   SYSTEM_AUTOFIX_UNVERIFIED_REASON,
+  VERSION_REPAIR_CAP_CODE,
 } from "./build-request";
 import { toast } from "sonner";
 import { MODEL_LABELS, canonicalizeModelId, canonicalModelIdToOwnModelId, getBuildProfileId } from "@/lib/models/catalog";
@@ -853,6 +854,18 @@ export function useSendMessage(
               }),
             }));
             return { status: "rejected", reason: "repair_cap_reached", turnRecorded: false };
+          }
+          // SM-204: the version's repair cap (SM-200) refused the repair before
+          // any work. The server's text is shown once; the reason and the time
+          // the cap lifts let the automatic fix leave the version alone.
+          if (response.status === 403 && errorData?.code === VERSION_REPAIR_CAP_CODE) {
+            const message = typeof errorData.error === "string" && errorData.error.trim()
+              ? errorData.error
+              : "Den här versionen kan inte repareras igen just nu. Inga credits drogs.";
+            const reopensAt = typeof errorData.reopensAt === "string" ? errorData.reopensAt : undefined;
+            toast.error(message);
+            settleRejectedTurn(message);
+            return { status: "rejected", reason: VERSION_REPAIR_CAP_CODE, turnRecorded: false, ...(reopensAt && { reopensAt }) };
           }
           // SM-201: the server could not verify the automatic fix (a newer
           // version, a second attempt). Nothing ran or was charged; the turn

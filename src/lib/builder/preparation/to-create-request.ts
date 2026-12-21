@@ -31,6 +31,7 @@ import type { ScaffoldId } from "@/lib/gen/scaffolds/types";
 import type { OrchestrationInput } from "@/lib/gen/orchestrate/types";
 import { MAX_CHAT_MESSAGE_CHARS } from "@/lib/builder/prompt-limits";
 import type { BusinessFactsPersisted } from "@/lib/projects/business-facts-schema";
+import { omitRepeatedSketchAddresses, sketchAddresses } from "./sketch-addresses";
 import type { SuggestedPage } from "@/lib/gen/route-plan/route-plan-types";
 import type { createChatSchema } from "@/lib/validations/chat-schemas";
 import { sketchStartChars } from "./capacity";
@@ -158,7 +159,7 @@ export function preparedCreateRequest(
     return { ok: false, reason: "sketch_rejected",
       items: plan.report.filter((item) => item.outcome === "rejected").map((item) => item.customerText) };
   }
-  const choices: InitBuildChoices = plan
+  const planned: InitBuildChoices = plan
     ? {
         ...basis.choices,
         pageCount: plan.choices.pageCount,
@@ -168,11 +169,18 @@ export function preparedCreateRequest(
         primaryDossierId: plan.choices.primaryDossierId,
       }
     : basis.choices;
+  // Use the same structured hero contract as a direct build, including the brief and image plan.
+  // The route verifies all frozen photo URLs against their project before using the request.
+  const photo = basis.sourcePhotos?.find((item) => item.hero);
+  const choices: InitBuildChoices = photo
+    ? { ...planned, hero: { kind: "image", placement: "after-title", url: photo.url } }
+    : planned;
   const choicesMeta = buildInitBuildChoicesMeta(choices);
   const chosenIds = choicesMeta.dossierIds ?? [];
   if (!keepChosenDossierMarkers(basis.prompt, chosenIds).trim()) return { ok: false, reason: "empty_prompt" };
   // The same text and ceiling as the confirmation's capacity check (`capacity.ts`, `init-choices`).
-  const orderText = preparedOrderText(basis);
+  const addresses = sketchAddresses(basis.sketch);
+  const orderText = omitRepeatedSketchAddresses(preparedOrderText(basis), addresses);
   if (orderText.length > MAX_CHAT_MESSAGE_CHARS) return { ok: false, reason: "capacity" };
   const message = keepChosenDossierMarkers(plan?.routeLine ? `${orderText}\n\n${plan.routeLine}` : orderText, chosenIds).trim();
   if (plan && sketchStartChars({ customer: orderText.length, routeLine: plan.routeLine.length,
@@ -203,7 +211,14 @@ export function preparedCreateRequest(
     ...(choicesMeta.complexityHint && { complexityHint: choicesMeta.complexityHint }),
     preparation: { revision: frozen.revision },
   };
-  const system = buildInitBuildChoicesInstructions(choices);
+  // Only saved owner facts survive publication. A sketch note cannot override a correction or an omission.
+  const addressInstruction = plan && addresses.length
+    ? frozen.facts.business?.contact.address
+      ? "Show the owner's saved visiting address visibly in the contact or location section using addressLine from @/lib/business-facts. Include the street and number even without a postal code. Never hardcode the sketch address."
+      : "Omit street addresses from the sketch everywhere on the site, including metadata and map links. No visiting address was confirmed."
+    : null;
+  const instructions = buildInitBuildChoicesInstructions(choices);
+  const system = addressInstruction ? [instructions, addressInstruction].filter(Boolean).join("\n") : instructions;
   const options: CreateChatOptions = {
     modelId: client.modelId,
     materializeImages: client.materializeImages,

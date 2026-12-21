@@ -8,6 +8,9 @@ import { z } from "zod/v4";
 import { guidedBuildChoicesSchema } from "@/lib/builder/guided-build-choices";
 import { addressSchema, postalCodeSchema } from "@/lib/projects/business-facts-schema";
 import { sketchBasisSchema } from "./sketch-basis";
+import { MAX_SOURCE_PHOTOS } from "./types";
+import { hostedMediaUrl } from "@/lib/openclaw/source-page";
+import { parseMediaLibraryId } from "@/lib/media/media-library-id";
 import type {
   CapacityReport,
   ConfirmedPreparationPayload,
@@ -68,6 +71,17 @@ export const preparationBasisSchema = z.strictObject({
       .nullable(),
   }),
   sketch: sketchBasisSchema,
+  sourcePhotos: z.array(z.strictObject({
+    // Keep old numeric ids unchanged for the confirmation digest. New int8 ids are decimal strings.
+    id: z.union([z.number(), z.string()]).refine((id) => parseMediaLibraryId(id) !== null),
+    url: z.string().max(2048).refine((url) => hostedMediaUrl(url) === url),
+    sourceKey: z.string().regex(/^[a-f0-9]{64}$/),
+    hero: z.literal(true).optional(),
+  })).max(MAX_SOURCE_PHOTOS).refine((photos) =>
+    photos.filter((photo) => photo.hero).length <= 1 &&
+    new Set(photos.map((p) => String(p.id))).size === photos.length &&
+    new Set(photos.map((p) => p.sourceKey)).size === photos.length &&
+    new Set(photos.map((p) => p.url)).size === photos.length).optional(),
 }) satisfies z.ZodType<PreparationBasisV1>;
 
 /** `PUT /api/projects/[id]/preparation`. A prefill may only create the first draft. */

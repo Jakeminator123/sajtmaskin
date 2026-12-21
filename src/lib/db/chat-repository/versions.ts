@@ -4,8 +4,10 @@ import type { AcceptedRegistrySourceReceipt } from "@/lib/gen/orchestrate/source
 import {
   type EngineVersionReleaseState,
   type EngineVersionVerificationState,
+  resolveRestoredVersionLifecycle,
   selectPreferredEngineVersion,
 } from "../engine-version-lifecycle";
+import { INSTALL_PEER_FALLBACK_RECEIPT_CATEGORY } from "@/lib/gen/validation/install-peer-fallback-receipt";
 import { appProjects, engineChats, engineMessages, engineVersionErrorLogs, engineVersionJobs, engineVersions, generationBillings } from "../schema";
 import { and, asc, eq, desc, gt, gte, inArray, isNull, like, lte, or, sql } from "drizzle-orm";
 import type { Message, Version } from "./types";
@@ -13,6 +15,7 @@ import { uuid, toRow, loadVersionById } from "./internal";
 import { isServerPostcheckResumeDue, writeServerFinalizeBootstrap, type ServerFinalizeBootstrap } from "../services/server-repair-budget";
 import { SERVER_REPAIR_BUDGET_LOG_CATEGORY } from "../services/version-errors";
 import { carryCustomerFilesEdit, recordCustomerFilesEdit } from "../services/customer-files-edit";
+import { recordRestoreSource } from "../services/restore-lineage";
 import { isCurrentIntegrationMigrationHold } from "@/lib/gen/verify/stale-verification";
 import { readQuickBuilderBillingEntitlementId } from "@/lib/kostnadsfri/quick-builder-campaign";
 import {
@@ -29,6 +32,8 @@ import {
 import { QuickEditBaseChangedError } from "@/lib/gen/quick-edit/types";
 import { rebindVersionRegistrySourceParts } from "@/lib/gen/context/version-registry-source";
 import { buildVersionOrderOriginPart, readVersionOrderOrigin } from "@/lib/gen/context/version-order-origin";
+import { refreshSketchReceiptPart } from "@/lib/gen/verify/sketch-parts";
+import { stampSketchReceiptBasis } from "@/lib/gen/verify/sketch-receipt-basis.server";
 
 const MAX_VERSION_INSERT_RETRIES = 3;
 
@@ -108,6 +113,69 @@ export async function readStoredVersionDesignPlan(
   });
 }
 
+/**
+ * Loggkategorier som publiceringsgrindarna läser för en versions filer:
+ * grindens verdikt (`resolveLatestGateAdvisoryChecks`, samma lista som
+ * `GATE_VERDICT_CATEGORIES` i `gate-failure-summary.ts`) och npm-kvittot
+ * (`resolvePackageTreePublishGate`). En återställd rad får källans rader, så
+ * en typvarning eller ett `--legacy-peer-deps`-kvitto följer med samma bytes.
+ */
+export const RESTORE_GATE_EVIDENCE_CATEGORIES = [
+  "preflight:quality-gate",
+  "quality-gate:typecheck-advisory",
+  "quality-gate:background-typecheck",
+  INSTALL_PEER_FALLBACK_RECEIPT_CATEGORY,
+] as const;
+
+async function readLockedRestoreSource(
+  executor: typeof db,
+  chatId: string,
+  sourceId: string | null | undefined,
+  sourceRevision: string | null | undefined,
+) {
+  if (!sourceId) throw new Error("Restore requires the source version it copies");
+  const [source] = await executor
+    .select({
+      id: engineVersions.id,
+      lifecycleStage: engineVersions.lifecycleStage,
+      parentVersionId: engineVersions.parentVersionId,
+      releaseState: engineVersions.releaseState,
+      verificationState: engineVersions.verificationState,
+      verificationSummary: engineVersions.verificationSummary,
+      filesRevision: engineVersions.filesRevision,
+    })
+    .from(engineVersions)
+    .where(and(eq(engineVersions.chatId, chatId), eq(engineVersions.id, sourceId)))
+    .for("share");
+  // Källan skrevs om (autofix, reparation) efter att routen läste filerna:
+  // grindutfallet gäller då andra bytes än dem som skulle kopieras.
+  if (!source || (source.filesRevision ?? null) !== (sourceRevision ?? null)) {
+    throw new QuickEditBaseChangedError("stale_base_revision");
+  }
+  return source;
+}
+
+async function copyRestoreGateEvidence(
+  executor: typeof db,
+  chatId: string,
+  sourceId: string,
+  versionId: string,
+): Promise<void> {
+  // Samma `created_at` och `meta` (inklusive `filesRevision`), så grindarna
+  // läser kopians logg i samma ordning och med samma revision som källans.
+  await executor.execute(
+    sql`INSERT INTO engine_version_error_logs (id, chat_id, version_id, v0_version_id, level, category, message, meta, created_at)
+        SELECT ${`restore:${versionId}:`} || id, chat_id, ${versionId}, v0_version_id, level, category, message, meta, created_at
+        FROM engine_version_error_logs
+        WHERE chat_id = ${chatId}
+          AND version_id = ${sourceId}
+          AND category IN (${sql.join(
+            RESTORE_GATE_EVIDENCE_CATEGORIES.map((category) => sql`${category}`),
+            sql`, `,
+          )})`,
+  );
+}
+
 async function insertDraftVersionRow(
   executor: typeof db,
   params: {
@@ -139,6 +207,9 @@ async function insertDraftVersionRow(
      * with env keys. See `engineVersions.selectedDossierEnvKeys` in schema.ts.
      */
     selectedDossierEnvKeys?: string[] | null;
+    /** Bara återställning: källans grindutfall (`resolveRestoredVersionLifecycle`). */
+    verificationState?: "pending" | "passed" | "failed";
+    verificationSummary?: string | null;
   },
 ): Promise<Version> {
   const id = uuid();
@@ -180,8 +251,8 @@ async function insertDraftVersionRow(
               ${null},
               ${params.previewUrl ?? null},
               ${"draft"},
-              ${"pending"},
-              ${null},
+              ${params.verificationState ?? "pending"},
+              ${params.verificationSummary ?? null},
               ${null},
               ${null},
               ${params.lifecycleStage ?? "design"},
@@ -329,18 +400,40 @@ export async function addAssistantMessageAndCreateDraftVersion(
       .set({ updatedAt: new Date() })
       .where(eq(engineChats.id, chatId));
 
+    // F-01: en återställd rad ärver källans stadium, F3-förälder och
+    // grindutfall. Källan läses låst efter chattlåset (samma ordning som
+    // allokeringen) och måste fortfarande ha de bytes som kopieras.
+    const restoreSource = editKind === "restore"
+      ? await readLockedRestoreSource(executor, chatId, sourceId, sourceRevision)
+      : null;
+    const restored = restoreSource ? resolveRestoredVersionLifecycle(restoreSource) : null;
     const version = await insertDraftVersionRow(executor, {
       chatId,
       messageId,
       filesJson,
       previewUrl,
-      lifecycleStage,
-      parentVersionId,
+      lifecycleStage: restored ? restored.lifecycleStage : lifecycleStage,
+      parentVersionId: restored ? restored.parentVersionId : parentVersionId,
       sourceVersionId: sourceId,
       editKind,
       customerFiles: options.customerFiles === true,
       selectedDossierEnvKeys,
+      ...(restored && {
+        verificationState: restored.verificationState,
+        verificationSummary: restored.verificationSummary,
+      }),
     });
+    if (restoreSource) {
+      await copyRestoreGateEvidence(executor, chatId, restoreSource.id, version.id);
+      // SM-202: the copy shares the source's repair cap, so a restore never resets it.
+      await recordRestoreSource(executor, { chatId, versionId: version.id, sourceVersionId: restoreSource.id });
+    } else if (editKind === "quick_edit" && sourceId) {
+      // SM-232: a quick edit (also the site-effects toggle) shares its source's
+      // repair cap the same way; the source was read under lock above.
+      await recordRestoreSource(executor, {
+        chatId, versionId: version.id, sourceVersionId: sourceId, kind: "quick_edit",
+      });
+    }
     const serverParts: Record<string, unknown>[] = [];
     if (options.confirmedHeroOrder) {
       if (!version.files_revision || lifecycleStage !== "design" || editKind != null) {
@@ -396,9 +489,11 @@ export async function addAssistantMessageAndCreateDraftVersion(
       type: "version-accepted-registry-source", versionId: version.id, filesRevision: version.files_revision,
       ...options.acceptedRegistrySource,
     });
-    if (serverParts.length > 0) {
+    // N4 on #2263: the sketch receipt names the version and the files it checked.
+    const stampedParts = stampSketchReceiptBasis(uiParts, version.id, filesJson);
+    if (serverParts.length > 0 || stampedParts) {
       await tx.update(engineMessages).set({
-        uiParts: [...(Array.isArray(uiParts) ? uiParts : []), ...serverParts],
+        uiParts: [...(stampedParts ?? (Array.isArray(uiParts) ? uiParts : [])), ...serverParts],
       }).where(eq(engineMessages.id, messageId));
     }
     if (options.finalizeBootstrap) {
@@ -471,6 +566,10 @@ export async function addAssistantMessageAndUpdateExistingVersion(
     if (inheritedIds.length > 0) serverParts.push(buildInstructionDossierPart(versionId, inheritedIds));
     const designPlan = designPlanFromExactVersion(versionId, target, forkSource);
     if (designPlan) serverParts.push(buildVersionDesignPlanPart(versionId, designPlan));
+    // L4 PR G: the replaced message's sketch receipt, checked again against the repaired files.
+    const sketchReceipt = refreshSketchReceiptPart(target?.uiParts, filesJson);
+    const boundReceipt = sketchReceipt ? stampSketchReceiptBasis([sketchReceipt], versionId, filesJson)?.[0] : null;
+    if (boundReceipt) serverParts.push(boundReceipt);
     // The version's message_id moves to the repair response. Keep its original
     // customer turn reachable, even after several repairs or an intervening sibling.
     const orderSource = target?.messageId ? target : forkSource;

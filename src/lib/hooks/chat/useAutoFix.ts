@@ -526,7 +526,10 @@ export function useAutoFix(
   // Ägarbeslut 2026-12-12: versions whose free repairs are used (the server
   // answered `repair_cap_reached`). An automatic fix never tries them again;
   // the paid repair waits for the customer's click on the offer.
-  const capReachedVersionsRef = useRef<Set<string>>(new Set());
+  // SM-204: also versions whose repair cap holds (`quality_gate_version_repair_cap`),
+  // until the cap lifts (`reopensAt`). Value: the time (ms) the version may be
+  // tried again; `Infinity` for the rest of the session.
+  const capReachedVersionsRef = useRef<Map<string, number>>(new Map());
 
   /**
    * Drops a scheduled-but-not-yet-sent autofix. Called by the send lane when
@@ -603,9 +606,12 @@ export function useAutoFix(
           pruneStale(autoFixAttemptsRef.current, now);
 
           const versionKey = `${payload.chatId}:${payload.versionId}`;
-          if (!isManual && capReachedVersionsRef.current.has(versionKey)) {
+          const capReachedUntil = capReachedVersionsRef.current.get(versionKey);
+          if (capReachedUntil !== undefined && capReachedUntil <= now) {
+            capReachedVersionsRef.current.delete(versionKey);
+          } else if (!isManual && capReachedUntil !== undefined) {
             if (typeof window !== "undefined") {
-              console.info("[autofix] free repairs used; waiting for the customer", {
+              console.info("[autofix] the version's repairs are capped; waiting for the customer", {
                 chatId: payload.chatId,
                 versionId: payload.versionId,
               });
@@ -749,7 +755,10 @@ export function useAutoFix(
                 }
                 outcome = await sendMessage(prompt, messageOptions);
                 if (outcome.status === "rejected" && outcome.reason === "repair_cap_reached") {
-                  capReachedVersionsRef.current.add(versionKey);
+                  capReachedVersionsRef.current.set(versionKey, Infinity);
+                } else if (outcome.status === "rejected" && outcome.reason === "quality_gate_version_repair_cap") {
+                  const reopensAt = outcome.reopensAt ? Date.parse(outcome.reopensAt) : Number.NaN;
+                  capReachedVersionsRef.current.set(versionKey, Number.isFinite(reopensAt) ? reopensAt : Infinity);
                 }
               } finally {
                 // The scheduled cycle owns the in-flight gate until its send

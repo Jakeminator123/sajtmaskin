@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import JSZip from "jszip";
 
 const getEngineVersionForChatByIdForRequest = vi.hoisted(() => vi.fn());
@@ -9,6 +9,7 @@ const getCurrentUser = vi.hoisted(() => vi.fn(async () => null as unknown));
 
 vi.mock("@/lib/auth/auth", () => ({ getCurrentUser }));
 
+// F-12: the route must never upload anything; the mock proves it.
 vi.mock("@vercel/blob", () => ({ put }));
 
 vi.mock("@/lib/rate-limit", () => ({
@@ -29,37 +30,44 @@ vi.mock("@/lib/gen/export/build-exportable-project", () => ({
 }));
 
 // NOTE: `sanitizeEnvSecretsForPublicExport` and `stripGeneratedEnvLocalForZip`
-// run REAL so we verify their composition order on the public export lane.
+// run REAL so we verify their composition order on the shareable export.
 
-const { POST } = await import("./route");
+const { GET } = await import("./route");
 
-describe("POST public version export zip", () => {
-  const ORIGINAL_TOKEN = process.env.BLOB_READ_WRITE_TOKEN;
+const params = { params: Promise.resolve({ chatId: "chat-1", versionId: "ver-1" }) };
+const exportUrl = "http://localhost/api/engine/chats/chat-1/versions/ver-1/export";
 
+describe("GET version export zip without secrets (F-12)", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     getCurrentUser.mockResolvedValue(null);
-    process.env.BLOB_READ_WRITE_TOKEN = "test-token";
   });
 
   // Ägarbeslut 2026-12-08: kampanjkontot registreras innan koden lämnar Sajtmaskin.
-  it("nekar ett kampanjkonto innan något laddas upp", async () => {
+  it("nekar ett kampanjkonto innan något byggs", async () => {
     getCurrentUser.mockResolvedValue({ id: "user_campaign", provider: "kostnadsfri" });
-    const res = await POST(new Request("https://sajtmaskin.se/x", { method: "POST" }), {
-      params: Promise.resolve({ chatId: "chat_1", versionId: "ver_1" }),
-    });
+    const res = await GET(new Request(exportUrl), params);
 
     expect(res.status).toBe(403);
     expect(getEngineVersionForChatByIdForRequest).not.toHaveBeenCalled();
     expect(put).not.toHaveBeenCalled();
   });
 
-  afterEach(() => {
-    if (ORIGINAL_TOKEN === undefined) delete process.env.BLOB_READ_WRITE_TOKEN;
-    else process.env.BLOB_READ_WRITE_TOKEN = ORIGINAL_TOKEN;
+  it("answers 404 to a caller who does not own the version, before reading files", async () => {
+    getEngineVersionForChatByIdForRequest.mockResolvedValue(null);
+    const res = await GET(new Request(exportUrl), params);
+    expect(res.status).toBe(404);
+    expect(getVersionFiles).not.toHaveBeenCalled();
   });
 
-  it("redacts env values (sanitize) AND drops .env.local (strip), keeping .gitignore + env.example", async () => {
+  it("refuses a format it cannot produce instead of ignoring it", async () => {
+    const res = await GET(new Request(`${exportUrl}?format=tar`), params);
+    expect(res.status).toBe(400);
+    expect(await res.json()).toEqual({ error: "Bara zip stöds." });
+    expect(getEngineVersionForChatByIdForRequest).not.toHaveBeenCalled();
+  });
+
+  it("returns the owner the sanitized zip directly and uploads nothing publicly", async () => {
     getEngineVersionForChatByIdForRequest.mockResolvedValue({ version: { id: "ver-abcdef123456" } });
     getVersionFiles.mockResolvedValue([
       { path: "app/page.tsx", content: "export default function Page(){ return null; }" },
@@ -74,24 +82,17 @@ describe("POST public version export zip", () => {
       { path: "README.md", content: "base64:YWJj", language: "text" },
     ]);
 
-    let capturedBuffer: Buffer | undefined;
-    put.mockImplementation(async (_pathname: string, body: Buffer) => {
-      capturedBuffer = body;
-      return { url: "https://blob.example/exports/x.zip", pathname: "exports/x.zip" };
-    });
-
-    const res = await POST(
-      new Request("http://localhost/api/engine/chats/chat-1/versions/ver-1/export", {
-        method: "POST",
-      }),
-      { params: Promise.resolve({ chatId: "chat-1", versionId: "ver-1" }) },
-    );
+    const res = await GET(new Request(`${exportUrl}?format=zip`), params);
 
     expect(res.status).toBe(200);
-    expect(put).toHaveBeenCalledTimes(1);
-    expect(capturedBuffer).toBeDefined();
+    expect(put).not.toHaveBeenCalled();
+    expect(res.headers.get("Content-Type")).toBe("application/zip");
+    expect(res.headers.get("Content-Disposition")).toBe(
+      'attachment; filename="version-ver-abcd-utan-hemligheter.zip"',
+    );
+    expect(res.headers.get("Cache-Control")).toBe("private, no-store");
 
-    const zip = await JSZip.loadAsync(capturedBuffer!);
+    const zip = await JSZip.loadAsync(Buffer.from(await res.arrayBuffer()));
     const names = Object.keys(zip.files);
     expect(names).toContain(".gitignore");
     expect(names).toContain("env.example");
@@ -111,12 +112,7 @@ describe("POST public version export zip", () => {
       new Error("postgres://user:secret@private-db/internal"),
     );
 
-    const res = await POST(
-      new Request("http://localhost/api/engine/chats/chat-1/versions/ver-1/export", {
-        method: "POST",
-      }),
-      { params: Promise.resolve({ chatId: "chat-1", versionId: "ver-1" }) },
-    );
+    const res = await GET(new Request(exportUrl), params);
 
     expect(res.status).toBe(500);
     expect(await res.json()).toEqual({ error: "Failed to export version" });

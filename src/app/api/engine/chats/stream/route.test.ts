@@ -74,6 +74,8 @@ type SeedsResult = Awaited<ReturnType<typeof import("@/lib/builder/preparation/s
 const readSourceSeeds = vi.hoisted(() => vi.fn(async (_frozen: unknown, _signal: AbortSignal) =>
   ({ ok: true, seeds: null }) as SeedsResult));
 vi.mock("@/lib/builder/preparation/sources.server", () => ({ readSourceSeeds }));
+const resolveSourcePhotos = vi.hoisted(() => vi.fn());
+vi.mock("@/lib/builder/preparation/source-photos.server", () => ({ resolveSourcePhotos }));
 const loadBusinessFactsForProject = vi.hoisted(() => vi.fn(async (_projectId: string | null | undefined) => null as unknown));
 vi.mock("@/lib/projects/business-facts-loader", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/projects/business-facts-loader")>()),
@@ -201,6 +203,9 @@ vi.mock("@/lib/credits/server", () => ({
 vi.mock("@/lib/db/services/kostnadsfri-campaign", () => ({
   bindKostnadsfriCampaignInitialChat,
 }));
+// Leverans 5 PR O: whether the project is an invitation's builder project (its read is tested beside it).
+const isCampaignInvitationProject = vi.hoisted(() => vi.fn(async (_projectId: string) => false));
+vi.mock("@/lib/db/services/kostnadsfri-preparation-prefill", () => ({ isCampaignInvitationProject }));
 
 vi.mock("@/lib/auth/session", () => ({
   ensureSessionIdFromRequest: () => ({ sessionId: "sess_1", setCookie: null }),
@@ -362,6 +367,7 @@ vi.mock("@/lib/gen/system-prompt", () => ({
 vi.mock("@/lib/gen/request-metadata", async (importOriginal) => ({
   extractAppProjectIdFromMeta: () => "app_proj_1",
   extractBriefFromMeta: (await importOriginal<typeof import("@/lib/gen/request-metadata")>()).extractBriefFromMeta,
+  isImageRequestAttachment: (await importOriginal<typeof import("@/lib/gen/request-metadata")>()).isImageRequestAttachment,
   extractComplexityHintFromMeta: () => null,
   extractDesignThemePresetFromMeta: () => null,
   extractPageCountHintFromMeta: () => null,
@@ -1104,8 +1110,31 @@ describe("POST /api/engine/chats/stream own-engine route (migrated from v0)", ()
       preparationService.otherLive.mockReset().mockResolvedValue(null);
       preparationService.hold.mockReset().mockResolvedValue(true);
       readSourceSeeds.mockReset().mockResolvedValue({ ok: true, seeds: null });
+      isCampaignInvitationProject.mockReset().mockResolvedValue(false);
     });
     afterEach(() => { currentUser.mockReset().mockResolvedValue(null); });
+
+    it("sends only verified frozen photos to generation and stops before charging when a copy is gone", async () => {
+      const url = "https://test.public.blob.vercel-storage.com/import.jpg";
+      const sourcePhotos = [{ id: 8, url, sourceKey: "a".repeat(64), hero: true as const }];
+      preparationService.claim.mockResolvedValue({ ok: true, frozen: { ...frozen, basis: { ...frozen.basis, sourcePhotos } } });
+      resolveSourcePhotos.mockResolvedValueOnce(null);
+      expect((await preparedRequest()).status).toBe(409);
+      expect(buildOrders.accept).not.toHaveBeenCalled();
+      expect(resolveSourcePhotos).toHaveBeenCalledWith(sourcePhotos, owner);
+      const files = [{ type: "user_file", mimeType: "image/jpeg", filename: "kundbild-1.jpeg", size: 987, url }];
+      resolveSourcePhotos.mockResolvedValueOnce(files);
+      buildFinishes();
+      const response = await preparedRequest();
+      if (!response.ok) throw new Error(await response.text());
+      await response.text();
+      expect(resolveOrchestrationBase.mock.calls[0]![0]).toMatchObject({
+        requestAttachments: files,
+        initBuildChoices: { heroChoice: { kind: "image", placement: "after-title", url }, dossierIds: ["contact-form"] },
+      });
+      expect(JSON.stringify(createGenerationPipeline.mock.calls[0])).toContain(url);
+      expect(JSON.stringify(createGenerationPipeline.mock.calls[0])).toContain(`CUSTOMER-SELECTED HERO: ${url}`);
+    });
 
     it("builds the frozen basis and nothing the request sent, and binds the receipt to the confirmation", async () => {
       buildFinishes();
@@ -1203,6 +1232,41 @@ describe("POST /api/engine/chats/stream own-engine route (migrated from v0)", ()
       expect(buildOrders.fail).not.toHaveBeenCalledWith(firstOrder);
       expect(createChat).toHaveBeenCalledOnce();
       expect(createGenerationPipeline).toHaveBeenCalledOnce();
+    });
+
+    // Leverans 5 PR O: an invitation's project has its chat and its free first build via `quickStart`.
+    it("refuses a start from the basis in an invitation's project with 409 before the claim, the chat and the credits", async () => {
+      isCampaignInvitationProject.mockResolvedValueOnce(true);
+      const response = await preparedRequest();
+      expect(response.status).toBe(409);
+      const body = await response.json();
+      expect(body).toMatchObject({ reason: "preparation_unsupported_entry" });
+      expect(body.message).toMatch(/mejl/);
+      expect(body.message).toMatch(/Inget har dragits/);
+      expect(isCampaignInvitationProject).toHaveBeenCalledExactlyOnceWith("app_proj_1");
+      expect(preparationService.claim).not.toHaveBeenCalled();
+      expect(prepareCredits).not.toHaveBeenCalled();
+      expect(bindKostnadsfriCampaignInitialChat).not.toHaveBeenCalled();
+      expect(buildOrders.accept).not.toHaveBeenCalled();
+      expect(createChat).not.toHaveBeenCalled();
+      expect(createGenerationPipeline).not.toHaveBeenCalled();
+    });
+
+    it("asks about the invitation only for a start from the basis, and an ordinary project claims as before", async () => {
+      buildFinishes();
+      const prepared = await preparedRequest();
+      expect(prepared.status).toBe(200);
+      await prepared.text();
+      expect(isCampaignInvitationProject).toHaveBeenCalledExactlyOnceWith("app_proj_1");
+      expect(preparationService.claim).toHaveBeenCalledOnce();
+
+      isCampaignInvitationProject.mockClear();
+      preparationService.claim.mockClear();
+      buildFinishes("ver_plain");
+      const plain = await preparedRequest(OTHER_KEY, { preparation: undefined });
+      await plain.text();
+      expect(isCampaignInvitationProject).not.toHaveBeenCalled();
+      expect(preparationService.claim).not.toHaveBeenCalled();
     });
 
     it("refuses a guest with 401 and a start without an order key with 400, before any claim", async () => {
@@ -1726,7 +1790,7 @@ describe("POST /api/engine/chats/stream own-engine route (migrated from v0)", ()
       }),
     );
     // The plan dialog is never held back by the account's build block (K03, #2237).
-    expect(vi.mocked(prepareGenerationCredits).mock.calls.at(-1)?.[4]).toEqual({ qualityGateBuildBlock: false });
+    expect(vi.mocked(prepareGenerationCredits).mock.calls.at(-1)?.[4]).toEqual({ qualityGateBuildBlock: false, ourCostBuildBlock: false });
   });
 
   it("sends no refusal project to the gate for an ordinary build", async () => {
@@ -1753,7 +1817,56 @@ describe("POST /api/engine/chats/stream own-engine route (migrated from v0)", ()
     expect(options.campaignProjectId).toEqual(expect.any(String));
     expect(options.campaignRefusalProjectId ?? null).toBeNull();
     // A new build start waits out the account's build block.
-    expect(vi.mocked(prepareGenerationCredits).mock.calls.at(-1)?.[4]).toEqual({ qualityGateBuildBlock: true });
+    expect(vi.mocked(prepareGenerationCredits).mock.calls.at(-1)?.[4]).toEqual({ qualityGateBuildBlock: true, ourCostBuildBlock: true });
+  });
+
+  // Leverans 4 §4 (PR I): Alina's order over a cap is refused whole, never cut, also in a new chat.
+  describe("Alina's order over a cap", () => {
+    const blocks = (count: number) => Array.from({ length: count }, (_, index) => `@shadcn/block-${index + 1}`);
+    const send = (components: string[]) => {
+      createChatSchemaSafeParse.mockImplementationOnce((body: Record<string, unknown>) => ({
+        success: true,
+        data: {
+          message: String(body.message), attachments: [], projectId: null, system: "", modelId: "test-model-id",
+          thinking: true, imageGenerations: true, chatPrivacy: "private", designSystemId: null,
+          meta: { appProjectId: "app_proj_1", buildOrder: {
+            originalCustomerPrompt: "Lägg in blocken", agentCustomerTurnId: "turn_1", agentActionId: "action_1",
+            references: { components },
+          } },
+        },
+      }));
+      return POST(new Request("https://example.com/api/engine/chats/stream", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "x-build-request-id": "11111111-1111-4111-8111-111111111111" },
+        body: JSON.stringify({ message: "Bygg med blocken" }),
+      }));
+    };
+
+    it("answers 422 agent_order_capacity before the project, claim, chat and credits", async () => {
+      const response = await send(blocks(3));
+      expect(response.status).toBe(422);
+      expect(await response.json()).toEqual({
+        error: "agent_order_capacity",
+        message: "Beställningen är större än ett snabbt bygge tar. Lägg delarna i skissen och be kunden bekräfta.",
+        overflow: { components: 3 },
+      });
+      expect(buildOrders.replay).not.toHaveBeenCalled();
+      expect(buildOrders.accept).not.toHaveBeenCalled();
+      expect(prepareCredits).not.toHaveBeenCalled();
+      expect(createChat).not.toHaveBeenCalled();
+      expect(createGenerationPipeline).not.toHaveBeenCalled();
+    });
+
+    it("lets an order at the cap through to the credit gate", async () => {
+      prepareCredits.mockResolvedValueOnce({
+        ok: false, cost: 10,
+        response: new Response(JSON.stringify({ error: "insufficient_credits" }), { status: 402, headers: { "content-type": "application/json" } }),
+      });
+      const response = await send(blocks(2));
+      expect(response.status).toBe(402);
+      expect(prepareCredits).toHaveBeenCalledOnce();
+      expect(createChat).not.toHaveBeenCalled();
+    });
   });
 
   // Fynd 1 on #2237: the first build's tie to the account's cap (F07 step 5),

@@ -63,6 +63,7 @@ import type { ApplyResult } from "./use-library-lab";
 
 export interface SketchBoardProps {
   sketch: LibrarySketch;
+  galleryExcluded?: boolean;
   /** Alina is answering: the board can be looked at, not changed. */
   locked: boolean;
   phases: SketchPhaseStatus[];
@@ -78,10 +79,10 @@ export interface SketchBoardProps {
   highlight: string | null;
   onHighlightDone(partId: string): void;
   onOpenPart(partId: string): void;
-  onAskAbout(part: SketchPart): void;
+  onAskAbout?(part: SketchPart): void;
   onOpenStyle(): void;
   onOpenWhole(): void;
-  onOpenDirective(): void;
+  onOpenDirective?(): void;
   onClear(): void;
   onJump(phase: SketchPhase): void;
   /** A phase to bring into view (from the phase strip or a refusal). */
@@ -349,6 +350,7 @@ export function SketchBoard(props: SketchBoardProps) {
     locked,
     apply,
     onOpen: props.onOpenPart,
+    galleryExcluded: props.galleryExcluded,
     onAsk: props.onAskAbout,
     onRemove: (part) => setConfirm({ kind: "part", part, children: sketchChildren(sketch, part.id).length }),
     onJump,
@@ -385,7 +387,7 @@ export function SketchBoard(props: SketchBoardProps) {
       {/* Head: name, history, style, views */}
       <header className="border-border/70 space-y-4 border-b px-5 pt-3.5 pb-3">
         <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
-          <div className="min-w-0 flex-1">
+          <div className="min-w-0 flex-[1_1_9rem]">
             <SketchName name={sketch.name} locked={locked} apply={apply} opError={opError} onJump={onJump} />
             <p className="text-muted-foreground text-xs">
               {plural(sketch.routes.length, "sida", "sidor")}, {plural(sketch.parts.length, "del", "delar")}
@@ -707,10 +709,10 @@ export function SketchBoard(props: SketchBoardProps) {
           {!props.readiness.ready && props.readiness.reason ? (
             <p className="text-muted-foreground max-w-64 text-right text-xs leading-4">{props.readiness.reason}</p>
           ) : null}
-          <Button type="button" size="sm" onClick={props.onOpenDirective} disabled={!props.readiness.ready} className="gap-1.5">
+          {props.onOpenDirective && <Button type="button" size="sm" onClick={props.onOpenDirective} disabled={!props.readiness.ready} className="gap-1.5">
             <Rocket aria-hidden="true" />
             Starta riktiga sidan
-          </Button>
+          </Button>}
         </div>
       </footer>
 

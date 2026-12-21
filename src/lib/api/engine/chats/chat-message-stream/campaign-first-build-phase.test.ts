@@ -6,7 +6,7 @@ import { resolveOrchestrationBase } from "@/lib/gen/orchestrate/resolve-base";
 import { DEFAULT_FIRST_BUILD_PAGE_COUNT } from "@/lib/gen/route-plan/page-ceiling";
 import { buildRoutePlan } from "@/lib/gen/route-plan/route-plan-builder";
 import { getScaffoldById } from "@/lib/gen/scaffolds/registry";
-import { ALINA_PLAN_PAGE_LIMIT } from "@/lib/kostnadsfri/alina-plan";
+import { ALINA_PLAN_PAGE_LIMIT, alinaPlanDefaults } from "@/lib/kostnadsfri/alina-plan";
 import { buildQuickBuilderFiles } from "@/lib/kostnadsfri/quick-builder-files";
 import { prepareQuickSite } from "@/lib/kostnadsfri/quick-site";
 import { OUR_FAULT_PERMANENT_SV, OUR_FAULT_TRANSIENT_SV } from "@/lib/providers/own-engine/provider-error-messages";
@@ -41,6 +41,7 @@ vi.mock("@/lib/projects/business-facts-loader", () => ({
 
 import { tryGenerateServerAutoBrief } from "@/lib/builder/site-brief-generation";
 import { readCampaignFirstBuildInput } from "@/lib/db/services/kostnadsfri-quick-start";
+import { alinaPlanSiteFor, draftPlanParts } from "@/lib/kostnadsfri/draft-floor";
 import { renderQuickDraftJpeg } from "@/lib/kostnadsfri/quick-email-image";
 import { loadBusinessFactsForProject } from "@/lib/projects/business-facts-loader";
 
@@ -65,6 +66,8 @@ const stored = {
   answers: [{ questionId: "action" as const, position: 2 as const, kind: "choice" as const, choiceId: "offert", label: "Be om en offert" }],
   sections: ["start", "tjanster", "offert", "kontakt"],
 };
+
+const completeDraft = { ...stored, sections: alinaPlanDefaults(alinaPlanSiteFor(site), stored.answers) };
 
 function stop(parsedMeta = parseChatRequestMeta({ buildIntent: "website" })) {
   return runCampaignFirstBuildPhase({
@@ -116,6 +119,29 @@ describe("runCampaignFirstBuildPhase", () => {
     expect(result?.context).not.toContain("08-999 99 99");
   });
 
+  it.each(["minimal", "off"] as const)("pins %s and uses the approved heading in the reference image", async (motion) => {
+    const title = "Från idé till färdigt snickeri";
+    inputMock.mockResolvedValue({ ...completeDraft, edits: { headings: [{ key: "hero-start-1", title }], motion } });
+    const { parsedMeta, result } = await run();
+    expect(jpegMock).toHaveBeenCalledWith({ ...site, heading: title }, expect.any(AbortSignal));
+    expect(result?.context).toContain(title);
+    expect(result?.context).toContain('Sketch part "p1"');
+    expect(result?.context).toContain("effectEnabled");
+    expect(parsedMeta.campaignEffects?.path).toBe("lib/site-effects.ts");
+    expect(parsedMeta.campaignEffects?.content).toContain(`motion: "${motion}"`);
+    expect(parsedMeta.campaignEffects?.content.includes('part: "p1", effect: "scroll-reveal"')).toBe(motion === "minimal");
+  });
+
+  it.each(["tjanster", "om-oss"])("omits the original image after removing %s", async (part) => {
+    expect(draftPlanParts(site)).toContain(part);
+    expect(completeDraft.sections).toContain(part);
+    inputMock.mockResolvedValue({ ...completeDraft, sections: completeDraft.sections.filter((id) => id !== part) });
+    const { parsedMeta } = await run();
+    expect(jpegMock).not.toHaveBeenCalled();
+    expect(campaignDraftReferenceAttachments(parsedMeta)).toHaveLength(0);
+    expect(parsedMeta.campaignDraftLead).toEqual({ image: null });
+  });
+
   it("keeps the placeholders when the company has confirmed nothing", async () => {
     const { result } = await run();
     expect(briefMock).toHaveBeenCalledWith(expect.objectContaining({ businessFacts: null }));
@@ -125,6 +151,7 @@ describe("runCampaignFirstBuildPhase", () => {
   });
 
   it("gives the code generation the draft's picture when the draft leads, and makes the catalog template serve it", async () => {
+    inputMock.mockResolvedValue(completeDraft);
     const { parsedMeta, result } = await run();
     expect(result?.context).toContain("- LOOK follows the draft");
 
@@ -164,12 +191,12 @@ describe("runCampaignFirstBuildPhase", () => {
   });
 
   it("sends no draft picture when the company chose a style, or the request carries one", async () => {
-    inputMock.mockResolvedValue({ ...stored, style: "bold" });
+    inputMock.mockResolvedValue({ ...completeDraft, style: "bold" });
     const styled = await run();
     expect(styled.parsedMeta.campaignDraftLead).toBeUndefined();
     expect(campaignDraftReferenceAttachments(styled.parsedMeta)).toEqual([]);
 
-    inputMock.mockResolvedValue(stored);
+    inputMock.mockResolvedValue(completeDraft);
     const requested = await run(parseChatRequestMeta({ buildIntent: "website", styleChoiceHint: "minimal" }));
     expect(requested.parsedMeta.campaignDraftLead).toBeUndefined();
     expect(jpegMock).not.toHaveBeenCalled();
@@ -179,6 +206,7 @@ describe("runCampaignFirstBuildPhase", () => {
   });
 
   it("keeps the draft leading without a picture when the picture cannot be made", async () => {
+    inputMock.mockResolvedValue(completeDraft);
     jpegMock.mockRejectedValue(new Error("Incomplete quick email preview"));
     const { parsedMeta } = await run();
     expect(parsedMeta.campaignDraftLead).toEqual({ image: null });
@@ -186,6 +214,7 @@ describe("runCampaignFirstBuildPhase", () => {
   });
 
   it("sends no picture over the mail picture's size cap, and an empty one neither", async () => {
+    inputMock.mockResolvedValue(completeDraft);
     jpegMock.mockResolvedValue(Buffer.alloc(MAX_QUICK_EMAIL_IMAGE_BYTES + 1, 0xff));
     expect((await run()).parsedMeta.campaignDraftLead).toEqual({ image: null });
     jpegMock.mockResolvedValue(Buffer.alloc(0));
@@ -254,8 +283,10 @@ describe("runCampaignFirstBuildPhase", () => {
       const forged = parseChatRequestMeta({
         buildIntent: "website",
         campaignFirstBuild: true,
+        campaignEffects: { path: "lib/site-effects.ts", content: "client" },
         campaignDraftPhotos: [{ path: "public/bilder/foto-1.webp", language: "binary", content: "base64:AAAA" }],
       });
+      expect(forged.campaignEffects).toBeUndefined();
       expect(forged.campaignDraftPhotos).toBeUndefined();
       expect(forged.campaignFirstBuild).toBeUndefined();
     });

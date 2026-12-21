@@ -94,8 +94,9 @@ export function resolveKostnadsfriGenerationProjection(input: {
   /** When the initial version is imported: a customer turn reached the bound chat (an AI build was asked for). */
   generationRequested?: boolean;
   /**
-   * When the initial version is imported: the latest customer turn or generation
-   * log in the bound chat. `in-progress` needs it within
+   * When the initial version is imported, or the bound chat has no version yet
+   * (the classic path, SM-216): the latest customer turn or generation log in
+   * the bound chat. `in-progress` needs it within
    * {@link KOSTNADSFRI_GENERATION_IN_PROGRESS_WINDOW_MS} of `now`.
    */
   lastActivityAt?: Date | string | null;
@@ -113,11 +114,12 @@ export function resolveKostnadsfriGenerationProjection(input: {
   if (!input.initialChatId) {
     return { state: "not-started", completedAt: null, siteId: null };
   }
-  return {
-    state: input.latestGenerationSucceeded === false ? "failed" : "in-progress",
-    completedAt: null,
-    siteId: null,
-  };
+  if (input.latestGenerationSucceeded === false) return { state: "failed", completedAt: null, siteId: null };
+  // SM-216: the chat is bound before its first version; without a fresh turn
+  // or log the turn ended without a build, as on the imported path.
+  return isFreshActivity(input.lastActivityAt, input.now ?? new Date())
+    ? { state: "in-progress", completedAt: null, siteId: null }
+    : { state: "not-started", completedAt: null, siteId: null };
 }
 
 const quickCount = z.number().int().nonnegative();
@@ -226,6 +228,44 @@ const stepsEnvelopeSchema = z
     message: "unavailable steps cannot be complete",
   });
 
+/**
+ * How an address came onto the suppression list: the mail's one-click button,
+ * a «nej tack» found in the inbox, an address added by hand through the API,
+ * or a company row that was already unsubscribed when the list was created.
+ */
+export const KOSTNADSFRI_SUPPRESSION_SOURCES = ["one-click", "reply", "manual", "page"] as const;
+export type KostnadsfriSuppressionSource = (typeof KOSTNADSFRI_SUPPRESSION_SOURCES)[number];
+
+export type KostnadsfriSuppression = {
+  /** Normalized address (trimmed, lower case). */
+  email: string;
+  suppressedAt: string;
+  source: string;
+};
+
+/**
+ * Suppression list per mail address (additive, 2026-12-14). The list is not
+ * paged with the company rows: every register response carries it whole, up to
+ * a cap. `available=false` means the list could not be read, never that it is
+ * empty; `complete=false` means the cap cut it and an address may be missing.
+ */
+const suppressionsEnvelopeSchema = z
+  .object({
+    available: z.boolean(),
+    checkedAt: isoDateTime,
+    complete: z.boolean(),
+    addresses: z.array(z.object({
+      email: z.string().min(1).max(320),
+      suppressedAt: isoDateTime,
+      source: z.string().min(1),
+    })),
+  })
+  .refine((value) => value.available || (!value.complete && value.addresses.length === 0), {
+    message: "an unavailable suppression list cannot be complete or carry addresses",
+  });
+
+export type KostnadsfriSuppressionsEnvelope = z.infer<typeof suppressionsEnvelopeSchema>;
+
 const registerResponseSchema = z
   .object({
     success: z.literal(true),
@@ -234,6 +274,7 @@ const registerResponseSchema = z
     analytics: analyticsEnvelopeSchema,
     generation: generationEnvelopeSchema,
     steps: stepsEnvelopeSchema.optional(),
+    suppressions: suppressionsEnvelopeSchema.optional(),
   })
   .superRefine((response, ctx) => {
     response.pages.forEach((page, index) => {
@@ -277,13 +318,19 @@ const registerResponseSchema = z
 
 export type KostnadsfriRegisterEnvelopes = Pick<
   z.infer<typeof registerResponseSchema>,
-  "registry" | "analytics" | "generation" | "steps"
+  "registry" | "analytics" | "generation" | "steps" | "suppressions"
 >;
 
 /** Validates the whole advertised GET contract, including its metadata envelopes. */
 export function parseKostnadsfriRegisterEnvelopes(value: unknown): KostnadsfriRegisterEnvelopes {
-  const { registry, analytics, generation, steps } = registerResponseSchema.parse(value);
-  return { registry, analytics, generation, ...(steps !== undefined && { steps }) };
+  const { registry, analytics, generation, steps, suppressions } = registerResponseSchema.parse(value);
+  return {
+    registry,
+    analytics,
+    generation,
+    ...(steps !== undefined && { steps }),
+    ...(suppressions !== undefined && { suppressions }),
+  };
 }
 
 export type ParsedKostnadsfriRegisterPage = Omit<

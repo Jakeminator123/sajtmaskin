@@ -76,8 +76,21 @@ export const POLICY_FLOORS = Object.freeze({
   // SM-201 och SM-215 (serverns kvitto för systemstartad autofix) och SM-214
   // (tak på tio för slut utan version som kunden kan upprepa), sedan SM-198
   // och SM-199 (reparationsvägarna, #2246), sedan SM-224 (vårt installfel ger
-  // `our_fault` i kedjan och /quality-gate, betalresterna).
-  retiredBugIdsSha256: "a73f7bc44a5c2ea24633b2cfd5194fb310af905ada1f4d86d4feae409db166c5",
+  // `our_fault` i kedjan och /quality-gate, betalresterna), sedan SM-149
+  // (flikens projektnamn) och SM-166 (inloggningar efter lösenordsbyte) i
+  // genomgången av svärmrapporten, sedan SM-228 (en publicering i taget per
+  // version, betalfelen), sedan SM-196 (en avbruten reparation på plats
+  // stänger inte versionens beställning), SM-208 och SM-211 (vår egen kostnad
+  // utan pris i avstämningen och larmet) och SM-221 (Postgres-fall för
+  // ruttens öppna reparation) i betaljournalen, sedan SM-216–SM-219, SM-225
+  // och SM-230 i blockerarnas restomgång, sedan SM-202, SM-204 och SM-226
+  // (betalreparationen; SM-195 rättades där bara delvis),
+  // sedan SM-232 (snabbändringens källkvitto), sedan SM-212 (inte
+  // tillämplig), SM-223 (skyddet mot omtag på vår bekostnad) och SM-231
+  // (kundens avbrutna reparation debiteras) i PR E, sedan SM-194 (godtagen
+  // som den är) och SM-195 (409 för ett tomt reparationsanrop) på
+  // ägarbeslutet samma dag.
+  retiredBugIdsSha256: "b36cf65ce7b39a15499fb652c04cc995f21e60f534a0d33e80025a3062d82cad",
   // Canonical required PR-head checks and the workflow that may publish them.
   // GitHubs live ruleset is mergeägare; denna karta hindrar namnspoofing.
   requiredCheckOwners: REQUIRED_CHECK_OWNERS,

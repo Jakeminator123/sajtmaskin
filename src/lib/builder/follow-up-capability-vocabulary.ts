@@ -110,7 +110,8 @@ const BOOKING_LIVE_CALENDAR_PATTERN =
  *     word right before the noun («byt ut vårt gamla», «ersätt», «replace our»)
  *     orders one;
  *  3. an owner word right before the noun («vårt», «befintliga», «som», «vi har
- *     redan ett», «our», «existing», «as», «we have a») names their system;
+ *     redan ett», «our», «existing», «as», «we have a») names their system, and
+ *     so does a genitive right before it or a name right after it (SM-218);
  *  4. an order word earlier in the clause («lägg till», «vill ha», «nytt», «add»,
  *     «want», «new») orders one;
  *  5. a use word earlier in the clause («använder», «redan», «behåll»,
@@ -151,6 +152,14 @@ const CUSTOMER_USES_BEFORE_NOUN = uWordRegex([
   String.raw`använder|kör\s+med|redan(?!\s+nu)|befintlig(?:a|t)?|nuvarande|behåll(?:a|er)?|ha\s+kvar`,
   String.raw`(?:we|i)\s+(?:already\s+)?(?:use|run)|uses|using|already|existing|currently|keep`,
 ].join("|"));
+/**
+ * SM-218: a name right after the noun («bokningssystemet Timma») or a genitive
+ * right before it («Bokadirekts bokningssystem», «Timma's booking system»)
+ * names a system someone already runs. «I» is no name.
+ */
+const BOOKING_NAME_AFTER_NOUN = /^[^\S\n]+(?!I(?![\p{L}\p{N}_]))\p{Lu}[\p{L}\p{N}.-]*/u;
+const BOOKING_GENITIVE_BEFORE_NOUN =
+  /(?<![\p{L}\p{N}_])(?:\p{Lu}[\p{L}\p{N}.-]*s|[\p{L}\p{N}.-]+['’]s)\s+$/u;
 const CUSTOMER_USES_AFTER_NOUN = new RegExp(
   String.raw`^\s*` + uWord(String.raw`(?:som\s+)?(?:vi|jag|we|i)\s+(?:redan\s+|already\s+)?(?:använder|har|kör|use|have|run)|[\p{L}\p{N}.-]+\s+använder\s+(?:vi|jag)|redan|already`),
   "iu",
@@ -174,6 +183,7 @@ function bookingMentionOrders(text: string, start: number, end: number, negated:
   if (negated) return false;
   if (BOOKING_SWAP_BEFORE_NOUN.test(before)) return true;
   if (CUSTOMER_OWNS_BEFORE_NOUN.test(before)) return false;
+  if (BOOKING_GENITIVE_BEFORE_NOUN.test(before) || BOOKING_NAME_AFTER_NOUN.test(text.slice(end, to))) return false;
   if (BOOKING_ORDER_WORD.test(before)) return true;
   return !CUSTOMER_USES_BEFORE_NOUN.test(before) && !CUSTOMER_USES_AFTER_NOUN.test(text.slice(end, to));
 }

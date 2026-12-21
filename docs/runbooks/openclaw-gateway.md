@@ -260,6 +260,41 @@ reservkedjan är provad utan katalogen.
 till `master`. Konfigurationen skrivs om från generatorn vid varje start, så
 nästa deploy slår på dreaming och pluginen igen. Ingen ändring i Render behövs.
 
+### Isolering mellan kunder (ägarbeslut 2026-12-14)
+
+Kundtext når agenterna, och alla konton delar gateway, disk och arbetsytor.
+`generate-config.mjs` skriver därför två inställningar:
+
+| Inställning | Värde | Skäl |
+| --- | --- | --- |
+| `tools.codeMode` | `{ enabled: "auto", executor: "quickjs" }` | Modellens kodceller (`exec`, `wait`) körde i `node:vm`, som OpenClaw själv kallar betrodd körning på värden, inte en säkerhetsgräns. QuickJS är en egen WASM-gäst utan åtkomst till värden (bundlat plugin `code-mode-quickjs`). `enabled: "auto"` behåller dagens aktivering per modell; ett objekt utan `enabled` stänger av Code Mode. Agenterna ärver valet |
+| `agents.defaults.compaction.memoryFlush.enabled` | `false` | Före en komprimering kör OpenClaw annars en tyst tur som skriver dagsanteckningar (`memory/ÅÅÅÅ-MM-DD.md`) i arbetsytan. Kundminnet ligger i samtalstranskripten |
+
+Kan exekutorn inte laddas stoppas körningen med `runtime_unavailable`;
+OpenClaw byter aldrig tyst till Node. Stäng därför aldrig av eller neka
+pluginet `code-mode-quickjs` (lägg det inte i `UNUSED_PLUGINS`).
+
+**Kontroll efter deploy:** bootloggen ska visa
+`codeMode=auto/quickjs, memoryFlush=off`. Det visar bara vad som skrevs i
+konfigurationen, inte att exekutorn laddar. Koden `runtime_unavailable` står
+bara i det misslyckade verktygssvaret till modellen och skrivs inte i
+gatewayns logg, så sök inte efter den. Sök i stället efter
+`Code Mode execution failed` (delsystemet `agents/code-mode`, felnivå): raden
+skrivs när en kodcell faller och bär felets text, till exempel `ENOENT` för en
+saknad `quickjs.wasm` eller «executor "quickjs" is unavailable or disabled».
+En tom sökning bevisar inte att en kodcell har körts. Säkert besked ger bara
+en tur där modellen faktiskt körde en kodcell och Alina svarade (till exempel
+förberedelsen på preview, där Alina använder verktyg); OpenClaws eget mått är
+`codeModeEngaged` i körningens metadata. Kodceller som väntade vid omstarten
+går förlorade, som vid varje omstart.
+
+**Återställning:** reverta ändringen i `generate-config.mjs` och släpp den
+till `master`; nästa deploy skriver konfigurationen utan de två nycklarna
+(Node-exekutorn och flushen på). Gamla filer på disken från tiden före
+avstängningarna (`memory/.dreams`, `memory/dreaming`, `DREAMS.md` och
+dagsanteckningar `memory/ÅÅÅÅ-MM-DD.md` från tidigare flushar) rörs inte av
+någon av inställningarna; radering är ett eget ägarbeslut.
+
 ### Se minnesnivån
 
 - Bootloggen: `Config written … dreaming=off, pluginsOff=…` och
@@ -301,7 +336,11 @@ Vid varje versionsbyte: kontrollera listan över avstängda plugin-id:n
 godtar okända plugin-id:n, så ett omdöpt plugin slås annars på igen utan att
 någon märker det. Kontrollera också att `memory-core` fortfarande har
 `dreaming.enabled` i sitt `configSchema`; där fångar valideringen en borttagen
-nyckel och stoppar bygget.
+nyckel och stoppar bygget. Kontrollera dessutom att
+`dist/extensions/code-mode-quickjs` finns kvar med `assets/quickjs.wasm` och
+`assets/encoding.so` (kontrollerat i paketarkivet för 2026.10.34; exekutorn
+laddar båda): saknas någon av dem stoppas varje körning som använder Code
+Mode.
 
 ## Identitet efter ändring av persona
 

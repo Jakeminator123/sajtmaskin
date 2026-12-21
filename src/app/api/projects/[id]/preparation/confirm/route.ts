@@ -32,6 +32,10 @@ export async function POST(request: NextRequest, { params }: RouteParams) {
           return preparationError(409, "preparation_stale", "Underlaget har ändrats sedan det lästes. Läs in det igen och bekräfta.", {
             current: result.current && { revision: result.current.revision, digest: result.current.digest },
           });
+        case "empty_prompt":
+          // N1: the start would refuse it with the same code; nothing was frozen, locked or charged.
+          return preparationError(422, "preparation_empty_prompt",
+            "Byggunderlaget saknar beställningstext. Skriv vad som ska byggas innan ni bekräftar.");
         case "capacity":
           return preparationError(422, "preparation_capacity", "Allt ryms inte i ett bygge. Se beskedet innan ni bekräftar.", {
             capacity: result.capacity,
@@ -48,6 +52,10 @@ export async function POST(request: NextRequest, { params }: RouteParams) {
           return preparationError(409, "preparation_already_started",
             "Den här versionen av underlaget har redan börjat byggas. Ändra underlaget och bekräfta igen för ett nytt bygge.",
             { confirmation: { id: result.id }, ...(result.startedBy && { startedBy: result.startedBy }) });
+        case "busy":
+          // R1 on #2262, our failure: the draft row stayed locked; nothing moved, no lock is left, nothing is charged.
+          return preparationError(503, "preparation_busy",
+            "Underlaget används just nu av en annan förfrågan, så inget bekräftades. Försök igen om en stund.");
       }
     } catch (error) {
       console.error("[API/preparation] confirm failed:", error);

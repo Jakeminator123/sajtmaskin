@@ -37,7 +37,7 @@ describe("local setup identity", () => {
   });
   it("rejects production even as a fallback behind a valid DEV URL", async () => {
     await expect(checkDevelopmentEnv(`${dev}STORAGE_POSTGRES_URL=${prod}\n`)).rejects.toThrow("STORAGE_POSTGRES_URL");
-    await expect(checkDevelopmentEnv("POSTGRES_URL=postgres://user:password@localhost/postgres\n")).rejects.toThrow();
+    await expect(checkDevelopmentEnv("POSTGRES_URL=postgres://user:password@localhost/postgres\n")).rejects.toThrow("POSTGRES_URL: Ej Supabase-URL");
   });
 });
 
@@ -53,7 +53,7 @@ describe("Development env pull preserves local work", () => {
   it("rejects wrong-env output and keeps the existing local secrets byte-for-byte", async () => {
     const root = fixture();
     writeFileSync(join(root, ".env.local"), "LOCAL_ONLY=placeholder\r\n");
-    await expect(pullDevelopmentEnv({ root, npmCli: downloader(root, `POSTGRES_URL=${prod}\n`) })).rejects.toThrow();
+    await expect(pullDevelopmentEnv({ root, npmCli: downloader(root, `POSTGRES_URL=${prod}\n`) })).rejects.toThrow("POSTGRES_URL: FEL MILJÖ");
     expect(readFileSync(join(root, ".env.local"), "utf8")).toBe("LOCAL_ONLY=placeholder\r\n");
     expect(readdirSync(root).some((name) => name.startsWith(".env.development-pull-"))).toBe(false);
   });

@@ -1,11 +1,9 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getProjectByIdForOwner, saveProjectData } from "@/lib/db/services/projects";
-import { deleteCache } from "@/lib/data/redis";
 import { getCurrentUser } from "@/lib/auth/auth";
 import { getSessionIdFromRequest } from "@/lib/auth/session";
 import { resolveInboundPreviewUrl } from "@/lib/api/preview-url-contract";
 import { resolveEngineChatOwnershipForRequest } from "@/lib/tenant";
-import { projectListOwnerSegments } from "@/lib/projects/project-list-cache";
 
 interface RouteParams {
   params: Promise<{ id: string }>;
@@ -23,7 +21,7 @@ function asRecord(value: unknown): Record<string, unknown> | null {
 /**
  * POST /api/projects/[id]/save - Save project data (chat, files, etc.)
  *
- * NOTE: This route saves data to Supabase + Redis cache.
+ * OBS: rutten sparar i Postgres; `saveProjectData` nollar projektets Redis-cache.
  * Vercel deployment is NOT triggered here!
  *
  * For deployment, use POST /api/v0/deployments when user clicks "Publish".
@@ -41,7 +39,6 @@ export async function POST(request: NextRequest, { params }: RouteParams) {
     }
     const user = await getCurrentUser(request);
     const sessionId = getSessionIdFromRequest(request);
-    const ownerKeys = projectListOwnerSegments(user?.id ?? null, sessionId);
 
     const project = await getProjectByIdForOwner(id, {
       userId: user?.id ?? null,
@@ -116,14 +113,6 @@ export async function POST(request: NextRequest, { params }: RouteParams) {
 
     // Save project data to database
     await saveProjectData(payload);
-
-    // Invalidate caches (project detail + list)
-    await Promise.all([
-      deleteCache(`project:${id}`),
-      ...ownerKeys.map((ownerKey) => deleteCache(`project:${id}:${ownerKey}`)),
-      deleteCache("projects:list"),
-      ...ownerKeys.map((ownerKey) => deleteCache(`projects:list:${ownerKey}`)),
-    ]);
 
     // ═══════════════════════════════════════════════════════════════════════════
     // NO AUTOMATIC VERCEL DEPLOYMENT!

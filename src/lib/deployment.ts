@@ -1,8 +1,9 @@
 import { db } from "@/lib/db/client";
 import { appProjects, deployments, engineChats } from "@/lib/db/schema";
-import { and, desc, eq, isNotNull, sql } from "drizzle-orm";
+import { and, desc, eq, inArray, isNotNull, isNull, or, sql } from "drizzle-orm";
 import { nanoid } from "nanoid";
 import { getChatByIdForRequest, getEngineChatByIdForRequest } from "@/lib/tenant";
+import { DeploymentInProgressError } from "@/lib/deploy/deployment-in-progress";
 import {
   normalizeDomainHostname,
   persistableDeploymentUrl,
@@ -23,8 +24,47 @@ export type UpdateDeploymentStatusResult = {
    * `engine_version_error_logs` rows + RAG/bus signals (BB#deploy2).
    */
   transitionedToError: boolean;
+  /**
+   * `true` when this call wrote `status` to the row. A non-error status is
+   * only written over `pending`/`building` (or a new Vercel deployment for
+   * the row), so an event that arrives late never moves a finished row back
+   * (bugglistan F-10). Callers that fan the status out (Redis) skip it when
+   * nothing changed.
+   */
+  statusApplied: boolean;
 };
 
+/** Statuses a non-error status may replace. `ready`, `error` and `cancelled` are final. */
+const OPEN_DEPLOYMENT_STATUSES = ["pending", "building"] as const;
+
+/** Publiceringsruttens `maxDuration` (literalen i `src/app/api/v0/deployments/route.ts`). */
+export const DEPLOY_PUBLISH_MAX_DURATION_SECONDS = 300;
+
+/**
+ * Hur länge en publicering som aldrig skrev ett slut räknas som pågående:
+ * publiceringsruttens tak plus en minuts marginal. En levande publicering
+ * räknas alltid, och en rad vars funktion dödades mitt i spärrar versionen
+ * högst så här länge (granskningen av #2273, F1).
+ */
+export const DEPLOYMENT_CLAIM_STALE_AFTER_SECONDS = DEPLOY_PUBLISH_MAX_DURATION_SECONDS + 60;
+
+/**
+ * Skapar publiceringens rad, en publicering i taget per version (SM-228, G10).
+ *
+ * Debiteringen nycklas på raden (`deploy:<id>`). Tidigare fick varje anrop en
+ * ny rad, så två samtidiga publiceringar av samma version (två flikar, en egen
+ * API-klient) debiterades båda. Nu tas först ett rådgivande lås per version i
+ * samma transaktion som raden skapas, och finns en pågående publicering av
+ * versionen kastas `DeploymentInProgressError` utan att någon rad skapas.
+ * Spärren hänger inte på något klienten skickar.
+ *
+ * Pågående: `pending` utan `vercel_deployment_id`, yngre än
+ * `DEPLOYMENT_CLAIM_STALE_AFTER_SECONDS`. Publiceringsrutten skriver `error`
+ * vid varje fel den fångar och Vercels status och id vid leverans, så ett
+ * misslyckat eller avslutat försök spärrar aldrig nästa. En ny publicering
+ * efter en avslutad (till exempel «Publicera om» med nya företagsuppgifter) är
+ * ett nytt försök och debiteras som ett.
+ */
 export async function createDeploymentRecord(params: {
   chatId: string;
   versionId: string;
@@ -36,19 +76,44 @@ export async function createDeploymentRecord(params: {
 }): Promise<string> {
   const id = nanoid();
 
-  await db.insert(deployments).values({
-    id,
-    chatId: params.chatId,
-    versionId: params.versionId,
-    vercelProjectId: params.vercelProjectId || null,
-    vercelDeploymentId: params.vercelDeploymentId || null,
-    providerUrl: params.providerUrl || null,
-    status: "pending",
-    url: params.url || null,
-    inspectorUrl: params.inspectorUrl || null,
-  });
+  return db.transaction(async (tx) => {
+    // Släpps vid commit. Den andra av två samtidiga transaktioner väntar här
+    // och läser sedan (READ COMMITTED, ny ögonblicksbild per sats) den första
+    // radens commit.
+    await tx.execute(
+      sql`select pg_advisory_xact_lock(hashtextextended(${`deploy-publish:${params.versionId}`}, 0))`,
+    );
+    const inFlight = await tx
+      .select({ id: deployments.id })
+      .from(deployments)
+      .where(
+        and(
+          eq(deployments.versionId, params.versionId),
+          eq(deployments.status, "pending"),
+          isNull(deployments.vercelDeploymentId),
+          sql`${deployments.createdAt} > now() - make_interval(secs => ${DEPLOYMENT_CLAIM_STALE_AFTER_SECONDS})`,
+        ),
+      )
+      .orderBy(desc(deployments.createdAt))
+      .limit(1);
+    if (inFlight[0]) {
+      throw new DeploymentInProgressError(inFlight[0].id);
+    }
 
-  return id;
+    await tx.insert(deployments).values({
+      id,
+      chatId: params.chatId,
+      versionId: params.versionId,
+      vercelProjectId: params.vercelProjectId || null,
+      vercelDeploymentId: params.vercelDeploymentId || null,
+      providerUrl: params.providerUrl || null,
+      status: "pending",
+      url: params.url || null,
+      inspectorUrl: params.inspectorUrl || null,
+    });
+
+    return id;
+  });
 }
 
 export async function updateDeploymentStatus(
@@ -60,6 +125,14 @@ export async function updateDeploymentStatus(
     inspectorUrl?: string | null;
     vercelDeploymentId?: string | null;
     vercelProjectId?: string | null;
+    /**
+     * SM-230: Vercel says this deployment went live (`promoted`/`succeeded`), so
+     * `ready` may also lift an `error` on the row with the same Vercel id. Such
+     * an `error` came from `checks.failed` (checks run again, or not blocking)
+     * or from our route after Vercel accepted it; a failed Vercel build never
+     * goes live, and a refunded publish has no Vercel id to match.
+     */
+    liftErrorOfVercelDeployment?: string | null;
   },
 ): Promise<UpdateDeploymentStatusResult> {
   // Metadata (url/inspectorUrl/…) must ALWAYS be written — even a repeated
@@ -99,21 +172,52 @@ export async function updateDeploymentStatus(
       )
       .returning({ id: deployments.id });
     if (claimed.length > 0) {
-      return { transitionedToError: true };
+      return { transitionedToError: true, statusApplied: true };
     }
     // Row already in `error` (or gone): merge late metadata but never re-signal
     // the transition, so the duplicate never produces a second error log.
     if (hasExtraMetadata) {
       await db.update(deployments).set(metadataValues).where(eq(deployments.id, deploymentId));
     }
-    return { transitionedToError: false };
+    return { transitionedToError: false, statusApplied: false };
   }
 
-  await db
+  // F-10: Vercel levererar händelser i valfri ordning och flera skrivare
+  // (webhook, SSE-poll, GET-refresh) tävlar. En status som inte är fel skrivs
+  // därför bara över en öppen rad: `deployment.created` efter
+  // `deployment.succeeded` fick tidigare en publicerad sajt att visas som
+  // «bygger» igen. En ny Vercel-deploy för samma rad (annat
+  // `vercelDeploymentId`) börjar om och får skriva.
+  const newVercelDeploymentId = updates?.vercelDeploymentId ?? null;
+  const liftErrorOf = status === "ready" ? updates?.liftErrorOfVercelDeployment?.trim() || null : null;
+  const applied = await db
     .update(deployments)
     .set({ ...metadataValues, status })
-    .where(eq(deployments.id, deploymentId));
-  return { transitionedToError: false };
+    .where(
+      and(
+        eq(deployments.id, deploymentId),
+        or(
+          isNull(deployments.status),
+          inArray(deployments.status, [...OPEN_DEPLOYMENT_STATUSES]),
+          newVercelDeploymentId
+            ? sql`${deployments.vercelDeploymentId} is distinct from ${newVercelDeploymentId}`
+            : undefined,
+          liftErrorOf
+            ? and(eq(deployments.status, "error"), eq(deployments.vercelDeploymentId, liftErrorOf))
+            : undefined,
+        ),
+      ),
+    )
+    .returning({ id: deployments.id });
+  if (applied.length > 0) {
+    return { transitionedToError: false, statusApplied: true };
+  }
+  // Finished row: keep its status, but still merge late metadata (url,
+  // inspectorUrl) exactly like the duplicate-error path above.
+  if (hasExtraMetadata) {
+    await db.update(deployments).set(metadataValues).where(eq(deployments.id, deploymentId));
+  }
+  return { transitionedToError: false, statusApplied: false };
 }
 
 /**

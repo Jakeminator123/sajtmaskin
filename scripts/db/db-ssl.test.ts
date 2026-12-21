@@ -1,5 +1,10 @@
+import { readdirSync, readFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import { connectionStringForPg, resolveSslConfig } from "./db-ssl.mjs";
+
+const SCRIPTS_DIR = dirname(fileURLToPath(import.meta.url));
 
 /**
  * Every DB script that opens a pool (`db-init.mjs`, `run-migrations.ts`,
@@ -87,5 +92,24 @@ describe("connectionStringForPg", () => {
 
   it("leaves an unparseable string alone", () => {
     expect(connectionStringForPg("not-a-url")).toBe("not-a-url");
+  });
+});
+
+// F-26: tolv skript strök `sslmode` för hand och tvingade TLS, så
+// `sslmode=disable` (lokal Postgres) gav SSL-fel i dem men inte i db:init.
+describe("DB scripts that open a connection", () => {
+  const scripts = readdirSync(SCRIPTS_DIR)
+    .filter((name) => /\.(mjs|ts)$/.test(name) && !name.includes(".test.") && name !== "db-ssl.mjs")
+    .map((name) => ({ name, source: readFileSync(join(SCRIPTS_DIR, name), "utf8") }))
+    .filter(({ source }) => /new (pg\.)?(Pool|Client)\(/.test(source));
+
+  it("finds the scripts", () => {
+    expect(scripts.length).toBeGreaterThan(10);
+  });
+
+  it.each(scripts.map(({ name }) => name))("%s resolves SSL through db-ssl.mjs", (name) => {
+    const { source } = scripts.find((script) => script.name === name)!;
+    expect(source).toContain("db-ssl.mjs");
+    expect(source).not.toMatch(/rejectUnauthorized/);
   });
 });

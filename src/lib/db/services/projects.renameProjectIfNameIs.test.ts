@@ -5,6 +5,7 @@ vi.mock("drizzle-orm", () => ({
   and: (...conditions: unknown[]) => ({ and: conditions }),
   or: (...conditions: unknown[]) => ({ or: conditions }),
   eq: (column: unknown, value: unknown) => ({ eq: [column, value] }),
+  inArray: (column: unknown, values: unknown) => ({ inArray: [column, values] }),
   isNull: (column: unknown) => ({ isNull: column }),
   desc: (column: unknown) => ({ desc: column }),
   sql: Object.assign(() => ({}), { raw: () => ({}) }),
@@ -13,6 +14,10 @@ vi.mock("drizzle-orm", () => ({
 const updatedRows = vi.fn(() => [] as unknown[]);
 const updateSetSpy = vi.fn();
 const updateWhereSpy = vi.fn();
+
+const invalidateProjectCaches = vi.hoisted(() => vi.fn(async () => undefined));
+vi.mock("@/lib/projects/project-cache", () => ({ invalidateProjectCaches }));
+vi.mock("@/lib/projects/project-list-cache", () => ({ invalidateProjectListCache: vi.fn() }));
 
 vi.mock("./shared", () => ({ assertDbConfigured: vi.fn() }));
 
@@ -57,13 +62,19 @@ describe("renameProjectIfNameIs (compare-and-set, R-1744)", () => {
   });
 
   it("puts the expected name and the owner in the same UPDATE", async () => {
-    updatedRows.mockReturnValue([{ id: "proj_1", name: "Café Lindgren" }]);
+    const renamed = { id: "proj_1", name: "Café Lindgren", user_id: "user_1", session_id: null };
+    updatedRows.mockReturnValue([renamed]);
 
     const row = await renameProjectIfNameIs("proj_1", "Namnlöst projekt", "Café Lindgren", {
       userId: "user_1",
     });
 
-    expect(row).toEqual({ id: "proj_1", name: "Café Lindgren" });
+    expect(row).toEqual(renamed);
+    // F-14: tjänsten nollar projektets och ägarens cache, inte rutten.
+    expect(invalidateProjectCaches).toHaveBeenCalledWith("proj_1", {
+      userId: "user_1",
+      sessionId: null,
+    });
     expect(updateSetSpy).toHaveBeenCalledWith(expect.objectContaining({ name: "Café Lindgren" }));
     expect(updateWhereSpy).toHaveBeenCalledWith({
       and: [
@@ -79,6 +90,7 @@ describe("renameProjectIfNameIs (compare-and-set, R-1744)", () => {
       userId: "user_1",
     });
     expect(row).toBeNull();
+    expect(invalidateProjectCaches).not.toHaveBeenCalled();
   });
 
   it("never writes without an owner identity", async () => {

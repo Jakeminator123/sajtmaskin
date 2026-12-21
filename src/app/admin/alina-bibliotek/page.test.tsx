@@ -11,8 +11,8 @@ vi.mock("@/lib/auth/admin", () => ({ getAdminUserForPage: admin }));
 vi.mock("next/navigation", () => ({ redirect }));
 // The lab itself is a heavy client surface with its own tests; the page only gates and greets.
 vi.mock("@/components/alina-library/LibraryLab", () => ({
-  LibraryLab: ({ firstName, projectId }: { firstName: string | null; projectId: string | null }) => (
-    <div data-testid="library-lab" data-first-name={firstName ?? ""} data-project={projectId ?? ""} />
+  LibraryLab: ({ firstName, registries }: { firstName: string | null; registries: { namespace: string }[] }) => (
+    <div data-testid="library-lab" data-first-name={firstName ?? ""}>{registries.map((r) => r.namespace).join(" ")}</div>
   ),
 }));
 
@@ -42,11 +42,12 @@ describe("/admin/alina-bibliotek", () => {
     expect(await render()).toContain('data-first-name=""');
   });
 
-  it("hands the lab the project from `?projekt=`, so the sketch is kept on that project", async () => {
+  it("redirects old project bookmarks to the builder after the admin check", async () => {
     admin.mockResolvedValue({ ok: true, user: { id: "a", email: "admin@example.test", name: "Jakob" } });
-    expect(await render({ projekt: " proj-1 " })).toContain('data-project="proj-1"');
-    expect(await render({ projekt: ["proj-2", "proj-3"] })).toContain('data-project="proj-2"');
-    expect(await render()).toContain('data-project=""');
-    expect(await render({ projekt: "x".repeat(201) })).toContain('data-project=""');
+    await expect(render({ projekt: " proj-1 " })).rejects.toThrow("NEXT_REDIRECT /builder?project=proj-1&skiss=1");
+    await expect(render({ projekt: ["proj-2", "proj-3"] })).rejects.toThrow("/builder?project=proj-2&skiss=1");
+    await expect(render({ projekt: "a&other=b" })).rejects.toThrow("/builder?project=a%26other%3Db&skiss=1");
+    expect(await render()).toContain("@shadcn");
+    expect(await render({ projekt: "x".repeat(201) })).toContain("@shadcn");
   });
 });

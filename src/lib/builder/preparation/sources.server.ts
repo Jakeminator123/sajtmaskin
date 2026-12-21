@@ -20,14 +20,19 @@
  *   report tells the customer before they confirm (`capacity.ts`).
  * - **Use in a customer site (`sourceUse`, Q1 as decided for the pilot):** a
  *   block from a switched-on catalogue registry is a model (`reference`),
- *   except a preview-only registry in production (`none`). Another library
+ *   except a preview-only registry in production and a registry whose licence
+ *   is marked but not verified (`none`, not read). Another library
  *   item is a model only with a licence on the allowlist and not
  *   `incompatible`; otherwise its structure (`structure`), and `none` when it
  *   is incompatible or the library does not have it.
  */
 import { libraryItemId, type LibraryItemFacts, type LibraryItemRef } from "@/lib/alina-library/contract";
 import { normalizeLibraryRef, readLibraryItemSourceWithStatus } from "@/lib/alina-library/library-facts.server";
-import { catalogueLicenceNote, isCatalogueRegistry } from "@/lib/alina-library/providers/sajtmaskin.server";
+import {
+  catalogueLicenceNote,
+  catalogueLicenceUnverified,
+  isCatalogueRegistry,
+} from "@/lib/alina-library/providers/sajtmaskin.server";
 import type { LibrarySketch } from "@/lib/alina-library/sketch/model";
 import type { ComponentSourceFile } from "@/lib/openclaw/component-source";
 import {
@@ -76,15 +81,28 @@ function parseLicense(license: string | null): { spdx: string | null; status: st
 }
 
 /**
+ * Owner decision 2026-12-14: a block from a registry whose licence is marked
+ * but not verified (`catalogueLicenceUnverified`) is never a model, also when
+ * it is already on the sketch. Its code is neither read nor frozen; the part is
+ * built without a model, and the confirmation says so.
+ */
+const UNVERIFIED_LICENCE: { use: "none"; reason: string } = {
+  use: "none",
+  reason: "Registrets licens är inte verifierad, så blocket används inte som förlaga.",
+};
+
+/**
  * How a customer site may use an item's source. `item` is `@registry/name`.
  * Pure: the same facts and environment always give the same answer.
  */
 export function sourceUse(facts: LibraryItemFacts, item: string, env: SourceEnvironment): { use: SourceUse; reason: string } {
-  const namespace = item.slice(0, item.indexOf("/"));
+  // Lower case, as the library read normalises it: `@KlarHimmel` is `@klarhimmel`.
+  const namespace = item.slice(0, item.indexOf("/")).toLowerCase();
   if (isCatalogueRegistry(namespace)) {
     if (env === "production" && getRegistryDescriptor(namespace)?.availability === "preview-only") {
       return { use: "none", reason: "Registret finns bara i förhandsmiljön, inte i produktion." };
     }
+    if (catalogueLicenceUnverified(namespace)) return UNVERIFIED_LICENCE;
     if (!facts.exists) return { use: "none", reason: "Blocket finns inte i Sajtmaskins katalog." };
     return { use: "reference", reason: "Block ur Sajtmaskins påslagna register." };
   }
@@ -93,8 +111,9 @@ export function sourceUse(facts: LibraryItemFacts, item: string, env: SourceEnvi
     return { use: "none", reason: "Biblioteket bedömer posten som oförenlig med sajten." };
   }
   const { spdx, status } = parseLicense(facts.license);
-  // [antag] Studio's licence status: `allowed`, or none. Any other status is not read as permission.
-  if (spdx && SOURCE_LICENSE_ALLOWLIST.has(spdx) && (status === null || status === "allowed")) {
+  const official = namespace === "@shadcn" && facts.verifiedShadcnItem === item &&
+    spdx === "MIT" && status === "verified-repository-license";
+  if (spdx && SOURCE_LICENSE_ALLOWLIST.has(spdx) && (status === null || status === "allowed" || official)) {
     return { use: "reference", reason: `Licens ${spdx}.` };
   }
   return {
@@ -155,6 +174,8 @@ async function readCatalogueSeed(ref: LibraryItemRef, item: string, signal: Abor
   if (!descriptor || (env === "production" && descriptor.availability === "preview-only")) {
     return { status: "missing", reason: "Registret finns bara i förhandsmiljön, inte i produktion." };
   }
+  // Owner decision 2026-12-14: not read at all, so its code is never frozen or seeded (`sourceUse` gives the same answer).
+  if (catalogueLicenceUnverified(ref.registry)) return { status: "missing", reason: UNVERIFIED_LICENCE.reason };
   if (!componentNamespaceOf(item)) {
     return { status: "missing", reason: "Registret är inte påslaget för förslag i den här miljön." };
   }
@@ -245,9 +266,10 @@ async function readItem(ref: LibraryItemRef, signal: AbortSignal, env: SourceEnv
   const { source, definitive, checks } = await readLibraryItemSourceWithStatus(ref, signal);
   if (!definitive) return { ok: false };
   if (!source.facts.exists) return { ok: true, read: absent(ref, item, "studio", source.facts) };
-  // A compatibility check or dependency resolution that got no answer is never frozen as `unknown` or as «no dependencies».
+  // A compatibility check or dependency resolution that got no lasting answer (also Studio's own error that may pass,
+  // P1 on #2261) is never frozen as `unknown` or as «no dependencies».
   if (checks.compatibility === "unread" || checks.dependencies === "unread") return { ok: false };
-  // Studio's own no is its answer: frozen as `unknown` (the facts already say so) or `complete: false`, with the reason.
+  // Studio's own lasting no is its answer: frozen as `unknown` (the facts already say so) or `complete: false`, with the reason.
   const warnings = [
     ...(checks.compatibility === "refused"
       ? [`Biblioteket bedömde inte kompatibiliteten: ${source.facts.compatibilityReasons[0] ?? "inget skäl angivet"}`]
@@ -390,11 +412,20 @@ export async function readSourceSeeds(
 ): Promise<ReadSourceSeedsResult> {
   const used = frozen.items.filter((source) => source.use !== "none");
   if (!used.length) return { ok: true, seeds: null };
-  const results = await readAll(used.map((source) => source.ref), signal, options.env ?? currentSourceEnvironment());
+  const env = options.env ?? currentSourceEnvironment();
+  const results = await readAll(used.map((source) => source.ref), signal, env);
   const unreadable = used.filter((_, index) => !results[index]!.ok).map((source) => source.item);
   if (unreadable.length) return { ok: false, reason: "sources_unreadable", items: unreadable };
   const reads = results.map((result) => (result as { ok: true; read: ItemRead }).read);
-  const changed = used.filter((source, index) => reads[index]!.frozen.contentDigest !== source.contentDigest).map((source) => source.item);
+  const changed = used.filter((source, index) => {
+    const read = reads[index]!;
+    if (read.frozen.contentDigest !== source.contentDigest) return true;
+    // Source bytes can remain identical when evidence is withdrawn or the registry changes its terms.
+    const current = read.verdict ?? sourceUse(read.facts, source.item, env);
+    if (source.use === "reference" && parseLicense(source.license).status === "verified-repository-license" &&
+        read.facts.verifiedShadcnItem !== source.item) return true;
+    return current.use === "none" || (source.use === "reference" && current.use !== "reference");
+  }).map((source) => source.item);
   if (changed.length) return { ok: false, reason: "sources_changed", items: changed };
 
   const references: ComponentSeed[] = [];

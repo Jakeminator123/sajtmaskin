@@ -6,9 +6,8 @@ const getProjectByIdForOwner = vi.hoisted(() => vi.fn());
 const getProjectData = vi.hoisted(() => vi.fn());
 const updateProject = vi.hoisted(() => vi.fn());
 const renameProjectIfNameIs = vi.hoisted(() => vi.fn());
-const getCache = vi.hoisted(() => vi.fn());
-const setCache = vi.hoisted(() => vi.fn());
-const deleteCache = vi.hoisted(() => vi.fn());
+const readProjectDataCache = vi.hoisted(() => vi.fn());
+const writeProjectDataCache = vi.hoisted(() => vi.fn());
 const getCurrentUser = vi.hoisted(() => vi.fn());
 
 vi.mock("@/lib/db/services/projects", () => ({
@@ -18,7 +17,7 @@ vi.mock("@/lib/db/services/projects", () => ({
   renameProjectIfNameIs,
   updateProject,
 }));
-vi.mock("@/lib/data/redis", () => ({ getCache, setCache, deleteCache }));
+vi.mock("@/lib/projects/project-cache", () => ({ readProjectDataCache, writeProjectDataCache }));
 vi.mock("@/lib/auth/auth", () => ({ getCurrentUser }));
 vi.mock("@/lib/auth/session", () => ({ getSessionIdFromRequest: () => "session_1" }));
 
@@ -36,13 +35,58 @@ function request(method: string, body?: string): NextRequest {
 beforeEach(() => {
   vi.clearAllMocks();
   getCurrentUser.mockResolvedValue({ id: "user_1" });
-  getCache.mockResolvedValue(null);
+  readProjectDataCache.mockResolvedValue({ hit: false, stamp: "stamp-before-read" });
   getProjectByIdForOwner.mockResolvedValue({ id: "project_1", name: "Example" });
   getProjectData.mockResolvedValue(null);
   updateProject.mockResolvedValue({ id: "project_1", name: "Updated" });
   deleteProject.mockResolvedValue(true);
-  setCache.mockResolvedValue(undefined);
-  deleteCache.mockResolvedValue(undefined);
+  writeProjectDataCache.mockResolvedValue(undefined);
+});
+
+// F-14: datan cachas per projekt, men ägaren prövas mot databasen vid varje
+// anrop, och en miss skrivs under versionen som lästes före databasen.
+describe("GET /api/projects/[id] cache", () => {
+  it("checks ownership on a cache hit and serves nothing to a caller who no longer owns it", async () => {
+    readProjectDataCache.mockResolvedValue({ hit: true, value: { current_code: "x" }, stamp: "s" });
+    getProjectByIdForOwner.mockResolvedValue(null);
+
+    const response = await GET(request("GET"), context);
+
+    expect(response.status).toBe(404);
+    expect(JSON.stringify(await response.json())).not.toContain("current_code");
+    expect(getProjectByIdForOwner).toHaveBeenCalledWith("project_1", {
+      userId: "user_1",
+      sessionId: "session_1",
+    });
+  });
+
+  it("answers a hit with the fresh project row and the cached data, without reading the data", async () => {
+    readProjectDataCache.mockResolvedValue({ hit: true, value: { current_code: "x" }, stamp: "s" });
+    getProjectByIdForOwner.mockResolvedValue({ id: "project_1", name: "Fresh name" });
+
+    const response = await GET(request("GET"), context);
+
+    expect(await response.json()).toEqual({
+      success: true,
+      project: { id: "project_1", name: "Fresh name" },
+      data: { current_code: "x" },
+      cached: true,
+    });
+    expect(getProjectData).not.toHaveBeenCalled();
+    expect(writeProjectDataCache).not.toHaveBeenCalled();
+  });
+
+  it("writes a miss back under the stamp read before the database", async () => {
+    getProjectData.mockResolvedValue({ project_id: "project_1", current_code: "y" });
+
+    const response = await GET(request("GET"), context);
+
+    expect((await response.json()).cached).toBe(false);
+    expect(writeProjectDataCache).toHaveBeenCalledWith("project_1", "stamp-before-read", {
+      project_id: "project_1",
+      current_code: "y",
+    });
+  });
 });
 
 describe("PUT /api/projects/[id]", () => {
@@ -137,7 +181,7 @@ describe("project read and delete failures", () => {
 describe("PUT /api/projects/[id] with ifNameIs (compare-and-set rename)", () => {
   const owner = { userId: "user_1", sessionId: "session_1" };
 
-  it("renames only through the conditional update and clears the caches", async () => {
+  it("renames only through the conditional update (which clears the caches)", async () => {
     renameProjectIfNameIs.mockResolvedValue({ id: "project_1", name: "Café Lindgren" });
 
     const response = await PUT(
@@ -155,7 +199,6 @@ describe("PUT /api/projects/[id] with ifNameIs (compare-and-set rename)", () => 
       owner,
     );
     expect(updateProject).not.toHaveBeenCalled();
-    expect(deleteCache).toHaveBeenCalledWith("projects:list:user:user_1:session:session_1");
   });
 
   it("writes nothing when the stored name is no longer the placeholder", async () => {
@@ -171,7 +214,6 @@ describe("PUT /api/projects/[id] with ifNameIs (compare-and-set rename)", () => 
     expect(response.status).toBe(200);
     expect(body).toMatchObject({ success: true, renamed: false, project: { name: "Café Lindgren" } });
     expect(updateProject).not.toHaveBeenCalled();
-    expect(deleteCache).not.toHaveBeenCalled();
   });
 
   it("answers 404 for a project the caller does not own, before any write", async () => {

@@ -7,6 +7,8 @@ import { usePersistedChatMessages } from "./usePersistedChatMessages";
 import { buildRequestIntent, finishBuildRequest, pendingBuildRequest } from "./chat/build-request";
 import { getLatestPendingReply } from "@/components/builder/chat/tooling/pending-replies";
 import { toAIElementsFormat } from "@/lib/builder/message-adapter";
+import { sketchReceiptPart } from "@/lib/gen/verify/sketch-receipt";
+import { readSketchRenderReceipt, sketchRenderReceiptPart } from "@/lib/gen/verify/sketch-render-receipt";
 
 const message = (content: string): ChatMessage => ({ id: content, role: "user", content });
 const noop = () => {};
@@ -75,6 +77,29 @@ describe("chat message cache ownership", () => {
     rerender({ urlChatId: "B", serverMessages: [{ ...message("b1"), createdAt: date }], serverMessagesChatId: "B" });
     expect(result.current.messages[0]).toMatchObject({ ...cached, createdAt: date });
     expect(loadPersistedMessages("B")[0]).toMatchObject({ ...cached, createdAt: date });
+  });
+
+  it("keeps the richer local turn and takes the rendered sketch receipt the server wrote after it (Leverans 4 §5 B)", () => {
+    const receipt = sketchReceiptPart({
+      v: 1, preparation: { id: "prep:1", revision: 1, digest: "d".repeat(64) }, checked: true,
+      parts: [], effects: [], functions: [], pinned: [], sourcesDigest: null,
+    });
+    const rendered = sketchRenderReceiptPart({
+      v: 1, versionId: "v1", filesRevision: "rev1", checked: true, reason: null, parts: [], functions: [],
+    });
+    const local: ChatMessage = { id: "assistant-req1", role: "assistant", content: "Klart",
+      uiParts: [{ type: "tool:engine-generation" }, { type: "tool:progress" }, receipt] as never };
+    persistMessages("B", [local]);
+    const { result, rerender } = renderHook(useNavigationHarness, {
+      initialProps: { urlChatId: "A", serverMessages: [message("A TEXT")], serverMessagesChatId: "A" },
+    });
+    rerender({ urlChatId: "B", serverMessagesChatId: "B", serverMessages: [
+      { id: "m1", role: "assistant", content: "Klart", uiParts: [receipt, rendered] as never },
+    ] });
+    expect(result.current.messages[0].id).toBe("assistant-req1");
+    expect(result.current.messages[0].uiParts?.map((part) => part.type))
+      .toEqual(["tool:engine-generation", "tool:progress", "sketch-build-receipt", "sketch-render-receipt"]);
+    expect(readSketchRenderReceipt(loadPersistedMessages("B")[0].uiParts)?.filesRevision).toBe("rev1");
   });
 
   it("keeps newly generated messages when creation assigns a new chat id", () => {

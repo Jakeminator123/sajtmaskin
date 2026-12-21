@@ -356,6 +356,26 @@ describe("triggerServerVerification F3 readiness (L1)", () => {
   });
 
   it("(e) readiness körs om efter reparation och före promotion", async () => {
+    // Skyddade scaffoldfiler läggs alltid tillbaka från förra versionen; utan
+    // dem stannar reparationen före grinden och promotion prövas aldrig.
+    const baseFiles = [
+      pageFile,
+      { path: "app/icon.svg", content: "<svg xmlns=\"http://www.w3.org/2000/svg\"/>", language: "svg" },
+      {
+        path: "app/api/placeholder/route.ts",
+        content: "export function GET(){return new Response(null)}",
+        language: "ts",
+      },
+    ];
+    getVersionFilesSnapshot.mockResolvedValue({
+      files: baseFiles,
+      filesJson: JSON.stringify(baseFiles),
+      lifecycleStage: "integrations",
+      filesRevision: "rev_f3",
+      parentVersionId: "ver_f2",
+      verificationState: "pending",
+      editKind: null,
+    });
     const fixedContent = serializeCodeProject([
       { ...pageFile, content: "export default function Page(){return <main/>}" },
     ]);
@@ -373,6 +393,9 @@ describe("triggerServerVerification F3 readiness (L1)", () => {
       status: "saved",
       version: { id: versionId, verification_summary: "ok", repair_available_at: null },
     });
+    // Utfallet samlas här och prövas efter anropet: ett expect i mocken kastar
+    // in i produktionskodens catch och kan sväljas där.
+    const attempts: Array<{ promoted: boolean; stop?: true }> = [];
     runRepairLoop.mockImplementation(async (params: {
       onAttemptPromotion: (
         content: string,
@@ -380,7 +403,7 @@ describe("triggerServerVerification F3 readiness (L1)", () => {
       ) => Promise<{ promoted: boolean; stop?: true }>;
     }) => {
       const attempt = await params.onAttemptPromotion(fixedContent, "deterministic");
-      expect(attempt).toMatchObject({ promoted: false, stop: true });
+      attempts.push(attempt);
       return {
         promoted: attempt.promoted,
         stopped: attempt.stop === true,
@@ -391,6 +414,11 @@ describe("triggerServerVerification F3 readiness (L1)", () => {
 
     await triggerServerVerification({ chatId, versionId });
 
+    // Kontrollen i mocken krävde `stop: true`, men den kastade in i
+    // produktionskodens catch och syntes aldrig. Readiness är grön båda
+    // gångerna här, så reparationen går vidare till grinden och sparas för
+    // godkännande; readiness efter reparationen kommer före den grinden.
+    expect(attempts).toEqual([{ promoted: true }]);
     expect(checkTier3ReadinessForVersion.mock.invocationCallOrder[0]).toBeLessThan(
       runQualityGateOnExportable.mock.invocationCallOrder[0],
     );
@@ -399,6 +427,10 @@ describe("triggerServerVerification F3 readiness (L1)", () => {
     expect(checkTier3ReadinessForVersion.mock.invocationCallOrder[1]).toBeGreaterThan(
       runRepairLoop.mock.invocationCallOrder[0],
     );
+    expect(checkTier3ReadinessForVersion.mock.invocationCallOrder[1]).toBeLessThan(
+      shouldPromoteAfterRepair.mock.invocationCallOrder[0],
+    );
+    expect(saveRepairedFiles).toHaveBeenCalledTimes(1);
     expect(promoteVersion).not.toHaveBeenCalled();
   });
 
@@ -424,6 +456,7 @@ describe("triggerServerVerification F3 readiness (L1)", () => {
         reason: "integration_migration_required",
         retryable: false,
       });
+    const attempts: Array<{ promoted: boolean; stop?: true }> = [];
     runRepairLoop.mockImplementation(async (params: {
       onAttemptPromotion: (
         content: string,
@@ -431,7 +464,7 @@ describe("triggerServerVerification F3 readiness (L1)", () => {
       ) => Promise<{ promoted: boolean; stop?: true }>;
     }) => {
       const attempt = await params.onAttemptPromotion(fixedContent, "deterministic");
-      expect(attempt).toMatchObject({ promoted: false, stop: true });
+      attempts.push(attempt);
       return {
         promoted: attempt.promoted,
         stopped: attempt.stop === true,
@@ -442,6 +475,7 @@ describe("triggerServerVerification F3 readiness (L1)", () => {
 
     await triggerServerVerification({ chatId, versionId });
 
+    expect(attempts).toEqual([expect.objectContaining({ promoted: false, stop: true })]);
     expect(holdVersionForIntegrationMigration).toHaveBeenCalledWith(
       versionId,
       expect.objectContaining({

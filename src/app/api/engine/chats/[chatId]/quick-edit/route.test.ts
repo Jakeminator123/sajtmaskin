@@ -310,6 +310,23 @@ describe("POST quick-edit", () => {
       vi.unstubAllGlobals();
     });
 
+    // SM-190: a whole-file rewrite carries the street the file already shows
+    // (the customer wrote it earlier); Alina adds nothing to confirm.
+    it("lets Alina's whole-file rewrite through when the rewritten file already bears the street", async () => {
+      const withStreet = [{ path: "app/page.tsx", content: "<footer>Kafégatan 1, 411 01 Göteborg</footer>", language: "tsx" }];
+      vi.mocked(getVersionFilesSnapshot).mockResolvedValue({ files: withStreet, filesRevision: revision } as NonNullable<Awaited<ReturnType<typeof getVersionFilesSnapshot>>>);
+      vi.stubGlobal("fetch", async (path: string, init: RequestInit) =>
+        POST(new Request(new URL(path, "http://localhost"), init), { params: Promise.resolve({ chatId: "chat-1" }) }));
+      const rewrite = (path: string) => quickEditChatFiles({
+        chatId: "chat-1", baseVersionId: "v1", engineLatestKnownVersionId: "v1", origin: "agent",
+        ops: [{ kind: "replace_content", path, content: "<main>Ny rubrik</main>\n<footer>Kafégatan 1, 411 01 Göteborg</footer>" }],
+      });
+      expect(await rewrite("app/page.tsx")).toMatchObject({ ok: true, versionId: "v2" });
+      // Another file that never bore it still stops: the street would be new there.
+      expect(await rewrite("app/kontakt/page.tsx")).toMatchObject({ ok: false, reason: "unconfirmed_register_address" });
+      vi.unstubAllGlobals();
+    });
+
     it("lets Alina's edit through on a read error, with a log line", async () => {
       confirmedRead.mockRejectedValue(new Error("db down"));
       const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);

@@ -39,6 +39,18 @@ describe("registerbibliotekets prompt", () => {
     const message = buildLibraryQuestionMessage({ question: "Vad passar?", preparation: true });
     expect(message).toContain("[Förberedelse]");
     expect(message).toContain("Visa aldrig källkod ur registren");
+    // Pilot 2 F4: every question holds her to this project and has her ask instead of guessing.
+    expect(message).toContain("Frågan gäller bara projektet under [Projekt]");
+    expect(message).toContain("andra projekt, företag eller andra samtal");
+    // Review of #2291, R3: what the customer said earlier in this conversation still counts.
+    expect(message).toContain("det kunden har sagt tidigare i det här samtalet gäller");
+    expect(message).not.toContain("tidigare samtal");
+    expect(message).toContain("i stället för att gissa");
+    for (const tool of ["read_source_page", "search_web", "sketch_read", "sketch_apply"]) {
+      expect(message).toContain(tool);
+    }
+    expect(buildLibraryQuestionMessage({ question: "Vad passar?" })).not.toContain("read_source_page");
+    expect(buildLibraryQuestionMessage({ question: "Vad passar?" })).not.toContain("andra projekt");
   });
 
   it("lägger projektet som citerad data före frågan och nämner skissen bara när den finns", () => {

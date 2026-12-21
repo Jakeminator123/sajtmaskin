@@ -30,12 +30,15 @@ import {
 } from "@/lib/gen/verify/live-review";
 
 import {
-  assessCustomerRender, type CustomerRenderObservation, type CustomerRenderPlan, type CustomerRenderReceipt,
+  assessCustomerRender, assessSketchRender, type CustomerRenderObservation, type CustomerRenderPlan,
+  type CustomerRenderReceipt, type SketchRenderObservation, type SketchRenderPlan,
 } from "./customer-render-evidence";
 import type { CustomerMotionLibraryEvidence } from "./customer-motion-library";
 import {
-  collectCustomerRenderObservation, customerRouteUrl, customerSiteRoute, probeCustomerControl, provesCustomerControl,
+  collectCustomerRenderObservation, collectSketchRenderObservation, customerRouteUrl, customerSiteRoute,
+  probeCustomerControl, provesCustomerControl,
 } from "./customer-render-browser";
+import type { SketchRenderPartResult } from "./sketch-render-receipt";
 import { collectPilotTypography, waitForPilotView } from "./live-review-pilot";
 import type { PilotTypography } from "./live-review-types";
 
@@ -209,6 +212,12 @@ export type ProductPostcheckResult = {
   /** Critic verdict. Absent when the flag is off or the review was not eligible. */
   liveReview?: LiveReviewResult | null;
   customerRender?: CustomerRenderReceipt;
+  /**
+   * Leverans 4 §5 B: each confirmed sketch part in the rendered page. Report
+   * only: never a warning, never `productBlocked`. Absent when the run had no
+   * sketch plan or did not read the site (a skipped run).
+   */
+  sketchRender?: SketchRenderPartResult[];
   pilotFunctionStatus?: CustomerRenderReceipt["status"];
   pilotTypography?: PilotTypography;
   heroMediaCheck?: HeroMediaCheck;
@@ -1563,6 +1572,8 @@ export async function runProductPostcheck(params: {
   customerRenderPlan?: CustomerRenderPlan;
   customerRenderBefore?: Pick<CustomerRenderReceipt, "routesWithOpeningHours"> & { filesRevision: string };
   customerMotionLibrary?: CustomerMotionLibraryEvidence;
+  /** The confirmed sketch's parts to look for (Leverans 4 §5 B). Read and reported, never blocking. */
+  sketchRenderPlan?: SketchRenderPlan;
 }): Promise<ProductPostcheckResult> {
   const startedAt = Date.now();
   const previewUrl = params.previewUrl.trim();
@@ -1617,6 +1628,8 @@ export async function runProductPostcheck(params: {
   // medvetet bara varnar för.
   let startPageOverlaySeen = false;
   let desktopLeftStartUrl = false;
+  // Same rule for the mobile page once the render reads take it to a subpage.
+  let mobileLeftStartUrl = false;
   let desktopServerCtaBaseline: ServerCtaBaseline = { labels: [] };
   let mobileServerCtaBaseline: ServerCtaBaseline = { labels: [] };
   let settled: ProductPostcheckResult | undefined;
@@ -2036,12 +2049,27 @@ export async function runProductPostcheck(params: {
       });
       if (observation) renderObservations.push(observation);
     };
+    // Leverans 4 §5 B. Its own reads and its own result: a part the page
+    // lacks is reported in the sketch receipt, never a warning or a block.
+    const sketchPlan = params.sketchRenderPlan?.parts.length ? params.sketchRenderPlan : undefined;
+    const sketchObservations: SketchRenderObservation[] = [];
+    const readSketchRoute = async (target: Page, expectedRoute: string, viewport: "desktop" | "mobile") => {
+      if (!sketchPlan || Date.now() >= startedAt + timeoutMs) return;
+      const observation = await collectSketchRenderObservation({
+        page: target, previewUrl, expectedRoute, viewport, plan: sketchPlan,
+        hasErrorOverlay: detectNextErrorOverlayInBrowser,
+      });
+      if (observation) sketchObservations.push(observation);
+    };
     await readCustomerRoute(page, "/", "desktop");
+    await readSketchRoute(page, "/", "desktop");
     const requiredRenderRoutes = new Set([
       ...(renderPlan?.focusedIllustration?.route ? [renderPlan.focusedIllustration.route] : []),
       ...(renderPlan?.checks.flatMap(({ routes }) => routes) ?? []),
       ...(renderPlan?.motion ? [renderPlan.motion.route] : []),
       ...(params.customerRenderBefore?.routesWithOpeningHours.map(({ route }) => route) ?? []),
+      // The sketch's pages before the version's other known pages: the crawl stops at MAX_CRAWL_ROUTES.
+      ...(sketchPlan?.routes ?? []),
       ...(renderPlan?.knownRoutes ?? []),
     ]);
     requiredRenderRoutes.delete("/");
@@ -2082,7 +2110,10 @@ export async function runProductPostcheck(params: {
           });
         }
         const siteRoute = customerSiteRoute(previewUrl, routeUrl);
-        if (!crawlOverlay && response?.ok() && siteRoute) await readCustomerRoute(page, siteRoute, "desktop");
+        if (!crawlOverlay && response?.ok() && siteRoute) {
+          await readCustomerRoute(page, siteRoute, "desktop");
+          await readSketchRoute(page, siteRoute, "desktop");
+        }
         routesChecked += 1;
       } catch {
         // One bad extra route must not fail the whole check — skip and continue.
@@ -2139,6 +2170,7 @@ export async function runProductPostcheck(params: {
     const mobileErrorOverlay = await mobilePage
       .evaluate(detectNextErrorOverlayInBrowser)
       .catch(() => false);
+    startPageOverlaySeen ||= mobileErrorOverlay;
 
     const evaluation = evaluateProductDomSnapshot(snapshot, mobileMenu);
     const runtimeEval = evaluateRuntimeErrors(pageErrors, {
@@ -2153,21 +2185,33 @@ export async function runProductPostcheck(params: {
       issues: browserRuntimeIssues,
       startRoute: pathnameOf(previewUrl),
     });
-    if (mobileResponse?.ok()) await readCustomerRoute(mobilePage, "/", "mobile");
+    if (mobileResponse?.ok()) {
+      await readCustomerRoute(mobilePage, "/", "mobile");
+      await readSketchRoute(mobilePage, "/", "mobile");
+    }
     // Match the desktop's bounded route set so a stale mobile subpage does
     // not inherit the desktop page's evidence.
-    if (renderPlan?.checks.length || renderPlan?.focusedIllustration?.route) {
+    const customerMobileRoute = (siteRoute: string) =>
+      Boolean(renderPlan?.checks.length) || siteRoute === renderPlan?.focusedIllustration?.route;
+    const sketchMobileRoute = (siteRoute: string) => sketchPlan?.routes.includes(siteRoute) === true;
+    if (renderPlan?.checks.length || renderPlan?.focusedIllustration?.route || sketchPlan) {
       for (const routeUrl of crawlRoutes) {
         const siteRoute = customerSiteRoute(previewUrl, routeUrl);
         if (!siteRoute || Date.now() >= startedAt + timeoutMs - 1_000) break;
-        if (!renderPlan.checks.length && siteRoute !== renderPlan.focusedIllustration?.route) continue;
+        const forCustomer = customerMobileRoute(siteRoute);
+        const forSketch = sketchMobileRoute(siteRoute);
+        if (!forCustomer && !forSketch) continue;
         try {
           currentRoute = pathnameOf(routeUrl);
+          mobileLeftStartUrl = true;
           const response = await mobilePage.goto(routeUrl, {
             waitUntil: "domcontentloaded", timeout: Math.max(1, Math.min(7_500, startedAt + timeoutMs - Date.now())),
           });
           await mobilePage.waitForLoadState("networkidle", { timeout: 750 }).catch(() => undefined);
-          if (response?.ok()) await readCustomerRoute(mobilePage, siteRoute, "mobile");
+          if (response?.ok()) {
+            if (forCustomer) await readCustomerRoute(mobilePage, siteRoute, "mobile");
+            if (forSketch) await readSketchRoute(mobilePage, siteRoute, "mobile");
+          }
         } catch {
           // A route that cannot be read remains unobserved.
         }
@@ -2195,6 +2239,7 @@ export async function runProductPostcheck(params: {
     const renderInput = renderPlan && { plan: renderPlan, observations: renderObservations, startRoute: "/",
       motion, motionLibrary: params.customerMotionLibrary, control, before: params.customerRenderBefore };
     const customerRender = renderInput ? assessCustomerRender(renderInput) : undefined;
+    const sketchRender = sketchPlan ? assessSketchRender({ plan: sketchPlan, observations: sketchObservations }) : undefined;
     const pilotFunctionStatus = renderInput && routeWithControls && pilotFunctionEnabled
       ? assessCustomerRender({ ...renderInput, mobileControl }).status : customerRender?.status ?? "unverified";
     const warnings = [
@@ -2348,6 +2393,7 @@ export async function runProductPostcheck(params: {
       heroMediaCheck,
       domSummary,
       customerRender,
+      ...(sketchRender ? { sketchRender } : {}),
       ...(pilotFunctionEnabled ? { pilotFunctionStatus, ...(captureEnabled ? { pilotTypography } : {}) } : {}),
     });
   } catch (err) {
@@ -2375,7 +2421,7 @@ export async function runProductPostcheck(params: {
     // (happy-pathen varnar bara) eller friskförklara en död startsida.
     // `startPageOverlaySeen` bär startsidans utfall vidare i det läget.
     let overlayInCatch = startPageOverlaySeen;
-    const overlayCandidates = desktopLeftStartUrl ? [mobilePage] : [page, mobilePage];
+    const overlayCandidates = [...(desktopLeftStartUrl ? [] : [page]), ...(mobileLeftStartUrl ? [] : [mobilePage])];
     for (const candidate of overlayCandidates) {
       if (overlayInCatch) break;
       if (!candidate) continue;

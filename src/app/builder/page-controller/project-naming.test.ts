@@ -45,7 +45,9 @@ describe("nameDefaultProjectFromPrompt", () => {
 
   // R-1744: fliken har platshållaren laddad, men servern har redan ett riktigt
   // namn (en annan flik byggde, eller användaren döpte om i portalen).
-  it("ett inaktuellt namn i fliken skriver aldrig över serverns namn", async () => {
+  // SM-149: serverns namn skrivs aldrig över, men visas i stället för
+  // platshållaren som fliken har kvar.
+  it("ett inaktuellt namn i fliken skriver aldrig över serverns namn, och serverns namn visas", async () => {
     renameProjectIfNameIs.mockResolvedValue({
       renamed: false,
       project: project({ name: "Café Lindgren" }),
@@ -56,7 +58,7 @@ describe("nameDefaultProjectFromPrompt", () => {
       prompt: "Bygg en hemsida för Frisör Klipp i Malmö",
       client: { renameProjectIfNameIs },
     });
-    expect(name).toBeNull();
+    expect(name).toBe("Café Lindgren");
     expect(renameProjectIfNameIs).toHaveBeenCalledWith(
       "proj_1",
       "Namnlöst projekt",
@@ -136,6 +138,34 @@ describe("useNameProjectOnFirstBuild", () => {
     act(() => result.current(CAFE_PROMPT));
     await waitFor(() => expect(renameProjectIfNameIs).toHaveBeenCalledTimes(1));
     expect(setAppProjectName).not.toHaveBeenCalled();
+  });
+
+  it("visar serverns namn när servern vägrade för att projektet redan har ett (SM-149)", async () => {
+    renameProjectIfNameIs.mockResolvedValue({
+      renamed: false,
+      project: project({ name: "Café Lindgren" }),
+    });
+    const setAppProjectName = vi.fn();
+    const { result } = renderHook(() =>
+      useNameProjectOnFirstBuild({
+        appProjectId: "proj_1",
+        appProjectName: "Namnlöst projekt",
+        setAppProjectName,
+      }),
+    );
+    act(() => result.current("Bygg en hemsida för Frisör Klipp i Malmö"));
+    await waitFor(() => expect(setAppProjectName).toHaveBeenCalledWith("Café Lindgren"));
+  });
+
+  it("lämnar platshållaren när servern vägrade men själv har kvar platshållaren", async () => {
+    renameProjectIfNameIs.mockResolvedValue({ renamed: false, project: project() });
+    const name = await nameDefaultProjectFromPrompt({
+      projectId: "proj_1",
+      knownName: null,
+      prompt: CAFE_PROMPT,
+      client: { renameProjectIfNameIs },
+    });
+    expect(name).toBeNull();
   });
 
   it("rör inte ett projekt med eget namn", () => {

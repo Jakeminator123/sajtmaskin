@@ -138,7 +138,7 @@ export async function getProject(id: string): Promise<ProjectWithData> {
   const data = await response.json();
 
   if (!data.success) {
-    throw new Error(data.error || "Failed to get project");
+    throw Object.assign(new Error(data.error || "Failed to get project"), { status: response.status });
   }
 
   return { project: data.project, data: data.data };

@@ -7,7 +7,6 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const getProjectByIdForOwner = vi.hoisted(() => vi.fn());
 const saveProjectData = vi.hoisted(() => vi.fn());
-const deleteCache = vi.hoisted(() => vi.fn());
 const getCurrentUser = vi.hoisted(() => vi.fn());
 const resolveEngineChatOwnershipForRequest = vi.hoisted(() => vi.fn());
 
@@ -15,8 +14,6 @@ vi.mock("@/lib/db/services/projects", () => ({
   getProjectByIdForOwner,
   saveProjectData,
 }));
-
-vi.mock("@/lib/data/redis", () => ({ deleteCache }));
 
 vi.mock("@/lib/auth/auth", () => ({ getCurrentUser }));
 
@@ -47,14 +44,12 @@ type SaveResponse = { success: boolean; error?: string };
 beforeEach(() => {
   getProjectByIdForOwner.mockReset();
   saveProjectData.mockReset();
-  deleteCache.mockReset();
   getCurrentUser.mockReset();
   resolveEngineChatOwnershipForRequest.mockReset();
 
   getCurrentUser.mockResolvedValue({ id: "user_1" });
   getProjectByIdForOwner.mockResolvedValue({ id: PROJECT_ID });
   saveProjectData.mockResolvedValue(undefined);
-  deleteCache.mockResolvedValue(undefined);
   resolveEngineChatOwnershipForRequest.mockResolvedValue("owned");
 });
 

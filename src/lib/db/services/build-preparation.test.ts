@@ -509,6 +509,33 @@ describe("confirming a revision", () => {
     expect(plan.report.find((item) => item.key === "connections")?.ids).toEqual(["payments"]);
   });
 
+  // N1 (the review of #2260): the lab's first draft has no order text, and the start refuses one without.
+  it("refuses a basis without the customer's own order text before reading anything, and freezes nothing (N1)", async () => {
+    const lab = basis({ entry: "lab", prompt: "", sketch: sketchWithSource() });
+    const saved = await savePreparationDraft(owner, { baseRevision: null, saveId: SAVE_A, by: "customer", basis: lab });
+    if (!saved.ok) throw new Error("save failed");
+
+    expect(await confirmPreparation(owner, { revision: 1, digest: saved.digest })).toEqual({ ok: false, reason: "empty_prompt" });
+    const blank = await savePreparationDraft(owner, { baseRevision: 1, saveId: SAVE_B, by: "customer", basis: { ...lab, prompt: " \n\t " } });
+    if (!blank.ok) throw new Error("save failed");
+    expect(await confirmPreparation(owner, { revision: 2, digest: blank.digest })).toEqual({ ok: false, reason: "empty_prompt" });
+    expect(sourcesMock.resolve).not.toHaveBeenCalled();
+    expect(facts.read).not.toHaveBeenCalled();
+    expect(confirmedRows()).toHaveLength(0);
+    expect(draftRow()?.payload?.confirmed).toBeNull();
+
+    // The builder's way: the composer's text is saved into the basis before the confirmation, which then goes through.
+    sourcesMock.resolve.mockResolvedValue({ ok: true, sources: frozenSources(frozenSource("@magicui/marquee", "a".repeat(64))) });
+    const synced = await savePreparationDraft(owner, { baseRevision: 2, saveId: "55555555-5555-4555-8555-555555555555",
+      by: "customer", basis: { ...lab, prompt: "Ett kafé i Malmö med uteservering" } });
+    if (!synced.ok) throw new Error("save failed");
+    const ask = await confirmPreparation(owner, { revision: 3, digest: synced.digest });
+    const ack = !ask.ok && ask.reason === "capacity" ? ask.capacity.digest : undefined;
+    expect(await confirmPreparation(owner, { revision: 3, digest: synced.digest, acknowledgedCapacity: ack }))
+      .toMatchObject({ ok: true, revision: 3 });
+    expect(await claimPreparationStart(owner, { revision: 3, buildRequestKey: KEY_1 })).toMatchObject({ ok: true });
+  });
+
   it("refuses a sketch whose plan rejects, also when the customer acknowledged the report, and names the part", async () => {
     const withSketch = basis({ sketch: buildSketch([
       { op: "add_part", kind: "capability", title: "Bokningsförfrågan", capabilityId: "booking-request" },
@@ -566,6 +593,115 @@ describe("holding the confirmation after admission (R1)", () => {
     fake.projectOwners.set(owner.projectId, "user-2");
 
     expect(await holdPreparationAfterAdmission(owner, confirmed.id, KEY_1)).toBe(false);
+  });
+});
+
+// N4 (G7, the review of #2260): the order of the statements. The race itself is the Postgres lane's
+// (`build-preparation.postgres.test.ts`); this fake has no snapshots or locks.
+describe("moving the pointer away from the same revision (N4)", () => {
+  const texts = (from: number) => fake.statements.slice(from).map((s) => s.text);
+
+  it("locks the draft row in a transaction first and looks for live orders only in the move after it", async () => {
+    facts.read.mockResolvedValue(businessFacts("040-12 34 56", "2026-12-01T10:00:00.000Z"));
+    const first = await confirmedRevision();
+    expect(await claimPreparationStart(owner, { revision: 1, buildRequestKey: KEY_1 })).toMatchObject({ ok: true });
+    facts.read.mockResolvedValue(businessFacts("040-65 43 21", "2026-12-02T10:00:00.000Z"));
+    const from = fake.statements.length;
+
+    const again = await confirmPreparation(owner, { revision: 1, digest: first.digest });
+    expect(again).toMatchObject({ ok: true });
+    const run = texts(from);
+    const begin = run.indexOf("begin");
+    expect(begin).toBeGreaterThan(-1);
+    expect(run.slice(begin)).toEqual([
+      "begin",
+      "select set_config('idle_in_transaction_session_timeout', $1, true)",
+      "select set_config('lock_timeout', $1, true)",
+      expect.stringMatching(/^select "id" from "prompt_handoffs" where .* for update$/),
+      expect.stringMatching(/^update "prompt_handoffs" set "payload" = jsonb_set\("prompt_handoffs"\."payload", '\{confirmed\}'.* not exists \(select 1 from "prompt_handoffs" "receipt" where /),
+      "commit",
+    ]);
+    expect(fake.statements.filter((s) => s.text.startsWith("select set_config")).map((s) => s.params)).toEqual([["5000"], ["5000"]]);
+    expect(draftRow()?.payload?.confirmed).toEqual({ revision: 1, digest: first.digest, id: again.ok && again.id, startedBy: null });
+  });
+
+  // R1 on #2262: a lock wait that runs out (55P03, wrapped by drizzle) is a «try again», never a 500 or a moved pointer.
+  it("answers busy when the draft row's lock wait runs out, rolls back, and confirms on the next try", async () => {
+    facts.read.mockResolvedValue(businessFacts("040-12 34 56", "2026-12-01T10:00:00.000Z"));
+    const first = await confirmedRevision();
+    expect(await claimPreparationStart(owner, { revision: 1, buildRequestKey: KEY_1 })).toMatchObject({ ok: true });
+    facts.read.mockResolvedValue(businessFacts("040-65 43 21", "2026-12-02T10:00:00.000Z"));
+    const pointerBefore = structuredClone(draftRow()?.payload?.confirmed);
+    fake.onStatement((text) => {
+      if (text.endsWith(" for update")) {
+        throw Object.assign(new Error("Failed query"), {
+          cause: Object.assign(new Error("canceling statement due to lock timeout"), { code: "55P03" }),
+        });
+      }
+    });
+    const from = fake.statements.length;
+
+    expect(await confirmPreparation(owner, { revision: 1, digest: first.digest })).toEqual({ ok: false, reason: "busy" });
+    const run = texts(from);
+    expect(run.slice(run.indexOf("begin"))).toEqual([
+      "begin",
+      "select set_config('idle_in_transaction_session_timeout', $1, true)",
+      "select set_config('lock_timeout', $1, true)",
+      expect.stringMatching(/ for update$/),
+      "rollback",
+    ]);
+    expect(draftRow()?.payload?.confirmed).toEqual(pointerBefore);
+
+    fake.onStatement(() => undefined);
+    const again = await confirmPreparation(owner, { revision: 1, digest: first.digest });
+    expect(again).toMatchObject({ ok: true });
+    expect(draftRow()?.payload?.confirmed).toEqual({ revision: 1, digest: first.digest, id: again.ok && again.id, startedBy: null });
+  });
+
+  it("throws any other failure under the lock as before", async () => {
+    facts.read.mockResolvedValue(businessFacts("040-12 34 56", "2026-12-01T10:00:00.000Z"));
+    const first = await confirmedRevision();
+    facts.read.mockResolvedValue(businessFacts("040-65 43 21", "2026-12-02T10:00:00.000Z"));
+    fake.onStatement((text) => {
+      if (text.endsWith(" for update")) throw Object.assign(new Error("deadlock detected"), { code: "40P01" });
+    });
+    // drizzle wraps the driver's error (`cause`), as it does the 55P03 above.
+    await expect(confirmPreparation(owner, { revision: 1, digest: first.digest }))
+      .rejects.toMatchObject({ cause: { code: "40P01" } });
+  });
+
+  it("keeps the pointer on an order admitted after the confirmation's first look, while it waits for the lock", async () => {
+    facts.read.mockResolvedValue(businessFacts("040-12 34 56", "2026-12-01T10:00:00.000Z"));
+    const first = await confirmedRevision();
+    expect(await claimPreparationStart(owner, { revision: 1, buildRequestKey: KEY_1 })).toMatchObject({ ok: true });
+    facts.read.mockResolvedValue(businessFacts("040-65 43 21", "2026-12-02T10:00:00.000Z"));
+    // The order's receipt (its check after admission already wrote KEY_1 on the claim) lands as the lock is asked for.
+    fake.onStatement((text) => {
+      if (text.endsWith(" for update")) receiptFor(KEY_1, first.id);
+    });
+    const from = fake.statements.length;
+
+    expect(await confirmPreparation(owner, { revision: 1, digest: first.digest }))
+      .toEqual({ ok: false, reason: "already_started", id: first.id, startedBy: KEY_1 });
+    expect(texts(from)).toEqual(expect.arrayContaining(["begin", "commit"]));
+    expect(draftRow()?.payload?.confirmed).toMatchObject({ id: first.id, startedBy: KEY_1 });
+    // No second start: with the changed facts the claim asks for a new confirmation, which is refused as above.
+    expect(await claimPreparationStart(owner, { revision: 1, buildRequestKey: KEY_2 }))
+      .toEqual({ ok: false, reason: "facts_changed" });
+    expect(await confirmPreparation(owner, { revision: 1, digest: first.digest }))
+      .toEqual({ ok: false, reason: "already_started", id: first.id, startedBy: KEY_1 });
+  });
+
+  it("moves a first confirmation and a new revision's in one statement, without a transaction", async () => {
+    const first = await confirmedRevision();
+    expect(await claimPreparationStart(owner, { revision: 1, buildRequestKey: KEY_1 })).toMatchObject({ ok: true });
+    receiptFor(KEY_1, first.id);
+    await savePreparationDraft(owner, { baseRevision: 1, saveId: SAVE_B, by: "customer", basis: basis({ prompt: "Andra" }) });
+    const second = await readPreparationDraft(owner);
+    expect(await confirmPreparation(owner, { revision: 2, digest: second!.digest })).toMatchObject({ ok: true, revision: 2 });
+
+    expect(fake.statements.map((s) => s.text)).not.toContain("begin");
+    expect(fake.statements.some((s) => s.text.endsWith("for update"))).toBe(false);
   });
 });
 

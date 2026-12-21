@@ -1,5 +1,5 @@
 import { db } from "../client";
-import { engineChats, engineMessages } from "../schema";
+import { engineChats, engineMessages, engineVersions } from "../schema";
 import { and, eq, sql } from "drizzle-orm";
 import type { Message } from "./types";
 import { uuid, toRow } from "./internal";
@@ -84,6 +84,53 @@ export async function consumeF3ContinuationMarker(
         eq(engineMessages.chatId, chatId),
         sql`${engineMessages.uiParts} @> ${markerContainment}::jsonb`,
         sql`NOT (${engineMessages.uiParts} @> ${consumedContainment}::jsonb)`,
+      ),
+    );
+  return (result.rowCount ?? 0) > 0;
+}
+
+/**
+ * Replace one typed `uiParts` entry on a version's assistant message with a
+ * check result for that version's files (Leverans 4 §5 B: the rendered sketch
+ * receipt). One conditional jsonb UPDATE: it writes only while the message is
+ * still the version's message and the version still holds the files the
+ * result describes (`files_revision`), so a later repair or edit is never
+ * described by an older check. Other entries keep their order. With `keepIf`,
+ * an existing entry containing that object is kept (a run that could not read
+ * the site never replaces one that did). True when the row was written.
+ */
+export async function replaceVersionMessageUiPart(input: {
+  chatId: string;
+  versionId: string;
+  messageId: string;
+  filesRevision: string;
+  part: Record<string, unknown> & { type: string };
+  keepIf?: Record<string, unknown>;
+}): Promise<boolean> {
+  const { chatId, versionId, messageId, filesRevision, part, keepIf } = input;
+  const current = sql`COALESCE(${engineMessages.uiParts}, '[]'::jsonb)`;
+  const result = await db
+    .update(engineMessages)
+    .set({
+      uiParts: sql<Record<string, unknown>[]>`(
+        SELECT COALESCE(jsonb_agg(existing.value ORDER BY existing.ordinality), '[]'::jsonb)
+        FROM jsonb_array_elements(${current}) WITH ORDINALITY AS existing(value, ordinality)
+        WHERE existing.value ->> 'type' IS DISTINCT FROM ${part.type}
+      ) || jsonb_build_array(${JSON.stringify(part)}::jsonb)`,
+    })
+    .where(
+      and(
+        eq(engineMessages.id, messageId),
+        eq(engineMessages.chatId, chatId),
+        sql`jsonb_typeof(${current}) = 'array'`,
+        sql`EXISTS (
+          SELECT 1 FROM ${engineVersions}
+          WHERE ${engineVersions.id} = ${versionId}
+            AND ${engineVersions.chatId} = ${chatId}
+            AND ${engineVersions.messageId} = ${messageId}
+            AND ${engineVersions.filesRevision} = ${filesRevision}
+        )`,
+        ...(keepIf ? [sql`NOT (${current} @> ${JSON.stringify([keepIf])}::jsonb)`] : []),
       ),
     );
   return (result.rowCount ?? 0) > 0;

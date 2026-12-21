@@ -1,9 +1,11 @@
 import type { CodeFile } from "@/lib/gen/parser";
 
 /**
- * BUG-SWARM B11 — strip secret VALUES from env files before a project is
- * uploaded to a PUBLIC, unauthenticated blob (the export route's
- * `put(..., { access: "public" })`).
+ * BUG-SWARM B11 — strip secret VALUES from env files before a project leaves
+ * as the zip meant to be shared (the version export route). Since F-12 that
+ * zip is downloaded by the owner and no longer uploaded to a public blob, but
+ * it is still the copy the customer passes on, so the rule is the same. Older
+ * exports already lie as public blobs.
  *
  * Primary vector is the canonical `env.example` (no leading dot,
  * `PROJECT_ENV_FILE_PATH`): it is injected into `versions.files_json` and in

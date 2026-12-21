@@ -17,6 +17,8 @@ import {
   OPENING_HOURS_MODE_LABELS_SV,
   WEEKDAY_LABELS_SV,
   formatOpeningHoursLines,
+  formatAddressLine,
+  type BusinessAddress,
   type BusinessFactsInput,
   type BusinessFactsPersisted,
   type BusinessFactsSupportState,
@@ -29,7 +31,11 @@ import { getProjectBusinessFacts, saveProjectBusinessFacts } from "@/lib/project
 import type { BuilderUi } from "@/lib/builder/studio-ui";
 import { projectCardBuilderHref } from "@/lib/projects/project-card-mode";
 
+export type SourceContact = { host: string; email?: string; phone?: string };
+
 type BusinessFactsSectionProps = {
+  sketchAddresses?: BusinessAddress[];
+  sourceContact?: SourceContact;
   projectId: string;
   builderUi?: BuilderUi;
   /** True once a version is live; drives the "publicera om" hint after save. */
@@ -158,7 +164,7 @@ function orNull(value: string): string | null {
   return trimmed ? trimmed : null;
 }
 
-/** Form → wire shape. Empty strings become `null`; a half-filled address is sent as-is so the server can say what is missing. */
+/** Keep an owner-confirmed visiting street even if neither postal field is supplied. */
 export function toInput(form: FormState): BusinessFactsInput {
   const street = orNull(form.contact.street);
   const postalCode = orNull(form.contact.postalCode);
@@ -256,7 +262,9 @@ export function DayRow({
  * here reaches the live site with "Publicera om" — no regeneration.
  */
 export function BusinessFactsSection({
+  sketchAddresses = [],
   projectId,
+  sourceContact,
   builderUi,
   hasLiveVersion,
   support,
@@ -322,6 +330,9 @@ export function BusinessFactsSection({
       setSaving(false);
     }
   }
+
+  const canFillAddress = !form.contact.street.trim() && !form.contact.postalCode.trim() && !form.contact.city.trim();
+  const singleAddress = canFillAddress && sketchAddresses.length === 1 ? sketchAddresses[0] : undefined;
 
   if (loading) {
     return (
@@ -401,6 +412,40 @@ export function BusinessFactsSection({
 
       <fieldset className="space-y-3">
         <legend className="text-sm font-medium text-gray-300">Kontakt</legend>
+        {preparing && (sourceContact || sketchAddresses.length > 0) ? (
+          <div className="space-y-2 rounded-md border p-3 text-xs break-words">
+            {sourceContact && <p>Förslag från {sourceContact.host} · {[sourceContact.email, sourceContact.phone].filter(Boolean).join(" · ")}</p>}
+            {sketchAddresses.map((address) => (
+              <div key={address.street} className="flex flex-wrap items-center gap-2">
+                <span>Från skissen · {formatAddressLine(address)}</span>
+                {sketchAddresses.length > 1 && canFillAddress && (
+                  <Button type="button" size="sm" variant="outline" disabled={saving}
+                    onClick={() => update((current) => ({ ...current, contact: { ...current.contact, ...address } }))}>
+                    Välj {address.street}
+                  </Button>
+                )}
+              </div>
+            ))}
+            <p>Kontrollera uppgifterna och välj Spara uppgifter för att använda dem i bygget.</p>
+            {(sourceContact || sketchAddresses.length === 1) && (
+              <Button
+                type="button" size="sm" variant="outline"
+                disabled={saving || !(singleAddress || (sourceContact?.email && !form.contact.email) || (sourceContact?.phone && !form.contact.phone))}
+                onClick={() => update((current) => ({
+                  ...current,
+                  contact: {
+                    ...current.contact,
+                    ...singleAddress,
+                    email: current.contact.email || sourceContact?.email || "",
+                    phone: current.contact.phone || sourceContact?.phone || "",
+                  },
+                }))}
+              >
+                Fyll i tomma kontaktfält
+              </Button>
+            )}
+          </div>
+        ) : null}
         <div className="grid gap-3 sm:grid-cols-2">
           <div className="space-y-1">
             <Label htmlFor="business-phone">Telefon</Label>
@@ -408,7 +453,7 @@ export function BusinessFactsSection({
               id="business-phone"
               inputMode="tel"
               autoComplete="tel"
-              placeholder="08-123 45 67"
+              placeholder="t.ex. 08-123 45 67"
               value={form.contact.phone}
               onChange={(event) =>
                 update((current) => ({
@@ -424,7 +469,7 @@ export function BusinessFactsSection({
               id="business-email"
               type="email"
               autoComplete="email"
-              placeholder="info@foretaget.se"
+              placeholder="t.ex. info@foretaget.se"
               value={form.contact.email}
               onChange={(event) =>
                 update((current) => ({
@@ -439,7 +484,7 @@ export function BusinessFactsSection({
             <Input
               id="business-orgnr"
               inputMode="numeric"
-              placeholder="556677-8899"
+              placeholder="t.ex. 556677-8899"
               value={form.contact.orgNumber}
               onChange={(event) =>
                 update((current) => ({
@@ -451,10 +496,11 @@ export function BusinessFactsSection({
           </div>
           <div className="space-y-1">
             <Label htmlFor="business-street">Gatuadress</Label>
+            <p className="text-xs text-muted-foreground">Du kan lämna både postnummer och ort tomma.</p>
             <Input
               id="business-street"
               autoComplete="street-address"
-              placeholder="Storgatan 1"
+              placeholder="t.ex. Storgatan 1"
               value={form.contact.street}
               onChange={(event) =>
                 update((current) => ({
@@ -470,7 +516,7 @@ export function BusinessFactsSection({
               id="business-postal"
               inputMode="numeric"
               autoComplete="postal-code"
-              placeholder="123 45"
+              placeholder="t.ex. 123 45"
               value={form.contact.postalCode}
               onChange={(event) =>
                 update((current) => ({
@@ -485,7 +531,7 @@ export function BusinessFactsSection({
             <Input
               id="business-city"
               autoComplete="address-level2"
-              placeholder="Staden"
+              placeholder="t.ex. Staden"
               value={form.contact.city}
               onChange={(event) =>
                 update((current) => ({

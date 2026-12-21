@@ -97,7 +97,71 @@ interface DossierRenderOptions {
    * inflates the auto-repair/follow-up prompt by ~5k chars per 3D pass.
    */
   previousFilePaths?: string[] | null;
+  /**
+   * The functions the customer chose themselves: the confirmed choices of an
+   * init build (`initBuildChoices.dossierIds`, clicks and confirmed sketch
+   * functions). Never what the brief or the model picked.
+   */
+  confirmedDossierIds?: readonly string[] | null;
 }
+
+/**
+ * Leverans 4: a function the customer chose is delivered only when a page
+ * uses it, not when its file exists (two test builds left the clicked gallery
+ * as an unused file and wrote their own). Each confirmed soft dossier with a
+ * component gets a line naming that component and where it goes: where the
+ * build order places it, else on the start page. Brief or model picks get no
+ * line; hard dossiers keep their own rules (placeholder UI until the customer
+ * connects an account), and a dossier without a component has nothing to mount.
+ */
+export function renderConfirmedFunctionMounts(
+  dossierSel: DossierSelectionResult,
+  confirmedDossierIds: readonly string[] | null | undefined,
+): string[] {
+  const confirmed = new Set(confirmedDossierIds ?? []);
+  const rows = dossierSel.selected.flatMap(({ entry }) => {
+    if (!confirmed.has(entry.id) || entry.class === "hard") return [];
+    const components = (entry.exposes ?? []).filter((item) => item.type === "component");
+    if (components.length === 0) return [];
+    const byImport = new Map<string, string[]>();
+    for (const item of components) byImport.set(item.import, [...(byImport.get(item.import) ?? []), `\`${item.name}\``]);
+    const names = [...byImport].map(([from, exported]) => `${exported.join(", ")} from \`${from}\``);
+    const what = components.length === 1 ? names[0] : `at least one of ${names.join("; ")}`;
+    const content = CONFIRMED_FUNCTION_CONTENT[entry.id];
+    return [`- **${entry.label}** (\`${entry.id}\`): import and render ${what}.${content ? ` ${content}` : ""}`];
+  });
+  if (rows.length === 0) return [];
+  return [
+    "## Confirmed Functions To Mount",
+    "",
+    "The customer chose these functions themselves. Each one is delivered only when a page renders the dossier's own component; a file that no page imports does not count. Render it once, where the build order places it. When the order names no place for it, render it on the start page (`app/page.tsx`) as its own section. Use the dossier's own component file as shipped: do not rewrite it, add props or variants to it, or write your own version of the function; when you leave the file out, the pipeline installs it unchanged. Do not leave the component unused.",
+    "",
+    ...rows,
+    "",
+  ];
+}
+
+/**
+ * What a confirmed function must show when the customer gave nothing of their
+ * own (pilot 2, 2026-12-14: the gallery shipped with `items = []` because the
+ * customer had no images and asked for no invented facts). Only functions
+ * whose example content is harmless and spelled out here get a rule (R6 on
+ * #2289: a map, table or QR code keeps the order's no-invented-facts rule).
+ * The component's props are named because the prompt never carries the
+ * rewritable file. Images come from the site's own image route
+ * (`/placeholder.svg?…`, resolved by the server to a stock photo or the
+ * neutral `/api/placeholder` graphic).
+ */
+const CONFIRMED_FUNCTION_CONTENT: Readonly<Record<string, string>> = {
+  "gallery-lightbox":
+    "Props: `items: GalleryImage[]` (`{ src, alt, caption? }`, type `GalleryImage` from the same import), optional `title` and `className`. "
+    + "With APPROVED CUSTOMER PHOTOS, use exactly those items once each, even if fewer than six. Do not mix in stock or examples. Otherwise: "
+    + "An empty list, or a «no images yet» state in its place, is not delivered: pass at least 6 items. "
+    + "When the customer gave no images, use example images from the site's own image route: "
+    + "`src: \"/placeholder.svg?width=1200&height=900&text=<specific English subject>\"`, an `alt` that says what the picture shows, "
+    + "the caption «Exempelbild», and one visible line by the gallery: «Exempelbilder – byt till era egna». "
+    + "Invent no client names, prices, dates or claims in alt texts or captions.",
+};
 
 function shouldUseFullInstructions(
   sel: DossierSelectionResult["selected"][number],
@@ -467,6 +531,8 @@ export function renderDossierBlocks(
     parts.push(`  - ${e.summary}`);
   }
   parts.push("");
+  const mounts = renderConfirmedFunctionMounts(dossierSel, opts.confirmedDossierIds);
+  parts.push(...mounts);
 
   const withInstructions = dossierSel.selected.filter((s) => s.entry.instructions);
   if (withInstructions.length > 0) {
@@ -475,7 +541,8 @@ export function renderDossierBlocks(
       "",
       "Compact runtime instructions for each selected dossier. Adapt to the user's request — do not paste blindly.",
       "",
-      "For dossier files whose `codeFidelity` is **rewritable**: you MAY adapt these files, but you MUST preserve all `export` statements (named + default) listed in the dossier's `exposes`. Failure to export an exposed name will cause cross-file-import-checker to log a `dossier_exposed_path` warning.",
+      // R5 on #2289: a mounted function's file stays as shipped; the permission must not say otherwise.
+      `For dossier files whose \`codeFidelity\` is **rewritable**${mounts.length ? " (except the functions under Confirmed Functions To Mount, whose files stay as shipped)" : ""}: you MAY adapt these files, but you MUST preserve all \`export\` statements (named + default) listed in the dossier's \`exposes\`. Failure to export an exposed name will cause cross-file-import-checker to log a \`dossier_exposed_path\` warning.`,
       "",
     );
     for (const sel of withInstructions) {

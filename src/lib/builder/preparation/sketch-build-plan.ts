@@ -35,6 +35,7 @@
  */
 import { libraryItemId, type LibraryBuildDirective } from "@/lib/alina-library/contract";
 import { sketchOrderText } from "@/lib/alina-library/build-order";
+import { withoutSketchAddresses } from "./sketch-addresses";
 import { compileSketchDirective, quoted } from "@/lib/alina-library/sketch/compile";
 import { PART_ATTRIBUTE, SITE_EFFECTS_PATH, renderSiteEffectsModule } from "@/lib/alina-library/sketch/markers";
 import {
@@ -53,9 +54,13 @@ import {
   normalizeInitDossierExclusions,
   type InitBuildChoices,
 } from "@/lib/builder/init-build-choices";
+import { CAPABILITY_VOCABULARY } from "@/lib/builder/follow-up-capability-vocabulary";
+import { uWordRegex } from "@/lib/utils/unicode-word-boundary";
 import type { DossierEntry } from "@/lib/gen/dossiers/types";
 import type { SuggestedPage } from "@/lib/gen/route-plan/route-plan-types";
 import type { FrozenPreparation, PreparationBasisV1 } from "./types";
+import { GALLERY_ID, sketchContent, type SketchContent } from "./sketch-content";
+import { sectionInstruction } from "./sketch-sections";
 
 /** Most characters of `briefOutline`; the order text carries everything in full. */
 export const SKETCH_BRIEF_OUTLINE_MAX_CHARS = 1_500;
@@ -81,6 +86,83 @@ export function sketchDossierResolver(
   };
 }
 
+/** A dossier by id, or null when the catalogue does not know it. */
+export type SketchDossierLookup = (dossierId: string) => { id: string; hard: boolean; label: string; capability?: string } | null;
+
+/** A lookup over the dossier catalogue by id (the confirmed functions outside the sketch). */
+export function sketchDossierLookup(
+  entries: readonly Pick<DossierEntry, "id" | "class" | "label" | "capability">[],
+): SketchDossierLookup {
+  const byId = new Map(entries.map((entry) => [entry.id, entry]));
+  return (dossierId) => {
+    const entry = byId.get(dossierId);
+    return entry ? { id: entry.id, hard: entry.class === "hard", label: entry.label, capability: entry.capability } : null;
+  };
+}
+
+/**
+ * Soft dossiers that are a block of their own on the page: only these get a
+ * place in the sketch or an expected part of their own (B1 on #2289). A
+ * banner, a header control, a closed palette, a fixed bar or a site-wide
+ * behaviour (cookie consent, theme toggle, command palette, reading progress,
+ * motion, an animated logo) lives in the layout or inside other parts; a part
+ * of its own would read as missing or hidden while it works. The manifest has
+ * no field for this, so the list is explicit; a dossier not on it keeps the
+ * order line without a part, «not checked on the page» on the card.
+ */
+export const PAGE_BLOCK_DOSSIERS: ReadonlySet<string> = new Set([
+  "before-after-slider",
+  "content-comparison",
+  "dashboard-charts",
+  "data-table",
+  "embla-carousel",
+  "gallery-lightbox",
+  "interactive-game-loop",
+  "maplibre-map",
+  "matter-physics-2d",
+  "product-comparison",
+  "qr-code",
+  "three-fiber-canvas",
+  "three-fiber-physics",
+  "xyflow-spatial-canvas",
+]);
+
+/** The gallery's own words in any field: galleri in every form, portfolio, work samples, reference pictures, lightbox. */
+const GALLERY_WORDS = String.raw`(?:(?:bild|foto)[-\s]?)?(?:galleri(?:et|er|erna)?|gallery|galleries)|portfolio[nt]?|arbetsprover(?:na)?|referensbilder(?:na)?|lightbox`;
+
+/**
+ * Placement words for a clicked function, wider than the detection vocabulary
+ * (R1 on #2289): a click is already there, so a part's words can only choose
+ * its place, never add it. A heading may also say what the gallery shows
+ * («Tidigare arbeten», «Bilder», «Fotografier»: the omtag of pilot 2 left
+ * «Tidigare arbeten» empty beside a gallery of its own). A note is read only
+ * for the gallery's own words: a hero's note «länken Se tidigare arbeten» or
+ * «en stor bild» is no gallery. Narrow on purpose: a part of its own beats a
+ * wrong guess.
+ */
+const PLACEMENT_PATTERNS: Readonly<Record<string, { title: RegExp; note: RegExp }>> = {
+  "gallery-lightbox": {
+    title: uWordRegex(String.raw`${GALLERY_WORDS}|(?:tidigare|våra|mina|utvalda)\s+(?:arbeten|uppdrag|projekt)|bilder(?:na)?|foton(?:a)?|fotografier(?:na)?|bildvisning(?:en)?`),
+    note: uWordRegex(GALLERY_WORDS),
+  },
+};
+
+/**
+ * How well a part names this capability: 2 for its heading, 1 for its note
+ * alone, 0 for neither. The placement words come first, then the catalogue's
+ * own detection words on the heading (`CAPABILITY_VOCABULARY`, vetoes included).
+ * Used only to place a function the customer already clicked; a part's words
+ * never add a function.
+ */
+function partNamesCapability(part: Pick<SketchPart, "title" | "note">, capability: string): 0 | 1 | 2 {
+  const own = PLACEMENT_PATTERNS[capability];
+  if (own?.title.test(part.title)) return 2;
+  const entry = CAPABILITY_VOCABULARY.find((candidate) => candidate.capability === capability);
+  if (entry && !entry.requiresOrderEvidence && entry.patterns.some((pattern) => pattern.test(part.title))
+    && !(entry.vetoes ?? []).some((veto) => veto.test(part.title))) return 2;
+  return own && part.note && own.note.test(part.note) ? 1 : 0;
+}
+
 /**
  * Capability ids the sketch's effects name without a dossier of their own
  * (`scroll-parallax`, `pointer-parallax`): the only ids outside the dossier
@@ -93,6 +175,7 @@ const TEXT_BUILT_CAPABILITIES: ReadonlySet<string> = new Set(
 export type SketchPartDeferral = "connection" | "later-page" | "deselected" | "unknown-function";
 
 export type ExpectedSketchPart = {
+  content?: SketchContent;
   /** The sketch's part id (`p1` …), `data-sajtmaskin-part` in the built site. */
   id: string;
   kind: SketchPartKind;
@@ -176,6 +259,12 @@ export type SketchPlanInput = Pick<FrozenPreparation, "id" | "revision" | "diges
 
 export type SketchPlanDeps = {
   dossierFor: SketchDossierResolver;
+  /**
+   * The catalogue by id, for the functions the customer clicked before the
+   * sketch that have no part in it. Without it the order names none of them
+   * (the order's ban on functions outside the sketch then stands as before).
+   */
+  dossierById?: SketchDossierLookup;
   /** The seeds PR E read for this confirmation (`readSourceSeeds`); null without any. */
   sourceSeeds?: string | null;
 };
@@ -193,7 +282,7 @@ function sentenceList(items: string[]): string {
 
 /** Free text without the block marker's form: `(id: x)` becomes `(id x)`, which no detector reads. */
 function defang(text: string): string {
-  return text.replace(MARKER_OPENING, "(id ");
+  return withoutSketchAddresses(text).replace(MARKER_OPENING, "(id ");
 }
 
 /** The sketch with every free-text field cleaned of the marker form. */
@@ -396,6 +485,52 @@ export function planSketchBuild(frozen: SketchPlanInput, deps: SketchPlanDeps): 
     return [...(own?.kind === "dossier" ? [own.id] : []), ...effects];
   }));
   const dossierIds = unique([...(basisChoices.dossierIds ?? []), ...sketchDossiers]);
+  // Leverans 4: a function the customer clicked before the sketch, with no part
+  // in it (also none on a later page), is still ordered. Without a place of its
+  // own it goes on the start page. One needing the customer's own account keeps
+  // its own rules, so it is not named here.
+  const placedInSketch = new Set([
+    ...[...status.values()].flatMap((own) => ("id" in own ? [own.id] : [])),
+    ...sketch.parts.flatMap((part) => part.effects.flatMap((effect) => SKETCH_EFFECTS[effect.id].dossierId ?? [])),
+  ]);
+  const unplaced = unique(basisChoices.dossierIds ?? [])
+    .filter((id) => !excluded.has(id) && !placedInSketch.has(id))
+    .flatMap((id) => {
+      const dossier = deps.dossierById?.(id);
+      return dossier && !dossier.hard ? [dossier] : [];
+    });
+  // Pilot 2 (2026-12-14): a clicked gallery and a sketch section titled «Bildgalleri» gave
+  // two mounts, one per instruction. A built section whose title names the clicked function
+  // is that function's place: the component goes there, once, and the part is its evidence.
+  // Only a block on the page has such a place (B1 on #2289), and never a part built from a
+  // library item of its own (R3: the order would ask for both). The opening part of a page
+  // (its first section, or the mail sketch's `start`) is taken last: a hero that carries
+  // «Fotogalleri» in the company name is not the gallery (R2). A heading beats a note
+  // (omtag of pilot 2: «Tidigare arbeten» is the gallery's place).
+  const opening = new Set(keptRoutes.flatMap(({ path }) => sectionsOn(sketch, path).slice(0, 1).map((part) => part.id)));
+  const isOpening = (part: SketchPart) => opening.has(part.id) || part.slot === "start";
+  const functionPartOf = new Map<string, SketchPart>();
+  for (const dossier of unplaced) {
+    if (!PAGE_BLOCK_DOSSIERS.has(dossier.id) || !dossier.capability) continue;
+    const scored = sketch.parts.flatMap((candidate) => {
+      if ((candidate.kind !== "section" && candidate.kind !== "component") || deferred(candidate) || candidate.source
+        || [...functionPartOf.values()].includes(candidate)) return [];
+      const score = partNamesCapability(candidate, dossier.capability!);
+      return score ? [{ candidate, rank: (isOpening(candidate) ? 0 : 2) + score }] : [];
+    });
+    // Highest rank first, sketch order among equals: a later part by heading, by note, then an opening part.
+    const part = scored.reduce<(typeof scored)[number] | undefined>((best, next) => (!best || next.rank > best.rank ? next : best), undefined)?.candidate;
+    if (part) functionPartOf.set(dossier.id, part);
+  }
+  // K1 on #2284: a block with no place in the sketch gets its own expected part on the
+  // start page, so the rendered check has something of its own to look for. Any other
+  // function keeps the order line without a part (B1 on #2289).
+  let nextPart = Math.max(sketch.nextPartNumber ?? 0, ...sketch.parts.map((part) => Number(/^p(\d+)$/.exec(part.id)?.[1] ?? 0) + 1));
+  const withoutPlace = unplaced.filter((dossier) => !functionPartOf.has(dossier.id));
+  const outsideSketch = withoutPlace
+    .filter((dossier) => PAGE_BLOCK_DOSSIERS.has(dossier.id))
+    .map((dossier) => ({ ...dossier, partId: `p${nextPart++}` }));
+  const outsideNoPart = withoutPlace.filter((dossier) => !PAGE_BLOCK_DOSSIERS.has(dossier.id));
   if (dossierIds.length > MAX_INIT_DOSSIER_IDS) {
     report.push({
       key: "functions", outcome: "rejected", ids: dossierIds.slice(MAX_INIT_DOSSIER_IDS),
@@ -465,13 +600,47 @@ export function planSketchBuild(frozen: SketchPlanInput, deps: SketchPlanDeps): 
   // Text: the locked sketch, kept pages only, colour mode left out. Every free
   // text in it went through `defangSketch`; the plan adds no block marker here.
   const working = workingSketch(sketch, keptPaths, connection, dropped);
+  // Only a source actually used in this build can conflict. The confirmation
+  // renders this same report before accepting an order (sketchPlanCapacity).
+  if (excluded.has(GALLERY_ID)) {
+    const conflicts = working.parts.filter((part) => !part.hard && part.source &&
+      /(?:^|[-_])(?:gallery|lightbox)(?:[-_0-9]|$)/iu.test(part.source.name));
+    if (conflicts.length) report.push({
+      key: "deselections", outcome: "rejected", ids: conflicts.map((part) => part.id),
+      customerText: `Bildgalleri är bortvalt. Ta bort byggblocket i «${quoted(conflicts[0].title)}» eller välj bildgalleri under Funktioner och utseende.`,
+    });
+  }
   const directive = withoutColourMode(compileSketchDirective(working), working);
   const orderText = [
     `LOCKED SKETCH (confirmed by the customer, basis revision ${frozen.revision})`,
     "Build exactly the pages, sections and parts below, in the order given. The sketch wins over any other page plan, "
-      + "brief or guess: add no pages, sections or functions it does not list, and leave none of its parts out.",
+      + "brief or guess: add no pages, sections or functions it does not list, "
+      + (withoutPlace.length ? "except the CONFIRMED FUNCTIONS OUTSIDE THE SKETCH below, " : "")
+      + "and leave none of its parts out.",
     "",
     sketchOrderText(directive),
+    ...(excluded.has(GALLERY_ID) && working.parts.some((part) => sketchContent(part) === "gallery")
+      ? ["The customer excluded the gallery. Use existing generic blocks only as static layout. Omit the gallery and lightbox even if mentioned in the notes."] : []),
+    ...working.parts.flatMap((part) => part.kind === "section" && !part.source &&
+      ![...functionPartOf.values()].some((placed) => placed.id === part.id) &&
+      !working.parts.some((child) => child.parentId === part.id && child.source)
+      ? [`Layout for ${part.id}: ${sectionInstruction(part, excluded.has(GALLERY_ID))}`] : []),
+    ...(functionPartOf.size
+      ? ["", "CONFIRMED FUNCTIONS IN A SKETCH PART: the customer chose these before the sketch, and the part named here is "
+        + "that function. Render the function's own component (Confirmed Functions To Mount) inside that part, once, and "
+        + "nowhere else; add no separate section for it: "
+        + `${[...functionPartOf].map(([id, part]) => `${unplaced.find((dossier) => dossier.id === id)!.label} (${id}) in ${part.id} «${quoted(part.title)}»`).join(", ")}.`]
+      : []),
+    ...(withoutPlace.length
+      ? ["", "CONFIRMED FUNCTIONS OUTSIDE THE SKETCH: the customer chose these before the sketch and they have no part in it. "
+        + "Build each one on the start page (/) as its own section after the sketch's sections, with the function's own "
+        + `component (Confirmed Functions To Mount)${outsideSketch.length
+          ? `, once, and put ${PART_ATTRIBUTE}="<part>" on that section's root element: `
+            + outsideSketch.map((dossier) => `${dossier.label} (${dossier.id}) as part ${dossier.partId}`).join(", ")
+          : ""}${outsideNoPart.length
+          ? `${outsideSketch.length ? "; without a part marker" : ""}: ${outsideNoPart.map((dossier) => `${dossier.label} (${dossier.id})`).join(", ")}`
+          : ""}.`]
+      : []),
     ...(deselectedEffects.length
       ? ["", `DESELECTED BLOCKS: the customer deselected ${unique(deselectedEffects.map((item) => item.dossierId)).join(", ")}. `
         + "Do not install or import them; build the effects that name them by hand, without the block."]
@@ -489,7 +658,8 @@ export function planSketchBuild(frozen: SketchPlanInput, deps: SketchPlanDeps): 
   }
 
   // The receipt's expectations: every part, with where it must be used.
-  const parts: ExpectedSketchPart[] = sketch.parts.map((part) => {
+  const functionIn = new Map([...functionPartOf].map(([id, part]) => [part.id, id]));
+  const sketchParts: ExpectedSketchPart[] = sketch.parts.map((part) => {
     const own = statusOf(part);
     const deferredBecause: SketchPartDeferral | null = own === "connection" ? "connection"
       : own === "unknown" ? "unknown-function"
@@ -497,19 +667,37 @@ export function planSketchBuild(frozen: SketchPlanInput, deps: SketchPlanDeps): 
       : laterPage(part) ? "later-page"
       : null;
     const dossier = status.get(part.id);
+    const content = sketchContent(part);
+    const dossierId = !deferredBecause && dossier?.kind === "dossier" ? dossier.id : functionIn.get(part.id) ?? null;
     return {
       id: part.id,
       kind: part.kind,
       title: part.title,
+      ...(content && (content !== "gallery" || (!excluded.has(GALLERY_ID) && dossierId !== GALLERY_ID)) && { content }),
       route: part.route,
       item: part.source ? libraryItemId(part.source) : null,
       outcomeIfAbsent: deferredBecause ? "deferred" : "missing",
       deferredBecause,
       mount: mountOf(part),
       capabilityId: part.capabilityId,
-      dossierId: !deferredBecause && dossier?.kind === "dossier" ? dossier.id : null,
+      dossierId,
     };
   });
+  const parts: ExpectedSketchPart[] = [
+    ...sketchParts,
+    ...outsideSketch.map((dossier): ExpectedSketchPart => ({
+      id: dossier.partId,
+      kind: "section",
+      title: dossier.label,
+      route: "/",
+      item: null,
+      outcomeIfAbsent: "missing",
+      deferredBecause: null,
+      mount: { route: "/", sectionId: dossier.partId, shown: "inline" },
+      capabilityId: dossier.capability ?? null,
+      dossierId: dossier.id,
+    })),
+  ];
   const effects: ExpectedSketchEffect[] = sketch.parts.flatMap((part) => {
     const later = deferred(part);
     return sortEffects(part.effects).map((effect) => {
@@ -573,7 +761,7 @@ export type SketchPlanCapacity = {
 export function sketchPlanCapacity(
   basis: PreparationBasisV1,
   revision: number,
-  deps: Pick<SketchPlanDeps, "dossierFor">,
+  deps: Pick<SketchPlanDeps, "dossierFor" | "dossierById">,
 ): SketchPlanCapacity | null {
   const plan = planSketchBuild({ id: "", revision, digest: "", basis }, deps);
   if (!plan) return null;

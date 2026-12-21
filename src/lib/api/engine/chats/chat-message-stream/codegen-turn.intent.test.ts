@@ -175,7 +175,8 @@ describe("codegen consumes the same effective metadata without late promotion", 
     vi.mocked(buildGenerationInputPackage).mockImplementation(() => ({}) as never);
     vi.mocked(createOwnEnginePipelineAndGenerationStream).mockImplementation(() => { throw stopAtBoundary; });
     const input = params("freeform");
-    const parsedMeta = { ...input.parsedMeta, campaignFirstBuild: true as const, campaignDraftPhotos: photos };
+    const campaignEffects = { path: "lib/site-effects.ts" as const, content: "server-generated" };
+    const parsedMeta = { ...input.parsedMeta, campaignFirstBuild: true as const, campaignDraftPhotos: photos, campaignEffects };
     await expect(runCodegenTurn({ ...input, parsedMeta })).rejects.toBe(stopAtBoundary);
     const revision = "a".repeat(32);
     const previousFiles = [{ path: "app/page.tsx", language: "tsx", content: "export default function Page(){return null}" }];
@@ -185,10 +186,11 @@ describe("codegen consumes the same effective metadata without late promotion", 
         files_json: JSON.stringify(previousFiles), version_number: 2 } as Version],
     })).rejects.toBe(stopAtBoundary);
     const [first, followUp] = vi.mocked(createOwnEnginePipelineAndGenerationStream).mock.calls.map(([args]) => args.generationInput);
-    expect(first).toMatchObject({ campaignFirstBuild: true, campaignDraftPhotos: photos });
+    expect(first).toMatchObject({ campaignFirstBuild: true, campaignDraftPhotos: photos, campaignEffects });
     expect(followUp).toBeDefined();
     expect(followUp).not.toHaveProperty("campaignFirstBuild");
     expect(followUp).not.toHaveProperty("campaignDraftPhotos");
+    expect(followUp).not.toHaveProperty("campaignEffects");
   });
   it("passes historical excerpts only to codegen and leaves the active base intact", async () => {
     const input = params("audit");

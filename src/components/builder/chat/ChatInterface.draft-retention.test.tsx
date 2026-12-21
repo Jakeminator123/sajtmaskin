@@ -469,6 +469,32 @@ describe("ChatInterface draft retention", () => {
       expect(readPendingBuilderDraft()).toMatchObject({ text: "Bygg en annan sajt" });
     });
 
+    // SM-217: the restored draft left storage when the page loaded. Leaving
+    // again while the chat still loads (its version state unknown) must save
+    // the text and Byggval back, or they are gone before any saved start.
+    it("saves a restored chat draft again when the page leaves before the chat's version state is known", async () => {
+      window.history.replaceState({}, "", "/builder?project=proj_1&chatId=chat_1");
+      setCurrentInitBuildChoices(CHOSEN);
+      savePendingBuilderDraft({ text: "Bygg enligt planen", returnTo: "/builder?project=proj_1&chatId=chat_1", ...pendingInitDraftChoices(null) });
+      resetInitBuildChoices(); // the page reloads: the module starts over
+      const view = render(<ChatInterface chatId="chat_1" />);
+      const textarea = screen.getByLabelText("Skriv en uppdatering") as HTMLTextAreaElement;
+      await waitFor(() => expect(textarea.value).toBe("Bygg enligt planen"));
+      expect(readPendingBuilderDraft()).toBeNull(); // consumed on mount
+      act(() => { window.dispatchEvent(new Event("pagehide")); });
+      expect(readPendingBuilderDraft()).toMatchObject({
+        text: "Bygg enligt planen", returnTo: "/builder?project=proj_1&chatId=chat_1",
+        initBuildChoices: { pageCount: 3, siteType: "landing", tone: "warm" },
+      });
+
+      // Once the chat turns out to have its version, the text is an ordinary
+      // follow-up and nothing is kept on leaving.
+      sessionStorage.clear();
+      view.rerender(<ChatInterface chatId="chat_1" chatHasVersion />);
+      act(() => { window.dispatchEvent(new Event("pagehide")); });
+      expect(readPendingBuilderDraft()).toBeNull();
+    });
+
     it("saves nothing on leaving an existing chat or an empty composer", () => {
       window.history.replaceState({}, "", "/builder?project=proj_1&chatId=chat_1");
       const existing = render(<ChatInterface chatId="chat_1" />);
@@ -558,6 +584,61 @@ describe("ChatInterface draft retention", () => {
       await waitFor(() => expect(onCreateChat).toHaveBeenCalledTimes(1));
       expect(onCreateChat.mock.calls[0][0]).toBe(text);
       expect(onCreateChat.mock.calls[0][1]).toMatchObject({ preparation: { revision: 4 } });
+    });
+  });
+
+  // Browser build 2026-12-14: the whole order stayed in the box as «Ändring –
+  // skickas» while the confirmed build ran. The box empties once the server
+  // has accepted the start, never before, so a refused start keeps the text.
+  describe("the box after a start from the confirmed basis", () => {
+    const text = "Bygg en frisörsajt i Lund";
+    const box = () => screen.getByLabelText("Beskriv vad du vill bygga") as HTMLTextAreaElement;
+
+    it("empties the box when the server accepts the start, not before", async () => {
+      window.history.replaceState({}, "", "/builder?project=proj_1");
+      let accept: (() => void) | undefined;
+      let finish: (value: boolean) => void = () => {};
+      const onCreateChat = vi.fn((_message: string, options?: MessageOptions) => {
+        accept = (options as { onTurnAccepted?: () => void } | undefined)?.onTurnAccepted;
+        return new Promise<boolean>((resolve) => { finish = resolve; });
+      });
+      render(<ChatInterface chatId={null} customerModelTier="pro" onCreateChat={onCreateChat} />);
+      fireEvent.change(box(), { target: { value: text } });
+      await waitFor(() => expect(getWelcomeComposerSnapshot().startPrepared).not.toBeNull());
+
+      act(() => { void getWelcomeComposerSnapshot().startPrepared!({ preparation: { revision: 2 } }); });
+      await waitFor(() => expect(onCreateChat).toHaveBeenCalledTimes(1));
+      expect(accept).toBeTypeOf("function");
+      expect(box().value).toBe(text);
+
+      act(() => accept!());
+      expect(box().value).toBe("");
+      await act(async () => { finish(true); });
+      expect(box().value).toBe("");
+    });
+
+    it("keeps the text when the start is refused", async () => {
+      window.history.replaceState({}, "", "/builder?project=proj_1");
+      const onCreateChat = vi.fn(async (_message: string, _options?: MessageOptions) => false);
+      render(<ChatInterface chatId={null} customerModelTier="pro" onCreateChat={onCreateChat} />);
+      fireEvent.change(box(), { target: { value: text } });
+      await waitFor(() => expect(getWelcomeComposerSnapshot().startPrepared).not.toBeNull());
+
+      await act(async () => { await getWelcomeComposerSnapshot().startPrepared!({ preparation: { revision: 2 } }); });
+      expect(onCreateChat).toHaveBeenCalledTimes(1);
+      expect(box().value).toBe(text);
+    });
+
+    it("leaves the plain start as before, without the early release", async () => {
+      window.history.replaceState({}, "", "/builder?project=proj_1");
+      const onCreateChat = vi.fn(async (_message: string, _options?: MessageOptions) => true);
+      render(<ChatInterface chatId={null} customerModelTier="pro" onCreateChat={onCreateChat} />);
+      fireEvent.change(box(), { target: { value: text } });
+      await waitFor(() => expect(getWelcomeComposerSnapshot().start).not.toBeNull());
+
+      await act(async () => { getWelcomeComposerSnapshot().start!(); });
+      expect(onCreateChat).toHaveBeenCalledTimes(1);
+      expect(onCreateChat.mock.calls[0][1]).not.toHaveProperty("onTurnAccepted");
     });
   });
 });
