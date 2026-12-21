@@ -270,7 +270,7 @@
   },
   "devDependencies": {
     "@ai-sdk/react": "3.0.349",
-    "@playwright/test": "^1.65.2",
+    "@playwright/test": "^1.66.0",
     "@testing-library/react": "^16.3.3",
     "@types/canvas-confetti": "^1.9.0",
     "@types/google.maps": "^3.67.1",
