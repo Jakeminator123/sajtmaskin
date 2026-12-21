@@ -82,6 +82,106 @@ describe("generateCode providerOptions", () => {
     generateCode({ ...options, model: "gpt-6-astra" });
     expect(streamTextMock.mock.calls[2][0].system).toBe(prompt);
   });
+  describe("Anthropic automatic cache in the tool loop", () => {
+    const executable = { lookup: { description: "lookup", execute: async () => ({ ok: true }) } };
+
+    it("marks the request when a tool can continue the loop, and keeps the core marker and other options", async () => {
+      const unregister = register();
+      onTestFinished(unregister);
+      const { generateCode } = await loadEngineModule();
+      const { composeEngineSystemPrompt } = await import("./system-prompt/compose");
+      generateCode({
+        prompt: "Bygg en sida",
+        systemPrompt: composeEngineSystemPrompt("Kundens privata sidval"),
+        model: "claude-opus-5.5",
+        thinking: true,
+        reasoningEffort: "xhigh",
+        tools: executable as never,
+      });
+      const settings = streamTextMock.mock.calls[0][0];
+      expect(settings.providerOptions).toEqual({
+        anthropic: {
+          thinking: { type: "adaptive" },
+          effort: "xhigh",
+          fallbacks: [{ model: "claude-opus-4-8" }],
+          cacheControl: { type: "ephemeral" },
+        },
+      });
+      expect(settings.system[0].providerOptions).toEqual({ anthropic: { cacheControl: { type: "ephemeral" } } });
+      expect(settings.system[1].providerOptions).toBeUndefined();
+    });
+
+    it.each([
+      ["no tools", {}],
+      ["tools that end the loop", { tools: { ask: { description: "ask" } } }],
+      ["a one-step budget", { tools: executable, maxSteps: 1 }],
+      ["the planner phase", { tools: executable, usagePhase: "planner" }],
+    ])("leaves an Anthropic call on the shared core with %s without the request marker", async (_label, extra) => {
+      const unregister = register();
+      onTestFinished(unregister);
+      const { generateCode } = await loadEngineModule();
+      const { composeEngineSystemPrompt } = await import("./system-prompt/compose");
+      const systemPrompt = composeEngineSystemPrompt("Kundens privata sidval");
+      generateCode({ prompt: "Build this", systemPrompt, model: "claude-opus-5.5", ...extra } as never);
+      const settings = streamTextMock.mock.calls[0][0];
+      expect(settings.system[0].providerOptions).toEqual({ anthropic: { cacheControl: { type: "ephemeral" } } });
+      expect(settings.providerOptions.anthropic).not.toHaveProperty("cacheControl");
+    });
+
+    it("leaves a prompt without the shared core unmarked even in a tool loop", async () => {
+      const { generateCode } = await loadEngineModule();
+      generateCode({ prompt: "Build this", systemPrompt: "System", model: "claude-opus-5.5", tools: executable as never });
+      expect(streamTextMock.mock.calls[0][0].providerOptions.anthropic).not.toHaveProperty("cacheControl");
+    });
+
+    it("leaves an Anthropic plan-mode run unmarked", async () => {
+      const unregister = register();
+      onTestFinished(unregister);
+      await loadEngineModule();
+      const { computePlanModePlannerPrompts, createPlanModePipelineStream } =
+        await import("@/lib/own-engine/session/own-engine-plan-mode");
+      createPlanModePipelineStream({
+        optimizedMessage: "Planera en sajt för en frisörsalong",
+        planSystemPrompt: computePlanModePlannerPrompts({ dynamicContext: "Kontext", resolvedScaffold: null }).planSystemPrompt,
+        planModel: "claude-opus-5.5",
+        plannerThinking: true,
+        showReasoningSummary: false,
+        plannerReasoningEffort: "high",
+        abortSignal: new AbortController().signal,
+      });
+      const settings = streamTextMock.mock.calls[0][0];
+      // The planner sends executable tools with a two-step budget.
+      expect(Object.values(settings.tools).some((tool) => typeof (tool as { execute?: unknown }).execute === "function"))
+        .toBe(true);
+      expect(settings.providerOptions.anthropic).toMatchObject({ effort: "high" });
+      expect(settings.providerOptions.anthropic).not.toHaveProperty("cacheControl");
+    });
+
+    it("never marks an OpenAI call", async () => {
+      const { generateCode } = await loadEngineModule();
+      generateCode({ prompt: "Build this", systemPrompt: "System", model: "gpt-6.2-sol", thinking: true, tools: executable as never });
+      expect(JSON.stringify(streamTextMock.mock.calls[0][0].providerOptions)).not.toContain("cacheControl");
+    });
+
+    it("sends a byte-identical first system block whatever the dynamic context", async () => {
+      const unregister = register();
+      onTestFinished(unregister);
+      const { generateCode } = await loadEngineModule();
+      const { composeEngineSystemPrompt } = await import("./system-prompt/compose");
+      for (const context of ["Frisörsalong i Lund", "Advokatbyrå i Malmö, tre sidor"]) {
+        generateCode({
+          prompt: "Bygg",
+          systemPrompt: composeEngineSystemPrompt(context),
+          model: "claude-fable-5.2",
+          tools: executable as never,
+        });
+      }
+      const [first, second] = streamTextMock.mock.calls.map(([settings]) => settings.system);
+      expect(JSON.stringify(first[0])).toBe(JSON.stringify(second[0]));
+      expect(first[1].content).not.toBe(second[1].content);
+    });
+  });
+
   it("passes adaptive Anthropic thinking options when thinking is enabled", async () => {
     const { generateCode } = await loadEngineModule();
 

@@ -244,22 +244,39 @@ export function generateCode(
   });
 
   // Public `maxSteps` is the tool budget. AI SDK 6 reads it from `stopWhen`.
+  const stepBudget = maxSteps ?? 4;
   const parts = anthropic ? splitCacheableSystemPrompt(systemPrompt) : null;
   const system: string | SystemModelMessage[] = parts ? [
     { role: "system", content: parts.core, providerOptions: { anthropic: { cacheControl: { type: "ephemeral" } } } },
     { role: "system", content: parts.request },
   ] : systemPrompt;
+  // Request-level `cache_control` (Anthropic automatic caching) caches the whole
+  // request up to its last block, so the next step of the same tool loop reads
+  // the dynamic context and history instead of paying full price again. Only
+  // when the loop can take another step: a tool must execute and the budget
+  // must allow it. A one-step call would pay the write premium for nothing.
+  // Only on the shared codegen core, never for the planner: it answers in one
+  // step and has no shared core, so the marker would write its whole input at
+  // the premium without reading any of it back.
+  const canTakeAnotherStep = stepBudget > 1 &&
+    Object.values(tools ?? {}).some((tool) => typeof tool.execute === "function");
+  if (parts && usagePhase !== "planner" && providerOptions?.anthropic && canTakeAnotherStep) {
+    providerOptions = {
+      ...providerOptions,
+      anthropic: { ...providerOptions.anthropic, cacheControl: { type: "ephemeral" } },
+    };
+  }
   const result = streamText({
     model,
     system,
     messages: messages as ModelMessage[],
     maxOutputTokens: maxTokens ?? ENGINE_MAX_OUTPUT_TOKENS,
     abortSignal: resolvedAbortSignal,
-    ...(tools ? { tools, stopWhen: stepCountIs(maxSteps ?? 4) } : {}),
+    ...(tools ? { tools, stopWhen: stepCountIs(stepBudget) } : {}),
     ...(tools?.browseUiRecipes && {
       // A catalog can always offer another page. Reserve the last turn for the build.
       prepareStep: ({ stepNumber }: { stepNumber: number }) =>
-        stepNumber >= (maxSteps ?? 4) - 1 ? { toolChoice: "none" as const } : {},
+        stepNumber >= stepBudget - 1 ? { toolChoice: "none" as const } : {},
     }),
     ...(providerOptions ? { providerOptions } : {}),
   });
